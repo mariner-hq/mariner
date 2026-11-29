@@ -39,7 +39,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
 use tokio::sync::{Mutex, Notify, Semaphore};
@@ -108,6 +108,56 @@ struct InFlightRemux {
     exited: Arc<AtomicBool>,
     success: Arc<AtomicBool>,
     cancel: CancellationToken,
+    /// When the job was claimed — the admin diagnostics view's "started"
+    /// stamp (a remux has no finer activity signal). Nothing in the lifecycle
+    /// reads it.
+    started_at: Instant,
+}
+
+impl InFlightRemux {
+    fn new() -> Self {
+        Self {
+            notify: Arc::new(Notify::new()),
+            exited: Arc::new(AtomicBool::new(false)),
+            success: Arc::new(AtomicBool::new(false)),
+            cancel: CancellationToken::new(),
+            started_at: Instant::now(),
+        }
+    }
+}
+
+/// The identity components decoded back out of a remux cache path —
+/// `<cache_dir>/<item_id>/<mtime_secs>-<size>-<start_seconds>.mp4`.
+#[derive(Debug, Clone, PartialEq)]
+struct RemuxKey {
+    item_id: ItemId,
+    mtime_secs: i64,
+    size: u64,
+    start_seconds: f64,
+}
+
+/// A read-only snapshot of one in-flight remux job — the admin diagnostics
+/// view's remux input. Carries the cache key's identity (item, source
+/// revision, anchor) instead of the on-disk path.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemuxJobSnapshot {
+    /// The item being remuxed (the cache key's item component).
+    pub item_id: ItemId,
+    /// The source length in bytes (the cache key's identity component).
+    pub source_size: u64,
+    /// The source modification time in seconds since the Unix epoch (the
+    /// cache key's identity component — the key is second-resolution).
+    pub source_mtime_unix_secs: i64,
+    /// The playback anchor the job fast-seeks to (seconds).
+    pub start_seconds: f64,
+    /// Whether the job has exited (success or failure). An exited job is
+    /// normally removed from the map in the same step; this covers the
+    /// settling window.
+    pub exited: bool,
+    /// Whether the job exited successfully (a `.done` marker was written).
+    pub succeeded: bool,
+    /// When the job was claimed.
+    pub started_at: Instant,
 }
 
 /// What a request for a remux target resolved to.
@@ -295,6 +345,33 @@ impl RemuxService {
             .join(format!("{mtime_secs}-{size}-{start_seconds:.3}.mp4"))
     }
 
+    /// Decode a remux cache path back into its identity components.
+    ///
+    /// The inverse of [`Self::remux_path`] for the diagnostics view: the
+    /// in-flight map is keyed by target path, so reporting an item and
+    /// source revision means reading the key back. `None` for anything that
+    /// is not a path this service minted (defensive — never fabricate an id).
+    fn remux_key_from_path(cache_dir: &Path, target: &Path) -> Option<RemuxKey> {
+        let relative = target.strip_prefix(cache_dir).ok()?;
+        let mut components = relative.components();
+        let item = components.next()?.as_os_str().to_str()?;
+        let file = components.next()?.as_os_str().to_str()?;
+        if components.next().is_some() {
+            return None;
+        }
+        let stem = file.strip_suffix(".mp4")?;
+        let mut fields = stem.splitn(3, '-');
+        let mtime_secs = fields.next()?.parse().ok()?;
+        let size = fields.next()?.parse().ok()?;
+        let start_seconds = fields.next()?.parse().ok()?;
+        Some(RemuxKey {
+            item_id: ItemId::parse_str(item).ok()?,
+            mtime_secs,
+            size,
+            start_seconds,
+        })
+    }
+
     /// The `.done` marker path for a cache file (its existence flips the
     /// serving mode from growing to finalized).
     pub fn done_marker_for(target: &Path) -> PathBuf {
@@ -336,6 +413,56 @@ impl RemuxService {
     pub async fn in_flight_handle(&self, target: &Path) -> Option<GrowingRemux> {
         let entry = self.in_flight.lock().await.get(target).cloned()?;
         Some(growing_handle(target.to_path_buf(), &entry))
+    }
+
+    /// Read-only snapshots of every in-flight remux job — the admin
+    /// active-session diagnostics view's remux input.
+    ///
+    /// One map lock pass copies the handles, then each cache-key path is
+    /// decoded back into `(item, source revision, anchor)`. The on-disk path
+    /// never escapes the service, and nothing here allocates on a serving
+    /// path. Malformed keys (impossible from [`Self::remux_path`]) are
+    /// skipped rather than reported with a fabricated id.
+    pub async fn in_flight_snapshots(&self) -> Vec<RemuxJobSnapshot> {
+        let entries: Vec<(PathBuf, Arc<InFlightRemux>)> = {
+            let map = self.in_flight.lock().await;
+            map.iter()
+                .map(|(path, entry)| (path.clone(), entry.clone()))
+                .collect()
+        };
+        entries
+            .into_iter()
+            .filter_map(|(path, entry)| {
+                let key = Self::remux_key_from_path(&self.cache_dir, &path)?;
+                Some(RemuxJobSnapshot {
+                    item_id: key.item_id,
+                    source_size: key.size,
+                    source_mtime_unix_secs: key.mtime_secs,
+                    start_seconds: key.start_seconds,
+                    exited: entry.exited.load(Ordering::Acquire),
+                    succeeded: entry.success.load(Ordering::Acquire),
+                    started_at: entry.started_at,
+                })
+            })
+            .collect()
+    }
+
+    /// Test-only seam: register an in-flight remux job so the admin
+    /// diagnostics tests can exercise the view without ffmpeg. Never present
+    /// in a production build.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn register_test_in_flight(
+        &self,
+        item_id: ItemId,
+        size: u64,
+        mtime_secs: i64,
+        start_seconds: f64,
+    ) {
+        let target = self.remux_path(&item_id, size, mtime_secs, start_seconds);
+        self.in_flight
+            .lock()
+            .await
+            .insert(target, Arc::new(InFlightRemux::new()));
     }
 
     /// Ensure a remux exists for `source` anchored at `start_seconds`.
@@ -405,12 +532,7 @@ impl RemuxService {
                     });
                 }
                 None => {
-                    let entry = Arc::new(InFlightRemux {
-                        notify: Arc::new(Notify::new()),
-                        exited: Arc::new(AtomicBool::new(false)),
-                        success: Arc::new(AtomicBool::new(false)),
-                        cancel: CancellationToken::new(),
-                    });
+                    let entry = Arc::new(InFlightRemux::new());
                     map.insert(target.clone(), entry.clone());
                     entry
                 }

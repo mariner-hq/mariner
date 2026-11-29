@@ -263,6 +263,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::users::set_user_libraries,
         routes::users::get_user_stats,
         routes::webhooks::test_webhook,
+        routes::admin::list_active_sessions,
         routes::admin::get_duplicates,
         routes::admin::resolve_duplicates,
         routes::admin::get_resolved_duplicates,
@@ -448,6 +449,13 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::CreateScheduledTaskRequest,
             routes::dto::UpdateScheduledTaskRequest,
             routes::dto::AdminDownloadResponse,
+            routes::dto::ActiveSessionsResponse,
+            routes::dto::ActiveSessionResponse,
+            routes::dto::ActiveSessionItemResponse,
+            routes::dto::ActiveSessionScopeResponse,
+            routes::dto::ActiveSessionPermitsResponse,
+            routes::dto::ActiveSessionSourceResponse,
+            routes::dto::ActiveSessionsCoverageResponse,
             routes::dto::SettingValueResponse,
             routes::dto::ReadOnlySettingResponse,
             routes::dto::SettingsResponse,
@@ -527,7 +535,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "jobs", description = "On-demand background jobs — inspect, cancel, and retry queued work"),
         (name = "events", description = "Real-time domain events — SSE stream and the persisted activity feed"),
         (name = "webhooks", description = "Admin-managed webhook destinations for domain events"),
-        (name = "admin", description = "Admin diagnostics — duplicates and media health"),
+        (name = "admin", description = "Admin diagnostics — duplicates, media health, and the active playback-session inspector"),
         (name = "backups", description = "Database backups — create, list, download, delete, restore"),
         (name = "scheduled-tasks", description = "Background scheduled tasks — list, edit, run, and inspect run history"),
     )
@@ -608,6 +616,10 @@ pub struct AppState {
     /// mkv→fMP4 remux (Direct Stream): the `-c copy` cache between direct play
     /// and transcode.
     pub remux_service: RemuxService,
+    /// Read-only admin playback-session diagnostics over the live HLS session
+    /// registry and the remux in-flight map. Rebuilt whenever either service
+    /// is replaced ([`Self::with_hls`] / [`Self::with_remux`]).
+    pub session_diagnostics_service: mariner_core::services::SessionDiagnosticsService,
     /// Offline download orchestration: transcode, cache, track, serve.
     pub download_service: DownloadService,
     /// On-demand background jobs: enqueue, dispatch, progress, cancel, retry.
@@ -762,6 +774,15 @@ impl AppState {
             // live channel after its bus is populated.
             .with_presence_events(event_broadcast.clone());
         let hls_service = hls_service.with_party_registry(party_registry);
+        // mkv→fMP4 remux (Direct Stream) — the binary replaces it with a
+        // config-backed instance (`with_remux`), which also rebuilds the
+        // diagnostics view below.
+        let remux_service = RemuxService::new(std::path::PathBuf::from("./data/remux"), 2, 604_800);
+        let session_diagnostics_service = mariner_core::services::SessionDiagnosticsService::new(
+            pool.clone(),
+            hls_service.clone(),
+            remux_service.clone(),
+        );
 
         Self {
             pool: pool.clone(),
@@ -793,7 +814,8 @@ impl AppState {
             subtitle_service: SubtitleService::new(pool.clone()),
             hls_service,
             party_service,
-            remux_service: RemuxService::new(std::path::PathBuf::from("./data/remux"), 2, 604_800),
+            remux_service,
+            session_diagnostics_service,
             download_service: DownloadService::new(
                 pool.clone(),
                 std::path::PathBuf::from("./data/downloads"),
@@ -1108,6 +1130,7 @@ impl AppState {
             // this — the service is re-pointed there too, see main.rs).
             .with_presence_events(self.event_broadcast.clone());
         self.hls_service = service;
+        self.rebuild_session_diagnostics();
         self
     }
 
@@ -1115,7 +1138,19 @@ impl AppState {
     /// concurrency, and TTL come from config.
     pub fn with_remux(mut self, service: RemuxService) -> Self {
         self.remux_service = service;
+        self.rebuild_session_diagnostics();
         self
+    }
+
+    /// Re-point the admin session-diagnostics view at the current HLS/remux
+    /// services — every replacement path goes through one place, so the view
+    /// can never report a stale registry.
+    fn rebuild_session_diagnostics(&mut self) {
+        self.session_diagnostics_service = mariner_core::services::SessionDiagnosticsService::new(
+            self.pool.clone(),
+            self.hls_service.clone(),
+            self.remux_service.clone(),
+        );
     }
 
     /// Replace the download service — called from `main.rs` so the cache
@@ -1172,6 +1207,12 @@ impl AppState {
 impl axum::extract::FromRef<AppState> for ThemeService {
     fn from_ref(state: &AppState) -> Self {
         state.theme_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for mariner_core::services::SessionDiagnosticsService {
+    fn from_ref(state: &AppState) -> Self {
+        state.session_diagnostics_service.clone()
     }
 }
 

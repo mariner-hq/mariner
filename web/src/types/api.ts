@@ -464,6 +464,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Active playback sessions — the admin's "what is this session doing, and
+         *     why?" view.
+         * @description Read-only: every field is copied from state the serving services already
+         *     own (the HLS session registry and the remux in-flight map), enriched with
+         *     the item/show/library names. The list is bounded (50 sessions, most recent
+         *     activity first) and never carries a share token, a raw filesystem path, or
+         *     credential material.
+         *
+         *     Covered: live HLS transcode sessions and in-flight remux jobs. Not
+         *     covered: direct play and HTTP transcode `/stream` requests (stateless
+         *     request/response streams with no server-side session) and offline downloads
+         *     (persisted rows served by `GET /api/v1/admin/downloads`). The response's
+         *     `coverage` block states this explicitly.
+         */
+        get: operations["list_active_sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/shows/{show_id}/metadata/apply": {
         parameters: {
             query?: never;
@@ -3566,6 +3597,162 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description The item a session is serving, with the catalogue names an operator needs
+         *     to recognise it — never a filesystem path.
+         */
+        ActiveSessionItemResponse: {
+            /** @description The media item id. */
+            id: string;
+            /** @description The item's library id, when the item still exists. */
+            library_id?: string | null;
+            /** @description The library's display name, when the library still exists. */
+            library_name?: string | null;
+            /** @description The owning show's title for an episode, when known. */
+            show_title?: string | null;
+            /** @description The item's title, when metadata exists. */
+            title?: string | null;
+        };
+        /** @description The concurrency permits a session currently holds. */
+        ActiveSessionPermitsResponse: {
+            /**
+             * @description The session holds its kind's concurrency slot: for HLS the global
+             *     transcode permit (the per-user permit is acquired and released with
+             *     it, and a paused/suspended producer releases both), for remux the
+             *     remux concurrency permit.
+             */
+            concurrency_slot: boolean;
+            /**
+             * Format: int32
+             * @description HLS only: segment-reader permits currently held (0 for remux).
+             */
+            segment_readers: number;
+        };
+        /** @description One active playback session. */
+        ActiveSessionResponse: {
+            /** @description The ladder's audio handling; `null` when unknown (remux). */
+            audio_passthrough?: boolean | null;
+            /** @description The item being served, with catalogue names. */
+            item: components["schemas"]["ActiveSessionItemResponse"];
+            /** @description `hls` or `remux`. */
+            kind: string;
+            /**
+             * Format: int64
+             * @description The most recent serving activity (Unix seconds).
+             */
+            last_activity_at: number;
+            /** @description The ladder's output video codec; `null` when unknown (remux). */
+            output_codec?: string | null;
+            /** @description Whether the transcode is suspended by the pause watchdog. */
+            paused: boolean;
+            /** @description The permits the session currently holds. */
+            permits: components["schemas"]["ActiveSessionPermitsResponse"];
+            /**
+             * Format: int32
+             * @description The child process pid, when one is running (HLS only — remux jobs do
+             *     not expose their ffmpeg pid).
+             */
+            pid?: number | null;
+            /**
+             * @description The serving plan: `direct`, `remux`, `hls`, or `transcode`. Only
+             *     server-owned sessions appear, so today it is always `hls` or `remux`
+             *     (the coverage block documents the rest).
+             */
+            plan: string;
+            /** @description Attached readers; `null` when the kind does not track readers (remux). */
+            reader_count?: number | null;
+            /**
+             * @description Why the server serves the session this way —
+             *     `player_requested_adaptive_hls`, `party_room_adaptive_hls`, or
+             *     `container_not_directly_playable`.
+             */
+            reason: string;
+            /** @description Who the session serves. */
+            scope: components["schemas"]["ActiveSessionScopeResponse"];
+            /**
+             * Format: int64
+             * @description `.ts` segments served; `null` when not applicable (remux).
+             */
+            segments_served?: number | null;
+            /**
+             * @description The stable row key: the HLS session UUID, or
+             *     `remux:<item_id>:<anchor_seconds>` for a remux job.
+             */
+            session_id: string;
+            source?: null | components["schemas"]["ActiveSessionSourceResponse"];
+            /**
+             * Format: double
+             * @description The playback anchor the session starts at (seconds).
+             */
+            start_seconds: number;
+            /**
+             * Format: int64
+             * @description When the session started (Unix seconds).
+             */
+            started_at: number;
+            /** @description The active rendition tier names (empty for remux). */
+            tiers: string[];
+        };
+        /** @description Who a session serves. */
+        ActiveSessionScopeResponse: {
+            /** @description The owning account's display name, when set. */
+            display_name?: string | null;
+            /**
+             * @description `user`, `party`, `guest`, or `untracked` (the kind records no
+             *     requester — remux jobs keep no requester identity). A guest is
+             *     reported as a guest only; the share token never appears in a response.
+             */
+            kind: string;
+            /** @description The party room id, for a `party` scope. */
+            party_id?: string | null;
+            /** @description The owning account id, for a `user` scope. */
+            user_id?: string | null;
+            /** @description The owning account's username, when the account still exists. */
+            username?: string | null;
+        };
+        /** @description The source revision a session was minted against. */
+        ActiveSessionSourceResponse: {
+            /**
+             * Format: int64
+             * @description Source modification time in Unix seconds.
+             */
+            mtime_unix_secs: number;
+            /**
+             * Format: int64
+             * @description Source length in bytes.
+             */
+            size_bytes: number;
+        };
+        /** @description Which session kinds this view covers, and which it deliberately does not. */
+        ActiveSessionsCoverageResponse: {
+            /** @description Direct-play requests are stateless; no session exists to inspect. */
+            direct_play_sessions: boolean;
+            /** @description HTTP transcode streams are request-scoped; none is tracked. */
+            http_transcode_sessions: boolean;
+            /**
+             * @description Offline downloads are persisted rows with their own admin surface
+             *     (`GET /api/v1/admin/downloads`), not playback sessions.
+             */
+            offline_downloads: boolean;
+        };
+        /** @description The bounded active-session list. */
+        ActiveSessionsResponse: {
+            /** @description The covered set — always present so a client can say what it sees. */
+            coverage: components["schemas"]["ActiveSessionsCoverageResponse"];
+            /**
+             * Format: int64
+             * @description When the list was produced (Unix seconds).
+             */
+            generated_at: number;
+            /** @description The cap applied to `sessions` (currently 50). */
+            limit: number;
+            /** @description The sessions, most recent activity first. */
+            sessions: components["schemas"]["ActiveSessionResponse"][];
+            /** @description The full number of covered sessions before the cap. */
+            total: number;
+            /** @description Whether the cap dropped any session. */
+            truncated: boolean;
+        };
         /** @description One activity-feed entry as exposed over the API. */
         ActivityFeedEntryDto: {
             /** Format: int64 */
@@ -7486,6 +7673,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    list_active_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded list of active playback sessions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveSessionsResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

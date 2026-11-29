@@ -1,5 +1,6 @@
-//! Admin aggregate endpoints — duplicates, media health, and the manual
-//! metadata-resolve flow (health page's needs-review / missing-metadata fix).
+//! Admin aggregate endpoints — duplicates, media health, the manual
+//! metadata-resolve flow (health page's needs-review / missing-metadata fix),
+//! and the active-playback-session inspector.
 //!
 //! Everything here is computed from real state on demand; nothing is stored
 //! or fabricated.
@@ -7,7 +8,7 @@
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
-    ApplyShowMetadataResponse, BucketSplitResponse, DuplicateGroupResponse,
+    ActiveSessionsResponse, ApplyShowMetadataResponse, BucketSplitResponse, DuplicateGroupResponse,
     DuplicateResolutionAction, DuplicateResolutionResponse, HealthGroupResponse,
     HealthItemResponse, HealthReason, HealthReportResponse, LibraryMountsResponse,
     LibraryPipelineStatusResponse, MetadataCandidateResponse, MetadataHealthGroupResponse,
@@ -20,7 +21,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use mariner_core::services::{
     DuplicateService, EnrichmentService, NeedsReviewKind, ResolveDuplicates, ServiceError,
-    TrickplayService,
+    SessionDiagnosticsService, TrickplayService,
 };
 use mariner_core::{DuplicateAction, ItemId, LibraryId, ShowId};
 use serde::Deserialize;
@@ -33,6 +34,7 @@ use crate::error::ErrorBody;
 /// Routes for `/api/v1/admin/*`.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
+        .route("/api/v1/admin/sessions", get(list_active_sessions))
         .route("/api/v1/admin/duplicates", get(get_duplicates))
         .route("/api/v1/admin/duplicates/resolve", post(resolve_duplicates))
         .route(
@@ -86,6 +88,39 @@ const TRICKPLAY_PASS_BATCH: i64 = 500;
 /// Upper bound on members resolved in one request — matches the group-member
 /// cap so a single admin action can never drive an unbounded delete loop.
 const MAX_RESOLVE_IDS: usize = 1_000;
+
+/// Active playback sessions — the admin's "what is this session doing, and
+/// why?" view.
+///
+/// Read-only: every field is copied from state the serving services already
+/// own (the HLS session registry and the remux in-flight map), enriched with
+/// the item/show/library names. The list is bounded (50 sessions, most recent
+/// activity first) and never carries a share token, a raw filesystem path, or
+/// credential material.
+///
+/// Covered: live HLS transcode sessions and in-flight remux jobs. Not
+/// covered: direct play and HTTP transcode `/stream` requests (stateless
+/// request/response streams with no server-side session) and offline downloads
+/// (persisted rows served by `GET /api/v1/admin/downloads`). The response's
+/// `coverage` block states this explicitly.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/sessions",
+    tag = "admin",
+    responses(
+        (status = 200, description = "Bounded list of active playback sessions", body = ActiveSessionsResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+    )
+)]
+async fn list_active_sessions(
+    State(service): State<SessionDiagnosticsService>,
+    auth: AuthUser,
+) -> Result<Json<ActiveSessionsResponse>, ApiError> {
+    require_admin(&auth)?;
+    let listing = service.active_sessions().await?;
+    Ok(Json(ActiveSessionsResponse::from_listing(&listing)))
+}
 
 /// Manually enqueue every probed item missing a fresh sprite — the admin's
 /// "generate thumbnails now". Non-blocking: a saturated pool drops the

@@ -8,6 +8,7 @@ mod identity;
 mod jobs;
 mod media;
 mod ops;
+mod sessions;
 mod social;
 mod theme;
 
@@ -16,5 +17,6 @@ pub use identity::*;
 pub use jobs::*;
 pub use media::*;
 pub use ops::*;
+pub use sessions::*;
 pub use social::*;
 pub use theme::*;

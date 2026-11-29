@@ -60,6 +60,117 @@ pub struct HlsSessionInfo {
     pub tiers: Vec<RenditionTier>,
 }
 
+/// Who an HLS session belongs to, as reported by the admin diagnostics view.
+///
+/// Never carries a share token: a guest session reports only that it is a
+/// guest session (the token is a bearer credential and stays server-side).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HlsSessionScope {
+    /// An authenticated user's session.
+    User {
+        /// The owning user (the session's permit/owner key).
+        user_id: String,
+    },
+    /// A party-owned session.
+    Party {
+        /// The party room the session serves.
+        party_id: PartyId,
+    },
+    /// A share-token guest session.
+    Guest,
+}
+
+/// The source revision an HLS session was minted against (the same
+/// mtime+size identity the remux cache key uses).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HlsSourceIdentity {
+    /// Source modification time in seconds since the Unix epoch.
+    pub modified_unix_secs: i64,
+    /// Source length in bytes.
+    pub size_bytes: u64,
+}
+
+/// A read-only snapshot of one HLS session — the admin diagnostics view's
+/// input. It is a copy of the registry entry's facts (no handle, no token, no
+/// path), so reading it can never perturb the session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HlsSessionSnapshot {
+    /// The session UUID.
+    pub session_id: String,
+    /// The item being transcoded.
+    pub item_id: ItemId,
+    /// The library the session's item belongs to.
+    pub library_id: LibraryId,
+    /// Who the session serves.
+    pub scope: HlsSessionScope,
+    /// The transcode finished; the entry is lingering only to serve the tail
+    /// (or for ownership checks) until the TTL cleanup reaps it.
+    pub completed: bool,
+    /// A live unpaused producer holds the global + per-user transcode permits
+    /// (a suspended transcode releases both, M5).
+    pub holds_transcode_slot: bool,
+    /// Whether the transcode is currently SIGSTOPped by the pause watchdog.
+    pub paused: bool,
+    /// The transcode child's OS pid, when one is still running.
+    pub transcode_pid: Option<u32>,
+    /// Attached readers (tabs/devices) sharing this producer.
+    pub reader_count: usize,
+    /// Segment-reader permits currently held (bounded by
+    /// [`MAX_SEGMENT_READERS_PER_SESSION`]).
+    pub segment_readers_in_flight: u32,
+    /// `.ts` segments served since the session was minted.
+    pub segments_served: u64,
+    /// The source revision the session encodes, when it was minted from a
+    /// real start (test-registered entries may lack it).
+    pub source: Option<HlsSourceIdentity>,
+    /// The playback anchor the transcode starts at (seconds).
+    pub start_seconds: f64,
+    /// The active rendition tier names (`"1080p"`, `"720p"`, …).
+    pub tier_names: Vec<String>,
+    /// The ladder's audio handling: `Some(true)` = bitstream passthrough,
+    /// `Some(false)` = re-encoded AAC, `None` = unknown (test entries).
+    pub audio_passthrough: Option<bool>,
+    /// The ladder's output video codec (`"h264"` / `"hevc"` / `"av1"`).
+    pub output_codec: Option<&'static str>,
+    /// When the session was registered.
+    pub started_at: std::time::Instant,
+    /// The latest serving activity: the newest `.ts` request, reader attach,
+    /// or the session start, whichever is most recent.
+    pub last_activity_at: std::time::Instant,
+}
+
+/// Test-only fixture for
+/// [`HlsService::register_test_session_for_diagnostics`] — never present in a
+/// production build.
+#[cfg(any(test, feature = "test-utils"))]
+#[derive(Debug, Clone)]
+pub struct HlsTestSessionSeed {
+    /// The session UUID to register.
+    pub session_id: String,
+    /// The item being "transcoded".
+    pub item_id: ItemId,
+    /// The item's library.
+    pub library_id: LibraryId,
+    /// Who the session serves.
+    pub scope: HlsSessionScope,
+    /// Whether the transcode has finished (completed entries are reaped later).
+    pub completed: bool,
+    /// Whether a producer is considered live.
+    pub producer_live: bool,
+    /// Whether the pause watchdog suspended it.
+    pub paused: bool,
+    /// A fake child pid.
+    pub transcode_pid: Option<u32>,
+    /// How many readers to attach.
+    pub reader_count: usize,
+    /// The served-segment counter value.
+    pub segments_served: u64,
+    /// The source revision to report (`None` = test entry without one).
+    pub source: Option<HlsSourceIdentity>,
+    /// The playback anchor in seconds.
+    pub start_seconds: f64,
+}
+
 /// Who wants to play what — the request context for
 /// [`HlsService::start_playback_session`] (: a cohesive object instead
 /// of a growing argument list, mirroring how browse/stream take viewer+admin).
@@ -423,6 +534,13 @@ struct SessionEntry {
     /// request, so revocation cuts playback off immediately. Mutually
     /// exclusive with `party_id`.
     guest_token: Option<String>,
+    /// When the session was registered — the diagnostics view's "started"
+    /// stamp. Nothing in the lifecycle reads it.
+    started_at: std::time::Instant,
+    /// How many `.ts` segments this session has served since it was minted
+    /// (the admin diagnostics view's "segments served"). Incremented on the
+    /// hot serving path, so it is a plain in-memory counter, never a write.
+    segments_served: u64,
     /// Set to `true` to ask the session task to kill the transcode.
     cancel: watch::Sender<bool>,
     /// The transcode's OS pid — the pause watchdog SIGSTOPs it, the serving
@@ -1251,6 +1369,8 @@ impl HlsService {
                 library_id: owner.library_id().clone(),
                 party_id: options.party_id,
                 guest_token: owner.guest_token().map(str::to_string),
+                started_at: std::time::Instant::now(),
+                segments_served: 0,
                 cancel: cancel_tx,
                 transcode_pid,
                 paused: false,
@@ -1839,6 +1959,208 @@ impl HlsService {
             .unwrap_or(0)
     }
 
+    /// Read-only snapshots of every registered HLS session (live and
+    /// completed) — the admin active-session diagnostics view's HLS input.
+    ///
+    /// Cheap and side-effect free: one registry lock pass copies the facts,
+    /// then the segment-reader permit map is read for the in-flight count.
+    /// Nothing here allocates per request on the serving path, and no token,
+    /// path, or handle escapes the service. The caller decides which
+    /// snapshots are "active" (the diagnostics view drops completed ones).
+    pub async fn session_snapshots(&self) -> Vec<HlsSessionSnapshot> {
+        /// The registry facts copied under the sessions lock; the segment
+        /// permit counts are added after the lock is released.
+        struct EntryFacts {
+            session_id: String,
+            item_id: ItemId,
+            library_id: LibraryId,
+            scope: HlsSessionScope,
+            completed: bool,
+            holds_transcode_slot: bool,
+            paused: bool,
+            transcode_pid: Option<u32>,
+            reader_count: usize,
+            reader_last_attached_at: Option<std::time::Instant>,
+            segments_served: u64,
+            source: Option<HlsSourceIdentity>,
+            start_seconds: f64,
+            tier_names: Vec<String>,
+            audio_passthrough: Option<bool>,
+            output_codec: Option<&'static str>,
+            started_at: std::time::Instant,
+            last_segment_request: std::time::Instant,
+        }
+
+        let facts: Vec<EntryFacts> = {
+            let sessions = self.sessions.lock().await;
+            sessions
+                .iter()
+                .map(|(session_id, entry)| EntryFacts {
+                    session_id: session_id.clone(),
+                    item_id: entry.item_id.clone(),
+                    library_id: entry.library_id.clone(),
+                    scope: if let Some(party_id) = &entry.party_id {
+                        HlsSessionScope::Party {
+                            party_id: party_id.clone(),
+                        }
+                    } else if entry.guest_token.is_some() {
+                        HlsSessionScope::Guest
+                    } else {
+                        HlsSessionScope::User {
+                            user_id: entry.user_id.clone(),
+                        }
+                    },
+                    completed: entry.completed,
+                    // A suspended producer has released its permits (M5), so
+                    // liveness AND an unpaused watchdog state mean the slot is
+                    // actually held.
+                    holds_transcode_slot: entry.producer_live && !entry.paused && !entry.completed,
+                    paused: entry.paused,
+                    transcode_pid: entry.transcode_pid,
+                    reader_count: entry.readers.len(),
+                    reader_last_attached_at: entry.readers.last_attached_at(),
+                    segments_served: entry.segments_served,
+                    source: entry.share_key.as_ref().map(|key| HlsSourceIdentity {
+                        modified_unix_secs: key.source.modified_ms / 1_000,
+                        size_bytes: key.source.size,
+                    }),
+                    start_seconds: entry
+                        .share_key
+                        .as_ref()
+                        .map(|key| key.start_ms as f64 / 1_000.0)
+                        .unwrap_or(0.0),
+                    tier_names: entry.tiers.iter().map(|t| t.name.to_string()).collect(),
+                    audio_passthrough: entry
+                        .share_key
+                        .as_ref()
+                        .map(|key| matches!(key.audio, lifecycle::AudioKey::Passthrough)),
+                    output_codec: entry.share_key.as_ref().map(|key| match key.output_codec {
+                        lifecycle::CodecKey::H264 => "h264",
+                        lifecycle::CodecKey::Hevc => "hevc",
+                        lifecycle::CodecKey::Av1 => "av1",
+                    }),
+                    started_at: entry.started_at,
+                    last_segment_request: entry.last_segment_request,
+                })
+                .collect()
+        };
+
+        // Read the per-session segment-reader semaphores in one pass; the map
+        // lock is held only for the counts, never across the sessions lock.
+        let segment_permits: HashMap<String, u32> = {
+            let readers = self.segment_readers.lock().await;
+            readers
+                .iter()
+                .map(|(session_id, semaphore)| {
+                    let held = MAX_SEGMENT_READERS_PER_SESSION
+                        .saturating_sub(semaphore.available_permits());
+                    (session_id.clone(), held as u32)
+                })
+                .collect()
+        };
+
+        facts
+            .into_iter()
+            .map(|fact| {
+                let last_activity_at = fact
+                    .last_segment_request
+                    .max(fact.started_at)
+                    .max(fact.reader_last_attached_at.unwrap_or(fact.started_at));
+                HlsSessionSnapshot {
+                    session_id: fact.session_id.clone(),
+                    item_id: fact.item_id,
+                    library_id: fact.library_id,
+                    scope: fact.scope,
+                    completed: fact.completed,
+                    holds_transcode_slot: fact.holds_transcode_slot,
+                    paused: fact.paused,
+                    transcode_pid: fact.transcode_pid,
+                    reader_count: fact.reader_count,
+                    segment_readers_in_flight: segment_permits
+                        .get(&fact.session_id)
+                        .copied()
+                        .unwrap_or(0),
+                    segments_served: fact.segments_served,
+                    source: fact.source,
+                    start_seconds: fact.start_seconds,
+                    tier_names: fact.tier_names,
+                    audio_passthrough: fact.audio_passthrough,
+                    output_codec: fact.output_codec,
+                    started_at: fact.started_at,
+                    last_activity_at,
+                }
+            })
+            .collect()
+    }
+
+    /// Test-only seam: register a session entry directly so the admin
+    /// diagnostics tests can exercise the view without ffmpeg. Never present
+    /// in a production build.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn register_test_session_for_diagnostics(&self, seed: HlsTestSessionSeed) {
+        let (cancel, _rx) = watch::channel(false);
+        let owner_key = match &seed.scope {
+            HlsSessionScope::User { user_id } => user_id.clone(),
+            HlsSessionScope::Party { party_id } => party_permit_key(party_id),
+            HlsSessionScope::Guest => "guest:test".to_string(),
+        };
+        let mut readers = lifecycle::ReaderTable::default();
+        for reader in 0..seed.reader_count {
+            readers.attach(
+                format!("{owner_key}:reader-{reader}"),
+                owner_key.clone(),
+                lifecycle::now(),
+            );
+        }
+        let guest_token = matches!(seed.scope, HlsSessionScope::Guest)
+            .then(|| "00000000-0000-4000-8000-000000000000".to_string());
+        let party_id = match &seed.scope {
+            HlsSessionScope::Party { party_id } => Some(party_id.clone()),
+            _ => None,
+        };
+        let user_id = match &seed.scope {
+            HlsSessionScope::User { user_id } => user_id.clone(),
+            _ => owner_key,
+        };
+        let entry = SessionEntry {
+            item_id: seed.item_id.clone(),
+            completed: seed.completed,
+            producer_live: seed.producer_live,
+            share_key: seed.source.map(|source| {
+                SessionShareKey::new(
+                    match &seed.scope {
+                        HlsSessionScope::User { .. } => ShareScope::Solo,
+                        HlsSessionScope::Party { party_id } => ShareScope::Party(party_id.clone()),
+                        HlsSessionScope::Guest => ShareScope::Guest("test".to_string()),
+                    },
+                    seed.item_id.clone(),
+                    SourceIdentity {
+                        modified_ms: source.modified_unix_secs.saturating_mul(1_000),
+                        size: source.size_bytes,
+                    },
+                    seed.start_seconds,
+                    &[],
+                    mariner_media::hls::HlsAudioMode::Reencode("aac"),
+                    mariner_media::hardware::OutputCodec::H264,
+                )
+            }),
+            tiers: Vec::new(),
+            readers,
+            user_id,
+            library_id: seed.library_id,
+            party_id,
+            guest_token,
+            started_at: std::time::Instant::now(),
+            segments_served: seed.segments_served,
+            cancel,
+            transcode_pid: seed.transcode_pid,
+            paused: seed.paused,
+            last_segment_request: std::time::Instant::now(),
+            last_grant_check: HashMap::new(),
+        };
+        self.sessions.lock().await.insert(seed.session_id, entry);
+    }
+
     /// Try to take one of `session_id`'s segment-reader permits (R3b).
     /// `None` means the session already has [`MAX_SEGMENT_READERS_PER_SESSION`]
     /// segment bodies in flight — the route answers 429 instead of opening
@@ -2194,6 +2516,9 @@ impl HlsService {
             return;
         };
         entry.last_segment_request = std::time::Instant::now();
+        // The admin diagnostics view's "segments served" — a plain in-memory
+        // counter on the lock this call already holds, never a write.
+        entry.segments_served = entry.segments_served.saturating_add(1);
     }
 
     /// Clean up expired HLS session directories and registry entries whose
@@ -2705,6 +3030,8 @@ mod tests {
                 library_id: library_id.clone(),
                 party_id,
                 guest_token: None,
+                started_at: std::time::Instant::now(),
+                segments_served: 0,
                 cancel: tx,
                 transcode_pid: None,
                 paused: false,
@@ -2739,6 +3066,8 @@ mod tests {
                 library_id: library_id.clone(),
                 party_id: None,
                 guest_token: Some(token.to_string()),
+                started_at: std::time::Instant::now(),
+                segments_served: 0,
                 cancel: tx,
                 transcode_pid: None,
                 paused: false,
@@ -3239,6 +3568,8 @@ mod tests {
                 library_id: test_library_id(),
                 party_id: None,
                 guest_token: None,
+                started_at: std::time::Instant::now(),
+                segments_served: 0,
                 cancel: tx,
                 transcode_pid: None,
                 paused: false,

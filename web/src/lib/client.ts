@@ -53,6 +53,10 @@ export const client = {
       get: (query: paths["/api/v1/admin/needs-review"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/admin/needs-review", { params: { query }, ...init }),
     },
+    sessions: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/admin/sessions", { ...init }),
+    },
     shows: {
       metadata: {
         apply: {

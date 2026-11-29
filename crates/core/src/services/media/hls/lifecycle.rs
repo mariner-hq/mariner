@@ -294,6 +294,14 @@ impl ReaderTable {
         self.readers.len()
     }
 
+    /// When the most recently attached reader attached, or `None` while no
+    /// reader is attached. A read-only diagnostics signal (the admin session
+    /// inspector's "last activity"); it never participates in lifecycle
+    /// decisions, which key off [`Self::last_reader_lapsed`].
+    pub(crate) fn last_attached_at(&self) -> Option<Instant> {
+        self.readers.values().map(|lease| lease.attached_at).max()
+    }
+
     /// Whether no reader is attached.
     pub(crate) fn is_empty(&self) -> bool {
         self.readers.is_empty()

@@ -27,7 +27,7 @@ pub use media::{
 };
 pub use ops::{
     activity_feed, backup, cache_cleaner, db_maintenance, duplicates, jobs, maintenance, schedule,
-    scheduler, settings, system, webhook,
+    scheduler, session_diagnostics, settings, system, webhook,
 };
 pub use social::{party, share};
 pub use theme::{
@@ -63,9 +63,11 @@ pub use enrichment::{
 pub use error::ServiceError;
 pub use favorite::FavoriteService;
 pub use genre::{GenreService, GenreWithCount};
+#[cfg(any(test, feature = "test-utils"))]
+pub use hls::HlsTestSessionSeed;
 pub use hls::{
     HlsService, HlsServiceError, HlsSessionInfo, HlsSessionOptions, HlsSessionOwner,
-    PlaybackRequest, StartedHlsSession,
+    HlsSessionScope, HlsSessionSnapshot, HlsSourceIdentity, PlaybackRequest, StartedHlsSession,
 };
 pub use home::{HomeFeed, HomeRow, HomeService};
 pub use image::{CachedImage, ImageResolution, ImageService, ImageServiceError};
@@ -101,10 +103,18 @@ pub use probe::{
     ProbeWorkerPool,
 };
 pub use profile::{PreferenceApplied, PreferenceValue, ProfileService};
-pub use remux::{GrowingRemux, RemuxError, RemuxRunError, RemuxRunner, RemuxService, RemuxTarget};
+pub use remux::{
+    GrowingRemux, RemuxError, RemuxJobSnapshot, RemuxRunError, RemuxRunner, RemuxService,
+    RemuxTarget,
+};
 pub use schedule::{ScanSchedule, ScheduleError, ScheduleService, SCAN_KIND};
 pub use scheduler::{builtin_jobs, JobDeps, ScanLibraryExecutor, SchedulerService};
 pub use search::{SearchResult, SearchService};
+pub use session_diagnostics::{
+    ActiveSessions, SessionCoverage, SessionDiagnostic, SessionDiagnosticsService, SessionKind,
+    SessionPermits, SessionScope, SessionServePlan, SessionServeReason, SessionSource,
+    MAX_LISTED_SESSIONS,
+};
 pub use settings::{
     EditableSettingInfo, ReadOnlySettingInfo, SettingApplied, SettingsError, SettingsService,
     SettingsSnapshot,

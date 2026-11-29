@@ -810,3 +810,284 @@ async fn admin_mount_diagnostics_reports_the_open_circuit() {
         "an open circuit must expose its next retry"
     );
 }
+
+// ---------------------------------------------------------------------------
+// O5: admin active playback-session diagnostics
+// ---------------------------------------------------------------------------
+
+/// Admin + standard viewer, one movie, one live HLS session, and one in-flight
+/// remux job. Returns the router, both tokens, and the DB keep-alive.
+async fn active_sessions_app() -> (Router, String, String, TestDb) {
+    use mariner_core::services::{HlsSessionScope, HlsSourceIdentity, HlsTestSessionSeed};
+
+    let db = test_db().await;
+    let library = seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
+    let item = seed_media_item(&db.handle, &library.id, "/media/movies/film.mkv").await;
+    seed_media_metadata(&db.handle, &item.id, "The Film").await;
+
+    let state = base_state(&db);
+    let admin = state
+        .user_service
+        .register_first_admin("admin", PASSWORD, None)
+        .await
+        .expect("register first admin");
+    state
+        .user_service
+        .create_user("viewer", PASSWORD, None, false)
+        .await
+        .expect("create standard user");
+
+    state
+        .hls_service
+        .register_test_session_for_diagnostics(HlsTestSessionSeed {
+            session_id: "0f8fad5b-d9cb-469f-a165-70867728950e".to_owned(),
+            item_id: item.id.clone(),
+            library_id: library.id.clone(),
+            scope: HlsSessionScope::User {
+                user_id: admin.id.to_string(),
+            },
+            completed: false,
+            producer_live: true,
+            paused: false,
+            transcode_pid: Some(4242),
+            reader_count: 2,
+            segments_served: 7,
+            source: Some(HlsSourceIdentity {
+                modified_unix_secs: 1_700_000_000,
+                size_bytes: 9_000_000,
+            }),
+            start_seconds: 12.5,
+        })
+        .await;
+    state
+        .remux_service
+        .register_test_in_flight(item.id, 1_234_567, 1_700_000_100, 42.0)
+        .await;
+
+    let app = create_router(state, Vec::new());
+    let admin_token = login(&app, "admin").await;
+    let viewer_token = login(&app, "viewer").await;
+    (app, admin_token, viewer_token, db)
+}
+
+#[tokio::test]
+async fn active_sessions_are_admin_only_and_report_plan_reason_and_pid() {
+    let (app, admin_token, viewer_token, _db) = active_sessions_app().await;
+
+    // Anonymous → 401, standard user → 403.
+    let anonymous = call(&app, Method::GET, "/api/v1/admin/sessions", None, None, &[]).await;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let viewer = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/sessions",
+        Some(&viewer_token),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(viewer.status(), StatusCode::FORBIDDEN);
+
+    let response = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/sessions",
+        Some(&admin_token),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+
+    assert_eq!(body["limit"], 50);
+    assert_eq!(body["total"], 2);
+    assert_eq!(body["truncated"], false);
+    assert_eq!(body["coverage"]["direct_play_sessions"], false);
+    assert_eq!(body["coverage"]["http_transcode_sessions"], false);
+    assert_eq!(body["coverage"]["offline_downloads"], false);
+
+    let sessions = body["sessions"].as_array().expect("sessions array");
+    assert_eq!(sessions.len(), 2);
+    let hls = sessions
+        .iter()
+        .find(|session| session["kind"] == "hls")
+        .expect("the HLS session is listed");
+    assert_eq!(hls["plan"], "hls");
+    assert_eq!(hls["reason"], "player_requested_adaptive_hls");
+    assert_eq!(hls["pid"], 4242);
+    assert_eq!(hls["reader_count"], 2);
+    assert_eq!(hls["segments_served"], 7);
+    assert_eq!(hls["paused"], false);
+    assert_eq!(hls["permits"]["concurrency_slot"], true);
+    assert_eq!(hls["source"]["size_bytes"], 9_000_000);
+    assert_eq!(hls["source"]["mtime_unix_secs"], 1_700_000_000);
+    assert_eq!(hls["item"]["title"], "The Film");
+    assert_eq!(hls["item"]["library_name"], "Movies");
+    assert_eq!(hls["scope"]["kind"], "user");
+    assert_eq!(hls["scope"]["username"], "admin");
+
+    let remux = sessions
+        .iter()
+        .find(|session| session["kind"] == "remux")
+        .expect("the remux job is listed");
+    assert_eq!(remux["plan"], "remux");
+    assert_eq!(remux["reason"], "container_not_directly_playable");
+    assert_eq!(remux["scope"]["kind"], "untracked");
+    assert_eq!(remux["pid"], Value::Null);
+    assert_eq!(remux["reader_count"], Value::Null);
+    assert_eq!(remux["segments_served"], Value::Null);
+    assert_eq!(remux["source"]["mtime_unix_secs"], 1_700_000_100);
+}
+
+#[tokio::test]
+async fn active_sessions_response_leaks_no_paths_tokens_or_secrets() {
+    let db = test_db().await;
+    let library = seed_library(
+        &db.handle,
+        "Movies",
+        LibraryType::Movie,
+        "/srv/media/secret",
+    )
+    .await;
+    let item = seed_media_item(&db.handle, &library.id, "/srv/media/secret/film.mkv").await;
+    seed_media_metadata(&db.handle, &item.id, "The Film").await;
+
+    let state = base_state(&db);
+    state
+        .user_service
+        .register_first_admin("admin", PASSWORD, None)
+        .await
+        .expect("register first admin");
+    state
+        .hls_service
+        .register_test_session_for_diagnostics(mariner_core::services::HlsTestSessionSeed {
+            session_id: "7c1f5f30-5b3a-4f4a-9a60-0f0e0d0c0b0a".to_owned(),
+            item_id: item.id,
+            library_id: library.id,
+            scope: mariner_core::services::HlsSessionScope::Guest,
+            completed: false,
+            producer_live: true,
+            paused: false,
+            transcode_pid: None,
+            reader_count: 1,
+            segments_served: 3,
+            source: None,
+            start_seconds: 0.0,
+        })
+        .await;
+    let app = create_router(state, Vec::new());
+    let token = login(&app, "admin").await;
+
+    let response = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/sessions",
+        Some(&token),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let raw = raw_body(response).await;
+    let text = String::from_utf8(raw).expect("JSON is UTF-8");
+    assert!(
+        !text.contains("/srv/media/secret"),
+        "raw filesystem paths must never reach the response"
+    );
+    assert!(
+        !text.contains("film.mkv"),
+        "file names must never reach the response"
+    );
+    assert!(
+        !text.contains("guest:") && !text.contains("00000000-0000-4000-8000"),
+        "the guest share token/permit key must never reach the response"
+    );
+    assert!(!text.contains("password"));
+    let body: Value = serde_json::from_str(&text).expect("body is JSON");
+    assert_eq!(body["sessions"][0]["scope"]["kind"], "guest");
+    assert_eq!(body["sessions"][0]["scope"]["user_id"], Value::Null);
+    assert_eq!(body["sessions"][0]["scope"]["party_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn active_sessions_exclude_completed_sessions_and_report_the_cap() {
+    use mariner_core::services::{HlsSessionScope, HlsTestSessionSeed, MAX_LISTED_SESSIONS};
+
+    let db = test_db().await;
+    let library = seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
+    let item = seed_media_item(&db.handle, &library.id, "/media/movies/film.mkv").await;
+    seed_media_metadata(&db.handle, &item.id, "The Film").await;
+
+    let state = base_state(&db);
+    let admin = state
+        .user_service
+        .register_first_admin("admin", PASSWORD, None)
+        .await
+        .expect("register first admin");
+    let seed = |session_id: String, completed: bool| HlsTestSessionSeed {
+        session_id,
+        item_id: item.id.clone(),
+        library_id: library.id.clone(),
+        scope: HlsSessionScope::User {
+            user_id: admin.id.to_string(),
+        },
+        completed,
+        producer_live: !completed,
+        paused: false,
+        transcode_pid: None,
+        reader_count: 1,
+        segments_served: 0,
+        source: None,
+        start_seconds: 0.0,
+    };
+    // One finished session that must not appear.
+    state
+        .hls_service
+        .register_test_session_for_diagnostics(seed(
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_owned(),
+            true,
+        ))
+        .await;
+    // More live sessions than the cap.
+    for index in 0..(MAX_LISTED_SESSIONS + 3) {
+        state
+            .hls_service
+            .register_test_session_for_diagnostics(seed(
+                format!("00000000-0000-4000-8000-{index:012}"),
+                false,
+            ))
+            .await;
+    }
+
+    let app = create_router(state, Vec::new());
+    let token = login(&app, "admin").await;
+    let response = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/sessions",
+        Some(&token),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    assert_eq!(body["total"], MAX_LISTED_SESSIONS + 3);
+    assert_eq!(body["truncated"], true);
+    assert_eq!(body["limit"], MAX_LISTED_SESSIONS);
+    assert_eq!(
+        body["sessions"].as_array().expect("sessions").len(),
+        MAX_LISTED_SESSIONS
+    );
+    let listed = body["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .filter_map(|session| session["session_id"].as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        !listed.contains(&"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+        "a completed session must not be listed"
+    );
+}
