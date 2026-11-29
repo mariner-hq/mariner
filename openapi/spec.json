@@ -3428,6 +3428,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Forbidden — the global event stream is admin-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }

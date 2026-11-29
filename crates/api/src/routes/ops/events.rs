@@ -33,6 +33,7 @@ pub fn router() -> Router<crate::AppState> {
     responses(
         (status = 200, description = "Server-sent event stream", content_type = "text/event-stream"),
         (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 403, description = "Forbidden — the global event stream is admin-only", body = ErrorBody),
     )
 )]
 pub async fn events(
