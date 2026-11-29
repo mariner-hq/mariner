@@ -1,6 +1,9 @@
 # Rust
 target/
 dist/
+# cargo-cyclonedx writes a BOM beside every crate's Cargo.toml; SBOMs are
+# release artifacts (dist/sbom), never source (ADR-104).
+*.cdx.json
 
 # Environment
 .env

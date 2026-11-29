@@ -90,6 +90,102 @@ jobs:
       - name: cargo audit
         run: bash scripts/verify/audit.sh
 
+  # Secret scan + SAST land observe-only (`continue-on-error: true`) for one
+  # release cycle. The pipeline pieces are pinned and were exercised locally,
+  # but running them inside Actions (runner temp paths, the pip venv, the
+  # gitleaks checksum step) has not been proven on a hosted runner yet, and a
+  # scanner that blocks every PR on a pipeline bug is a scanner someone
+  # disables. The measured baseline is clean -- gitleaks: full history, two
+  # pre-existing false positives allowlisted with reasons in .gitleaks.toml;
+  # semgrep: 0 findings across 645 TS/JS files. Flip both to blocking by
+  # deleting the `continue-on-error` line once a green cycle is recorded; the
+  # exit criteria and allowlist policy live in docs/deployment.md
+  # §"Supply-chain gates" (ADR-104).
+  secret-scan:
+    name: Supply chain — secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # gitleaks scans the full history, not just the diff: a credential
+          # removed by a later commit is still leaked.
+          fetch-depth: 0
+
+      - name: Install gitleaks (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          VERSION="8.30.1"
+          BASE="https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}"
+          TARBALL="gitleaks_${VERSION}_linux_x64.tar.gz"
+          mkdir -p "${RUNNER_TEMP}/bin"
+          cd "${RUNNER_TEMP}"
+          curl -sSfL -o "${TARBALL}" "${BASE}/${TARBALL}"
+          curl -sSfL -o gitleaks_checksums.txt "${BASE}/gitleaks_${VERSION}_checksums.txt"
+          grep " ${TARBALL}\$" gitleaks_checksums.txt | sha256sum -c -
+          tar -xzf "${TARBALL}" -C "${RUNNER_TEMP}/bin" gitleaks
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
+      - name: Scan git history
+        run: |
+          set -euo pipefail
+          gitleaks git --config .gitleaks.toml --redact --no-banner \
+            --report-format sarif --report-path gitleaks.sarif .
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gitleaks-sarif
+          path: gitleaks.sarif
+          if-no-files-found: warn
+          retention-days: 30
+
+  sast:
+    name: Supply chain — SAST (semgrep)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      SEMGREP_SEND_METRICS: "off"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install semgrep (pinned)
+        run: |
+          set -euo pipefail
+          python3 -m venv "${RUNNER_TEMP}/semgrep-venv"
+          "${RUNNER_TEMP}/semgrep-venv/bin/pip" install --disable-pip-version-check \
+            "semgrep==1.187.0"
+          echo "${RUNNER_TEMP}/semgrep-venv/bin" >> "$GITHUB_PATH"
+
+      # TypeScript/JavaScript only: semgrep has no Rust rule coverage today
+      # (measured: 24 rules ran, all TS/JS). Rust static analysis is clippy
+      # (the workspace gate) plus cargo-deny/cargo-audit for the supply
+      # chain -- do not read a green semgrep run as Rust coverage.
+      # ERROR severity only; registry packs are fetched at run time, metrics
+      # are off, and no Semgrep account token is used.
+      - name: Scan
+        run: |
+          set -euo pipefail
+          semgrep scan \
+            --config p/typescript \
+            --severity ERROR \
+            --error \
+            --metrics off \
+            --exclude target \
+            --exclude web/node_modules \
+            --sarif \
+            --output semgrep.sarif
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: semgrep-sarif
+          path: semgrep.sarif
+          if-no-files-found: warn
+          retention-days: 30
+
   rust-msrv:
     name: Rust — MSRV
     runs-on: ubuntu-latest

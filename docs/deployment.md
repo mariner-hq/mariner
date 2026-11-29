@@ -52,7 +52,7 @@ upstream tools (Jellyfin, Navidrome, Immich) are handled:
 
 | Who | What | Where |
 |---|---|---|
-| Producer (this repo) | `.github/workflows/publish.yml` — builds `mariner-app`, pushes `:<sha>` + `:latest` on `main`, `:vX.Y.Z` on semver tags | `ghcr.io/mariner-hq/mariner-app` |
+| Producer (this repo) | `.github/workflows/publish.yml` — builds `mariner-app`, pushes `:<sha>` + `:latest` on `main`, `:vX.Y.Z` on semver tags; scans the digest, signs it, and publishes SBOMs (§Release integrity) | `ghcr.io/mariner-hq/mariner-app` |
 | Producer (separate repo) | [`mariner-ffmpeg`](https://github.com/mariner-hq/mariner-ffmpeg) — builds the ffmpeg artifact image (manual, per ffmpeg version) | `ghcr.io/mariner-hq/mariner-ffmpeg` |
 | Consumer (separate repo) | a `docker-compose.yml` pinning an image tag (e.g. `mariner-app:v0.4.0`), plus the `MARINER_*` env block and the deploy webhook | your own repo |
 
@@ -65,6 +65,156 @@ When the ffmpeg artifact is republished, rebuild the app with **`--pull`**
 (or `pull: true` in the publish workflow): `:9.0.1` is a mutable tag, and a
 cached manifest otherwise shadows the new digest. For reproducible deploys
 pin the app image **by digest**, not just the version tag.
+
+### Release integrity (SBOM, CVE scan, signatures)
+
+Every publish (ADR-104) produces the metadata a deployment owner needs to
+verify what they run. Nothing here changes how a deployment behaves.
+
+**SBOM.** `scripts/sbom.sh` generates CycloneDX (JSON, spec 1.5) SBOMs with
+`cargo-cyclonedx` pinned to 0.5.10:
+
+| File (`dist/sbom/`) | Contents |
+|---|---|
+| `mariner-<ver>.cdx.json` | the shipped `mariner` binary's full dependency closure — every workspace crate plus its third-party crates |
+| `mariner-<ver>-workspace.tar.gz` | one SBOM per workspace member, for per-crate audits |
+| `SHA256SUMS.txt` | checksums of both files above |
+| `version.txt` | the version they were generated for |
+
+`SOURCE_DATE_EPOCH` defaults to the HEAD commit time, so the primary
+`mariner-<ver>.cdx.json` is byte-identical when regenerated from the same
+commit (the workspace tarball records file mtimes, so only its *contents* are
+stable). Locally:
+
+```bash
+cargo install cargo-cyclonedx --version 0.5.10 --locked
+bash scripts/sbom.sh                     # → dist/sbom/
+```
+
+On `vX.Y.Z` tags the files (plus `.bundle` signatures) are attached to the
+GitHub release; `main` builds keep them as workflow artifacts (90 days).
+
+**Container scan.** After the push, trivy scans the **pushed digest** and
+fails the publish on **CRITICAL/HIGH findings that have an upstream fix**
+(`--ignore-unfixed` — an advisory the base image cannot patch yet is not
+something a Mariner commit can fix, so it is reported, not gated). Accepted
+findings go in `.trivyignore.yaml`, one vulnerability id at a time, with a
+reason and an expiry date: the entry stops applying on that date and the
+finding gates again. Never widen the severity filter or drop
+`ignore-unfixed` to go green. The gate prints trivy's table into the run log;
+the machine-readable record (packages + vulnerabilities) is kept as the
+`container-scan` artifact.
+
+**Signatures (cosign keyless).** No long-lived signing key exists: cosign
+mints a short-lived Fulcio certificate from the workflow's GitHub OIDC token
+(`id-token: write`) and records the signature in Rekor. The image digest is
+signed, the workspace SBOM is attested to that digest, and each release file
+gets a keyless blob signature. Verify with the workflow as the expected
+identity:
+
+```bash
+DIGEST=sha256:<digest shown in the publish run>
+
+cosign verify "ghcr.io/mariner-hq/mariner-app@${DIGEST}" \
+  --certificate-identity-regexp '^https://github\.com/mariner-hq/mariner/\.github/workflows/publish\.yml@refs/(heads/main|tags/v.*)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+cosign verify-attestation --type cyclonedx "ghcr.io/mariner-hq/mariner-app@${DIGEST}" \
+  --certificate-identity-regexp '^https://github\.com/mariner-hq/mariner/\.github/workflows/publish\.yml@refs/(heads/main|tags/v.*)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+cosign verify-blob --bundle "mariner-<ver>.cdx.json.bundle" \
+  --certificate-identity-regexp '^https://github\.com/mariner-hq/mariner/\.github/workflows/publish\.yml@refs/tags/v.*$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  "mariner-<ver>.cdx.json"
+```
+
+If keyless signing cannot run, it must be a loud failure, never a silent
+skip: the `sign-image` job depends on the build and the CVE gate, so a green
+publish always implies a signed digest, and the `release` job fails if the
+signature bundles cannot be produced. The known blockers to check before a
+release are: Actions OIDC disabled on the repository (a GitHub Enterprise
+Server without OIDC is the unsupported case) and an org policy that strips
+`id-token: write`. Registry mirrors that cannot accept cosign's OCI
+signature tag break `sign-image` the same way.
+
+**Not covered yet.** The single-binary tarballs are checksummed by
+`scripts/release.sh` but are not signed by CI (ADR-029 keeps release
+assembly in the script); a future release workflow can reuse these exact
+cosign steps.
+
+### Supply-chain gates (CI)
+
+`ci.yml` runs two scanners next to the build gates:
+
+| Job | Tool (pinned) | Scope | Baseline on 2026-11-29 |
+|---|---|---|---|
+| `secret-scan` | gitleaks 8.30.1, checksum-verified download | full git history, not just the diff | clean after two documented allowlists (613 commits) |
+| `sast` | semgrep 1.187.0, `p/typescript`, ERROR severity | TS/JS under `web/src/` | 0 findings / 645 files |
+
+Both jobs start **observe-only** (`continue-on-error: true`): a finding is
+reported in the run and its SARIF artifact but does not fail the merge.
+Neither scanner has run on a hosted runner yet; a scanner that turns every
+PR red on a pipeline bug is a scanner someone switches off.
+
+**Flip to blocking** (delete `continue-on-error` from the job) once one
+green cycle on `main` is recorded — one job per PR, so a regression is
+attributable. The measured baselines above are clean, so the flip should be
+a no-op on current code.
+
+**Allowlists — the only sanctioned way to accept a finding:**
+
+- `.gitleaks.toml` extends the default rule set. Every entry is path-scoped
+  (never a broad regex), carries a reason, and is reviewed like code. The
+  two entries that exist cover a synthetic provider key in a unit-test
+  fixture and a gitignored agent scratch file that was committed by mistake
+  once — neither is a live credential.
+  **A real credential is rotated (see `SECURITY.md`), never allowlisted.**
+- `.trivyignore.yaml` for container findings: per vulnerability id, with a
+  `statement` and an `expired_at` date that re-arms the gate.
+- semgrep has no allowlist yet; suppress a false positive inline with
+  `# nosemgrep: <rule-id>` plus a one-line reason, which keeps it visible in
+  review instead of hiding in a config file.
+
+**What each scanner does not cover.** semgrep's rule packs have no Rust
+coverage today (the `p/rust` pack yields no rules), so the Rust server is not
+SAST-scanned — those crates are covered by `clippy` (workspace,
+`-D warnings`), `cargo-deny` (advisories, bans, licenses, sources) and
+`cargo-audit` (RustSec). gitleaks sees committed history only: an env var and
+a runtime secret are out of scope, which is why `MARINER_*` keys are never
+baked into the image.
+
+**Requirements and local runs.** The semgrep job fetches rule packs from
+semgrep.dev (network, no account token, metrics off); a network-isolated
+runner needs the packs vendored first. Same scan locally:
+
+```bash
+pip install "semgrep==1.187.0"
+semgrep scan --config p/typescript --severity ERROR --exclude target web
+
+gitleaks git --config .gitleaks.toml --redact .   # needs gitleaks 8.30.1
+```
+
+**Pinning.** The actions these gates add are pinned to full commit SHAs with
+the release tag in a trailing comment (see `publish.yml`); CLI tools are
+pinned by version (cargo-cyclonedx 0.5.10, trivy v0.70.0, gitleaks 8.30.1,
+semgrep 1.187.0), and the gitleaks tarball is checksum-verified. The
+pre-existing Docker/GitHub `@vN` pins are untouched; converting the older
+steps to SHAs plus automated bumping is follow-up work.
+
+### Multi-arch — gated on the ffmpeg artifact
+
+The published image is **linux/amd64 only**. `platforms:
+linux/amd64,linux/arm64` is deliberately absent from `publish.yml`:
+the runtime stage `COPY --from`'s a single-arch `mariner-ffmpeg` image, so an
+arm64 build would silently ship amd64 ffmpeg binaries. Enabling arm64 means,
+in order:
+
+1. publish `mariner-ffmpeg` for arm64 (per-arch tags or one manifest list),
+2. make the Dockerfile's ffmpeg pass-through stage arch-aware (the runtime
+   dependency install already gates the Intel-only packages by `TARGETARCH`),
+3. then add `platforms:` to `publish.yml` — `scripts/adr/guards/adr-104.sh`
+   fails the build if `platforms:` appears before that.
 
 ### Quick start
 
@@ -435,8 +585,9 @@ sha256sum -c SHA256SUMS.txt
 ```
 
 Every artifact also has a sidecar `…tar.gz.sha256` with its individual
-checksum. (GPG signing of artifacts is deferred -- it needs a release-key
-decision; checksums are the v1 baseline.)
+checksum. Tarballs are not signed yet (ADR-029 keeps release assembly in
+`scripts/release.sh`; the image and SBOM assets are keyless-signed in CI --
+§Release integrity).
 
 ### Supported targets
 
@@ -476,6 +627,25 @@ verifies the missing-ffmpeg error fires cleanly), and writes
 `cross` (`cargo install cross`, Docker-based -- recommended for
 `aarch64`). Targets whose toolchain is missing are **skipped with a clear
 warning**, not silently misbuilt.
+
+**Cutting a release** (order matters, manual for now):
+
+1. Move the `## [Unreleased]` entries in `CHANGELOG.md` under a new
+   `## [X.Y.Z] — YYYY-MM-DD` heading (Keep a Changelog format; the heading
+   text must match `## [X.Y.Z]` exactly -- the publish workflow extracts that
+   section as the GitHub release body).
+2. `bash scripts/release.sh --version X.Y.Z` → tarballs, checksums, notes in
+   `dist/`.
+3. `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag runs
+   `publish.yml`, which attaches the SBOM, its checksums, and the keyless
+   signatures to the GitHub release (creating it from the CHANGELOG section
+   when it does not exist yet).
+4. Upload the tarballs + `SHA256SUMS.txt` from `dist/` to that release.
+
+Step 2's tarballs are not built in CI (ADR-029), so the release stays
+incomplete until step 4 -- CI never publishes a binary it did not build.
+If `CHANGELOG.md` has no section for the tag, the workflow falls back to
+GitHub's generated notes rather than failing.
 
 ### Running the single binary
 

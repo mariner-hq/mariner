@@ -36,7 +36,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-026](026-constructors-represent-invariants.md) | Constructors represent invariants | backend | policy | policy (not machine-enforced) |
 | [ADR-027](027-services-own-one-business-capability.md) | Services own one business capability | backend | policy | policy (not machine-enforced) |
 | [ADR-028](028-api-documentation-integrity.md) | API documentation integrity | docs | accepted | `openapi-drift.sh`, `adr-028.sh` |
-| [ADR-029](029-release-packaging-two-deliberate-distribution-paths.md) | Release & packaging -- two deliberate distribution paths | release | accepted | `adr-029.sh` |
+| [ADR-029](029-release-packaging-two-deliberate-distribution-paths.md) | Release & packaging -- two deliberate distribution paths | release | amended | `adr-029.sh` |
 | [ADR-030](030-uuid-identifiers-everywhere.md) | UUID identifiers everywhere | backend | amended | `adr-030.sh` |
 | [ADR-031](031-web-ui-react-spa-with-generated-api-types.md) | Web UI --- React SPA with generated API types | frontend | accepted | `openapi-drift.sh`, `adr-031.sh` |
 | [ADR-032](032-monorepo-verification-is-change-scoped.md) | Monorepo verification is change-scoped | process | amended | `adr-032.sh` |
@@ -97,3 +97,4 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-088](088-on-demand-jobs-are-a-persisted-queue.md) | On-demand work is a persisted queue; scheduled tasks are recurrence only | backend | accepted | `tests.rs` |
 | [ADR-089](089-themes-are-declarative-packages.md) | Themes are declarative token-and-layout packages | frontend | accepted | `adr-089.sh`, `theme-package.test.ts` |
 | [ADR-103](103-write-actor-lanes-are-bounded.md) | Write-actor lanes are bounded and producers await | backend | accepted | `tests.rs` |
+| [ADR-104](104-supply-chain-controls-on-release-artifacts.md) | Supply-chain controls on release artifacts | release | accepted | `adr-104.sh` |
