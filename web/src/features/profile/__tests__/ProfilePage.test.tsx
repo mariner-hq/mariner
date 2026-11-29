@@ -173,6 +173,51 @@ describe("ProfilePage", () => {
     }
   });
 
+  it("saves a theme without reloading when the engine is disabled", async () => {
+    window.__MARINER_THEME_ENGINE__ = false;
+    themesGet.mockResolvedValue(
+      apiOk([
+        { id: "mariner-light", name: "Mariner Light", description: null, source: "builtin", active: true },
+        { id: "paper", name: "Paper", description: null, source: "builtin", active: false },
+      ]),
+    );
+    themePut.mockResolvedValue(
+      apiOk({
+        id: "p1",
+        display_name: "Alice",
+        kind: "kid",
+        theme_id: "paper",
+        avatar_key: null,
+        max_content_rating: null,
+        created_at: 0,
+        updated_at: 0,
+      }),
+    );
+    vi.mocked(useCurrentUser).mockReturnValue(
+      authSession({
+        username: "alice",
+        display_name: "Alice",
+        theme_id: "mariner-light",
+      }) as never,
+    );
+    const originalLocation = window.location;
+    const reloadMock = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { reload: reloadMock },
+    });
+    try {
+      renderWithProvider(<ProfilePage />);
+      fireEvent.click(await screen.findByRole("radio", { name: "Paper" }));
+
+      await waitFor(() => expect(themePut).toHaveBeenCalledWith({ theme_id: "paper" }));
+      expect(reloadMock).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+      delete window.__MARINER_THEME_ENGINE__;
+    }
+  });
+
   it("shows the persona and the admin-managed note", async () => {
     renderWithProvider(<ProfilePage />);
 

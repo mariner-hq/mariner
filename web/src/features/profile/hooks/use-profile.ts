@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
 import { reloadDocument } from "@/lib/navigation";
+import { useThemeEngineEnabled } from "@/features/theming/hooks/use-theme";
 import { authKeys, profileKeys } from "@/lib/query-keys";
 import { useCurrentUser } from "@/hooks/use-auth";
 import type { components } from "@/types/api";
@@ -32,11 +33,19 @@ export function useUpdateProfile() {
  *  reload is deliberate: the theme is resolved by the server's boot payload
  *  before first paint, so it must be re-fetched through that boundary. */
 export function useSetMyTheme() {
+  const queryClient = useQueryClient();
+  const engineEnabled = useThemeEngineEnabled();
   return useMutation<ProfileResponse, ApiErrorBody, UpdateThemeRequest>({
     mutationFn: async (body) => assertOk(await client.me.theme.put(body)),
     onSuccess: () => {
-      // The reload discards the cache; invalidating first only aborts a fetch.
-      reloadDocument();
+      if (engineEnabled) {
+        // The reload discards the cache; invalidating first only aborts a fetch.
+        reloadDocument();
+        return;
+      }
+      // Engine disabled: store the preference, but a reload would repaint the
+      // same default and throw away the page for no visible change.
+      void queryClient.invalidateQueries({ queryKey: authKeys.me });
     },
   });
 }
