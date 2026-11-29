@@ -5,6 +5,8 @@
 
 mod collection_members;
 mod cursor;
+mod filters;
+mod keyset;
 mod model;
 mod repo;
 
