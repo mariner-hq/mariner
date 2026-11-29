@@ -76,6 +76,10 @@ graph TD
         BENCH[Scan + marker corpus tools]
     end
 
+    subgraph "crates/mariner-chaos -- dev harness (R5)"
+        CHAOS[Deterministic fault injection]
+    end
+
     subgraph "leaf crates"
         DB[mariner-db<br/>models, repos, write actor, pool init]
         PROVIDERS[mariner-providers<br/>external content providers]
@@ -124,6 +128,8 @@ graph TD
     BENCH --> MEDIA
     BENCH --> MARKERS
     BENCH --> NAMING
+    CHAOS --> SERVICES
+    CHAOS --> DB
     ROUTER --> SPA
     SPEC --> APICLIENT
 
@@ -146,6 +152,7 @@ graph TD
 | `api` | `mariner-core` only | other leaves, core's `boot` |
 | `mariner` | `api`, `mariner-core` | other leaves |
 | `mariner-bench` | core + leaves it needs | — |
+| `mariner-chaos` | `mariner-core`, `mariner-db` | production use (manual/scheduled dev harness) |
 
 `api` reaches the database only through services; `mariner-core` re-exports
 model **types** at its root by name, and exposes repository functions only
@@ -1409,7 +1416,12 @@ admin diagnostics route `GET /api/v1/admin/library-mounts` exposes
 state/last error/next probe. The R5 acceptance gate is still a FUSE-based hung
 mount (a kernel-blocked directory operation with every other library staying
 responsive); the shipped tests use an injected fake probe and do not fake that
-chaos run.
+chaos run. The first deterministic chaos slice — shutdown reaping, fake-ffmpeg
+SIGKILL tombstoning, source unlink, stalled-reader isolation, write-burst
+backpressure, and a 20-disconnect fd/task check — lives in
+`crates/mariner-chaos` and is documented in `docs/chaos.md`; it is a
+manual/scheduled tool, not a blocking PR gate, and the FUSE run remains the R5
+acceptance gate.
 
 **Library write safety (ADR-105):** with default config, scan, probe, and
 enrichment never create, modify, delete, or chmod anything under a library

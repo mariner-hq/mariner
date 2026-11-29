@@ -85,6 +85,7 @@
 - MAR-039 / MAR-040 — Docker packaging + single-binary build pipeline
 - MAR-048 — Webhooks / activity feed
 - MAR-123 — HLS session lifecycle
+- R5 chaos harness (first slice, 2026-11-29): `crates/mariner-chaos` + `scripts/chaos.sh` — deterministic fault injection for graceful-shutdown child reaping, fake-ffmpeg SIGKILL tombstoning, source unlink mid-remux, stalled-reader isolation, bounded write-burst backpressure, and 20 simultaneous disconnects (pid/fd/task checks). Manual/scheduled only (scenarios `#[ignore]`d, not a PR gate); the full R5 matrix and the remaining FUSE/hardware cases are in `docs/chaos.md`.
 - MAR-124 — HLS pause watchdog (SIGSTOP/SIGCONT)
 - MAR-125 — HLS full-GPU ladder fixed for 10-bit HEVC (`scale_vaapi` nv12) + non-VAAPI codec gate + AV1 decode-capability probe
 - MAR-127 — HLS audio passthrough default flipped off (Chrome-safe; opt-in whitelist)

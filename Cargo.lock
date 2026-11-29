@@ -1776,6 +1776,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mariner-chaos"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "libc",
+ "mariner-core",
+ "mariner-db",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "mariner-compat-jellyfin"
 version = "0.1.0"
 dependencies = [
