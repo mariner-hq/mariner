@@ -3,7 +3,6 @@
 # fails on an unregistered or stale entry.
 async-trait: reviewed workspace dependency
 axum: reviewed workspace dependency
-filetime: reviewed workspace dependency
 futures-util: reviewed workspace dependency
 http: reviewed workspace dependency
 libc: reviewed workspace dependency
@@ -14,6 +13,7 @@ rusqlite: reviewed workspace dependency
 serde: reviewed workspace dependency
 serde_json: reviewed workspace dependency
 sqlx: reviewed workspace dependency
+subtle: constant-time comparison for OIDC CSRF state
 tempfile: reviewed workspace dependency
 thiserror: reviewed workspace dependency
 tokio: reviewed workspace dependency
