@@ -16,7 +16,11 @@
 //! * Export is deliberately a standalone function callable on demand.
 //!   It is **not** wired into the scanner or any automatic trigger — export
 //!   writes files into the user's media library, which is a
-//!   human-in-the-loop action.
+//!   human-in-the-loop action. It must stay unwired until a production caller
+//!   implements the library-write contract: an explicit default-off opt-in, a
+//!   canonicalized target, containment to the item's own directory under the
+//!   canonical library root, and a test for each. `scripts/adr/guards/adr-105.sh`
+//!   fails the build if a caller appears first.
 //! * [`export`] requires the caller to supply the target path. The helper
 //!   [`nfo_path_for`] derives the deterministic path (`same_dir/same_stem.nfo`)
 //!   from a media item's path — use it rather than constructing paths manually
@@ -226,6 +230,13 @@ pub fn import(nfo_path: &Path) -> Result<ProviderMetadata, NfoError> {
 /// NFO XML file. The caller is responsible for providing the correct path
 /// — use [`nfo_path_for`] to derive it deterministically from a media
 /// item's path.
+///
+/// **Not wired into production.** Library roots are read-only by default.
+/// Any production caller must gate this behind an explicit, default-off
+/// opt-in, canonicalize both the library root and the target, and refuse any
+/// target that is not a direct child of the canonical root and of the item's
+/// own directory before calling `export`. Until that caller and its tests
+/// exist, `scripts/adr/guards/adr-105.sh` keeps this function unwired.
 ///
 /// # Errors
 ///
