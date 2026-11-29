@@ -5,7 +5,7 @@ area: backend
 date: 2026-10-04
 status: accepted
 enforced_by:
-  - crates/core/src/services/catalog/library.rs
+  - crates/core/src/services/catalog/libraries/library.rs
 ---
 
 # ADR-083: Items without usable metadata are hidden from user-facing listings
@@ -44,4 +44,4 @@ must pay for an item that has nothing to show.
 
 ## Enforcement
 
-- `crates/core/src/services/catalog/library.rs` — the tests that prove this decision.
+- `crates/core/src/services/catalog/libraries/library.rs` — the tests that prove this decision.

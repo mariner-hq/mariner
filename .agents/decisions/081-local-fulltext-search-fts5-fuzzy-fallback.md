@@ -5,7 +5,7 @@ area: backend
 date: 2026-10-04
 status: accepted
 enforced_by:
-  - crates/api/src/routes/catalog/search.rs
+  - crates/api/src/routes/catalog/item/search.rs
 ---
 
 # ADR-081: Local full-text search — SQLite FTS5 with a fuzzy fallback
@@ -82,4 +82,4 @@ This ADR removes the deferral.
 
 ## Enforcement
 
-- `crates/api/src/routes/catalog/search.rs` — the tests that prove this decision.
+- `crates/api/src/routes/catalog/item/search.rs` — the tests that prove this decision.

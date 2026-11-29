@@ -5,7 +5,7 @@ area: backend
 date: 2026-10-04
 status: amended
 enforced_by:
-  - crates/api/src/routes/catalog/browse.rs
+  - crates/api/src/routes/catalog/item/browse.rs
 ---
 
 # ADR-066: `LibraryItem` — browse surfaces return structured, tagged entries
@@ -48,4 +48,4 @@ say *which* show and season it is recommending.
 
 ## Enforcement
 
-- `crates/api/src/routes/catalog/browse.rs` — the tests that prove this decision.
+- `crates/api/src/routes/catalog/item/browse.rs` — the tests that prove this decision.
