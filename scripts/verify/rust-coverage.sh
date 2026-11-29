@@ -6,15 +6,17 @@ command -v cargo-llvm-cov >/dev/null 2>&1 || {
   exit 1
 }
 
-# The gate measures testable library code. Binary wiring (crates/mariner) and the
-# bench harness have no unit-test target, are ~0% covered by design, and would
-# otherwise make the global percentage environment-dependent. Excluded paths are
-# still reported in the per-file table; only the gate ignores them.
+# The gate measures testable library code. Binary wiring (crates/mariner), the
+# bench harness, and the R5 chaos harness have no unit-test target (the chaos
+# scenarios are #[ignore]d because they are a manual/scheduled tool), are ~0%
+# covered by design, and would otherwise make the global percentage
+# environment-dependent. Excluded paths are still reported in the per-file
+# table; only the gate ignores them.
 #
 # Anchor on the crate path, never on the workspace directory: CI checks out under
 # /home/runner/work/mariner/mariner, so a bare `/mariner/` pattern would exclude
 # every file and report a zero-total table.
-IGNORE='(^|/)crates/mariner(-bench)?/'
+IGNORE='(^|/)crates/(mariner|mariner-bench|mariner-chaos)/'
 MIN_REGIONS=84
 MIN_FUNCTIONS=77
 MIN_LINES=85

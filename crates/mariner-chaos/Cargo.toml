@@ -1,0 +1,30 @@
+[package]
+name = "mariner-chaos"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+rust-version.workspace = true
+
+# R5 failure-injection harness. This is a scheduled/manual tool, not a
+# production crate: it is deliberately not wired into the blocking verify
+# gates (its scenarios are `#[ignore]`d; run `bash scripts/chaos.sh`).
+[dependencies]
+mariner-core = { path = "../core" }
+mariner-db = { path = "../db" }
+futures-util = { workspace = true }
+libc = { workspace = true }
+sqlx = { workspace = true, features = ["migrate", "macros"] }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = [
+    "rt",
+    "rt-multi-thread",
+    "macros",
+    "fs",
+    "time",
+    "process",
+    "sync",
+] }
+
+[lints]
+workspace = true

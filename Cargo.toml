@@ -13,6 +13,7 @@ members = [
     "crates/compat-jellyfin",
     "crates/mariner",
     "crates/mariner-bench",
+    "crates/mariner-chaos",
 ]
 
 [workspace.package]
