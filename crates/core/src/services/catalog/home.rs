@@ -25,9 +25,10 @@
 
 use std::collections::HashMap;
 
-use crate::services::browse::{BrowseService, EnrichedItem, EpisodeArtSource, LibraryItem};
+use crate::services::browse::{BrowseService, LibraryItem};
 use crate::services::error::ServiceError;
 use crate::services::favorite::FavoriteService;
+use crate::services::item::{EnrichedItem, EpisodeArtSource, ItemService};
 use crate::services::library::{LibraryService, LibraryWithCount};
 use crate::services::playback::PlaybackService;
 use crate::services::viewer::Viewer;
@@ -121,6 +122,7 @@ pub struct UpNextEntry {
 pub struct HomeService {
     library: LibraryService,
     browse: BrowseService,
+    item: ItemService,
     playback: PlaybackService,
     favorite: FavoriteService,
     /// The profile-preference lookup reads from here directly (the composed
@@ -159,12 +161,14 @@ impl HomeService {
         pool: SqlitePool,
         library: LibraryService,
         browse: BrowseService,
+        item: ItemService,
         playback: PlaybackService,
         favorite: FavoriteService,
     ) -> Self {
         Self {
             library,
             browse,
+            item,
             playback,
             favorite,
             pool,
@@ -293,7 +297,7 @@ impl HomeService {
             .await?;
         let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id.clone()).collect();
         let continue_watching: Vec<EnrichedItem> = self
-            .browse
+            .item
             .get_items_in_order(item_ids, Some(user_id.clone()))
             .await?
             .into_iter()
@@ -320,7 +324,7 @@ impl HomeService {
             .map(|entry| entry.item_id.clone())
             .collect();
         let mut enriched: HashMap<ItemId, EnrichedItem> = self
-            .browse
+            .item
             .get_items_in_order(recommendation_ids, Some(user_id.clone()))
             .await?
             .into_iter()
@@ -344,20 +348,20 @@ impl HomeService {
         // Resolve each flat rail's episode → season → show poster fallback in one
         // batched pass per rail, so the response needs no follow-up requests.
         let continue_context = self
-            .browse
+            .item
             .resolve_episode_show_context(&continue_watching)
             .await?;
         let artwork = HomeArtwork {
             continue_watching: self
-                .browse
+                .item
                 .resolve_episode_poster_fallback(&continue_watching)
                 .await?,
             up_next: self
-                .browse
+                .item
                 .resolve_episode_poster_fallback(up_next.iter().map(|entry| &entry.item))
                 .await?,
             favorites: self
-                .browse
+                .item
                 .resolve_episode_poster_fallback(&favorites)
                 .await?,
         };
@@ -433,6 +437,7 @@ mod tests {
     use super::*;
     use crate::services::browse::BrowseService;
     use crate::services::favorite::FavoriteService;
+    use crate::services::item::ItemService;
     use crate::services::library::LibraryService;
     use crate::services::playback::PlaybackService;
     use crate::test_support::{self, TestDb};
@@ -442,6 +447,7 @@ mod tests {
             db.pool.clone(),
             LibraryService::new(db.pool.clone()),
             BrowseService::new(db.pool.clone()),
+            ItemService::new(db.pool.clone()),
             PlaybackService::new(db.pool.clone()),
             FavoriteService::new(db.pool.clone()),
         )

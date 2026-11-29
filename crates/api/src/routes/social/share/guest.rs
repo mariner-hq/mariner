@@ -97,7 +97,7 @@ pub(crate) async fn get_share_scope(
         ShareScope::Item => {
             let item_id = token.item_id.ok_or(ModelError::ShareTokenScopeMismatch)?;
             let item = state
-                .browse_service
+                .item_service
                 .get_item(item_id, None, None, false)
                 .await?;
             Ok(Json(GuestShareResponse::for_item(
@@ -255,7 +255,7 @@ pub(crate) async fn get_share_item(
         .await?;
 
     let item = state
-        .browse_service
+        .item_service
         .get_item(item_id, None, None, false)
         .await?;
     Ok(Json(ItemResponse::from_enriched(&item)))
@@ -376,7 +376,7 @@ pub(crate) async fn get_guest_technical_info(
         .await?;
 
     let detail = state
-        .browse_service
+        .technical_info_service
         .get_technical_info(item_id, None, None, false)
         .await?;
     match detail {

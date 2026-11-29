@@ -19,7 +19,7 @@ pub mod theme;
 // the type façade below are unaffected by the regrouping.
 pub use catalog::{
     browse, collection, enrichment, favorite, genre, home, image, item, library, mount_health,
-    music, overrides, person, search, show, smart_playlist,
+    music, overrides, person, search, show, smart_playlist, technical_info,
 };
 pub use identity::{access, auth, device, oidc, parental, profile, user, viewer};
 pub use media::{
@@ -121,6 +121,7 @@ pub use system::{
     CacheDir, LibraryStorage, NeedsReviewKind, NeedsReviewPage, OidcStatus, StorageDirs,
     SystemCounts, SystemService,
 };
+pub use technical_info::TechnicalInfoService;
 pub use transcode::{TranscodeProfile, TranscodeService};
 pub use trickplay::{
     TrickplayGenerateReport, TrickplayPoolStatus, TrickplayService, TrickplayServiceError,

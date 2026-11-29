@@ -6,8 +6,8 @@
 //! every payload and the optional image cache service.
 
 use mariner_core::services::{
-    AuthService, BrowseService, FavoriteService, ImageService, LibraryService, PlaybackService,
-    ShowService, StreamService, UserService,
+    AuthService, BrowseService, FavoriteService, ImageService, ItemService, LibraryService,
+    PlaybackService, ShowService, StreamService, TechnicalInfoService, UserService,
 };
 use mariner_core::WriteActorHandle;
 use sqlx::SqlitePool;
@@ -31,6 +31,8 @@ pub struct JellyfinState {
     pub(crate) auth: AuthService,
     pub(crate) users: UserService,
     pub(crate) browse: BrowseService,
+    pub(crate) items: ItemService,
+    pub(crate) technical: TechnicalInfoService,
     pub(crate) libraries: LibraryService,
     pub(crate) shows: ShowService,
     pub(crate) favorites: FavoriteService,
@@ -52,6 +54,8 @@ impl JellyfinState {
             auth: AuthService::new(pool.clone()),
             users: UserService::new(pool.clone()),
             browse: BrowseService::new(pool.clone()),
+            items: ItemService::new(pool.clone()),
+            technical: TechnicalInfoService::new(pool.clone()),
             libraries: LibraryService::new(pool.clone()),
             shows: ShowService::new(pool.clone()),
             favorites: FavoriteService::new(pool.clone()),
@@ -71,6 +75,7 @@ impl JellyfinState {
         self.write_actor = Some(handle.clone());
         self.auth = self.auth.with_write_actor(handle.clone());
         self.users = self.users.with_write_actor(handle.clone());
+        self.items = self.items.with_write_actor(handle.clone());
         self.libraries = self.libraries.with_write_actor(handle.clone());
         self.favorites = self.favorites.with_write_actor(handle.clone());
         self.playback = self.playback.with_write_actor(handle.clone());

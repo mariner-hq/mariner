@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::{BrowseService, ItemService};
+use mariner_core::services::ItemService;
 use mariner_core::ItemId;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -37,7 +37,7 @@ pub fn router() -> Router<crate::AppState> {
     tag = "items"
 )]
 pub async fn get_item(
-    State(service): State<BrowseService>,
+    State(service): State<ItemService>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<ItemResponse>, ApiError> {
@@ -167,14 +167,14 @@ mod tests {
         let mut state =
             crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         state = state.with_item_service(
-            ItemService::new(
-                db.pool.clone(),
-                subtitle_dir.path().to_path_buf(),
-                trickplay_dir.path().to_path_buf(),
-                images_dir.path().to_path_buf(),
-                remux_dir.path().to_path_buf(),
-            )
-            .with_write_actor(db.handle.clone()),
+            ItemService::new(db.pool.clone())
+                .with_cache_cleaner(mariner_core::services::CacheCleaner::new(
+                    subtitle_dir.path().to_path_buf(),
+                    trickplay_dir.path().to_path_buf(),
+                    images_dir.path().to_path_buf(),
+                    remux_dir.path().to_path_buf(),
+                ))
+                .with_write_actor(db.handle.clone()),
         );
         let admin = state
             .user_service
