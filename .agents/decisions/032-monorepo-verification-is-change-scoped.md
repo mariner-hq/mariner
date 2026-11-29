@@ -18,9 +18,14 @@ runnable script so local and CI runs cannot drift.
 - `scripts/verify.sh` detects the changed paths and runs only the relevant
   gates. Scope classes: `rust`, `web`, `bridge` (API surface), `docs`.
 - Each gate lives in `scripts/verify/<gate>.sh` and can be run alone:
-  `rust-check`, `rust-fmt`, `rust-clippy`, `rust-test`, `guards`,
-  `crate-graph`, `web-typecheck`, `web-lint`, `web-test`, `web-build`,
-  `openapi-drift`, `rust-coverage`, `web-coverage`.
+  `rust-check`, `rust-fmt`, `rust-clippy`, `rust-test`, `rust-nextest`,
+  `guards`, `crate-graph`, `web-typecheck`, `web-lint`, `web-test`,
+  `web-build`, `openapi-drift`, `rust-coverage`, `web-coverage`.
+- The plain Rust test gate uses `cargo-nextest` when it is installed and falls
+  back to `rust-test` (`cargo test --workspace`) when it is not; the two cover
+  the same tests (nextest runs doc-tests separately). `--all` and CI run the
+  coverage gate, which selects the same runner internally, so the suite is
+  never executed twice.
 - Rust-only changes run the Rust gates. Web-only changes run the web gates.
   API/OpenAPI changes run the Rust gates, `openapi-drift`, and web
   typecheck+lint.
@@ -35,6 +40,9 @@ runnable script so local and CI runs cannot drift.
 - CI runs each gate as its own job (GitHub-hosted; runner minutes are not a
   constraint), including the coverage floors. Every CI job invokes the same
   `scripts/verify/*.sh` entry point a contributor runs locally.
+- Slow, noisy, or nightly-only depth checks are scheduled and non-gating
+  (`.github/workflows/miri.yml`, `.github/workflows/benchmarks.yml`): Miri and
+  criterion never block a pull request and are never timing gates.
 - Change scoping must never skip a gate relevant to the changed behavior.
 
 ## Enforcement

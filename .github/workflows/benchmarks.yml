@@ -1,0 +1,61 @@
+# Micro-benchmarks — criterion, report-only.
+#
+# NON-GATING. Timing on shared GitHub runners is noisy and a wall-clock
+# assertion blocks PRs on the runner's mood, so this workflow is scheduled and
+# manual-dispatch only. It exists to keep the harness compiling and to record a
+# periodic trend; the merge-relevant performance process is ADR-009 (record
+# numbers in docs/benchmarks.md before/after a perf-sensitive change), and a
+# human reads the diff.
+#
+# Baseline format: criterion writes one directory per benchmark under
+# target/criterion/<group>/<benchmark>/<baseline>/, with `estimates.json` as
+# the machine-readable summary (median, mean, slope, MAD, R2). The scheduled
+# run saves under the `scheduled` baseline and uploads the tree as an
+# artifact; committed numbers live in docs/benchmarks.md. See docs/testing.md.
+name: Micro-benchmarks (scheduled, non-gating)
+
+on:
+  schedule:
+    # Mondays 03:43 UTC.
+    - cron: "43 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: benchmarks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  criterion:
+    name: Criterion — ${{ matrix.bench }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - bench: filename_parse
+            package: mariner-bench
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: criterion
+
+      - name: Run bench (report-only)
+        run: |
+          set -euo pipefail
+          cargo bench -p "${{ matrix.package }}" --bench "${{ matrix.bench }}" \
+            -- --save-baseline scheduled
+
+      - name: Upload baseline
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: criterion-${{ matrix.bench }}
+          path: target/criterion
+          if-no-files-found: warn
+          retention-days: 90

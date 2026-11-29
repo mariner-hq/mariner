@@ -26,6 +26,14 @@ tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "fs",
 # Seed factories / in-memory migrated pool, from db's test-utils.
 mariner-db = { path = "../db", features = ["test-utils"] }
 tempfile = { workspace = true }
+# Report-only micro-benchmarks; see benches/filename_parse.rs and docs/testing.md.
+criterion = { workspace = true }
+
+# criterion owns the bench harness (main), so cargo must not wrap it in the
+# default libtest main.
+[[bench]]
+name = "filename_parse"
+harness = false
 
 [lints]
 workspace = true

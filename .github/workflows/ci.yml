@@ -317,8 +317,13 @@ jobs:
       - name: Build
         run: bash scripts/verify/web-build.sh
 
-  rust-coverage:
-    name: Rust — tests + coverage
+  # T5: the Rust test job. nextest is installed pinned and drives the coverage
+  # gate (`cargo llvm-cov nextest`), so the workspace suite is instrumented and
+  # executed exactly once per run -- not once for tests and again for coverage.
+  # nextest does not run doc-tests; rust-coverage.sh runs those separately. The
+  # `cargo test` fallback for contributors is scripts/verify/rust-test.sh.
+  rust-nextest:
+    name: Rust — tests (nextest) + coverage
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -327,10 +332,13 @@ jobs:
           components: llvm-tools-preview
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-llvm-cov
+          # cargo-nextest is pinned: its runner semantics (leak detection,
+          # process-per-test, summary format) move between releases, and the
+          # gate should not change under the repo.
+          tool: cargo-llvm-cov,cargo-nextest@0.9.152
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rust-coverage
+          shared-key: rust-nextest
       - name: Tests + coverage
         run: bash scripts/verify/rust-coverage.sh
 

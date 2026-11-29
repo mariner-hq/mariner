@@ -83,11 +83,12 @@ not touch. Don't reach for nightly features without an ADR justifying it.
 `scripts/verify.sh` auto-scopes to the packages your change touches
 (ADR-032) and runs independent gates in parallel. Each gate is its own
 script under `scripts/verify/` (`rust-check`, `rust-fmt`, `rust-clippy`,
-`rust-test`, `guards`, `crate-graph`, `web-typecheck`, `web-lint`,
-`web-test`, `web-build`, `openapi-drift`, `rust-coverage`, `web-coverage`)
-and can be run alone. Use
+`rust-test`, `rust-nextest`, `guards`, `crate-graph`, `web-typecheck`,
+`web-lint`, `web-test`, `web-build`, `openapi-drift`, `rust-coverage`,
+`web-coverage`) and can be run alone. Use
 `--only=`, `--skip=`, `--serial`, or `--all` as needed. CI runs each gate
-as its own job through the same scripts.
+as its own job through the same scripts. Miri and criterion are scheduled,
+non-gating workflows — see `docs/testing.md`.
 
 ## Before writing any code
 1. Check `.agents/context.md` if present (agent-local, gitignored); the tracked state is
@@ -205,11 +206,13 @@ are touched (ADR-032), runs the relevant gates in parallel, and every gate
 is independently runnable from `scripts/verify/`. The gates are:
 
 - Rust changes (`crates/`, `migrations/`, …) → cargo check/fmt/clippy/test
+  (`test` = nextest when installed, `cargo test` fallback)
 - Web changes (`web/`)                         → pnpm typecheck/lint/test/build
 - API-surface changes (`crates/api/`, `openapi/`) → cargo gates +
   `openapi-drift` + web typecheck/lint. Regenerate BEFORE verifying
   (`bash bin/gen-openapi.sh && cd web && pnpm run codegen`) — ADR-031
 - Coverage (`--all` / CI)                       → rust-coverage + web-coverage (these run the tests; the plain test gates are scoped/local)
+- Scheduled, non-gating depth                  → Miri + criterion workflows (never PR-blocking; `docs/testing.md`)
 - Docs/infra-only changes                      → ADR guards only
 
 `bash scripts/verify.sh --all` runs the full gate (release, or a change
