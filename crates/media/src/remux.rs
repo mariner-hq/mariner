@@ -163,7 +163,20 @@ impl RemuxRunner for FfmpegRemuxRunner {
         let status = tokio::select! {
             res = child.wait() => res.map_err(|e| RemuxRunError::SpawnError(e.to_string()))?,
             _ = cancel.cancelled() => {
-                let _ = child.kill().await;
+                // Shutdown / re-anchor: SIGTERM first so ffmpeg closes the
+                // partial MP4, then a bounded SIGKILL, then a bounded reap.
+                // The stderr drain is still awaited below so the runner never
+                // leaves a task behind.
+                let stopped =
+                    crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY)
+                        .await;
+                let _ = stderr_task.await;
+                if !stopped.is_reaped() {
+                    tracing::warn!(
+                        outcome = ?stopped,
+                        "remux child could not be reaped during cancellation"
+                    );
+                }
                 return Err(RemuxRunError::Cancelled);
             }
         };

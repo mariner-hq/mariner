@@ -153,6 +153,11 @@ async fn run() {
 
     let (reload_handle, telemetry_guard) = init_tracing(&config);
 
+    // R1: the root cancellation path for long-lived media work. Every child
+    // owner (HLS producer, remux, direct transcode, download, probe) observes
+    // this token and is awaited by the graceful-shutdown sequence below.
+    let media_shutdown = mariner_core::shutdown::ShutdownCoordinator::new();
+
     // Warn (not fail) when the built SPA is missing — a dev workflow runs the
     // Vite dev server instead and never builds web/dist.
     let spa_index = std::path::Path::new(api::SPA_STATIC_DIR).join("index.html");
@@ -607,6 +612,11 @@ async fn run() {
     )
     .with_config_management(config_store.clone(), settings_service)
     .with_hardware_if(direct_transcode_mech, encode_device);
+    // R1: a direct transcode's child must stop even when its HTTP response is
+    // no longer being polled during the drain.
+    state.transcode_service = state
+        .transcode_service
+        .with_shutdown(media_shutdown.clone());
     // Per-library mount circuit breaker: fail fast on a hung/dead mount and
     // bound probes. Shared by browse (503 when offline) and the scanner
     // (probe before a walk).
@@ -696,6 +706,7 @@ async fn run() {
             write_actor_handle.clone(),
         )
         .with_events(events.clone())
+        .with_shutdown(media_shutdown.clone())
         .with_per_probe_timeout(std::time::Duration::from_secs(
             config.enrichment.probe_timeout_seconds,
         ));
@@ -784,11 +795,13 @@ async fn run() {
     // Wire the HLS service with the configured cache dir + TTL and the
     // resolved `[hardware]` encoder (the AppState default is./data/hls,
     // software-only).
-    state = state.with_hls(wire_hls_service(&config, hls_encoder, av1_hw_decode));
+    state = state.with_hls(
+        wire_hls_service(&config, hls_encoder, av1_hw_decode).with_shutdown(media_shutdown.clone()),
+    );
 
     // Wire the remux (Direct Stream) service from `[remux]` — the AppState
     // default is./data/remux with the stock concurrency/TTL.
-    state = state.with_remux(wire_remux_service(&config));
+    state = state.with_remux(wire_remux_service(&config).with_shutdown(media_shutdown.clone()));
 
     // Wire the local artwork cache — the fetch-through proxy routes
     // and the enrichment prefetch hook. A client-build failure here means the
@@ -1196,7 +1209,29 @@ async fn run() {
     .with_graceful_shutdown(async move {
         shutdown_signal().await;
         tracing::info!("shutdown signal received — draining the job queue");
+        // A second SIGTERM/SIGINT skips the bounded teardown and exits now.
+        // Docker sends SIGKILL after its stop grace; this gives an operator an
+        // explicit escape hatch on a slow or hung teardown.
+        tokio::spawn(async {
+            shutdown_signal().await;
+            tracing::warn!("second shutdown signal — exiting immediately");
+            std::process::exit(1);
+        });
+        // Sequence: stop the queue (which cancels running jobs), cancel and
+        // cull media children with a bounded grace, then stop the single
+        // SQLite writer and checkpoint the WAL. Children never write the
+        // database, but keeping them ahead of the writer means no worker can
+        // enqueue new write work while the actor is draining.
         queue_for_shutdown.shutdown().await;
+        let report = media_shutdown
+            .shutdown(mariner_core::shutdown::DEFAULT_SHUTDOWN_GRACE)
+            .await;
+        tracing::info!(
+            finished = report.finished,
+            aborted = report.aborted,
+            abandoned = report.abandoned,
+            "media children stopped"
+        );
         // Stop accepting writes, let the actor drain its queued batch, then
         // checkpoint. A hung write must not block shutdown forever.
         write_actor_handle.shutdown();

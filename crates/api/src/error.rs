@@ -279,6 +279,11 @@ impl From<TranscodeServiceError> for ApiError {
                     ApiError::Internal(inner.to_string())
                 }
                 TranscodeError::TranscodeFailed { .. } => ApiError::Internal(inner.to_string()),
+                // Only reachable while the process is shutting down: the
+                // session's child was stopped before any bytes were streamed.
+                TranscodeError::Cancelled => {
+                    ApiError::ServiceUnavailable("the server is shutting down".into())
+                }
             },
             TranscodeServiceError::UnsupportedTarget(msg) => {
                 ApiError::UnprocessableEntity(format!("unsupported transcode target: {msg}"))
@@ -289,9 +294,14 @@ impl From<TranscodeServiceError> for ApiError {
 
 impl From<RemuxError> for ApiError {
     fn from(e: RemuxError) -> Self {
-        // Every remux failure is a server-side problem (ffmpeg missing/failed,
-        // fs error) — never a client mistake, so 500 with the detail.
-        ApiError::Internal(e.to_string())
+        match e {
+            RemuxError::ShuttingDown => {
+                ApiError::ServiceUnavailable("the server is shutting down".into())
+            }
+            // Every other remux failure is a server-side problem (ffmpeg
+            // missing/failed, fs error) — never a client mistake, so 500.
+            other => ApiError::Internal(other.to_string()),
+        }
     }
 }
 
@@ -319,6 +329,9 @@ impl From<HlsServiceError> for ApiError {
             ),
             // Unknown session, or one owned by another user — 404 either way
             // so the endpoint never confirms whether a session exists.
+            HlsServiceError::ShuttingDown => {
+                ApiError::ServiceUnavailable("the server is shutting down".into())
+            }
             HlsServiceError::SessionNotFound(id) => {
                 ApiError::NotFound(format!("HLS session not found: {id}"))
             }

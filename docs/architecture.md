@@ -984,6 +984,27 @@ sequenceDiagram
 
 **Inbound limits (R8):** the router pins three explicit bounds instead of relying on framework defaults. Request bodies are capped at 2 MiB by `DefaultBodyLimit` -- JSON/config payloads only, since media bytes always travel in responses, so Range/stream/HLS routes are unaffected and an oversized body is rejected with 413 while it is still arriving. The non-streaming sub-router carries a 30 s per-request timeout (tower-http; timed-out requests get 408). `GET /api/v1/events` admits at most 64 concurrent SSE subscribers: each stream holds a permit for its lifetime, and the next caller gets 503 with `Retry-After: 5`. The timeout wraps only the buffered sub-router; streaming, HLS, download, subtitle, backup and SSE modules are merged outside it, so no long-lived response can be cut off. Connection/header/rate limits stay the reverse proxy's job (see `docs/remote-access.md` §2.4).
 
+**Graceful shutdown (R1, 2026-11-29):** SIGTERM/Ctrl-C runs one ordered
+sequence, each stage bounded. (1) `QueueService::shutdown` stops claiming and
+cancels running handlers; a cancelled handler gets a bounded unwind window so
+it can stop its child instead of being dropped mid-run. (2) The root
+`ShutdownCoordinator` (`crates/core/src/shutdown.rs`) cancels a single
+`CancellationToken` observed by every long-lived media owner — HLS session
+tasks, remux runs, direct-transcode watchers — and awaits their registered
+tasks for `DEFAULT_SHUTDOWN_GRACE` (5 s); stragglers are aborted (dropping a
+`kill_on_drop` child). Every owner stops its ffmpeg/ffprobe child through
+`mariner_media::process::stop_child`: `SIGTERM`, a 2 s grace, then `SIGKILL`
+and a 1 s reap bound. A child stuck in uninterruptible `D` state on a hung
+mount is reported (`ChildStop::Unreaped`) and never awaited forever. (3) The
+`WriteActor` stops and drains, then (4) the WAL is checkpointed. Children do
+not write the database, but they run before the writer stops so no worker can
+enqueue new writes while the actor drains. New HLS/remux/direct-transcode work
+is refused (503 `the server is shutting down`) once the token fires, and HLS
+teardown skips its cache-dir unlink on the shutdown path (a hung mount must not
+eat the shutdown budget; TTL cleanup reclaims it). A second SIGTERM/SIGINT
+exits immediately. `docker-compose.yml`'s `init: true` reaps any orphaned
+descendant; the normal path leaves no child.
+
 **OIDC SSO routes:**
 - `GET /api/v1/auth/oidc/login` -- Redirects to the OIDC provider's authorization endpoint; returns 503 if OIDC is not configured.
 - `GET /api/v1/auth/oidc/callback` -- Handles the callback: verifies the ID token, looks up or auto-provisions a user, creates a Mariner session, and redirects to `/`.

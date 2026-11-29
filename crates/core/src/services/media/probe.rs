@@ -25,7 +25,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{oneshot, Semaphore};
-use tokio::time::timeout;
 
 /// Queue kind token for one item probe job.
 pub const JOB_KIND: &str = "probe";
@@ -203,6 +202,10 @@ pub struct ProbeService {
     queue: Arc<std::sync::OnceLock<QueueService>>,
     /// Per-library run counters (status, progress, completion write).
     counters: Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
+    /// Root shutdown signal (R1). Cancels in-flight probes outside the job
+    /// queue (scan batches, on-demand singles); queued probe jobs use their
+    /// own job token.
+    shutdown: Option<crate::shutdown::ShutdownCoordinator>,
 }
 
 impl ProbeService {
@@ -217,7 +220,23 @@ impl ProbeService {
             write_actor,
             queue: Arc::new(std::sync::OnceLock::new()),
             counters: Arc::new(Mutex::new(HashMap::new())),
+            shutdown: None,
         }
+    }
+
+    /// Attach the root shutdown coordinator (R1): in-flight probes stop their
+    /// ffprobe child with a bounded `SIGTERM`→`SIGKILL` and are reaped.
+    pub fn with_shutdown(mut self, coordinator: crate::shutdown::ShutdownCoordinator) -> Self {
+        self.shutdown = Some(coordinator);
+        self
+    }
+
+    /// The token non-jobbing callers pass to the probe runner.
+    fn shutdown_token(&self) -> tokio_util::sync::CancellationToken {
+        self.shutdown
+            .as_ref()
+            .map(|coordinator| coordinator.token())
+            .unwrap_or_default()
     }
 
     #[cfg(any(test, feature = "test-utils"))]
@@ -260,12 +279,14 @@ impl ProbeService {
     /// bulk callers should use [`probe_batch`](Self::probe_batch) for better
     /// throughput via parallel spawn.
     pub async fn probe_single(&self, input: &ProbeInput) -> ProbeOutcome {
+        let cancel = self.shutdown_token();
         probe_one(
             &self.pool,
             self.runner.as_ref(),
             input,
             self.per_probe_timeout,
             &self.write_actor,
+            &cancel,
         )
         .await
     }
@@ -376,14 +397,28 @@ impl ProbeService {
             });
         }
 
-        let outcome = self
-            .probe_single(&ProbeInput {
+        let cancel = ctx.cancel.cancellation_token();
+        let outcome = probe_one(
+            &self.pool,
+            self.runner.as_ref(),
+            &ProbeInput {
                 library_id: lid.clone(),
                 item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
-            })
-            .await;
+            },
+            self.per_probe_timeout,
+            &self.write_actor,
+            &cancel,
+        )
+        .await;
+        // A cancelled probe (shutdown / job cancel) is not a failure: the
+        // queue records the verdict and the item is retried by a later pass.
+        if matches!(&outcome, ProbeOutcome::Cancelled) {
+            return Ok(JobOutcome {
+                summary: Some("probe cancelled".to_owned()),
+            });
+        }
         match &outcome {
             ProbeOutcome::Probed => {
                 c.probed.fetch_add(1, Ordering::Relaxed);
@@ -400,6 +435,8 @@ impl ProbeService {
                     "probe failed"
                 );
             }
+            // Handled by the early return above; kept for exhaustiveness.
+            ProbeOutcome::Cancelled => {}
         }
 
         let done = c.total_processed.fetch_add(1, Ordering::Relaxed) + 1;
@@ -428,6 +465,9 @@ impl ProbeService {
                 summary: Some("already fresh".to_owned()),
             }),
             ProbeOutcome::Failed(failure) => Err(JobError::new(failure.reason)),
+            ProbeOutcome::Cancelled => Ok(JobOutcome {
+                summary: Some("probe cancelled".to_owned()),
+            }),
         }
     }
 
@@ -456,11 +496,20 @@ impl ProbeService {
             let sem = Arc::clone(&semaphore);
             let timeout_dur = self.per_probe_timeout;
             let write_actor = self.write_actor.clone();
+            let cancel = self.shutdown_token();
             let input = input.clone();
 
             handles.push(tokio::spawn(async move {
                 let _permit = sem.acquire().await;
-                probe_one(&pool, runner.as_ref(), &input, timeout_dur, &write_actor).await
+                probe_one(
+                    &pool,
+                    runner.as_ref(),
+                    &input,
+                    timeout_dur,
+                    &write_actor,
+                    &cancel,
+                )
+                .await
             }));
         }
 
@@ -484,6 +533,9 @@ impl ProbeService {
                     );
                     report.failures.push(f);
                 }
+                // Shutdown stopped this probe; the pass is ending anyway, so
+                // the item is neither probed nor failed.
+                Ok(ProbeOutcome::Cancelled) => {}
                 Err(_) => {
                     // Probe task panicked — report it with the input's identity.
                     report.failed += 1;
@@ -529,6 +581,9 @@ pub enum ProbeOutcome {
     Probed,
     AlreadyFresh,
     Failed(ProbeFailure),
+    /// Shutdown or a job cancel stopped the probe. Not a failure: the item is
+    /// retried by a later pass.
+    Cancelled,
 }
 
 /// Probe a single file, respecting the freshness check and per-probe timeout.
@@ -538,6 +593,7 @@ async fn probe_one(
     input: &ProbeInput,
     per_timeout: Duration,
     write_actor: &WriteActorHandle,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> ProbeOutcome {
     // Freshness guard — skip if the stored probe row is newer than the file's
     // mtime, meaning the file hasn't changed since it was last probed.
@@ -549,14 +605,27 @@ async fn probe_one(
         }
     }
 
-    let probe_result = timeout(per_timeout, runner.probe(Path::new(&input.path))).await;
+    // The runner enforces `per_timeout` itself so it can stop and reap its
+    // child; this outer bound is a safety net for an injected runner that
+    // ignores the hint, and leaves room for the bounded stop.
+    let budget =
+        per_timeout.saturating_add(mariner_media::process::DEFAULT_STOP_POLICY.worst_case());
+    let probe_result = match tokio::time::timeout(
+        budget,
+        runner.probe_managed(Path::new(&input.path), cancel, per_timeout),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => Err(mariner_media::probe::ProbeError::TimedOut(per_timeout)),
+    };
     // ffprobe read the file (header/partial pass); drop its pages so a
     // full-library probe pass doesn't leave file-backed cache behind in the
     // cgroup (cgroup memory accounting counts it; see util::drop_file_page_cache).
     mariner_media::util::drop_file_page_cache(Path::new(&input.path));
 
     match probe_result {
-        Ok(Ok(probed)) => {
+        Ok(probed) => {
             let (tx, rx) = oneshot::channel();
             if write_actor
                 .send_low(WriteCommand::ProbeItem {
@@ -588,15 +657,11 @@ async fn probe_one(
                 }),
             }
         }
-        Ok(Err(e)) => ProbeOutcome::Failed(ProbeFailure {
+        Err(mariner_media::probe::ProbeError::Cancelled) => ProbeOutcome::Cancelled,
+        Err(e) => ProbeOutcome::Failed(ProbeFailure {
             item_id: input.item_id.clone(),
             path: input.path.clone(),
             reason: e.to_string(),
-        }),
-        Err(_elapsed) => ProbeOutcome::Failed(ProbeFailure {
-            item_id: input.item_id.clone(),
-            path: input.path.clone(),
-            reason: "probe timed out after 30s".into(),
         }),
     }
 }
@@ -1320,6 +1385,20 @@ mod tests {
                     .await
                     .map_err(|_| ProbeError::FfprobeNotFound("closed".into()))?;
                 Ok(ProbedTechnicalInfo::default())
+            }
+
+            async fn probe_managed(
+                &self,
+                path: &Path,
+                cancel: &tokio_util::sync::CancellationToken,
+                _timeout: Duration,
+            ) -> Result<ProbedTechnicalInfo, ProbeError> {
+                // The service hands the runner its job token; honour it so a
+                // cancel unwinds instead of burning the shutdown grace.
+                tokio::select! {
+                    _ = cancel.cancelled() => Err(ProbeError::Cancelled),
+                    result = self.probe(path) => result,
+                }
             }
         }
 

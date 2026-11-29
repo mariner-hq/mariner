@@ -59,6 +59,10 @@ pub enum RemuxError {
     /// The ffmpeg remux subprocess failed.
     #[error(transparent)]
     Runner(#[from] RemuxRunError),
+
+    /// The process is shutting down and must not start another remux.
+    #[error("the server is shutting down")]
+    ShuttingDown,
 }
 
 // ---------------------------------------------------------------------------
@@ -97,6 +101,10 @@ pub struct RemuxService {
     /// starting a second ffmpeg. The handle also carries the cancellation
     /// token a re-anchor fires.
     in_flight: Arc<Mutex<HashMap<PathBuf, Arc<InFlightRemux>>>>,
+    /// Root shutdown signal + task registry (R1). Each job's token is a child
+    /// of the root token, so shutdown cancels every in-flight remux and the
+    /// coordinator awaits their run tasks.
+    shutdown: Option<crate::shutdown::ShutdownCoordinator>,
 }
 
 /// The state of an in-flight remux run: the completion signal (notify fires
@@ -115,13 +123,24 @@ struct InFlightRemux {
 }
 
 impl InFlightRemux {
-    fn new() -> Self {
+    fn new(cancel: CancellationToken) -> Self {
         Self {
             notify: Arc::new(Notify::new()),
             exited: Arc::new(AtomicBool::new(false)),
             success: Arc::new(AtomicBool::new(false)),
-            cancel: CancellationToken::new(),
+            cancel,
             started_at: Instant::now(),
+        }
+    }
+
+    /// A token that fires when this job is cancelled directly (a re-anchor)
+    /// or when the root shutdown signal fires.
+    fn job_cancel_token(
+        shutdown: Option<&crate::shutdown::ShutdownCoordinator>,
+    ) -> CancellationToken {
+        match shutdown {
+            Some(coordinator) => coordinator.token().child_token(),
+            None => CancellationToken::new(),
         }
     }
 }
@@ -316,7 +335,15 @@ impl RemuxService {
                 ttl_seconds
             }),
             in_flight: Arc::new(Mutex::new(HashMap::new())),
+            shutdown: None,
         }
+    }
+
+    /// Attach the root shutdown coordinator (R1): in-flight remuxes are
+    /// cancelled and their run tasks awaited at shutdown.
+    pub fn with_shutdown(mut self, coordinator: crate::shutdown::ShutdownCoordinator) -> Self {
+        self.shutdown = Some(coordinator);
+        self
     }
 
     /// Access the cache directory (for the storage page / cleanup task).
@@ -459,10 +486,10 @@ impl RemuxService {
         start_seconds: f64,
     ) {
         let target = self.remux_path(&item_id, size, mtime_secs, start_seconds);
-        self.in_flight
-            .lock()
-            .await
-            .insert(target, Arc::new(InFlightRemux::new()));
+        self.in_flight.lock().await.insert(
+            target,
+            Arc::new(InFlightRemux::new(CancellationToken::new())),
+        );
     }
 
     /// Ensure a remux exists for `source` anchored at `start_seconds`.
@@ -485,6 +512,15 @@ impl RemuxService {
         mtime_secs: i64,
         start_seconds: f64,
     ) -> Result<RemuxTarget, RemuxError> {
+        // Refuse new work once the root shutdown has begun — the run task
+        // would be rejected by the coordinator after its entry was claimed.
+        if self
+            .shutdown
+            .as_ref()
+            .is_some_and(crate::shutdown::ShutdownCoordinator::is_shutting_down)
+        {
+            return Err(RemuxError::ShuttingDown);
+        }
         let target = self.remux_path(item_id, size, mtime_secs, start_seconds);
 
         // Complete on disk — the common path.
@@ -532,7 +568,9 @@ impl RemuxService {
                     });
                 }
                 None => {
-                    let entry = Arc::new(InFlightRemux::new());
+                    let entry = Arc::new(InFlightRemux::new(InFlightRemux::job_cancel_token(
+                        self.shutdown.as_ref(),
+                    )));
                     map.insert(target.clone(), entry.clone());
                     entry
                 }
@@ -563,11 +601,17 @@ impl RemuxService {
         let handle = growing_handle(target.clone(), &entry);
         let service = self.clone();
         let source = source.to_path_buf();
-        tokio::spawn(async move {
+        let task = async move {
             service
                 .run_remux(source, target, start_seconds, entry, permit)
                 .await;
-        });
+        };
+        match &self.shutdown {
+            Some(coordinator) => coordinator.spawn("remux", task),
+            None => {
+                tokio::spawn(task);
+            }
+        }
 
         Ok(RemuxTarget::Growing { handle })
     }
@@ -1352,5 +1396,26 @@ mod tests {
         assert_eq!(removed, 1, "only the aged tombstone expires");
         assert!(!file_exists(&old_marker).await, "aged tombstone is gone");
         assert!(file_exists(&fresh_marker).await, "fresh tombstone stays");
+    }
+
+    /// R1: once shutdown starts, a new remux is refused before a run task (or
+    /// ffmpeg) is created.
+    #[tokio::test]
+    async fn remux_refuses_new_work_once_shutdown_began() {
+        let cache = tempfile::tempdir().expect("cache tempdir");
+        let runner = Arc::new(CopyRemuxRunner::default());
+        let coordinator = crate::shutdown::ShutdownCoordinator::new();
+        coordinator.shutdown(Duration::from_millis(10)).await;
+        let (service, source, _source_dir) = service_with(runner.clone(), cache.path()).await;
+        let service = service.with_shutdown(coordinator);
+
+        let result = service
+            .ensure_remuxed(&item_id(), &source, 12, 1, 0.0)
+            .await;
+        assert!(
+            matches!(result, Err(RemuxError::ShuttingDown)),
+            "shutdown must refuse the remux"
+        );
+        assert_eq!(runner.call_count(), 0, "no run may be spawned");
     }
 }

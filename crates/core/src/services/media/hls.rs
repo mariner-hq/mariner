@@ -284,6 +284,10 @@ pub enum HlsServiceError {
     #[error("another HLS stream is currently being transcoded")]
     Busy,
 
+    /// The process is shutting down and must not start another producer.
+    #[error("the server is shutting down")]
+    ShuttingDown,
+
     /// No live session with this id — or it belongs to another user.
     #[error("HLS session not found: {0}")]
     SessionNotFound(String),
@@ -484,6 +488,9 @@ enum Abort {
     LastReader,
     /// The source's mtime/size changed or it disappeared (R3d).
     SourceLost,
+    /// The process is shutting down (R1): stop accepting, stop the producer,
+    /// and do not spend the shutdown budget unlinking a cache dir.
+    Shutdown,
 }
 
 /// A live HLS session's cancel handle, keyed by session id in
@@ -670,6 +677,11 @@ pub struct HlsService {
     /// follow-up). Defaults true so non-wired callers keep the static
     /// allowlist behavior.
     av1_gpu_ladder: bool,
+    /// Root shutdown signal + task registry (R1). When wired, every session
+    /// task observes the shutdown, stops its ffmpeg producer with a bounded
+    /// `SIGTERM`→`SIGKILL`, and is awaited by the binary. `None` for embedded
+    /// callers and tests that never receive a shutdown signal.
+    shutdown: Option<crate::shutdown::ShutdownCoordinator>,
 }
 
 impl HlsService {
@@ -732,7 +744,16 @@ impl HlsService {
             party_registry: None,
             audio_passthrough_codecs: default_hls_audio_passthrough_codecs(),
             av1_gpu_ladder: true,
+            shutdown: None,
         }
+    }
+
+    /// Attach the root shutdown coordinator (R1). Session tasks then observe
+    /// the shutdown, stop their producers within a bounded grace, and are
+    /// awaited before the write actor stops.
+    pub fn with_shutdown(mut self, coordinator: crate::shutdown::ShutdownCoordinator) -> Self {
+        self.shutdown = Some(coordinator);
+        self
     }
 
     /// Set whether AV1 sources may use the full-GPU ladder (Issue 19
@@ -943,6 +964,16 @@ impl HlsService {
         owner: HlsSessionOwner,
         options: HlsSessionOptions,
     ) -> Result<(HlsSessionInfo, f64), HlsServiceError> {
+        // Refuse new work once the root shutdown has begun: the producer would
+        // be spawned only for the same shutdown to tear it down, and the task
+        // registry rejects it after this point.
+        if self
+            .shutdown
+            .as_ref()
+            .is_some_and(crate::shutdown::ShutdownCoordinator::is_shutting_down)
+        {
+            return Err(HlsServiceError::ShuttingDown);
+        }
         assert_item_viewable(pool, restriction, item_id.clone())
             .await
             .map_err(|e| match e {
@@ -1403,8 +1434,15 @@ impl HlsService {
         // owned session only wakes its transcode while the room is playing.
         let party_registry = self.party_registry.clone();
         let segment_readers = self.segment_readers.clone();
+        // R1: the root shutdown token. The session task selects on it, stops
+        // the producer with a bounded SIGTERM→SIGKILL, and is registered with
+        // the coordinator so the binary awaits it before the write actor
+        // stops.
+        let shutdown = self.shutdown.clone();
+        let shutdown_token = shutdown.as_ref().map(|coordinator| coordinator.token());
+        let stop_policy = mariner_media::process::DEFAULT_STOP_POLICY;
 
-        tokio::spawn(async move {
+        let session_task = async move {
             // The transcode slot lives HERE, not in `start_session`, so
             // concurrent sessions are actually capped at MAX_CONCURRENT_HLS
             // (global) and at `max_sessions_per_user` (per user). It is
@@ -1615,6 +1653,15 @@ impl HlsService {
                             None => std::future::pending().await,
                         }
                     } => changed,
+                    // R1: the process is shutting down. Stop accepting (the
+                    // listener is already closed) and tear the producer down
+                    // with the bounded stop policy below.
+                    _ = async {
+                        match &shutdown_token {
+                            Some(token) => token.cancelled().await,
+                            None => std::future::pending::<()>().await,
+                        }
+                    } => break Abort::Shutdown,
                 };
                 if let Some(true) = cancelled {
                     break Abort::Cancelled;
@@ -1654,31 +1701,59 @@ impl HlsService {
                         "HLS source changed or disappeared; failing the session"
                     );
                 }
+                Abort::Shutdown => {
+                    tracing::info!(
+                        session_id = %bg_session_id,
+                        "shutdown: stopping the HLS producer"
+                    );
+                }
             }
             // Drop the per-session segment-reader semaphore so the map does
             // not accumulate one entry per session ever served (R3b).
             segment_readers.lock().await.remove(&bg_session_id);
-            drop(handle); // Drop kills the child process (no-op if already exited).
-                          // Fix B: evict the segment files' pages BEFORE unlink so the
-                          // container's counted memory drops immediately (the pages were
-                          // reclaimable but nothing was dropping them).
-            mariner_media::util::drop_dir_page_cache(&bg_session_dir).await;
-            if let Err(e) = tokio::fs::remove_dir_all(&bg_session_dir).await {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    tracing::warn!(
-                        session_id = %bg_session_id,
-                        error = %e,
-                        "failed to clean up HLS session dir"
-                    );
-                }
+            // R1: stop the child explicitly (SIGTERM, then a bounded SIGKILL)
+            // instead of dropping the handle and hoping `kill_on_drop` reaps
+            // it. The outcome makes an unkillable (D-state) child visible.
+            let stopped = handle.terminate(stop_policy).await;
+            if !stopped.is_reaped() {
+                tracing::warn!(
+                    session_id = %bg_session_id,
+                    outcome = ?stopped,
+                    "HLS producer could not be reaped during teardown"
+                );
             }
-            // The transcode read the whole source (or a long prefix); evict
-            // its pages from the cgroup's file cache so an evening of
-            // playback doesn't leave multi-GB of reclaimable-but-counted
-            // memory behind (same rationale as the probe/trickplay drops).
-            mariner_media::util::drop_file_page_cache(&bg_file_path);
+            let shutting_down = matches!(abort, Abort::Shutdown);
+            if !shutting_down {
+                // Fix B: evict the segment files' pages BEFORE unlink so the
+                // container's counted memory drops immediately (the pages were
+                // reclaimable but nothing was dropping them).
+                mariner_media::util::drop_dir_page_cache(&bg_session_dir).await;
+                if let Err(e) = tokio::fs::remove_dir_all(&bg_session_dir).await {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        tracing::warn!(
+                            session_id = %bg_session_id,
+                            error = %e,
+                            "failed to clean up HLS session dir"
+                        );
+                    }
+                }
+                // The transcode read the whole source (or a long prefix); evict
+                // its pages from the cgroup's file cache so an evening of
+                // playback doesn't leave multi-GB of reclaimable-but-counted
+                // memory behind (same rationale as the probe/trickplay drops).
+                mariner_media::util::drop_file_page_cache(&bg_file_path);
+            }
+            // Shutdown skips the cache-dir walk/unlink: it can block on a hung
+            // mount and the TTL cleanup (or the next boot) reclaims it. The
+            // producer is dead, so the dir is inert.
             sessions_registry.lock().await.remove(&bg_session_id);
-        });
+        };
+        match &shutdown {
+            Some(coordinator) => coordinator.spawn("hls-session", session_task),
+            None => {
+                tokio::spawn(session_task);
+            }
+        }
 
         let master_playlist_path = session_dir.join("master.m3u8");
 
