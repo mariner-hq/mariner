@@ -18,8 +18,8 @@ pub mod theme;
 // but the historical `services::<name>::…` paths stay valid so call sites and
 // the type façade below are unaffected by the regrouping.
 pub use catalog::{
-    browse, collection, enrichment, favorite, genre, home, image, item, library, music, overrides,
-    person, search, show, smart_playlist,
+    browse, collection, enrichment, favorite, genre, home, image, item, library, mount_health,
+    music, overrides, person, search, show, smart_playlist,
 };
 pub use identity::{access, auth, device, oidc, parental, profile, user, viewer};
 pub use media::{
@@ -82,6 +82,10 @@ pub use markers::{
     AnalysisSettings, EnqueueResult, ManualUpdate, MarkerAnalysisService, MarkerAnalysisState,
     MarkerPoolStatus, MarkerService, MarkerServiceError, MarkerTask, MarkerTimes, MarkerWorkerPool,
     StructuralConfig,
+};
+pub use mount_health::{
+    FilesystemProbe, MountError, MountHealth, MountHealthConfig, MountProbe, MountProbeError,
+    MountSnapshot, MountState, MountStatus,
 };
 pub use music::MusicService;
 pub use oidc::{OidcCallbackResult, OidcService};

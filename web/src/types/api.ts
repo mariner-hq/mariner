@@ -269,6 +269,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/library-mounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-library mount circuit-breaker state — state, last error, last probe,
+         *     and next scheduled retry. Admin only; read-only.
+         */
+        get: operations["get_library_mounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/markers/analyze": {
         parameters: {
             query?: never;
@@ -4624,6 +4644,42 @@ export interface components {
             seasons: components["schemas"]["TvSeasonEntryResponse"][];
             show: components["schemas"]["ShowResponse"];
         };
+        /**
+         * @description One library's mount circuit-breaker state, for the admin diagnostics page.
+         *
+         *     `last_probe_at` / `next_probe_at` are Unix milliseconds; `None` means the
+         *     library has never been probed (or no retry is scheduled).
+         */
+        LibraryMountResponse: {
+            /**
+             * Format: int32
+             * @description Consecutive failed probes (drives the backoff).
+             */
+            consecutive_failures: number;
+            /** @description The cached probe failure (or slow-probe note) while not healthy. */
+            last_error?: string | null;
+            /**
+             * Format: int64
+             * @description Unix ms of the last completed probe.
+             */
+            last_probe_at?: number | null;
+            /** @description The library this state belongs to. */
+            library_id: string;
+            /**
+             * Format: int64
+             * @description Unix ms of the next scheduled retry.
+             */
+            next_probe_at?: number | null;
+            /** @description `healthy`, `degraded`, or `offline`. */
+            state: string;
+        };
+        /** @description Mount-health registry snapshot for the admin dashboard. */
+        LibraryMountsResponse: {
+            /** @description False when the registry is not wired into this server instance. */
+            enabled: boolean;
+            /** @description One entry per probed library, sorted by id. */
+            mounts: components["schemas"]["LibraryMountResponse"][];
+        };
         /** @description Per-library pipeline status for the health page. */
         LibraryPipelineStatusResponse: {
             /** Format: int64 */
@@ -6845,6 +6901,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    get_library_mounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mount-health snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryMountsResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

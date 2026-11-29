@@ -57,6 +57,10 @@ pub enum ScanOrchestratorError {
     /// enrichment phase failures are normally recorded and swallowed).
     #[error(transparent)]
     Enrichment(#[from] crate::services::EnrichmentError),
+    /// The library's mount circuit is open — the scan is refused before any
+    /// filesystem work is spawned.
+    #[error(transparent)]
+    Mount(#[from] crate::services::mount_health::MountError),
 }
 
 /// Registry of in-flight scans: one cancellation flag per library.
@@ -125,6 +129,7 @@ pub struct ScanOrchestratorService {
     events: EventBus,
     registry: ScanRegistry,
     write_actor: Option<WriteActorHandle>,
+    mount_health: Option<crate::services::MountHealth>,
 }
 
 impl ScanOrchestratorService {
@@ -142,7 +147,16 @@ impl ScanOrchestratorService {
             events,
             registry: ScanRegistry::default(),
             write_actor,
+            mount_health: None,
         }
+    }
+
+    /// Attach the shared mount-health registry. A scan trigger probes the
+    /// library root once (bounded) and refuses to start when the circuit is
+    /// open; the background pipeline re-checks the cached verdict.
+    pub fn with_mount_health(mut self, mount_health: crate::services::MountHealth) -> Self {
+        self.mount_health = Some(mount_health);
+        self
     }
 
     /// Attach an enrichment worker pool (metacore).
@@ -196,6 +210,13 @@ impl ScanOrchestratorService {
                 .is_some_and(|p| p.active(&library_id))
         {
             return Err(ScanOrchestratorError::Busy);
+        }
+
+        // Probe the mount once, bounded, before claiming the library as
+        // scanning. A dead mount must fail the trigger cleanly (503) instead
+        // of parking a walk on a hung syscall.
+        if let Some(mount_health) = &self.mount_health {
+            mount_health.probe_now(&library_id).await?;
         }
 
         let cancel = self.registry.insert(library_id.clone());
@@ -418,6 +439,12 @@ impl ScanOrchestratorService {
         let library = library::find_by_id(&self.pool, library_id.clone()).await?;
         if library.path.is_empty() {
             return Err(ScanOrchestratorError::PathUnset);
+        }
+
+        // Cache-only re-check: `start` probed synchronously; direct callers
+        // (tests, internal runs) still observe an already-open circuit.
+        if let Some(mount_health) = &self.mount_health {
+            mount_health.ensure_available(&library_id)?;
         }
 
         self.write_scan_status(&library_id, "scanning").await;

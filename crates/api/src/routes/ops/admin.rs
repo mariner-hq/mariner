@@ -9,11 +9,11 @@ use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
     ApplyShowMetadataResponse, BucketSplitResponse, DuplicateGroupResponse,
     DuplicateResolutionAction, DuplicateResolutionResponse, HealthGroupResponse,
-    HealthItemResponse, HealthReason, HealthReportResponse, LibraryPipelineStatusResponse,
-    MetadataCandidateResponse, MetadataHealthGroupResponse, MetadataHealthItemResponse,
-    MetadataProviderDefaults, MetadataProvidersResponse, MissingMetadataResponse,
-    NeedsReviewPageResponse, ProviderApplyRequest, ProviderSearchRequest, ResolveDuplicatesRequest,
-    TrickplayGenerateResponse, UndoDuplicateResolutionRequest,
+    HealthItemResponse, HealthReason, HealthReportResponse, LibraryMountsResponse,
+    LibraryPipelineStatusResponse, MetadataCandidateResponse, MetadataHealthGroupResponse,
+    MetadataHealthItemResponse, MetadataProviderDefaults, MetadataProvidersResponse,
+    MissingMetadataResponse, NeedsReviewPageResponse, ProviderApplyRequest, ProviderSearchRequest,
+    ResolveDuplicatesRequest, TrickplayGenerateResponse, UndoDuplicateResolutionRequest,
 };
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
@@ -44,6 +44,7 @@ pub fn router() -> Router<crate::AppState> {
             post(undo_duplicate_resolution),
         )
         .route("/api/v1/admin/health", get(get_health))
+        .route("/api/v1/admin/library-mounts", get(get_library_mounts))
         .route("/api/v1/admin/needs-review", get(get_needs_review))
         .route(
             "/api/v1/admin/metadata/providers",
@@ -266,6 +267,30 @@ async fn undo_duplicate_resolution(
     require_admin(&auth)?;
     service.undo(&body.group_key).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// Per-library mount circuit-breaker state — state, last error, last probe,
+/// and next scheduled retry. Admin only; read-only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/library-mounts",
+    tag = "admin",
+    responses(
+        (status = 200, description = "Mount-health snapshot", body = LibraryMountsResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+    )
+)]
+async fn get_library_mounts(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+) -> Result<Json<LibraryMountsResponse>, ApiError> {
+    require_admin(&auth)?;
+    let response = match &state.mount_health {
+        Some(health) => LibraryMountsResponse::new(true, &health.snapshot()),
+        None => LibraryMountsResponse::new(false, &[]),
+    };
+    Ok(Json(response))
 }
 
 /// Aggregate media health: missing items, needs-review items, per-library

@@ -676,6 +676,33 @@
         }
       }
     },
+    "/api/v1/admin/library-mounts": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Per-library mount circuit-breaker state — state, last error, last probe,\nand next scheduled retry. Admin only; read-only.",
+        "operationId": "get_library_mounts",
+        "responses": {
+          "200": {
+            "description": "Mount-health snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryMountsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          }
+        }
+      }
+    },
     "/api/v1/admin/markers/analyze": {
       "post": {
         "tags": [
@@ -14225,6 +14252,75 @@
           }
         ],
         "description": "A structured, type-tagged library entry — the only shape browse/listing\nsurfaces return. A TV entry carries its full show → seasons → episodes\nsubtree, so a show's episodes never spill into a flat item list."
+      },
+      "LibraryMountResponse": {
+        "type": "object",
+        "description": "One library's mount circuit-breaker state, for the admin diagnostics page.\n\n`last_probe_at` / `next_probe_at` are Unix milliseconds; `None` means the\nlibrary has never been probed (or no retry is scheduled).",
+        "required": [
+          "library_id",
+          "state",
+          "consecutive_failures"
+        ],
+        "properties": {
+          "consecutive_failures": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Consecutive failed probes (drives the backoff).",
+            "minimum": 0
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cached probe failure (or slow-probe note) while not healthy."
+          },
+          "last_probe_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix ms of the last completed probe."
+          },
+          "library_id": {
+            "type": "string",
+            "description": "The library this state belongs to."
+          },
+          "next_probe_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix ms of the next scheduled retry."
+          },
+          "state": {
+            "type": "string",
+            "description": "`healthy`, `degraded`, or `offline`."
+          }
+        }
+      },
+      "LibraryMountsResponse": {
+        "type": "object",
+        "description": "Mount-health registry snapshot for the admin dashboard.",
+        "required": [
+          "enabled",
+          "mounts"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False when the registry is not wired into this server instance."
+          },
+          "mounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryMountResponse"
+            },
+            "description": "One entry per probed library, sorted by id."
+          }
+        }
       },
       "LibraryPipelineStatusResponse": {
         "type": "object",

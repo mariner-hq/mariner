@@ -6,6 +6,7 @@
 
 use crate::parental::ContentRestriction;
 use crate::services::access;
+use crate::services::mount_health::MountHealth;
 use crate::services::parental::assert_item_viewable;
 use crate::services::probe::{ProbeTask, ProbeWorkerPool};
 use crate::services::viewer::Viewer;
@@ -129,12 +130,27 @@ pub struct PaginatedLibraryResult {
 #[derive(Clone)]
 pub struct BrowseService {
     pool: SqlitePool,
+    /// Optional per-library mount circuit breaker. `None` in unit tests and
+    /// compatibility shims; the binary attaches the shared registry so a
+    /// library listing against a dead mount fails with 503 instead of serving
+    /// an empty page (or parking another blocking-pool thread).
+    mount_health: Option<MountHealth>,
 }
 
 impl BrowseService {
     /// Create a browse service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            mount_health: None,
+        }
+    }
+
+    /// Attach the shared mount-health registry. Called from the binary's
+    /// wiring (and by `AppState::with_mount_health`).
+    pub fn with_mount_health(mut self, mount_health: MountHealth) -> Self {
+        self.mount_health = Some(mount_health);
+        self
     }
 
     /// List a library's content as structured [`LibraryItem`] entries,
@@ -209,6 +225,14 @@ impl BrowseService {
             {
                 return Err(ModelError::LibraryNotFound(library_id.to_string()).into());
             }
+        }
+        // Fail fast on a library whose mount the circuit breaker has opened.
+        // The DB row exists, but listing it would silently serve an empty
+        // page (or, worse, drive a filesystem read against a dead mount).
+        // The circuit is opened by the scan-start probe / retry tick; browse
+        // only reads the cached verdict and never probes.
+        if let Some(mount_health) = &self.mount_health {
+            mount_health.ensure_available(&library_id)?;
         }
         self.query_entries(
             &BrowseQuery {

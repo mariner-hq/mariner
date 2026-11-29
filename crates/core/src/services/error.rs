@@ -85,3 +85,11 @@ pub enum ServiceError {
     #[error("{0}")]
     InvalidInput(String),
 }
+
+impl From<crate::services::mount_health::MountError> for ServiceError {
+    /// An offline library mount is a transient server-side condition — the
+    /// cached circuit state, never a fresh syscall — so it maps to 503.
+    fn from(error: crate::services::mount_health::MountError) -> Self {
+        ServiceError::Unavailable(error.to_string())
+    }
+}

@@ -211,6 +211,9 @@ impl From<ScanOrchestratorError> for ApiError {
             ScanOrchestratorError::PathUnset => ApiError::UnprocessableEntity(e.to_string()),
             ScanOrchestratorError::Model(inner) => ApiError::Model(inner),
             ScanOrchestratorError::Scan(inner) => ApiError::Scan(inner),
+            // A dead mount is a transient server condition, not a client
+            // mistake — 503 so clients retry after the circuit closes.
+            ScanOrchestratorError::Mount(inner) => ApiError::ServiceUnavailable(inner.to_string()),
             ScanOrchestratorError::Enrichment(inner) => map_enrichment_error(inner),
         }
     }
