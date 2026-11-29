@@ -112,12 +112,9 @@ export const strings = {
     appearance: {
       theme: "Theme",
       systemDefault: "System default",
-      hint: "Choose the look for your account. Admins control the available themes; System default follows the server.",
+      loading: "Loading themes…",
       saveError: "Couldn't save your theme.",
       loadError: "Couldn't load themes.",
-      apply: "Apply theme",
-      applying: "Applying…",
-      unsaved: "Not saved yet",
     },
     kinds: {
       standard: "Standard",

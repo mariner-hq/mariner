@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Switch } from "@/components/ui/Switch";
-import { Select } from "@/components/ui/Select";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { useCurrentUser } from "@/hooks/use-auth";
@@ -27,6 +26,7 @@ import { PreferenceRow } from "@/features/profile/components/PreferenceRow";
 import { ActivityCard } from "@/features/profile/components/ActivityCard";
 import { ChangePasswordDialog } from "@/features/profile/components/ChangePasswordDialog";
 import { DeviceList } from "@/features/profile/components/DeviceList";
+import { ThemePicker } from "@/features/profile/components/ThemePicker";
 
 function groupBySection(preferences: Preference[]): Array<[string, Preference[]]> {
   const groups = new Map<string, Preference[]>();
@@ -50,6 +50,7 @@ export function ProfilePage() {
     data: themes = [],
     isPending: themesLoading,
     isError: themesError,
+    refetch: refetchThemes,
   } = useThemes();
   const { data: preferences, isLoading: prefsLoading, isError: prefsError } = usePreferences();
   const setPreference = useSetPreference();
@@ -57,21 +58,7 @@ export function ProfilePage() {
   const easyReading = useEasyReading();
   const [name, setName] = useState<string | null>(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
-  const [themeSelection, setThemeSelection] = useState<string | null>(null);
-  const savedTheme = user?.profile.theme_id ?? "";
-
-  // Reset the draft when the server value changes (initial load or a reload).
-  useEffect(() => {
-    setThemeSelection(savedTheme);
-  }, [savedTheme]);
-
-  const themeOptions = useMemo(
-    () => [
-      { value: "", label: strings.profile.appearance.systemDefault },
-      ...themes.map((theme) => ({ value: theme.id, label: theme.name })),
-    ],
-    [themes],
-  );
+  const [pendingTheme, setPendingTheme] = useState<string | null>(null);
 
   const groups = groupBySection(preferences ?? []);
   const updateProfileMutate = updateProfile.mutate;
@@ -103,12 +90,11 @@ export function ProfilePage() {
   const profile = user.profile;
   const displayName = name ?? profile.display_name;
   const avatarKey = profile.avatar_key ?? null;
-  // A saved theme that was deleted (or a failed catalog read) must render as
-  // "System default", not a blank control the browser cannot resolve.
-  const effectiveTheme = themeSelection ?? savedTheme;
-  const themeValue =
-    themesLoading || themes.some((theme) => theme.id === effectiveTheme) ? effectiveTheme : "";
-  const themeDirty = effectiveTheme !== savedTheme;
+  // A saved theme that was deleted falls back to "System default".
+  const selectedTheme = themes.some((theme) => theme.id === profile.theme_id)
+    ? (profile.theme_id ?? "")
+    : "";
+  const displayedTheme = pendingTheme ?? selectedTheme;
 
   function selectAvatar(key: string | null) {
     updateProfile.mutate({ display_name: displayName, avatar_key: key });
@@ -176,46 +162,28 @@ export function ProfilePage() {
       </ProfileSection>
 
       <ProfileSection title={strings.profile.sections.appearance}>
-        <div className="space-y-1.5">
-          <Label htmlFor="profile-theme">{strings.profile.appearance.theme}</Label>
-          <Select
-            id="profile-theme"
-            value={themeValue}
-            onChange={(event) => setThemeSelection(event.target.value)}
-            options={themeOptions}
-            disabled={setMyTheme.isPending || themesLoading}
-          />
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="accent"
-              disabled={!themeDirty || setMyTheme.isPending || themesLoading}
-              onClick={() =>
-                setMyTheme.mutate({ theme_id: effectiveTheme === "" ? null : effectiveTheme })
-              }
-            >
-              {setMyTheme.isPending ? strings.profile.appearance.applying : strings.profile.appearance.apply}
-            </Button>
-            {themeDirty && (
-              <span className="text-xs text-on-surface-variant">
-                {strings.profile.appearance.unsaved}
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-on-surface-variant">{strings.profile.appearance.hint}</p>
-          {themesError && (
-            <p role="alert" className="text-xs text-error">
-              {strings.profile.appearance.loadError}
-            </p>
-          )}
-          {setMyTheme.isError && (
-            <p role="alert" className="text-xs text-error">
-              {isApiError(setMyTheme.error)
-                ? setMyTheme.error.message
-                : strings.profile.appearance.saveError}
-            </p>
-          )}
-        </div>
+        <ThemePicker
+          themes={themes}
+          selected={displayedTheme}
+          loading={themesLoading}
+          error={themesError}
+          applying={setMyTheme.isPending}
+          onSelect={(themeId) => {
+            setPendingTheme(themeId);
+            setMyTheme.mutate(
+              { theme_id: themeId === "" ? null : themeId },
+              { onError: () => setPendingTheme(null) },
+            );
+          }}
+          onRetry={() => void refetchThemes()}
+        />
+        {setMyTheme.isError && (
+          <p role="alert" className="text-sm text-error">
+            {isApiError(setMyTheme.error)
+              ? setMyTheme.error.message
+              : strings.profile.appearance.saveError}
+          </p>
+        )}
       </ProfileSection>
 
       <ProfileSection title={strings.profile.sections.activity}>

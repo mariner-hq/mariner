@@ -126,14 +126,12 @@ describe("ProfilePage", () => {
     try {
       renderWithProvider(<ProfilePage />);
 
-      expect(await screen.findByRole("option", { name: "Mariner Light" })).toBeInTheDocument();
-      fireEvent.change(screen.getByLabelText(strings.profile.appearance.theme), {
-        target: { value: "mariner-light" },
+      const systemDefault = await screen.findByRole("radio", {
+        name: strings.profile.appearance.systemDefault,
       });
+      expect(systemDefault).toBeChecked();
 
-      // Nothing is committed until the explicit apply.
-      expect(themePut).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: strings.profile.appearance.apply }));
+      fireEvent.click(screen.getByRole("radio", { name: "Mariner Light" }));
 
       await waitFor(() =>
         expect(themePut).toHaveBeenCalledWith({ theme_id: "mariner-light" }),
@@ -150,8 +148,10 @@ describe("ProfilePage", () => {
     );
     renderWithProvider(<ProfilePage />);
 
-    const select = await screen.findByLabelText(strings.profile.appearance.theme);
-    expect(select).toHaveValue("");
+    const systemDefault = await screen.findByRole("radio", {
+      name: strings.profile.appearance.systemDefault,
+    });
+    expect(systemDefault).toBeChecked();
   });
 
   it("shows the persona and the admin-managed note", async () => {
