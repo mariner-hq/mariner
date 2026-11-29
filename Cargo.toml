@@ -10,6 +10,7 @@ members = [
     "crates/db",
     "crates/core",
     "crates/api",
+    "crates/compat-jellyfin",
     "crates/mariner",
     "crates/mariner-bench",
 ]
