@@ -38,10 +38,13 @@ breaking changes require a version bump.
 | [Features](features/) | Deep-dives that go beyond the API spec: [user profiles & preferences](features/user-profiles.md), [theming & personas](features/theming.md), [parental controls](features/parental-controls.md), [guest sharing](features/guest-sharing.md), [trickplay thumbnails](features/trickplay.md), [subtitles](features/subtitles.md), [skip intro/credits markers](features/markers.md), [watch-together party mode](features/party-mode.md), [admin panel](features/admin-panel.md) |
 | [Streaming capabilities](streaming-capabilities.md) | Playback reference: library census, the direct/remux/HLS decision layer, hardware decode × codec matrix, streaming options, gaps |
 | [Streaming validation](features/streaming-validation.md) | How the streaming-capabilities claims were verified: the AV1 forced-VAAPI result, the no-probe items decomposed, census corrections |
+| [Plugin seam research](architecture/plugin-seam-research.md) | Research-only input to the separate plugin SDK effort; no implementation in 0.1.0 |
+| [Security threat model](security/threat-model.md) | Assets, trust boundaries, adversaries, controls, review triggers |
+| [Out of 0.1.0](out-of-0.1.0.md) | The public record of conscious deferrals and the cut order |
 | [CONTRIBUTING](../CONTRIBUTING.md) | Licensing, the ADR process, mandatory tests, doc-sync rules |
 
-Task history lives in `.agents/context.md` (current state) and
-`.agents/decisions/` (ADRs). Working plans (gitignored, local only) live in
+Tracked task history lives in `.agents/tasks/` and `.agents/decisions/` (ADRs);
+`.agents/context.md` is agent-local and gitignored. Working plans (gitignored, local only) live in
 [`plans/`](plans/); plans of shipped tasks are in
 [`plans/archive/`](plans/archive/).
 
