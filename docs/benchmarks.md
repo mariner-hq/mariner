@@ -5,6 +5,32 @@
 perf-sensitive changes are checked against recorded numbers before and after, never
 guessed.
 
+Micro-benchmarks for a single hot path — the filename parser — live in
+`crates/mariner-bench/benches/` (criterion, report-only, never a merge gate).
+Run them with `cargo bench -p mariner-bench --bench filename_parse`; the
+baseline format and the scheduled workflow are described in
+[testing.md](testing.md#criterion-micro-benchmarks). Numbers from a run belong
+in this document, as above.
+
+### Filename parser micro-benchmarks
+
+Criterion medians, report-only. **Recorded 2026-11-29** on the dev sandbox
+(AMD Ryzen 9 7900X, 24 threads, rustc 1.99.0) with
+`cargo bench -p mariner-bench --bench filename_parse -- --save-baseline initial`;
+median of 100 samples. Read same-machine before/after deltas only — the absolute
+numbers say nothing about the production host.
+
+| Case (`naming/parse_filename`) | Median |
+|---|---|
+| `movie/scene-release` (`Inception.2010.1080p.BluRay.x264-GROUP.mkv`) | 1.449 µs |
+| `movie/year-in-parent` (`The Matrix (1999)/The Matrix.mkv`) | 1.250 µs |
+| `tv/nested-season` (`The Bear/Season 3/The.Bear.S03E07…mkv`) | 2.732 µs |
+| `tv/flat-sxxeyy` (`Andor/S01E04.2160p.WEB-DL.mkv`) | 1.701 µs |
+| `music/track-number` (`In Rainbows/01 - 15 Step.flac`) | 0.217 µs |
+
+The raw baseline (`target/criterion/naming_parse_filename/*/initial/estimates.json`)
+is not committed; it is machine-specific and regenerated on demand.
+
 ---
 
 ## Setup & constraints

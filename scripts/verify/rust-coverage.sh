@@ -21,13 +21,34 @@ MIN_REGIONS=84
 MIN_FUNCTIONS=77
 MIN_LINES=85
 
+# Run the suite under the same runner the plain test gate uses: nextest when it
+# is installed (CI installs it pinned for the rust-nextest job), cargo test
+# otherwise. `cargo llvm-cov nextest` instruments and runs the suite once, so
+# CI never pays for a nextest run *and* a coverage run of the same tests.
+if command -v cargo-nextest >/dev/null 2>&1; then
+  RUNNER=(cargo llvm-cov nextest --no-fail-fast)
+  HAVE_NEXTEST=1
+else
+  RUNNER=(cargo llvm-cov)
+  HAVE_NEXTEST=0
+fi
+
 REPORT="$LOGS/rust-coverage.txt"
 set +e
-cargo llvm-cov --workspace --ignore-filename-regex "$IGNORE" \
+"${RUNNER[@]}" --workspace --ignore-filename-regex "$IGNORE" \
   --fail-under-regions 84 \
   --fail-under-functions 77 \
   --fail-under-lines 85 | tee "$REPORT"
 run_status=${PIPESTATUS[0]}
+
+# nextest cannot run doc-tests (nextest-rs/nextest#16). They still execute, just
+# outside the instrumented run, so the gate does not silently drop them. The
+# plain `cargo llvm-cov` path already includes doc-tests, so this is nextest-only.
+if [ "$HAVE_NEXTEST" = "1" ]; then
+  cargo test --workspace --doc 2>&1 | tee -a "$REPORT"
+  doc_status=${PIPESTATUS[0]}
+  [ "$doc_status" -ne 0 ] && run_status=$doc_status
+fi
 set -e
 
 total="$(grep -E '^TOTAL' "$REPORT" | tail -1)"

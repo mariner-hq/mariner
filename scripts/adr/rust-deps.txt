@@ -12,6 +12,7 @@ opentelemetry_sdk: optional OTLP tracer provider/sampler/batch processor — `te
 opentelemetry-otlp: optional OTLP/HTTP span exporter — `telemetry` feature only
 prometheus: metric registry + text exposition for GET /api/v1/metrics
 proptest: property-based tests for untrusted-input parsers (dev-only)
+criterion: micro-benchmarks for hot paths — dev-only, report-only (ADR-009)
 quick-xml: reviewed workspace dependency
 reqwest: reviewed workspace dependency
 rusqlite: reviewed workspace dependency

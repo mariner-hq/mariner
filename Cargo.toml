@@ -52,6 +52,12 @@ prometheus = { version = "0.14", default-features = false }
 # Property-based tests for the untrusted-input parsers (filename, filter tree,
 # Range header, HLS paths, FTS5 query). Dev-only — never a runtime dependency.
 proptest = "1"
+# Micro-benchmarks for the hot paths. Dev-only and report-only: the harness
+# lives in `crates/mariner-bench/benches`, never in a shipped binary, and
+# timing is deliberately not a merge gate (docs/testing.md). No plotters or
+# rayon: the committed artifact is the JSON estimate under target/criterion,
+# not a chart, and the harness must not drag a plotting stack into the build.
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 rusqlite = { version = "0.43", features = ["backup"] }
 # Subtitle provider archives (SubDL/Podnapisi download endpoints return ZIPs).
 # Only deflate is enabled — the formats those providers serve.
