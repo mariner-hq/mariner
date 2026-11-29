@@ -767,6 +767,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn disabled_engine_ignores_a_profile_theme_override() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = crate::create_router(state, Vec::new());
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/v1/me/theme")
+                    .header("cookie", cookie(&token))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"theme_id":"mariner-light"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/v1/admin/themes/engine")
+                    .header("cookie", cookie(&token))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"enabled":false}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/theme/boot.js")
+                    .header("cookie", cookie(&token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let script = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(script.contains("\"id\":\"mariner-dark\""));
+        assert!(!script.contains("\"id\":\"mariner-light\""));
+    }
+
+    #[tokio::test]
     async fn non_admins_cannot_toggle_the_kill_switch() {
         let (state, _admin_token, db) = crate::test_helpers::authenticated_test_state().await;
         let standard = mariner_core::test_support::seed_user(&db.handle, "viewer2", false).await;

@@ -1,5 +1,6 @@
 import { Switch } from "@/components/ui/Switch";
 import { useSetThemeEngine, useThemeEngine } from "@/features/theming/hooks/use-themes";
+import { reloadDocument } from "@/lib/navigation";
 import { strings } from "@/lib/strings";
 
 /** Admin kill switch: off pins every viewer to the built-in default and
@@ -24,7 +25,14 @@ export function ThemeEngineSwitch() {
       </div>
       <Switch
         checked={engine.data?.enabled ?? true}
-        onCheckedChange={(enabled) => setEngine.mutate({ enabled })}
+        onCheckedChange={(enabled) =>
+          setEngine.mutate(
+            { enabled },
+            // The current document already booted with the old state; only a
+            // fresh boot payload can apply the new one.
+            { onSuccess: () => reloadDocument() },
+          )
+        }
         label={strings.admin.appearance.engineTitle}
         disabled={engine.isPending || setEngine.isPending}
       />

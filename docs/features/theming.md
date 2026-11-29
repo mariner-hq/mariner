@@ -110,7 +110,9 @@ The profile page exposes the picker with an explicit **Apply theme** action.
 The admin Appearance page remains the catalog/system-default manager
 (import / activate / delete) and hosts the engine kill switch: disabling it
 pins every viewer to the built-in default and ignores persona/user packages
-until re-enabled — no redeploy needed.
+until re-enabled — no redeploy needed. Because the boot payload is read once
+per document, the admin switch reloads the current page; other open tabs and
+clients pick up the new state on their next hard load.
 
 ## Shared contract
 

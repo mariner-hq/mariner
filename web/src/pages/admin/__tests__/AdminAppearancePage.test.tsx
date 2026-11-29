@@ -173,18 +173,29 @@ describe("AdminAppearancePage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/not valid JSON/);
   });
 
-  it("toggles the engine kill switch", async () => {
+  it("toggles the engine kill switch and reloads the document", async () => {
     listGetMock.mockResolvedValue(apiOk([BUILTIN]));
     enginePutMock.mockResolvedValue(apiOk({ enabled: false }));
-    renderPage();
-
-    const toggle = await screen.findByRole("switch", {
-      name: strings.admin.appearance.engineTitle,
+    const originalLocation = window.location;
+    const reloadMock = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { reload: reloadMock },
     });
-    await waitFor(() => expect(toggle).toBeEnabled());
-    expect(toggle).toBeChecked();
-    fireEvent.click(toggle);
+    try {
+      renderPage();
 
-    await waitFor(() => expect(enginePutMock).toHaveBeenCalledWith({ enabled: false }));
+      const toggle = await screen.findByRole("switch", {
+        name: strings.admin.appearance.engineTitle,
+      });
+      await waitFor(() => expect(toggle).toBeEnabled());
+      expect(toggle).toBeChecked();
+      fireEvent.click(toggle);
+
+      await waitFor(() => expect(enginePutMock).toHaveBeenCalledWith({ enabled: false }));
+      await waitFor(() => expect(reloadMock).toHaveBeenCalled());
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    }
   });
 });
