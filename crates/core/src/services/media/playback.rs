@@ -233,6 +233,83 @@ impl PlaybackService {
         Ok(PositionUpdate::Saved(state))
     }
 
+    /// Mark an item played or unplayed for a viewer.
+    ///
+    /// This is the explicit toggle behind Jellyfin's
+    /// `POST`/`DELETE /UserPlayedItems/{id}`. Played state is the same
+    /// `playback_state.completed` flag the position updater maintains, so an
+    /// item marked played drops out of continue-watching and vice versa.
+    ///
+    /// Marking played writes the position at the item's probed duration (or
+    /// the existing row's duration when the item has not been probed), which
+    /// keeps the percentage at 100% for clients that render it. Marking
+    /// unplayed resets the position to zero and clears `completed`; the
+    /// historical `play_count` is preserved.
+    ///
+    /// A `restriction` reports restricted items as not found; `is_admin`/the
+    /// library grant gate ungranted items the same way as the position updater.
+    pub async fn set_played(
+        &self,
+        user_id: UserId,
+        media_item_id: ItemId,
+        played: bool,
+        is_admin: bool,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<PlaybackState, ServiceError> {
+        self.item_for_user(&user_id, is_admin, &media_item_id, restriction)
+            .await?;
+
+        let probed_duration =
+            technical_info::find_optional_by_media_item_id(&self.pool, media_item_id.clone())
+                .await?
+                .and_then(|t| t.duration_seconds)
+                .filter(|d| *d > 0.0);
+        let existing = playback_state::find_by_user_and_item(
+            &self.pool,
+            user_id.clone(),
+            media_item_id.clone(),
+        )
+        .await?;
+        let duration = probed_duration
+            .or_else(|| {
+                existing
+                    .as_ref()
+                    .map(|state| state.duration_seconds)
+                    .filter(|d| *d > 0.0)
+            })
+            .unwrap_or(0.0);
+
+        let (position_seconds, completed) = if played {
+            (duration, true)
+        } else {
+            (0.0, false)
+        };
+        let updated_at = util::now_secs()?;
+
+        let state = playback_state::upsert(
+            &self.pool,
+            self.wa()?,
+            &UpsertPlaybackState {
+                user_id: user_id.clone(),
+                media_item_id: media_item_id.clone(),
+                position_seconds,
+                duration_seconds: duration,
+                completed,
+                updated_at,
+            },
+        )
+        .await?;
+
+        tracing::debug!(
+            user_id = %user_id,
+            item_id = %media_item_id,
+            played,
+            "playback played state set"
+        );
+
+        Ok(state)
+    }
+
     /// Fetch the saved resume state for a (user, item) pair, if any.
     ///
     /// Streaming tasks call this before playback to tell the player where to
@@ -736,6 +813,67 @@ mod tests {
             .await
             .expect("get_state");
         assert!(state.is_none(), "below-floor update must create no row");
+    }
+
+    #[tokio::test]
+    async fn set_played_marks_completion_and_unplayed_resets_position() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "played").await;
+        save_state(&ctx, &item_id, 100.0, false, ctx.t).await;
+
+        let played = service
+            .set_played(ctx.user_id.clone(), item_id.clone(), true, true, None)
+            .await
+            .expect("mark played");
+        assert!(played.completed);
+        assert_eq!(played.position_seconds, DURATION);
+        assert_eq!(played.duration_seconds, DURATION);
+        assert_eq!(played.play_count, 1, "first completion counts one play");
+
+        let unplayed = service
+            .set_played(ctx.user_id.clone(), item_id.clone(), false, true, None)
+            .await
+            .expect("mark unplayed");
+        assert!(!unplayed.completed);
+        assert_eq!(unplayed.position_seconds, 0.0);
+        assert_eq!(
+            unplayed.play_count, 1,
+            "unplaying clears completion but preserves the play count"
+        );
+    }
+
+    #[tokio::test]
+    async fn set_played_rejects_ungranted_item() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "played_ungranted").await;
+
+        // The test user is a standard account with no library grants.
+        let error = service
+            .set_played(ctx.user_id, item_id, true, false, None)
+            .await
+            .expect_err("ungranted item must be hidden");
+        assert!(
+            matches!(
+                error,
+                ServiceError::Repository(ModelError::MediaItemNotFound(_))
+            ),
+            "got {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn set_played_creates_a_row_for_an_unprobed_item() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "played_unprobed").await;
+
+        let state = service
+            .set_played(ctx.user_id, item_id, true, true, None)
+            .await
+            .expect("mark played");
+        assert!(state.completed, "played is recorded even with no duration");
     }
 
     #[tokio::test]

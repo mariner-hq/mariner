@@ -1586,6 +1586,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "mariner-compat-jellyfin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "http-body-util",
+ "mariner-core",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "mariner-core"
 version = "0.1.0"
 dependencies = [
