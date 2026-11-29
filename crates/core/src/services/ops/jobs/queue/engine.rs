@@ -44,6 +44,23 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 /// margin; a handler that ignores the token is still bounded.
 const CANCEL_UNWIND_GRACE: Duration = Duration::from_secs(4);
 
+/// What boot recovery did to rows a previous process left `running`.
+///
+/// Returned by [`QueueService::start`] so the startup reconciliation report
+/// can state how much interrupted work was re-queued instead of leaving it
+/// silent. A crash cannot have a live handler, so every `running` row is a
+/// crash leftover: it is re-queued (bounded by its interruption policy),
+/// failed, or honoured as cancelled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct QueueRecoveryReport {
+    /// Rows returned to `queued` for another attempt.
+    pub requeued: u64,
+    /// Rows whose interruption budget was exhausted (terminal failure).
+    pub failed: u64,
+    /// Rows that had a cancellation requested before the crash.
+    pub cancelled: u64,
+}
+
 /// Errors from the queue. Mapped to HTTP statuses by the API layer.
 #[derive(Debug, Error)]
 pub enum QueueError {
@@ -289,13 +306,17 @@ impl QueueService {
     // ------------------------------------------------------------------
 
     /// Recover interrupted work, then start dispatching. Idempotent.
-    pub async fn start(&self) -> Result<(), QueueError> {
+    ///
+    /// Returns what the boot recovery pass did (empty on a second call) so the
+    /// binary's startup reconciliation report can account for interrupted
+    /// jobs instead of leaving the recovery invisible.
+    pub async fn start(&self) -> Result<QueueRecoveryReport, QueueError> {
         if self.started.load(Ordering::SeqCst) {
-            return Ok(());
+            return Ok(QueueRecoveryReport::default());
         }
         // Recover before publishing "started": a failed recovery must leave the
         // queue retryable, not silently dead.
-        self.recover().await?;
+        let recovery = self.recover().await?;
         let _ = self.prune_history().await;
         self.started.store(true, Ordering::SeqCst);
         let this = self.clone();
@@ -309,7 +330,7 @@ impl QueueService {
                 }
             }
         });
-        Ok(())
+        Ok(recovery)
     }
 
     /// Retention: terminal jobs older than a week (runs cascade with the job).
@@ -352,9 +373,10 @@ impl QueueService {
     /// Boot reconciliation: a `running` row with no live handler was interrupted
     /// by process death. Cancelled rows stay cancelled; the rest requeue or fail
     /// per policy — `attempts` is undone because no verdict was produced.
-    async fn recover(&self) -> Result<(), QueueError> {
+    async fn recover(&self) -> Result<QueueRecoveryReport, QueueError> {
         let wa = self.wa()?;
         let now = Self::now();
+        let mut report = QueueRecoveryReport::default();
         for row in job::find_running(&self.pool).await? {
             let policy = self
                 .registry
@@ -374,6 +396,7 @@ impl QueueService {
                 .await?;
                 self.record_run(&row, "cancelled", Some("cancelled before restart"), None)
                     .await;
+                report.cancelled += 1;
                 continue;
             }
             let can_requeue = matches!(recover, Some(RecoverPolicy::Requeue))
@@ -389,6 +412,7 @@ impl QueueService {
                 .await?;
                 self.record_run(&row, "interrupted", Some("interrupted by restart"), None)
                     .await;
+                report.requeued += 1;
             } else {
                 let error = "interrupted by restart";
                 job::finish_interrupted(
@@ -403,10 +427,11 @@ impl QueueService {
                 .await?;
                 self.record_run(&row, "interrupted", Some(error), None)
                     .await;
+                report.failed += 1;
             }
         }
         self.refresh_signal().await;
-        Ok(())
+        Ok(report)
     }
 
     async fn run_loop(self) {

@@ -1005,6 +1005,37 @@ eat the shutdown budget; TTL cleanup reclaims it). A second SIGTERM/SIGINT
 exits immediately. `docker-compose.yml`'s `init: true` reaps any orphaned
 descendant; the normal path leaves no child.
 
+**Crash-only startup reconciliation (R2, 2026-11-29):**
+`services/ops/reconciliation/` runs one pass before the listener is bound and
+emits a single structured `mariner::startup` report (counts + a capped error
+list, never an artifact). The database gate keeps `PRAGMA quick_check` and now
+also runs `PRAGMA wal_checkpoint(TRUNCATE)` on the main and events pools; the
+existing scan-pipeline `running → idle` reset and the queue's boot recovery are
+carried into the same report. Filesystem reconciliation is path-contained and
+bounded (`MAX_SWEEP_ENTRIES`): HLS session dirs are removed only when they are
+direct `UUID` children of the canonical `hls.cache_dir`, are past
+`hls.teardown_grace_seconds`, and are not held by a process; remux cache files
+follow the runtime policy — partials without `.done` past a 5-minute startup
+grace, completed files and `.done` markers past `remux.ttl_seconds`, `.failed`
+tombstones (plus their unusable partial) past the same 1-hour retry cadence
+`cleanup_expired` uses. Download `.part.{ext}` and image `*.tmp{pid}` temp
+files are swept with the same grace, symlinks are never followed, foreign names
+are never deleted, and an emptied remux item dir is removed with `remove_dir`
+(not recursively) so any survivor pins it. The HLS session map, remux in-flight
+map and party-room registry are explicitly cleared (all are process-local, so
+no entry may survive a restart). Orphan ffmpeg is attributed from `/proc` only
+when argv[0] is `ffmpeg` **and** an argument resolves inside an app-minted
+session/remux path as its **last** argument (the output path every spawn site
+builds); it is stopped with `SIGTERM`, then a bounded `SIGKILL`, and only then
+is its directory removed. An `ffmpeg` that merely reads a cached file (the path
+is an input), a system ffmpeg, another app's encoder, or an unreadable process
+holding a path is never signalled, and its path is protected from deletion.
+Known gap: children carry no app-owned
+pid/session marker, so attribution depends on the cache path appearing in argv;
+a second instance sharing cache roots is unsupported, and non-Linux platforms
+report `supported = false` (no `/proc`) while still applying the filesystem
+grace. Docker's `init: true` covers the container path.
+
 **OIDC SSO routes:**
 - `GET /api/v1/auth/oidc/login` -- Redirects to the OIDC provider's authorization endpoint; returns 503 if OIDC is not configured.
 - `GET /api/v1/auth/oidc/callback` -- Handles the callback: verifies the ID token, looks up or auto-provisions a user, creates a Mariner session, and redirects to `/`.

@@ -356,6 +356,13 @@ impl RemuxService {
         self.ttl
     }
 
+    /// How long a `.failed` tombstone lives before the item retries — the
+    /// same cadence [`Self::cleanup_expired`] applies at runtime, exposed so
+    /// startup reconciliation cannot drift from it.
+    pub fn retry_after(&self) -> Duration {
+        RETRY_FAILED_AFTER
+    }
+
     /// The cached fMP4 path for an item+source+anchor identity — pure path
     /// math, no I/O. The mtime+size key means a changed source file gets a
     /// fresh path; the anchor (WI-5 v2) means a resume at 42 s and a full
@@ -730,6 +737,20 @@ impl RemuxService {
             map.remove(target);
         }
         entry.notify.notify_waiters();
+    }
+
+    /// Drop the in-flight map (R2 startup reconciliation).
+    ///
+    /// A restarted process cannot have a live remux: the old map died with the
+    /// old process, so every on-disk partial without a `.done` marker is a
+    /// crash leftover. Clearing the map before serving makes that explicit and
+    /// guarantees no stale entry survives. Boot-only — clearing it while jobs
+    /// run would orphan their handles. Returns the number of entries dropped.
+    pub async fn reset_ephemeral_registry(&self) -> usize {
+        let mut in_flight = self.in_flight.lock().await;
+        let dropped = in_flight.len();
+        in_flight.clear();
+        dropped
     }
 
     /// Remove cached remux files older than the TTL, then prune the item dirs

@@ -26,8 +26,8 @@ pub use media::{
     download, hls, markers, playback, probe, remux, stream, subtitle, transcode, trickplay,
 };
 pub use ops::{
-    activity_feed, backup, cache_cleaner, db_maintenance, duplicates, jobs, maintenance, schedule,
-    scheduler, session_diagnostics, settings, system, webhook,
+    activity_feed, backup, cache_cleaner, db_maintenance, duplicates, jobs, maintenance,
+    reconciliation, schedule, scheduler, session_diagnostics, settings, system, webhook,
 };
 pub use social::{party, share};
 pub use theme::{
@@ -75,8 +75,8 @@ pub use item::ItemService;
 pub use jobs::{
     CancelToken, EnqueueOutcome, EnqueueRequest, ExecutorRegistry, Job, JobContext, JobError,
     JobExecutor, JobKindInfo, JobOrigin, JobOutcome, JobProgressUpdate, ProgressReporter,
-    ProgressSink, QueueConfig, QueueError, QueuePolicy, QueueService, QueueSummary, RecoverPolicy,
-    WATCHED_PRIORITY,
+    ProgressSink, QueueConfig, QueueError, QueuePolicy, QueueRecoveryReport, QueueService,
+    QueueSummary, RecoverPolicy, WATCHED_PRIORITY,
 };
 pub use library::guess_library_type;
 pub use library::{DetectedFolder, LibraryService, LibraryWithCount, UpdateLibraryParams};
@@ -104,6 +104,11 @@ pub use probe::{
     JOB_KIND as PROBE_JOB_KIND,
 };
 pub use profile::{PreferenceApplied, PreferenceValue, ProfileService};
+pub use reconciliation::{
+    reconcile_database, DatabaseReport, HlsSweepReport, OrphanProcessReport, RemuxSweepReport,
+    StartupReconciler, StartupReport, TempSweepReport, DEFAULT_STALE_PARTIAL_GRACE,
+    MAX_REPORTED_ERRORS, MAX_SWEEP_ENTRIES,
+};
 pub use remux::{
     GrowingRemux, RemuxError, RemuxJobSnapshot, RemuxRunError, RemuxRunner, RemuxService,
     RemuxTarget,

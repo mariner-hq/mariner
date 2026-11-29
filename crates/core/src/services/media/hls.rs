@@ -2596,6 +2596,27 @@ impl HlsService {
         entry.segments_served = entry.segments_served.saturating_add(1);
     }
 
+    /// Drop every ephemeral in-memory HLS session entry, creation lock and
+    /// segment-reader permit entry (R2 startup reconciliation).
+    ///
+    /// A process restart cannot inherit a live session: the old registry died
+    /// with the old process, so anything still on disk is stale and anything
+    /// still in this map was registered by test/embedded code before the boot
+    /// sequence ran. Clearing here is the explicit "no stale entry survives"
+    /// step; the binary calls it before serving, never while sessions run.
+    /// Returns the number of session entries dropped.
+    pub async fn reset_ephemeral_registry(&self) -> usize {
+        let dropped = {
+            let mut sessions = self.sessions.lock().await;
+            let dropped = sessions.len();
+            sessions.clear();
+            dropped
+        };
+        self.creation_locks.lock().await.clear();
+        self.segment_readers.lock().await.clear();
+        dropped
+    }
+
     /// Clean up expired HLS session directories and registry entries whose
     /// session dir is already gone.
     ///

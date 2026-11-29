@@ -401,7 +401,13 @@ async fn boot_recovery_requeues_an_interrupted_run() {
         .expect("claim")
         .expect("claimed");
 
-    service.start().await.expect("start");
+    let recovery = service.start().await.expect("start");
+    assert_eq!(
+        recovery.requeued, 1,
+        "the interrupted row is reported as requeued"
+    );
+    assert_eq!(recovery.failed, 0);
+    assert_eq!(recovery.cancelled, 0);
     let done = wait_for_status(&service, &crashed.id, JobStatus::Succeeded).await;
     assert_eq!(done.interruptions, 1, "the lost claim is an interruption");
     assert_eq!(

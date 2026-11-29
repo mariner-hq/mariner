@@ -8,4 +8,6 @@ mod run_support;
 mod tests;
 
 pub use admin::QueueSummary;
-pub use engine::{EnqueueOutcome, EnqueueRequest, QueueConfig, QueueError, QueueService};
+pub use engine::{
+    EnqueueOutcome, EnqueueRequest, QueueConfig, QueueError, QueueRecoveryReport, QueueService,
+};
