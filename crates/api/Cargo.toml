@@ -5,11 +5,25 @@ edition = "2021"
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# W3C trace-context extraction + OpenTelemetry span enrichment on the request
+# span. Off by default; `mariner` turns it on together with its own
+# `telemetry` feature.
+telemetry = [
+    "mariner-core/telemetry",
+    "dep:opentelemetry",
+    "dep:opentelemetry_sdk",
+    "dep:tracing-opentelemetry",
+]
+
 [dependencies]
 mariner-core = { path = "../core" }
 async-trait = { workspace = true }
 axum = { workspace = true }
 openidconnect = { workspace = true }
+opentelemetry = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+tracing-opentelemetry = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["full"] }
 tokio-util = { workspace = true, features = ["io"] }
 futures = "0.3"

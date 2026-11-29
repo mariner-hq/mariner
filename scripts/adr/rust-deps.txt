@@ -7,6 +7,9 @@ futures-util: reviewed workspace dependency
 http: reviewed workspace dependency
 libc: reviewed workspace dependency
 openidconnect: reviewed workspace dependency
+opentelemetry: optional OTLP trace API — `telemetry` feature only, absent from the default build
+opentelemetry_sdk: optional OTLP tracer provider/sampler/batch processor — `telemetry` feature only
+opentelemetry-otlp: optional OTLP/HTTP span exporter — `telemetry` feature only
 prometheus: metric registry + text exposition for GET /api/v1/metrics
 proptest: property-based tests for untrusted-input parsers (dev-only)
 quick-xml: reviewed workspace dependency
@@ -23,6 +26,7 @@ tokio-util: reviewed workspace dependency
 toml: reviewed workspace dependency
 tower-http: reviewed workspace dependency
 tracing: reviewed workspace dependency
+tracing-opentelemetry: optional tracing→OTel bridge layer — `telemetry` feature only
 tracing-subscriber: reviewed workspace dependency
 uuid: reviewed workspace dependency
 wiremock: reviewed workspace dependency

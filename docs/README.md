@@ -12,6 +12,7 @@ Pick your role:
 | [Deployment](deployment.md) | Docker image **or** single binary -- choose your path, config reference, volumes, GPU passthrough, the ffmpeg decision |
 | [Remote access](remote-access.md) | Decision tree: reverse proxy (Caddy/nginx/Traefik), Cloudflare Tunnel, direct TLS, `trusted_proxies` |
 | [Benchmarks](benchmarks.md) | Measured scan/enrichment throughput vs the north-star targets |
+| [OpenTelemetry traces](telemetry.md) | Optional `telemetry` feature: OTLP/HTTP export, `[telemetry]` config, span/attribute contract, cost when enabled |
 
 **First run:** start the server (see Deployment), then create the admin
 account with `POST /api/v1/auth/register` -- the exact curl is in the

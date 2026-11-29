@@ -210,6 +210,18 @@ jobs:
       - name: Check (no test-utils)
         run: bash scripts/verify/rust-check.sh
 
+  rust-telemetry-matrix:
+    name: Rust — telemetry feature matrix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-telemetry-matrix
+      - name: Default build + no OTel deps + feature build/tests
+        run: bash scripts/verify/otel-feature-matrix.sh
+
   web-typecheck:
     name: Web — typecheck
     runs-on: ubuntu-latest

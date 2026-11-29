@@ -30,6 +30,8 @@ pub mod events;
 pub mod metrics;
 pub use events::subscribers as event_subscribers;
 pub use system::external;
+#[cfg(feature = "telemetry")]
+pub mod telemetry;
 
 // Provider surface re-exported by name for the API and binary:
 // explicit type-level `pub use`, never a module or crate alias.

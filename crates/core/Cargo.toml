@@ -17,6 +17,14 @@ test-utils = [
     "mariner-media/test-utils",
     "mariner-db/test-utils",
 ]
+# Optional OTLP trace export. Off by default: the three OTel crates below are
+# optional, so a default build neither compiles nor links them. See
+# docs/telemetry.md for the cost and configuration.
+telemetry = [
+    "dep:opentelemetry",
+    "dep:opentelemetry_sdk",
+    "dep:opentelemetry-otlp",
+]
 
 [dependencies]
 mariner-types = { path = "../types" }
@@ -31,6 +39,9 @@ async-trait = { workspace = true }
 http = { workspace = true }
 libc = { workspace = true }
 openidconnect = { workspace = true }
+opentelemetry = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+opentelemetry-otlp = { workspace = true, optional = true }
 password-hash = "0.5"
 prometheus = { workspace = true }
 rand_core = { version = "0.6", features = ["getrandom"] }

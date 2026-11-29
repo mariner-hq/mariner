@@ -29,6 +29,10 @@
 //! | `MARINER_LOG_LEVEL` | [`Config::log_level`] (`trace`, `debug`, `info`, `warn`, `error`) |
 //! | `MARINER_LOGGING__FORMAT` | [`LoggingConfig::format`] (`text`, `json`) |
 //! | `MARINER_LOGGING__FILE` | [`LoggingConfig::file`] (path for daily-rotated log file; also written to stderr) |
+//! | `MARINER_TELEMETRY__ENABLED` | `telemetry.enabled` (`telemetry` feature only) |
+//! | `MARINER_TELEMETRY__OTLP_ENDPOINT` | `telemetry.otlp_endpoint` (full OTLP/HTTP traces path) |
+//! | `MARINER_TELEMETRY__SERVICE_NAME` | `telemetry.service_name` |
+//! | `MARINER_TELEMETRY__SAMPLE_RATIO` | `telemetry.sample_ratio` (`0.0`–`1.0`) |
 //! | `MARINER_PROVIDERS__TMDB__KEY` | TMDb API Read Access Token (sets key on all library types using `tmdb` provider) |
 //! | `MARINER_PROVIDERS__TVDB__KEY` | TVDb API key, v4 login credential (sets key on all library types using `tvdb` provider) |
 //! | `MARINER_HLS__CACHE_DIR` | [`HlsConfig::cache_dir`] |
@@ -98,6 +102,8 @@ mod providers;
 mod sections;
 mod settings;
 pub mod store;
+#[cfg(feature = "telemetry")]
+mod telemetry;
 #[cfg(test)]
 mod tests;
 
@@ -105,6 +111,8 @@ pub use error::*;
 pub use providers::*;
 pub use sections::*;
 pub use settings::*;
+#[cfg(feature = "telemetry")]
+pub use telemetry::TelemetryConfig;
 
 // ---------------------------------------------------------------------------
 // Top-level config
@@ -279,6 +287,11 @@ pub struct Config {
     #[serde(default)]
     pub logging: LoggingConfig,
 
+    /// OTLP trace export — compiled only with the `telemetry` feature.
+    #[cfg(feature = "telemetry")]
+    #[serde(default)]
+    pub telemetry: TelemetryConfig,
+
     /// Offline download caching.
     #[serde(default)]
     pub downloads: DownloadsConfig,
@@ -425,6 +438,8 @@ impl Config {
             }
             _ => { /* both set or both unset — valid */ }
         }
+        #[cfg(feature = "telemetry")]
+        self.telemetry.validate()?;
         Ok(())
     }
 
@@ -953,6 +968,28 @@ impl Config {
 
         if let Ok(val) = std::env::var("MARINER_LOGGING__FILE") {
             self.logging.file = Some(PathBuf::from(val));
+        }
+
+        // ── telemetry (optional feature) ──
+        #[cfg(feature = "telemetry")]
+        {
+            if let Ok(val) = std::env::var("MARINER_TELEMETRY__ENABLED") {
+                self.telemetry.enabled = parse_env_bool("MARINER_TELEMETRY__ENABLED", &val)?;
+            }
+            if let Ok(val) = std::env::var("MARINER_TELEMETRY__OTLP_ENDPOINT") {
+                self.telemetry.otlp_endpoint = val;
+            }
+            if let Ok(val) = std::env::var("MARINER_TELEMETRY__SERVICE_NAME") {
+                self.telemetry.service_name = val;
+            }
+            if let Ok(val) = std::env::var("MARINER_TELEMETRY__SAMPLE_RATIO") {
+                self.telemetry.sample_ratio =
+                    val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                        key: "MARINER_TELEMETRY__SAMPLE_RATIO".into(),
+                        value: val,
+                        detail: "expected a number between 0.0 and 1.0".into(),
+                    })?;
+            }
         }
 
         // ── downloads ──

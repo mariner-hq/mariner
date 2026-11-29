@@ -55,6 +55,17 @@ rusqlite = { version = "0.43", features = ["backup"] }
 # Subtitle provider archives (SubDL/Podnapisi download endpoints return ZIPs).
 # Only deflate is enabled — the formats those providers serve.
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+# Optional OpenTelemetry trace export (the `telemetry` feature only). These are
+# referenced exclusively through `optional = true` dependencies, so the default
+# workspace build neither compiles nor links them. `reqwest-blocking-client`
+# matches the SDK's dedicated-thread batch processor (which drives the exporter
+# with `futures_executor`, so an async reqwest client would need a runtime on
+# that thread); rustls keeps the TLS stack consistent with the rest of the
+# workspace.
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client", "reqwest-rustls"] }
+tracing-opentelemetry = { version = "0.34", default-features = false }
 
 [workspace.lints.clippy]
 # ADR-006: no unwrap/expect in production code.
