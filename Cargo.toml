@@ -43,6 +43,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 wiremock = "0.6"
 tower-http = { version = "0.6", default-features = false, features = [] }
 libc = "0.2"
+# Prometheus instrumentation: registry, counters/histograms/gauges, and the
+# text exposition encoder. Default features are protobuf-only; text exposition
+# (the only format the `/api/v1/metrics` endpoint serves) needs none of it.
+prometheus = { version = "0.14", default-features = false }
 rusqlite = { version = "0.43", features = ["backup"] }
 # Subtitle provider archives (SubDL/Podnapisi download endpoints return ZIPs).
 # Only deflate is enabled — the formats those providers serve.

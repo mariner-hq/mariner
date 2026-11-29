@@ -4,6 +4,7 @@
 
 pub mod auth;
 pub mod forwarded;
+pub mod metrics;
 pub mod rate_limit;
 
 pub use auth::{AuthUser, OptionalAuthUser};
