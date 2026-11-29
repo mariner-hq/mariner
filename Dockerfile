@@ -198,7 +198,7 @@ EXPOSE 7797
 STOPSIGNAL SIGTERM
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:7797/api/v1/health
+    CMD curl -fsS http://127.0.0.1:7797/api/v1/health/ready
 
 # `docker run mariner [config-path]` — an optional mariner.toml path can be
 # appended (Config::load's explicit-path branch, MAR-002). Without it, the

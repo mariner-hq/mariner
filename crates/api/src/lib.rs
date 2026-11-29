@@ -107,6 +107,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
 #[openapi(
     paths(
         routes::health::health_check,
+        routes::health::health_live,
+        routes::health::health_ready,
         routes::libraries::list_libraries,
         routes::libraries::create_library,
         routes::libraries::get_library,
