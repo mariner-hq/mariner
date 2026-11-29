@@ -3910,6 +3910,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "client_session_id",
+            "in": "query",
+            "description": "The client's per-tab/device identity as sent on start; detaches this tab's reader from a shared session. Omit to detach all of the caller's readers.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3921,6 +3930,16 @@
           },
           "404": {
             "description": "Session not found or not owned by the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many concurrent segment readers for this session",
             "content": {
               "application/json": {
                 "schema": {
@@ -9116,6 +9135,15 @@
             "in": "path",
             "description": "HLS session id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "client_session_id",
+            "in": "query",
+            "description": "The guest tab's client identity as sent on start; detaches this tab's reader from a shared session. Omit to detach all of the token's readers.",
+            "required": false,
             "schema": {
               "type": "string"
             }

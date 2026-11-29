@@ -322,6 +322,9 @@ impl From<HlsServiceError> for ApiError {
             HlsServiceError::SessionNotFound(id) => {
                 ApiError::NotFound(format!("HLS session not found: {id}"))
             }
+            // The source vanished/changed before the session could start —
+            // a 404 lets the client fall back down the playback ladder.
+            HlsServiceError::SourceUnavailable(msg) => ApiError::NotFound(msg),
             HlsServiceError::UnsupportedEncoder(msg) => {
                 ApiError::UnprocessableEntity(format!("unsupported encoder for HLS: {msg}"))
             }

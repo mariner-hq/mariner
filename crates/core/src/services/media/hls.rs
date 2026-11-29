@@ -32,9 +32,15 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::{watch, Mutex, OwnedSemaphorePermit, Semaphore};
 
+mod lifecycle;
+use lifecycle::{reader_key, SessionShareKey, ShareScope, SourceIdentity};
+
 // The API boundary may not depend on `mariner-media` directly, so the HLS
 // session-path guard is re-exported here for the route layer.
 pub use mariner_media::hls::resolve_session_file_path;
+// Segment-completeness verification (R3e) lives with the session-dir rules;
+// re-exported so the serving route does not depend on `mariner-media`.
+pub use mariner_media::hls::segment_is_complete;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -170,6 +176,12 @@ pub enum HlsServiceError {
     /// No live session with this id — or it belongs to another user.
     #[error("HLS session not found: {0}")]
     SessionNotFound(String),
+
+    /// The source file could not be statted when the session was minted
+    /// (or changed/disappeared while it played). Surfaces as a 404 so the
+    /// client can fall back down the playback ladder (remux → transcode).
+    #[error("HLS source is unavailable: {0}")]
+    SourceUnavailable(String),
 
     /// The encoder for the requested codec is not supported.
     #[error("unsupported encoder: {0}")]
@@ -323,6 +335,33 @@ const GRANT_RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_se
 /// does the same.
 const RESUME_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How often the session task checks the last-reader grace clock (R3a).
+/// Finer than the 5 s pause tick so a reader that explicitly disconnected is
+/// reaped promptly instead of waiting out the 180 s idle watchdog.
+const READER_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How long a session with zero attached readers survives before its producer
+/// is cancelled (R3a). This covers an explicit DELETE and a same-client
+/// re-attach elsewhere: long enough for a reload to reclaim the producer,
+/// short enough that a closed tab does not pin a transcode slot.
+const DEFAULT_LAST_READER_GRACE_SECONDS: u64 = 3;
+
+/// How often the session task re-stats the source to detect a replacement or
+/// removal (R3d). Short enough that a vanished mount fails playback quickly
+/// instead of encoding stale bytes for the whole teardown grace.
+const SOURCE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Maximum number of segment reads a single session may have in flight at
+/// once (R3b). hls.js uses one segment loader (+ a prefetch/ABR probe), so a
+/// handful is generous; the cap stops a stuck or malicious client from
+/// opening unbounded concurrent file streams against one session.
+const MAX_SEGMENT_READERS_PER_SESSION: usize = 4;
+
+/// How long one segment/chunk write may go without the response consuming
+/// bytes before the reader is considered stalled and the body is aborted
+/// (R3b). A healthy client drains a 2–4 MB segment in well under this.
+const DEFAULT_SEGMENT_STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Why the session-lifetime task killed a transcode before it finished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Abort {
@@ -330,6 +369,10 @@ enum Abort {
     Idle,
     /// The client asked to end the session (`DELETE /hls/{session_id}`).
     Cancelled,
+    /// The last reader left and re-attached nothing within the grace (R3a).
+    LastReader,
+    /// The source's mtime/size changed or it disappeared (R3d).
+    SourceLost,
 }
 
 /// A live HLS session's cancel handle, keyed by session id in
@@ -347,17 +390,27 @@ struct SessionEntry {
     /// must not count as active playback, or the trickplay politeness gate
     /// would keep deferring generation long after playback ended.
     completed: bool,
+    /// Whether a ffmpeg process is still running and this entry's session
+    /// task owns its teardown (R3a). Completed/lingering or test-registered
+    /// entries are `false`: a last-reader detach tears those down
+    /// synchronously, while a live producer's teardown is left to the task
+    /// after the last-reader grace.
+    producer_live: bool,
+    /// The producer-sharing identity (R3c). `None` for entries registered by
+    /// tests only; every session started through `start_session` has one, so
+    /// a second start on the same key attaches instead of spawning.
+    share_key: Option<SessionShareKey>,
+    /// The active rendition tiers, replayed to a client that attaches to an
+    /// existing producer.
+    tiers: Vec<RenditionTier>,
+    /// The readers currently attached to this producer (R3a/R3c).
+    readers: lifecycle::ReaderTable,
     /// The user who started the session — only they (or an admin) may end it.
     user_id: String,
     /// The library the session's item belongs to — re-checked against the
     /// user's grants on every serve, so a revoked grant cuts the session off
     /// immediately instead of after the transcode finishes.
     library_id: LibraryId,
-    /// The client's per-tab/device identity: a new session from the SAME
-    /// client replaces (cancels) that client's old session, while sessions
-    /// from other tabs/devices are left alone. `None` for clients that don't
-    /// send one (legacy/third-party) — those never cancel anything.
-    client_id: Option<String>,
     /// The party this session serves, when party-owned. Party
     /// presence supersedes the idle watchdog for the session's WHOLE life
     /// (live and completed — the room stays alive through the completed tail
@@ -395,6 +448,14 @@ struct SessionEntry {
     /// request always performs a real check (a session must not serve on a
     /// cached grant it never verified).
     last_grant_check: HashMap<String, std::time::Instant>,
+}
+
+impl SessionEntry {
+    /// Whether `user_id` is attached to this producer (R3c): the serving gate
+    /// admits a shared session's readers, not just its technical owner.
+    fn has_reader(&self, user_id: &str) -> bool {
+        self.readers.has_user(user_id)
+    }
 }
 
 /// Per-session start options (: a cohesive parameter object instead
@@ -458,6 +519,21 @@ pub struct HlsService {
     /// `active_sessions`/`is_item_active` count only live (non-completed)
     /// entries.
     sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
+    /// Per-share-key creation locks (R3c): two clients starting the same
+    /// `(item, source, anchor, ladder, audio, codec)` serialise on their key,
+    /// so exactly one of them spawns the producer and the other attaches.
+    creation_locks: Arc<Mutex<HashMap<SessionShareKey, Arc<Mutex<()>>>>>,
+    /// Per-session segment-reader permits (R3b): bounds how many segment
+    /// bodies a single session may stream at once.
+    segment_readers: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
+    /// How long a session with zero readers survives before the producer is
+    /// cancelled (R3a).
+    last_reader_grace: Duration,
+    /// How often the session task re-stats the source (R3d).
+    source_check_interval: Duration,
+    /// How long a segment body may go without the client draining bytes
+    /// before the body is aborted (R3b).
+    segment_stall_timeout: Duration,
     /// Party rooms. `None` (default, tests/embedded) keeps today's
     /// single-owner semantics byte-for-byte; the binary wires the shared
     /// registry so party-owned sessions can resolve participant membership at
@@ -530,6 +606,11 @@ impl HlsService {
             pause_grace: Duration::from_secs(DEFAULT_PAUSE_GRACE_SECONDS),
             teardown_grace: Duration::from_secs(DEFAULT_TEARDOWN_GRACE_SECONDS),
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            creation_locks: Arc::new(Mutex::new(HashMap::new())),
+            segment_readers: Arc::new(Mutex::new(HashMap::new())),
+            last_reader_grace: Duration::from_secs(DEFAULT_LAST_READER_GRACE_SECONDS),
+            source_check_interval: SOURCE_CHECK_INTERVAL,
+            segment_stall_timeout: DEFAULT_SEGMENT_STALL_TIMEOUT,
             party_registry: None,
             audio_passthrough_codecs: default_hls_audio_passthrough_codecs(),
             av1_gpu_ladder: true,
@@ -565,6 +646,31 @@ impl HlsService {
     ) -> Self {
         self.pause_grace = Duration::from_secs(pause_grace_seconds);
         self.teardown_grace = Duration::from_secs(teardown_grace_seconds);
+        self
+    }
+
+    /// Override the R3 lifecycle bounds: how long a zero-reader session
+    /// survives before its producer is cancelled, and how often the source is
+    /// re-fingerprinted. Defaults are `3 s` / `5 s`; tests shorten them.
+    pub fn with_lifecycle_guards(
+        mut self,
+        last_reader_grace: Duration,
+        source_check_interval: Duration,
+    ) -> Self {
+        self.last_reader_grace = last_reader_grace;
+        self.source_check_interval = source_check_interval;
+        self
+    }
+
+    /// How long a segment body may go without the client draining bytes
+    /// before the response is aborted (R3b).
+    pub fn segment_stall_timeout(&self) -> Duration {
+        self.segment_stall_timeout
+    }
+
+    /// Override the stalled-reader timeout (tests use a short value).
+    pub fn with_segment_stall_timeout(mut self, timeout: Duration) -> Self {
+        self.segment_stall_timeout = timeout;
         self
     }
 
@@ -782,19 +888,64 @@ impl HlsService {
         // supported in ADTS".
         let audio_channels = tech_info.as_ref().and_then(|t| t.audio_channels);
 
-        // A new session replaces the same client's previous session (quick
-        // back/forward navigation re-opens the same tab) before waiting for
-        // the slot, so the old transcode shuts down and drops its permit
-        // while this request waits — the wait succeeds in milliseconds
-        // instead of timing out with Busy. Other tabs/devices (different
-        // client ids) are left alone: they hold their own slots.
-        self.cancel_sessions_for_client(
-            &owner.owner_key(),
-            options.client_id.as_deref(),
-            options.party_id.as_ref(),
-            owner.guest_token(),
-        )
-        .await;
+        // R3c: identify the producer a start would share. The key folds the
+        // source revision (mtime + size), the anchor, the ladder shape and
+        // the audio/codec handling, plus the sharing scope (solo/guest/party)
+        // so a producer is never shared across trust boundaries.
+        let source = SourceIdentity::read(file_path).await.ok_or_else(|| {
+            HlsServiceError::SourceUnavailable(format!(
+                "cannot stat HLS source {}",
+                file_path.display()
+            ))
+        })?;
+        let scope = if let Some(party_id) = options.party_id.clone() {
+            ShareScope::Party(party_id)
+        } else if let Some(token) = owner.guest_token() {
+            ShareScope::Guest(token.to_string())
+        } else {
+            ShareScope::Solo
+        };
+        let share_key = SessionShareKey::new(
+            scope,
+            item_id.clone(),
+            source,
+            options.start_seconds,
+            &tiers,
+            audio_mode,
+            encoder.codec,
+        );
+        let owner_key = owner.owner_key();
+        let reader = reader_key(&owner_key, options.client_id.as_deref());
+
+        // Serialise creation for this share key: two clients arriving
+        // together must not race into two producers. The first spawns; the
+        // second finds the registered entry and attaches (R3c).
+        let creation_lock = self.creation_lock(&share_key).await;
+        let _creation_guard = creation_lock.lock().await;
+
+        // A new session replaces the same client's previous producer (quick
+        // back/forward navigation re-opens the same tab): detach this reader
+        // from every OTHER share key before attaching, so the old producer's
+        // refcount drops (and only its last reader's departure schedules its
+        // cancellation — R3a). Other tabs/devices are untouched.
+        self.detach_client_from_previous_sessions(&reader, &share_key)
+            .await;
+
+        // Refcount attach: a live producer with the same key already exists —
+        // join it and replay from its current playlist instead of spawning a
+        // second ffmpeg (R3c).
+        if let Some(info) = self
+            .try_attach_session(&share_key, &reader, &owner_key)
+            .await
+        {
+            let readers = self.session_reader_count(&info.session_id).await;
+            tracing::info!(
+                session_id = %info.session_id,
+                readers,
+                "HLS client attached to an existing session"
+            );
+            return Ok((info, options.start_seconds));
+        }
 
         // Per-user cap first (the stricter limit): the same-client session
         // was just cancelled, so its permit frees within the wait window — the
@@ -1089,24 +1240,30 @@ impl HlsService {
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let transcode_pid = handle.pid();
         {
+            let mut entry = SessionEntry {
+                item_id: item_id.clone(),
+                completed: false,
+                producer_live: true,
+                share_key: Some(share_key),
+                tiers: tiers.clone(),
+                readers: lifecycle::ReaderTable::default(),
+                user_id: owner.owner_key(),
+                library_id: owner.library_id().clone(),
+                party_id: options.party_id,
+                guest_token: owner.guest_token().map(str::to_string),
+                cancel: cancel_tx,
+                transcode_pid,
+                paused: false,
+                last_segment_request: std::time::Instant::now(),
+                last_grant_check: HashMap::new(),
+            };
+            // The starting client is this producer's first reader; every
+            // attach after this increments the refcount (R3c).
+            entry
+                .readers
+                .attach(reader, owner_key.clone(), lifecycle::now());
             let mut sessions = self.sessions.lock().await;
-            sessions.insert(
-                bg_session_id.clone(),
-                SessionEntry {
-                    item_id: item_id.clone(),
-                    completed: false,
-                    user_id: owner.owner_key(),
-                    library_id: owner.library_id().clone(),
-                    client_id: options.client_id,
-                    party_id: options.party_id,
-                    guest_token: owner.guest_token().map(str::to_string),
-                    cancel: cancel_tx,
-                    transcode_pid,
-                    paused: false,
-                    last_segment_request: std::time::Instant::now(),
-                    last_grant_check: HashMap::new(),
-                },
-            );
+            sessions.insert(bg_session_id.clone(), entry);
         }
         let sessions_registry = self.sessions.clone();
         // The source path is read by the transcode; the cleanup task drops its
@@ -1114,6 +1271,9 @@ impl HlsService {
         let bg_file_path = file_path.to_path_buf();
         let teardown_grace = self.teardown_grace;
         let pause_grace = self.pause_grace;
+        let last_reader_grace = self.last_reader_grace;
+        let source_check_interval = self.source_check_interval;
+        let bg_source = source;
         // M5: the task re-acquires the slot when a suspended session resumes
         // — capture the semaphores here (the per-user one is the same Arc
         // `acquire_per_user` resolved, so the cap is shared).
@@ -1122,6 +1282,7 @@ impl HlsService {
         //  the resume arm consults the party registry so a party-
         // owned session only wakes its transcode while the room is playing.
         let party_registry = self.party_registry.clone();
+        let segment_readers = self.segment_readers.clone();
 
         tokio::spawn(async move {
             // The transcode slot lives HERE, not in `start_session`, so
@@ -1140,12 +1301,18 @@ impl HlsService {
             idle_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut pause_check = tokio::time::interval(PAUSE_CHECK_INTERVAL);
             pause_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // R3a: reap a session whose last reader left and never came
+            // back. R3d: fail the session when its source changes/vanishes.
+            let mut reader_check = tokio::time::interval(READER_CHECK_INTERVAL);
+            reader_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut source_check = tokio::time::interval(source_check_interval);
+            source_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             // Fix D: the task outlives the transcode. `transcode_outcome`
             // records the exit the first time `wait` returns, then the loop
             // keeps ticking the idle check so a COMPLETED session's dir is
             // reaped after `teardown_grace` instead of lingering until the
             // TTL cleanup. The loop only exits via a watchdog abort
-            // (idle/cancelled).
+            // (idle/cancelled/last-reader/source-lost).
             let mut transcode_outcome: Option<std::io::Result<std::process::ExitStatus>> = None;
             let abort = loop {
                 let cancelled = tokio::select! {
@@ -1190,6 +1357,7 @@ impl HlsService {
                             sessions_registry.lock().await.get_mut(&bg_session_id)
                         {
                             entry.completed = true;
+                            entry.producer_live = false;
                             entry.transcode_pid = None;
                         }
                         // The transcode is done — nothing will ever encode for
@@ -1282,6 +1450,33 @@ impl HlsService {
                         }
                         continue;
                     }
+                    _ = reader_check.tick() => {
+                        // R3a: the last reader explicitly left (DELETE or a
+                        // same-client re-attach elsewhere) and nothing came
+                        // back within the grace. Party sessions are owned by
+                        // presence, not refcount — their idle/presence arm
+                        // already handles an empty room, so never cancel a
+                        // party producer here.
+                        if last_reader_should_reap(
+                            &sessions_registry,
+                            &bg_session_id,
+                            last_reader_grace,
+                        )
+                        .await
+                        {
+                            break Abort::LastReader;
+                        }
+                        continue;
+                    }
+                    _ = source_check.tick() => {
+                        // R3d: a replaced/resized/removed source must fail the
+                        // session instead of serving bytes from a file the
+                        // transcode no longer matches.
+                        if !bg_source.still_matches(&bg_file_path).await {
+                            break Abort::SourceLost;
+                        }
+                        continue;
+                    }
                     changed = async {
                         match cancel_rx.as_mut() {
                             Some(rx) => match rx.changed().await {
@@ -1325,7 +1520,24 @@ impl HlsService {
                         "HLS session ended by client; tearing down"
                     );
                 }
+                Abort::LastReader => {
+                    tracing::info!(
+                        session_id = %bg_session_id,
+                        grace_s = last_reader_grace.as_secs(),
+                        "HLS session's last reader left; tearing down"
+                    );
+                }
+                Abort::SourceLost => {
+                    tracing::warn!(
+                        session_id = %bg_session_id,
+                        source = %bg_file_path.display(),
+                        "HLS source changed or disappeared; failing the session"
+                    );
+                }
             }
+            // Drop the per-session segment-reader semaphore so the map does
+            // not accumulate one entry per session ever served (R3b).
+            segment_readers.lock().await.remove(&bg_session_id);
             drop(handle); // Drop kills the child process (no-op if already exited).
                           // Fix B: evict the segment files' pages BEFORE unlink so the
                           // container's counted memory drops immediately (the pages were
@@ -1537,36 +1749,112 @@ impl HlsService {
         hls::is_valid_session_id(session_id).then(|| self.cache_dir.join(session_id))
     }
 
-    /// Cancel every live session owned by `owner_key` with the same
-    /// `client_id` and the same session kind — the one-live-session-per-client
-    /// policy, applied before a new session starts. A stale session from the
-    /// same tab (closed and re-opened quickly) must not hold the transcode
-    /// slot while the new one waits; sessions from other tabs/devices are
-    /// untouched. The `guest_token`/`party_id` kind filter prevents a solo
-    /// start from cancelling a shared session by forging a client id.
-    async fn cancel_sessions_for_client(
+    /// The per-share-key creation lock (R3c): starts with the same key
+    /// serialise here so exactly one spawns the producer and the rest attach.
+    /// Idle entries (only the map holds the `Arc`) are pruned opportunistically.
+    async fn creation_lock(&self, key: &SessionShareKey) -> Arc<Mutex<()>> {
+        let mut locks = self.creation_locks.lock().await;
+        locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        locks
+            .entry(key.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
+    /// Attach `reader` to a live producer with the same share key (R3c).
+    /// Returns its [`HlsSessionInfo`] so the new client replays from the
+    /// current playlist; `None` means no live producer exists and the caller
+    /// must spawn one.
+    async fn try_attach_session(
         &self,
-        owner_key: &str,
-        client_id: Option<&str>,
-        party_id: Option<&PartyId>,
-        guest_token: Option<&str>,
-    ) {
-        let Some(client_id) = client_id else { return };
-        let sessions = self.sessions.lock().await;
-        for entry in sessions.values() {
-            // Same-client replacement is scoped to the same session KIND: a
-            // party re-mint replaces only the same party's session, a guest
-            // re-mint only the same token's, and a solo start NEVER cancels a
-            // shared session (gauntlet M2 — without the kind filter, a
-            // departed starter could forge a shared client id and kill it).
-            if entry.user_id == owner_key
-                && entry.client_id.as_deref() == Some(client_id)
-                && entry.party_id.as_ref() == party_id
-                && entry.guest_token.as_deref() == guest_token
-            {
-                let _ = entry.cancel.send(true);
+        key: &SessionShareKey,
+        reader: &str,
+        reader_user: &str,
+    ) -> Option<HlsSessionInfo> {
+        let mut sessions = self.sessions.lock().await;
+        for (session_id, entry) in sessions.iter_mut() {
+            // Only a live producer is attachable: a completed dir is a
+            // replay-only tail and is already on its teardown path.
+            if entry.completed || entry.share_key.as_ref() != Some(key) {
+                continue;
+            }
+            entry.readers.attach(
+                reader.to_string(),
+                reader_user.to_string(),
+                lifecycle::now(),
+            );
+            return Some(HlsSessionInfo {
+                session_id: session_id.clone(),
+                session_dir: self.cache_dir.join(session_id),
+                master_playlist_path: self.cache_dir.join(session_id).join("master.m3u8"),
+                tiers: entry.tiers.clone(),
+            });
+        }
+        None
+    }
+
+    /// Detach `reader` from every session that is NOT the producer this start
+    /// is attaching to — the one-live-producer-per-client policy (R3a/R3c).
+    /// Only the LAST reader's departure schedules a cancellation; a producer
+    /// another tab/device still reads is left running. Party-owned sessions
+    /// are skipped: their lifecycle is presence-owned, never refcount-owned.
+    async fn detach_client_from_previous_sessions(&self, reader: &str, keep: &SessionShareKey) {
+        let now = lifecycle::now();
+        let mut finished = Vec::new();
+        {
+            let mut sessions = self.sessions.lock().await;
+            for (session_id, entry) in sessions.iter_mut() {
+                if entry.party_id.is_some() {
+                    continue;
+                }
+                if !entry.completed && entry.share_key.as_ref() == Some(keep) {
+                    continue;
+                }
+                if !entry.readers.detach(reader, now) {
+                    continue;
+                }
+                // A completed/lingering entry has no task to reap it; a live
+                // producer is left to its session task's last-reader arm.
+                if entry.readers.is_empty() && !entry.producer_live {
+                    let _ = entry.cancel.send(true);
+                    finished.push(session_id.clone());
+                }
+            }
+            for session_id in &finished {
+                sessions.remove(session_id);
             }
         }
+        for session_id in &finished {
+            self.remove_session_dir(session_id).await;
+        }
+    }
+
+    /// The number of readers currently attached to `session_id` (diagnostics
+    /// and tests; 0 for an unknown session).
+    pub async fn session_reader_count(&self, session_id: &str) -> usize {
+        let sessions = self.sessions.lock().await;
+        sessions
+            .get(session_id)
+            .map(|entry| entry.readers.len())
+            .unwrap_or(0)
+    }
+
+    /// Try to take one of `session_id`'s segment-reader permits (R3b).
+    /// `None` means the session already has [`MAX_SEGMENT_READERS_PER_SESSION`]
+    /// segment bodies in flight — the route answers 429 instead of opening
+    /// another unbounded file stream.
+    pub async fn try_acquire_segment_reader(
+        &self,
+        session_id: &str,
+    ) -> Option<OwnedSemaphorePermit> {
+        let semaphore = {
+            let mut readers = self.segment_readers.lock().await;
+            readers
+                .entry(session_id.to_string())
+                .or_insert_with(|| Arc::new(Semaphore::new(MAX_SEGMENT_READERS_PER_SESSION)))
+                .clone()
+        };
+        semaphore.try_acquire_owned().ok()
     }
 
     /// Whether `user_id` may END `session_id` through the external endpoint
@@ -1574,7 +1862,7 @@ impl HlsService {
     /// the room's CURRENT members, so a member who left (or lost their
     /// grant) keeps no kill switch — the same membership rule the serving
     /// gate applies. Solo sessions return `true` here and keep the stricter
-    /// owner-only rule inside [`Self::end_session`]. The room's own flows
+    /// owner/reader rule inside [`Self::end_session`]. The room's own flows
     /// (teardown, re-mints) end party sessions internally and never call
     /// this gate.
     pub async fn can_end_session(
@@ -1591,7 +1879,7 @@ impl HlsService {
             sessions.get(session_id).and_then(|e| e.party_id.clone())
         };
         let Some(party_id) = party_id else {
-            return true; // solo — end_session's owner check applies
+            return true; // solo — end_session's owner/reader check applies
         };
         let Some(registry) = &self.party_registry else {
             return false; // party-owned session without a registry: deny
@@ -1604,15 +1892,37 @@ impl HlsService {
     /// owner (or an admin) can end it; an unknown or foreign session reports
     /// [`HlsServiceError::SessionNotFound`] so the endpoint never confirms
     /// whether a session exists.
+    ///
+    /// Shared sessions are refcounted (R3a/R3c): ending detaches THIS user's
+    /// readers, and the producer is cancelled only when the last reader is
+    /// gone — never out from under another viewer.
     pub async fn end_session(
         &self,
         session_id: &str,
         user_id: &UserId,
         is_admin: bool,
     ) -> Result<(), HlsServiceError> {
-        self.remove_session_with(session_id, |entry| {
-            is_admin || entry.user_id == user_id.as_str()
-        })
+        self.end_session_with_client(session_id, user_id, is_admin, None)
+            .await
+    }
+
+    /// [`Self::end_session`] with the caller's per-tab client identity: only
+    /// that tab's reader is detached, so closing one tab never cancels a
+    /// producer another tab of the same user still reads.
+    pub async fn end_session_with_client(
+        &self,
+        session_id: &str,
+        user_id: &UserId,
+        is_admin: bool,
+        client_id: Option<&str>,
+    ) -> Result<(), HlsServiceError> {
+        self.detach_reader(
+            session_id,
+            user_id.as_str(),
+            Some(user_id),
+            is_admin,
+            client_id,
+        )
         .await
     }
 
@@ -1625,46 +1935,121 @@ impl HlsService {
         session_id: &str,
         token: &str,
     ) -> Result<(), HlsServiceError> {
-        self.remove_session_with(session_id, |entry| {
-            entry.guest_token.as_deref() == Some(token)
-        })
-        .await
+        self.end_guest_session_with_client(session_id, token, None)
+            .await
     }
 
-    /// Remove a live session whose entry passes `allowed`, then tear its dir
-    /// down. The entry-lookup and cancel-send happen under one lock so the
-    /// entry cannot vanish in between; a foreign caller must not drop the
-    /// entry (dropping it closes the session task's cancel channel, which
-    /// busy-spins the task).
-    async fn remove_session_with(
+    /// [`Self::end_guest_session`] with the guest tab's client identity, so
+    /// closing one tab of a share link detaches only that reader.
+    pub async fn end_guest_session_with_client(
         &self,
         session_id: &str,
-        allowed: impl Fn(&SessionEntry) -> bool,
+        token: &str,
+        client_id: Option<&str>,
     ) -> Result<(), HlsServiceError> {
-        {
-            let mut sessions = self.sessions.lock().await;
-            // Look up WITHOUT removing first: a foreign caller must not drop the
-            // entry, because dropping it closes the session task's cancel channel
-            // — and a closed channel re-arms the task's select as always-Ready,
-            // busy-spinning a core for the rest of the transcode. The endpoint
-            // still 404s so it never confirms whether the session exists.
+        self.detach_reader(session_id, &guest_permit_key(token), None, false, client_id)
+            .await
+    }
+
+    /// Detach a caller's reader(s) from a session (R3a/R3c), authorizing the
+    /// caller as owner, admin, attached reader, or current party participant.
+    /// The producer is cancelled when the last reader leaves (after the
+    /// last-reader grace for a live solo/guest producer, immediately for a
+    /// completed or party session).
+    async fn detach_reader(
+        &self,
+        session_id: &str,
+        user_key: &str,
+        user_id: Option<&UserId>,
+        is_admin: bool,
+        client_id: Option<&str>,
+    ) -> Result<(), HlsServiceError> {
+        // Phase 1: decide whether the caller may touch the session at all.
+        // The party-membership lookup is async (in-memory registry lock), so
+        // it runs outside the sessions lock.
+        let membership = {
+            let sessions = self.sessions.lock().await;
             let Some(entry) = sessions.get(session_id) else {
                 return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
             };
-            if !allowed(entry) {
+            let attached = is_admin || entry.user_id == user_key || entry.has_reader(user_key);
+            if attached {
+                None
+            } else {
+                match (&entry.party_id, user_id) {
+                    // A party participant may end the room's session; the
+                    // registry is consulted below.
+                    (Some(party_id), Some(_)) => Some(party_id.clone()),
+                    _ => return Err(HlsServiceError::SessionNotFound(session_id.to_string())),
+                }
+            }
+        };
+        if let Some(party_id) = membership {
+            let member = match (&self.party_registry, user_id) {
+                (Some(registry), Some(user_id)) => {
+                    registry.contains_participant(&party_id, user_id).await
+                }
+                _ => false,
+            };
+            if !member {
                 return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
             }
-            // Observed by the session task, which kills the transcode, removes
-            // the dir, and drops its permit. (The mutex is held across get and
-            // remove, so the entry cannot vanish in between.)
-            let _ = entry.cancel.send(true);
-            sessions.remove(session_id);
-        } // Mutex released before fs IO — never held across the directory work.
+        }
 
-        // Fix E: remove the session dir here — teardown must not be delegated
-        // to the session task (which may have already exited, or be about to
-        // win the race). A missing dir means the task's own teardown already
-        // removed it.
+        // Phase 2: mutate the entry under one lock (lookup + detach + remove
+        // cannot race a vanish).
+        let now = lifecycle::now();
+        let mut remove_now = false;
+        {
+            let mut sessions = self.sessions.lock().await;
+            let Some(entry) = sessions.get_mut(session_id) else {
+                return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
+            };
+            let is_party = entry.party_id.is_some();
+            match client_id {
+                Some(client_id) => {
+                    entry
+                        .readers
+                        .detach(&reader_key(user_key, Some(client_id)), now);
+                }
+                None => {
+                    entry.readers.detach_user(user_key, now);
+                }
+            }
+            // Party end is the room's explicit kill switch: the API gated it
+            // on CURRENT membership, and presence (not refcount) owns the
+            // room — end it now regardless of attached readers. An ADMIN
+            // ending SOMEONE ELSE's session is the operator kill switch and
+            // likewise ends the producer immediately; an admin ending their
+            // OWN session is just a viewer detaching (refcount + grace).
+            let operator_kill = is_admin && entry.user_id != user_key;
+            if operator_kill || is_party {
+                remove_now = true;
+            } else if entry.readers.is_empty() {
+                if entry.producer_live {
+                    // Schedule the short grace (a legacy caller ending a
+                    // session it never attached to starts the clock here); a
+                    // re-attach clears it. The session task's reader arm
+                    // performs the teardown.
+                    entry.readers.mark_empty(now);
+                } else {
+                    remove_now = true;
+                }
+            }
+            if remove_now {
+                let _ = entry.cancel.send(true);
+                sessions.remove(session_id);
+            }
+        }
+        if remove_now {
+            self.remove_session_dir(session_id).await;
+        }
+        Ok(())
+    }
+
+    /// Remove a session dir and evict its page cache. Safe when the dir is
+    /// already gone (the session task's own teardown won the race).
+    async fn remove_session_dir(&self, session_id: &str) {
         if let Some(dir) = self.session_dir(session_id) {
             mariner_media::util::drop_dir_page_cache(&dir).await;
             if let Err(e) = tokio::fs::remove_dir_all(&dir).await {
@@ -1677,7 +2062,7 @@ impl HlsService {
                 }
             }
         }
-        Ok(())
+        self.segment_readers.lock().await.remove(session_id);
     }
 
     /// Whether a guest token may serve files from the session: the session
@@ -1722,7 +2107,15 @@ impl HlsService {
             let Some(entry) = sessions.get_mut(session_id) else {
                 return false;
             };
-            if entry.party_id.is_none() && entry.user_id != user_id.as_str() {
+            // Solo/guest sessions serve their technical owner, plus every
+            // reader that explicitly attached to this shared producer (R3c) —
+            // starting playback is what validates the item under the reader's
+            // own content restriction, so an attached reader is authorized
+            // content-wise. A leaked session UUID alone grants nothing.
+            if entry.party_id.is_none()
+                && entry.user_id != user_id.as_str()
+                && !entry.has_reader(user_id.as_str())
+            {
                 return false;
             }
             (entry.party_id.clone(), entry.library_id.clone())
@@ -1845,6 +2238,14 @@ impl HlsService {
             }
             purged
         };
+        // Drop the dead sessions' segment-reader semaphores (R3b) — the map
+        // is bounded by live sessions, never by sessions that ever served.
+        if !dead.is_empty() {
+            let mut readers = self.segment_readers.lock().await;
+            for id in &dead {
+                readers.remove(id.as_str());
+            }
+        }
 
         // The per-user semaphore map is deliberately NOT pruned here: entries
         // are one per user who ever streamed (bounded by the user table) plus
@@ -1920,6 +2321,30 @@ async fn party_room_playing(
     };
     let party_id = party_id?;
     registry.transport_playing(&party_id).await
+}
+
+/// Whether a session's last-reader grace has elapsed (R3a): no reader is
+/// attached and the last-reader grace clock has run out. The session task
+/// ticks this so an explicitly detached last reader ends the producer
+/// promptly instead of waiting out the 180 s idle watchdog.
+///
+/// When it returns `true` the entry is removed under the same lock: a client
+/// attaching at that instant must not be handed a producer that is already on
+/// its teardown path.
+async fn last_reader_should_reap(
+    sessions: &Arc<Mutex<HashMap<String, SessionEntry>>>,
+    session_id: &str,
+    grace: Duration,
+) -> bool {
+    let mut sessions = sessions.lock().await;
+    let lapsed = sessions.get(session_id).is_some_and(|entry| {
+        // Party sessions are presence-owned: never refcount-cancel them.
+        entry.party_id.is_none() && entry.readers.last_reader_lapsed(lifecycle::now(), grace)
+    });
+    if lapsed {
+        sessions.remove(session_id);
+    }
+    lapsed
 }
 
 /// Whether a suspended session's client is requesting segments again — the
@@ -2261,14 +2686,23 @@ mod tests {
         party_id: Option<PartyId>,
     ) -> watch::Receiver<bool> {
         let (tx, rx) = watch::channel(false);
+        let mut readers = lifecycle::ReaderTable::default();
+        readers.attach(
+            reader_key(owner, client_id),
+            owner.to_string(),
+            lifecycle::now(),
+        );
         service.sessions.lock().await.insert(
             session_id.to_string(),
             SessionEntry {
                 item_id: ItemId::new(),
                 completed: false,
+                producer_live: false,
+                share_key: None,
+                tiers: Vec::new(),
+                readers,
                 user_id: owner.to_string(),
                 library_id: library_id.clone(),
-                client_id: client_id.map(str::to_string),
                 party_id,
                 guest_token: None,
                 cancel: tx,
@@ -2289,14 +2723,20 @@ mod tests {
         library_id: &LibraryId,
     ) -> watch::Receiver<bool> {
         let (tx, rx) = watch::channel(false);
+        let owner = guest_permit_key(token);
+        let mut readers = lifecycle::ReaderTable::default();
+        readers.attach(reader_key(&owner, None), owner.clone(), lifecycle::now());
         service.sessions.lock().await.insert(
             session_id.to_string(),
             SessionEntry {
                 item_id: ItemId::new(),
                 completed: false,
-                user_id: guest_permit_key(token),
+                producer_live: false,
+                share_key: None,
+                tiers: Vec::new(),
+                readers,
+                user_id: owner,
                 library_id: library_id.clone(),
-                client_id: None,
                 party_id: None,
                 guest_token: Some(token.to_string()),
                 cancel: tx,
@@ -2754,8 +3194,63 @@ mod tests {
         );
     }
 
+    fn test_share_key() -> SessionShareKey {
+        SessionShareKey::new(
+            ShareScope::Solo,
+            ItemId::new(),
+            SourceIdentity {
+                modified_ms: 0,
+                size: 0,
+            },
+            0.0,
+            &[],
+            mariner_media::hls::HlsAudioMode::Reencode("aac"),
+            mariner_media::hardware::OutputCodec::H264,
+        )
+    }
+
+    /// Register an attachable live producer (no ffmpeg) for the refcount
+    /// tests: `producer_live` makes the teardown task-owned, and the share key
+    /// makes it joinable.
+    async fn register_shared_test_session(
+        service: &HlsService,
+        session_id: &str,
+        key: SessionShareKey,
+        owner: &str,
+        client_id: &str,
+    ) -> watch::Receiver<bool> {
+        let (tx, rx) = watch::channel(false);
+        let mut readers = lifecycle::ReaderTable::default();
+        readers.attach(
+            reader_key(owner, Some(client_id)),
+            owner.to_string(),
+            lifecycle::now(),
+        );
+        service.sessions.lock().await.insert(
+            session_id.to_string(),
+            SessionEntry {
+                item_id: ItemId::new(),
+                completed: false,
+                producer_live: true,
+                share_key: Some(key),
+                tiers: Vec::new(),
+                readers,
+                user_id: owner.to_string(),
+                library_id: test_library_id(),
+                party_id: None,
+                guest_token: None,
+                cancel: tx,
+                transcode_pid: None,
+                paused: false,
+                last_segment_request: std::time::Instant::now(),
+                last_grant_check: HashMap::new(),
+            },
+        );
+        rx
+    }
+
     #[tokio::test]
-    async fn starting_a_session_cancels_only_the_same_clients_previous_session() {
+    async fn starting_a_session_detaches_only_the_same_clients_previous_session() {
         let (_tmp, cache) = test_cache_dir();
         let service = HlsService::new(cache, 3600, 1, 1);
         let alice = "550e8400-e29b-41d4-a716-446655440000";
@@ -2768,7 +3263,7 @@ mod tests {
             Some("tab-1"),
         )
         .await;
-        let alice_tab2_rx = register_test_session(
+        let _alice_tab2_rx = register_test_session(
             &service,
             "alice-tab2",
             alice,
@@ -2776,16 +3271,19 @@ mod tests {
             Some("tab-2"),
         )
         .await;
-        let bob_rx =
+        let _bob_rx =
             register_test_session(&service, "bob-tab1", bob, &test_library_id(), Some("tab-1"))
                 .await;
 
-        // A new session from Alice's tab-1 replaces her tab-1 session (the
-        // quick back/forward case), so its transcode shuts down and frees the
-        // slot — but other tabs and other users are untouched: they may hold
-        // their own slots under a higher concurrency cap.
+        // A new session from Alice's tab-1 detaches that reader from her old
+        // producer (the quick back/forward case). The old entry has no live
+        // producer, so its teardown is immediate; other tabs and other users
+        // are untouched.
         service
-            .cancel_sessions_for_client(alice, Some("tab-1"), None, None)
+            .detach_client_from_previous_sessions(
+                &reader_key(alice, Some("tab-1")),
+                &test_share_key(),
+            )
             .await;
         assert!(
             alice_tab1_rx.changed().await.is_ok(),
@@ -2793,18 +3291,197 @@ mod tests {
         );
         assert!(*alice_tab1_rx.borrow());
         assert!(
-            !*alice_tab2_rx.borrow(),
+            !service.sessions.lock().await.contains_key("alice-tab1"),
+            "the replaced entry is gone"
+        );
+        assert!(
+            service.sessions.lock().await.contains_key("alice-tab2"),
             "alice's other tab must stay alive"
         );
-        assert!(!*bob_rx.borrow(), "bob's session must stay alive");
+        assert!(
+            service.sessions.lock().await.contains_key("bob-tab1"),
+            "bob's session must stay alive"
+        );
 
-        // Clients without an identity never cancel anything.
-        let anonymous_rx =
-            register_test_session(&service, "anonymous", alice, &test_library_id(), None).await;
+        // A start with no client identity detaches nothing.
+        register_test_session(&service, "anonymous", alice, &test_library_id(), None).await;
         service
-            .cancel_sessions_for_client(alice, None, None, None)
+            .detach_client_from_previous_sessions(&reader_key(alice, None), &test_share_key())
             .await;
-        assert!(!*anonymous_rx.borrow(), "anonymous sessions are left alone");
+        assert!(
+            service.sessions.lock().await.contains_key("anonymous"),
+            "anonymous sessions are left alone"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_client_attaches_to_the_same_producer_and_refcounts_it() {
+        // R3c: two clients on the same share key join ONE producer; the
+        // producer's entry survives until the LAST reader detaches, and the
+        // last-reader grace (not an immediate kill) schedules teardown.
+        use std::time::Duration;
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        let key = test_share_key();
+        let alice = "550e8400-e29b-41d4-a716-446655440000";
+        let bob = "550e8400-e29b-41d4-a716-446655440001";
+        let _rx =
+            register_shared_test_session(&service, "shared", key.clone(), alice, "tab-a").await;
+
+        // Bob's start finds the live producer and attaches instead of
+        // spawning: same session identity, reader count 2.
+        let info = service
+            .try_attach_session(&key, &reader_key(bob, Some("tab-b")), bob)
+            .await
+            .expect("a live producer with the same key is attachable");
+        assert_eq!(info.session_id, "shared");
+        assert_eq!(service.session_reader_count("shared").await, 2);
+
+        // Alice leaves: the producer keeps running for Bob.
+        service
+            .end_session_with_client("shared", &test_user(alice), false, Some("tab-a"))
+            .await
+            .expect("an attached reader may detach");
+        assert!(
+            service.sessions.lock().await.contains_key("shared"),
+            "the producer survives while a reader remains"
+        );
+        assert_eq!(service.session_reader_count("shared").await, 1);
+        assert!(
+            !last_reader_should_reap(&service.sessions, "shared", Duration::ZERO).await,
+            "one reader still holds it"
+        );
+
+        // Bob leaves: the refcount hits 0 and the short grace starts. The
+        // entry stays until the session task's reader arm reaps it.
+        service
+            .end_session_with_client("shared", &test_user(bob), false, Some("tab-b"))
+            .await
+            .expect("the last reader may detach");
+        assert_eq!(service.session_reader_count("shared").await, 0);
+        assert!(
+            service.sessions.lock().await.contains_key("shared"),
+            "a live producer is left for its task to reap after the grace"
+        );
+        assert!(
+            last_reader_should_reap(&service.sessions, "shared", Duration::ZERO).await,
+            "the last reader's departure starts the grace clock"
+        );
+        assert!(
+            !service.sessions.lock().await.contains_key("shared"),
+            "the reaped entry can no longer be attached to"
+        );
+    }
+
+    #[tokio::test]
+    async fn last_reader_never_reaps_a_party_session() {
+        // Party lifecycle is presence-owned: even with zero attached readers,
+        // the refcount arm must never cancel a room's producer (its idle arm
+        // owns room-gone teardown).
+        use std::time::Duration;
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        let _rx = register_test_session_with_party(
+            &service,
+            "party",
+            "owner",
+            &test_library_id(),
+            None,
+            Some(PartyId::new()),
+        )
+        .await;
+        {
+            let mut sessions = service.sessions.lock().await;
+            let entry = sessions.get_mut("party").expect("entry");
+            entry.producer_live = true;
+            entry.readers.detach_user("owner", lifecycle::now());
+        }
+        assert!(
+            !last_reader_should_reap(&service.sessions, "party", Duration::ZERO).await,
+            "a party producer is not refcount-cancelled"
+        );
+        assert!(
+            service.sessions.lock().await.contains_key("party"),
+            "the party entry survives"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reader_never_sees_another_session_through_attachment() {
+        // The serving gate admits an attached reader of a shared session (R3c)
+        // — and only an attached one: a leaked UUID stays useless.
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        let db = crate::test_support::test_db().await;
+        let alice = crate::test_support::seed_user(&db.handle, "alice", false).await;
+        let bob = crate::test_support::seed_user(&db.handle, "bob", false).await;
+        let outsider = crate::test_support::seed_user(&db.handle, "outsider", false).await;
+        let lib = crate::test_support::seed_library(
+            &db.handle,
+            "SharedLib",
+            mariner_db::models::library::LibraryType::Movie,
+            "",
+        )
+        .await;
+        for user in [&alice, &bob, &outsider] {
+            mariner_db::models::user_library::grant(&db.handle, user.id.clone(), lib.id.clone())
+                .await
+                .expect("grant");
+        }
+
+        let key = test_share_key();
+        let _rx = register_shared_test_session(
+            &service,
+            &uuid::Uuid::new_v4().to_string(),
+            key.clone(),
+            alice.id.as_str(),
+            "tab-a",
+        )
+        .await;
+        let session_id = service
+            .sessions
+            .lock()
+            .await
+            .keys()
+            .next()
+            .expect("session")
+            .clone();
+        // Pin the session to the seeded library (the helper uses the static
+        // test library id).
+        service
+            .sessions
+            .lock()
+            .await
+            .get_mut(&session_id)
+            .expect("entry")
+            .library_id = lib.id.clone();
+
+        service
+            .try_attach_session(
+                &key,
+                &reader_key(bob.id.as_str(), Some("tab-b")),
+                bob.id.as_str(),
+            )
+            .await
+            .expect("bob attaches");
+        assert!(
+            service
+                .session_owner(&db.pool, &session_id, &alice.id, false)
+                .await,
+            "the owner serves"
+        );
+        assert!(
+            service
+                .session_owner(&db.pool, &session_id, &bob.id, false)
+                .await,
+            "an attached reader serves the shared producer"
+        );
+        assert!(
+            !service
+                .session_owner(&db.pool, &session_id, &outsider.id, false)
+                .await,
+            "a granted but never-attached user is denied"
+        );
     }
 
     #[tokio::test]
