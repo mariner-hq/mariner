@@ -228,6 +228,7 @@ impl ShowService {
             total,
             offset,
             limit,
+            next_cursor: None,
         })
     }
 
@@ -269,6 +270,7 @@ impl ShowService {
             total,
             offset,
             limit,
+            next_cursor: None,
         })
     }
 

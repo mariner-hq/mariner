@@ -268,6 +268,69 @@ snapshot indexes 25 rows (19 movies + 6 shows) instead of 998.
 
 ---
 
+## 5. Browse pagination — keyset vs offset (2026-11-29)
+
+Synthetic, in-process (SQLite 3.46, `migrations/20260725000001_baseline.sql`),
+**20,000 movie items** (each with a metadata row) + **2,000 TV shows**, one
+movie and one TV library, `ANALYZE` run, page size 24, warm cache, 50 iterations
+per shape. This measures the SQL shape only — not the hydration round-trips.
+
+| Query | Offset (`OFFSET 4800`) | Keyset (cursor at the same row) | Speed-up |
+|---|---|---|---|
+| `added DESC` (recently added), library scope | **27.35 ms** | **0.05 ms** | ~550× |
+| `title ASC` (effective title), library scope | **29.45 ms** | **18.39 ms** | ~1.6× |
+
+`added` is the index-backed case: the keyset predicate seeks
+`idx_media_items_browse (library_id, created_at)` (and the new
+`idx_tv_shows_browse (library_id, created_at)` for the show branch), so page N
+reads at most a page per branch. Effective title is `COALESCE(override,
+mm.title)` — an expression no index can serve — so the keyset predicate can only
+halve the scanned rows; the honest number is 1.6×, not a headline.
+
+`EXPLAIN QUERY PLAN`, `added DESC`, page 200 — before (OFFSET):
+
+```
+|--CO-ROUTINE (subquery-4)
+|  `--COMPOUND QUERY
+|     |--LEFT-MOST SUBQUERY
+|     |  |--SEARCH l USING COVERING INDEX sqlite_autoindex_libraries_1 (id=?)
+|     |  |--SCAN mi
+|     |  `--CORRELATED SCALAR SUBQUERY 1/2 (presentability EXISTS)
+|     `--UNION ALL
+|        |--SEARCH l USING COVERING INDEX sqlite_autoindex_libraries_1 (id=?)
+|        `--SCAN ts
+|--SCAN (subquery-4)
+`--USE TEMP B-TREE FOR ORDER BY
+```
+
+after (keyset):
+
+```
+|  |--CO-ROUTINE (subquery-3)
+|  |  |--SEARCH l USING COVERING INDEX sqlite_autoindex_libraries_1 (id=?)
+|  |  |--SEARCH mi USING INDEX idx_media_items_browse (library_id=? AND created_at<?)
+|  |  |--CORRELATED SCALAR SUBQUERY 1/2 (presentability EXISTS)
+|  |  `--USE TEMP B-TREE FOR LAST TERM OF ORDER BY
+|  `--UNION ALL
+|     |--CO-ROUTINE (subquery-5)
+|     |  |--SEARCH l USING COVERING INDEX sqlite_autoindex_libraries_1 (id=?)
+|     |  |--SEARCH ts USING INDEX idx_tv_shows_browse (library_id=? AND created_at<?)
+|     |  `--USE TEMP B-TREE FOR LAST TERM OF ORDER BY
+`--USE TEMP B-TREE FOR ORDER BY
+```
+
+The remaining temp b-tree is the `(result_kind, result_id)` tiebreak inside an
+equal `created_at`, and the outer merge sorts at most two branch pages (≤48
+rows) instead of the whole union. **Page consistency:** the cursor walk tests
+(`keyset_walk_across_a_tie_boundary_is_gap_free`,
+`keyset_walk_descending_rating_ties_is_gap_free`,
+`keyset_walk_over_null_sort_values_is_gap_free`) reproduce the full listing
+exactly — no gaps, no duplicates — across a title tie that spans the item/show
+branch boundary, a DESC sort where every row shares one rating, and the
+non-NULL → NULL boundary.
+
+---
+
 ## Analysis (as of 2026-08-30)
 
 - **Scanning is not the bottleneck.** Synthetic cold scan 48 ms / ~6.2k files;

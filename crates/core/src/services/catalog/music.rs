@@ -121,6 +121,7 @@ impl MusicService {
             total,
             offset,
             limit,
+            next_cursor: None,
         })
     }
 
@@ -182,6 +183,7 @@ impl MusicService {
             total,
             offset,
             limit,
+            next_cursor: None,
         })
     }
 }

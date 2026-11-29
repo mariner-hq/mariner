@@ -10,20 +10,25 @@
 //! exists (title, year, runtime), so a listing agrees with the detail page the
 //! user actually sees rather than the stale provider row.
 
+use super::filters::{push_item_filter, push_show_filter};
+use super::keyset::{
+    build_page, fetch_page_rows, keyset_sort, push_branch_order_by, push_keyset_predicate,
+    KeysetPlan,
+};
 use super::model::{
-    expect_bool, expect_number, expect_text, expect_text_list, validate_clause, BrowseQuery,
-    BrowseScope, Conjunction, FilterField, FilterNode, FilterOperator, FilterValue, SortDirection,
-    SortField, SortKey,
+    BrowseQuery, BrowseScope, FilterField, FilterNode, SortDirection, SortField, SortKey,
 };
 use crate::models::error::ModelError;
 use crate::models::media_item::{
-    fetch_matches, push_library_filter, push_metadata_present_item, push_metadata_present_show,
+    push_library_filter, push_metadata_present_item, push_metadata_present_show,
     push_show_library_filter, SearchMatch,
 };
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_filter_on};
 use crate::{LibraryId, UserId};
 use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+
+pub use super::keyset::BrowsePage;
 
 /// Query-layer inputs the compiler needs alongside the query itself.
 pub struct BrowseParams<'a> {
@@ -79,15 +84,37 @@ impl OverridableFields {
 }
 
 /// One page of browse matches, ordered by the query's sort keys.
+///
+/// A convenience wrapper over [`browse_page`] for callers that do not continue
+/// with a cursor.
 pub async fn browse_matches(
     pool: &SqlitePool,
     params: &BrowseParams<'_>,
 ) -> Result<Vec<SearchMatch>, ModelError> {
+    Ok(browse_page(pool, params).await?.matches)
+}
+
+/// One page of browse matches plus its continuation cursor.
+///
+/// Keyset path: when `query.cursor` is set, the single-key sort is validated
+/// against the cursor and each union branch is seeked past the last row and
+/// capped at `limit` rows, so paging never materializes or sorts the whole
+/// union. Offset path: no cursor (or a fallback sort) — the existing
+/// `ORDER BY … LIMIT/OFFSET`.
+pub async fn browse_page(
+    pool: &SqlitePool,
+    params: &BrowseParams<'_>,
+) -> Result<BrowsePage, ModelError> {
     let sorts = effective_sorts(params.query);
     let fields = overridable_fields(&sorts, params.query.filter.as_ref());
-    let mut builder = QueryBuilder::<Sqlite>::new("SELECT * FROM (");
+    let keyset_sort = keyset_sort(&sorts);
+    let keyset = match params.query.cursor.as_ref() {
+        Some(cursor) => Some(KeysetPlan::new(&sorts, cursor)?),
+        None => None,
+    };
 
-    push_union(&mut builder, params, &sorts, fields, true)?;
+    let mut builder = QueryBuilder::<Sqlite>::new("SELECT * FROM (");
+    push_union(&mut builder, params, &sorts, fields, true, keyset.as_ref())?;
     // The union is wrapped so ORDER BY can reference the sort aliases as real
     // columns (SQLite does not resolve output aliases inside ORDER BY
     // expressions such as `sort_0 IS NULL`).
@@ -95,10 +122,17 @@ pub async fn browse_matches(
     push_order_by(&mut builder, &sorts);
     builder.push(" LIMIT ");
     builder.push_bind(params.query.limit);
+    // A cursor already skipped every row up to and including the previous
+    // page's last row, so it takes precedence over the client's offset.
     builder.push(" OFFSET ");
-    builder.push_bind(params.query.offset);
+    builder.push_bind(if keyset.is_some() {
+        0
+    } else {
+        params.query.offset
+    });
 
-    fetch_matches(pool, builder).await
+    let rows = fetch_page_rows(pool, builder).await?;
+    build_page(rows, &sorts, keyset_sort, params.query.limit)
 }
 
 /// Total number of matching entries across the two branches — the paged
@@ -110,7 +144,7 @@ pub async fn count_browse_matches(
     let sorts = effective_sorts(params.query);
     let fields = overridable_fields(&sorts, params.query.filter.as_ref());
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM (");
-    push_union(&mut builder, params, &sorts, fields, false)?;
+    push_union(&mut builder, params, &sorts, fields, false, None)?;
     builder.push(")");
 
     let row: (i64,) = builder
@@ -124,26 +158,66 @@ pub async fn count_browse_matches(
 /// One page of the viewer's favorited media items, ordered by the query's sort
 /// keys.
 ///
-/// Favorites are file-level: an episode is a first-class entry here
-/// keeps this surface flat rather than a show rollup), so this reads
-/// `media_items` directly instead of the items ∪ shows union.
+/// Favorites are file-level: an episode is a first-class entry here (the
+/// deliberate exception to the show-rollup rule), so this reads `media_items`
+/// directly instead of the items ∪ shows union.
 pub async fn browse_favorite_matches(
     pool: &SqlitePool,
     params: &BrowseParams<'_>,
     user_id: &UserId,
 ) -> Result<Vec<SearchMatch>, ModelError> {
+    Ok(browse_favorite_page(pool, params, user_id).await?.matches)
+}
+
+/// [`browse_favorite_matches`] with its continuation cursor.
+pub async fn browse_favorite_page(
+    pool: &SqlitePool,
+    params: &BrowseParams<'_>,
+    user_id: &UserId,
+) -> Result<BrowsePage, ModelError> {
     let sorts = effective_sorts(params.query);
     let fields = overridable_fields(&sorts, params.query.filter.as_ref());
+    let keyset_sort = keyset_sort(&sorts);
+    let keyset = match params.query.cursor.as_ref() {
+        Some(cursor) => Some(KeysetPlan::new(&sorts, cursor)?),
+        None => None,
+    };
+
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT * FROM (");
-    push_favorites_base(&mut builder, params, user_id, &sorts, fields, true)?;
+    if keyset.is_some() {
+        // Cap the flat branch at one page too, so the outer sort merges a
+        // bounded set instead of sorting every favorite after the cursor.
+        builder.push("SELECT * FROM (");
+    }
+    push_favorites_base(
+        &mut builder,
+        params,
+        user_id,
+        &sorts,
+        fields,
+        true,
+        keyset.as_ref(),
+    )?;
+    if let Some(keyset) = &keyset {
+        builder.push(" ORDER BY ");
+        push_branch_order_by(&mut builder, keyset.key);
+        builder.push(" LIMIT ");
+        builder.push_bind(params.query.limit);
+        builder.push(")");
+    }
     builder.push(") ORDER BY ");
     push_order_by(&mut builder, &sorts);
     builder.push(" LIMIT ");
     builder.push_bind(params.query.limit);
     builder.push(" OFFSET ");
-    builder.push_bind(params.query.offset);
+    builder.push_bind(if keyset.is_some() {
+        0
+    } else {
+        params.query.offset
+    });
 
-    fetch_matches(pool, builder).await
+    let rows = fetch_page_rows(pool, builder).await?;
+    build_page(rows, &sorts, keyset_sort, params.query.limit)
 }
 
 /// Total favorited items matching the query — [`browse_favorite_matches`]'s
@@ -156,7 +230,7 @@ pub async fn count_favorite_matches(
     let sorts = effective_sorts(params.query);
     let fields = overridable_fields(&sorts, params.query.filter.as_ref());
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM (");
-    push_favorites_base(&mut builder, params, user_id, &sorts, fields, false)?;
+    push_favorites_base(&mut builder, params, user_id, &sorts, fields, false, None)?;
     builder.push(")");
 
     let row: (i64,) = builder
@@ -175,6 +249,7 @@ fn push_favorites_base(
     sorts: &[SortKey],
     fields: OverridableFields,
     select_sorts: bool,
+    keyset: Option<&KeysetPlan<'_>>,
 ) -> Result<(), ModelError> {
     b.push("SELECT 'item' AS result_kind, mi.id AS result_id");
     push_sort_columns(b, sorts, Branch::Item, select_sorts);
@@ -190,7 +265,11 @@ fn push_favorites_base(
     push_override_joins(b, fields);
     b.push(" WHERE 1 = 1");
     push_visibility_item(b, params.allowed, params.restriction);
-    push_item_filter(b, params.query.filter.as_ref(), params)
+    push_item_filter(b, params.query.filter.as_ref(), params)?;
+    if let Some(keyset) = keyset {
+        push_keyset_predicate(b, keyset, Branch::Item);
+    }
+    Ok(())
 }
 
 /// The sort keys actually applied: the caller's, or title ascending by
@@ -240,14 +319,24 @@ fn visit_filter_fields(node: &FilterNode, fields: &mut OverridableFields) {
 
 /// Push the two-branch union. `select_sorts` adds the sort columns (needed for
 /// the paged query, unnecessary for the count).
+///
+/// On the keyset path each branch is additionally seeked past the cursor and
+/// capped at one page, so the outer sort only merges at most two pages instead
+/// of materializing the whole union.
 fn push_union(
     b: &mut QueryBuilder<Sqlite>,
     params: &BrowseParams<'_>,
     sorts: &[SortKey],
     fields: OverridableFields,
     select_sorts: bool,
+    keyset: Option<&KeysetPlan<'_>>,
 ) -> Result<(), ModelError> {
+    let branch_limit = keyset.map(|_| params.query.limit);
+
     // Items branch: non-episode media items.
+    if branch_limit.is_some() {
+        b.push("SELECT * FROM (");
+    }
     b.push("SELECT 'item' AS result_kind, mi.id AS result_id");
     push_sort_columns(b, sorts, Branch::Item, select_sorts);
     b.push(
@@ -260,16 +349,44 @@ fn push_union(
     push_visibility_item(b, params.allowed, params.restriction);
     push_scope_item(b, &params.query.scope);
     push_item_filter(b, params.query.filter.as_ref(), params)?;
+    push_branch_keyset(b, keyset, Branch::Item, branch_limit);
 
     // Shows branch: a show matches through its episodes.
-    b.push(" UNION ALL SELECT 'show' AS result_kind, ts.id AS result_id");
+    b.push(" UNION ALL ");
+    if branch_limit.is_some() {
+        b.push("SELECT * FROM (");
+    }
+    b.push("SELECT 'show' AS result_kind, ts.id AS result_id");
     push_sort_columns(b, sorts, Branch::Show, select_sorts);
     b.push(" FROM tv_shows ts JOIN libraries l ON l.id = ts.library_id WHERE 1 = 1");
     push_visibility_show(b, params.allowed, params.restriction);
     push_scope_show(b, &params.query.scope);
     push_show_filter(b, params.query.filter.as_ref(), params)?;
+    push_branch_keyset(b, keyset, Branch::Show, branch_limit);
 
     Ok(())
+}
+
+/// Append a branch's keyset predicate and, on the keyset path, its per-branch
+/// order + page cap.
+fn push_branch_keyset(
+    b: &mut QueryBuilder<Sqlite>,
+    keyset: Option<&KeysetPlan<'_>>,
+    branch: Branch,
+    branch_limit: Option<i64>,
+) {
+    let Some(keyset) = keyset else {
+        return;
+    };
+    push_keyset_predicate(b, keyset, branch);
+    let Some(limit) = branch_limit else {
+        return;
+    };
+    b.push(" ORDER BY ");
+    push_branch_order_by(b, keyset.key);
+    b.push(" LIMIT ");
+    b.push_bind(limit);
+    b.push(")");
 }
 
 /// Push the viewer's library + rating predicates for the item branch.
@@ -300,7 +417,7 @@ pub(super) fn push_visibility_show(
 
 /// Which branch a sort/filter expression is being built for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Branch {
+pub(super) enum Branch {
     Item,
     Show,
 }
@@ -352,7 +469,7 @@ fn push_order_by(b: &mut QueryBuilder<Sqlite>, sorts: &[SortKey]) {
 }
 
 /// The SQL expression a sort field maps to on one branch.
-fn sort_expr(field: SortField, branch: Branch) -> &'static str {
+pub(super) fn sort_expr(field: SortField, branch: Branch) -> &'static str {
     match (field, branch) {
         (SortField::Title, Branch::Item) => "COALESCE(ov_title.override_value, mm.title)",
         (SortField::Title, Branch::Show) => "ts.title",
@@ -508,454 +625,5 @@ fn push_scope_show(b: &mut QueryBuilder<Sqlite>, scope: &BrowseScope) {
             b.push("))");
         }
         BrowseScope::Favorites | BrowseScope::All => {}
-    }
-}
-
-/// Append the filter tree to the item branch.
-fn push_item_filter(
-    b: &mut QueryBuilder<Sqlite>,
-    filter: Option<&FilterNode>,
-    params: &BrowseParams<'_>,
-) -> Result<(), ModelError> {
-    if let Some(node) = filter {
-        b.push(" AND ");
-        push_predicate(b, node, Branch::Item, params)?;
-    }
-    Ok(())
-}
-
-/// Append the filter tree to the show branch.
-fn push_show_filter(
-    b: &mut QueryBuilder<Sqlite>,
-    filter: Option<&FilterNode>,
-    params: &BrowseParams<'_>,
-) -> Result<(), ModelError> {
-    if let Some(node) = filter {
-        b.push(" AND ");
-        push_predicate(b, node, Branch::Show, params)?;
-    }
-    Ok(())
-}
-
-/// Push one predicate expression (no leading `AND`) for a branch.
-fn push_predicate(
-    b: &mut QueryBuilder<Sqlite>,
-    node: &FilterNode,
-    branch: Branch,
-    params: &BrowseParams<'_>,
-) -> Result<(), ModelError> {
-    match node {
-        FilterNode::Clause {
-            field,
-            operator,
-            value,
-        } => push_clause(b, *field, *operator, value, branch, params),
-        FilterNode::Group {
-            conjunction,
-            children,
-        } => {
-            if children.is_empty() {
-                return Err(ModelError::InvalidModel(
-                    "filter group requires at least one child",
-                ));
-            }
-            b.push("(");
-            for (i, child) in children.iter().enumerate() {
-                if i > 0 {
-                    b.push(match conjunction {
-                        Conjunction::And => " AND ",
-                        Conjunction::Or => " OR ",
-                    });
-                }
-                push_predicate(b, child, branch, params)?;
-            }
-            b.push(")");
-            Ok(())
-        }
-    }
-}
-
-/// One clause → its branch-specific predicate.
-fn push_clause(
-    b: &mut QueryBuilder<Sqlite>,
-    field: FilterField,
-    operator: FilterOperator,
-    value: &FilterValue,
-    branch: Branch,
-    params: &BrowseParams<'_>,
-) -> Result<(), ModelError> {
-    validate_clause(field, operator, value)?;
-    match field {
-        FilterField::Title => {
-            let expr = match branch {
-                Branch::Item => "COALESCE(ov_title.override_value, mm.title)",
-                Branch::Show => "ts.title",
-            };
-            push_scalar(b, expr, operator, value)
-        }
-        FilterField::Kind => push_scalar(b, "l.type", operator, value),
-        FilterField::Year => {
-            let expr = match branch {
-                Branch::Item => "COALESCE(CAST(ov_year.override_value AS INTEGER), mm.year)",
-                Branch::Show => "ts.year",
-            };
-            push_scalar(b, expr, operator, value)
-        }
-        FilterField::Rating => {
-            let expr = match branch {
-                Branch::Item => "mm.vote_average",
-                Branch::Show => "ts.score",
-            };
-            push_scalar(b, expr, operator, value)
-        }
-        FilterField::Runtime => {
-            let expr = match branch {
-                Branch::Item => "COALESCE(CAST(ov_runtime.override_value AS INTEGER), mm.runtime)",
-                Branch::Show => "ts.average_runtime",
-            };
-            push_scalar(b, expr, operator, value)
-        }
-        FilterField::Added => {
-            let expr = match branch {
-                Branch::Item => "mi.created_at",
-                Branch::Show => "ts.created_at",
-            };
-            push_scalar(b, expr, operator, value)
-        }
-        FilterField::AddedWithinDays => {
-            let days = expect_number(value)?;
-            let expr = match branch {
-                Branch::Item => "mi.created_at",
-                Branch::Show => "ts.created_at",
-            };
-            b.push(expr);
-            b.push(" >= ");
-            b.push_bind(params.now - days * 86_400);
-            Ok(())
-        }
-        FilterField::Watched => {
-            let watched = expect_bool(value)?;
-            let Some(viewer) = params.viewer else {
-                // No account (guest) has no playback state: `watched` is false
-                // for everything, so `watched = true` matches nothing.
-                b.push(if watched { "0" } else { "1" });
-                return Ok(());
-            };
-            if !watched {
-                b.push("NOT ");
-            }
-            match branch {
-                Branch::Item => {
-                    b.push(
-                        "EXISTS (SELECT 1 FROM playback_state ps \
-                          WHERE ps.media_item_id = mi.id AND ps.user_id = ",
-                    );
-                    b.push_bind(viewer.clone());
-                    b.push(" AND ps.completed = 1)");
-                }
-                Branch::Show => {
-                    b.push(
-                        "EXISTS (SELECT 1 FROM tv_seasons tvs \
-                          JOIN media_items emi ON emi.season_id = tvs.id \
-                          JOIN playback_state ps ON ps.media_item_id = emi.id \
-                          WHERE tvs.show_id = ts.id AND ps.user_id = ",
-                    );
-                    b.push_bind(viewer.clone());
-                    b.push(" AND ps.completed = 1)");
-                }
-            }
-            Ok(())
-        }
-        FilterField::Company => {
-            let text = expect_text(value)?;
-            b.push("EXISTS (SELECT 1 FROM ");
-            match branch {
-                Branch::Item => {
-                    b.push(
-                        "media_item_companies mic \
-                          JOIN companies c ON c.id = mic.company_id \
-                          WHERE mic.media_item_id = mi.id AND UPPER(c.name) LIKE '%' || UPPER(",
-                    );
-                }
-                Branch::Show => {
-                    b.push(
-                        "tv_seasons tvs \
-                          JOIN media_items emi ON emi.season_id = tvs.id \
-                          JOIN media_item_companies mic ON mic.media_item_id = emi.id \
-                          JOIN companies c ON c.id = mic.company_id \
-                          WHERE tvs.show_id = ts.id AND UPPER(c.name) LIKE '%' || UPPER(",
-                    );
-                }
-            }
-            b.push_bind(text.to_owned());
-            b.push(") || '%')");
-            Ok(())
-        }
-        FilterField::Network => {
-            let text = expect_text(value)?;
-            match branch {
-                // A movie has no network — the show branch is the only match.
-                Branch::Item => {
-                    b.push("0");
-                }
-                Branch::Show => {
-                    b.push("UPPER(ts.original_network) LIKE '%' || UPPER(");
-                    b.push_bind(text.to_owned());
-                    b.push(") || '%'");
-                }
-            }
-            Ok(())
-        }
-        FilterField::OriginalLanguage | FilterField::Country => {
-            let expr = match (field, branch) {
-                (FilterField::OriginalLanguage, Branch::Item) => "mm.original_language",
-                (FilterField::OriginalLanguage, Branch::Show) => "ts.original_language",
-                (_, Branch::Item) => "mm.original_country",
-                (_, Branch::Show) => "ts.original_country",
-            };
-            push_scalar(b, expr, operator, value)
-        }
-        FilterField::ReleaseDate => {
-            let expr = match branch {
-                Branch::Item => "mm.air_date",
-                Branch::Show => "ts.first_aired",
-            };
-            push_scalar(b, expr, operator, value)
-        }
-        FilterField::ContentRating => {
-            let expr = match branch {
-                Branch::Item => "mm.content_rating",
-                Branch::Show => "ts.content_rating",
-            };
-            push_scalar(b, expr, operator, value)
-        }
-        FilterField::Library => {
-            let expr = match branch {
-                Branch::Item => "mi.library_id",
-                Branch::Show => "ts.library_id",
-            };
-            push_scalar(b, expr, operator, value)
-        }
-        FilterField::MarinerScore => {
-            let expr = match branch {
-                Branch::Item => "mm.mariner_score",
-                Branch::Show => "ts.mariner_score",
-            };
-            push_scalar(b, expr, operator, value)
-        }
-        FilterField::ProviderScore => {
-            let FilterValue::ProviderScore {
-                provider,
-                metric,
-                threshold,
-            } = value
-            else {
-                return Err(ModelError::InvalidModel(
-                    "provider_score expects a provider-score value",
-                ));
-            };
-            let entity_type = match branch {
-                Branch::Item => "movie",
-                Branch::Show => "show",
-            };
-            let id_expr = match branch {
-                Branch::Item => "mi.id",
-                Branch::Show => "ts.id",
-            };
-            let comparison = match operator {
-                FilterOperator::Gt => " > ",
-                FilterOperator::Gte => " >= ",
-                FilterOperator::Lt => " < ",
-                FilterOperator::Lte => " <= ",
-                _ => {
-                    return Err(ModelError::InvalidModel(
-                        "provider_score accepts only comparison operators",
-                    ))
-                }
-            };
-            b.push("EXISTS (SELECT 1 FROM provider_scores ps WHERE ps.entity_type = ");
-            b.push_bind(entity_type);
-            b.push(" AND ps.entity_id = ");
-            b.push(id_expr);
-            b.push(" AND ps.provider = ");
-            b.push_bind(provider.to_ascii_lowercase());
-            b.push(" AND ps.metric = ");
-            b.push_bind(metric.as_str());
-            b.push(" AND ps.normalized");
-            b.push(comparison);
-            b.push_bind(*threshold);
-            b.push(")");
-            Ok(())
-        }
-        FilterField::Genre => {
-            let ids = expect_text_list(operator, value)?;
-            let (prefix, suffix) = match operator {
-                FilterOperator::In => ("EXISTS (", ")"),
-                FilterOperator::NotIn => ("NOT EXISTS (", ")"),
-                _ => {
-                    return Err(ModelError::InvalidModel(
-                        "genre accepts only 'in' or 'not_in'",
-                    ))
-                }
-            };
-            b.push(prefix);
-            match branch {
-                Branch::Item => {
-                    b.push("SELECT 1 FROM media_item_genres mig WHERE mig.media_item_id = mi.id AND mig.genre_id IN (");
-                }
-                Branch::Show => {
-                    b.push(
-                        "SELECT 1 FROM tv_seasons tvs \
-                          JOIN media_items emi ON emi.season_id = tvs.id \
-                          JOIN media_item_genres mig ON mig.media_item_id = emi.id \
-                          WHERE tvs.show_id = ts.id AND mig.genre_id IN (",
-                    );
-                }
-            }
-            push_text_list(b, ids);
-            b.push(")");
-            b.push(suffix);
-            Ok(())
-        }
-        FilterField::Person => {
-            let ids = expect_text_list(operator, value)?;
-            let (prefix, suffix) = match operator {
-                FilterOperator::In => ("EXISTS (", ")"),
-                FilterOperator::NotIn => ("NOT EXISTS (", ")"),
-                _ => {
-                    return Err(ModelError::InvalidModel(
-                        "person accepts only 'in' or 'not_in'",
-                    ))
-                }
-            };
-            b.push(prefix);
-            match branch {
-                Branch::Item => {
-                    b.push(
-                        "SELECT 1 FROM media_item_cast mic \
-                          WHERE mic.media_item_id = mi.id AND mic.person_id IN (",
-                    );
-                    push_text_list(b, ids);
-                    b.push(
-                        ") UNION SELECT 1 FROM media_item_crew micr \
-                          WHERE micr.media_item_id = mi.id AND micr.person_id IN (",
-                    );
-                    push_text_list(b, ids);
-                    b.push(")");
-                }
-                Branch::Show => {
-                    b.push(
-                        "SELECT 1 FROM tv_seasons tvs \
-                          JOIN media_items emi ON emi.season_id = tvs.id \
-                          LEFT JOIN media_item_cast mic ON mic.media_item_id = emi.id \
-                          LEFT JOIN media_item_crew micr ON micr.media_item_id = emi.id \
-                          WHERE tvs.show_id = ts.id AND (mic.person_id IN (",
-                    );
-                    push_text_list(b, ids);
-                    b.push(") OR micr.person_id IN (");
-                    push_text_list(b, ids);
-                    b.push("))");
-                }
-            }
-            b.push(suffix);
-            Ok(())
-        }
-    }
-}
-
-/// A scalar comparison against a column expression. Nullable columns never
-/// match a comparison against NULL; `not_in`/`not_eq` are no different (SQL
-/// three-valued logic) — callers that want unrated content to survive a
-/// negative filter must say so with an explicit OR group.
-fn push_scalar(
-    b: &mut QueryBuilder<Sqlite>,
-    expr: &str,
-    operator: FilterOperator,
-    value: &FilterValue,
-) -> Result<(), ModelError> {
-    match operator {
-        FilterOperator::In | FilterOperator::NotIn => {
-            let values = expect_text_list(operator, value)?;
-            b.push(expr);
-            b.push(if operator == FilterOperator::In {
-                " IN ("
-            } else {
-                " NOT IN ("
-            });
-            push_text_list(b, values);
-            b.push(")");
-        }
-        FilterOperator::Contains => {
-            let text = expect_text(value)?;
-            b.push("UPPER(");
-            b.push(expr);
-            b.push(") LIKE '%' || UPPER(");
-            b.push_bind(text.to_owned());
-            b.push(") || '%'");
-        }
-        FilterOperator::Eq
-        | FilterOperator::NotEq
-        | FilterOperator::Gt
-        | FilterOperator::Gte
-        | FilterOperator::Lt
-        | FilterOperator::Lte => {
-            b.push(expr);
-            // The match above destructured exactly these six operators, so the
-            // comparison is exhaustive without a panicking fallback.
-            b.push(match operator {
-                FilterOperator::Eq => " = ",
-                FilterOperator::NotEq => " <> ",
-                FilterOperator::Gt => " > ",
-                FilterOperator::Gte => " >= ",
-                FilterOperator::Lt => " < ",
-                FilterOperator::Lte => " <= ",
-                FilterOperator::In | FilterOperator::NotIn | FilterOperator::Contains => {
-                    return Err(ModelError::InvalidModel(
-                        "this filter accepts only comparison operators",
-                    ));
-                }
-            });
-            push_scalar_bind(b, value)?;
-        }
-    }
-    Ok(())
-}
-
-fn push_scalar_bind(b: &mut QueryBuilder<Sqlite>, value: &FilterValue) -> Result<(), ModelError> {
-    match value {
-        FilterValue::Text(v) => {
-            b.push_bind(v.clone());
-        }
-        FilterValue::Number(v) => {
-            b.push_bind(*v);
-        }
-        FilterValue::Float(v) => {
-            b.push_bind(*v);
-        }
-        FilterValue::Bool(v) => {
-            b.push_bind(*v);
-        }
-        FilterValue::TextList(_) => {
-            return Err(ModelError::InvalidModel(
-                "a list value needs 'in' or 'not_in'",
-            ))
-        }
-        FilterValue::ProviderScore { .. } => {
-            return Err(ModelError::InvalidModel(
-                "a provider-score value needs the provider_score field",
-            ))
-        }
-    }
-    Ok(())
-}
-
-fn push_text_list(b: &mut QueryBuilder<Sqlite>, values: &[String]) {
-    if values.is_empty() {
-        b.push("SELECT 1 WHERE 0");
-        return;
-    }
-    let mut separated = b.separated(", ");
-    for value in values {
-        separated.push_bind(value.clone());
     }
 }

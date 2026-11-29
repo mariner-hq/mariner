@@ -53,9 +53,9 @@ pub use app_setting::AppSetting;
 pub use artist::{Artist, NewArtist};
 pub use backup::Backup;
 pub use browse_query::{
-    parse_sort_key, validate_filter_node, BrowseQuery, BrowseScope, Conjunction, FilterField,
-    FilterNode, FilterOperator, FilterValue, SortDirection, SortField, SortKey,
-    MAX_FILTER_CHILDREN, MAX_FILTER_DEPTH,
+    parse_sort_key, validate_filter_node, BrowseCursor, BrowseQuery, BrowseScope, Conjunction,
+    CursorValue, FilterField, FilterNode, FilterOperator, FilterValue, SortDirection, SortField,
+    SortKey, MAX_FILTER_CHILDREN, MAX_FILTER_DEPTH,
 };
 pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionItem};
 pub use company::{Company, MediaItemCompany, NewCompany, NewMediaItemCompany};

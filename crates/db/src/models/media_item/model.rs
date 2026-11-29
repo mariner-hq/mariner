@@ -187,7 +187,8 @@ impl NewMediaItemBuilder {
 /// Decoded from the SQL literal each branch selects (`'item'` / `'show'`),
 /// the union's one non-id column, so a new branch cannot be added without
 /// teaching this enum about it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ResultKind {
     /// A `media_items` row (movie, episode, or music track).
     Item,

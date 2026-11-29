@@ -98,6 +98,7 @@ impl FavoriteService {
             total,
             offset,
             limit,
+            next_cursor: None,
         })
     }
 

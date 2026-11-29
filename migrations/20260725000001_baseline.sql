@@ -951,6 +951,9 @@ CREATE INDEX idx_tv_season_images_season_id
 CREATE INDEX idx_tv_show_images_show_id
     ON tv_show_images(show_id);
 
+CREATE INDEX idx_tv_shows_browse
+    ON tv_shows(library_id, created_at);
+
 CREATE INDEX idx_tv_shows_library_id ON tv_shows(library_id);
 
 CREATE INDEX idx_tv_shows_mariner_popularity

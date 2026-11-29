@@ -178,6 +178,7 @@ impl SmartPlaylistService {
             sorts,
             offset,
             limit,
+            cursor: None,
         };
         self.browse.query_entries(&query, viewer).await
     }
