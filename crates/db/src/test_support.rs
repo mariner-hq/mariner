@@ -50,6 +50,8 @@ pub async fn test_pool() -> SqlitePool {
 pub struct TestDb {
     pub pool: SqlitePool,
     pub handle: crate::write_actor::WriteActorHandle,
+    /// The spawned write-actor task, awaited by [`TestDb::shutdown`].
+    actor: Option<tokio::task::JoinHandle<()>>,
     _dir: tempfile::TempDir,
 }
 
@@ -90,11 +92,12 @@ pub async fn test_db() -> TestDb {
     let (actor, handle) = crate::write_actor::WriteActor::new(&db_path)
         .await
         .expect("WriteActor");
-    actor.spawn();
+    let actor = actor.spawn();
 
     TestDb {
         pool,
         handle,
+        actor: Some(actor),
         _dir: dir,
     }
 }
@@ -103,6 +106,18 @@ impl TestDb {
     /// The on-disk path of the test database file (for snapshot/restore tests).
     pub fn db_path(&self) -> std::path::PathBuf {
         self._dir.path().join("test.db")
+    }
+
+    /// Stop the write actor and close the read pool, then wait for the actor
+    /// task to exit. This is the test-side equivalent of a server shutdown:
+    /// no connection holds the database files afterwards, so a restore drill
+    /// can delete and replace them exactly as the next boot would.
+    pub async fn shutdown(&mut self) {
+        self.handle.shutdown();
+        self.pool.close().await;
+        if let Some(actor) = self.actor.take() {
+            let _ = actor.await;
+        }
     }
 }
 

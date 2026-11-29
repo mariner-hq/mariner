@@ -723,6 +723,20 @@ first probe/transcode/subtitle request.
 
 ---
 
+## Backups and recovery
+
+Back up the database from the admin UI (`/admin/backups`) or
+`POST /api/v1/backups`; a restore is a full-DB rollback applied on the next
+restart (it writes a marker, so a restart is required). Both deployment paths
+store the DB under the `data` volume/path.
+
+The operator procedure — RPO/RTO, creating and verifying a backup, the
+restart-required marker, corrupt-DB recovery, rollback-without-down-migrations,
+and verification with `GET /api/v1/health/ready` + `PRAGMA quick_check` — is in
+the [database recovery runbook](runbook/recovery.md).
+
+---
+
 ## Remote access
 
 No built-in relay service. Put Traefik, Caddy, nginx, or cloudflared in

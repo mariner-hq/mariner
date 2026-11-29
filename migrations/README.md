@@ -76,6 +76,29 @@ sqlite3 /tmp/mariner-schema.db .schema
   the baseline once it has shipped. Update the snapshot only for intentional
   schema changes.
 
+## Rollback: there is no down migration
+
+SQLx migrations are **forward-only**, and the 0.1.0 baseline deliberately has
+no `down` counterpart. Do not invent one: a down migration that drops or
+reconstructs columns cannot restore the data it discarded, and running it
+against a database from a different schema version is exactly the failure the
+forward-only policy avoids.
+
+Roll back by rolling the **data** back with a backup taken before the upgrade:
+
+1. Before upgrading, create and verify a backup with the currently running
+   version (admin UI → Backups, or `POST /api/v1/backups`).
+2. Upgrade and start the new version.
+3. If the upgrade must be undone, stop the server, run the **previous**
+   binary, and restore the pre-upgrade backup. The restore also reverts
+   `_sqlx_migrations` to the ledger the previous binary shipped, so it can
+   validate the schema.
+
+A backup is a schema-versioned artifact: never restore a backup taken after
+newer migrations into an older binary. The full operator procedure — RPO/RTO,
+marker behavior, corrupt-DB recovery, `/api/v1/health/ready` + `quick_check`
+verification — lives in [`docs/runbook/recovery.md`](../docs/runbook/recovery.md).
+
 The baseline follows the schema conventions the incremental history ended
 with: TEXT UUID v7 primary keys, `ON DELETE RESTRICT` by default (cascades are
 registered in `scripts/adr/cascade-allowlist.txt`), Unix-seconds INTEGER
