@@ -26,6 +26,7 @@ N/A
 
 - MAR-118 — Live transcode dashboard (per-session item/user/tier/progress/CPU; the HLS session data already exists).
 - MAR-117 — 2FA/TOTP.
+- MAR-171 — Notifications system.
 
 ## Lane 3 — Together
 
