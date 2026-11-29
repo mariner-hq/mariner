@@ -158,8 +158,8 @@ pub async fn count_browse_matches(
 /// One page of the viewer's favorited media items, ordered by the query's sort
 /// keys.
 ///
-/// Favorites are file-level: an episode is a first-class entry here (an
-/// exception to the show-rollup rule, ADR-066), so this reads `media_items`
+/// Favorites are file-level: an episode is a first-class entry here (the
+/// deliberate exception to the show-rollup rule), so this reads `media_items`
 /// directly instead of the items ∪ shows union.
 pub async fn browse_favorite_matches(
     pool: &SqlitePool,

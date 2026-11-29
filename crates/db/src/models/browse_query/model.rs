@@ -123,7 +123,7 @@ impl SortField {
     /// over one) except the per-show aggregate sorts — `size` (a `SUM`
     /// subquery), `episode_count` and `season_count` — where a keyset
     /// predicate would re-evaluate the correlated subquery for every candidate
-    /// row. Those sorts page with `OFFSET` instead (ADR-070).
+    /// row. Those sorts page with `OFFSET` instead.
     pub fn supports_keyset(self) -> bool {
         !matches!(
             self,

@@ -122,7 +122,7 @@ fn build_query(request: BrowseRequest) -> Result<BrowseQuery, ApiError> {
         limit: request.limit,
     });
     // Decode at the trust boundary: the repository receives a typed position
-    // and every malformed token is a clean 422 (ADR-057).
+    // and every malformed token is a clean 422.
     let cursor = match request.cursor.as_deref() {
         Some(token) if !token.trim().is_empty() => Some(BrowseCursor::decode(token)?),
         _ => None,
