@@ -707,10 +707,10 @@ pub(crate) async fn enrich_items(
     // Hydration runs on every listing surface. Calling four batch queries
     // concurrently would check out the entire read pool per page; run them
     // sequentially so listings share the pool fairly.
-    let metadata_map = metadata_override::effective_metadata_batch(pool, &item_ids).await?;
-    let genre_map = genre::find_genres_for_items_batch(pool, &item_ids).await?;
-    let cast_map = person::find_cast_for_items_batch(pool, &item_ids).await?;
-    let crew_map = person::find_crew_for_items_batch(pool, &item_ids).await?;
+    let mut metadata_map = metadata_override::effective_metadata_batch(pool, &item_ids).await?;
+    let mut genre_map = genre::find_genres_for_items_batch(pool, &item_ids).await?;
+    let mut cast_map = person::find_cast_for_items_batch(pool, &item_ids).await?;
+    let mut crew_map = person::find_crew_for_items_batch(pool, &item_ids).await?;
 
     // Favorites: one bounded IN query per page for the viewing user, so
     // every item-returning surface can stamp `favorited` without an N+1.
@@ -722,10 +722,10 @@ pub(crate) async fn enrich_items(
     Ok(items
         .into_iter()
         .map(|item| EnrichedItem {
-            metadata: metadata_map.get(&item.id).cloned(),
-            genres: genre_map.get(&item.id).cloned().unwrap_or_default(),
-            cast: cast_map.get(&item.id).cloned().unwrap_or_default(),
-            crew: crew_map.get(&item.id).cloned().unwrap_or_default(),
+            metadata: metadata_map.remove(&item.id),
+            genres: genre_map.remove(&item.id).unwrap_or_default(),
+            cast: cast_map.remove(&item.id).unwrap_or_default(),
+            crew: crew_map.remove(&item.id).unwrap_or_default(),
             favorited: favorited.contains(&item.id),
             item,
         })
@@ -765,25 +765,25 @@ pub(crate) async fn hydrate_union_entries(
         hydrate_shows_shim(pool, &show_ids, viewer.clone()),
     )?;
 
-    let mut item_map: HashMap<String, EnrichedItem> = items
+    let mut item_map: HashMap<ItemId, EnrichedItem> = items
         .into_iter()
-        .map(|item| (item.item.id.to_string(), item))
+        .map(|item| (item.item.id.clone(), item))
         .collect();
-    let mut show_map: HashMap<String, TvShowEntry> = show_entries
+    let mut show_map: HashMap<ShowId, TvShowEntry> = show_entries
         .into_iter()
-        .map(|entry| (entry.show.id.to_string(), entry))
+        .map(|entry| (entry.show.id.clone(), entry))
         .collect();
 
     let mut ordered: Vec<LibraryItem> = Vec::with_capacity(matches.len());
     for m in &matches {
         match m {
             SearchMatch::Item(id) => {
-                if let Some(item) = item_map.remove(id.as_str()) {
+                if let Some(item) = item_map.remove(id) {
                     ordered.push(library_item_from_enriched(item));
                 }
             }
             SearchMatch::Show(id) => {
-                if let Some(entry) = show_map.remove(id.as_str()) {
+                if let Some(entry) = show_map.remove(id) {
                     ordered.push(LibraryItem::Tv(entry));
                 }
             }
