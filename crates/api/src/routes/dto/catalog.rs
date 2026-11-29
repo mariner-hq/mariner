@@ -20,7 +20,7 @@ use mariner_core::Trailer;
 use mariner_core::TvSeason;
 use mariner_core::TvShow;
 use mariner_core::{AggregatedCast, AggregatedCrew, CastWithPerson, CrewWithPerson};
-use mariner_core::{Company, Genre, GenreArtwork};
+use mariner_core::{Company, FilterNode, Genre, GenreArtwork};
 use mariner_core::{EffectiveMetadata, MetadataOverride};
 use serde::Deserialize;
 use serde::Serialize;
@@ -523,7 +523,7 @@ impl PaginatedShowsResponse {
 
 /// A smart playlist as exposed over the API.
 ///
-/// `rules` is the stored JSON verbatim — the same recursive `FilterNode`
+/// `rules` is the saved typed filter tree — the same recursive `FilterNode`
 /// shape sent in the request — so the API is a faithful pass-through of the
 /// saved-query contract.
 #[derive(Debug, Serialize, ToSchema)]
@@ -531,7 +531,8 @@ pub struct SmartPlaylistResponse {
     pub id: String,
     pub name: String,
     /// The saved filter tree, or `null` for a match-everything playlist.
-    pub rules: serde_json::Value,
+    #[schema(value_type = Value)]
+    pub rules: Option<FilterNode>,
     /// Ordered sort tokens (`rating_desc,title_asc`); `null` means the engine
     /// default (title ascending).
     pub sorts: Option<String>,
@@ -569,11 +570,10 @@ impl SmartPlaylistResponse {
         SmartPlaylistResponse {
             id: playlist.id.to_string(),
             name: playlist.name.clone(),
-            // Stored rules are guaranteed valid JSON (create-time validation
-            // plus the schema's json_valid CHECK), so decoding them to a
-            // Value is infallible at this boundary.
+            // The row is decoded to a typed `FilterNode` at the DB boundary,
+            // so the response serializes it without re-parsing stored JSON.
             rules: playlist.rules.0.clone(),
-            sorts: playlist.sorts.clone(),
+            sorts: playlist.sorts.as_ref().map(ToString::to_string),
             created_at: playlist.created_at,
             updated_at: playlist.updated_at,
         }

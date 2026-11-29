@@ -5761,7 +5761,7 @@ export interface components {
         /**
          * @description A smart playlist as exposed over the API.
          *
-         *     `rules` is the stored JSON verbatim — the same recursive `FilterNode`
+         *     `rules` is the saved typed filter tree — the same recursive `FilterNode`
          *     shape sent in the request — so the API is a faithful pass-through of the
          *     saved-query contract.
          */

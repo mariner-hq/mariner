@@ -16943,7 +16943,7 @@
       },
       "SmartPlaylistResponse": {
         "type": "object",
-        "description": "A smart playlist as exposed over the API.\n\n`rules` is the stored JSON verbatim — the same recursive `FilterNode`\nshape sent in the request — so the API is a faithful pass-through of the\nsaved-query contract.",
+        "description": "A smart playlist as exposed over the API.\n\n`rules` is the saved typed filter tree — the same recursive `FilterNode`\nshape sent in the request — so the API is a faithful pass-through of the\nsaved-query contract.",
         "required": [
           "id",
           "name",

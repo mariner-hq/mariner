@@ -1,16 +1,23 @@
 //! Repository functions for smart playlists.
 //!
-//! Evaluation lives in the browse-query engine
-//! the browse service — a playlist
-//! stores the same `FilterNode` + sort-token list a live browse sends, so this
+//! Evaluation lives in the shared browse-query engine, not here — a playlist
+//! stores the same `FilterNode` + sort-key list a live browse sends, so this
 //! module is pure persistence.
 
 use super::model::{NewSmartPlaylist, SmartPlaylist};
+use crate::models::browse_query::{FilterNode, SortKeys};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use crate::{SmartPlaylistId, UserId};
+use sqlx::types::Json;
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
+
+/// Serialize a filter tree for its `rules` TEXT column; `None` stores JSON
+/// `null` (the match-everything playlist).
+fn rules_json(rules: Option<&FilterNode>) -> Result<String, ModelError> {
+    serde_json::to_string(&rules).map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
 
 /// Insert a new smart playlist and return the full row.
 pub async fn insert(
@@ -18,6 +25,7 @@ pub async fn insert(
     new: &NewSmartPlaylist,
 ) -> Result<SmartPlaylist, ModelError> {
     let id = SmartPlaylistId::new();
+    let sorts = new.sorts().map(ToString::to_string);
 
     let (tx, rx) = oneshot::channel();
     write_actor
@@ -36,8 +44,8 @@ pub async fn insert(
                 SqlValue::text(id.to_string()),
                 SqlValue::text(new.owner_user_id().to_string()),
                 SqlValue::text(new.name()),
-                SqlValue::text(new.rules().0.to_string()),
-                SqlValue::opt_text(new.sorts()),
+                SqlValue::text(rules_json(new.rules())?),
+                SqlValue::opt_text(sorts.as_deref()),
                 SqlValue::integer(new.created_at()),
                 SqlValue::integer(new.updated_at()),
             ],
@@ -53,8 +61,8 @@ pub async fn insert(
         id,
         owner_user_id: new.owner_user_id(),
         name: new.name().to_owned(),
-        rules: new.rules().clone(),
-        sorts: new.sorts().map(str::to_owned),
+        rules: Json(new.rules().cloned()),
+        sorts: new.sorts().cloned(),
         created_at: new.created_at(),
         updated_at: new.updated_at(),
     })
@@ -102,10 +110,11 @@ pub async fn update(
     write_actor: &WriteActorHandle,
     id: SmartPlaylistId,
     name: &str,
-    rules: &serde_json::Value,
-    sorts: Option<&str>,
+    rules: Option<&FilterNode>,
+    sorts: Option<&SortKeys>,
     updated_at: i64,
 ) -> Result<SmartPlaylist, ModelError> {
+    let sorts = sorts.map(ToString::to_string);
     let (tx, rx) = oneshot::channel();
     write_actor
         .send_high(WriteCommand::GenericUpdate {
@@ -113,8 +122,8 @@ pub async fn update(
             set_columns: vec!["name", "rules", "sorts", "updated_at"],
             set_values: vec![
                 SqlValue::text(name),
-                SqlValue::text(rules.to_string()),
-                SqlValue::opt_text(sorts),
+                SqlValue::text(rules_json(rules)?),
+                SqlValue::opt_text(sorts.as_deref()),
                 SqlValue::integer(updated_at),
             ],
             filter_columns: vec!["id"],
