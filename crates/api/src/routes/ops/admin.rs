@@ -1698,10 +1698,13 @@ mod tests {
             1,
             mariner_core::events::EventBus::new(),
         );
-        let pool = svc.clone().spawn_pool();
-        let svc = svc.with_pool(pool.clone());
         let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
-        let state = state.with_trickplay(svc).with_trickplay_pool(pool);
+        let queue = mariner_core::test_support::start_test_queue_with_kinds(
+            &db,
+            &[mariner_core::services::TRICKPLAY_JOB_KIND],
+        )
+        .await;
+        let state = state.with_trickplay(svc.with_queue(queue));
         let app = router().with_state(state);
 
         let res = app

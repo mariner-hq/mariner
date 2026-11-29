@@ -608,7 +608,7 @@ impl Config {
                 self.downloads.max_cache_bytes = value.as_u64().unwrap_or(100 * 1024 * 1024 * 1024);
             }
             "jobs.max_concurrent" => {
-                self.jobs.max_concurrent = (value.as_u64().unwrap_or(4) as usize).max(1);
+                self.jobs.max_concurrent = (value.as_u64().unwrap_or(8) as usize).max(1);
             }
             "images.enabled" => {
                 self.images.enabled = value.as_bool().unwrap_or(true);
@@ -1828,7 +1828,7 @@ impl Config {
                     detail: "must be at least 1".into(),
                 });
             }
-            self.jobs.max_concurrent = (n as usize).clamp(1, 8);
+            self.jobs.max_concurrent = (n as usize).clamp(1, 16);
         }
 
         Ok(())

@@ -3,7 +3,7 @@
 //! crew, seasons, artist/album linkage).
 //!
 //! Technical probing is handled by the standalone [`super::probe::ProbeService`]
-//! and its [`ProbeWorkerPool`] — independent of enrichment.
+//! (queued `probe` jobs) — independent of enrichment.
 //!
 //! This is wired as a distinct operation — not auto-chained to scanning.
 

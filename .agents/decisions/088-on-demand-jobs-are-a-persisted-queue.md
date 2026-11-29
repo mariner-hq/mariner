@@ -46,14 +46,6 @@ enforced_by:
     `core/services/ops/jobs`. No `mariner-jobs` crate: it fails ADR-073 §7's
     earning-a-crate bar. This supersedes ADR-079's "likely shape" note.
 
-## Amendments
-
-- 2026-10-28 — Downloads (MAR-161) is the first consumer: `download_transcode`
-  runs one prepared copy per permit, reports `us` progress, and is parked by the
-  politeness gate; the original-file path deliberately bypasses the queue.
-  The job carries a 12 h wall-clock cap so a wedged encoder cannot hold the
-  kind's only permit forever.
-
 ## Enforcement
 
 - `crates/db/src/models/job/tests.rs` — claim ordering and guarded transitions,
@@ -68,16 +60,19 @@ enforced_by:
 - A restart no longer loses or double-counts in-flight work, and the admin can
   observe, cancel and retry it.
 - Idle servers do no queue I/O, so the low-power profile is preserved.
-- The existing ad-hoc pools (`TrickplayWorkerPool`, `MarkerWorkerPool`,
-  `ProbeWorkerPool`) are deliberately **not** migrated here: their queue is
-  already their domain table, and they stay independent until the MAR-160
-  follow-up moves them onto the catalog.
+- The former ad-hoc pools (`TrickplayWorkerPool`, `MarkerWorkerPool`,
+  `ProbeWorkerPool`) are gone: trickplay, marker analysis and probe now run as
+  catalog kinds (2026-11-29). Domain tables remain the pending-set source.
 - A second storage table (`jobs`) exists next to `scheduled_tasks`; that is the
   price of two genuinely different lifecycles, not accidental duplication.
 
 ## Amendments
 
-- 2026-10-28 — initial decision.
+- 2026-10-28 — initial decision. Downloads (MAR-161) is the first consumer:
+  `download_transcode` runs one prepared copy per permit, reports `us`
+  progress, and is parked by the politeness gate; the original-file path
+  bypasses the queue. A 12 h wall-clock cap prevents a wedged encoder holding
+  the kind's only permit forever.
 - 2026-10-30 — production-readiness review: retention is now enforced (terminal
   jobs older than 7 days, hourly), job events carry no identities, and
   percentage rendering is client-side.
@@ -85,3 +80,8 @@ enforced_by:
   The queue emits no public events: progress and state live on the job row and
   are read through the admin list, so no job activity reaches non-admin
   accounts.
+- 2026-11-29 — `trickplay`, `marker_analysis` and `probe` joined the catalog and
+  the bespoke pools were deleted. Politeness is evaluated per candidate row so
+  the watched item can run during playback (`WATCHED_PRIORITY`); parked work
+  still holds no slot. `[jobs] max_concurrent` defaults to 8 to leave room for
+  the probe pass, and probe carries the highest background priority.

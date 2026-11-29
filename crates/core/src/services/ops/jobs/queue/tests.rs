@@ -488,7 +488,7 @@ async fn politeness_parks_without_holding_a_slot() {
         .on(|_| async { Ok(JobOutcome::default()) })
         .executor();
     let (service, _db) = service_with(vec![echo]).await;
-    service.set_politeness(Arc::new(|| true));
+    service.set_politeness(Arc::new(|_job| true));
     service.start().await.expect("start");
 
     let id = service
@@ -553,4 +553,64 @@ async fn retry_is_only_allowed_for_failed_or_cancelled_jobs() {
     assert_eq!(retried.status, JobStatus::Queued);
     assert_eq!(retried.attempts, 0);
     assert_eq!(retried.id, id, "the same row is reused");
+}
+
+#[tokio::test]
+async fn politeness_gate_can_exempt_the_watched_row() {
+    let ran: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let ran_handler = ran.clone();
+    let polite = Job::new("test_polite_subject", "Polite subject")
+        .queue(QueuePolicy::new().with_concurrency(1).with_politeness(0))
+        .on(move |ctx| {
+            let ran = ran_handler.clone();
+            async move {
+                ran.lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(ctx.subject.clone().unwrap_or_default());
+                Ok(JobOutcome::default())
+            }
+        })
+        .executor();
+
+    let (service, _db) = service_with(vec![polite]).await;
+    // Defer everything except the watched subject.
+    service.set_politeness(Arc::new(|job| job.subject.as_deref() != Some("watched")));
+    service.start().await.expect("start");
+
+    // Background work is queued first at the default priority…
+    let background = service
+        .enqueue(EnqueueRequest::new("test_polite_subject").subject(Some("background".to_owned())))
+        .await
+        .expect("background")
+        .job()
+        .id
+        .clone();
+    let parked = wait_until(&service, &background, |job| job.waiting_reason.is_some()).await;
+    assert_eq!(parked.status, JobStatus::Queued);
+
+    // …and the watched subject is exempt and runs immediately.
+    let mut watched =
+        EnqueueRequest::new("test_polite_subject").subject(Some("watched".to_owned()));
+    watched.priority_override = Some(crate::services::WATCHED_PRIORITY);
+    let watched_id = service
+        .enqueue(watched)
+        .await
+        .expect("watched")
+        .job()
+        .id
+        .clone();
+    wait_for_status(&service, &watched_id, JobStatus::Succeeded).await;
+
+    assert_eq!(
+        ran.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone(),
+        vec!["watched".to_owned()]
+    );
+    assert_eq!(
+        service.get(&background).await.expect("background").status,
+        JobStatus::Queued,
+        "non-watched work stays parked"
+    );
+    service.shutdown().await;
 }

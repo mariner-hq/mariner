@@ -10,8 +10,8 @@
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
-use crate::services::probe::{ProbeTask, ProbeWorkerPool};
 use crate::services::ServiceError;
+use crate::services::{ProbeInput, ProbeService};
 use crate::{ItemId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::media_item;
@@ -94,21 +94,20 @@ impl TechnicalInfoService {
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
         is_admin: bool,
-        probe_pool: Option<&ProbeWorkerPool>,
+        probe: Option<&ProbeService>,
     ) -> Result<Option<TechnicalInfoDetail>, ServiceError> {
         let detail = self
             .get_technical_info(item_id.clone(), restriction, viewer, is_admin)
             .await?;
         if detail.is_none() {
-            if let Some(probe) = probe_pool {
+            if let Some(probe) = probe {
                 if let Ok(item) = media_item::find_by_id(&self.pool, item_id).await {
                     probe
-                        .enqueue(vec![ProbeTask {
+                        .enqueue_probes(vec![ProbeInput {
                             library_id: item.library_id,
                             item_id: item.id,
                             path: item.path,
                             mtime: item.mtime,
-                            generation: 0,
                         }])
                         .await;
                 }

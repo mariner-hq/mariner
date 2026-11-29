@@ -74,14 +74,15 @@ pub use jobs::{
     CancelToken, EnqueueOutcome, EnqueueRequest, ExecutorRegistry, Job, JobContext, JobError,
     JobExecutor, JobKindInfo, JobOrigin, JobOutcome, JobProgressUpdate, ProgressReporter,
     ProgressSink, QueueConfig, QueueError, QueuePolicy, QueueService, QueueSummary, RecoverPolicy,
+    WATCHED_PRIORITY,
 };
 pub use library::guess_library_type;
 pub use library::{DetectedFolder, LibraryService, LibraryWithCount, UpdateLibraryParams};
 pub use maintenance::{run_all, ImageMaintenance, MaintenanceReport, MaintenanceTask};
 pub use markers::{
-    AnalysisSettings, EnqueueResult, ManualUpdate, MarkerAnalysisService, MarkerAnalysisState,
-    MarkerPoolStatus, MarkerService, MarkerServiceError, MarkerTask, MarkerTimes, MarkerWorkerPool,
-    StructuralConfig,
+    AnalysisSettings, ManualUpdate, MarkerAnalysisService, MarkerAnalysisState, MarkerPoolStatus,
+    MarkerService, MarkerServiceError, MarkerTimes, StructuralConfig,
+    JOB_KIND as MARKER_ANALYSIS_JOB_KIND,
 };
 pub use mount_health::{
     FilesystemProbe, MountError, MountHealth, MountHealthConfig, MountProbe, MountProbeError,
@@ -97,13 +98,16 @@ pub use party::{
 pub use person::{PersonService, PersonWithCount};
 pub use playback::{PlaybackService, PlaybackSessionOptions, PositionUpdate};
 pub use probe::{
-    ProbeBatchReport, ProbeFailure, ProbeInput, ProbeOutcome, ProbeService, ProbeTask,
-    ProbeWorkerPool,
+    ProbeBatchReport, ProbeFailure, ProbeInput, ProbeOutcome, ProbeService,
+    JOB_KIND as PROBE_JOB_KIND,
 };
 pub use profile::{PreferenceApplied, PreferenceValue, ProfileService};
 pub use remux::{GrowingRemux, RemuxError, RemuxRunError, RemuxRunner, RemuxService, RemuxTarget};
 pub use schedule::{ScanSchedule, ScheduleError, ScheduleService, SCAN_KIND};
-pub use scheduler::{builtin_jobs, JobDeps, ScanLibraryExecutor, SchedulerService};
+pub use scheduler::{
+    builtin_jobs, marker_analysis_job, probe_job, trickplay_job, JobDeps, ScanLibraryExecutor,
+    SchedulerService,
+};
 pub use search::{SearchResult, SearchService};
 pub use settings::{
     EditableSettingInfo, ReadOnlySettingInfo, SettingApplied, SettingsError, SettingsService,
@@ -125,7 +129,7 @@ pub use technical_info::TechnicalInfoService;
 pub use transcode::{TranscodeProfile, TranscodeService};
 pub use trickplay::{
     TrickplayGenerateReport, TrickplayPoolStatus, TrickplayService, TrickplayServiceError,
-    TrickplayTask, TrickplayWorkerPool,
+    JOB_KIND as TRICKPLAY_JOB_KIND,
 };
 pub use user::{CreateUserParams, PinCheck, UpdateUserParams, UserService};
 pub use viewer::Viewer;

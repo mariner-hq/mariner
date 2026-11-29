@@ -738,10 +738,13 @@ max_concurrent_jobs = 2
 # download transcode); this global cap bounds how many run at once. Each job
 # kind also has its own concurrency/priority policy declared with its handler.
 [jobs]
-# Maximum concurrent queued jobs across every kind.
-# Default: 4
+# Maximum concurrent queued jobs across every kind. Every background pool
+# (trickplay, marker analysis, probe, downloads) is admitted through this one
+# cap; per-kind limits come from each job's policy. Probe concurrency defaults
+# to 8, so the default leaves room for a full scan-time probe pass.
+# Default: 8
 # Environment variable: MARINER_JOBS__MAX_CONCURRENT
-max_concurrent = 4
+max_concurrent = 8
 
 # ── [auth] ───────────────────────────────────────────────────────────────────
 # Session expiry in hours. Login sessions are valid for this duration

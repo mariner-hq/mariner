@@ -217,9 +217,9 @@ pub struct SubtitleService {
     pre_extract: bool,
     /// Preferred languages for provider search.
     download_languages: Vec<String>,
-    /// Probe worker pool — used to request an on-demand probe for an item whose
+    /// Probe service — used to request an on-demand probe job for an item whose
     /// embedded subtitle rows have not been written yet.
-    probe_pool: Option<crate::services::probe::ProbeWorkerPool>,
+    probe: Option<crate::services::probe::ProbeService>,
 }
 
 impl SubtitleService {
@@ -270,13 +270,13 @@ impl SubtitleService {
             gateway: None,
             pre_extract: true,
             download_languages: Vec::new(),
-            probe_pool: None,
+            probe: None,
         }
     }
 
-    /// Attach a probe worker pool for on-demand probing of unprobed items.
-    pub fn with_probe_pool(mut self, probe_pool: crate::services::probe::ProbeWorkerPool) -> Self {
-        self.probe_pool = Some(probe_pool);
+    /// Attach the probe service for on-demand probing of unprobed items.
+    pub fn with_probe_service(mut self, probe: crate::services::probe::ProbeService) -> Self {
+        self.probe = Some(probe);
         self
     }
 

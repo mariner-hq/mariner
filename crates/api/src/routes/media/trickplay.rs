@@ -14,7 +14,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::{TrickplayService, TrickplayWorkerPool};
+use mariner_core::services::TrickplayService;
 use mariner_core::ItemId;
 use mariner_core::TrickplayServiceError;
 
@@ -183,7 +183,7 @@ async fn get_trickplay_sprite(
 
 /// `GET /api/v1/libraries/{id}/trickplay-status`
 ///
-/// Returns the current state of the trickplay background worker pool:
+/// Returns the current state of the trickplay generation pipeline:
 /// queue depth, total processed, generated, already-fresh, and failed counts
 /// (the recent-failure ring carries per-item paths + errors). Admin-only —
 /// the failure detail is diagnostic for the admin investigating it (H4,
@@ -207,20 +207,20 @@ async fn get_trickplay_sprite(
 )]
 async fn get_trickplay_status(
     State(state): State<crate::AppState>,
-    State(pool): State<Option<TrickplayWorkerPool>>,
+    State(service): State<Option<TrickplayService>>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<TrickplayStatusResponse>, ApiError> {
     require_admin(&auth)?;
     let library_id = mariner_core::LibraryId::parse_str(&id)?;
     state.library_service.find_by_id(library_id).await?;
-    let pool = pool.ok_or_else(|| {
+    let service = service.ok_or_else(|| {
         ApiError::ServiceUnavailable(
             "trickplay thumbnail generation is not configured on this server".into(),
         )
     })?;
     Ok(Json(TrickplayStatusResponse::from_pool_status(
-        &pool.status(),
+        &service.status(),
     )))
 }
 
