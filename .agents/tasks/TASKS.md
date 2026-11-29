@@ -3,14 +3,10 @@
 > Headline queue for ROADMAP.md. Each line is a task to pick up, not a spec;
 > implementation detail lives in the linked ADR, feature doc, or plan. Active
 > work sits at the top; everything below is pending.
->
-> Note: the former MAR-158 was three unrelated tasks. They are now MAR-164
-> (bitmap subtitle OCR), MAR-165 (backup/restore depth), and MAR-166
-> (onboarding polish).
 
 ## Active (in flight)
 
-- MAR-149 — Theming engine: declarative token/layout packages; Kid and Grandparent modes become built-in theme packs (UI only). ADR-089 (in flight). Phases 0–1 landed; phase 2 in progress; phases 3–4 open.
+N/A
 
 ## Lane 1 — Table Stakes
 
