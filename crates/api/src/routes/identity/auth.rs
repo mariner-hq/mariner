@@ -467,7 +467,13 @@ async fn oidc_callback(
     // CSRF: compare the OIDC `state` param against the CSRF cookie set by oidc_login.
     let state_param = params.get("state").cloned().unwrap_or_default();
     let csrf_cookie = extract_cookie_value(&headers, OIDC_CSRF_COOKIE).unwrap_or_default();
-    if state_param != csrf_cookie || state_param.is_empty() {
+    use subtle::ConstantTimeEq;
+    let state_matches = state_param
+        .as_bytes()
+        .ct_eq(csrf_cookie.as_bytes())
+        .unwrap_u8()
+        == 1;
+    if state_param.is_empty() || !state_matches {
         return Err(ApiError::BadRequest("CSRF token mismatch".into()));
     }
 
