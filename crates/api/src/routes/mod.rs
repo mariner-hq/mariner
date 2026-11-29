@@ -28,7 +28,8 @@ pub use catalog::{
 pub use identity::{auth, devices, me, sessions, users};
 pub use media::{downloads, hls, playback, serve, stream, subtitles, trickplay};
 pub use ops::{
-    activity_feed, admin, backups, events, jobs, scheduled_tasks, settings, system, webhooks,
+    activity_feed, admin, backups, events, jobs, metrics, scheduled_tasks, settings, system,
+    webhooks,
 };
 pub use social::{party, share};
 
@@ -81,6 +82,7 @@ pub fn router() -> Router<crate::AppState> {
         .merge(devices::router())
         .merge(settings::router())
         .merge(system::router())
+        .merge(metrics::router())
         .merge(activity_feed::router())
         .merge(events::router())
         .merge(webhooks::router())

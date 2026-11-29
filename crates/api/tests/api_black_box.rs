@@ -553,3 +553,142 @@ async fn stream_serves_ranges_and_rejects_unsatisfiable_ones() {
         )
     );
 }
+
+// ---------------------------------------------------------------------------
+// O1: Prometheus metrics
+// ---------------------------------------------------------------------------
+
+/// Admin + standard viewer on the real router, both logged in over HTTP.
+async fn app_with_admin_and_viewer() -> (Router, String, String, TestDb) {
+    let db = test_db().await;
+    let state = base_state(&db);
+    state
+        .user_service
+        .register_first_admin("admin", PASSWORD, None)
+        .await
+        .expect("register first admin");
+    state
+        .user_service
+        .create_user("viewer", PASSWORD, None, false)
+        .await
+        .expect("create standard user");
+    let app = create_router(state, Vec::new());
+    let admin = login(&app, "admin").await;
+    let viewer = login(&app, "viewer").await;
+    (app, admin, viewer, db)
+}
+
+#[tokio::test]
+async fn metrics_endpoint_is_admin_only_and_returns_prometheus_text() {
+    let (app, admin, viewer, _db) = app_with_admin_and_viewer().await;
+
+    // A public request first so the per-route counter has a known series.
+    let health = call(&app, Method::GET, "/api/v1/health", None, None, &[]).await;
+    assert_eq!(health.status(), StatusCode::OK);
+
+    // Unauthenticated and non-admin callers are rejected.
+    let anonymous = call(&app, Method::GET, "/api/v1/metrics", None, None, &[]).await;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    let standard = call(
+        &app,
+        Method::GET,
+        "/api/v1/metrics",
+        Some(&viewer),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(standard.status(), StatusCode::FORBIDDEN);
+
+    let response = call(
+        &app,
+        Method::GET,
+        "/api/v1/metrics",
+        Some(&admin),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(header::CONTENT_TYPE),
+        Some(&header::HeaderValue::from_static(
+            "text/plain; version=0.0.4"
+        ))
+    );
+
+    let text = String::from_utf8(raw_body(response).await).expect("metrics body is UTF-8");
+    for metric in [
+        "mariner_http_requests_total",
+        "mariner_http_request_duration_seconds",
+        "mariner_build_info",
+        "mariner_process_uptime_seconds",
+        "mariner_db_pool_connections",
+        "mariner_hls_active_sessions",
+        "mariner_job_queue_depth",
+    ] {
+        assert!(text.contains(metric), "missing {metric} in:\n{text}");
+    }
+    // The request served above must appear under its matched route template.
+    assert!(
+        text.contains(
+            "mariner_http_requests_total{method=\"GET\",route=\"/api/v1/health\",status=\"200\"} 1"
+        ),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn metrics_labels_use_matched_route_templates_never_raw_paths() {
+    let (app, admin, _viewer, _db) = app_with_admin_and_viewer().await;
+
+    // A parameterised route: the label must be the template, so the raw id
+    // (which may be attacker-controlled) never reaches a metric label.
+    let raw_item_id = "raw-item-id-must-not-leak";
+    let response = call(
+        &app,
+        Method::GET,
+        &format!("/api/v1/items/{raw_item_id}"),
+        None,
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    // An unmatched API path is attributed to the bounded catch-all route.
+    let raw_api_secret = "share-token-must-not-leak";
+    let response = call(
+        &app,
+        Method::GET,
+        &format!("/api/v1/no-such-route/{raw_api_secret}"),
+        None,
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = call(
+        &app,
+        Method::GET,
+        "/api/v1/metrics",
+        Some(&admin),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = String::from_utf8(raw_body(response).await).expect("metrics body is UTF-8");
+
+    assert!(
+        text.contains("route=\"/api/v1/items/:id\""),
+        "parameterised route label missing:\n{text}"
+    );
+    assert!(
+        text.contains("route=\"/api/*path\""),
+        "catch-all route label missing:\n{text}"
+    );
+    assert!(!text.contains(raw_item_id), "raw path leaked:\n{text}");
+    assert!(!text.contains(raw_api_secret), "raw path leaked:\n{text}");
+}

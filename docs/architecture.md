@@ -941,6 +941,7 @@ sequenceDiagram
     Client->>Tower: HTTP request
     Tower->>Tower: CORS headers (permissive)
     Tower->>Tower: Trace (log method, path, status, duration)
+    Tower->>Tower: RED metrics (method, MatchedPath template, status, duration)
     Tower->>Router: Routed to /api/v1/*
 
     Router->>Handler: Extract State(Service) + Path/Query params
@@ -1008,6 +1009,34 @@ utoipa constant. `bin/gen-openapi.sh` runs `mariner --dump-openapi` to write
 `openapi/spec.json` (checked in); `web`'s `pnpm run codegen` regenerates
 `web/src/types/api.ts` from it. Both files are committed and regenerated on
 any API surface change.
+
+**Prometheus metrics (O1):** `GET /api/v1/metrics` serves the Prometheus text
+exposition (`text/plain; version=0.0.4`) from a single registry in
+`AppState` (`mariner_core::metrics::Metrics`). It is **admin-gated**
+(`require_admin`, so 401 anonymous / 403 non-admin): the exposition reveals
+deployment shape, and a container behind a reverse proxy cannot rely on a
+loopback-only check. The endpoint is always on — there is no `[metrics]`
+config section. Metric set:
+
+| Metric | Type | Labels / source |
+|---|---|---|
+| `mariner_http_requests_total` | counter | `method`, `route` (Axum `MatchedPath` template, **never** the raw path), `status` |
+| `mariner_http_request_duration_seconds` | histogram | `method`, `route` |
+| `mariner_process_uptime_seconds` | gauge | process start (`SystemService`) |
+| `mariner_process_resident_memory_bytes` | gauge | `/proc/self/statm` (Linux) |
+| `mariner_process_open_fds` | gauge | `/proc/self/fd` (Linux) |
+| `mariner_db_pool_connections` | gauge | `state` = `size` / `idle` / `acquired` |
+| `mariner_hls_active_sessions` | gauge | `HlsService::active_sessions` |
+| `mariner_job_queue_depth` | gauge | `status` = `queued` / `waiting` / `running` |
+| `mariner_build_info` | gauge | `version`; value is always 1 |
+
+Labels are bounded by construction: extension HTTP methods collapse to
+`OTHER`, routes are matched templates, and no token, session id, item id, or
+share token can become a label. Runtime gauges are sampled on each scrape
+(the accessors own the truth, so there is no second copy to drift).
+Deliberately **not** reported yet because no cheap accessor exists: write-actor
+lane high-water, provider latency, cache hit/miss, SSE subscriber count, party
+room count, and mount health — report the gap rather than invent a counter.
 
 ---
 

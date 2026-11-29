@@ -165,6 +165,7 @@ Once the server is running:
 | Endpoint | Description |
 |---|---|
 | `GET /api/v1/health` | Health check -- returns `{"status": "ok"}` |
+| `GET /api/v1/metrics` | Prometheus exposition (admin session required) |
 | `GET /api/v1/openapi.json` | OpenAPI 3.1.0 spec (auto-generated from route annotations) |
 | `GET /api/v1/docs` | Interactive API browser (Scalar UI) |
 

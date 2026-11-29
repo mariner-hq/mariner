@@ -855,6 +855,10 @@ export const client = {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/system/info", { ...init }),
     },
+    metrics: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/metrics", { ...init }),
+    },
     storage: {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/system/storage", { ...init }),

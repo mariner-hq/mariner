@@ -27,6 +27,7 @@ pub use mariner_db::maintenance::ping;
 #[cfg(test)]
 mod db_init_tests;
 pub mod events;
+pub mod metrics;
 pub use events::subscribers as event_subscribers;
 pub use system::external;
 

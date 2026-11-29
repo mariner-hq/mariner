@@ -32,6 +32,7 @@ http = { workspace = true }
 libc = { workspace = true }
 openidconnect = { workspace = true }
 password-hash = "0.5"
+prometheus = { workspace = true }
 rand_core = { version = "0.6", features = ["getrandom"] }
 reqwest = { workspace = true, features = ["json", "rustls-tls"] }
 rusqlite = { workspace = true }

@@ -292,6 +292,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::scheduled_tasks::list_runs,
         routes::system::get_system_info,
         routes::system::get_system_storage,
+        routes::metrics::get_metrics,
         routes::settings::get_settings,
         routes::settings::update_setting,
         routes::settings::reset_setting,
@@ -517,6 +518,9 @@ pub struct ApiDoc;
 pub struct AppState {
     /// Database connection pool — available for handlers that need direct DB access.
     pub pool: SqlitePool,
+    /// Process-wide Prometheus registry. One instance per server: the HTTP
+    /// middleware records into it and `GET /api/v1/metrics` encodes it.
+    pub metrics: Arc<mariner_core::metrics::Metrics>,
     /// Item browsing: paginated listings and detail with enrichment.
     pub browse_service: BrowseService,
     /// Genre listing/detail.
@@ -721,6 +725,7 @@ impl AppState {
 
         Self {
             pool: pool.clone(),
+            metrics: Arc::new(mariner_core::metrics::Metrics::new()),
             browse_service: browse_service.clone(),
             genre_service: GenreService::new(pool.clone()),
             library_service,
@@ -1489,9 +1494,14 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
             },
         );
 
+    // Capture the registry for the RED middleware below. The middleware is
+    // installed inside the router (see the final `.layer`), so path matching
+    // has already run and `MatchedPath` is available on the request.
+    let metrics = state.metrics.clone();
+
     let middleware = ServiceBuilder::new()
-        // Forwarded headers from trusted proxies — innermost so it
-        // runs before trace logging resolves the client IP.
+        // Forwarded headers from trusted proxies — inner, so it runs
+        // before trace logging resolves the client IP.
         .layer(ForwardedHeadersLayer::new(trusted_proxies))
         .set_x_request_id(MakeRequestUuid)
         .layer(trace)
@@ -1538,7 +1548,13 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
                 ),
             ),
         )
-        .layer(CorsLayer::new());
+        .layer(CorsLayer::new())
+        .layer(axum::middleware::from_fn(
+            move |request: Request<Body>, next: axum::middleware::Next| {
+                let metrics = metrics.clone();
+                async move { crate::middleware::metrics::record(metrics, request, next).await }
+            },
+        ));
 
     // Serve the built web UI at `/` with an index.html fallback so client-side
     // routes (e.g. `/login`) work on refresh. The API wildcard below runs
