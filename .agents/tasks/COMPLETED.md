@@ -50,6 +50,7 @@
 - MAR-060 — Duplicate review: identity-first detection (same `(provider, provider_id)`, then `(size, duration_seconds)` for unenriched rows) surfaced at `GET /admin/duplicates`, and a persisted `duplicate_resolutions` layer with one Resolve action — acknowledge or remove selected members (DB rows + caches only, files untouched) — plus a subtle undo list. Detection/removal service `ops/duplicates.rs`; ADR-084.
 - MAR-077 — One-click setup wizard, auto-detected folders: the first-run wizard (welcome → detected folders → create → scan → home), the `detect-folders` probe (bounded depth/file cap, 5-min cache, type guess, scoped-path variant), library creation per folder with inline error/retry, and the aggregated SSE scan step. Verified end-to-end (web + core + API tests green); pre-0.1.0 journey polish tracked as MAR-166.
 - MAR-097 — First-run guided tour (ADR-076): replaced the static, per-device localStorage modal with a self-contained mock-UI walkthrough, and moved completion to an account-scoped hidden profile preference (`onboarding.tour_completed`). Skipping/finishing/Escape/arrow keys, restart-on-replay, an empty-library-capable flow, and a top-bar help/replay control; hook/component/HomePage/AppShell tests.
+- MAR-149 — Theming engine: declarative token/layout packages; Kid and Grandparent modes become built-in theme packs (UI only).
 
 ## Lane 2 — Trust & Transparency
 - MAR-013 — API scaffolding (Axum, health, OpenAPI)
