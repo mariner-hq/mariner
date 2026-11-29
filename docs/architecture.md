@@ -164,10 +164,11 @@ under its `test-utils` feature (the ADR-018 facade).
 
 **Migration provenance:** migration filenames cited in this section (for example
 `20260824000001`) record *when* a schema object entered the history. As of 0.1.0
-(MAR-131) that history is consolidated into the single baseline
-`migrations/20260725000001_baseline.sql`; quoted filenames are provenance, not
-files to open. See `migrations/README.md` for the baseline, the dev-DB reset and
-the schema-drift check.
+(MAR-131) that history is consolidated into eighteen per-entity migrations
+(`migrations/20260725000001_libraries.sql` … `20260725000018_search.sql`, one
+entity each); quoted filenames are provenance, not files to open. See
+`migrations/README.md` for the entity map and order, the dev-DB reset and the
+schema-drift check.
 
 ```mermaid
 erDiagram

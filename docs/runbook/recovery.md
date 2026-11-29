@@ -71,7 +71,7 @@ off-host):
 ```bash
 sqlite3 data/backups/<server>_<timestamp>_mariner_backup.db <<'SQL'
 PRAGMA quick_check;                              -- must print: ok
-SELECT COUNT(*) FROM _sqlx_migrations;           -- schema ledger present (1 for the 0.1.0 baseline)
+SELECT COUNT(*) FROM _sqlx_migrations;           -- schema ledger present (18 for the 0.1.0 schema)
 SELECT COUNT(*) FROM users;                      -- your account should be here
 SQL
 
@@ -217,8 +217,8 @@ recheck readiness.
 
 ## Migrations and rollback
 
-SQLx migrations are **forward-only**. The 0.1.0 baseline
-(`migrations/20260725000001_baseline.sql`) has no down migration, and the
+SQLx migrations are **forward-only**. The 0.1.0 schema (`migrations/20260725000001_*`
+… `20260725000018_*`, one migration per entity) has no down migration, and the
 project does not invent one: there is no supported `sqlx migrate revert` path.
 
 To roll back a bad upgrade, roll the **data** back instead of the schema:
@@ -236,7 +236,7 @@ call it a rollback: the older migrator cannot validate a ledger containing
 versions it does not ship. Backups are also schema-versioned artifacts —
 keep the server version next to the backup file.
 
-For the pre-baseline development-database reset procedure, see
+For the pre-migration-consolidation development-database reset procedure, see
 [`migrations/README.md`](../../migrations/README.md).
 
 ---
@@ -250,5 +250,5 @@ For the pre-baseline development-database reset procedure, see
 | Cancel a restore | delete the marker before restarting |
 | Verify a backup or the live DB | `sqlite3 <file> "PRAGMA quick_check;"` → `ok` |
 | Verify the running server | `GET /api/v1/health/ready` → `{"status":"ok"}` |
-| Schema ledger | `_sqlx_migrations` (one row for the 0.1.0 baseline) |
+| Schema ledger | `_sqlx_migrations` (one row per 0.1.0 entity migration) |
 | Backup cadence | Manual in 0.1.0; schedule it yourself and copy files off-host |

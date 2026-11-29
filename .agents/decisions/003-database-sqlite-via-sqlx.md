@@ -41,7 +41,7 @@ enforced_by:
 ### Regenerating `.sqlx/`
 
 The offline metadata is generated from a database built only from
-`migrations/` (the 0.1.0 baseline) and must be produced with the sqlx-cli
+`migrations/` (the 0.1.0 per-entity set) and must be produced with the sqlx-cli
 version matching the workspace `sqlx` dependency (0.9.x today):
 
 ```sh
