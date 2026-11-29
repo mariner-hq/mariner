@@ -25,6 +25,10 @@ export const client = {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/admin/health", { ...init }),
     },
+    library_mounts: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/admin/library-mounts", { ...init }),
+    },
     markers: {
       analyze: {
         post: (body: components["schemas"]["AnalyzeMarkersRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

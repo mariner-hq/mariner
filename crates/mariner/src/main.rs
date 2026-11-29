@@ -592,6 +592,11 @@ async fn run() {
     )
     .with_config_management(config_store.clone(), settings_service)
     .with_hardware_if(direct_transcode_mech, encode_device);
+    // Per-library mount circuit breaker: fail fast on a hung/dead mount and
+    // bound probes. Shared by browse (503 when offline) and the scanner
+    // (probe before a walk).
+    let mount_health = mariner_core::services::MountHealth::new(pool.clone());
+    state = state.with_mount_health(mount_health.clone());
     // Inject the WriteActor handle into all migrated services.
     state = state.with_write_actor_all(&write_actor_handle);
     // Attach the runtime config store to the hot-read services.
@@ -915,7 +920,8 @@ async fn run() {
             .with_write_actor(write_actor_handle.clone()),
         state.events.clone(),
         Some(write_actor_handle.clone()),
-    );
+    )
+    .with_mount_health(mount_health.clone());
 
     // Enrichment pool: metadata (provider search + fetch + DB write).
     if let Some(ref svc) = state.enrichment_service {
@@ -944,6 +950,22 @@ async fn run() {
     }
 
     state.scan_orchestrator = orch.clone();
+
+    // Mount-health retry tick: re-probe libraries whose circuit is open and
+    // whose backoff elapsed. Each spawn is bounded by the registry's
+    // semaphores (one per library, two global), so the tick can never flood
+    // the blocking pool; probe_due is a no-op when every mount is healthy.
+    {
+        let mount_health = mount_health.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(15));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticker.tick().await;
+                mount_health.probe_due();
+            }
+        });
+    }
 
     // Scan-schedule CRUD service + the generic scheduler engine that ticks it
     // and every global maintenance task. One 60 s tick replaces the ad-hoc

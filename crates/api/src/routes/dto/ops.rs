@@ -1209,3 +1209,59 @@ pub struct UpdateScheduledTaskRequest {
     pub schedule: ScheduleSpecDto,
     pub enabled: bool,
 }
+
+/// One library's mount circuit-breaker state, for the admin diagnostics page.
+///
+/// `last_probe_at` / `next_probe_at` are Unix milliseconds; `None` means the
+/// library has never been probed (or no retry is scheduled).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LibraryMountResponse {
+    /// The library this state belongs to.
+    pub library_id: String,
+    /// `healthy`, `degraded`, or `offline`.
+    pub state: String,
+    /// The cached probe failure (or slow-probe note) while not healthy.
+    pub last_error: Option<String>,
+    /// Unix ms of the last completed probe.
+    pub last_probe_at: Option<i64>,
+    /// Unix ms of the next scheduled retry.
+    pub next_probe_at: Option<i64>,
+    /// Consecutive failed probes (drives the backoff).
+    pub consecutive_failures: u32,
+}
+
+impl LibraryMountResponse {
+    /// Project one registry snapshot into the wire shape.
+    pub fn from_snapshot(snapshot: &mariner_core::services::MountSnapshot) -> Self {
+        Self {
+            library_id: snapshot.library_id.to_string(),
+            state: snapshot.status.state.as_str().to_owned(),
+            last_error: snapshot.status.last_error.clone(),
+            last_probe_at: snapshot.status.last_probe_at,
+            next_probe_at: snapshot.status.next_probe_at,
+            consecutive_failures: snapshot.status.consecutive_failures,
+        }
+    }
+}
+
+/// Mount-health registry snapshot for the admin dashboard.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LibraryMountsResponse {
+    /// False when the registry is not wired into this server instance.
+    pub enabled: bool,
+    /// One entry per probed library, sorted by id.
+    pub mounts: Vec<LibraryMountResponse>,
+}
+
+impl LibraryMountsResponse {
+    /// Build the response from a registry snapshot.
+    pub fn new(enabled: bool, snapshots: &[mariner_core::services::MountSnapshot]) -> Self {
+        Self {
+            enabled,
+            mounts: snapshots
+                .iter()
+                .map(LibraryMountResponse::from_snapshot)
+                .collect(),
+        }
+    }
+}

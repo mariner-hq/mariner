@@ -268,6 +268,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::admin::get_resolved_duplicates,
         routes::admin::undo_duplicate_resolution,
         routes::admin::get_health,
+        routes::admin::get_library_mounts,
         routes::admin::get_needs_review,
         routes::admin::get_metadata_providers,
         routes::admin::search_metadata,
@@ -459,6 +460,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::ResolveDuplicatesRequest,
             routes::dto::UndoDuplicateResolutionRequest,
             routes::dto::HealthReportResponse,
+            routes::dto::LibraryMountResponse,
+            routes::dto::LibraryMountsResponse,
             routes::dto::HealthGroupResponse,
             routes::dto::HealthItemResponse,
             routes::dto::NeedsReviewPageResponse,
@@ -545,6 +548,9 @@ pub struct AppState {
     pub metrics: Arc<mariner_core::metrics::Metrics>,
     /// Item browsing: paginated listings and detail with enrichment.
     pub browse_service: BrowseService,
+    /// Per-library mount circuit breaker, shared by browse and the scan
+    /// orchestrator. `None` in tests and compatibility shims.
+    pub mount_health: Option<mariner_core::services::MountHealth>,
     /// Genre listing/detail.
     pub genre_service: GenreService,
     /// Library listing/detail.
@@ -754,6 +760,7 @@ impl AppState {
             pool: pool.clone(),
             metrics: Arc::new(mariner_core::metrics::Metrics::new()),
             browse_service: browse_service.clone(),
+            mount_health: None,
             genre_service: GenreService::new(pool.clone()),
             library_service,
             person_service: PersonService::new(pool.clone()),
@@ -870,6 +877,23 @@ impl AppState {
     /// db path + backups dir.
     pub fn with_backup_service(mut self, service: BackupService) -> Self {
         self.backup_service = service;
+        self
+    }
+
+    /// Attach the shared per-library mount circuit breaker — called from
+    /// `main.rs`. Wires the same registry into library browsing (fail fast with
+    /// 503 when a mount is offline) and the scan orchestrator (probe before a
+    /// walk). The binary also attaches it to the orchestrator it builds.
+    pub fn with_mount_health(mut self, mount_health: mariner_core::services::MountHealth) -> Self {
+        self.browse_service = self
+            .browse_service
+            .clone()
+            .with_mount_health(mount_health.clone());
+        self.scan_orchestrator = self
+            .scan_orchestrator
+            .clone()
+            .with_mount_health(mount_health.clone());
+        self.mount_health = Some(mount_health);
         self
     }
 

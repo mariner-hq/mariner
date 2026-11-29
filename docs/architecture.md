@@ -1269,6 +1269,28 @@ active, and scan-driven enrichment is change-aware (new/changed items only,
 after the first completed run) so permanent provider failures are never
 replayed on unchanged re-scans (see `docs/plans/scan-pipeline-status.md`).
 
+**Library mount health (R9):** a hung NAS/SMB mount is bounded by a
+per-library circuit breaker (`MountHealth`, `services::catalog::mount_health`)
+rather than a larger blocking pool. `spawn_blocking` stops a synchronous
+`stat`/`getdents` from stalling the async worker, but `timeout()` cannot
+cancel the syscall, so a dead mount would still pin one blocking-pool thread
+per request. The registry holds `Healthy | Degraded | Offline` per library with
+the cached error, last probe, and next probe; probes are capped at one per
+library and two globally (semaphores) with a 2 s timeout, and a timed-out
+probe keeps its slot until the underlying syscall really ends. Library
+listings (`BrowseService::list_library_entries*`) call `ensure_available` and
+return `503 service_unavailable` when the circuit is open — they never serve a
+silent empty page — and a scan trigger probes once before walking (also 503).
+`ensure_available` is cache-only: it never probes per request. A failed probe
+opens the circuit and schedules a background retry with exponential backoff
+(5 s → 5 min); a successful retry closes it and logs the recovery. A 15 s
+binary-level tick re-probes due libraries, bounded by the same semaphores. The
+admin diagnostics route `GET /api/v1/admin/library-mounts` exposes
+state/last error/next probe. The R5 acceptance gate is still a FUSE-based hung
+mount (a kernel-blocked directory operation with every other library staying
+responsive); the shipped tests use an injected fake probe and do not fake that
+chaos run.
+
 ---
 
 ## 8. Configuration Resolution
@@ -1745,6 +1767,7 @@ build order.
 | Gap | Deferred to | Why |
 |-----|-------------|-----|
 | Multi-root libraries (one library spanning several paths) | MAR-101 follow-up | Libraries have a single `path`; the detect-folders probe suggests one root per library |
+| Library mount circuit breaker validation | R5 | R9 ships the state machine, bounded probes, backoff retry, and 503 wiring, unit-tested with an injected fake probe; a FUSE-based hung mount — a kernel-blocked directory op while every other library keeps serving — is still the R5 acceptance gate |
 | Library path migration / move | MAR-072 | P11.9; paths lock once a library has content (409, MAR-101) |
 | Path scrubbing for scan events | Not yet assigned | SSE walk-progress carries raw filesystem paths — no PII scrubbing yet |
 | FTS5 full-text search | MAR-114 (shipped) | Ranked `search_index` FTS5 search over effective titles/overviews shipped with bm25 ordering, prefix tokens, diacritic folding, and a bounded fuzzy "did you mean" fallback (ADR-081) |

@@ -24,13 +24,16 @@ use axum::http::{header, Method, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
 use http_body_util::BodyExt;
-use mariner_core::services::ImageService;
+use mariner_core::services::{
+    ImageService, MountHealth, MountHealthConfig, MountProbe, MountProbeError,
+};
 use mariner_core::test_support::{
     seed_item_image, seed_item_with_stored_poster, seed_library, seed_media_item,
     seed_media_metadata, seed_media_metadata_with, test_db, SeedMediaMetadata, TestDb,
 };
 use mariner_core::{ItemId, LibraryType};
 use serde_json::{json, Value};
+use std::sync::Arc;
 use tower::util::ServiceExt;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -691,4 +694,119 @@ async fn metrics_labels_use_matched_route_templates_never_raw_paths() {
     );
     assert!(!text.contains(raw_item_id), "raw path leaked:\n{text}");
     assert!(!text.contains(raw_api_secret), "raw path leaked:\n{text}");
+}
+
+// ---------------------------------------------------------------------------
+// R9 — library mount health (circuit breaker)
+// ---------------------------------------------------------------------------
+
+/// A probe that always fails: the library's mount is gone.
+struct OfflineProbe;
+
+#[async_trait::async_trait]
+impl MountProbe for OfflineProbe {
+    async fn probe(&self, _library_id: &mariner_core::LibraryId) -> Result<(), MountProbeError> {
+        Err(MountProbeError::Failed("simulated dead mount".to_owned()))
+    }
+}
+
+/// Build a state whose mount registry has an always-failing probe, with the
+/// library's circuit already open.
+async fn offline_library_app() -> (Router, String, mariner_core::LibraryId, TestDb) {
+    let db = test_db().await;
+    let library = seed_library(
+        &db.handle,
+        "Dead Mount",
+        LibraryType::Movie,
+        "/mnt/dead-mount",
+    )
+    .await;
+    seed_media_item(&db.handle, &library.id, "/mnt/dead-mount/movie.mkv").await;
+
+    let health = MountHealth::with_probe(MountHealthConfig::default(), Arc::new(OfflineProbe));
+    assert!(
+        health.probe_now(&library.id).await.is_err(),
+        "a failing probe must open the circuit"
+    );
+
+    let state = base_state(&db).with_mount_health(health);
+    state
+        .user_service
+        .register_first_admin("admin", PASSWORD, None)
+        .await
+        .expect("register first admin");
+    let app = create_router(state, Vec::new());
+    let token = login(&app, "admin").await;
+    (app, token, library.id, db)
+}
+
+#[tokio::test]
+async fn offline_library_listing_returns_503_instead_of_an_empty_page() {
+    let (app, token, library_id, _db) = offline_library_app().await;
+
+    let response = call(
+        &app,
+        Method::GET,
+        &format!("/api/v1/libraries/{library_id}/items"),
+        Some(&token),
+        None,
+        &[],
+    )
+    .await;
+
+    assert_eq!(
+        response.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "an offline mount must fail fast, never serve an empty listing"
+    );
+    let body = json_body(response).await;
+    assert_eq!(body["code"], "service_unavailable");
+}
+
+#[tokio::test]
+async fn scan_trigger_on_an_offline_library_returns_503() {
+    let (app, token, library_id, _db) = offline_library_app().await;
+
+    let response = call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/libraries/{library_id}/scan"),
+        Some(&token),
+        None,
+        &[],
+    )
+    .await;
+
+    assert_eq!(
+        response.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "a scan against an open circuit must be refused before walking"
+    );
+    let body = json_body(response).await;
+    assert_eq!(body["code"], "service_unavailable");
+}
+
+#[tokio::test]
+async fn admin_mount_diagnostics_reports_the_open_circuit() {
+    let (app, token, library_id, _db) = offline_library_app().await;
+
+    let response = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/library-mounts",
+        Some(&token),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let body = json_body(response).await;
+    assert_eq!(body["enabled"], true);
+    assert_eq!(body["mounts"][0]["library_id"], library_id.to_string());
+    assert_eq!(body["mounts"][0]["state"], "offline");
+    assert!(
+        body["mounts"][0]["next_probe_at"].as_i64().is_some(),
+        "an open circuit must expose its next retry"
+    );
 }
