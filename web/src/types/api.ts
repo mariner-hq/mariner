@@ -3746,6 +3746,13 @@ export interface components {
         /** @description Compound browse request body. */
         BrowseRequest: {
             /**
+             * @description Opaque keyset cursor from a previous page's `next_cursor`. When set it
+             *     takes precedence over `offset`; a malformed or mismatched cursor is a
+             *     422. Only single-key sorts mint one — multi-key and per-show aggregate
+             *     sorts page with `offset`.
+             */
+            cursor?: string | null;
+            /**
              * @description Recursive filter tree (`{kind: "clause"|"group", …}`); omitted means no
              *     filtering.
              */
@@ -5059,6 +5066,11 @@ export interface components {
             items: components["schemas"]["ItemResponse"][];
             /** Format: int64 */
             limit: number;
+            /**
+             * @description Opaque keyset cursor for the next page; `null` on the last page and on
+             *     lists that page by offset only. Pass it back as `cursor`.
+             */
+            next_cursor?: string | null;
             /** Format: int64 */
             offset: number;
             /** Format: int64 */
@@ -5073,6 +5085,11 @@ export interface components {
              * @description Maximum entries on this page.
              */
             limit: number;
+            /**
+             * @description Opaque keyset cursor for the next page; `null` on the last page and on
+             *     sorts that page by offset only (multi-key, per-show aggregates).
+             */
+            next_cursor?: string | null;
             /**
              * Format: int64
              * @description Number of entries skipped.

@@ -10,20 +10,22 @@
 //! exists (title, year, runtime), so a listing agrees with the detail page the
 //! user actually sees rather than the stale provider row.
 
+use super::cursor::{BrowseCursor, CursorValue};
 use super::model::{
-    expect_bool, expect_number, expect_text, expect_text_list, validate_clause, BrowseQuery,
-    BrowseScope, Conjunction, FilterField, FilterNode, FilterOperator, FilterValue, SortDirection,
-    SortField, SortKey,
+    expect_bool, expect_number, expect_text, expect_text_list, serialize_sort_keys,
+    validate_clause, BrowseQuery, BrowseScope, Conjunction, FilterField, FilterNode,
+    FilterOperator, FilterValue, SortDirection, SortField, SortKey,
 };
 use crate::models::error::ModelError;
 use crate::models::media_item::{
-    fetch_matches, push_library_filter, push_metadata_present_item, push_metadata_present_show,
-    push_show_library_filter, SearchMatch,
+    push_library_filter, push_metadata_present_item, push_metadata_present_show,
+    push_show_library_filter, ResultKind, SearchMatch,
 };
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_filter_on};
-use crate::{LibraryId, UserId};
+use crate::{ItemId, LibraryId, ShowId, UserId};
 use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use std::cmp::Ordering;
 
 /// Query-layer inputs the compiler needs alongside the query itself.
 pub struct BrowseParams<'a> {
@@ -78,16 +80,50 @@ impl OverridableFields {
     }
 }
 
+/// One page of browse matches, ordered by the query's sort keys, plus the
+/// opaque position of its last row.
+///
+/// `next_cursor` is `None` on the last page and whenever the sort cannot be
+/// served by keyset pagination (multi-key or per-show aggregate sorts); those
+/// requests page with `OFFSET` only.
+#[derive(Debug, Default)]
+pub struct BrowsePage {
+    pub matches: Vec<SearchMatch>,
+    pub next_cursor: Option<String>,
+}
+
 /// One page of browse matches, ordered by the query's sort keys.
+///
+/// A convenience wrapper over [`browse_page`] for callers that do not continue
+/// with a cursor.
 pub async fn browse_matches(
     pool: &SqlitePool,
     params: &BrowseParams<'_>,
 ) -> Result<Vec<SearchMatch>, ModelError> {
+    Ok(browse_page(pool, params).await?.matches)
+}
+
+/// One page of browse matches plus its continuation cursor.
+///
+/// Keyset path: when `query.cursor` is set, the single-key sort is validated
+/// against the cursor and each union branch is seeked past the last row and
+/// capped at `limit` rows, so paging never materializes or sorts the whole
+/// union. Offset path: no cursor (or a fallback sort) — the existing
+/// `ORDER BY … LIMIT/OFFSET`.
+pub async fn browse_page(
+    pool: &SqlitePool,
+    params: &BrowseParams<'_>,
+) -> Result<BrowsePage, ModelError> {
     let sorts = effective_sorts(params.query);
     let fields = overridable_fields(&sorts, params.query.filter.as_ref());
-    let mut builder = QueryBuilder::<Sqlite>::new("SELECT * FROM (");
+    let keyset_sort = keyset_sort(&sorts);
+    let keyset = match params.query.cursor.as_ref() {
+        Some(cursor) => Some(KeysetPlan::new(&sorts, cursor)?),
+        None => None,
+    };
 
-    push_union(&mut builder, params, &sorts, fields, true)?;
+    let mut builder = QueryBuilder::<Sqlite>::new("SELECT * FROM (");
+    push_union(&mut builder, params, &sorts, fields, true, keyset.as_ref())?;
     // The union is wrapped so ORDER BY can reference the sort aliases as real
     // columns (SQLite does not resolve output aliases inside ORDER BY
     // expressions such as `sort_0 IS NULL`).
@@ -95,10 +131,17 @@ pub async fn browse_matches(
     push_order_by(&mut builder, &sorts);
     builder.push(" LIMIT ");
     builder.push_bind(params.query.limit);
+    // A cursor already skipped every row up to and including the previous
+    // page's last row, so it takes precedence over the client's offset.
     builder.push(" OFFSET ");
-    builder.push_bind(params.query.offset);
+    builder.push_bind(if keyset.is_some() {
+        0
+    } else {
+        params.query.offset
+    });
 
-    fetch_matches(pool, builder).await
+    let rows = fetch_page_rows(pool, builder).await?;
+    build_page(rows, &sorts, keyset_sort, params.query.limit)
 }
 
 /// Total number of matching entries across the two branches — the paged
@@ -110,7 +153,7 @@ pub async fn count_browse_matches(
     let sorts = effective_sorts(params.query);
     let fields = overridable_fields(&sorts, params.query.filter.as_ref());
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM (");
-    push_union(&mut builder, params, &sorts, fields, false)?;
+    push_union(&mut builder, params, &sorts, fields, false, None)?;
     builder.push(")");
 
     let row: (i64,) = builder
@@ -124,26 +167,66 @@ pub async fn count_browse_matches(
 /// One page of the viewer's favorited media items, ordered by the query's sort
 /// keys.
 ///
-/// Favorites are file-level: an episode is a first-class entry here
-/// keeps this surface flat rather than a show rollup), so this reads
-/// `media_items` directly instead of the items ∪ shows union.
+/// Favorites are file-level: an episode is a first-class entry here (an
+/// exception to the show-rollup rule, ADR-066), so this reads `media_items`
+/// directly instead of the items ∪ shows union.
 pub async fn browse_favorite_matches(
     pool: &SqlitePool,
     params: &BrowseParams<'_>,
     user_id: &UserId,
 ) -> Result<Vec<SearchMatch>, ModelError> {
+    Ok(browse_favorite_page(pool, params, user_id).await?.matches)
+}
+
+/// [`browse_favorite_matches`] with its continuation cursor.
+pub async fn browse_favorite_page(
+    pool: &SqlitePool,
+    params: &BrowseParams<'_>,
+    user_id: &UserId,
+) -> Result<BrowsePage, ModelError> {
     let sorts = effective_sorts(params.query);
     let fields = overridable_fields(&sorts, params.query.filter.as_ref());
+    let keyset_sort = keyset_sort(&sorts);
+    let keyset = match params.query.cursor.as_ref() {
+        Some(cursor) => Some(KeysetPlan::new(&sorts, cursor)?),
+        None => None,
+    };
+
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT * FROM (");
-    push_favorites_base(&mut builder, params, user_id, &sorts, fields, true)?;
+    if keyset.is_some() {
+        // Cap the flat branch at one page too, so the outer sort merges a
+        // bounded set instead of sorting every favorite after the cursor.
+        builder.push("SELECT * FROM (");
+    }
+    push_favorites_base(
+        &mut builder,
+        params,
+        user_id,
+        &sorts,
+        fields,
+        true,
+        keyset.as_ref(),
+    )?;
+    if let Some(keyset) = &keyset {
+        builder.push(" ORDER BY ");
+        push_branch_order_by(&mut builder, keyset.key);
+        builder.push(" LIMIT ");
+        builder.push_bind(params.query.limit);
+        builder.push(")");
+    }
     builder.push(") ORDER BY ");
     push_order_by(&mut builder, &sorts);
     builder.push(" LIMIT ");
     builder.push_bind(params.query.limit);
     builder.push(" OFFSET ");
-    builder.push_bind(params.query.offset);
+    builder.push_bind(if keyset.is_some() {
+        0
+    } else {
+        params.query.offset
+    });
 
-    fetch_matches(pool, builder).await
+    let rows = fetch_page_rows(pool, builder).await?;
+    build_page(rows, &sorts, keyset_sort, params.query.limit)
 }
 
 /// Total favorited items matching the query — [`browse_favorite_matches`]'s
@@ -156,7 +239,7 @@ pub async fn count_favorite_matches(
     let sorts = effective_sorts(params.query);
     let fields = overridable_fields(&sorts, params.query.filter.as_ref());
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM (");
-    push_favorites_base(&mut builder, params, user_id, &sorts, fields, false)?;
+    push_favorites_base(&mut builder, params, user_id, &sorts, fields, false, None)?;
     builder.push(")");
 
     let row: (i64,) = builder
@@ -175,6 +258,7 @@ fn push_favorites_base(
     sorts: &[SortKey],
     fields: OverridableFields,
     select_sorts: bool,
+    keyset: Option<&KeysetPlan<'_>>,
 ) -> Result<(), ModelError> {
     b.push("SELECT 'item' AS result_kind, mi.id AS result_id");
     push_sort_columns(b, sorts, Branch::Item, select_sorts);
@@ -190,7 +274,226 @@ fn push_favorites_base(
     push_override_joins(b, fields);
     b.push(" WHERE 1 = 1");
     push_visibility_item(b, params.allowed, params.restriction);
-    push_item_filter(b, params.query.filter.as_ref(), params)
+    push_item_filter(b, params.query.filter.as_ref(), params)?;
+    if let Some(keyset) = keyset {
+        push_keyset_predicate(b, keyset, Branch::Item);
+    }
+    Ok(())
+}
+
+/// The single sort key keyset pagination can serve, if the query has exactly
+/// one and that field is row-local (see [`SortField::supports_keyset`]).
+fn keyset_sort(sorts: &[SortKey]) -> Option<SortKey> {
+    match sorts {
+        [key] if key.field.supports_keyset() => Some(*key),
+        _ => None,
+    }
+}
+
+/// A validated keyset position: the sort it belongs to plus the last row it
+/// names.
+struct KeysetPlan<'a> {
+    key: SortKey,
+    cursor: &'a BrowseCursor,
+}
+
+impl<'a> KeysetPlan<'a> {
+    /// Validate a client-supplied cursor against the query's sort list.
+    ///
+    /// Every rejection is [`ModelError::InvalidModel`] (API 422) — a cursor that
+    /// cannot be honoured must never silently return an arbitrary page.
+    fn new(sorts: &[SortKey], cursor: &'a BrowseCursor) -> Result<Self, ModelError> {
+        let Some(key) = keyset_sort(sorts) else {
+            return Err(ModelError::InvalidModel(
+                "cursor pagination supports single-key sorts only; use offset for this sort",
+            ));
+        };
+        if cursor.sort() != serialize_sort_keys(sorts) {
+            return Err(ModelError::InvalidModel(
+                "cursor does not belong to the requested sort order",
+            ));
+        }
+        cursor.validate_for(key.field)?;
+        Ok(Self { key, cursor })
+    }
+}
+
+/// Push the keyset predicate for one union branch: every row strictly after
+/// the cursor in `(sort value, result_kind, result_id)` order.
+///
+/// The order is NULLs-last, so a row with a NULL sort value is after every
+/// non-NULL one; within an equal sort value the `(result_kind, result_id)` tie
+/// is compared directly (the branch's kind is a literal, so the comparison is
+/// decided at build time for the two unequal-kind cases).
+fn push_keyset_predicate(b: &mut QueryBuilder<Sqlite>, keyset: &KeysetPlan<'_>, branch: Branch) {
+    let field = keyset.key.field;
+    let expr = sort_expr(field, branch);
+    let op = match keyset.key.direction {
+        SortDirection::Asc => " > ",
+        SortDirection::Desc => " < ",
+    };
+    b.push(" AND (");
+    match keyset.cursor.value() {
+        Some(value) => {
+            b.push("(");
+            b.push(expr);
+            b.push(op);
+            push_cursor_value(b, value);
+            b.push(")");
+            if !field.is_non_nullable() {
+                b.push(" OR (");
+                b.push(expr);
+                b.push(" IS NULL)");
+            }
+            b.push(" OR ((");
+            b.push(expr);
+            b.push(" = ");
+            push_cursor_value(b, value);
+            b.push(") AND ");
+            push_tie_after_cursor(b, branch, keyset.key.direction, keyset.cursor);
+            b.push(")");
+        }
+        None => {
+            b.push("(");
+            b.push(expr);
+            b.push(" IS NULL) AND ");
+            push_tie_after_cursor(b, branch, keyset.key.direction, keyset.cursor);
+        }
+    }
+    b.push(")");
+}
+
+/// The `(result_kind, result_id)` half of the keyset comparison.
+fn push_tie_after_cursor(
+    b: &mut QueryBuilder<Sqlite>,
+    branch: Branch,
+    direction: SortDirection,
+    cursor: &BrowseCursor,
+) {
+    let branch_kind = match branch {
+        Branch::Item => ResultKind::Item,
+        Branch::Show => ResultKind::Show,
+    };
+    // `result_kind` always orders ASC, so the branch's literal decides the
+    // comparison unless both rows are the same kind.
+    match branch_kind.as_str().cmp(cursor.kind().as_str()) {
+        Ordering::Greater => {
+            b.push("1");
+        }
+        Ordering::Less => {
+            b.push("0");
+        }
+        Ordering::Equal => {
+            b.push(match branch {
+                Branch::Item => "mi.id",
+                Branch::Show => "ts.id",
+            });
+            b.push(match direction {
+                SortDirection::Asc => " > ",
+                SortDirection::Desc => " < ",
+            });
+            b.push_bind(cursor.id().to_owned());
+        }
+    };
+}
+
+fn push_cursor_value(b: &mut QueryBuilder<Sqlite>, value: &CursorValue) {
+    match value {
+        CursorValue::Text(value) => {
+            b.push_bind(value.clone());
+        }
+        CursorValue::Integer(value) => {
+            b.push_bind(*value);
+        }
+        CursorValue::Real(value) => {
+            b.push_bind(*value);
+        }
+    }
+}
+
+/// Order one branch's keyset-limited page. The branch kind is a literal, so
+/// only the sort value and the id tiebreak appear.
+fn push_branch_order_by(b: &mut QueryBuilder<Sqlite>, key: SortKey) {
+    if !key.field.is_non_nullable() {
+        b.push("sort_0 IS NULL, ");
+    }
+    b.push("sort_0");
+    b.push(match key.direction {
+        SortDirection::Asc => " ASC",
+        SortDirection::Desc => " DESC",
+    });
+    b.push(", result_id");
+    b.push(match key.direction {
+        SortDirection::Asc => " ASC",
+        SortDirection::Desc => " DESC",
+    });
+}
+
+/// One row of a page: the typed match plus its primary sort value (the cursor
+/// payload).
+#[derive(sqlx::FromRow)]
+struct PageRow {
+    result_kind: ResultKind,
+    result_id: String,
+    sort_0: Option<CursorValue>,
+}
+
+async fn fetch_page_rows(
+    pool: &SqlitePool,
+    mut builder: QueryBuilder<Sqlite>,
+) -> Result<Vec<(SearchMatch, Option<CursorValue>)>, ModelError> {
+    let rows = builder
+        .build_query_as::<PageRow>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rows.into_iter()
+        .map(|row| {
+            let matched = match row.result_kind {
+                ResultKind::Item => SearchMatch::Item(ItemId::parse_str(&row.result_id)?),
+                ResultKind::Show => SearchMatch::Show(ShowId::parse_str(&row.result_id)?),
+            };
+            Ok((matched, row.sort_0))
+        })
+        .collect()
+}
+
+/// Turn fetched rows into a page plus its continuation cursor.
+fn build_page(
+    rows: Vec<(SearchMatch, Option<CursorValue>)>,
+    sorts: &[SortKey],
+    keyset_sort: Option<SortKey>,
+    limit: i64,
+) -> Result<BrowsePage, ModelError> {
+    // Only a full page can have a successor; a short page is the last one.
+    // A non-finite REAL sort value cannot be represented in JSON, so such a
+    // page simply carries no cursor (the client keeps paging by offset) rather
+    // than failing the request.
+    let next_cursor = match (keyset_sort, rows.len() as i64 == limit, rows.last()) {
+        (Some(_), true, Some((last, value))) if cursor_value_is_encodable(value) => Some(
+            BrowseCursor::new(
+                serialize_sort_keys(sorts),
+                value.clone(),
+                last.kind(),
+                last.id(),
+            )
+            .encode()?,
+        ),
+        _ => None,
+    };
+    Ok(BrowsePage {
+        matches: rows.into_iter().map(|(matched, _)| matched).collect(),
+        next_cursor,
+    })
+}
+
+/// JSON has no `NaN`/`Infinity`; a REAL sort value outside the finite range
+/// disqualifies the page from minting a cursor.
+fn cursor_value_is_encodable(value: &Option<CursorValue>) -> bool {
+    match value {
+        Some(CursorValue::Real(value)) => value.is_finite(),
+        _ => true,
+    }
 }
 
 /// The sort keys actually applied: the caller's, or title ascending by
@@ -240,14 +543,24 @@ fn visit_filter_fields(node: &FilterNode, fields: &mut OverridableFields) {
 
 /// Push the two-branch union. `select_sorts` adds the sort columns (needed for
 /// the paged query, unnecessary for the count).
+///
+/// On the keyset path each branch is additionally seeked past the cursor and
+/// capped at one page, so the outer sort only merges at most two pages instead
+/// of materializing the whole union.
 fn push_union(
     b: &mut QueryBuilder<Sqlite>,
     params: &BrowseParams<'_>,
     sorts: &[SortKey],
     fields: OverridableFields,
     select_sorts: bool,
+    keyset: Option<&KeysetPlan<'_>>,
 ) -> Result<(), ModelError> {
+    let branch_limit = keyset.map(|_| params.query.limit);
+
     // Items branch: non-episode media items.
+    if branch_limit.is_some() {
+        b.push("SELECT * FROM (");
+    }
     b.push("SELECT 'item' AS result_kind, mi.id AS result_id");
     push_sort_columns(b, sorts, Branch::Item, select_sorts);
     b.push(
@@ -260,16 +573,44 @@ fn push_union(
     push_visibility_item(b, params.allowed, params.restriction);
     push_scope_item(b, &params.query.scope);
     push_item_filter(b, params.query.filter.as_ref(), params)?;
+    push_branch_keyset(b, keyset, Branch::Item, branch_limit);
 
     // Shows branch: a show matches through its episodes.
-    b.push(" UNION ALL SELECT 'show' AS result_kind, ts.id AS result_id");
+    b.push(" UNION ALL ");
+    if branch_limit.is_some() {
+        b.push("SELECT * FROM (");
+    }
+    b.push("SELECT 'show' AS result_kind, ts.id AS result_id");
     push_sort_columns(b, sorts, Branch::Show, select_sorts);
     b.push(" FROM tv_shows ts JOIN libraries l ON l.id = ts.library_id WHERE 1 = 1");
     push_visibility_show(b, params.allowed, params.restriction);
     push_scope_show(b, &params.query.scope);
     push_show_filter(b, params.query.filter.as_ref(), params)?;
+    push_branch_keyset(b, keyset, Branch::Show, branch_limit);
 
     Ok(())
+}
+
+/// Append a branch's keyset predicate and, on the keyset path, its per-branch
+/// order + page cap.
+fn push_branch_keyset(
+    b: &mut QueryBuilder<Sqlite>,
+    keyset: Option<&KeysetPlan<'_>>,
+    branch: Branch,
+    branch_limit: Option<i64>,
+) {
+    let Some(keyset) = keyset else {
+        return;
+    };
+    push_keyset_predicate(b, keyset, branch);
+    let Some(limit) = branch_limit else {
+        return;
+    };
+    b.push(" ORDER BY ");
+    push_branch_order_by(b, keyset.key);
+    b.push(" LIMIT ");
+    b.push_bind(limit);
+    b.push(")");
 }
 
 /// Push the viewer's library + rating predicates for the item branch.

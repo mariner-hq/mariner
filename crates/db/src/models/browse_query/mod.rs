@@ -4,10 +4,12 @@
 //! repository functions are crate-internal (see the cfg'd re-exports below).
 
 mod collection_members;
+mod cursor;
 mod model;
 mod repo;
 
 pub use collection_members::count_collection_members;
+pub use cursor::{BrowseCursor, CursorValue};
 pub use model::{
     parse_sort_key, parse_sort_keys, serialize_sort_keys, sort_token, validate_clause,
     validate_filter_node, BrowseQuery, BrowseScope, Conjunction, FilterField, FilterNode,

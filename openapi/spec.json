@@ -11937,6 +11937,13 @@
           "scope"
         ],
         "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque keyset cursor from a previous page's `next_cursor`. When set it\ntakes precedence over `offset`; a malformed or mismatched cursor is a\n422. Only single-key sorts mint one — multi-key and per-show aggregate\nsorts page with `offset`."
+          },
           "filter": {
             "description": "Recursive filter tree (`{kind: \"clause\"|\"group\", …}`); omitted means no\nfiltering."
           },
@@ -15084,6 +15091,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque keyset cursor for the next page; `null` on the last page and on\nlists that page by offset only. Pass it back as `cursor`."
+          },
           "offset": {
             "type": "integer",
             "format": "int64"
@@ -15115,6 +15129,13 @@
             "type": "integer",
             "format": "int64",
             "description": "Maximum entries on this page."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque keyset cursor for the next page; `null` on the last page and on\nsorts that page by offset only (multi-key, per-show aggregates)."
           },
           "offset": {
             "type": "integer",

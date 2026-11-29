@@ -13,7 +13,8 @@ use axum::routing::post;
 use axum::{extract::State, Json, Router};
 use mariner_core::PersonId;
 use mariner_core::{
-    parse_sort_key, validate_filter_node, BrowseQuery, BrowseScope, FilterNode, SortKey,
+    parse_sort_key, validate_filter_node, BrowseCursor, BrowseQuery, BrowseScope, FilterNode,
+    SortKey,
 };
 use mariner_core::{CollectionId, LibraryId};
 
@@ -50,6 +51,12 @@ pub struct BrowseRequest {
     /// Omitted defaults to title ascending.
     #[serde(default)]
     pub sorts: Vec<String>,
+    /// Opaque keyset cursor from a previous page's `next_cursor`. When set it
+    /// takes precedence over `offset`; a malformed or mismatched cursor is a
+    /// 422. Only single-key sorts mint one — multi-key and per-show aggregate
+    /// sorts page with `offset`.
+    #[serde(default)]
+    pub cursor: Option<String>,
     pub offset: Option<i64>,
     pub limit: Option<i64>,
 }
@@ -114,12 +121,19 @@ fn build_query(request: BrowseRequest) -> Result<BrowseQuery, ApiError> {
         offset: request.offset,
         limit: request.limit,
     });
+    // Decode at the trust boundary: the repository receives a typed position
+    // and every malformed token is a clean 422 (ADR-057).
+    let cursor = match request.cursor.as_deref() {
+        Some(token) if !token.trim().is_empty() => Some(BrowseCursor::decode(token)?),
+        _ => None,
+    };
     Ok(BrowseQuery {
         scope: parse_scope(&request.scope)?,
         filter: parse_filter(request.filter)?,
         sorts: parse_sorts(&request.sorts)?,
         offset,
         limit,
+        cursor,
     })
 }
 
@@ -364,6 +378,120 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["total"], 1, "only the granted library is visible");
         assert_eq!(body["items"][0]["item"]["title"], "Seen");
+    }
+
+    /// Cursor paging returns every row exactly once and keeps working when the
+    /// client also sends an (ignored) offset.
+    #[tokio::test]
+    async fn browse_entries_pages_by_cursor_without_gaps() {
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle, "Movies").await;
+        seed_movie(&db, &lib.id, "/movies/a.mkv", "Alpha", 2000, 5.0).await;
+        seed_movie(&db, &lib.id, "/movies/b.mkv", "Beta", 2001, 6.0).await;
+        seed_movie(&db, &lib.id, "/movies/c.mkv", "Gamma", 2002, 7.0).await;
+        let app = router().with_state(state);
+
+        let mut titles = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..10 {
+            let mut body = serde_json::json!({
+                "scope": { "kind": "library", "id": lib.id.to_string() },
+                "sorts": ["title_desc"],
+                "limit": 1
+            });
+            if let Some(token) = &cursor {
+                body["cursor"] = serde_json::Value::String(token.clone());
+                // A cursor takes precedence over any offset the client sends.
+                body["offset"] = serde_json::Value::from(99);
+            }
+            let res = app
+                .clone()
+                .oneshot(post("/api/v1/browse", &token, body))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let body = body_json(res).await;
+            let items = body["items"].as_array().expect("items array");
+            if items.is_empty() {
+                break;
+            }
+            titles.push(items[0]["item"]["title"].as_str().unwrap().to_owned());
+            cursor = body["next_cursor"].as_str().map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+
+        assert_eq!(titles, vec!["Gamma", "Beta", "Alpha"]);
+    }
+
+    #[tokio::test]
+    async fn browse_entries_rejects_an_invalid_cursor() {
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle, "Movies").await;
+        let app = router().with_state(state);
+
+        let body = serde_json::json!({
+            "scope": { "kind": "library", "id": lib.id.to_string() },
+            "cursor": "not-a-cursor"
+        });
+        let res = app
+            .oneshot(post("/api/v1/browse", &token, body))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    /// A cursor minted for one order cannot be replayed against another, and a
+    /// multi-key sort (an OFFSET fallback) refuses a cursor outright.
+    #[tokio::test]
+    async fn browse_entries_rejects_a_mismatched_or_unsupported_cursor() {
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle, "Movies").await;
+        seed_movie(&db, &lib.id, "/movies/a.mkv", "Alpha", 2000, 5.0).await;
+        seed_movie(&db, &lib.id, "/movies/b.mkv", "Beta", 2001, 6.0).await;
+        let app = router().with_state(state);
+
+        let body = serde_json::json!({
+            "scope": { "kind": "library", "id": lib.id.to_string() },
+            "sorts": ["title_desc"],
+            "limit": 1
+        });
+        let res = app
+            .clone()
+            .oneshot(post("/api/v1/browse", &token, body))
+            .await
+            .unwrap();
+        let first = body_json(res).await;
+        let cursor = first["next_cursor"]
+            .as_str()
+            .expect("full page mints a cursor")
+            .to_owned();
+
+        let mismatched = serde_json::json!({
+            "scope": { "kind": "library", "id": lib.id.to_string() },
+            "sorts": ["title_asc"],
+            "limit": 1,
+            "cursor": cursor
+        });
+        let res = app
+            .clone()
+            .oneshot(post("/api/v1/browse", &token, mismatched))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let unsupported = serde_json::json!({
+            "scope": { "kind": "library", "id": lib.id.to_string() },
+            "sorts": ["title_desc", "year_asc"],
+            "limit": 1,
+            "cursor": cursor
+        });
+        let res = app
+            .oneshot(post("/api/v1/browse", &token, unsupported))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

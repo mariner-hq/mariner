@@ -494,6 +494,9 @@ pub struct PaginatedItemsResponse {
     pub total: i64,
     pub offset: i64,
     pub limit: i64,
+    /// Opaque keyset cursor for the next page; `null` on the last page and on
+    /// lists that page by offset only. Pass it back as `cursor`.
+    pub next_cursor: Option<String>,
 }
 
 /// Paginated wrapper for show lists.
@@ -899,6 +902,7 @@ impl PaginatedItemsResponse {
             total: result.total,
             offset: result.offset,
             limit: result.limit,
+            next_cursor: result.next_cursor,
         }
     }
 }
@@ -987,6 +991,9 @@ pub struct PaginatedLibraryItemsResponse {
     /// Maximum entries on this page.
     #[schema(required)]
     pub limit: i64,
+    /// Opaque keyset cursor for the next page; `null` on the last page and on
+    /// sorts that page by offset only (multi-key, per-show aggregates).
+    pub next_cursor: Option<String>,
 }
 
 impl PaginatedLibraryItemsResponse {
@@ -1001,6 +1008,7 @@ impl PaginatedLibraryItemsResponse {
             total: result.total,
             offset: result.offset,
             limit: result.limit,
+            next_cursor: result.next_cursor,
         }
     }
 }

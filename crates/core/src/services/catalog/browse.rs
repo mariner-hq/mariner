@@ -49,6 +49,9 @@ pub struct PaginatedItemsResult {
     pub offset: i64,
     /// Maximum items on this page.
     pub limit: i64,
+    /// Opaque keyset cursor for the next page — `None` on the last page and on
+    /// paths/sorts that page by offset only.
+    pub next_cursor: Option<String>,
 }
 
 /// One browsable library entry. A library is never a flat pile of media
@@ -87,6 +90,9 @@ pub struct PaginatedLibraryResult {
     pub total: i64,
     pub offset: i64,
     pub limit: i64,
+    /// Opaque keyset cursor for the next page — `None` on the last page and on
+    /// sorts the keyset engine cannot serve (use `offset` there).
+    pub next_cursor: Option<String>,
 }
 
 /// Item browsing capability: paginated listing by library/genre/person and
@@ -164,6 +170,7 @@ impl BrowseService {
                 sorts,
                 offset,
                 limit,
+                cursor: None,
             },
             viewer,
         )
@@ -205,6 +212,7 @@ impl BrowseService {
                 sorts,
                 offset,
                 limit,
+                cursor: None,
             },
             viewer,
         )
@@ -277,16 +285,17 @@ impl BrowseService {
             viewer.user_id.as_ref(),
             crate::util::now_secs()?,
         );
-        let (matches, total) = tokio::try_join!(
-            browse_query::browse_matches(&self.pool, &params),
+        let (page, total) = tokio::try_join!(
+            browse_query::browse_page(&self.pool, &params),
             browse_query::count_browse_matches(&self.pool, &params),
         )?;
-        let items = hydrate_union_entries(&self.pool, matches, viewer.user_id.clone()).await?;
+        let items = hydrate_union_entries(&self.pool, page.matches, viewer.user_id.clone()).await?;
         Ok(PaginatedLibraryResult {
             items,
             total,
             offset: query.offset,
             limit: query.limit,
+            next_cursor: page.next_cursor,
         })
     }
 
@@ -326,11 +335,12 @@ impl BrowseService {
             viewer.user_id.as_ref(),
             crate::util::now_secs()?,
         );
-        let (matches, total) = tokio::try_join!(
-            browse_query::browse_favorite_matches(&self.pool, &params, &user_id),
+        let (page, total) = tokio::try_join!(
+            browse_query::browse_favorite_page(&self.pool, &params, &user_id),
             browse_query::count_favorite_matches(&self.pool, &params, &user_id),
         )?;
-        let ids = matches
+        let ids = page
+            .matches
             .iter()
             .map(|m| match m {
                 // The favorites path reads media_items only, so every match is
@@ -348,6 +358,7 @@ impl BrowseService {
             total,
             offset: query.offset,
             limit: query.limit,
+            next_cursor: page.next_cursor,
         })
     }
 }

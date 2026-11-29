@@ -10,6 +10,7 @@
 //! dimensions); richer film-metadata and viewer-state dimensions layer on
 //! without changing the wire shape.
 
+use super::cursor::BrowseCursor;
 use crate::{CollectionId, GenreId, LibraryId, PersonId};
 use serde::{Deserialize, Serialize};
 
@@ -112,6 +113,44 @@ pub enum SortField {
     SeasonCount,
     /// Next air date (shows only).
     NextAirDate,
+}
+
+impl SortField {
+    /// True when a single-key sort on this field can be served by keyset
+    /// pagination.
+    ///
+    /// Every field maps to a row-local expression (a column or a `COALESCE`
+    /// over one) except the per-show aggregate sorts — `size` (a `SUM`
+    /// subquery), `episode_count` and `season_count` — where a keyset
+    /// predicate would re-evaluate the correlated subquery for every candidate
+    /// row. Those sorts page with `OFFSET` instead (ADR-070).
+    pub fn supports_keyset(self) -> bool {
+        !matches!(
+            self,
+            SortField::Size | SortField::EpisodeCount | SortField::SeasonCount
+        )
+    }
+
+    /// True when the field's sort expression can never be SQL NULL on either
+    /// branch.
+    ///
+    /// Used to skip the trailing-NULL machinery: `sort_0 IS NULL` is always
+    /// false for these fields, and leaving the term out keeps a keyset branch
+    /// index-ordered instead of forcing a sorter. `Updated` is deliberately not
+    /// in this set: an item rescued by a title override can be visible without
+    /// a `media_metadata` row, so `mm.updated_at` is NULL for it.
+    pub fn is_non_nullable(self) -> bool {
+        matches!(self, SortField::Title | SortField::Added)
+    }
+
+    /// True when the sort expression yields a numeric SQLite value
+    /// (`INTEGER` or `REAL`) rather than `TEXT`.
+    ///
+    /// Drives cursor value-type validation: a cursor minted for a numeric sort
+    /// must carry a number, never a string.
+    pub fn is_numeric(self) -> bool {
+        !matches!(self, SortField::Title)
+    }
 }
 
 /// One ordered sort key.
@@ -248,8 +287,14 @@ pub struct BrowseQuery {
     pub filter: Option<FilterNode>,
     /// Ordered sort keys — primary first. An empty list means title ascending.
     pub sorts: Vec<SortKey>,
+    /// Rows to skip. Used only when [`Self::cursor`] is `None` (cursor
+    /// pagination takes precedence).
     pub offset: i64,
     pub limit: i64,
+    /// Opaque keyset position from a previous page's `next_cursor`. When set,
+    /// the repository seeks past that row instead of offsetting, and `offset`
+    /// is ignored.
+    pub cursor: Option<BrowseCursor>,
 }
 
 impl BrowseQuery {
@@ -261,7 +306,14 @@ impl BrowseQuery {
             sorts: Vec::new(),
             offset,
             limit,
+            cursor: None,
         }
+    }
+
+    /// Attach (or clear) the keyset position for this page.
+    pub fn with_cursor(mut self, cursor: Option<BrowseCursor>) -> Self {
+        self.cursor = cursor;
+        self
     }
 }
 
