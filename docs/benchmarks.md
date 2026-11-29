@@ -444,7 +444,7 @@ snapshot indexes 25 rows (19 movies + 6 shows) instead of 998.
 
 ## 5. Browse pagination — keyset vs offset (2026-11-29)
 
-Synthetic, in-process (SQLite 3.46, `migrations/20260725000001_baseline.sql`),
+Synthetic, in-process (SQLite 3.46, the 0.1.0 per-entity migrations),
 **20,000 movie items** (each with a metadata row) + **2,000 TV shows**, one
 movie and one TV library, `ANALYZE` run, page size 24, warm cache, 50 iterations
 per shape. This measures the SQL shape only — not the hydration round-trips.
