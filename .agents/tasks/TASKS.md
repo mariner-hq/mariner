@@ -68,7 +68,6 @@ N/A
 
 ## Release Prep
 
-- MAR-131 — Consolidate SQL migrations before 0.1.0.
-- MAR-147 — Final cleanup & debt: comment/doc sweep, BrowseService split, typed smart-playlist storage, per-feature hook split, SearchPage dialog, browse/collection indexes (absorbs MAR-146).
-- MAR-157 — Pre-release streaming environment gate: browser/device/hardware matrix, content re-verify, remux lifecycle, test gaps, docs sync (details in `docs/features/streaming-validation.md`).
+- MAR-147 — Final cleanup & debt: **backend half done** (BrowseService split, typed smart-playlist, browse/collection indexes; A1/A2/P1/P2). Remaining: comment/doc sweep, per-feature web hook split, SearchPage dialog.
+- MAR-157 — Pre-release streaming environment gate: **matrix/recorder artifact shipped** (`docs/features/device-matrix.md`); actual browser/device/hardware runs, content re-verify and remux lifecycle evidence remain (details in `docs/features/streaming-validation.md`).
 - MAR-166 — Pre-0.1.0 onboarding journey polish.
