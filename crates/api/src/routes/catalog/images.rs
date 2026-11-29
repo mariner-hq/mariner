@@ -230,6 +230,19 @@ async fn get_season_image(
         &auth.id(),
     )
     .await?;
+    // The grant check above is library-level; the parental ceiling must also
+    // apply to season artwork (N2) — the show carries the rating.
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    mariner_core::services::parental::assert_season_viewable(
+        service.pool(),
+        restriction.as_ref(),
+        season_id.clone(),
+    )
+    .await?;
     match service.resolve_season(&season_id, &kind).await {
         Ok(resolution) => respond(resolution, &id, &kind).await,
         Err(e) => Err(api_error(e, &id, &kind)),

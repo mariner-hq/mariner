@@ -12,7 +12,9 @@ use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::routing::post;
 use axum::{extract::State, Json, Router};
 use mariner_core::PersonId;
-use mariner_core::{parse_sort_key, BrowseQuery, BrowseScope, FilterNode, SortKey};
+use mariner_core::{
+    parse_sort_key, validate_filter_node, BrowseQuery, BrowseScope, FilterNode, SortKey,
+};
 use mariner_core::{CollectionId, LibraryId};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -153,9 +155,13 @@ where
 fn parse_filter(value: Option<serde_json::Value>) -> Result<Option<FilterNode>, ApiError> {
     match value {
         None | Some(serde_json::Value::Null) => Ok(None),
-        Some(value) => serde_json::from_value(value)
-            .map(Some)
-            .map_err(|e| ApiError::UnprocessableEntity(format!("invalid filter: {e}"))),
+        Some(value) => {
+            let node: FilterNode = serde_json::from_value(value)
+                .map_err(|e| ApiError::UnprocessableEntity(format!("invalid filter: {e}")))?;
+            validate_filter_node(&node)
+                .map_err(|e| ApiError::UnprocessableEntity(format!("invalid filter: {e}")))?;
+            Ok(Some(node))
+        }
     }
 }
 
@@ -263,6 +269,72 @@ mod tests {
         let body = serde_json::json!({
             "scope": { "kind": "library", "id": lib.id.to_string() },
             "sorts": ["nonsense_desc"]
+        });
+        let res = app
+            .oneshot(post("/api/v1/browse", &token, body))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn browse_entries_rejects_a_too_deep_filter() {
+        use mariner_core::MAX_FILTER_DEPTH;
+
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle, "Movies").await;
+        let app = router().with_state(state);
+
+        let mut filter = serde_json::json!({
+            "kind": "clause",
+            "field": "year",
+            "operator": "gte",
+            "value": { "type": "number", "value": 2000 }
+        });
+        for _ in 0..=MAX_FILTER_DEPTH {
+            filter = serde_json::json!({
+                "kind": "group",
+                "conjunction": "and",
+                "children": [filter]
+            });
+        }
+
+        let body = serde_json::json!({
+            "scope": { "kind": "library", "id": lib.id.to_string() },
+            "filter": filter
+        });
+        let res = app
+            .oneshot(post("/api/v1/browse", &token, body))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn browse_entries_rejects_too_many_filter_children() {
+        use mariner_core::MAX_FILTER_CHILDREN;
+
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle, "Movies").await;
+        let app = router().with_state(state);
+
+        let children: Vec<serde_json::Value> = (0..=MAX_FILTER_CHILDREN)
+            .map(|_| {
+                serde_json::json!({
+                    "kind": "clause",
+                    "field": "year",
+                    "operator": "gte",
+                    "value": { "type": "number", "value": 2000 }
+                })
+            })
+            .collect();
+        let body = serde_json::json!({
+            "scope": { "kind": "library", "id": lib.id.to_string() },
+            "filter": {
+                "kind": "group",
+                "conjunction": "and",
+                "children": children
+            }
         });
         let res = app
             .oneshot(post("/api/v1/browse", &token, body))

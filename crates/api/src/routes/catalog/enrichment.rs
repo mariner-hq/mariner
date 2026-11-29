@@ -56,8 +56,18 @@ pub async fn enrich_item(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
+    let item_id = ItemId::parse_str(&id)?;
+    // N3: enrichment is a content mutation; apply the library grant as well as
+    // the parental ceiling (the service only checks the latter).
+    mariner_core::services::access::assert_item_grant(
+        service.pool(),
+        item_id.clone(),
+        auth.is_admin(),
+        &auth.id(),
+    )
+    .await?;
     service
-        .enrich_item(ItemId::parse_str(&id)?, restriction.as_ref())
+        .enrich_item(item_id, restriction.as_ref())
         .await
         .map_err(|e| ApiError::from(ServiceError::from(e)))?;
     Ok(StatusCode::NO_CONTENT)

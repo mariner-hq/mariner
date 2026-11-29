@@ -47,11 +47,11 @@ pub use mariner_db::models::{
     PersonSort, ShowHealthItem, ShowMetadataGaps,
 };
 pub use mariner_db::models::{
-    ActivityFeedEntry, AdminUserWatchStats, Album, AnalysisStatus, AppSetting, Artist,
-    AttemptCountOp, Backup, BrowseQuery, BrowseScope, CastWithPerson, Collection, CollectionItem,
-    Company, Conjunction, CrewWithPerson, Device, DeviceWithCounts, DeviceWithUser, Download,
-    DownloadWithUser, DuplicateAction, DuplicateGroup, DuplicateItem, DuplicateResolution,
-    EffectiveMetadata, FilterField, FilterNode, FilterOperator, FilterValue,
+    validate_filter_node, ActivityFeedEntry, AdminUserWatchStats, Album, AnalysisStatus,
+    AppSetting, Artist, AttemptCountOp, Backup, BrowseQuery, BrowseScope, CastWithPerson,
+    Collection, CollectionItem, Company, Conjunction, CrewWithPerson, Device, DeviceWithCounts,
+    DeviceWithUser, Download, DownloadWithUser, DuplicateAction, DuplicateGroup, DuplicateItem,
+    DuplicateResolution, EffectiveMetadata, FilterField, FilterNode, FilterOperator, FilterValue,
     FindByAlbumIdPaginated, FindByArtistIdPaginated, FindByGenrePaginated, FindByPersonPaginated,
     FindBySeasonIdPaginated, FindByShowIdPaginated, FindItemsByGenreParams, Genre, GenreArtwork,
     Job, JobFilter, JobListRow, JobRun, Library, LibraryWatchStat, LinkToAlbumParams,
@@ -68,7 +68,7 @@ pub use mariner_db::models::{
     Subtitle, SubtitleSource, TopWatchedTitle, Trailer, TrickplayData, TrickplaySpriteResult,
     TvSeason, TvShow, UncreditCastParams, UncreditCrewParams, UpdateAdminProfile,
     UpdateMediaMetadata, UpdateProfile, UpsertPlaybackState, User, UserFavorite, UserLibrary,
-    UserWatchStats, WebhookConfig, OVERRIDE_FIELDS,
+    UserWatchStats, WebhookConfig, MAX_FILTER_CHILDREN, MAX_FILTER_DEPTH, OVERRIDE_FIELDS,
 };
 pub use mariner_db::models::{
     NewScheduledTask, NewTaskRun, RunOutcome, ScheduleSpec, ScheduledTask, TaskRun,

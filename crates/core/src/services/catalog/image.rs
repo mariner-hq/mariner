@@ -18,6 +18,12 @@ use std::sync::Arc;
 use thiserror::Error;
 use tokio::sync::Semaphore;
 
+/// Hard cap on an origin image body. Artwork is displayed at card/hero sizes;
+/// 10 MiB is already far above any legitimate poster/backdrop and prevents an
+/// origin (or a redirect to one) from streaming an unbounded body into memory
+/// or the cache.
+const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+
 /// Errors resolving artwork through the image cache.
 #[derive(Debug, Error)]
 pub enum ImageServiceError {
@@ -601,7 +607,7 @@ impl ImageService {
                 _ => return Ok(ImageResolution::NotFound),
             }
         }
-        let response = match self.client.get(url).send().await {
+        let mut response = match self.client.get(url).send().await {
             Ok(response) => response,
             Err(_e) if degrade_to_redirect => return Ok(ImageResolution::Redirect(url.to_owned())),
             Err(e) => {
@@ -613,6 +619,12 @@ impl ImageService {
         };
         if !response.status().is_success() {
             return Ok(ImageResolution::Redirect(url.to_owned()));
+        }
+        if response
+            .content_length()
+            .is_some_and(|len| len > MAX_IMAGE_BYTES)
+        {
+            return Ok(ImageResolution::NotFound);
         }
         let content_type = response
             .headers()
@@ -626,13 +638,23 @@ impl ImageService {
                 content_type,
             });
         }
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| ImageServiceError::FetchFailed {
-                url: url.to_owned(),
-                detail: e.to_string(),
-            })?;
+        let mut bytes = Vec::with_capacity(
+            response.content_length().unwrap_or(0).min(MAX_IMAGE_BYTES) as usize,
+        );
+        while let Some(chunk) =
+            response
+                .chunk()
+                .await
+                .map_err(|e| ImageServiceError::FetchFailed {
+                    url: url.to_owned(),
+                    detail: e.to_string(),
+                })?
+        {
+            if bytes.len() as u64 + chunk.len() as u64 > MAX_IMAGE_BYTES {
+                return Ok(ImageResolution::NotFound);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
 
         // Write the file (tmp + rename so a concurrent reader never sees a
         // half-written image), then mark the row cached through the WriteActor.
@@ -1120,6 +1142,37 @@ mod tests {
                 .await
                 .expect("read cached file"),
             PNG_BYTES
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_origin_is_not_cached() {
+        let server = MockServer::start().await;
+        let oversized = vec![0u8; (MAX_IMAGE_BYTES + 1) as usize];
+        Mock::given(method("GET"))
+            .and(path(ORIGIN_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(oversized, "image/png"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let origin = format!("{}{}", server.uri(), ORIGIN_PATH);
+
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true)
+                .with_write_actor(db.handle.clone());
+
+        let item_id = seed_item(&db).await;
+        seed_item_image(&db.handle, &item_id, "poster", &origin).await;
+
+        let resolution = service
+            .resolve_item(&item_id, "poster")
+            .await
+            .expect("resolve");
+        assert!(
+            matches!(resolution, ImageResolution::NotFound),
+            "an over-cap origin body must not be cached or served: {resolution:?}"
         );
     }
 

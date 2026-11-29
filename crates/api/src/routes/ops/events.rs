@@ -9,6 +9,7 @@
 use crate::error::ApiError;
 use crate::error::ErrorBody;
 use crate::middleware::auth::AuthUser;
+use crate::middleware::require_admin;
 use axum::extract::State;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::Router;
@@ -35,9 +36,14 @@ pub fn router() -> Router<crate::AppState> {
     )
 )]
 pub async fn events(
-    _auth: AuthUser,
+    auth: AuthUser,
     State(tx): State<tokio::sync::broadcast::Sender<(String, String)>>,
 ) -> Result<Sse<impl futures::Stream<Item = Result<SseEvent, Infallible>>>, ApiError> {
+    // The global event stream carries other users' activity (and hidden-item
+    // identities). Gate it to admins rather than attempt per-event redaction
+    // on a fan-out that has no viewer context (S5). A per-user stream can be
+    // added later under its own authorization.
+    require_admin(&auth)?;
     let stream =
         futures::stream::unfold(StreamState::Receiving(tx.subscribe()), |state| async move {
             let StreamState::Receiving(mut rx) = state else {
@@ -115,6 +121,26 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn non_admin_events_request_is_forbidden() {
+        let db = mariner_core::test_support::test_db().await;
+        let (state, token) = crate::test_helpers::standard_user_state(&db, &[], None).await;
+        let app = create_router(state, Vec::new());
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/events")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

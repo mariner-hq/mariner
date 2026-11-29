@@ -12,9 +12,10 @@
 //! converts through its own error type's `From<ModelError>` impl.
 
 use crate::parental::ContentRestriction;
-use crate::{ItemId, ShowId};
+use crate::{ItemId, SeasonId, ShowId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::media_item;
+use mariner_db::models::tv_season;
 use mariner_db::models::tv_show;
 use sqlx::SqlitePool;
 
@@ -40,6 +41,21 @@ pub async fn assert_show_viewable(
         return Err(ModelError::TvShowNotFound(show_id.to_string()));
     }
     Ok(())
+}
+
+/// Reject access to a season whose show rating exceeds the restriction with
+/// `ModelError::TvSeasonNotFound` (404) — the season twin of
+/// [`assert_show_viewable`]. The caller still owns the library-grant check.
+pub async fn assert_season_viewable(
+    pool: &SqlitePool,
+    restriction: Option<&ContentRestriction>,
+    season_id: SeasonId,
+) -> Result<(), ModelError> {
+    let Some(restriction) = restriction else {
+        return Ok(());
+    };
+    let season = tv_season::find_by_id(pool, season_id.clone()).await?;
+    assert_show_viewable(pool, Some(restriction), season.show_id).await
 }
 
 /// Whether the item is viewable under `restriction`, checking both ratings that
