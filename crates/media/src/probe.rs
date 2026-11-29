@@ -114,6 +114,7 @@ impl ProbedChapterExt for ProbedChapter {
 
 /// Errors that can occur when probing a media file with ffprobe.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ProbeError {
     /// The ffprobe executable could not be spawned (missing, not on PATH, …).
     #[error("ffprobe executable not found: {0}")]

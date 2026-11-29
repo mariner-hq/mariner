@@ -267,6 +267,7 @@ impl Drop for HlsTranscodeHandle {
 
 /// Errors from the HLS transcoding layer.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HlsError {
     /// ffmpeg was not found on `PATH`.
     #[error("ffmpeg not found on PATH")]

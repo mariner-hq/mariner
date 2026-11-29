@@ -47,6 +47,7 @@ pub struct ErrorBody {
 /// Each variant maps to a specific HTTP status code via its [`IntoResponse`]
 /// implementation. No handler invents its own error response.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum ApiError {
     /// A domain-model error (e.g. library/media-item/metadata not found).
     #[error("{0}")]
@@ -133,6 +134,8 @@ impl From<MarkerServiceError> for ApiError {
             // Analysis failures (ffmpeg extraction, write actor, worker pool)
             // are server-side conditions, not client mistakes — 500.
             MarkerServiceError::Analysis(msg) => ApiError::Internal(msg),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -160,6 +163,8 @@ impl From<ServiceError> for ApiError {
             ServiceError::TrickplayPoolNotConfigured => ApiError::Internal(e.to_string()),
             ServiceError::Unavailable(msg) => ApiError::ServiceUnavailable(msg),
             ServiceError::InvalidInput(msg) => ApiError::UnprocessableEntity(msg),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -187,6 +192,8 @@ fn map_enrichment_error(inner: EnrichmentError) -> ApiError {
                 // Delegate to ProviderError mapping for proper status codes.
                 ApiError::Provider(inner)
             }
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         },
         // NFO import failures are client-actionable (a bad file on disk) — 422,
         // matching the UnparseableFilename precedent.
@@ -199,6 +206,8 @@ fn map_enrichment_error(inner: EnrichmentError) -> ApiError {
         EnrichmentError::NoProviderConfigured(library_type) => ApiError::ServiceUnavailable(
             format!("no provider configured for library type: {library_type:?}"),
         ),
+        // Fallback for future `#[non_exhaustive]` variants.
+        other => ApiError::Internal(other.to_string()),
     }
 }
 
@@ -215,6 +224,8 @@ impl From<ScanOrchestratorError> for ApiError {
             // mistake — 503 so clients retry after the circuit closes.
             ScanOrchestratorError::Mount(inner) => ApiError::ServiceUnavailable(inner.to_string()),
             ScanOrchestratorError::Enrichment(inner) => map_enrichment_error(inner),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -226,6 +237,8 @@ impl From<StreamError> for ApiError {
                 ApiError::Model(ModelError::MediaItemNotFound(e.to_string()))
             }
             StreamError::DatabaseError(_) => ApiError::Internal(e.to_string()),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -267,6 +280,8 @@ impl From<SubtitleServiceError> for ApiError {
             SubtitleServiceError::DownloadFailed(_)
             | SubtitleServiceError::Provider(_)
             | SubtitleServiceError::Gateway(_) => ApiError::Internal(e.to_string()),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -284,10 +299,14 @@ impl From<TranscodeServiceError> for ApiError {
                 TranscodeError::Cancelled => {
                     ApiError::ServiceUnavailable("the server is shutting down".into())
                 }
+                // Fallback for future `#[non_exhaustive]` variants.
+                other => ApiError::Internal(other.to_string()),
             },
             TranscodeServiceError::UnsupportedTarget(msg) => {
                 ApiError::UnprocessableEntity(format!("unsupported transcode target: {msg}"))
             }
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -347,6 +366,8 @@ impl From<HlsServiceError> for ApiError {
             // The playback-row write failed after the transcode started (the
             // session is compensated/ended before this surfaces).
             HlsServiceError::Playback(inner) => ApiError::from(inner),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -372,6 +393,8 @@ impl From<TrickplayServiceError> for ApiError {
             TrickplayServiceError::Runner(_)
             | TrickplayServiceError::Database(_)
             | TrickplayServiceError::Io(_) => ApiError::Internal(e.to_string()),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -417,6 +440,8 @@ impl From<DownloadServiceError> for ApiError {
             | DownloadServiceError::IoError(_)
             | DownloadServiceError::DatabaseError(_)
             | DownloadServiceError::Internal(_) => ApiError::Internal(e.to_string()),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -427,6 +452,8 @@ impl From<WebhookError> for ApiError {
             WebhookError::InvalidUrl(_) => ApiError::UnprocessableEntity(e.to_string()),
             WebhookError::InvalidEventTypes => ApiError::UnprocessableEntity(e.to_string()),
             WebhookError::Repository(inner) => ApiError::Model(inner),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -452,6 +479,8 @@ impl From<ThemeError> for ApiError {
             | ThemeError::Invalid(_)
             | ThemeError::Cycle(_)
             | ThemeError::UnknownParent { .. } => ApiError::UnprocessableEntity(e.to_string()),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -460,6 +489,8 @@ impl From<ActivityFeedError> for ApiError {
     fn from(e: ActivityFeedError) -> Self {
         match e {
             ActivityFeedError::Repository(inner) => ApiError::Model(inner),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -496,6 +527,8 @@ impl From<PartyError> for ApiError {
             ),
             PartyError::Hls(inner) => ApiError::from(inner),
             PartyError::Database(_) | PartyError::Internal(_) => ApiError::Internal(e.to_string()),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -508,6 +541,8 @@ impl From<SettingsError> for ApiError {
                 ApiError::UnprocessableEntity(e.to_string())
             }
             SettingsError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -519,6 +554,8 @@ impl From<BackupError> for ApiError {
             BackupError::RestoreFailed(_) => ApiError::Internal(e.to_string()),
             BackupError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
             BackupError::InvalidPath(_) => ApiError::UnprocessableEntity(e.to_string()),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -532,6 +569,8 @@ impl From<ScheduleError> for ApiError {
                 ApiError::Model(ModelError::ScanScheduleNotFound(e.to_string()))
             }
             ScheduleError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -557,6 +596,8 @@ impl From<QueueError> for ApiError {
             QueueError::WriteActorNotConfigured => {
                 ApiError::Internal("write actor not configured".to_owned())
             }
+            // Fallback for future `#[non_exhaustive]` variants.
+            other => ApiError::Internal(other.to_string()),
         }
     }
 }
@@ -641,6 +682,8 @@ impl IntoResponse for ApiError {
                 ModelError::DatabaseError(_) => {
                     (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error")
                 }
+                // Fallback for future `#[non_exhaustive]` variants.
+                _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error"),
             },
 
             ApiError::Provider(e) => match e {
@@ -655,6 +698,8 @@ impl IntoResponse for ApiError {
                 ProviderError::RateLimited(_) => {
                     (StatusCode::TOO_MANY_REQUESTS, "too_many_requests")
                 }
+                // Fallback for future `#[non_exhaustive]` variants.
+                _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error"),
             },
 
             ApiError::Scan(e) => match e {
@@ -664,6 +709,8 @@ impl IntoResponse for ApiError {
                 ScanError::DatabaseError(_) | ScanError::FsError(_) => {
                     (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error")
                 }
+                // Fallback for future `#[non_exhaustive]` variants.
+                _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error"),
             },
 
             ApiError::Config(e) => match e {
@@ -673,6 +720,8 @@ impl IntoResponse for ApiError {
                 | ConfigError::InvalidConfig(_) => {
                     (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
                 }
+                // Fallback for future `#[non_exhaustive]` variants.
+                _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error"),
             },
 
             ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error"),
@@ -755,6 +804,23 @@ mod tests {
     use axum::Router;
     use http_body_util::BodyExt;
     use tower::util::ServiceExt;
+
+    #[test]
+    fn api_error_display_is_stable() {
+        assert_eq!(
+            ApiError::Model(ModelError::LibraryNotFound("movies".into())).to_string(),
+            "library not found: movies"
+        );
+        assert_eq!(
+            ApiError::Internal("boom".into()).to_string(),
+            "internal server error: boom"
+        );
+        assert_eq!(ApiError::NotFound("missing".into()).to_string(), "missing");
+        assert_eq!(
+            ApiError::SubscriberLimitReached("too many viewers".into()).to_string(),
+            "too many viewers"
+        );
+    }
 
     /// Helper that converts an `ApiError` into an HTTP response, extracts the
     /// JSON body, and returns `(status, body_json)`.

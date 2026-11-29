@@ -87,6 +87,7 @@ pub struct DownloadActor {
 
 /// Errors from the download service.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum DownloadServiceError {
     #[error("item not found: {0}")]
     ItemNotFound(String),

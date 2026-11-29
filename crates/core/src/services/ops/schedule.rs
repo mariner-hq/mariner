@@ -18,6 +18,7 @@ pub const SCAN_KIND: &str = "scan";
 
 /// Errors from the schedule service.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum ScheduleError {
     /// A repository error surfaced by the underlying query.
     #[error(transparent)]

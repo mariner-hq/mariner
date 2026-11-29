@@ -20,6 +20,7 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations"
 
 /// Errors that can occur during database initialization.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum DbError {
     /// The pool could not be created (filesystem issue, bad path, etc.).
     #[error("failed to create database pool: {0}")]

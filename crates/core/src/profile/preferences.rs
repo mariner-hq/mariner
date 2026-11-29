@@ -242,6 +242,7 @@ pub fn validate_preference(def: &PreferenceDef, value: &Value) -> Result<(), Pre
 
 /// Errors from preference registry lookup and validation.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PreferenceError {
     /// The key is not in [`PROFILE_PREFERENCES`].
     #[error("unknown preference key: {0}")]

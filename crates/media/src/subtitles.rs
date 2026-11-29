@@ -361,6 +361,7 @@ const ISO_639_2_COMMON: &[&str] = &[
 
 /// Errors from the subtitle subprocess layer.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SubtitleError {
     /// The ffprobe executable could not be spawned (missing, not on PATH, …).
     #[error("ffprobe executable not found: {0}")]

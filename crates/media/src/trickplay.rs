@@ -1290,6 +1290,7 @@ pub fn manifest_to_json(frames: &[TrickplayFrame]) -> Result<String, TrickplayEr
 
 /// Errors that can occur during trickplay sprite generation.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TrickplayError {
     /// Failed to spawn the ffmpeg process.
     #[error("failed to spawn ffmpeg: {0}")]

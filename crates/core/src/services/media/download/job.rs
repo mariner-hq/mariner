@@ -361,6 +361,12 @@ fn map_transcode_error(error: TranscodeError) -> String {
             tracing::info!("download: copy cancelled");
             "the copy was cancelled".to_owned()
         }
+        // `TranscodeError` is `#[non_exhaustive]`; treat a future failure
+        // variant like any other preparation failure.
+        other => {
+            tracing::warn!(error = %other, "download: unrecognized transcode failure");
+            "the copy could not be prepared".to_owned()
+        }
     }
 }
 

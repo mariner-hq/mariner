@@ -49,6 +49,7 @@ pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Failure to construct the OTLP pipeline at startup.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum TelemetryError {
     /// The OTLP HTTP exporter rejected its configuration.
     #[error("failed to build the OTLP span exporter: {detail}")]

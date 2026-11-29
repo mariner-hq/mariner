@@ -26,6 +26,7 @@ const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Errors resolving artwork through the image cache.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum ImageServiceError {
     /// No artwork row and no origin fallback for this subject/kind.
     #[error("no artwork of kind '{kind}' for {subject_type} '{subject_id}'")]

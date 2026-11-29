@@ -41,6 +41,7 @@ pub struct TranscodeProfile {
 
 /// Errors from the transcode service layer (wraps runner errors).
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum TranscodeServiceError {
     /// The runner could not spawn or complete the transcode.
     #[error(transparent)]

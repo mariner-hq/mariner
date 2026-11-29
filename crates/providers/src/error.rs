@@ -4,6 +4,7 @@ use thiserror::Error;
 
 /// Errors that can occur when querying a metadata provider.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ProviderError {
     /// The requested item or query produced no results.
     #[error("not found: {0}")]
@@ -28,6 +29,7 @@ pub enum ProviderError {
 
 /// Errors from the gateway layer — produced by [`Gateway::resolve`].
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum GatewayError {
     /// No match provider is configured for this library type.
     #[error("no match provider configured for library type {0:?}")]
@@ -65,5 +67,55 @@ impl From<ProviderError> for GatewayError {
             | ProviderError::InvalidCredentials(_)
             | ProviderError::AmbiguousMatch(_) => GatewayError::Aborted(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mariner_types::LibraryType;
+
+    #[test]
+    fn provider_error_display_is_stable() {
+        assert_eq!(
+            ProviderError::NotFound("query".into()).to_string(),
+            "not found: query"
+        );
+        assert_eq!(
+            ProviderError::AmbiguousMatch("two results".into()).to_string(),
+            "ambiguous match: two results"
+        );
+        assert_eq!(
+            ProviderError::InvalidCredentials("expired".into()).to_string(),
+            "invalid credentials: expired"
+        );
+        assert_eq!(
+            ProviderError::ProviderFailure("network".into()).to_string(),
+            "provider failure: network"
+        );
+        assert_eq!(
+            ProviderError::RateLimited("slow down".into()).to_string(),
+            "rate limited: slow down"
+        );
+    }
+
+    #[test]
+    fn gateway_error_display_is_stable() {
+        assert_eq!(
+            GatewayError::NoMatchProvider(LibraryType::Movie).to_string(),
+            "no match provider configured for library type Movie"
+        );
+        assert_eq!(
+            GatewayError::Exhausted.to_string(),
+            "all match providers exhausted for query"
+        );
+        assert_eq!(
+            GatewayError::Ambiguous.to_string(),
+            "ambiguous match — no metadata stored; resolve manually"
+        );
+        assert_eq!(
+            GatewayError::ProviderNotConfigured("tmdb".into()).to_string(),
+            "provider not configured: tmdb"
+        );
     }
 }

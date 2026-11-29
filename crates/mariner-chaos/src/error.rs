@@ -2,6 +2,7 @@ use thiserror::Error;
 
 /// What a chaos scenario reports when its contract is violated.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum ChaosError {
     /// An observed lifecycle property did not hold (the harness's assertion).
     #[error("{0}")]

@@ -142,6 +142,7 @@ impl std::fmt::Display for ProfileKind {
 
 /// Errors from profile persona/avatar validation.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ProfileError {
     /// The kind token is not one of the recognised personas.
     #[error("invalid profile kind: {0}")]

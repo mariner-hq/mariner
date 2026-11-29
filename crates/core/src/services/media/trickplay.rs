@@ -70,6 +70,7 @@ fn trickplay_counters_for(
 
 /// Errors specific to trickplay sprite generation and serving.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum TrickplayServiceError {
     /// The media item does not exist.
     #[error("media item not found: {0}")]

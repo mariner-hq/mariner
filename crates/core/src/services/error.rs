@@ -12,6 +12,7 @@ use thiserror::Error;
 
 /// Errors that can be produced while executing a service use case.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum ServiceError {
     /// A repository/domain-model error surfaced by the underlying query.
     #[error(transparent)]
@@ -99,5 +100,36 @@ impl From<crate::services::mount_health::MountError> for ServiceError {
     /// cached circuit state, never a fresh syscall — so it maps to 503.
     fn from(error: crate::services::mount_health::MountError) -> Self {
         ServiceError::Unavailable(error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_error_display_is_stable() {
+        assert_eq!(ServiceError::Unavailable("busy".into()).to_string(), "busy");
+        assert_eq!(
+            ServiceError::OidcDiscovery("idp down".into()).to_string(),
+            "OIDC discovery failed: idp down"
+        );
+        assert_eq!(
+            ServiceError::LibraryPathInvalid {
+                path: "/media".into(),
+                reason: "does not exist".into(),
+            }
+            .to_string(),
+            "invalid library path \"/media\": does not exist"
+        );
+        assert_eq!(
+            ServiceError::WriteActorNotConfigured.to_string(),
+            "write actor is not configured"
+        );
+        // Transparent variants keep the wrapped error's message.
+        assert_eq!(
+            ServiceError::Repository(ModelError::LibraryNotFound("movies".into())).to_string(),
+            "library not found: movies"
+        );
     }
 }
