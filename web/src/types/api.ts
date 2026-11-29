@@ -1158,6 +1158,10 @@ export interface paths {
          *     serialized event (including its `event` field) in `data:`. A client that
          *     falls behind the broadcast buffer receives one `error` event and the
          *     stream closes — reconnect to resume.
+         *
+         *     Concurrency is bounded: each stream holds one of the server's 64
+         *     subscriber slots until it ends, and a request arriving at the cap is
+         *     refused with `503` + `Retry-After` rather than opening another stream.
          */
         get: operations["events"];
         put?: never;
@@ -9467,6 +9471,15 @@ export interface operations {
             };
             /** @description Forbidden — the global event stream is admin-only */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many concurrent event streams; retry after the `Retry-After` delay (seconds) */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

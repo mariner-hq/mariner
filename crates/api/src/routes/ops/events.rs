@@ -26,6 +26,10 @@ pub fn router() -> Router<crate::AppState> {
 /// serialized event (including its `event` field) in `data:`. A client that
 /// falls behind the broadcast buffer receives one `error` event and the
 /// stream closes — reconnect to resume.
+///
+/// Concurrency is bounded: each stream holds one of the server's 64
+/// subscriber slots until it ends, and a request arriving at the cap is
+/// refused with `503` + `Retry-After` rather than opening another stream.
 #[utoipa::path(
     get,
     path = "/api/v1/events",
@@ -34,28 +38,50 @@ pub fn router() -> Router<crate::AppState> {
         (status = 200, description = "Server-sent event stream", content_type = "text/event-stream"),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "Forbidden — the global event stream is admin-only", body = ErrorBody),
+        (status = 503, description = "Too many concurrent event streams; retry after the `Retry-After` delay (seconds)", body = ErrorBody),
     )
 )]
 pub async fn events(
     auth: AuthUser,
-    State(tx): State<tokio::sync::broadcast::Sender<(String, String)>>,
+    State(state): State<crate::AppState>,
 ) -> Result<Sse<impl futures::Stream<Item = Result<SseEvent, Infallible>>>, ApiError> {
     // The global event stream carries other users' activity (and hidden-item
     // identities). Gate it to admins rather than attempt per-event redaction
     // on a fan-out that has no viewer context (S5). A per-user stream can be
     // added later under its own authorization.
     require_admin(&auth)?;
-    let stream =
-        futures::stream::unfold(StreamState::Receiving(tx.subscribe()), |state| async move {
-            let StreamState::Receiving(mut rx) = state else {
-                return None;
+
+    // Reserve a subscriber slot before subscribing to the channel. The permit
+    // rides in the stream state, so it is released when the stream ends for
+    // ANY reason — lag-close, server shutdown, or client disconnect.
+    let permit = state
+        .sse_subscribers
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| {
+            ApiError::SubscriberLimitReached(format!(
+                "too many concurrent event streams; retry in {}s",
+                crate::SSE_RETRY_AFTER_SECONDS
+            ))
+        })?;
+
+    let stream = futures::stream::unfold(
+        SubscriberStream {
+            rx: Some(state.event_broadcast.subscribe()),
+            _permit: permit,
+        },
+        |mut subscriber| async move {
+            let received = match subscriber.rx.as_mut() {
+                Some(rx) => rx.recv().await,
+                // The stream already ended (lag error emitted); stop here.
+                None => return None,
             };
-            match rx.recv().await {
+            match received {
                 // (event_name, payload) — the name already travelled with the
                 // payload on the channel, so no JSON re-parse is needed.
                 Ok((name, payload)) => {
                     let event = SseEvent::default().data(payload).event(name);
-                    Some((Ok::<_, Infallible>(event), StreamState::Receiving(rx)))
+                    Some((Ok::<_, Infallible>(event), subscriber))
                 }
                 Err(RecvError::Lagged(skipped)) => {
                     // The client fell behind the bounded buffer. End the
@@ -64,19 +90,24 @@ pub async fn events(
                     let event = SseEvent::default()
                         .event("error")
                         .data(format!("lagged behind by {skipped} events; reconnect"));
-                    Some((Ok::<_, Infallible>(event), StreamState::Ended))
+                    subscriber.rx = None;
+                    Some((Ok::<_, Infallible>(event), subscriber))
                 }
                 Err(RecvError::Closed) => None,
             }
-        });
+        },
+    );
 
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
-/// Unfold state: receiving from the channel, or ended after a lag error.
-enum StreamState {
-    Receiving(tokio::sync::broadcast::Receiver<(String, String)>),
-    Ended,
+/// State carried by the SSE stream: the broadcast receiver (cleared after a
+/// lag error so the next poll ends the stream) plus the subscriber permit,
+/// which is held for the stream's lifetime and released on drop.
+struct SubscriberStream {
+    rx: Option<tokio::sync::broadcast::Receiver<(String, String)>>,
+    /// Not read — held purely for its `Drop` (releases the subscriber slot).
+    _permit: tokio::sync::OwnedSemaphorePermit,
 }
 
 #[cfg(test)]
@@ -243,5 +274,60 @@ mod tests {
             .await
             .expect("timed out waiting for the stream to end");
         assert!(next.is_none(), "stream must close after the lag error");
+    }
+
+    /// At the subscriber cap the route refuses with 503 + `Retry-After`
+    /// instead of opening another stream, and the permit is released when the
+    /// existing stream is dropped (client disconnect).
+    #[tokio::test]
+    async fn sse_subscriber_cap_returns_503_and_releases_permit() {
+        let (mut state, token, _db) = test_state_with_subscriber().await;
+        // One slot makes the cap trivial to hit in a test.
+        state.sse_subscribers = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let app = create_router(state, Vec::new());
+
+        let request = || {
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/events")
+                .header("cookie", format!("mariner_session={token}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+
+        let first = app.clone().oneshot(request()).await.unwrap();
+        assert_eq!(
+            first.status(),
+            StatusCode::OK,
+            "first subscriber must get the stream"
+        );
+
+        let second = app.clone().oneshot(request()).await.unwrap();
+        assert_eq!(
+            second.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "subscriber over the cap must be refused, not streamed"
+        );
+        assert_eq!(
+            second.headers()["retry-after"].to_str().unwrap(),
+            crate::SSE_RETRY_AFTER_SECONDS.to_string(),
+            "503 must advertise the retry delay"
+        );
+        let bytes = http_body_util::BodyExt::collect(second.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        let body = String::from_utf8_lossy(&bytes);
+        assert!(body.contains("service_unavailable"), "got: {body}");
+        assert!(body.contains("event streams"), "got: {body}");
+
+        // Dropping the response drops the stream, which releases the permit.
+        drop(first);
+        let third = app.clone().oneshot(request()).await.unwrap();
+        assert_eq!(
+            third.status(),
+            StatusCode::OK,
+            "the permit must be released when the stream ends"
+        );
     }
 }

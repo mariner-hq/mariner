@@ -42,9 +42,36 @@ pub mod pagination;
 mod parental_tests;
 
 use axum::Router;
+use std::time::Duration;
+use tower_http::timeout::TimeoutLayer;
+
+/// Deadline for a non-streaming API request to produce its response.
+///
+/// Applies only to the sub-routers in `non_streaming_router`. Media, HLS,
+/// download, subtitle and backup response bodies, plus the SSE streams, are
+/// merged *after* the timeout layer so an unbounded stream is never killed by
+/// a request deadline. `tower-http` answers a timed-out request with `408`.
+pub const NON_STREAMING_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Build the versioned API sub-router (`/api/v1/...`).
+///
+/// Composed from two groups so the inbound timeout never wraps a long-lived
+/// response: the buffered surface gets
+/// [`NON_STREAMING_REQUEST_TIMEOUT`], the streaming surface stays as-is.
 pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        // `Router::layer` applies to the routes added *before* it, so the
+        // streaming group merged below is deliberately outside the deadline.
+        .merge(non_streaming_router().layer(TimeoutLayer::with_status_code(
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            NON_STREAMING_REQUEST_TIMEOUT,
+        )))
+        .merge(streaming_router())
+}
+
+/// Sub-routers whose handlers answer with a fully-buffered response — the
+/// surface that can safely carry a per-request deadline.
+fn non_streaming_router() -> Router<crate::AppState> {
     Router::new()
         .merge(health::router())
         .merge(openapi::router())
@@ -57,10 +84,7 @@ pub fn router() -> Router<crate::AppState> {
         .merge(genres::router())
         .merge(people::router())
         .merge(search::router())
-        .merge(share::router())
         .merge(smart_playlists::router())
-        .merge(stream::router())
-        .merge(subtitles::router())
         .merge(collections::router())
         .merge(favorites::router())
         .merge(overrides::router())
@@ -70,11 +94,8 @@ pub fn router() -> Router<crate::AppState> {
         .merge(shows::router())
         .merge(music::router())
         .merge(playback::router())
-        .merge(party::router())
         .merge(enrichment::router())
-        .merge(hls::router())
         .merge(images::router())
-        .merge(downloads::router())
         .merge(auth::router())
         .merge(me::router())
         .merge(users::router())
@@ -84,12 +105,31 @@ pub fn router() -> Router<crate::AppState> {
         .merge(system::router())
         .merge(metrics::router())
         .merge(activity_feed::router())
-        .merge(events::router())
         .merge(webhooks::router())
         .merge(admin::router())
-        .merge(backups::router())
         .merge(scheduled_tasks::router())
         .merge(jobs::router())
+}
+
+/// Sub-routers owning at least one response body that streams for an
+/// unbounded time: direct play (`stream`), HLS segments (`hls`), subtitle
+/// bytes (`subtitles`), cached downloads (`downloads`), guest links
+/// (`share`), watch-together SSE (`party`), the global SSE feed (`events`),
+/// and database snapshot downloads (`backups`).
+///
+/// Mixed modules stay here wholesale: their ordinary JSON routes simply keep
+/// the pre-existing "no request deadline" behaviour, because splitting a
+/// module route-by-route would put a deadline one edit away from a stream.
+fn streaming_router() -> Router<crate::AppState> {
+    Router::new()
+        .merge(stream::router())
+        .merge(hls::router())
+        .merge(subtitles::router())
+        .merge(downloads::router())
+        .merge(party::router())
+        .merge(share::router())
+        .merge(events::router())
+        .merge(backups::router())
 }
 
 /// A `Content-Disposition` value that is always safe for

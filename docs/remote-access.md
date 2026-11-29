@@ -153,6 +153,19 @@ server {
 > config above handle this by default; for nginx set `proxy_buffering off`
 > as shown.
 
+### 2.4 Inbound limits: what the proxy owns, what Mariner owns
+
+Mariner bounds what it must to stay memory-safe: request bodies are capped at
+2 MiB (JSON/config payloads only -- media bytes always travel in responses),
+and `GET /api/v1/events` admits at most 64 concurrent SSE subscribers, after
+which it answers `503` with `Retry-After: 5`. Everything in front of the
+application -- connection caps, header/URI size limits, slowloris timeouts,
+and per-IP request rate limiting -- is the reverse proxy's job; set those in
+[`traefik.example`](remote-access/traefik.example),
+[`Caddyfile.example`](remote-access/Caddyfile.example), or
+[`nginx.example`](remote-access/nginx.example) rather than expecting Mariner
+to police them.
+
 ---
 
 ## 3. Cloudflare Tunnel (no port forwarding)
