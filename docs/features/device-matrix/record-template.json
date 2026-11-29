@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "device": "<device-id>",
+  "app_version": "<client/app name + version, OS or device firmware>",
+  "server_commit": "<7-40 hex commit, or n/a for blocked/not-run>",
+  "cell": "<cell-id>",
+  "result": "pass|fail|blocked|not-run",
+  "checks": {
+    "start_under_5s": "pass|fail|na",
+    "seek_10s_60s": "pass|fail|na",
+    "pause_resume": "pass|fail|na",
+    "no_desync_30min": "pass|fail|na",
+    "error_state_honest": "pass|fail|na",
+    "no_orphan_ffmpeg": "pass|fail|na"
+  },
+  "blocked_on": "<dependency for a blocked cell; omit otherwise>",
+  "evidence": "<url or repo-relative path; required for pass/fail>",
+  "notes": "<what you observed; required for fail/blocked/not-run>",
+  "recorded_at": "<ISO-8601 UTC, filled by the helper>"
+}

@@ -6,6 +6,16 @@ the findings that didn't fit the reference itself. Method: the reference's
 claims were re-derived against a development database (`media_technical_info`)
 and the codebase, plus on-hardware decode tests on the reference deployment.
 
+## Real-device matrix (T10)
+
+The per-device coverage plan, pass criteria and recording format live in
+[`device-matrix.md`](device-matrix.md). It is deliberately empty of results:
+as of 2026-11-29 no device cell has a recorded `pass` or `fail`, so the
+claims above remain server-side / code-derived, not client-verified. Use
+`scripts/record-device-result.sh` to append a run; the matrix names the cells
+blocked on C1, MAR-052, MAR-053 and MAR-159 and the cells gated by
+MAR-128/144/145/157.
+
 ## What checked out
 
 Every headline claim in the reference re-derives exactly: the codec /
@@ -90,6 +100,11 @@ tables cannot see these; probe-based classification can.
 - **Remux-whitelist extension to ac3/eac3** (~90 items in a typical library →
   zero-CPU remux) and the **player fallback for null-summary items** (HLS
   after a short grace + one refetch) remain the candidate improvements.
+- **Real-device coverage** is now recordable: see the
+  [device & client matrix](device-matrix.md) and its
+  `scripts/record-device-result.sh` helper. No cell has been run yet; the
+  matrix marks the blocked dependencies and the open MAR-128/144/145/157
+  items.
 
 ## ffmpeg 9.0.1 artifact uplift (2026-11-28)
 
