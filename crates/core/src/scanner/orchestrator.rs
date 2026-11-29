@@ -229,14 +229,16 @@ impl ScanOrchestratorService {
                     // it so the library isn't permanently stuck.
                     if let Some(ref wa) = this.write_actor {
                         let (tx, rx) = tokio::sync::oneshot::channel();
-                        let _ = wa.send_low(WriteCommand::GenericUpdate {
-                            table: TableName::Libraries,
-                            set_columns: vec!["scan_status"],
-                            set_values: vec![SqlValue::text("idle")],
-                            filter_columns: vec!["id"],
-                            filter_values: vec![SqlValue::text(cleanup_id.as_str())],
-                            reply: tx,
-                        });
+                        let _ = wa
+                            .send_low(WriteCommand::GenericUpdate {
+                                table: TableName::Libraries,
+                                set_columns: vec!["scan_status"],
+                                set_values: vec![SqlValue::text("idle")],
+                                filter_columns: vec!["id"],
+                                filter_values: vec![SqlValue::text(cleanup_id.as_str())],
+                                reply: tx,
+                            })
+                            .await;
                         if let Ok(Err(e)) = rx.await {
                             tracing::error!(library_id = %cleanup_id, error = %e, "failed to reset scan_status after panic");
                         }
@@ -273,6 +275,7 @@ impl ScanOrchestratorService {
                 filter_values: vec![SqlValue::text(library_id.as_str())],
                 reply: tx,
             })
+            .await
             .is_err()
         {
             tracing::error!(library_id = %library_id, "write_actor not running — scan_status not updated");
@@ -306,6 +309,7 @@ impl ScanOrchestratorService {
                 filter_values: vec![SqlValue::text(library_id.as_str())],
                 reply: tx,
             })
+            .await
             .is_err()
         {
             tracing::error!(library_id = %library_id, "write_actor not running — scan_completed not recorded");
@@ -378,6 +382,7 @@ impl ScanOrchestratorService {
                 filter_values: vec![SqlValue::text(library_id.as_str())],
                 reply: tx,
             })
+            .await
             .is_err()
         {
             tracing::error!(

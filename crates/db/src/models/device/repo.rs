@@ -214,6 +214,7 @@ pub async fn merge(
             now,
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -247,6 +248,7 @@ pub async fn revoke(write_actor: &WriteActorHandle, id: &DeviceId) -> Result<u64
             id: id.clone(),
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

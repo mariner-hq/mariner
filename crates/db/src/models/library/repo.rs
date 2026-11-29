@@ -54,6 +54,7 @@ pub async fn insert(
             ],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     match rx.await {
@@ -333,6 +334,7 @@ pub async fn delete_cascade(
             library_id: id,
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

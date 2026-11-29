@@ -54,6 +54,7 @@ pub async fn insert_with_profile(
             profile_id: profile_id.clone(),
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -155,6 +156,7 @@ pub async fn update_with_profile(
             profile_max_content_rating: params.profile_max_content_rating.clone(),
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -180,6 +182,7 @@ pub async fn update_password(
             filter_values: vec![SqlValue::text(id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     let rows = rx
         .await
@@ -235,6 +238,7 @@ pub async fn delete(write_actor: &WriteActorHandle, id: UserId) -> Result<(), Mo
             filter_values: vec![SqlValue::text(id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -279,6 +283,7 @@ pub async fn link_oidc(
             filter_values: vec![SqlValue::text(user_id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -310,6 +315,7 @@ pub async fn record_pin_failure(
             filter_values: vec![SqlValue::text(user_id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -341,6 +347,7 @@ pub async fn set_pin_locked(
             filter_values: vec![SqlValue::text(user_id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -364,6 +371,7 @@ pub async fn clear_pin_failures(
             filter_values: vec![SqlValue::text(user_id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

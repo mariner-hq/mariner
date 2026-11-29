@@ -115,23 +115,36 @@ pub enum WritePriority {
 
 /// A handle to the WriteActor — used by callers to send write commands.
 ///
-/// `UnboundedSender` is `Clone + Send + Sync` — cloning creates cheap
-/// independent handles to the same channel, with no lock contention.
+/// Both lanes are **bounded**; producers await the send, so a scan/enrichment
+/// burst applies backpressure instead of growing memory without bound. The
+/// high lane is for user-initiated work (a request is waiting), the low lane
+/// for background work. See ADR-103.
 #[derive(Clone, Debug)]
 pub struct WriteActorHandle {
-    high_prio: mpsc::UnboundedSender<WriteCommand>,
-    low_prio: mpsc::UnboundedSender<WriteCommand>,
+    high_prio: mpsc::Sender<WriteCommand>,
+    low_prio: mpsc::Sender<WriteCommand>,
 }
+
+/// High-priority (interactive) lane capacity.
+const HIGH_PRIORITY_CAPACITY: usize = 1_024;
+/// Low-priority (background) lane capacity.
+const LOW_PRIORITY_CAPACITY: usize = 8_192;
 
 impl WriteActorHandle {
     /// Send a command through the high-priority channel (user actions).
-    pub fn send_high(&self, cmd: WriteCommand) -> Result<(), WriteError> {
-        self.high_prio.send(cmd).map_err(|_| WriteError::NotRunning)
+    pub async fn send_high(&self, cmd: WriteCommand) -> Result<(), WriteError> {
+        self.high_prio
+            .send(cmd)
+            .await
+            .map_err(|_| WriteError::NotRunning)
     }
 
     /// Send a command through the low-priority channel (background work).
-    pub fn send_low(&self, cmd: WriteCommand) -> Result<(), WriteError> {
-        self.low_prio.send(cmd).map_err(|_| WriteError::NotRunning)
+    pub async fn send_low(&self, cmd: WriteCommand) -> Result<(), WriteError> {
+        self.low_prio
+            .send(cmd)
+            .await
+            .map_err(|_| WriteError::NotRunning)
     }
 
     // ── Convenience async senders (for service methods) ────────────────────
@@ -152,8 +165,8 @@ impl WriteActorHandle {
             reply: tx,
         };
         match priority {
-            WritePriority::High => self.send_high(cmd)?,
-            WritePriority::Low => self.send_low(cmd)?,
+            WritePriority::High => self.send_high(cmd).await?,
+            WritePriority::Low => self.send_low(cmd).await?,
         }
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
@@ -178,8 +191,8 @@ impl WriteActorHandle {
             reply: tx,
         };
         match priority {
-            WritePriority::High => self.send_high(cmd)?,
-            WritePriority::Low => self.send_low(cmd)?,
+            WritePriority::High => self.send_high(cmd).await?,
+            WritePriority::Low => self.send_low(cmd).await?,
         }
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
@@ -200,8 +213,8 @@ impl WriteActorHandle {
             reply: tx,
         };
         match priority {
-            WritePriority::High => self.send_high(cmd)?,
-            WritePriority::Low => self.send_low(cmd)?,
+            WritePriority::High => self.send_high(cmd).await?,
+            WritePriority::Low => self.send_low(cmd).await?,
         }
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
@@ -226,8 +239,8 @@ impl WriteActorHandle {
             reply: tx,
         };
         match priority {
-            WritePriority::High => self.send_high(cmd)?,
-            WritePriority::Low => self.send_low(cmd)?,
+            WritePriority::High => self.send_high(cmd).await?,
+            WritePriority::Low => self.send_low(cmd).await?,
         }
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
@@ -235,7 +248,8 @@ impl WriteActorHandle {
     /// Send a `DeleteItem` command and await the result.
     pub async fn delete_item(&self, item_id: ItemId) -> Result<(), WriteError> {
         let (tx, rx) = oneshot::channel();
-        self.send_high(WriteCommand::DeleteItem { item_id, reply: tx })?;
+        self.send_high(WriteCommand::DeleteItem { item_id, reply: tx })
+            .await?;
         rx.await.map_err(|_| WriteError::NotRunning)??;
         Ok(())
     }
@@ -247,7 +261,8 @@ impl WriteActorHandle {
         request: ResolveDuplicatesWrite,
     ) -> Result<(), WriteError> {
         let (tx, rx) = oneshot::channel();
-        self.send_high(WriteCommand::ResolveDuplicates { request, reply: tx })?;
+        self.send_high(WriteCommand::ResolveDuplicates { request, reply: tx })
+            .await?;
         rx.await.map_err(|_| WriteError::NotRunning)??;
         Ok(())
     }
@@ -260,7 +275,8 @@ impl WriteActorHandle {
             task_id,
             keep,
             reply: tx,
-        })?;
+        })
+        .await?;
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
@@ -271,7 +287,8 @@ impl WriteActorHandle {
             kind,
             now,
             reply: tx,
-        })?;
+        })
+        .await?;
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
@@ -282,7 +299,8 @@ impl WriteActorHandle {
             before,
             limit,
             reply: tx,
-        })?;
+        })
+        .await?;
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
@@ -293,7 +311,8 @@ impl WriteActorHandle {
             job_id,
             keep,
             reply: tx,
-        })?;
+        })
+        .await?;
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
@@ -309,7 +328,8 @@ impl WriteActorHandle {
             library_id,
             entries,
             reply: tx,
-        })?;
+        })
+        .await?;
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 }
@@ -816,8 +836,8 @@ fn cmp_optional_f64(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
 
 /// The single-writer actor.
 pub struct WriteActor {
-    high_prio: mpsc::UnboundedReceiver<WriteCommand>,
-    low_prio: mpsc::UnboundedReceiver<WriteCommand>,
+    high_prio: mpsc::Receiver<WriteCommand>,
+    low_prio: mpsc::Receiver<WriteCommand>,
     conn: SqliteConnection,
 }
 
@@ -840,8 +860,8 @@ impl WriteActor {
             .connect()
             .await?;
 
-        let (high_tx, high_rx) = mpsc::unbounded_channel();
-        let (low_tx, low_rx) = mpsc::unbounded_channel();
+        let (high_tx, high_rx) = mpsc::channel(HIGH_PRIORITY_CAPACITY);
+        let (low_tx, low_rx) = mpsc::channel(LOW_PRIORITY_CAPACITY);
 
         let handle = WriteActorHandle {
             high_prio: high_tx,
@@ -889,10 +909,7 @@ impl WriteActor {
         }
     }
     /// Drain all available commands from a channel into the batch (up to 64).
-    fn drain_channel(
-        batch: &mut Vec<WriteCommand>,
-        rx: &mut mpsc::UnboundedReceiver<WriteCommand>,
-    ) {
+    fn drain_channel(batch: &mut Vec<WriteCommand>, rx: &mut mpsc::Receiver<WriteCommand>) {
         while batch.len() < 64 {
             match rx.try_recv() {
                 Ok(cmd) => batch.push(cmd),

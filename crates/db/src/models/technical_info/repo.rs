@@ -33,6 +33,7 @@ pub async fn store_probe_result(
             probed: Box::new(probed.clone()),
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

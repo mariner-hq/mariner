@@ -1380,6 +1380,7 @@ impl MarkerAnalysisService {
                     reply: tx,
                 },
             )
+            .await
             .map_err(|e| MarkerServiceError::Analysis(format!("write actor not running: {e}")))?;
         rx.await
             .map_err(|_| MarkerServiceError::Analysis("write actor stopped".into()))?

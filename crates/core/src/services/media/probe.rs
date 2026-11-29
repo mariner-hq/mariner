@@ -159,23 +159,25 @@ async fn probe_maybe_finalize(
     }
 
     let (tx, rx) = oneshot::channel();
-    let _ = write_actor.send_low(WriteCommand::GenericUpdate {
-        table: TableName::Libraries,
-        set_columns: vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
-        set_values: vec![
-            SqlValue::text("done"),
-            SqlValue::integer(c.total_processed.load(Ordering::Relaxed) as i64),
-            SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
-            SqlValue::integer(c.failed.load(Ordering::Relaxed) as i64),
-        ],
-        filter_columns: vec!["id", "probe_status", "probe_total"],
-        filter_values: vec![
-            SqlValue::text(lid.as_str()),
-            SqlValue::text("running"),
-            SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
-        ],
-        reply: tx,
-    });
+    let _ = write_actor
+        .send_low(WriteCommand::GenericUpdate {
+            table: TableName::Libraries,
+            set_columns: vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
+            set_values: vec![
+                SqlValue::text("done"),
+                SqlValue::integer(c.total_processed.load(Ordering::Relaxed) as i64),
+                SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
+                SqlValue::integer(c.failed.load(Ordering::Relaxed) as i64),
+            ],
+            filter_columns: vec!["id", "probe_status", "probe_total"],
+            filter_values: vec![
+                SqlValue::text(lid.as_str()),
+                SqlValue::text("running"),
+                SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
+            ],
+            reply: tx,
+        })
+        .await;
     if let Ok(Err(e)) = rx.await {
         tracing::error!(library_id = %lid, error = %e, "probe completion status write failed");
     }
@@ -623,6 +625,7 @@ async fn probe_one(
                     probed: Box::new(probed),
                     reply: tx,
                 })
+                .await
                 .is_err()
             {
                 return ProbeOutcome::Failed(ProbeFailure {

@@ -55,32 +55,34 @@ pub(super) async fn maybe_finalize(
     }
 
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let _ = write_actor.send_low(WriteCommand::GenericUpdate {
-        table: TableName::Libraries,
-        set_columns: vec![
-            "enrichment_status",
-            "enrichment_done",
-            "enrichment_total",
-            "enrichment_failed",
-            "enrichment_episodes_written",
-        ],
-        set_values: vec![
-            SqlValue::text("done"),
-            SqlValue::integer(c.total_processed.load(Ordering::Relaxed) as i64),
-            SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
-            SqlValue::integer(c.failed.load(Ordering::Relaxed) as i64),
-            SqlValue::integer(c.episodes_written.load(Ordering::Relaxed) as i64),
-        ],
-        // Defense-in-depth: only finalize the run whose total this row still
-        // records (a newer scan's `running` write would carry a new total).
-        filter_columns: vec!["id", "enrichment_status", "enrichment_total"],
-        filter_values: vec![
-            SqlValue::text(lid.as_str()),
-            SqlValue::text("running"),
-            SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
-        ],
-        reply: tx,
-    });
+    let _ = write_actor
+        .send_low(WriteCommand::GenericUpdate {
+            table: TableName::Libraries,
+            set_columns: vec![
+                "enrichment_status",
+                "enrichment_done",
+                "enrichment_total",
+                "enrichment_failed",
+                "enrichment_episodes_written",
+            ],
+            set_values: vec![
+                SqlValue::text("done"),
+                SqlValue::integer(c.total_processed.load(Ordering::Relaxed) as i64),
+                SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
+                SqlValue::integer(c.failed.load(Ordering::Relaxed) as i64),
+                SqlValue::integer(c.episodes_written.load(Ordering::Relaxed) as i64),
+            ],
+            // Defense-in-depth: only finalize the run whose total this row still
+            // records (a newer scan's `running` write would carry a new total).
+            filter_columns: vec!["id", "enrichment_status", "enrichment_total"],
+            filter_values: vec![
+                SqlValue::text(lid.as_str()),
+                SqlValue::text("running"),
+                SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
+            ],
+            reply: tx,
+        })
+        .await;
     if let Ok(Err(e)) = rx.await {
         tracing::error!(library_id = %lid, error = %e, "enrichment completion status write failed");
     }

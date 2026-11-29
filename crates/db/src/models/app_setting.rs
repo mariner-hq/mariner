@@ -58,6 +58,7 @@ pub async fn upsert(
             update_columns: vec!["value", "updated_at"],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -75,6 +76,7 @@ pub async fn delete(write_actor: &WriteActorHandle, key: &str) -> Result<(), Mod
             filter_values: vec![SqlValue::text(key)],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

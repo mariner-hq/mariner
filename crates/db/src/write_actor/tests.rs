@@ -15,6 +15,7 @@ async fn actor_single_command_succeeds() {
             item_ids: Vec::new(),
             reply: tx,
         })
+        .await
         .unwrap();
 
     let result = rx.await.unwrap();
@@ -36,12 +37,14 @@ async fn actor_batch_drains_both_channels() {
             item_ids: Vec::new(),
             reply: tx1,
         })
+        .await
         .unwrap();
     handle
         .send_high(WriteCommand::ClearMissingBatch {
             item_ids: Vec::new(),
             reply: tx2,
         })
+        .await
         .unwrap();
 
     assert!(rx1.await.unwrap().is_ok());
@@ -58,6 +61,7 @@ async fn actor_handle_drop_does_not_panic() {
             item_ids: Vec::new(),
             reply: tx,
         })
+        .await
         .unwrap();
     // Drop all handles — the actor isn't spawned so no processing, but
     // the channel persists until both ends are dropped. The test just
@@ -96,6 +100,7 @@ async fn batch_savepoint_isolates_failures() {
             ],
             reply: tx1,
         })
+        .await
         .unwrap();
 
     // Second command: same id → UNIQUE constraint violation.
@@ -123,6 +128,7 @@ async fn batch_savepoint_isolates_failures() {
             ],
             reply: tx2,
         })
+        .await
         .unwrap();
 
     tokio::spawn(async move { actor.run().await });
@@ -178,6 +184,7 @@ async fn create_user_with_profile_is_atomic() {
             profile_id: existing_profile.id.clone(),
             reply: tx,
         })
+        .await
         .expect("actor running");
 
     let result = rx.await.expect("reply");
@@ -230,6 +237,7 @@ async fn priority_ordering_high_executes_before_low() {
             ],
             reply: tx_low,
         })
+        .await
         .unwrap();
 
     // Then send high-prio with the SAME id.
@@ -258,6 +266,7 @@ async fn priority_ordering_high_executes_before_low() {
             ],
             reply: tx_high,
         })
+        .await
         .unwrap();
 
     tokio::spawn(async move { actor.run().await });
@@ -286,6 +295,7 @@ async fn actor_panic_recovery_continues_processing() {
     let (tx_panic, rx_panic) = oneshot::channel();
     handle
         .send_low(WriteCommand::TestPanic { reply: tx_panic })
+        .await
         .unwrap();
 
     let r = rx_panic.await.unwrap();
@@ -301,6 +311,7 @@ async fn actor_panic_recovery_continues_processing() {
             item_ids: Vec::new(),
             reply: tx_ok,
         })
+        .await
         .unwrap();
 
     let r2 = rx_ok.await.unwrap();
@@ -339,11 +350,13 @@ async fn panic_isolation_in_batch_does_not_affect_sibling_commands() {
             ],
             reply: tx_ok,
         })
+        .await
         .unwrap();
 
     let (tx_panic, rx_panic) = oneshot::channel();
     handle
         .send_low(WriteCommand::TestPanic { reply: tx_panic })
+        .await
         .unwrap();
 
     tokio::spawn(async move { actor.run().await });
@@ -395,6 +408,7 @@ async fn generic_insert_writes_correct_row() {
             ],
             reply: tx,
         })
+        .await
         .unwrap();
 
     let result = rx.await.unwrap();
@@ -436,6 +450,7 @@ async fn generic_delete_removes_row() {
             filter_values: vec![SqlValue::text(item_id)],
             reply: tx,
         })
+        .await
         .unwrap();
 
     let result = rx.await.unwrap();
@@ -515,8 +530,8 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
         .expect("in-memory actor connection");
 
     let (mut actor, handle) = {
-        let (high_tx, high_rx) = mpsc::unbounded_channel();
-        let (low_tx, low_rx) = mpsc::unbounded_channel();
+        let (high_tx, high_rx) = mpsc::channel(super::HIGH_PRIORITY_CAPACITY);
+        let (low_tx, low_rx) = mpsc::channel(super::LOW_PRIORITY_CAPACITY);
 
         let h = WriteActorHandle {
             high_prio: high_tx,
@@ -650,6 +665,21 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
     .expect("create people_images table");
 
     (actor, handle)
+}
+
+#[tokio::test]
+async fn write_actor_lanes_are_bounded() {
+    let (_actor, handle) = new_test_actor().await;
+    assert_eq!(
+        handle.high_prio.max_capacity(),
+        super::HIGH_PRIORITY_CAPACITY,
+        "high-priority lane must be bounded"
+    );
+    assert_eq!(
+        handle.low_prio.max_capacity(),
+        super::LOW_PRIORITY_CAPACITY,
+        "low-priority lane must be bounded"
+    );
 }
 
 /// Headshot rows are replace-per-person: a changed URL must supersede the
