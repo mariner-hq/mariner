@@ -26,6 +26,7 @@
 pub mod error;
 pub mod gateway;
 pub mod http_client;
+pub mod net_safety;
 mod nfo;
 mod pacing;
 pub mod providers;

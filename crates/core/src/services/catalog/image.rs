@@ -598,7 +598,7 @@ impl ImageService {
         if self.ssrf_guard {
             match reqwest::Url::parse(url) {
                 Ok(parsed)
-                    if crate::services::webhook::check_ssrf_safe(&parsed)
+                    if mariner_providers::net_safety::check_ssrf_safe(&parsed)
                         .await
                         .is_ok() => {}
                 // Blocked or unparseable origin: refuse rather than 302 the

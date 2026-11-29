@@ -279,42 +279,10 @@ fn is_safe_download_url(raw: &str, allow_private: bool) -> bool {
     // IpAddr parse so `[::1]`/`[fc00::1]` are checked, not treated as hostnames.
     let host = host.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        return !is_private_ip(ip);
+        return !crate::net_safety::is_blocked_ip(ip);
     }
     // A hostname we cannot resolve cheaply — reject obvious localhost names.
     !matches!(host, "localhost" | "localhost.localdomain")
-}
-
-fn is_private_ip(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => is_private_v4(v4),
-        std::net::IpAddr::V6(v6) => {
-            // IPv4-mapped (::ffff:a.b.c.d) resolves to the embedded v4 address.
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_private_v4(v4);
-            }
-            let first = v6.segments()[0];
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || (first & 0xfe00) == 0xfc00 // unique-local fc00::/7
-                || (first & 0xffc0) == 0xfe80 // link-local fe80::/10
-        }
-    }
-}
-
-/// Private / reserved IPv4 ranges that must never be a download target.
-fn is_private_v4(v4: std::net::Ipv4Addr) -> bool {
-    let [a, b, ..] = v4.octets();
-    v4.is_private()
-        || v4.is_loopback()
-        || v4.is_link_local()
-        || v4.is_unspecified()
-        || v4.is_broadcast()
-        || v4.is_multicast()
-        || a == 0
-        || (a == 100 && (64..=127).contains(&b)) // CGNAT 100.64.0.0/10
-        || (a == 169 && b == 254) // link-local 169.254.0.0/16
 }
 
 fn parse_search_item(item: SearchItem) -> Option<SubtitleCandidate> {
