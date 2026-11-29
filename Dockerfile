@@ -193,6 +193,10 @@ USER mariner
 
 EXPOSE 7797
 
+# The server drains the job queue on SIGTERM; make sure Docker sends it to the
+# process directly (PID 1) and does not rely on the default SIGTERM-to-shell.
+STOPSIGNAL SIGTERM
+
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -fsS http://127.0.0.1:7797/api/v1/health
 
