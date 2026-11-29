@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "@tanstack/react-router";
 import { KeyRound, Lock, Sailboat, User } from "lucide-react";
 import { AuthCard, AuthField, AuthLayout } from "@/components/auth/AuthLayout";
 import { Banner } from "@/components/ui/Banner";
 import { Button } from "@/components/ui/Button";
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { useRegister } from "@/hooks/use-auth";
 import { isApiError } from "@/lib/api";
+import { assignDocument } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
@@ -35,16 +35,14 @@ export function RegisterPage() {
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const register = useRegister();
-  const navigate = useNavigate();
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     try {
       await register.mutateAsync({ username, password, display_name: displayName || null });
-      // Registration only succeeds when no users exist (first-run only), so
-      // land the first admin directly in the setup wizard — the library
-      // on-ramp (P15.1); the wizard itself offers a "skip for now" escape.
-      await navigate({ to: "/setup" });
+      // Registration only succeeds when no users exist (first-run only). A full
+      // load lets the boot payload resolve the new session's theme before paint.
+      assignDocument("/setup");
     } catch {
       // error surfaced in the banner below
     }
@@ -62,7 +60,7 @@ export function RegisterPage() {
   return (
     <AuthLayout>
       <AuthCard
-        icon={<MarinerLogo className="h-50 w-50" aria-hidden="true" />}
+        icon={<MarinerMark className="h-50 w-50" aria-hidden="true" />}
         title={strings.auth.registerTitle}
         subtitle={strings.auth.registerSubtitle}
       >

@@ -85,7 +85,7 @@ export const PlayerControls = memo(function PlayerControls({
       />
 
       {seekingDisabled && (
-        <p className="text-center text-label-md text-on-surface-variant">
+        <p className="text-center text-label-md text-on-media/70">
           {strings.player.remuxPreparing}
         </p>
       )}
@@ -96,7 +96,7 @@ export const PlayerControls = memo(function PlayerControls({
             type="button"
             aria-label={playing ? strings.player.pause : strings.player.play}
             onClick={onTogglePlay}
-            className="text-on-surface transition-colors hover:text-accent-sea-glass"
+            className="text-on-media transition-colors hover:text-on-media-accent"
           >
             {playing ? <Pause className="h-7 w-7 fill-current" /> : <Play className="h-7 w-7 fill-current" />}
           </button>
@@ -104,7 +104,7 @@ export const PlayerControls = memo(function PlayerControls({
             type="button"
             aria-label={strings.player.replay}
             onClick={onReplay}
-            className="hidden text-on-surface transition-colors hover:text-accent-sea-glass sm:block"
+            className="hidden text-on-media transition-colors hover:text-on-media-accent sm:block"
           >
             <RotateCcw className="h-5 w-5" />
           </button>
@@ -112,7 +112,7 @@ export const PlayerControls = memo(function PlayerControls({
             type="button"
             aria-label={strings.player.forward}
             onClick={onForward}
-            className="hidden text-on-surface transition-colors hover:text-accent-sea-glass sm:block"
+            className="hidden text-on-media transition-colors hover:text-on-media-accent sm:block"
           >
             <RotateCw className="h-5 w-5" />
           </button>
@@ -131,7 +131,7 @@ export const PlayerControls = memo(function PlayerControls({
               onClick={onToggleMute}
               onFocus={openVolume}
               onBlur={closeVolumeDelayed}
-              className="text-on-surface transition-colors hover:text-accent-sea-glass"
+              className="text-on-media transition-colors hover:text-on-media-accent"
             >
               {muted || volume === 0 ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
             </button>
@@ -163,8 +163,8 @@ export const PlayerControls = memo(function PlayerControls({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 text-numeral-data text-on-surface-variant">
-            <span className="text-on-surface">{strings.player.timeRange(formatTime(position), formatTime(duration))}</span>
+          <div className="flex items-center gap-1 text-numeral-data text-on-media/70">
+            <span className="text-on-media">{strings.player.timeRange(formatTime(position), formatTime(duration))}</span>
           </div>
         </div>
 
@@ -173,7 +173,7 @@ export const PlayerControls = memo(function PlayerControls({
             type="button"
             aria-label={strings.player.settings}
             onClick={onOpenSettings}
-            className="rounded-full p-2 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+            className="rounded-full p-2 text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent"
           >
             <Settings className="h-5 w-5" />
           </button>
@@ -181,7 +181,7 @@ export const PlayerControls = memo(function PlayerControls({
             type="button"
             aria-label={strings.player.subtitles}
             onClick={onOpenSubtitles}
-            className="rounded-full p-2 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+            className="rounded-full p-2 text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent"
           >
             <Captions className="h-5 w-5" />
           </button>
@@ -190,7 +190,7 @@ export const PlayerControls = memo(function PlayerControls({
               type="button"
               aria-label={strings.player.pip}
               onClick={onTogglePip}
-              className="hidden rounded-full p-2 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass md:block"
+              className="hidden rounded-full p-2 text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent md:block"
             >
               <PictureInPicture className="h-5 w-5" />
             </button>
@@ -199,7 +199,7 @@ export const PlayerControls = memo(function PlayerControls({
             type="button"
             aria-label={isFullscreen ? strings.player.exitFullscreen : strings.player.fullscreen}
             onClick={onToggleFullscreen}
-            className="ml-1 rounded-full p-2 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+            className="ml-1 rounded-full p-2 text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent"
           >
             {isFullscreen ? <Minimize className="h-6 w-6" /> : <Maximize className="h-6 w-6" />}
           </button>

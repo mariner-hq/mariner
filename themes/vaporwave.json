@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "id": "vaporwave",
+  "name": "Vaporwave",
+  "description": "Neon pink and cyan on deep violet, with tile navigation, a static hero, and landscape cards.",
+  "extends": "mariner-dark",
+  "tokens": {
+    "background": "#140a1e",
+    "card": "#221033",
+    "card-foreground": "#fdf4ff",
+    "surface-container": "#221033",
+    "surface-container-high": "#2e1745",
+    "surface-container-highest": "#3d1f5c",
+    "on-surface": "#fdf4ff",
+    "on-surface-variant": "#f0abfc",
+    "outline": "#c084fc",
+    "outline-variant": "#7e22ce",
+    "accent-sea-glass": "#22d3ee",
+    "focus-color": "#67e8f9",
+    "primary": "#f472b6",
+    "primary-foreground": "#3b0764",
+    "secondary": "#22d3ee",
+    "secondary-foreground": "#083344",
+    "tertiary": "#a78bfa",
+    "tertiary-foreground": "#1e1b4b",
+    "warning": "#fbbf24",
+    "overlay-scrim": "rgba(20, 10, 30, 0.7)",
+    "maritime-inner": "#2e1745",
+    "maritime-outer": "#140a1e",
+    "hero-button-bg": "rgba(0, 0, 0, 0.4)",
+    "hero-button-border": "rgba(255, 255, 255, 0.15)",
+    "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
+    "hero-button-border-hover": "rgba(255, 255, 255, 0.25)",
+    "chrome-scrim": "rgba(19, 19, 20, 0.55)"
+  },
+  "layout": {
+    "nav": "tiles",
+    "navSet": "full",
+    "density": "comfortable",
+    "content": "boxed",
+    "hero": "simple",
+    "cards": "landscape",
+    "motion": "full",
+    "chrome": "glass",
+    "focus": "bold",
+    "typeScale": "standard"
+  },
+  "capabilities": {
+    "showRatingText": true
+  }
+}

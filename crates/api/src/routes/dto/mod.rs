@@ -9,6 +9,7 @@ mod jobs;
 mod media;
 mod ops;
 mod social;
+mod theme;
 
 pub use catalog::*;
 pub use identity::*;
@@ -16,3 +17,4 @@ pub use jobs::*;
 pub use media::*;
 pub use ops::*;
 pub use social::*;
+pub use theme::*;

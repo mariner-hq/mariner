@@ -2,8 +2,10 @@ import { useMemo } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { CinemaHero, type CinemaHeroSlide } from "@/components/media/CinemaHero";
 import { MediaRow } from "@/components/media/MediaRow";
+import { SimpleHero } from "@/components/media/SimpleHero";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { WelcomeTour } from "@/features/onboarding/WelcomeTour";
+import { useTheme } from "@/features/theming/hooks/use-theme";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Button } from "@/components/ui/Button";
@@ -104,6 +106,8 @@ export function HomePage() {
   // swap insurance so no section crashes on undefined data.
   const feed = useHomeFeed();
   const navigate = useNavigate();
+  const theme = useTheme();
+  const heroMode = theme?.layout.hero ?? "cinema";
 
   // Deriving these lists behind memos keeps the section memos below stable
   // (a bare `feed.data?.featured ?? []` inline would be a fresh array every
@@ -152,7 +156,7 @@ export function HomePage() {
     return (
       <div className="space-y-12 py-4">
         {/* Hero slab skeleton, then one poster rail. */}
-        <div className="h-80 animate-pulse rounded-2xl bg-surface-container-high md:h-96 lg:h-105" />
+        <div className="hero-stage animate-pulse rounded-2xl bg-surface-container-high" />
         <div className="space-y-4">
           <div className="h-4 w-56 animate-pulse rounded bg-surface-container-high" />
           <div className="flex gap-4 overflow-hidden">
@@ -225,14 +229,22 @@ export function HomePage() {
     <div className="space-y-12 py-4">
       <WelcomeTour />
 
-      {featured.length > 0 && (
+      {featured.length > 0 && heroMode !== "none" && heroSlides.length > 0 && (
         <section className="space-y-4">
           <h2 className="text-label-md uppercase tracking-widest text-on-surface-variant">{strings.home.featured}</h2>
-          <CinemaHero
-            slides={heroSlides}
-            onOpen={(slide) => goToEntry(slide.id, !slide.playable)}
-            onPlay={(slide) => goToPlayer(slide.id)}
-          />
+          {heroMode === "cinema" ? (
+            <CinemaHero
+              slides={heroSlides}
+              onOpen={(slide) => goToEntry(slide.id, !slide.playable)}
+              onPlay={(slide) => goToPlayer(slide.id)}
+            />
+          ) : (
+            <SimpleHero
+              slide={heroSlides[0]}
+              onOpen={(slide) => goToEntry(slide.id, !slide.playable)}
+              onPlay={(slide) => goToPlayer(slide.id)}
+            />
+          )}
         </section>
       )}
 

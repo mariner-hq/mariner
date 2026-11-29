@@ -42,6 +42,12 @@ home.
   (the link is history, not identity). `scheduled_tasks.subject` carries no FK,
   so the library-delete path removes its scan task explicitly
   (`execute_delete_library`).
+- **Theme-pointer exception (2026-11-28):** `profiles.theme_id` and
+  `theme_state.active_theme_id` name a theme package but carry no foreign key.
+  Built-in package ids are embedded in the binary, not rows, so an FK is
+  impossible; a deleted upload degrades to the boot resolution fallback
+  (user → persona → system default), never a dangling required reference.
+  `theme_state` is a singleton (`id = 'active'`).
 - **No silent destructive deletes.** Anything that removes user-visible data
   goes through ADR-011's human-confirmation bar.
 

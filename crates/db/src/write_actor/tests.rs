@@ -170,6 +170,7 @@ async fn create_user_with_profile_is_atomic() {
                 display_name: "Ghost".to_owned(),
                 kind: mariner_types::ProfileKind::Standard,
                 avatar_key: None,
+                theme_id: None,
                 max_content_rating: None,
                 created_at: now,
                 updated_at: now,

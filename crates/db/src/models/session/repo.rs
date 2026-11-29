@@ -141,6 +141,7 @@ pub struct ValidatedSessionRow {
     pub profile_display_name: String,
     pub profile_kind: String,
     pub profile_avatar_key: Option<String>,
+    pub profile_theme_id: Option<String>,
     pub max_content_rating: Option<String>,
     pub profile_created_at: i64,
     pub profile_updated_at: i64,
@@ -161,6 +162,7 @@ pub async fn find_valid_with_user(
                 u.created_at, u.updated_at, \
                 p.id AS profile_id, p.display_name AS profile_display_name, \
                 p.kind AS profile_kind, p.avatar_key AS profile_avatar_key, \
+                p.theme_id AS profile_theme_id, \
                 p.max_content_rating, \
                 p.created_at AS profile_created_at, p.updated_at AS profile_updated_at, \
                 CASE WHEN s.pin_override_expires_at IS NOT NULL \

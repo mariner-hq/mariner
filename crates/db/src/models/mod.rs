@@ -38,6 +38,7 @@ pub mod share_token;
 pub mod smart_playlist;
 pub mod subtitle;
 pub mod technical_info;
+pub mod theme;
 pub mod trailer;
 pub mod trickplay;
 pub mod tv_season;

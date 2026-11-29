@@ -46,8 +46,8 @@ use mariner_core::services::{
     PartyService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool, ProfileService,
     QueueService, RemuxService, ScheduleService, SchedulerService, SearchService, SettingsService,
     ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService,
-    SystemService, TranscodeService, TrickplayService, TrickplayWorkerPool, UserService,
-    WebhookService,
+    SystemService, ThemeRegistry, ThemeService, TranscodeService, TrickplayService,
+    TrickplayWorkerPool, UserService, WebhookService,
 };
 use mariner_core::Mechanism;
 use sqlx::SqlitePool;
@@ -215,6 +215,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::auth::oidc_login,
         routes::auth::oidc_callback,
         routes::me::update_profile,
+        routes::me::set_theme,
         routes::me::change_password,
         routes::me::get_preferences,
         routes::me::set_preference,
@@ -306,6 +307,13 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::webhooks::create_webhook,
         routes::webhooks::list_webhooks,
         routes::webhooks::delete_webhook,
+        routes::theme::list_themes,
+        routes::theme::theme_boot_script,
+        routes::theme::import_theme,
+        routes::theme::get_engine,
+        routes::theme::set_engine,
+        routes::theme::activate_theme,
+        routes::theme::delete_theme,
     ),
     components(
         schemas(
@@ -361,6 +369,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::PreferenceAppliedResponse,
             routes::dto::ChangePasswordResponse,
             routes::me::UpdateProfileRequest,
+            routes::me::UpdateThemeRequest,
             routes::me::ChangePasswordRequest,
             routes::me::UpdatePreferenceRequest,
             routes::dto::ShareTokenResponse,
@@ -448,6 +457,11 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::PartyChatMessageDto,
             routes::libraries::ScheduleRequest,
             routes::webhooks::CreateWebhookRequest,
+            routes::dto::ThemeSummaryResponse,
+            routes::dto::ThemeSourceResponse,
+            routes::theme::ImportThemeRequest,
+            routes::dto::ThemeEngineResponse,
+            routes::dto::SetThemeEngineRequest,
             ErrorBody
         )
     ),
@@ -458,6 +472,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "sessions", description = "Session management — admin device list and revocation"),
         (name = "devices", description = "Client devices — admin device list and revocation"),
         (name = "settings", description = "Runtime settings — read, apply, and reset editable config"),
+        (name = "theme", description = "Appearance themes — catalog, per-user selection, and the render-blocking boot payload"),
         (name = "users", description = "User management — admin-invite flow, profile, library grants, parental controls"),
         (name = "libraries", description = "Library browsing — list, detail, and paginated items"),
         (name = "browse", description = "Compound browsing — one query with multi-key sort and compound filters across every listing surface"),
@@ -628,6 +643,9 @@ pub struct AppState {
     pub config_store: std::sync::Arc<ConfigStore>,
     /// Runtime settings management (read/apply/reset).
     pub settings_service: SettingsService,
+    /// Appearance theme packages: built-in catalog, uploads, and the active
+    /// selection. The boot payload and admin surface read through it.
+    pub theme_service: ThemeService,
     /// Database backups (snapshot/list/delete/restore).
     pub backup_service: BackupService,
     /// Per-library scan scheduling.
@@ -799,6 +817,7 @@ impl AppState {
                 mariner_core::config::Config::default(),
                 std::collections::HashMap::new(),
             ))),
+            theme_service: ThemeService::new(pool.clone(), ThemeRegistry::builtin()),
             backup_service: BackupService::new(
                 pool.clone(),
                 std::path::PathBuf::from("./data/mariner.db"),
@@ -927,6 +946,7 @@ impl AppState {
         self.download_service = self.download_service.with_write_actor(h.clone());
         self.override_service = self.override_service.with_write_actor(h.clone());
         self.subtitle_service = self.subtitle_service.with_write_actor(h.clone());
+        self.theme_service = self.theme_service.with_write_actor(h.clone());
         self
     }
 
@@ -1068,6 +1088,12 @@ impl AppState {
 }
 
 /// Allow handlers to extract each service directly from `AppState`.
+impl axum::extract::FromRef<AppState> for ThemeService {
+    fn from_ref(state: &AppState) -> Self {
+        state.theme_service.clone()
+    }
+}
+
 impl axum::extract::FromRef<AppState> for BrowseService {
     fn from_ref(state: &AppState) -> Self {
         state.browse_service.clone()

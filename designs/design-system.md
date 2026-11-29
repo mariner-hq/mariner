@@ -166,10 +166,10 @@ spacing:
 
 ## 3. Color — decided
 
-**Dark theme is the only v1 theme.** Light theme is deferred; don't
-design it first. The exact token values live in the frontmatter (and are
-reproduced verbatim in `web/src/index.css` as Tailwind v4 `@theme`
-tokens). The system is a navy-neutral M3 scale with **one** accent:
+**Dark is the default package; light, persona, and fun packages override the
+same tokens.** The token values below are the `mariner-dark` baseline (and are
+reproduced verbatim in `web/src/index.css` as Tailwind v4 `@theme` tokens).
+The system is a navy-neutral M3 scale with **one** accent per package:
 
 | Token | Value | Role |
 |---|---|---|
@@ -188,9 +188,11 @@ Rules:
 - Accent is used sparingly — one accent per screen, never rainbow.
 - Content-rating chips, role badges, and status pills use the semantic
   set but stay muted (tinted surfaces, not neon).
-- All text-on-background pairs target **WCAG AA** (4.5:1) at rest, with
-  the dark palette doing the heavy lifting. Sea-glass carries dark text
-  (`on-primary` `#2A3040`), never white.
+- All text-on-background pairs target **WCAG AA** (4.5:1) at rest. On the
+  default dark accent `on-primary` is dark (`#2A3040`); light packages darken
+  `accent-sea-glass` (`#115e59`) and set `on-primary` to white. The
+  `theme-package` AA test checks every built-in pair, so an accent/on-primary
+  change cannot land without passing.
 
 ---
 
@@ -304,6 +306,9 @@ properties in components. Adding or changing one updates this file **and**
 | `max-w-subtitle` | Subtitle cue box width cap (80%) — keeps long lines off the screen edges |
 | `w-mini-player` / `max-w-mini-player` | Mini-player card sizing (22rem wide, capped at 92vw) — the PiP card floats over the app |
 | `volume-slider` | Vertical volume slider (player controls popup) — `writing-mode: vertical-lr` + `direction: rtl` turns the range axis vertical with min at the bottom (dragging up = louder) |
+| `.chrome-border` / `.chrome-surface` / `.chrome-hover` / `.chrome-hover-border` | Shell chrome alpha — reads `--theme-chrome-*`, so a light theme swaps white-on-dark alpha for dark-on-light alpha without component forks |
+| `.shell-topbar` / `.shell-rail` / `.shell-nav-strip` / `.shell-main` | Shell geometry roles. `--theme-shell-topbar-height`, `--shell-nav-width`, `--theme-shell-main-top*` and `--theme-shell-bottom-nav-height` are the single source for the top bar, rail, navigation strip, and content padding; `data-nav` picks the placement |
+| `--theme-hero-button-*` | Hero secondary-action chrome (background/border + hover) so a package can swap the on-media button without literal `white`/`black` alpha. Light/persona packs inherit the dark-media defaults because their hero scrim is dark. |
 | `h-form-control` | Create-collection button height (42px) matching the input's natural height (`py-2.5` + `text-sm` line-height + border) so the row reads as one control |
 | `max-h-dialog` | Dialog scroll-region cap (roadmap list, tall pickers) — 60vh |
 | `activity-bar-height` | Profile activity-chart bar height — the component sets only `--activity-bar-height` (via `cssVars`), never `height:` inline |
@@ -386,30 +391,35 @@ shrink) · mobile < 768 (bottom nav, stacked cards, sheet menus).
 
 ---
 
-## 12. Persona-aware rendering
+## 12. Theming and personas
 
-Same language, different rooms. Personas are **declarative shell variants**
-(`web/src/features/personas/lib/shells.ts`), never forked components: a variant
-picks the navigation chrome (`rail` | `tiles`), a nav set, and a
-`PersonaCapabilities` record (`canSeeRatingText`, `navDensity`,
-`forcedReadingMode`, `largeTargets`). Components read the capability flags via
-`usePersonaCapabilities()` instead of branching on the persona id, so a new
-persona (or a community theme) is a config entry, not a fork.
+Appearance is a **declarative theme package** (ADR-089): one manifest declares
+tokens (colour, type, density, radius, motion) and layout roles (navigation
+placement and destination set, content width, hero/card shape, focus treatment). Personas are
+built-in packages, not a second rendering system; a new theme or persona is
+data, not a fork. Built-ins live in `themes/` (`mariner-dark`, `mariner-light`,
+`kid`, `grandparent`, `high-contrast`, `turtle`, `midnight-cinema`,
+`vaporwave`, `forest`, `paper`); the boot payload resolves the user's
+`profiles.theme_id` first, then `profile.kind` to a persona pack, then the
+server-wide active theme. The previous persona-only registry (ADR-078) is
+superseded and removed.
 
 - **Admin:** everything — users, shares, webhooks, settings, health.
 - **Standard user:** the full rail, browse/search/play/collections; no admin
   surfaces exist in the rail, not even greyed out.
-- **Kid:** tile nav (Home / Libraries / Favorites), `canSeeRatingText: false`
-  (rating text is omitted from item and show metadata), large targets; the
-  server-side PIN gate lifts the content ceiling for one session.
+- **Kid:** bottom nav over a short destination set, large tap targets, a simple
+  static hero, rating text omitted; the server-side PIN gate lifts the content
+  ceiling for one session.
 - **Guest:** no rail, no profile, no search — the token's scope and nothing
   else; distinct expired/revoked states.
-- **Grandparent:** tile nav with large targets and **forced Easy Reading**
-  (18px root + higher contrast via `html[data-persona="grandparent"]`),
-  independent of the standard shell's Easy Reading toggle.
+- **Grandparent:** simple rail, large type and targets, no hero carousel, boxed
+  content, bold focus, flat chrome, reduced motion.
 
-The active persona is exposed as `data-persona` on `<html>` (set by
-`AppShell`) so token/scale overrides are pure CSS and stay out of components.
+The active package is exposed as `data-theme` plus layout attributes on
+`<html>`; token/scale overrides are pure CSS and stay out of components.
+Every user can choose any catalog package from their profile; admins own the
+catalog and the system default.
+
 
 ---
 

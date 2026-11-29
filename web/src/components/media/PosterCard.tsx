@@ -109,7 +109,7 @@ export function PosterCard({
     >
       <div
         className={cn(
-          "relative mb-2 overflow-hidden rounded-lg border border-outline-variant/20 bg-surface-container shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5",
+          "poster-card-art relative mb-2 overflow-hidden rounded-lg border border-outline-variant/20 bg-surface-container shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5",
           posterAspect,
         )}
       >
@@ -139,16 +139,16 @@ export function PosterCard({
                 event.stopPropagation();
                 onPlay();
               }}
-              className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent-sea-glass/20 text-accent-sea-glass shadow-lg backdrop-blur-md transition-all hover:bg-accent-sea-glass hover:text-on-primary"
+              className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full bg-overlay-scrim/60 text-on-media shadow-lg backdrop-blur-md transition-all hover:bg-accent-sea-glass hover:text-on-primary"
             >
               <Play className="h-6 w-6 fill-current" />
             </button>
           )}
           {displayTitle && (
-            <p className="line-clamp-1 px-4 text-center text-sm font-medium text-on-surface">{displayTitle}</p>
+            <p className="line-clamp-1 px-4 text-center text-sm font-medium text-on-media">{displayTitle}</p>
           )}
           {item.overview && (
-            <p className="line-clamp-2 px-4 text-center text-label-md text-on-surface-variant">{item.overview}</p>
+            <p className="line-clamp-2 px-4 text-center text-label-md text-on-media/80">{item.overview}</p>
           )}
         </div>
 

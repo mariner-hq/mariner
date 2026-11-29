@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { strings } from "@/lib/strings";
 
 /** Guest-page chrome: logo header with a back action and a content area.
@@ -30,7 +30,7 @@ export function GuestFrame({
           <ArrowLeft className="h-5 w-5" />
         </button>
         <span className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
-          <MarinerLogo size={28} aria-hidden="true" />
+          <MarinerMark size={28} aria-hidden="true" />
           {strings.brand.name}
         </span>
         <span className="w-9" aria-hidden="true" />

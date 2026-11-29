@@ -56,7 +56,7 @@ export const PartyPauseCard = memo(function PartyPauseCard({
     >
       <div className="pointer-events-auto flex flex-col items-center gap-3 rounded-2xl border border-white/10 bg-black/70 px-7 py-5 text-center backdrop-blur-md">
         <Avatar name={actorName} src={actorAvatar} size="md" />
-        <p className="text-body-lg font-body-lg font-medium text-on-surface">{pausedCopy}</p>
+        <p className="text-body-lg font-body-lg font-medium text-on-media">{pausedCopy}</p>
         <button
           type="button"
           onClick={onResume}

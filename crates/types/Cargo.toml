@@ -12,7 +12,9 @@ sqlx = ["dep:sqlx"]
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
+utoipa = "5"
 uuid = { workspace = true, features = ["v4", "v7"] }
 sqlx = { workspace = true, optional = true }
 

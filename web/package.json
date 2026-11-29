@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "codegen": "node scripts/codegen.mjs",
+    "themes:fixtures": "node scripts/theme-fixtures.mjs",
     "lint": "eslint .",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

@@ -81,6 +81,16 @@ describe("AppShell", () => {
     expect(screen.getAllByText("Admin").length).toBeGreaterThan(0);
   });
 
+  it("falls back to the kid bottom nav when the boot payload is missing", async () => {
+    vi.mocked(useCurrentUser).mockReturnValue(
+      authSession({ username: "kid", display_name: "Kid", kind: "kid" }) as never,
+    );
+    renderAppShell();
+
+    expect(await screen.findByRole("navigation", { name: strings.shell.primaryNav })).toBeInTheDocument();
+    expect(document.documentElement.dataset.nav).toBe("bottom");
+  });
+
   it("swaps the rail to the grouped admin nav while on an admin page", async () => {
     renderAppShell("/admin");
 

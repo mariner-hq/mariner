@@ -26,7 +26,7 @@ export function AdminSidebarNav({ collapsed = false }: { collapsed?: boolean }) 
       {ADMIN_NAV_GROUPS.map((group) => (
         <div key={group.label} className="space-y-2">
           {!collapsed && (
-            <p className="px-4 text-label-md uppercase tracking-wider text-on-surface-variant/70">{group.label}</p>
+            <p className="px-4 text-label-md uppercase tracking-wider text-on-surface-variant">{group.label}</p>
           )}
           {group.items.map((item) => (
             <RailLink key={item.to} to={item.to} label={item.label} icon={item.icon} collapsed={collapsed} />

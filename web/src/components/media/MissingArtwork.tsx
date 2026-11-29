@@ -1,4 +1,4 @@
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { cn } from "@/lib/utils";
 
 export interface MissingArtworkProps {
@@ -21,7 +21,7 @@ export function MissingArtwork({ className }: MissingArtworkProps) {
         className,
       )}
     >
-      <MarinerLogo className="h-1/2 w-1/2" />
+      <MarinerMark className="h-1/2 w-1/2" />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { AdminNav } from "@/components/admin/AdminNav";
+import { useTheme } from "@/features/theming/hooks/use-theme";
 import { cn } from "@/lib/utils";
 
 export interface AdminPageHeaderProps {
@@ -33,12 +34,15 @@ export interface AdminPageLayoutProps extends AdminPageHeaderProps {
 /** Shared admin page skeleton — title row, the admin tab bar, then the page
  *  content as one block (title → tabs → content; no hero band in between). */
 export function AdminPageLayout({ title, body, subline, actions, className, children }: AdminPageLayoutProps) {
+  const theme = useTheme();
+  const nav = theme?.layout.nav ?? "rail";
   return (
     <div className={cn("py-4", className)}>
       <AdminPageHeader title={title} body={body} subline={subline} actions={actions} />
-      {/* The desktop rail carries admin navigation (lg+); the pill bar is the
-          mobile fallback where there is no rail. */}
-      <AdminNav className="lg:hidden" />
+      {/* The rail carries the grouped admin navigation. Every other nav role
+          (top/tiles/bottom) has no sidebar, so the pill bar is the only
+          sub-navigation there and must stay visible on desktop too. */}
+      <AdminNav className={nav === "rail" ? "lg:hidden" : undefined} />
       {children}
     </div>
   );

@@ -184,6 +184,9 @@ fn extract_session_cookie(cookie_header: &str) -> Option<String> {
 #[derive(Debug, Clone)]
 pub struct OptionalAuthUser {
     pub user: Option<User>,
+    /// The caller's viewer profile when signed in — used by public surfaces
+    /// that still personalize (e.g. the theme boot payload).
+    pub profile: Option<Profile>,
 }
 
 #[async_trait]
@@ -201,14 +204,21 @@ impl FromRequestParts<crate::AppState> for OptionalAuthUser {
             .and_then(extract_session_cookie);
 
         let Some(token) = token else {
-            return Ok(OptionalAuthUser { user: None });
+            return Ok(OptionalAuthUser {
+                user: None,
+                profile: None,
+            });
         };
 
         match state.auth_service.validate_session(&token).await {
             Ok(session) => Ok(OptionalAuthUser {
                 user: Some(session.user),
+                profile: Some(session.profile),
             }),
-            Err(_) => Ok(OptionalAuthUser { user: None }),
+            Err(_) => Ok(OptionalAuthUser {
+                user: None,
+                profile: None,
+            }),
         }
     }
 }

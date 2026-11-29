@@ -1,118 +1,123 @@
 @import "tailwindcss";
 
-/* Mariner design tokens, owned by designs/design-system.md. Dark-first: no light theme in v1. */
+/* Mariner design tokens, owned by designs/design-system.md. Dark is the
+   default; light and persona packages override the same variables. */
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
+  --color-background: var(--theme-background);
+  --color-foreground: var(--theme-foreground);
+  --color-card: var(--theme-card);
+  --color-card-foreground: var(--theme-card-foreground);
+  --color-primary: var(--theme-primary);
+  --color-primary-foreground: var(--theme-primary-foreground);
+  --color-secondary: var(--theme-secondary);
+  --color-secondary-foreground: var(--theme-secondary-foreground);
+  --color-muted: var(--theme-muted);
+  --color-muted-foreground: var(--theme-muted-foreground);
+  --color-destructive: var(--theme-destructive);
+  --color-destructive-foreground: var(--theme-destructive-foreground);
+  --color-border: var(--theme-border);
+  --color-input: var(--theme-input);
+  --color-ring: var(--theme-ring);
 
-  --color-surface: #131314;
-  --color-surface-dim: #131314;
-  --color-surface-bright: #39393a;
-  --color-surface-container-lowest: #0e0e0f;
-  --color-surface-container-low: #1b1b1d;
-  --color-surface-container: #201f21;
-  --color-surface-container-high: #2a2a2b;
-  --color-surface-container-highest: #353436;
-  --color-on-surface: #e5e2e3;
-  --color-on-surface-variant: #c6c6cc;
-  --color-inverse-surface: #e5e2e3;
-  --color-inverse-on-surface: #303031;
-  --color-outline: #909096;
-  --color-outline-variant: #45474c;
-  --color-surface-tint: #c0c6da;
-  --color-surface-variant: #353436;
-  --color-on-primary: #2a3040;
-  --color-primary-container: #0b1220;
-  --color-on-primary-container: #777d8f;
-  --color-inverse-primary: #585e6f;
-  --color-on-secondary: #283042;
-  --color-secondary-container: #3e475a;
-  --color-on-secondary-container: #acb5cc;
-  --color-tertiary: #bcc7de;
-  --color-on-tertiary: #263143;
-  --color-tertiary-container: #071223;
-  --color-on-tertiary-container: #737e93;
-  --color-error: #ffb4ab;
-  --color-on-error: #690005;
-  --color-error-container: #93000a;
-  --color-on-error-container: #ffdad6;
-  --color-warning: #fbbf24;
-  --color-primary-fixed: #dce2f6;
-  --color-primary-fixed-dim: #c0c6da;
-  --color-on-primary-fixed: #151b2a;
-  --color-on-primary-fixed-variant: #404757;
-  --color-secondary-fixed: #dae2fa;
-  --color-secondary-fixed-dim: #bec6dd;
-  --color-on-secondary-fixed: #131c2d;
-  --color-on-secondary-fixed-variant: #3e475a;
-  --color-tertiary-fixed: #d8e3fb;
-  --color-tertiary-fixed-dim: #bcc7de;
-  --color-on-tertiary-fixed: #111c2d;
-  --color-on-tertiary-fixed-variant: #3c475a;
-  --color-on-background: #e5e2e3;
+  --color-surface: var(--theme-surface);
+  --color-surface-dim: var(--theme-surface-dim);
+  --color-surface-bright: var(--theme-surface-bright);
+  --color-surface-container-lowest: var(--theme-surface-container-lowest);
+  --color-surface-container-low: var(--theme-surface-container-low);
+  --color-surface-container: var(--theme-surface-container);
+  --color-surface-container-high: var(--theme-surface-container-high);
+  --color-surface-container-highest: var(--theme-surface-container-highest);
+  --color-on-surface: var(--theme-on-surface);
+  --color-on-surface-variant: var(--theme-on-surface-variant);
+  --color-inverse-surface: var(--theme-inverse-surface);
+  --color-inverse-on-surface: var(--theme-inverse-on-surface);
+  --color-outline: var(--theme-outline);
+  --color-outline-variant: var(--theme-outline-variant);
+  --color-surface-tint: var(--theme-surface-tint);
+  --color-surface-variant: var(--theme-surface-variant);
+  --color-on-primary: var(--theme-on-primary);
+  --color-primary-container: var(--theme-primary-container);
+  --color-on-primary-container: var(--theme-on-primary-container);
+  --color-inverse-primary: var(--theme-inverse-primary);
+  --color-on-secondary: var(--theme-on-secondary);
+  --color-secondary-container: var(--theme-secondary-container);
+  --color-on-secondary-container: var(--theme-on-secondary-container);
+  --color-tertiary: var(--theme-tertiary);
+  --color-on-tertiary: var(--theme-on-tertiary);
+  --color-tertiary-foreground: var(--theme-tertiary-foreground);
+  --color-tertiary-container: var(--theme-tertiary-container);
+  --color-on-tertiary-container: var(--theme-on-tertiary-container);
+  --color-error: var(--theme-error);
+  --color-on-error: var(--theme-on-error);
+  --color-error-container: var(--theme-error-container);
+  --color-on-error-container: var(--theme-on-error-container);
+  --color-warning: var(--theme-warning);
+  --color-primary-fixed: var(--theme-primary-fixed);
+  --color-primary-fixed-dim: var(--theme-primary-fixed-dim);
+  --color-on-primary-fixed: var(--theme-on-primary-fixed);
+  --color-on-primary-fixed-variant: var(--theme-on-primary-fixed-variant);
+  --color-secondary-fixed: var(--theme-secondary-fixed);
+  --color-secondary-fixed-dim: var(--theme-secondary-fixed-dim);
+  --color-on-secondary-fixed: var(--theme-on-secondary-fixed);
+  --color-on-secondary-fixed-variant: var(--theme-on-secondary-fixed-variant);
+  --color-tertiary-fixed: var(--theme-tertiary-fixed);
+  --color-tertiary-fixed-dim: var(--theme-tertiary-fixed-dim);
+  --color-on-tertiary-fixed: var(--theme-on-tertiary-fixed);
+  --color-on-tertiary-fixed-variant: var(--theme-on-tertiary-fixed-variant);
+  --color-on-background: var(--theme-on-background);
 
-  --color-accent-sea-glass: #14b8a6;
-  --color-text-foam: #f8fafc;
-  --color-text-muted: #94a3b8;
-  --color-overlay-scrim: rgba(0, 0, 0, 0.7);
+  --color-accent-sea-glass: var(--theme-accent-sea-glass);
+  --color-on-media-accent: var(--theme-on-media-accent);
+  --color-text-foam: var(--theme-text-foam);
+  --color-text-muted: var(--theme-text-muted);
+  --color-overlay-scrim: var(--theme-overlay-scrim);
+  --color-on-media: var(--theme-on-media);
 
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.75rem;
-  --radius-2xl: 1rem;
+  --radius-sm: var(--theme-radius-sm);
+  --radius-md: var(--theme-radius-md);
+  --radius-lg: var(--theme-radius-lg);
+  --radius-xl: var(--theme-radius-xl);
+  --radius-2xl: var(--theme-radius-2xl);
 
-  --spacing-unit: 8px;
-  --spacing-micro: 4px;
-  --spacing-gutter-desktop: 24px;
-  --spacing-gutter-mobile: 16px;
-  --spacing-margin-main: 32px;
+  --spacing: var(--theme-spacing);
+  --spacing-unit: var(--theme-spacing-unit);
+  --spacing-micro: var(--theme-spacing-micro);
+  --spacing-gutter-desktop: var(--theme-gutter-desktop);
+  --spacing-gutter-mobile: var(--theme-gutter-mobile);
+  --spacing-margin-main: var(--theme-margin-main);
 
-  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display-hero: Inter, ui-sans-serif, system-ui, sans-serif;
-  --font-headline-lg: Inter, ui-sans-serif, system-ui, sans-serif;
-  --font-headline-md: Inter, ui-sans-serif, system-ui, sans-serif;
-  --font-body-lg: Inter, ui-sans-serif, system-ui, sans-serif;
-  --font-body-md: Inter, ui-sans-serif, system-ui, sans-serif;
-  --font-label-md: Inter, ui-sans-serif, system-ui, sans-serif;
-  --font-numeral-data: Inter, ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--theme-font-sans);
+  --font-display-hero: var(--theme-font-display-hero);
+  --font-headline-lg: var(--theme-font-headline-lg);
+  --font-headline-md: var(--theme-font-headline-md);
+  --font-body-lg: var(--theme-font-body-lg);
+  --font-body-md: var(--theme-font-body-md);
+  --font-label-md: var(--theme-font-label-md);
+  --font-numeral-data: var(--theme-font-numeral-data);
 
-  --text-display-hero: 40px;
-  --text-display-hero--line-height: 48px;
-  --text-display-hero--font-weight: 700;
-  --text-display-hero--letter-spacing: -0.02em;
-  --text-headline-lg: 32px;
-  --text-headline-lg--line-height: 40px;
-  --text-headline-lg--font-weight: 600;
-  --text-headline-md: 24px;
-  --text-headline-md--line-height: 32px;
-  --text-headline-md--font-weight: 600;
-  --text-body-lg: 16px;
-  --text-body-lg--line-height: 24px;
-  --text-body-lg--font-weight: 400;
-  --text-body-md: 14px;
-  --text-body-md--line-height: 20px;
-  --text-body-md--font-weight: 400;
-  --text-label-md: 12px;
-  --text-label-md--line-height: 16px;
-  --text-label-md--font-weight: 500;
-  --text-label-md--letter-spacing: 0.05em;
-  --text-numeral-data: 14px;
-  --text-numeral-data--line-height: 20px;
-  --text-numeral-data--font-weight: 400;
+  --text-display-hero: calc(var(--theme-type-display-hero-size) * var(--theme-type-scale-factor));
+  --text-display-hero--line-height: calc(var(--theme-type-display-hero-leading) * var(--theme-type-scale-factor));
+  --text-display-hero--font-weight: var(--theme-type-display-hero-weight);
+  --text-display-hero--letter-spacing: var(--theme-type-display-hero-tracking);
+  --text-headline-lg: calc(var(--theme-type-headline-lg-size) * var(--theme-type-scale-factor));
+  --text-headline-lg--line-height: calc(var(--theme-type-headline-lg-leading) * var(--theme-type-scale-factor));
+  --text-headline-lg--font-weight: var(--theme-type-headline-lg-weight);
+  --text-headline-md: calc(var(--theme-type-headline-md-size) * var(--theme-type-scale-factor));
+  --text-headline-md--line-height: calc(var(--theme-type-headline-md-leading) * var(--theme-type-scale-factor));
+  --text-headline-md--font-weight: var(--theme-type-headline-md-weight);
+  --text-body-lg: calc(var(--theme-type-body-lg-size) * var(--theme-type-scale-factor));
+  --text-body-lg--line-height: calc(var(--theme-type-body-lg-leading) * var(--theme-type-scale-factor));
+  --text-body-lg--font-weight: var(--theme-type-body-lg-weight);
+  --text-body-md: calc(var(--theme-type-body-md-size) * var(--theme-type-scale-factor));
+  --text-body-md--line-height: calc(var(--theme-type-body-md-leading) * var(--theme-type-scale-factor));
+  --text-body-md--font-weight: var(--theme-type-body-md-weight);
+  --text-label-md: calc(var(--theme-type-label-md-size) * var(--theme-type-scale-factor));
+  --text-label-md--line-height: calc(var(--theme-type-label-md-leading) * var(--theme-type-scale-factor));
+  --text-label-md--font-weight: var(--theme-type-label-md-weight);
+  --text-label-md--letter-spacing: var(--theme-type-label-md-tracking);
+  --text-numeral-data: calc(var(--theme-type-numeral-data-size) * var(--theme-type-scale-factor));
+  --text-numeral-data--line-height: calc(var(--theme-type-numeral-data-leading) * var(--theme-type-scale-factor));
+  --text-numeral-data--font-weight: var(--theme-type-numeral-data-weight);
 }
 
 /* Overlay fade-then-hide (poster-card hover actions): visibility must flip
@@ -274,10 +279,10 @@
 @keyframes party-breathe {
   0%,
   100% {
-    color: var(--color-on-surface-variant);
+    color: var(--theme-on-surface-variant);
   }
   50% {
-    color: var(--color-accent-sea-glass);
+    color: var(--theme-accent-sea-glass);
   }
 }
 
@@ -316,23 +321,231 @@
 }
 
 :root {
-  /* Dark-only (v1). Values from design-system.md §3. */
-  color-scheme: dark;
-  --background: #131314;
-  --foreground: #e5e2e3;
-  --card: #201f21;
-  --card-foreground: #e5e2e3;
-  --primary: #c0c6da;
-  --primary-foreground: #2a3040;
-  --secondary: #bec6dd;
-  --secondary-foreground: #283042;
-  --muted: #1b1b1d;
-  --muted-foreground: #c6c6cc;
-  --destructive: #ffb4ab;
-  --destructive-foreground: #690005;
-  --border: #45474c;
-  --input: #45474c;
-  --ring: #14b8a6;
+  /* mariner-dark — the parity fixture (design-system.md §3). Every value here
+     is a theme token: a theme package overrides these on <html>. */
+  --theme-color-scheme: dark;
+  color-scheme: var(--theme-color-scheme);
+
+  --theme-background: #131314;
+  --theme-foreground: #e5e2e3;
+  --theme-card: #201f21;
+  --theme-card-foreground: #e5e2e3;
+  --theme-primary: #c0c6da;
+  --theme-primary-foreground: #2a3040;
+  --theme-secondary: #bec6dd;
+  --theme-secondary-foreground: #283042;
+  --theme-muted: #1b1b1d;
+  --theme-muted-foreground: #c6c6cc;
+  --theme-destructive: #ffb4ab;
+  --theme-destructive-foreground: #690005;
+  --theme-border: #45474c;
+  --theme-input: #45474c;
+  --theme-ring: #14b8a6;
+
+  --theme-surface: #131314;
+  --theme-surface-dim: #131314;
+  --theme-surface-bright: #39393a;
+  --theme-surface-container-lowest: #0e0e0f;
+  --theme-surface-container-low: #1b1b1d;
+  --theme-surface-container: #201f21;
+  --theme-surface-container-high: #2a2a2b;
+  --theme-surface-container-highest: #353436;
+  --theme-on-surface: #e5e2e3;
+  --theme-on-surface-variant: #c6c6cc;
+  --theme-inverse-surface: #e5e2e3;
+  --theme-inverse-on-surface: #303031;
+  --theme-outline: #909096;
+  --theme-outline-variant: #45474c;
+  --theme-surface-tint: #c0c6da;
+  --theme-surface-variant: #353436;
+  --theme-on-primary: #2a3040;
+  --theme-primary-container: #0b1220;
+  --theme-on-primary-container: #777d8f;
+  --theme-inverse-primary: #585e6f;
+  --theme-on-secondary: #283042;
+  --theme-secondary-container: #3e475a;
+  --theme-on-secondary-container: #acb5cc;
+  --theme-tertiary: #bcc7de;
+  --theme-on-tertiary: #263143;
+  --theme-tertiary-foreground: #263143;
+  --theme-tertiary-container: #071223;
+  --theme-on-tertiary-container: #737e93;
+  --theme-error: #ffb4ab;
+  --theme-on-error: #690005;
+  --theme-error-container: #93000a;
+  --theme-on-error-container: #ffdad6;
+  --theme-warning: #fbbf24;
+  --theme-primary-fixed: #dce2f6;
+  --theme-primary-fixed-dim: #c0c6da;
+  --theme-on-primary-fixed: #151b2a;
+  --theme-on-primary-fixed-variant: #404757;
+  --theme-secondary-fixed: #dae2fa;
+  --theme-secondary-fixed-dim: #bec6dd;
+  --theme-on-secondary-fixed: #131c2d;
+  --theme-on-secondary-fixed-variant: #3e475a;
+  --theme-tertiary-fixed: #d8e3fb;
+  --theme-tertiary-fixed-dim: #bcc7de;
+  --theme-on-tertiary-fixed: #111c2d;
+  --theme-on-tertiary-fixed-variant: #3c475a;
+  --theme-on-background: #e5e2e3;
+
+  --theme-accent-sea-glass: #14b8a6;
+  --theme-text-foam: #f8fafc;
+  --theme-text-muted: #94a3b8;
+  --theme-overlay-scrim: rgba(0, 0, 0, 0.7);
+  --theme-on-media: #f8fafc;
+  --theme-hero-button-bg: rgba(0, 0, 0, 0.4);
+  --theme-hero-button-border: rgba(255, 255, 255, 0.15);
+  --theme-hero-button-bg-hover: rgba(0, 0, 0, 0.6);
+  --theme-hero-button-border-hover: rgba(255, 255, 255, 0.25);
+
+  /* Shell chrome: white-on-dark alpha by default; light themes override these
+     with dark-on-light alpha. */
+  --theme-chrome-border: rgba(255, 255, 255, 0.1);
+  --theme-chrome-surface: rgba(255, 255, 255, 0.05);
+  --theme-chrome-scrim: rgba(19, 19, 20, 0.55);
+  --theme-on-media-accent: #7fd3ff;
+  --theme-qr-ink: #0a0a0a;
+  --theme-chrome-hover: rgba(255, 255, 255, 0.1);
+  --theme-chrome-border-strong: rgba(255, 255, 255, 0.25);
+
+  --theme-radius-sm: 0.25rem;
+  --theme-radius-md: 0.375rem;
+  --theme-radius-lg: 0.5rem;
+  --theme-radius-xl: 0.75rem;
+  --theme-radius-2xl: 1rem;
+
+  --theme-spacing: 0.25rem;
+  --theme-spacing-unit: 8px;
+  --theme-spacing-micro: 4px;
+  --theme-gutter-desktop: 24px;
+  --theme-gutter-mobile: 16px;
+  --theme-margin-main: 32px;
+
+  --theme-font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --theme-font-display-hero: var(--theme-font-sans);
+  --theme-font-headline-lg: var(--theme-font-sans);
+  --theme-font-headline-md: var(--theme-font-sans);
+  --theme-font-body-lg: var(--theme-font-sans);
+  --theme-font-body-md: var(--theme-font-sans);
+  --theme-font-label-md: var(--theme-font-sans);
+  --theme-font-numeral-data: var(--theme-font-sans);
+
+  --theme-type-display-hero-size: 40px;
+  --theme-type-display-hero-leading: 48px;
+  --theme-type-display-hero-weight: 700;
+  --theme-type-display-hero-tracking: -0.02em;
+  --theme-type-headline-lg-size: 32px;
+  --theme-type-headline-lg-leading: 40px;
+  --theme-type-headline-lg-weight: 600;
+  --theme-type-headline-md-size: 24px;
+  --theme-type-headline-md-leading: 32px;
+  --theme-type-headline-md-weight: 600;
+  --theme-type-body-lg-size: 16px;
+  --theme-type-body-lg-leading: 24px;
+  --theme-type-body-lg-weight: 400;
+  --theme-type-body-md-size: 14px;
+  --theme-type-body-md-leading: 20px;
+  --theme-type-body-md-weight: 400;
+  --theme-type-label-md-size: 12px;
+  --theme-type-label-md-leading: 16px;
+  --theme-type-label-md-weight: 500;
+  --theme-type-label-md-tracking: 0.05em;
+  --theme-type-numeral-data-size: 14px;
+  --theme-type-numeral-data-leading: 20px;
+  --theme-type-numeral-data-weight: 400;
+
+  /* Layout role: the type-scale factor is owned by `data-type-scale`, not a
+     theme token. */
+  --theme-type-scale-factor: 1;
+
+  /* Easy Reading (profile accessibility toggle). */
+  --theme-reading-scale: 18px;
+  --theme-muted-foreground-reading: #d8dee9;
+
+  /* Surfaces, focus, and shell geometry. */
+  --theme-content-max: max(1440px, 75%);
+  --theme-maritime-inner: #1a2235;
+  --theme-maritime-outer: #0b1220;
+  --theme-vignette-color: rgba(0, 0, 0, 0.8);
+  --theme-focus-color: var(--theme-accent-sea-glass);
+  --theme-focus-width: 2px;
+  --theme-focus-offset: 2px;
+  --theme-shell-topbar-height: calc(var(--theme-spacing) * 16);
+  --theme-shell-main-top: calc(var(--theme-spacing) * 24);
+  --theme-shell-main-top-top: calc(var(--theme-spacing) * 36);
+  --theme-shell-main-top-tiles: calc(var(--theme-spacing) * 44);
+  --theme-shell-nav-expanded: calc(var(--theme-spacing) * 64);
+  --theme-shell-nav-collapsed: calc(var(--theme-spacing) * 20);
+  --theme-shell-content-gap: calc(var(--theme-spacing) * 8);
+  --theme-shell-bottom-nav-height: calc(var(--theme-spacing) * 24);
+  --theme-hero-height: clamp(20rem, 38vw, 26.25rem);
+  --theme-row-card-width: clamp(18rem, 30vw, 24rem);
+  --theme-search-width: 36rem;
+
+  /* Layout roles own geometry: the rail is one placement among rail/top/
+     tiles/bottom. The width is one source of truth for the rail, the top bar,
+     and the content column. */
+  --shell-nav-width: var(--theme-shell-nav-expanded);
+}
+
+/* ── Layout roles (data-* on <html>) ─────────────────────────────────────
+   Tokens are paint/type; these roles own geometry, density, motion, and
+   chrome. The boot payload stamps the attributes before first paint. */
+html[data-density="compact"] {
+  --theme-spacing: 0.2rem;
+}
+html[data-density="comfortable"] {
+  --theme-spacing: 0.25rem;
+}
+html[data-density="spacious"] {
+  --theme-spacing: 0.3rem;
+}
+
+html[data-content="wide"] {
+  --theme-content-max: max(1440px, 75%);
+}
+html[data-content="boxed"] {
+  --theme-content-max: 1200px;
+}
+
+html[data-focus="subtle"] {
+  --theme-focus-width: 2px;
+  --theme-focus-offset: 2px;
+}
+html[data-focus="bold"] {
+  --theme-focus-width: 3px;
+  --theme-focus-offset: 3px;
+}
+
+/* Card role: a landscape theme forces a 16:9 card; the default keeps each
+   media kind's poster aspect. */
+html[data-cards="landscape"] .poster-card-art {
+  aspect-ratio: 16 / 9;
+}
+
+html[data-type-scale="standard"] {
+  --theme-type-scale-factor: 1;
+}
+html[data-type-scale="large"] {
+  --theme-type-scale-factor: 1.15;
+  font-size: 18px;
+}
+
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+html[data-chrome="flat"] .shell-topbar,
+html[data-chrome="flat"] .shell-rail,
+html[data-chrome="flat"] .shell-nav-strip {
+  background-color: var(--theme-surface-container);
+  backdrop-filter: none;
 }
 
 @layer base {
@@ -353,8 +566,8 @@
     @apply bg-accent-sea-glass text-on-primary;
   }
   :focus-visible {
-    outline: 2px solid var(--color-accent-sea-glass);
-    outline-offset: 2px;
+    outline: var(--theme-focus-width) solid var(--theme-focus-color);
+    outline-offset: var(--theme-focus-offset);
   }
 }
 
@@ -362,18 +575,52 @@
 
 /* Auth + hero backdrop: deep navy radial (screen exports, `.maritime-gradient`) */
 .maritime-gradient {
-  background: radial-gradient(circle at 50% 50%, #1a2235 0%, #0b1220 100%);
+  background: radial-gradient(
+    circle at 50% 50%,
+    var(--theme-maritime-inner) 0%,
+    var(--theme-maritime-outer) 100%
+  );
 }
 
 /* Soft edge vignette for full-bleed hero surfaces */
 .vignette {
-  box-shadow: inset 0 0 150px rgba(0, 0, 0, 0.8);
+  box-shadow: inset 0 0 150px var(--theme-vignette-color);
 }
 
 /* Input focus ring — sea-glass, matches the shipped screens */
 .input-ring:focus-within {
-  box-shadow: 0 0 0 2px var(--color-accent-sea-glass);
+  box-shadow: 0 0 0 var(--theme-focus-width) var(--theme-focus-color);
   border-color: transparent;
+}
+
+/* Shell chrome alpha (design-system.md §8): these read tokens so a light
+   theme can swap white-on-dark alpha for dark-on-light alpha. */
+.chrome-border {
+  border-color: var(--theme-chrome-border);
+}
+.chrome-surface {
+  background-color: var(--theme-chrome-surface);
+}
+.chrome-scrim {
+  background-color: var(--theme-chrome-scrim);
+}
+.qr-ink {
+  color: var(--theme-qr-ink);
+}
+.hero-stage {
+  height: var(--theme-hero-height);
+}
+.row-card {
+  width: var(--theme-row-card-width);
+}
+.topbar-search {
+  max-width: var(--theme-search-width);
+}
+.chrome-hover:hover {
+  background-color: var(--theme-chrome-hover);
+}
+.chrome-hover-border:hover {
+  border-color: var(--theme-chrome-border-strong);
 }
 
 /* Page content column: fills the shell's content area up to a comfortable
@@ -382,7 +629,53 @@
 .content-main {
   margin-inline: auto;
   width: 100%;
-  max-width: max(1440px, 75%);
+  max-width: var(--theme-content-max);
+}
+
+/* Shell layout roles — one source of truth for the rail width, the top-bar
+   offset, and the content column. A theme changes the variables, never the
+   components. */
+.shell-topbar {
+  left: 0;
+  height: var(--theme-shell-topbar-height);
+}
+.shell-nav-strip {
+  top: var(--theme-shell-topbar-height);
+}
+.hero-action {
+  border-color: var(--theme-hero-button-border);
+  background-color: var(--theme-hero-button-bg);
+}
+.hero-action:hover {
+  border-color: var(--theme-hero-button-border-hover);
+  background-color: var(--theme-hero-button-bg-hover);
+}
+.shell-rail {
+  width: var(--shell-nav-width);
+}
+.shell-main {
+  padding-bottom: var(--theme-shell-bottom-nav-height);
+  padding-top: var(--theme-shell-main-top);
+}
+html[data-nav="rail"] {
+  --shell-nav-width: var(--theme-shell-nav-expanded);
+}
+html[data-nav="rail"][data-nav-collapsed="true"] {
+  --shell-nav-width: var(--theme-shell-nav-collapsed);
+}
+@media (min-width: 1024px) {
+  html[data-nav="rail"] .shell-topbar {
+    left: var(--shell-nav-width);
+  }
+  html[data-nav="rail"] .shell-main {
+    padding-inline-start: calc(var(--shell-nav-width) + var(--theme-shell-content-gap));
+  }
+  html[data-nav="top"] .shell-main {
+    padding-top: var(--theme-shell-main-top-top);
+  }
+  html[data-nav="tiles"] .shell-main {
+    padding-top: var(--theme-shell-main-top-tiles);
+  }
 }
 
 /* Hide scrollbars on horizontal strips while keeping them scrollable */
@@ -393,38 +686,12 @@
   display: none;
 }
 
-/* Grandparent / easy-reading mode (16) — scales all rem text + bumps contrast */
+/* Easy Reading — scales all rem text + bumps contrast (profile a11y toggle). */
 html[data-reading="on"] {
-  font-size: 18px;
+  font-size: var(--theme-reading-scale);
 }
 html[data-reading="on"] body {
-  --muted-foreground: #d8dee9;
-}
-
-/* Persona shell: the grandparent persona forces the readable
-   type scale + contrast (independent of the Easy Reading toggle), and the
-   tile nav replaces the rail. */
-html[data-persona="grandparent"] {
-  font-size: 18px;
-}
-html[data-persona="grandparent"] body {
-  --muted-foreground: #e7edf5;
-}
-/* A thicker, unmissable focus ring for the grandparent shell. */
-html[data-persona="grandparent"] :focus-visible {
-  outline: 3px solid #7fd3ff;
-  outline-offset: 2px;
-}
-
-/* Kid shell: a warm, playful glow behind the content so the fun tiles read as
-   intentional rather than the standard dark chrome with bigger buttons. */
-html[data-persona="kid"] body {
-  background-color: #1b1030;
-  background-image:
-    radial-gradient(at 15% 8%, rgba(255, 138, 199, 0.28), transparent 45%),
-    radial-gradient(at 85% 12%, rgba(120, 200, 255, 0.28), transparent 45%),
-    radial-gradient(at 50% 92%, rgba(160, 255, 180, 0.22), transparent 50%);
-  background-attachment: fixed;
+  --theme-muted-foreground: var(--theme-muted-foreground-reading);
 }
 
 /* design-system.md §8/§13: respect reduced-motion globally — no exceptions. */

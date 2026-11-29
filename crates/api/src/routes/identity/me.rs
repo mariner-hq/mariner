@@ -19,6 +19,7 @@ use utoipa::ToSchema;
 pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/me/profile", put(update_profile))
+        .route("/api/v1/me/theme", put(set_theme))
         .route("/api/v1/me/password", put(change_password))
         .route("/api/v1/me/preferences", get(get_preferences))
         .route(
@@ -79,6 +80,40 @@ async fn update_profile(
             &req.display_name,
             req.avatar_key.as_deref(),
         )
+        .await?;
+    Ok(Json(dto::ProfileResponse::from_profile(&profile)))
+}
+
+/// Choose the caller's own appearance theme. `null` clears the override and
+/// falls back to the persona preset / system default.
+#[derive(Debug, Deserialize, ToSchema)]
+pub(crate) struct UpdateThemeRequest {
+    /// Catalog theme id, or `null` to use the persona/system default.
+    theme_id: Option<String>,
+}
+
+/// Set the caller's per-user theme override.
+#[utoipa::path(
+    put,
+    path = "/api/v1/me/theme",
+    request_body = UpdateThemeRequest,
+    responses(
+        (status = 200, description = "Theme selection saved", body = dto::ProfileResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 404, description = "Profile not found"),
+        (status = 422, description = "Unknown or unresolvable theme", body = ErrorBody),
+        (status = 500, description = "Database failure"),
+    ),
+    tag = "me"
+)]
+async fn set_theme(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Json(req): Json<UpdateThemeRequest>,
+) -> Result<Json<dto::ProfileResponse>, ApiError> {
+    let profile = state
+        .theme_service
+        .select_for_profile(auth.profile.id.clone(), auth.id(), req.theme_id.as_deref())
         .await?;
     Ok(Json(dto::ProfileResponse::from_profile(&profile)))
 }

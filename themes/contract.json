@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "defaultId": "mariner-dark",
+  "limits": {
+    "manifestBytes": 65536,
+    "idBytes": 64,
+    "tokenKeyBytes": 64,
+    "tokenCount": 512,
+    "tokenValueBytes": 512,
+    "extendsDepth": 8,
+    "importBodyBytes": 98304,
+    "cssBytes": 16384
+  },
+  "layoutRoles": [
+    "nav",
+    "navSet",
+    "targets",
+    "density",
+    "content",
+    "hero",
+    "cards",
+    "motion",
+    "chrome",
+    "focus",
+    "typeScale"
+  ],
+  "layoutOwnedTokens": [
+    "spacing",
+    "content-max",
+    "focus-width",
+    "focus-offset",
+    "type-scale-factor"
+  ],
+  "forbiddenValueParts": [
+    "url(",
+    "expression(",
+    "@import",
+    "javascript:",
+    "/*",
+    "*/",
+    "image-set(",
+    "//"
+  ],
+  "enums": {
+    "nav": [
+      "rail",
+      "top",
+      "tiles",
+      "bottom"
+    ],
+    "navSet": [
+      "full",
+      "simple",
+      "kid"
+    ],
+    "targets": [
+      "standard",
+      "large"
+    ],
+    "density": [
+      "compact",
+      "comfortable",
+      "spacious"
+    ],
+    "content": [
+      "wide",
+      "boxed"
+    ],
+    "hero": [
+      "cinema",
+      "simple",
+      "none"
+    ],
+    "cards": [
+      "poster",
+      "landscape"
+    ],
+    "motion": [
+      "full",
+      "reduced"
+    ],
+    "chrome": [
+      "glass",
+      "flat"
+    ],
+    "focus": [
+      "subtle",
+      "bold"
+    ],
+    "typeScale": [
+      "standard",
+      "large"
+    ]
+  }
+}

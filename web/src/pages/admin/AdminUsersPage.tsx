@@ -13,21 +13,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAdminUsers, useDeleteUser, useLastActiveByUser } from "@/hooks/use-admin-users";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
+import { profileKindLabel } from "@/features/profile/lib/kind-label";
 import { formatDate, formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { AddUserDialog } from "@/pages/admin/users/AddUserDialog";
 import type { components } from "@/types/api";
 
 type UserResponse = components["schemas"]["UserResponse"];
-
-function kindLabel(kind: string): string {
-  const labels: Record<string, string> = {
-    standard: strings.profile.kinds.standard,
-    kid: strings.profile.kinds.kid,
-    grandparent: strings.profile.kinds.grandparent,
-  };
-  return labels[kind] ?? kind;
-}
 
 /** Admin user list — roles, content limits, edit/delete. */
 export function AdminUsersPage() {
@@ -134,7 +126,7 @@ export function AdminUsersPage() {
                         {user.is_admin ? strings.admin.users.admin : strings.admin.users.standard}
                       </Badge>
                       {user.profile.kind !== "standard" && (
-                        <Badge variant="outline">{kindLabel(user.profile.kind)}</Badge>
+                        <Badge variant="outline">{profileKindLabel(user.profile.kind)}</Badge>
                       )}
                     </span>
                   </TableCell>

@@ -2,29 +2,39 @@ import { memo } from "react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Shield } from "lucide-react";
 import { BOTTOM_NAV, isActive, type NavItem } from "@/components/shell/ShellNav";
+import { useTheme } from "@/features/theming/hooks/use-theme";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-/** Mobile bottom nav — the active shell's nav subset + Admin (11). Persona
- *  shells pass their own (smaller, persona-appropriate) nav so the mobile bar
- *  matches the desktop tiles. */
+/** Mobile bottom nav — the shell's nav subset + Admin (11). When the theme's
+ *  nav role is `bottom`, the same bar is the primary navigation at every
+ *  breakpoint and follows the theme's `navSet`; the `targets` role grows the
+ *  tap targets for kid/grandparent packs. */
 export const ShellBottomNav = memo(function ShellBottomNav({
   isAdmin,
+  primary = false,
   items = BOTTOM_NAV,
-  largeTargets = false,
 }: {
   isAdmin: boolean;
+  primary?: boolean;
   items?: readonly NavItem[];
-  largeTargets?: boolean;
 }) {
   const { pathname } = useLocation();
+  const theme = useTheme();
+  const largeTargets = theme?.layout.targets === "large";
   const adminActive = isActive(pathname, "/admin");
   const itemClass = cn(
     "flex flex-col items-center justify-center rounded-lg transition-transform active:scale-90",
     largeTargets ? "h-14 w-20" : "h-12 w-16",
   );
   return (
-    <nav className="fixed bottom-0 left-0 z-40 flex w-full items-center justify-around rounded-t-xl border-t border-outline-variant bg-surface-container-high px-gutter-mobile py-2 shadow-lg lg:hidden">
+    <nav
+      aria-label={strings.shell.primaryNav}
+      className={cn(
+        "scrollbar-hidden fixed bottom-0 left-0 z-40 flex w-full items-center justify-around gap-1 overflow-x-auto rounded-t-xl border-t border-outline-variant bg-surface-container-high px-gutter-mobile py-2 shadow-lg",
+        !primary && "lg:hidden",
+      )}
+    >
       {items.map(({ to, label, icon: Icon }) => {
         const active = isActive(pathname, to);
         return (

@@ -2,8 +2,9 @@ import { memo } from "react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Home, Shield } from "lucide-react";
 import { AdminSidebarNav } from "@/components/admin/AdminSidebarNav";
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
-import { isActive, PRIMARY_NAV, RailLink } from "@/components/shell/ShellNav";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
+import { isActive, navFor, RailLink } from "@/components/shell/ShellNav";
+import { useTheme } from "@/features/theming/hooks/use-theme";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -21,16 +22,15 @@ export const ShellRail = memo(function ShellRail({
   collapsed: boolean;
 }) {
   const { pathname } = useLocation();
+  const theme = useTheme();
+  const items = navFor(theme?.layout.navSet);
+  const large = theme?.layout.targets === "large";
   const inAdmin = isAdmin && isActive(pathname, "/admin");
 
   return (
     <nav
       id="shell-rail"
-      className={cn(
-        "fixed bottom-0 left-0 top-0 z-40 hidden flex-col border-r border-white/10 bg-surface-container-low/30 backdrop-blur-xl lg:flex",
-        collapsed ? "w-20" : "w-64",
-        "transition-width duration-300 ease-out",
-      )}
+      className="shell-rail chrome-border fixed bottom-0 left-0 top-0 z-40 hidden flex-col border-r chrome-scrim backdrop-blur-xl transition-width duration-300 ease-out lg:flex"
     >
       {/* Brand lockup — the rail's own header row. The mark is oversized on
           purpose (roughly double the pre-revamp size) with a taller row so
@@ -45,7 +45,7 @@ export const ShellRail = memo(function ShellRail({
           collapsed ? "justify-center" : "gap-2.5 px-gutter-desktop",
         )}
       >
-        <MarinerLogo size={collapsed ? 48 : 64} aria-hidden="true" />
+        <MarinerMark size={collapsed ? 48 : 64} aria-hidden="true" />
         {!collapsed && (
           <span className="truncate text-headline-md font-headline-md font-bold text-accent-sea-glass">
             {strings.brand.name}
@@ -57,14 +57,14 @@ export const ShellRail = memo(function ShellRail({
         <AdminSidebarNav collapsed={collapsed} />
       ) : (
         <div className="scrollbar-hidden min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-2">
-          {PRIMARY_NAV.map((item) => (
-            <RailLink key={item.to} {...item} collapsed={collapsed} />
+          {items.map((item) => (
+            <RailLink key={item.to} {...item} collapsed={collapsed} large={large} />
           ))}
         </div>
       )}
 
       {isAdmin && (
-        <div className="shrink-0 border-t border-white/10 px-4 py-2.5">
+        <div className="chrome-border shrink-0 border-t px-4 py-2.5">
           {inAdmin ? (
             <RailLink to="/" label={strings.admin.backToHome} icon={Home} collapsed={collapsed} />
           ) : (

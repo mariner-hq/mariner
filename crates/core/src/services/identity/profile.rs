@@ -92,6 +92,7 @@ impl ProfileService {
                         display_name: display_name.to_owned(),
                         kind: ProfileKind::Standard,
                         avatar_key: None,
+                        theme_id: None,
                         max_content_rating: None,
                         created_at: now,
                         updated_at: now,

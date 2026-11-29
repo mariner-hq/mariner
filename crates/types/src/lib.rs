@@ -18,6 +18,8 @@ mod normalize;
 pub mod probe;
 pub mod providers;
 pub mod subtitle;
+pub mod theme;
+pub mod theme_contract;
 
 pub use content_restriction::ContentRestriction;
 pub use domain::*;
@@ -32,6 +34,8 @@ pub use normalize::normalize_name;
 pub use probe::{
     classify_chapter, ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo,
 };
+pub use theme::*;
+pub use theme_contract::{contract, default_theme_id, ThemeContract, ThemeLimits};
 
 /// Errors raised while parsing or validating shared data types.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

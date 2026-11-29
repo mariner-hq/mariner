@@ -18,8 +18,9 @@ mariner.toml
 .gitattributes
 
 # Docs / agent files — not part of the build context (the image embeds
-# migrations at compile time, so only Cargo.toml, Cargo.lock,
-# rust-toolchain.toml, crates/, migrations/ and web/ are needed).
+# migrations and built-in themes at compile time, so only Cargo.toml,
+# Cargo.lock, rust-toolchain.toml, crates/, migrations/, themes/ and web/ are
+# needed).
 docs/
 .agents/
 bin/

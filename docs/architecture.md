@@ -859,7 +859,7 @@ probe/enrich; it now also shows honest per-phase elapsed (Part 3).
 
 > **Update (2026-08-24):** the separate Enrich action/`useEnrichShow` hook was **removed**. `missing_metadata`/`needs_review`/`fallback` show rows now render through the same shared `ResolveMetadataDialog` ("Fix metadata") as media items, `kind: "show"`; the `POST /shows/{id}/enrich` batch endpoint remains for the programmatic/scan path.
 
-- **Profiles (MAR-155, 2026-10-03):** `profiles` (1:1 with `users`, `UNIQUE(user_id)`) and `profile_preferences` (composite PK `(profile_id, key)`, JSON value) are described in the ERD above and in ADR-072. The migration drops `users.max_content_rating` — the content ceiling moved to the profile and is enforced by the existing parental pushdown (nothing else about enforcement changed). The owner edits only name/avatar; `kind` and the ceiling are admin-only. **ERD drift note:** the diagram above predates `media_item_images`, `tv_show_images`, `tv_season_images`, `people_images`, `media_markers`, and `marker_analysis` — all shipped tables documented in the bullets above and §10; the ERD is a projection of the core auth/media graph, and those tables join it when the diagram is next regenerated.
+- **Profiles (MAR-155, 2026-10-03):** `profiles` (1:1 with `users`, `UNIQUE(user_id)`) and `profile_preferences` (composite PK `(profile_id, key)`, JSON value) are described in the ERD above and in ADR-072. The migration drops `users.max_content_rating` — the content ceiling moved to the profile and is enforced by the existing parental pushdown (nothing else about enforcement changed). The owner edits display name, avatar, and theme; `kind` and the ceiling are admin-only. **Appearance tables (MAR-149, ADR-089):** `themes(id TEXT PK, manifest_json, created_at, updated_at)` stores uploaded packages (name/description live only inside the validated manifest); `theme_state(id TEXT PK = 'active', active_theme_id, enabled, updated_at)` is the single system default plus the admin kill switch; `profiles.theme_id` is the nullable per-user override. None is a foreign key because built-in theme ids are embedded in the binary, not rows. **ERD drift note:** the diagram above predates `media_item_images`, `tv_show_images`, `tv_season_images`, `people_images`, `media_markers`, `marker_analysis`, and the appearance pair `themes`/`theme_state` — all shipped tables documented in this bullet and the bullets above/§10; the ERD is a projection of the core auth/media graph, and those tables join it when the diagram is next regenerated.
 - **Hidden preferences + onboarding tour (MAR-097, 2026-10-09):** the preference registry supports a `hidden` flag (ADR-076). A hidden preference is stored, validated, and transported so the client can read it, but the settings UI never renders it as a control. The first such key is `onboarding.tour_completed` (Bool, default off) — account-scoped (one profile per account) first-run tour state. The tour is a self-contained walkthrough of mock UI (no live-DOM anchoring, no positioning dependency), so it runs on any home state including an empty library; see ADR-076.
 
 ---
@@ -982,6 +982,26 @@ first, then a `/api/*` catch-all returns the standard JSON 404 for unmatched
 API paths (never index.html), then the `ServeDir` fallback serves the SPA.
 A missing `web/dist/index.html` is a startup warning, not a failure -- a dev
 workflow runs the Vite dev server instead, which proxies `/api` to the binary.
+
+**Appearance theme boot (MAR-149 / ADR-089):** appearance is one declarative
+package in `themes/*.json` (embedded in the binary with `include_str!`), not
+per-persona components. `ThemeRegistry` in
+`crates/core/src/services/theme/` resolves the `extends` chain and exposes the
+catalog plus the default package. `GET /api/v1/theme/boot.js` is a public,
+render-blocking, same-origin script linked before the SPA module in
+`web/index.html`; it sets every `--theme-*` custom property and the layout
+`data-*` roles on `<html>` before first paint, then exposes the manifest on
+`window.__MARINER_THEME__`. Tokens in `web/src/index.css` are declared as
+`var(--theme-*)`, so an override repaints and rescales the UI without touching
+a component. `GET /api/v1/themes` is the authenticated catalog. Uploaded
+packages live in `themes` and the single active selection plus kill switch in
+`theme_state`; admins import/activate/delete and toggle the engine through
+`/api/v1/admin/themes/*`, all writes through the WriteActor. Boot resolves
+`profile.theme_id` first, then `profile.kind` to the `kid`/`grandparent`
+package, then the active package; a 1.5 s timeout falls back to the embedded
+default. Disabling the engine pins every viewer to that default. The optional
+power-CSS layer remains deferred (see
+[`docs/features/theming.md`](features/theming.md)).
 
 **OpenAPI spec pipeline (MAR-074 / ADR-028/031):** the spec is a compile-time
 utoipa constant. `bin/gen-openapi.sh` runs `mariner --dump-openapi` to write

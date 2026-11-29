@@ -12,6 +12,8 @@ pub struct ProfileResponse {
     pub kind: String,
     /// Built-in avatar key; null renders initials.
     pub avatar_key: Option<String>,
+    /// Per-user theme override; null = persona preset / system default.
+    pub theme_id: Option<String>,
     /// Admin-set content ceiling; null = unrestricted. Read-only for the
     /// profile owner.
     pub max_content_rating: Option<String>,
@@ -27,6 +29,7 @@ impl ProfileResponse {
             display_name: profile.display_name.clone(),
             kind: profile.kind.as_str().to_owned(),
             avatar_key: profile.avatar_key.clone(),
+            theme_id: profile.theme_id.clone(),
             max_content_rating: profile.max_content_rating.clone(),
             created_at: profile.created_at,
             updated_at: profile.updated_at,

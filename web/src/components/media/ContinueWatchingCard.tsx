@@ -92,7 +92,7 @@ export function ContinueWatchingCard({ item, context, progress, onClick, onPlay,
                 event.stopPropagation();
                 onPlay();
               }}
-              className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent-sea-glass/20 text-accent-sea-glass shadow-lg backdrop-blur-md transition-all hover:bg-accent-sea-glass hover:text-on-primary"
+              className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full bg-overlay-scrim/60 text-on-media shadow-lg backdrop-blur-md transition-all hover:bg-accent-sea-glass hover:text-on-primary"
             >
               <Play className="h-6 w-6 fill-current" />
             </button>
