@@ -63,8 +63,7 @@ pub async fn health_live() -> Json<HealthResponse> {
 pub async fn health_ready(
     State(state): State<crate::AppState>,
 ) -> Result<Json<HealthResponse>, ApiError> {
-    sqlx::query("SELECT 1")
-        .execute(&state.pool)
+    mariner_core::ping(&state.pool)
         .await
         .map_err(|e| ApiError::ServiceUnavailable(format!("database not ready: {e}")))?;
     mariner_core::external::check_external_tools()

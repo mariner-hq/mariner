@@ -119,7 +119,7 @@ pub enum WritePriority {
 /// Both lanes are **bounded**; producers await the send, so a scan/enrichment
 /// burst applies backpressure instead of growing memory without bound. The
 /// high lane is for user-initiated work (a request is waiting), the low lane
-/// for background work. See ADR-103.
+/// for background work.
 #[derive(Clone, Debug)]
 pub struct WriteActorHandle {
     high_prio: mpsc::Sender<WriteCommand>,

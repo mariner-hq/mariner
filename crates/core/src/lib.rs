@@ -22,6 +22,8 @@ pub mod boot {
     };
 }
 pub use config::store as config_store;
+/// Cheap DB liveness probe for readiness routes (API-visible, not binary-only).
+pub use mariner_db::maintenance::ping;
 #[cfg(test)]
 mod db_init_tests;
 pub mod events;

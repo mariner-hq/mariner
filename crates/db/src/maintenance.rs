@@ -5,6 +5,15 @@ use crate::write_actor::{WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
+/// A cheap liveness probe used by readiness checks.
+pub async fn ping(pool: &SqlitePool) -> Result<(), ModelError> {
+    sqlx::query("SELECT 1")
+        .execute(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
+
 /// Run SQLite's fast integrity check. Called once at startup before serving;
 /// a non-`ok` result means the database is not safe to serve.
 pub async fn quick_check(pool: &SqlitePool) -> Result<(), ModelError> {
@@ -52,6 +61,7 @@ mod tests {
     #[tokio::test]
     async fn integrity_checks_run_against_a_fresh_database() {
         let db = test_db().await;
+        ping(&db.pool).await.expect("ping");
         quick_check(&db.pool).await.expect("quick_check");
         checkpoint_wal(&db.pool).await.expect("checkpoint");
     }
