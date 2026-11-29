@@ -5,8 +5,9 @@
 # job calls the same `scripts/verify/*.sh` entry point a contributor runs
 # locally, so CI and local verification cannot drift.
 #
-# Compilation is duplicated across the Rust jobs by design (this repository is
-# public; wall-clock and cache clarity are worth more than runner minutes).
+# Compilation is duplicated across the Rust jobs by design: wall-clock and
+# cache clarity are worth more than runner minutes. Runner policy depends on
+# repository visibility; see AGENTS.md and the production-excellence plan §3.8.
 # Swatinem/rust-cache shares the cargo registry; each job still owns its target
 # directory.
 

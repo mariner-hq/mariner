@@ -49,7 +49,8 @@ docs/
   features/        -- feature deep-dives (parental-controls, guest-sharing, ...)
   plans/           -- active plans; shipped plans go to plans/archive/
 .agents/
-  context.md    -- living codebase state, updated after every task
+  context.md    -- agent-local working state (gitignored); the tracked record is
+                   tasks/TASKS.md + tasks/COMPLETED.md and the ADR index
   decisions/    -- one architecture decision (ADR) per file; index in
                    decisions/README.md, founding premise in
                    decisions/founding-premise.md
@@ -89,7 +90,8 @@ and can be run alone. Use
 as its own job through the same scripts.
 
 ## Before writing any code
-1. Read `.agents/context.md` -- current codebase state
+1. Check `.agents/context.md` if present (agent-local, gitignored); the tracked state is
+   `.agents/tasks/TASKS.md` + the ADR index.
 2. Read `.agents/decisions/README.md` (generated index) then the ADRs whose
    **Area** matches the task -- architecture decisions, follow without
    exception. ADRs use a fixed front-matter + `## Rule` / `## Enforcement`
@@ -236,7 +238,8 @@ note in `## Enforcement`. Policy ADRs are binding but reviewed, not CI-gated.
   new offenders fail.
 
 ## After completing a task
-- Update `.agents/context.md` with current state (terse, no bloat)
+- If you keep a local `.agents/context.md`, update it; the tracked record is TASKS.md/
+  COMPLETED.md and the ADR index.
 - Move the finished task to `.agents/tasks/COMPLETED.md`
 - If you added/changed an ADR: run
   `python3 scripts/adr/adr.py index --write` and make sure its guard passes
