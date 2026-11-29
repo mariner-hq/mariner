@@ -51,6 +51,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Errors from the remux service layer (wraps runner + fs errors).
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum RemuxError {
     /// A filesystem operation failed (create dir, read dir, remove file).
     #[error("remux io error: {0}")]

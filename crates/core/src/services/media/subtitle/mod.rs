@@ -126,6 +126,7 @@ fn sanitize_download_id(id: &str) -> String {
 
 /// Errors from the subtitle service layer.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum SubtitleServiceError {
     /// The media item does not exist in the database.
     #[error("media item not found: {0}")]

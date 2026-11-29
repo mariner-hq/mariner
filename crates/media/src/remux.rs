@@ -13,6 +13,7 @@ use crate::transcode::{anchored_input, TRANSCODER};
 
 /// Errors from a single remux subprocess run.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RemuxRunError {
     /// The transcoder executable was not found on `PATH`.
     #[error("transcoder not found: {0}")]

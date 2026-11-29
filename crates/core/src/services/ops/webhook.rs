@@ -25,6 +25,7 @@ pub const WEBHOOK_RETRY_BASE_DELAY_SECS: u64 = 1;
 
 /// Errors from the webhook service.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum WebhookError {
     /// A repository error surfaced by the underlying query.
     #[error(transparent)]

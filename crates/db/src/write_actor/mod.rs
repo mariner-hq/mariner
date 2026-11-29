@@ -58,6 +58,7 @@ type CompanyMember<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
 
 /// Errors from the WriteActor.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum WriteError {
     /// A repository/domain-model error.
     #[error(transparent)]

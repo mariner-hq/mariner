@@ -38,6 +38,7 @@ use std::sync::{Arc, Mutex};
 
 /// Errors from the scanner engine.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ScanError {
     /// The library's root path does not exist or is not a directory.
     #[error("invalid path for library '{library_name}': {path} is {reason}")]
@@ -448,6 +449,27 @@ mod tests {
     use std::os::unix::fs::symlink;
     use std::os::unix::fs::PermissionsExt;
     use tempfile::TempDir;
+
+    #[test]
+    fn scan_error_display_is_stable() {
+        assert_eq!(
+            ScanError::InvalidLibraryPath {
+                library_name: "Movies".into(),
+                path: "/nope".into(),
+                reason: "does not exist".into(),
+            }
+            .to_string(),
+            "invalid path for library 'Movies': /nope is does not exist"
+        );
+        assert_eq!(
+            ScanError::DatabaseError("disk full".into()).to_string(),
+            "database error: disk full"
+        );
+        assert_eq!(
+            ScanError::FsError("permission denied".into()).to_string(),
+            "filesystem error: permission denied"
+        );
+    }
 
     /// Helper: create a library in the DB and return it.
     async fn create_library(

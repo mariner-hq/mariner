@@ -130,6 +130,7 @@ pub struct ServingRequest<'a> {
 
 /// Errors specific to the streaming capability.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StreamError {
     /// The item does not exist in the database.
     #[error("media item not found: {0}")]

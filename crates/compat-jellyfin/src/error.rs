@@ -12,6 +12,7 @@ use thiserror::Error;
 
 /// An adapter-level failure.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum AdapterError {
     /// No or invalid access token.
     #[error("authentication required")]
@@ -130,6 +131,9 @@ impl From<ModelError> for AdapterError {
             | ModelError::InvalidId(_)
             | ModelError::InvalidModel(_) => AdapterError::Unprocessable("invalid request".into()),
             ModelError::DatabaseError(detail) => AdapterError::Internal(detail),
+            // `ModelError` is `#[non_exhaustive]`; an unmapped variant is a
+            // server-side condition, so default to 500 (detail logged only).
+            other => AdapterError::Internal(other.to_string()),
         }
     }
 }
@@ -152,6 +156,7 @@ impl From<ServiceError> for AdapterError {
             ServiceError::WriteActorNotConfigured
             | ServiceError::ItemServiceNotConfigured
             | ServiceError::TrickplayPoolNotConfigured => AdapterError::Internal(error.to_string()),
+            other => AdapterError::Internal(other.to_string()),
         }
     }
 }
@@ -167,6 +172,7 @@ impl From<ImageServiceError> for AdapterError {
             ImageServiceError::Client(detail) | ImageServiceError::Write(detail) => {
                 AdapterError::Internal(detail)
             }
+            other => AdapterError::Internal(other.to_string()),
         }
     }
 }
@@ -176,6 +182,27 @@ impl From<StreamError> for AdapterError {
         match error {
             StreamError::ItemNotFound(_) | StreamError::FileMissing(_) => AdapterError::NotFound,
             StreamError::DatabaseError(detail) => AdapterError::Internal(detail),
+            other => AdapterError::Internal(other.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adapter_error_display_is_stable() {
+        assert_eq!(
+            AdapterError::Unauthorized.to_string(),
+            "authentication required"
+        );
+        assert_eq!(AdapterError::BadRequest("bad".into()).to_string(), "bad");
+        assert_eq!(AdapterError::NotFound.to_string(), "not found");
+        // `Display` carries the raw detail; `client_message` is what redacts it.
+        assert_eq!(
+            AdapterError::Internal("secret".into()).to_string(),
+            "secret"
+        );
     }
 }

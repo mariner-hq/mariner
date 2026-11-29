@@ -63,6 +63,7 @@ pub struct QueueRecoveryReport {
 
 /// Errors from the queue. Mapped to HTTP statuses by the API layer.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum QueueError {
     #[error("job not found: {0}")]
     NotFound(String),

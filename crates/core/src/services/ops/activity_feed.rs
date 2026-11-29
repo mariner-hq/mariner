@@ -25,6 +25,7 @@ pub const ACTIVITY_FEED_MAX_ROWS: i64 = 10_000;
 
 /// Errors from the activity-feed service.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum ActivityFeedError {
     /// A repository error surfaced by the underlying query.
     #[error(transparent)]

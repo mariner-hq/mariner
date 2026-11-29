@@ -4,6 +4,7 @@ use thiserror::Error;
 
 /// Errors from a single subtitle provider.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SubtitleProviderError {
     /// The query produced no results.
     #[error("not found: {0}")]
@@ -24,6 +25,7 @@ pub enum SubtitleProviderError {
 
 /// Errors from the subtitle gateway.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SubtitleGatewayError {
     /// No subtitle provider is configured (or the feature is disabled).
     #[error("no subtitle provider configured")]

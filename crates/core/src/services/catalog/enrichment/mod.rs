@@ -120,6 +120,7 @@ fn enrichment_counters_for(
 
 /// Errors specific to the enrichment pipeline.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum EnrichmentError {
     /// A repository/domain-model error.
     #[error(transparent)]

@@ -40,6 +40,7 @@ pub use theme_contract::{contract, default_theme_id, ThemeContract, ThemeLimits}
 
 /// Errors raised while parsing or validating shared data types.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum TypeError {
     /// The provided string is not a valid UUID identifier.
     ///
@@ -51,4 +52,21 @@ pub enum TypeError {
     /// The provided library type string is invalid.
     #[error("invalid library type: {0}")]
     InvalidLibraryType(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn type_error_display_is_stable() {
+        assert_eq!(
+            TypeError::InvalidId("abc".into()).to_string(),
+            "not a valid UUID identifier: abc"
+        );
+        assert_eq!(
+            TypeError::InvalidLibraryType("bad".into()).to_string(),
+            "invalid library type: bad"
+        );
+    }
 }

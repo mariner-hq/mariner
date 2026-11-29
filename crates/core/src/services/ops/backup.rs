@@ -17,6 +17,7 @@ use thiserror::Error;
 
 /// Errors from the backup service.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum BackupError {
     /// A repository error surfaced by the underlying query.
     #[error(transparent)]

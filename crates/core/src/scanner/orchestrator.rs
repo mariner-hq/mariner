@@ -33,6 +33,7 @@ use thiserror::Error;
 
 /// Errors from scan orchestration.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum ScanOrchestratorError {
     /// A scan pipeline is already running for this library.
     #[error("a scan is already running for this library")]

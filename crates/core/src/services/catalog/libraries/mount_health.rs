@@ -134,6 +134,7 @@ impl Default for MountHealthConfig {
 
 /// Why a probe could not confirm the mount is readable.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MountProbeError {
     /// The probe did not finish inside [`MountHealthConfig::probe_timeout`].
     #[error("probe timed out after {0:?}")]
@@ -148,6 +149,7 @@ pub enum MountProbeError {
 
 /// The error returned when a library's mount is not available.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MountError {
     /// The circuit is open for this library. Carries the cached failure reason
     /// (never a fresh syscall — the caller must fail fast).

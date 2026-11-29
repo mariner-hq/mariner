@@ -332,6 +332,7 @@ impl Drop for TranscodeSession {
 
 /// Errors that can occur when spawning or running a transcode subprocess.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TranscodeError {
     /// The transcoder executable was not found on `PATH`.
     #[error("transcoder not found: {0}")]
@@ -807,6 +808,27 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transcode_error_display_is_stable() {
+        assert_eq!(
+            TranscodeError::TranscoderNotFound("ffmpeg".into()).to_string(),
+            "transcoder not found: ffmpeg"
+        );
+        assert_eq!(
+            TranscodeError::TranscodeFailed {
+                status: "exit status: 1".into(),
+                stderr: "bad input".into(),
+            }
+            .to_string(),
+            "transcode failed (exit exit status: 1): bad input"
+        );
+        assert_eq!(
+            TranscodeError::SpawnError("io error".into()).to_string(),
+            "failed to spawn transcoder: io error"
+        );
+        assert_eq!(TranscodeError::Cancelled.to_string(), "transcode cancelled");
+    }
 
     #[test]
     fn anchor_escapes_and_download_input() {

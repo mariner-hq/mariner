@@ -13,6 +13,7 @@ use thiserror::Error;
 
 /// Errors from a marker extraction subprocess.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum MarkerExtractError {
     /// `ffmpeg` was not found on `PATH`.
     #[error("ffmpeg not found on PATH")]

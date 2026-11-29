@@ -50,6 +50,7 @@ use crate::ProviderMetadata;
 
 /// Errors that can occur when importing or exporting NFO files.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NfoError {
     /// The NFO file is malformed XML or does not follow the expected schema.
     #[error("malformed NFO XML: {0}")]

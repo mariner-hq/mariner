@@ -42,6 +42,7 @@ pub const JOB_KIND: &str = "marker_analysis";
 
 /// Errors from the marker service.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum MarkerServiceError {
     #[error(transparent)]
     Model(#[from] ModelError),

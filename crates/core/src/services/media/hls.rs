@@ -256,6 +256,7 @@ impl HlsSessionOwner {
 
 /// Errors from the HLS service layer.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum HlsServiceError {
     /// The underlying HLS/ffmpeg layer returned an error.
     #[error(transparent)]
