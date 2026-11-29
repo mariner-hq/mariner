@@ -47,8 +47,8 @@ use mariner_core::services::{
     PartyService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool, ProfileService,
     QueueService, RemuxService, ScheduleService, SchedulerService, SearchService, SettingsService,
     ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService,
-    SystemService, ThemeRegistry, ThemeService, TranscodeService, TrickplayService,
-    TrickplayWorkerPool, UserService, WebhookService,
+    SystemService, TechnicalInfoService, ThemeRegistry, ThemeService, TranscodeService,
+    TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
 };
 use mariner_core::Mechanism;
 use sqlx::SqlitePool;
@@ -546,8 +546,11 @@ pub struct AppState {
     /// Process-wide Prometheus registry. One instance per server: the HTTP
     /// middleware records into it and `GET /api/v1/metrics` encodes it.
     pub metrics: Arc<mariner_core::metrics::Metrics>,
-    /// Item browsing: paginated listings and detail with enrichment.
+    /// Item browsing: paginated listings with enrichment.
     pub browse_service: BrowseService,
+    /// Technical info: an item's probed container/codec data plus lazy probe
+    /// requests.
+    pub technical_info_service: TechnicalInfoService,
     /// Per-library mount circuit breaker, shared by browse and the scan
     /// orchestrator. `None` in tests and compatibility shims.
     pub mount_health: Option<mariner_core::services::MountHealth>,
@@ -675,7 +678,8 @@ pub struct AppState {
     /// defaults in [`AppState::new`]; the binary replaces it with the
     /// config-backed instance via [`AppState::with_system_service`].
     pub system_service: SystemService,
-    /// Media-item deletion (DB teardown + cache collection).
+    /// Media-item detail (single-item enrichment, trailers/companies, episode
+    /// artwork fallback) and deletion (DB teardown + cache collection).
     pub item_service: ItemService,
     /// Duplicate detection + durable resolution.
     pub duplicate_service: DuplicateService,
@@ -719,10 +723,12 @@ impl AppState {
         let expiry = session_expiry_seconds
             .unwrap_or(mariner_core::services::auth::DEFAULT_SESSION_EXPIRY_SECONDS);
 
-        // Home-feed composition aggregates these four capability services —
+        // Home-feed composition aggregates these capability services —
         // built as locals so the same instances back both the individual
         // routes and /home.
         let browse_service = BrowseService::new(pool.clone());
+        let item_service = ItemService::new(pool.clone());
+        let technical_info_service = TechnicalInfoService::new(pool.clone());
         let library_service = LibraryService::new(pool.clone())
             .with_cache_cleaner(mariner_core::services::CacheCleaner::default_dirs());
         let playback_service = PlaybackService::new(pool.clone());
@@ -731,6 +737,7 @@ impl AppState {
             pool.clone(),
             library_service.clone(),
             browse_service.clone(),
+            item_service.clone(),
             playback_service.clone(),
             favorite_service.clone(),
         );
@@ -760,6 +767,7 @@ impl AppState {
             pool: pool.clone(),
             metrics: Arc::new(mariner_core::metrics::Metrics::new()),
             browse_service: browse_service.clone(),
+            technical_info_service,
             mount_health: None,
             genre_service: GenreService::new(pool.clone()),
             library_service,
@@ -840,13 +848,7 @@ impl AppState {
                 None,
                 std::time::Instant::now(),
             ),
-            item_service: ItemService::new(
-                pool.clone(),
-                std::path::PathBuf::from("./data/subtitles"),
-                std::path::PathBuf::from("./data/trickplay"),
-                std::path::PathBuf::from("./data/images"),
-                std::path::PathBuf::from("./data/remux"),
-            ),
+            item_service,
             duplicate_service: DuplicateService::new(pool.clone()),
             config_store: std::sync::Arc::new(ConfigStore::new(
                 mariner_core::config::Config::default(),
@@ -924,6 +926,20 @@ impl AppState {
         self
     }
 
+    /// Rebuild the /home composer around the current capability-service
+    /// instances, so a replaced service (item, library, browse, playback,
+    /// favorite) leaves exactly one live clone in the composition.
+    fn refreshed_home_service(&self) -> HomeService {
+        HomeService::new(
+            self.pool.clone(),
+            self.library_service.clone(),
+            self.browse_service.clone(),
+            self.item_service.clone(),
+            self.playback_service.clone(),
+            self.favorite_service.clone(),
+        )
+    }
+
     /// Replace the item service — called from `main.rs` so cache directories
     /// come from config. The library service is NOT touched here: it owns its
     /// own cache cleaner, set once via [`Self::with_cleaners`] — so there is no
@@ -934,6 +950,9 @@ impl AppState {
             .duplicate_service
             .clone()
             .with_item_service(self.item_service.clone());
+        // /home composes the item service for its flat rails; re-point it at
+        // the replaced instance so the state has no stale clone.
+        self.home_service = self.refreshed_home_service();
         self
     }
 
@@ -948,6 +967,8 @@ impl AppState {
             .duplicate_service
             .clone()
             .with_item_service(self.item_service.clone());
+        // Keep /home's item clone on the same instance.
+        self.home_service = self.refreshed_home_service();
         self
     }
 
@@ -1157,6 +1178,12 @@ impl axum::extract::FromRef<AppState> for ThemeService {
 impl axum::extract::FromRef<AppState> for BrowseService {
     fn from_ref(state: &AppState) -> Self {
         state.browse_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for TechnicalInfoService {
+    fn from_ref(state: &AppState) -> Self {
+        state.technical_info_service.clone()
     }
 }
 

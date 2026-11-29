@@ -19,3 +19,4 @@ pub mod person;
 pub mod search;
 pub mod show;
 pub mod smart_playlist;
+pub mod technical_info;

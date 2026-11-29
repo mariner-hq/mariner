@@ -11,7 +11,7 @@ use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::{BrowseService, ProbeWorkerPool};
+use mariner_core::services::{ProbeWorkerPool, TechnicalInfoService};
 use mariner_core::ItemId;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -41,7 +41,7 @@ pub fn router() -> Router<crate::AppState> {
     tag = "items"
 )]
 pub async fn get_technical_info(
-    State(service): State<BrowseService>,
+    State(service): State<TechnicalInfoService>,
     State(probe_pool): State<Option<ProbeWorkerPool>>,
     auth: AuthUser,
     Path(id): Path<String>,

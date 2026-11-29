@@ -56,7 +56,7 @@ async fn get_item_image(
     // not-found, fall back to the show surface.
     let restriction = auth.restriction();
     let resolved = match state
-        .browse
+        .items
         .get_item(
             item_id.clone(),
             restriction.as_ref(),

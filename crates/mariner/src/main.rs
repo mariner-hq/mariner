@@ -661,14 +661,7 @@ async fn run() {
         )
         .with_config_store(config_store.clone());
         state = state.with_system_service(system_svc);
-        let item_svc = ItemService::new(
-            pool.clone(),
-            config.subtitles.cache_dir.clone(),
-            config.trickplay.cache_dir.clone(),
-            config.images.cache_dir.clone(),
-            config.remux.cache_dir.clone(),
-        )
-        .with_write_actor(write_actor_handle.clone());
+        let item_svc = ItemService::new(pool.clone()).with_write_actor(write_actor_handle.clone());
         state = state.with_item_service(item_svc);
         // Both the item and library services clean the same per-item caches;
         // applied once from config so there is no stale delegation between them.

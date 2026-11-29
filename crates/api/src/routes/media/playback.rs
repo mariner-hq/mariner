@@ -12,7 +12,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::{BrowseService, PlaybackService, PositionUpdate};
+use mariner_core::services::{ItemService, PlaybackService, PositionUpdate};
 use mariner_core::ItemId;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -131,7 +131,7 @@ pub async fn get_playback_state(
 )]
 pub async fn get_continue_watching(
     State(playback): State<PlaybackService>,
-    State(browse): State<BrowseService>,
+    State(item_service): State<ItemService>,
     auth: AuthUser,
 ) -> Result<Json<Vec<ItemResponse>>, ApiError> {
     let restriction = restriction(&auth);
@@ -146,7 +146,9 @@ pub async fn get_continue_watching(
         .map(|s| (s.media_item_id.clone(), s))
         .collect();
     let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id.clone()).collect();
-    let items = browse.get_items_in_order(item_ids, Some(auth.id())).await?;
+    let items = item_service
+        .get_items_in_order(item_ids, Some(auth.id()))
+        .await?;
     let result: Vec<ItemResponse> = items
         .iter()
         .filter(|item| item.metadata_presentable())
@@ -179,7 +181,7 @@ pub async fn get_continue_watching(
 )]
 pub async fn get_next_up(
     State(playback): State<PlaybackService>,
-    State(browse): State<BrowseService>,
+    State(item_service): State<ItemService>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
@@ -194,7 +196,7 @@ pub async fn get_next_up(
         .await?
     {
         Some(next) => {
-            let enriched = browse
+            let enriched = item_service
                 .get_item(
                     next.id,
                     restriction.as_ref(),

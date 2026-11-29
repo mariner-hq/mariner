@@ -55,7 +55,7 @@ async fn playback_info(
         .map_err(|_| AdapterError::BadRequest("invalid item id".to_owned()))?;
     let restriction = auth.restriction();
     let enriched = state
-        .browse
+        .items
         .get_item(
             item_id.clone(),
             restriction.as_ref(),
@@ -64,7 +64,7 @@ async fn playback_info(
         )
         .await?;
     let technical = state
-        .browse
+        .technical
         .get_technical_info(
             item_id.clone(),
             restriction.as_ref(),
@@ -146,7 +146,7 @@ async fn report_progress(
     // any duration the 5%/95% thresholds cannot be applied, so the report is
     // acknowledged and dropped (Jellyfin sends progress every few seconds).
     let technical = state
-        .browse
+        .technical
         .get_technical_info(
             item_id.clone(),
             restriction.as_ref(),
@@ -165,7 +165,7 @@ async fn report_progress(
             // (the same value PlaybackInfo reports). Only when neither exists
             // is the report dropped.
             let metadata_duration = state
-                .browse
+                .items
                 .get_item(
                     item_id.clone(),
                     restriction.as_ref(),

@@ -150,7 +150,7 @@ async fn list_items(
                 )
                 .await?;
             let context = state
-                .browse
+                .items
                 .resolve_episode_show_context(&result.items)
                 .await?;
             let items = result
@@ -226,7 +226,7 @@ async fn get_item(
     let restriction = auth.restriction();
 
     let enriched = match state
-        .browse
+        .items
         .get_item(
             item_id.clone(),
             restriction.as_ref(),
