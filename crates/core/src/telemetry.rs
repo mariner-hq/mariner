@@ -21,10 +21,10 @@ use std::time::Duration;
 
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_otlp::{SpanExporter, WithExportConfig};
+use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::{
     BatchConfigBuilder, BatchSpanProcessor, Sampler, SdkTracer, SdkTracerProvider,
 };
-use opentelemetry_sdk::Resource;
 
 use crate::config::TelemetryConfig;
 
@@ -158,10 +158,10 @@ fn parent_based_sampler(sample_ratio: f64) -> Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentelemetry::Context;
     use opentelemetry::trace::{
         SpanContext, SpanId, SpanKind, TraceContextExt, TraceFlags, TraceId, TraceState,
     };
-    use opentelemetry::Context;
     use opentelemetry_sdk::trace::{SamplingDecision, ShouldSample};
 
     fn trace_id() -> TraceId {

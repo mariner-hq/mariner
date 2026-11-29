@@ -15,14 +15,14 @@
 //! request.
 
 use crate::parental::ContentRestriction;
-use crate::services::{access, CacheCleaner, ServiceError};
+use crate::services::{CacheCleaner, ServiceError, access};
 use crate::{ItemId, SeasonId, ShowId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::{
-    company, download, favorite, genre, media_item, metadata_override, person, trailer,
+    Genre, MediaItem, company, download, favorite, genre, media_item, metadata_override, person,
+    trailer,
     tv_season::{self, TvSeason},
     tv_show::{self, TvShow},
-    Genre, MediaItem,
 };
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
@@ -126,10 +126,10 @@ impl ItemService {
         is_admin: bool,
     ) -> Result<EnrichedItem, ServiceError> {
         let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        if let Some(viewer) = &viewer {
-            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id).await? {
-                return Err(ModelError::MediaItemNotFound(item_id.to_string()).into());
-            }
+        if let Some(viewer) = &viewer
+            && !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id).await?
+        {
+            return Err(ModelError::MediaItemNotFound(item_id.to_string()).into());
         }
         let mut enriched = enrich_items(&self.pool, vec![item], viewer).await?;
         // The batch is guaranteed to have exactly one element.
@@ -293,10 +293,10 @@ impl ItemService {
         let mut season_ids: Vec<SeasonId> = Vec::new();
         let mut seen: HashSet<SeasonId> = HashSet::new();
         for item in &items {
-            if let Some(season_id) = &item.item.season_id {
-                if seen.insert(season_id.clone()) {
-                    season_ids.push(season_id.clone());
-                }
+            if let Some(season_id) = &item.item.season_id
+                && seen.insert(season_id.clone())
+            {
+                season_ids.push(season_id.clone());
             }
         }
         if season_ids.is_empty() {
@@ -466,8 +466,8 @@ pub(crate) async fn enrich_items_in_order(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{now_secs, seed_company, seed_media_item_company, test_db};
     use crate::LibraryType;
+    use crate::test_support::{now_secs, seed_company, seed_media_item_company, test_db};
 
     /// The item capability still returns the same detail shape the browse
     /// service used to: the enriched row plus the detail-only companions.

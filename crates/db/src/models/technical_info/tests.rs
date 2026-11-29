@@ -325,10 +325,12 @@ async fn find_for_items_batch_matches_per_item_reads_and_omits_absent_items() {
     assert!(!batch.contains_key(&missing));
 
     // Empty input issues no query and yields an empty map.
-    assert!(find_for_items_batch(&pool, &[])
-        .await
-        .expect("empty batch")
-        .is_empty());
+    assert!(
+        find_for_items_batch(&pool, &[])
+            .await
+            .expect("empty batch")
+            .is_empty()
+    );
 }
 
 #[tokio::test]

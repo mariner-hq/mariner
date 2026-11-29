@@ -1030,10 +1030,12 @@ async fn delete_removes_a_downloaded_track_and_its_file() {
         .delete(item_id.clone(), track_id, None, None)
         .await
         .expect("delete");
-    assert!(subtitle::find_by_media_item_id(&ctx.pool, item_id)
-        .await
-        .expect("rows")
-        .is_empty());
+    assert!(
+        subtitle::find_by_media_item_id(&ctx.pool, item_id)
+            .await
+            .expect("rows")
+            .is_empty()
+    );
     assert!(!file.exists(), "cached downloaded file removed");
 }
 

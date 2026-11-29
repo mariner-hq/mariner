@@ -381,12 +381,11 @@ impl DownloadService {
     /// The effective TTL: the hot DB override when present, else the
     /// construction-time value.
     fn current_ttl(&self) -> u64 {
-        if let Some(store) = &self.config_store {
-            if let Some(def) = crate::config::find_setting_def("downloads.ttl_seconds") {
-                if let Some(ttl) = store.get(def).as_u64() {
-                    return ttl;
-                }
-            }
+        if let Some(store) = &self.config_store
+            && let Some(def) = crate::config::find_setting_def("downloads.ttl_seconds")
+            && let Some(ttl) = store.get(def).as_u64()
+        {
+            return ttl;
         }
         self.ttl_seconds
     }
@@ -664,12 +663,12 @@ impl DownloadService {
     }
 
     async fn delete_inner(&self, row: Download) -> Result<bool, DownloadServiceError> {
-        if let Some(path) = &row.file_path {
-            if tokio::fs::try_exists(path).await.unwrap_or(false) {
-                tokio::fs::remove_file(path)
-                    .await
-                    .map_err(|e| DownloadServiceError::IoError(e.to_string()))?;
-            }
+        if let Some(path) = &row.file_path
+            && tokio::fs::try_exists(path).await.unwrap_or(false)
+        {
+            tokio::fs::remove_file(path)
+                .await
+                .map_err(|e| DownloadServiceError::IoError(e.to_string()))?;
         }
         Ok(download::delete_by_id(self.wa()?, row.id).await?)
     }
@@ -874,10 +873,10 @@ impl DownloadService {
                     continue;
                 }
             }
-            if let Some(granted) = &granted {
-                if !granted.contains(library_id) {
-                    continue;
-                }
+            if let Some(granted) = &granted
+                && !granted.contains(library_id)
+            {
+                continue;
             }
             visible.push(row);
         }
@@ -913,13 +912,12 @@ impl DownloadService {
         let item = media_item::find_by_id(&self.pool, item_id.clone())
             .await
             .map_err(DownloadServiceError::from)?;
-        if let Some((user_id, is_admin)) = viewer {
-            if !access::can_access_library(&self.pool, is_admin, user_id, &item.library_id)
+        if let Some((user_id, is_admin)) = viewer
+            && !access::can_access_library(&self.pool, is_admin, user_id, &item.library_id)
                 .await
                 .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?
-            {
-                return Err(DownloadServiceError::ItemNotFound(item_id.to_string()));
-            }
+        {
+            return Err(DownloadServiceError::ItemNotFound(item_id.to_string()));
         }
         Ok(item)
     }

@@ -8,13 +8,13 @@
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
 use crate::routes::dto::{PaginatedItemsResponse, PaginatedLibraryItemsResponse};
-use crate::routes::pagination::{clamp_pagination, PaginationParams};
+use crate::routes::pagination::{PaginationParams, clamp_pagination};
 use axum::routing::post;
-use axum::{extract::State, Json, Router};
+use axum::{Json, Router, extract::State};
 use mariner_core::PersonId;
 use mariner_core::{
-    parse_sort_key, validate_filter_node, BrowseCursor, BrowseQuery, BrowseScope, FilterNode,
-    SortKey,
+    BrowseCursor, BrowseQuery, BrowseScope, FilterNode, SortKey, parse_sort_key,
+    validate_filter_node,
 };
 use mariner_core::{CollectionId, LibraryId};
 
@@ -196,10 +196,10 @@ mod tests {
     use crate::test_helpers::{authenticated_test_state, body_json, standard_user_state};
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::test_support::{self, TestDb};
-    use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::LibraryType;
     use mariner_core::NewMediaMetadata;
+    use mariner_core::test_support::{self, TestDb};
+    use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle, name: &str) -> mariner_core::Library {

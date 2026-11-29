@@ -334,7 +334,7 @@ mod tests {
     use axum::http::Request;
     use mariner_core::preferences::PROFILE_PREFERENCES;
     use mariner_core::test_support::{now_secs, seed_library, seed_media_item, seed_user};
-    use mariner_core::{playback_state, UpsertPlaybackState};
+    use mariner_core::{UpsertPlaybackState, playback_state};
     use tower::util::ServiceExt;
 
     fn test_app(state: crate::AppState) -> axum::Router {
@@ -382,9 +382,11 @@ mod tests {
         let prefs = body["preferences"].as_array().unwrap();
         assert_eq!(prefs.len(), PROFILE_PREFERENCES.len());
         assert!(prefs.iter().all(|p| p["source"] == "default"));
-        assert!(prefs
-            .iter()
-            .all(|p| p["kind"].is_string() && p["section"].is_string()));
+        assert!(
+            prefs
+                .iter()
+                .all(|p| p["kind"].is_string() && p["section"].is_string())
+        );
         // Hidden product state is transported (readable) but flagged so the
         // settings UI never renders it.
         let tour = prefs
@@ -393,10 +395,12 @@ mod tests {
             .expect("tour preference is registered");
         assert_eq!(tour["hidden"], true);
         assert_eq!(tour["value"], false);
-        assert!(prefs
-            .iter()
-            .filter(|p| p["key"] != "onboarding.tour_completed")
-            .all(|p| p["hidden"] == false));
+        assert!(
+            prefs
+                .iter()
+                .filter(|p| p["key"] != "onboarding.tour_completed")
+                .all(|p| p["hidden"] == false)
+        );
     }
 
     #[tokio::test]
@@ -581,16 +585,20 @@ mod tests {
         assert_eq!(body["status"], "password_changed");
 
         // New password verifies; the old one no longer does.
-        assert!(state
-            .user_service
-            .verify_credentials("admin", "newpass12")
-            .await
-            .is_ok());
-        assert!(state
-            .user_service
-            .verify_credentials("admin", "password")
-            .await
-            .is_err());
+        assert!(
+            state
+                .user_service
+                .verify_credentials("admin", "newpass12")
+                .await
+                .is_ok()
+        );
+        assert!(
+            state
+                .user_service
+                .verify_credentials("admin", "password")
+                .await
+                .is_err()
+        );
 
         // The caller's own session survives, the account's other device is
         // revoked, and a *different account's* session is untouched.
@@ -681,9 +689,11 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let sessions = body.as_array().unwrap();
         assert_eq!(sessions.len(), 2, "only the caller's sessions");
-        assert!(sessions
-            .iter()
-            .all(|s| s["user_id"] == viewer.id.to_string()));
+        assert!(
+            sessions
+                .iter()
+                .all(|s| s["user_id"] == viewer.id.to_string())
+        );
         let current = sessions
             .iter()
             .find(|s| s["is_current"].as_bool() == Some(true))

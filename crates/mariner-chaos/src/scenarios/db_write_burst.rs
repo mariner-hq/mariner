@@ -7,16 +7,16 @@
 //! command is still accepted. The commands are no-op `ClearMissingBatch`
 //! entries so the test measures queue depth, not SQLite throughput.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use mariner_db::write_actor::{WriteActor, WriteCommand};
 use sqlx::sqlite::SqliteConnectOptions;
 use tokio::sync::oneshot;
 
-use crate::util::ensure;
 use crate::ChaosResult;
+use crate::util::ensure;
 
 /// More commands than the low-priority lane can hold (capacity is 8,192).
 const TOTAL: usize = 9_000;
@@ -66,7 +66,9 @@ pub async fn run() -> ChaosResult<()> {
     ensure(queued > 0, "the writer accepted no commands at all")?;
     ensure(
         queued < TOTAL,
-        format!("the writer accepted all {TOTAL} commands without the actor running — the queue is unbounded"),
+        format!(
+            "the writer accepted all {TOTAL} commands without the actor running — the queue is unbounded"
+        ),
     )?;
     ensure(
         queued <= MAX_BOUNDED,

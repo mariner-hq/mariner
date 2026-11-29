@@ -28,7 +28,7 @@
 //! shared intro exists at all.
 
 use mariner_core::services::markers::{
-    fuse_credits, window_pair, CreditsMethod, FfmpegMarkerAnalysisRunner, MarkerAnalysisRunner,
+    CreditsMethod, FfmpegMarkerAnalysisRunner, MarkerAnalysisRunner, fuse_credits, window_pair,
 };
 use mariner_markers::{
     DetectionOutcome, EpisodeSignals, Interval, IntroCreditsDetector, RejectionReason,
@@ -1449,16 +1449,16 @@ fn lab_longest_run(ha: &[u128], hb: &[u128], d: i64, tol: u32) -> (usize, usize)
         if close {
             let (_, e) = run.get_or_insert((t, t));
             *e = t;
-        } else if let Some((s, e)) = run.take() {
-            if e - s + 1 > best.1 - best.0 {
-                best = (s, e);
-            }
-        }
-    }
-    if let Some((s, e)) = run {
-        if e - s + 1 > best.1 - best.0 {
+        } else if let Some((s, e)) = run.take()
+            && e - s + 1 > best.1 - best.0
+        {
             best = (s, e);
         }
+    }
+    if let Some((s, e)) = run
+        && e - s + 1 > best.1 - best.0
+    {
+        best = (s, e);
     }
     best
 }
@@ -1822,20 +1822,22 @@ async fn pair_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         if close {
             let (_, e) = run.get_or_insert((t, t));
             *e = t;
-        } else if let Some((s, e)) = run.take() {
-            if e - s + 1 > best_run.1 - best_run.0 {
-                best_run = (s, e);
-            }
-        }
-    }
-    if let Some((s, e)) = run {
-        if e - s + 1 > best_run.1 - best_run.0 {
+        } else if let Some((s, e)) = run.take()
+            && e - s + 1 > best_run.1 - best_run.0
+        {
             best_run = (s, e);
         }
     }
+    if let Some((s, e)) = run
+        && e - s + 1 > best_run.1 - best_run.0
+    {
+        best_run = (s, e);
+    }
     println!(
         "\nbest tolerant offset d={best_d}: {best_close}/{n} seconds within h≤8;\nlongest h≤8 run at that offset: [{}, {}] ({}s)",
-        best_run.0, best_run.1, best_run.1 - best_run.0 + 1
+        best_run.0,
+        best_run.1,
+        best_run.1 - best_run.0 + 1
     );
     // All runs ≥ 3 s at the best offset — clusters that a short intro would
     // leave behind even when the longest run is below MIN_RUN_LEN.
@@ -1847,16 +1849,16 @@ async fn pair_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         if close {
             let (_, e) = cur.get_or_insert((t, t));
             *e = t;
-        } else if let Some((s, e)) = cur.take() {
-            if e - s + 1 >= 3 {
-                runs.push((s, e));
-            }
-        }
-    }
-    if let Some((s, e)) = cur {
-        if e - s + 1 >= 3 {
+        } else if let Some((s, e)) = cur.take()
+            && e - s + 1 >= 3
+        {
             runs.push((s, e));
         }
+    }
+    if let Some((s, e)) = cur
+        && e - s + 1 >= 3
+    {
+        runs.push((s, e));
     }
     if !runs.is_empty() {
         let desc: Vec<String> = runs

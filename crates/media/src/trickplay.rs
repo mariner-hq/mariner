@@ -22,8 +22,8 @@
 //! when called from async contexts.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -260,11 +260,9 @@ impl HwAccel {
         for flag in &self.extra_flags(device) {
             args.push(flag.clone());
         }
-        if hw_output {
-            if let Some(fmt) = self.hw_output_format() {
-                args.push("-hwaccel_output_format".into());
-                args.push(fmt.to_owned());
-            }
+        if hw_output && let Some(fmt) = self.hw_output_format() {
+            args.push("-hwaccel_output_format".into());
+            args.push(fmt.to_owned());
         }
         // The probe clips are 1 s / 30-frame synthetic sources — there is no
         // keyframe-skip perf win to mirror, and `-skip_frame nokey` is
@@ -800,10 +798,10 @@ impl FfmpegTrickplayRunner {
     /// The effective jpeg quality at this moment: the hot DB override when
     /// present, otherwise the construction-time value.
     pub fn effective_jpeg_quality(&self) -> u32 {
-        if let Some(overrides) = &self.overrides {
-            if let Some(q) = overrides.get_u32("trickplay.jpeg_quality") {
-                return q;
-            }
+        if let Some(overrides) = &self.overrides
+            && let Some(q) = overrides.get_u32("trickplay.jpeg_quality")
+        {
+            return q;
         }
         self.jpeg_quality
     }
@@ -868,10 +866,10 @@ impl FfmpegTrickplayRunner {
     /// Read one hot u32 override from the config store, falling back to the
     /// construction-time value when the store is absent or the key unknown.
     fn effective_u32(&self, key: &str, fallback: u32) -> u32 {
-        if let Some(overrides) = &self.overrides {
-            if let Some(v) = overrides.get_u32(key) {
-                return v;
-            }
+        if let Some(overrides) = &self.overrides
+            && let Some(v) = overrides.get_u32(key)
+        {
+            return v;
         }
         fallback
     }
@@ -1728,21 +1726,23 @@ esac
         std::fs::write(&input, b"fake").unwrap();
         let output = dir.join("sprite.jpg");
 
-        assert!(runner
-            .generate_sprite_with_codec(&input, &output, 76, Some("av1"))
-            .await
-            .is_ok());
+        assert!(
+            runner
+                .generate_sprite_with_codec(&input, &output, 76, Some("av1"))
+                .await
+                .is_ok()
+        );
         let calls = read_log(&log);
-        let gen: Vec<_> = calls.iter().filter(|c| c.contains("-vf")).collect();
+        let vf_calls: Vec<_> = calls.iter().filter(|c| c.contains("-vf")).collect();
         assert_eq!(
-            gen.len(),
+            vf_calls.len(),
             1,
             "well-formed AV1 succeeds on the fast path: {calls:?}"
         );
         assert!(
-            gen[0].contains("-skip_frame nokey"),
+            vf_calls[0].contains("-skip_frame nokey"),
             "AV1 must attempt the keyframe-only fast path: {}",
-            gen[0]
+            vf_calls[0]
         );
     }
 
@@ -1799,26 +1799,32 @@ esac
         let output = dir.join("sprite.jpg");
 
         // AV1: fast attempt decodes nothing → the full-decode retry succeeds.
-        assert!(runner
-            .generate_sprite_with_codec(&input, &output, 76, Some("av1"))
-            .await
-            .is_ok());
+        assert!(
+            runner
+                .generate_sprite_with_codec(&input, &output, 76, Some("av1"))
+                .await
+                .is_ok()
+        );
         assert!(
             output.exists(),
             "the full-decode retry must write the sprite"
         );
         let calls = read_log(&log);
-        let gen: Vec<_> = calls.iter().filter(|c| c.contains("-vf")).collect();
-        assert_eq!(gen.len(), 2, "fast attempt + full-decode retry: {calls:?}");
-        assert!(
-            gen[0].contains("-skip_frame nokey"),
-            "first attempt is the keyframe fast path: {}",
-            gen[0]
+        let vf_calls: Vec<_> = calls.iter().filter(|c| c.contains("-vf")).collect();
+        assert_eq!(
+            vf_calls.len(),
+            2,
+            "fast attempt + full-decode retry: {calls:?}"
         );
         assert!(
-            !gen[1].contains("-skip_frame"),
+            vf_calls[0].contains("-skip_frame nokey"),
+            "first attempt is the keyframe fast path: {}",
+            vf_calls[0]
+        );
+        assert!(
+            !vf_calls[1].contains("-skip_frame"),
             "retry drops keyframe skipping: {}",
-            gen[1]
+            vf_calls[1]
         );
 
         // Non-AV1: the empty fast path is NOT retried (can't be keyframe-less).
@@ -1835,7 +1841,7 @@ esac
         let hevc_gen: Vec<_> = calls.iter().filter(|c| c.contains("-vf")).collect();
         assert_eq!(
             hevc_gen.len(),
-            gen.len() + 1,
+            vf_calls.len() + 1,
             "non-AV1 stays single-attempt: {calls:?}"
         );
     }

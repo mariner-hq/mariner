@@ -474,14 +474,12 @@ impl SessionDiagnosticsService {
                 username,
                 display_name,
             } = &mut row.scope
-            {
-                if let Some(identity) = UserId::parse_str(user_id)
+                && let Some(identity) = UserId::parse_str(user_id)
                     .ok()
                     .and_then(|id| users.get(&id))
-                {
-                    *username = Some(identity.username.clone());
-                    *display_name = identity.display_name.clone();
-                }
+            {
+                *username = Some(identity.username.clone());
+                *display_name = identity.display_name.clone();
             }
         }
 
@@ -571,10 +569,10 @@ impl SessionRow {
 mod tests {
     use super::*;
     use crate::services::{HlsSessionScope, HlsSourceIdentity, HlsTestSessionSeed};
-    use crate::test_support::{seed_library, seed_media_item, seed_media_metadata, test_db};
     use crate::test_support::{
-        seed_tv_season, seed_tv_show, seed_user, SeedMediaItemOptions, TestDb,
+        SeedMediaItemOptions, TestDb, seed_tv_season, seed_tv_show, seed_user,
     };
+    use crate::test_support::{seed_library, seed_media_item, seed_media_metadata, test_db};
 
     /// A service over a freshly migrated database; the caller registers
     /// sessions on the returned HLS/remux services before passing them in.

@@ -9,7 +9,7 @@
 //! - `DELETE /api/v1/downloads/:id` — cancel and remove artifact + row.
 
 use crate::error::{ApiError, ErrorBody};
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{AdminDownloadResponse, DownloadOptionsResponse, DownloadResponse};
 use crate::routes::serve::serve_file;
 use axum::extract::{Path, State};
@@ -567,9 +567,9 @@ mod tests {
     use crate::test_helpers::{authenticated_test_state, body_json};
     use axum::body::Body;
     use axum::http::Request;
-    use mariner_core::models::{download as download_repo, NewDownload};
-    use mariner_core::test_support::{now_secs, seed_library, seed_media_item, seed_user};
     use mariner_core::LibraryType;
+    use mariner_core::models::{NewDownload, download as download_repo};
+    use mariner_core::test_support::{now_secs, seed_library, seed_media_item, seed_user};
     use tower::util::ServiceExt;
 
     /// Seed a media item + (optionally) a prepared download row.
@@ -703,11 +703,13 @@ mod tests {
         assert!(names.contains(&"720p"));
         assert_eq!(body["original"]["filename"], "options.mkv");
         // H.264 is always offerable.
-        assert!(body["codecs"]
-            .as_array()
-            .expect("codecs")
-            .iter()
-            .any(|codec| codec["video_codec"] == "h264"));
+        assert!(
+            body["codecs"]
+                .as_array()
+                .expect("codecs")
+                .iter()
+                .any(|codec| codec["video_codec"] == "h264")
+        );
     }
 
     #[tokio::test]

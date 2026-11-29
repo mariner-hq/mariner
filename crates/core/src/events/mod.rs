@@ -550,8 +550,8 @@ impl DomainEvent for TrickplayBatchProgress {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scanner::ScanReport;
     use crate::ItemId;
+    use crate::scanner::ScanReport;
 
     /// Test subscriber that records the names of events it was interested in.
     #[derive(Clone)]

@@ -6,17 +6,17 @@
 //! background generation for the next request.
 
 use crate::error::ApiError;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{TrickplayManifestResponse, TrickplayStatusResponse};
 use axum::extract::{Path, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::parental::ContentRestriction;
-use mariner_core::services::TrickplayService;
 use mariner_core::ItemId;
 use mariner_core::TrickplayServiceError;
+use mariner_core::parental::ContentRestriction;
+use mariner_core::services::TrickplayService;
 
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
@@ -230,8 +230,8 @@ mod tests {
     use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::test_support::seed_library;
     use mariner_core::LibraryType;
+    use mariner_core::test_support::seed_library;
     use tower::util::ServiceExt;
 
     const LIB_ID: &str = "11111111-1111-4111-8111-111111111111";

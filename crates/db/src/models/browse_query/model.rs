@@ -14,8 +14,8 @@ use super::cursor::BrowseCursor;
 use crate::{CollectionId, GenreId, LibraryId, PersonId};
 use serde::{Deserialize, Serialize};
 
-use crate::models::provider_score::ScoreMetric;
 use crate::models::ModelError;
+use crate::models::provider_score::ScoreMetric;
 
 pub fn expect_text_list(
     operator: FilterOperator,
@@ -610,7 +610,7 @@ pub fn validate_clause(
                 _ => {
                     return Err(ModelError::InvalidModel(
                         "this filter expects a numeric value",
-                    ))
+                    ));
                 }
             }
         }
@@ -634,7 +634,7 @@ pub fn validate_clause(
                 _ => {
                     return Err(ModelError::InvalidModel(
                         "mariner_score expects a finite number between 0 and 100",
-                    ))
+                    ));
                 }
             }
         }
@@ -671,7 +671,7 @@ pub fn validate_clause(
                 _ => {
                     return Err(ModelError::InvalidModel(
                         "provider_score expects a provider-score value",
-                    ))
+                    ));
                 }
             }
         }
@@ -896,14 +896,14 @@ mod tests {
     #[test]
     fn validation_never_panics_and_is_monotonic() {
         assert_property(arb_filter_node(), |node| {
-            if validate_filter_node(&node).is_ok() {
-                if let FilterNode::Group { children, .. } = &node {
-                    for child in children {
-                        prop_assert!(
-                            validate_filter_node(child).is_ok(),
-                            "a validated group's child must validate: {child:?}"
-                        );
-                    }
+            if validate_filter_node(&node).is_ok()
+                && let FilterNode::Group { children, .. } = &node
+            {
+                for child in children {
+                    prop_assert!(
+                        validate_filter_node(child).is_ok(),
+                        "a validated group's child must validate: {child:?}"
+                    );
                 }
             }
             Ok(())

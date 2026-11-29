@@ -259,10 +259,12 @@ async fn find_all_visible_includes_artist_after_the_library_is_granted() {
 
     // Granted nothing: the artist does not exist to this viewer.
     let no_grants: [LibraryId; 0] = [];
-    assert!(find_all_visible(&db.pool, None, Some(&no_grants))
-        .await
-        .expect("no grants")
-        .is_empty());
+    assert!(
+        find_all_visible(&db.pool, None, Some(&no_grants))
+            .await
+            .expect("no grants")
+            .is_empty()
+    );
     let err = find_by_id_visible(&db.pool, artist.clone(), None, Some(&no_grants))
         .await
         .expect_err("no grants hides the artist by id too");
@@ -275,9 +277,11 @@ async fn find_all_visible_includes_artist_after_the_library_is_granted() {
         .expect("granted");
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].id, artist);
-    assert!(find_by_id_visible(&db.pool, artist, None, Some(&allowed))
-        .await
-        .is_ok());
+    assert!(
+        find_by_id_visible(&db.pool, artist, None, Some(&allowed))
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]

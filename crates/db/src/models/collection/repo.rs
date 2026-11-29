@@ -242,7 +242,7 @@ pub async fn remove_membership(
         _ => {
             return Err(ModelError::InvalidModel(
                 "membership must target exactly one of media item or show",
-            ))
+            ));
         }
     };
 

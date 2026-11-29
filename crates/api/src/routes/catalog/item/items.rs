@@ -2,15 +2,15 @@
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::ItemResponse;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
+use mariner_core::ItemId;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::ItemService;
-use mariner_core::ItemId;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -106,16 +106,16 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::services::ItemService;
-    use mariner_core::test_support::{
-        now_secs, seed_collection, seed_library, seed_media_item, seed_media_item_with,
-        seed_media_metadata, seed_metadata_override, seed_playback_state, test_db,
-        SeedMediaItemOptions,
-    };
     use mariner_core::LibraryType;
     use mariner_core::NewCollectionItem;
     use mariner_core::NewDownload;
     use mariner_core::NewMediaMetadata;
+    use mariner_core::services::ItemService;
+    use mariner_core::test_support::{
+        SeedMediaItemOptions, now_secs, seed_collection, seed_library, seed_media_item,
+        seed_media_item_with, seed_media_metadata, seed_metadata_override, seed_playback_state,
+        test_db,
+    };
     use mariner_core::{NewShareToken, ShareScope};
     use tower::util::ServiceExt;
 
@@ -470,10 +470,12 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
         let body = body_json(res).await;
         assert_eq!(body["code"], "not_found");
-        assert!(body["message"]
-            .as_str()
-            .unwrap()
-            .contains("00000000-0000-4000-8000-000000000000"));
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("00000000-0000-4000-8000-000000000000")
+        );
     }
 
     #[tokio::test]

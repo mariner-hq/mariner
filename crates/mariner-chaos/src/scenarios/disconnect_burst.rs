@@ -9,8 +9,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mariner_core::services::TranscodeService;
 use mariner_core::FfmpegRunner;
+use mariner_core::services::TranscodeService;
 
 use crate::fake_ffmpeg::{executable, write_script};
 use crate::scenarios::mp4_profile;

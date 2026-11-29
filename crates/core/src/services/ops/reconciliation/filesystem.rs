@@ -7,8 +7,8 @@
 //! candidate.
 
 use super::{HlsSweep, RemuxSweep, StartupReport, TempShape, TempSweep};
-use crate::services::media::download::is_partial_name;
 use crate::services::RemuxService;
+use crate::services::media::download::is_partial_name;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -18,21 +18,21 @@
 // `mariner_db::test_support`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use api::{create_router, AppState};
-use axum::body::Body;
-use axum::http::{header, Method, Request, StatusCode};
-use axum::response::Response;
+use api::{AppState, create_router};
 use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use axum::response::Response;
 use http_body_util::BodyExt;
 use mariner_core::services::{
     ImageService, MountHealth, MountHealthConfig, MountProbe, MountProbeError,
 };
 use mariner_core::test_support::{
-    seed_item_image, seed_item_with_stored_poster, seed_library, seed_media_item,
-    seed_media_metadata, seed_media_metadata_with, test_db, SeedMediaMetadata, TestDb,
+    SeedMediaMetadata, TestDb, seed_item_image, seed_item_with_stored_poster, seed_library,
+    seed_media_item, seed_media_metadata, seed_media_metadata_with, test_db,
 };
 use mariner_core::{ItemId, LibraryType};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 use tower::util::ServiceExt;
 use wiremock::matchers::{method, path};

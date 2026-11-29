@@ -8,7 +8,7 @@
 //! The lock is a std `RwLock` and is never held across an await — reads are
 //! tiny JSON extractions.
 
-use crate::config::{find_setting_def, Config, ConfigError, SettingDef, EDITABLE_SETTINGS};
+use crate::config::{Config, ConfigError, EDITABLE_SETTINGS, SettingDef, find_setting_def};
 use mariner_db::models::app_setting::AppSetting;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -191,10 +191,10 @@ impl ConfigStore {
         if read_lock(&self.db_overrides).contains_key(def.key) {
             return Source::Db;
         }
-        if let Some(env) = def.env_var {
-            if std::env::var(env).is_ok() {
-                return Source::Env;
-            }
+        if let Some(env) = def.env_var
+            && std::env::var(env).is_ok()
+        {
+            return Source::Env;
         }
         if self.base.get_setting(def) != self.defaults.get_setting(def) {
             return Source::File;
@@ -331,21 +331,29 @@ mod tests {
     #[test]
     fn set_validates_and_rejects_bad_values() {
         let store = store_from(Config::default());
-        assert!(store
-            .set(def("server.name"), &serde_json::json!("  "))
-            .is_err());
-        assert!(store
-            .set(
-                def("activity_feed.retention_days"),
-                &serde_json::json!(9999)
-            )
-            .is_err());
-        assert!(store
-            .set(def("trickplay.jpeg_quality"), &serde_json::json!(1))
-            .is_err());
-        assert!(store
-            .set(def("log_level"), &serde_json::json!("loud"))
-            .is_err());
+        assert!(
+            store
+                .set(def("server.name"), &serde_json::json!("  "))
+                .is_err()
+        );
+        assert!(
+            store
+                .set(
+                    def("activity_feed.retention_days"),
+                    &serde_json::json!(9999)
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .set(def("trickplay.jpeg_quality"), &serde_json::json!(1))
+                .is_err()
+        );
+        assert!(
+            store
+                .set(def("log_level"), &serde_json::json!("loud"))
+                .is_err()
+        );
         // A valid set lands in the effective config + override map.
         store
             .set(def("downloads.ttl_seconds"), &serde_json::json!(0))

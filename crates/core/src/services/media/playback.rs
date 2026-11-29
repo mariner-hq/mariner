@@ -6,14 +6,14 @@
 //! [`PlaybackService::get_state`] before starting a stream.
 
 use crate::parental::ContentRestriction;
+use crate::services::ServiceError;
 use crate::services::access;
 use crate::services::parental::{assert_item_viewable, item_is_viewable};
-use crate::services::ServiceError;
 use crate::util;
 use crate::{ItemId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::playback_state::{self, PlaybackState, UpsertPlaybackState};
-use mariner_db::models::{media_item, technical_info, tv_season, MediaItem};
+use mariner_db::models::{MediaItem, media_item, technical_info, tv_season};
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
@@ -316,14 +316,13 @@ impl PlaybackService {
             recent.insert(key, (std::time::Instant::now(), options.position_seconds));
             // Exact cap: a burst of fresh mints can pass the retain — evict
             // the oldest entry to keep the map at MAX.
-            if recent.len() > MAX_MINT_ENTRIES {
-                if let Some(oldest) = recent
+            if recent.len() > MAX_MINT_ENTRIES
+                && let Some(oldest) = recent
                     .iter()
                     .min_by_key(|(_, (at, _))| *at)
                     .map(|(k, _)| k.clone())
-                {
-                    recent.remove(&oldest);
-                }
+            {
+                recent.remove(&oldest);
             }
         }
 
@@ -490,12 +489,12 @@ impl PlaybackService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support;
     use crate::ShowId;
+    use crate::test_support;
+    use mariner_db::models::NewUser;
     use mariner_db::models::library::LibraryType;
     use mariner_db::models::media_item;
     use mariner_db::models::user;
-    use mariner_db::models::NewUser;
 
     const DURATION: f64 = 1000.0;
 
@@ -778,8 +777,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_position_at_completion_threshold_flips_completed_and_drops_out_of_continue_watching(
-    ) {
+    async fn update_position_at_completion_threshold_flips_completed_and_drops_out_of_continue_watching()
+     {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.handle, ctx.t, "complete").await;

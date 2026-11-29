@@ -506,19 +506,19 @@ impl PartyEventStream {
 
 impl Drop for PartyEventStream {
     fn drop(&mut self) {
-        if let Some(cleanup) = self.cleanup.take() {
-            if !cleanup.spawned {
-                // The seat's connection is gone — start its disconnect grace
-                // (no-op when the seat/room is already gone). Fire-and-forget:
-                // Drop cannot await, and the room state outlives this
-                // connection by design.
-                tokio::spawn(async move {
-                    cleanup
-                        .party
-                        .note_disconnect(&cleanup.party_id, &cleanup.user_id)
-                        .await;
-                });
-            }
+        if let Some(cleanup) = self.cleanup.take()
+            && !cleanup.spawned
+        {
+            // The seat's connection is gone — start its disconnect grace
+            // (no-op when the seat/room is already gone). Fire-and-forget:
+            // Drop cannot await, and the room state outlives this
+            // connection by design.
+            tokio::spawn(async move {
+                cleanup
+                    .party
+                    .note_disconnect(&cleanup.party_id, &cleanup.user_id)
+                    .await;
+            });
         }
     }
 }
@@ -537,16 +537,16 @@ mod tests {
     use crate::create_router;
     use crate::test_helpers::body_json;
     use axum::body::Body;
-    use axum::http::{header, Request, StatusCode};
-    use futures::future::BoxFuture;
+    use axum::http::{Request, StatusCode, header};
     use futures::StreamExt;
+    use futures::future::BoxFuture;
+    use mariner_core::LibraryType;
     use mariner_core::services::{
         HlsServiceError, HlsSessionInfo, HlsSessionOptions, PartySessionOps, PlaybackRequest,
         StartedHlsSession,
     };
     use mariner_core::test_support;
     use mariner_core::write_actor::WriteActorHandle;
-    use mariner_core::LibraryType;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use tower::util::ServiceExt;
@@ -920,11 +920,13 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["seats"].as_array().unwrap().len(), 2);
-        assert!(body["seats"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|s| s["user_id"] == mom.to_string()));
+        assert!(
+            body["seats"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["user_id"] == mom.to_string())
+        );
 
         // A second join from the same user is a 409 conflict (one seat per user).
         let res = post(

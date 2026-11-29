@@ -7,13 +7,13 @@
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
 use crate::routes::dto::{CollectionResponse, PaginatedLibraryItemsResponse};
-use crate::routes::pagination::{clamp_pagination, PaginationParams};
+use crate::routes::pagination::{PaginationParams, clamp_pagination};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get};
 use axum::{Json, Router};
-use mariner_core::services::collection::CollectionMembershipTarget;
 use mariner_core::services::CollectionService;
+use mariner_core::services::collection::CollectionMembershipTarget;
 use mariner_core::{CollectionId, ItemId, ShowId};
 use serde::Deserialize;
 
@@ -101,7 +101,7 @@ pub async fn list_collections(
         (Some(_), Some(_)) => {
             return Err(ApiError::UnprocessableEntity(
                 "only one of contains_item_id or contains_show_id may be given".into(),
-            ))
+            ));
         }
         (None, None) => None,
     };
@@ -348,8 +348,8 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::LibraryType;
+    use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
 
     async fn seed_item(handle: &WriteActorHandle, name: &str) -> ItemId {

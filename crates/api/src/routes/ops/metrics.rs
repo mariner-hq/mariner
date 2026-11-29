@@ -12,12 +12,12 @@
 //! no invented fallback value.
 
 use crate::error::ApiError;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
+use axum::Router;
 use axum::extract::State;
-use axum::http::{header, HeaderValue};
+use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::Router;
 
 /// Routes for the metrics resource.
 pub fn router() -> Router<crate::AppState> {

@@ -305,7 +305,7 @@ impl Gateway {
                             return Ok(Some(meta));
                         }
                         ConsensusOutcome::Multiple | ConsensusOutcome::None => {
-                            return Err(GatewayError::Ambiguous)
+                            return Err(GatewayError::Ambiguous);
                         }
                     }
                 }
@@ -549,8 +549,8 @@ mod tests {
     use super::*;
     use crate::providers::{NotFoundProvider, StubProvider};
     use crate::types::ProviderMediaType;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     fn stub_match() -> Arc<dyn MatchProvider> {
         Arc::new(StubProvider::new())

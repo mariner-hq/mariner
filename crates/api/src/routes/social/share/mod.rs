@@ -7,7 +7,7 @@
 //! reachable at `routes::share::<handler>` (the OpenAPI path list needs it).
 
 use crate::error::ApiError;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::ShareTokenResponse;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -297,7 +297,7 @@ mod tests {
     use super::*;
     use crate::test_helpers::body_json;
     use axum::body::Body;
-    use axum::http::{header, Request};
+    use axum::http::{Request, header};
     use mariner_core::LibraryType;
     use mariner_core::ShareScope;
     use mariner_core::{self, NewShareToken};

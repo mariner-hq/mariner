@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use mariner_db::models::{
     error::ModelError,
     marker_analysis::{
-        find_by_season, mark_failed, mark_pending, AnalysisStatus, AttemptCountOp, MarkerAnalysis,
+        AnalysisStatus, AttemptCountOp, MarkerAnalysis, find_by_season, mark_failed, mark_pending,
     },
     media_item,
     media_marker::{self, DetectionMethod, MarkerKind, MarkerSource, MediaMarker, NewMarker},
@@ -23,14 +23,14 @@ use mariner_db::models::{
 };
 use mariner_db::write_actor::WriteActorHandle;
 use mariner_markers::{
-    fingerprint_pcm, BlackRun, DetectionOutcome, EpisodeSignals, Interval, IntroCreditsDetector,
-    SimilarityDetector,
+    BlackRun, DetectionOutcome, EpisodeSignals, Interval, IntroCreditsDetector, SimilarityDetector,
+    fingerprint_pcm,
 };
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
 use tokio::sync::oneshot;
 
@@ -247,15 +247,13 @@ impl MarkerService {
         }
         if let Some(info) =
             technical_info::find_optional_by_media_item_id(&self.pool, item_id).await?
+            && let Some(duration) = info.duration_seconds
+            && times.end_seconds > duration + 0.5
         {
-            if let Some(duration) = info.duration_seconds {
-                if times.end_seconds > duration + 0.5 {
-                    return Err(MarkerServiceError::InvalidMarker(format!(
-                        "end_seconds {} exceeds the item duration {}",
-                        times.end_seconds, duration
-                    )));
-                }
-            }
+            return Err(MarkerServiceError::InvalidMarker(format!(
+                "end_seconds {} exceeds the item duration {}",
+                times.end_seconds, duration
+            )));
         }
         Ok(())
     }
@@ -1554,10 +1552,10 @@ mod tests {
     ) -> Option<mariner_db::models::marker_analysis::MarkerAnalysis> {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
-            if let Ok(Some(row)) = find_by_season(&db.pool, season.clone()).await {
-                if row.status == AnalysisStatus::Completed {
-                    return Some(row);
-                }
+            if let Ok(Some(row)) = find_by_season(&db.pool, season.clone()).await
+                && row.status == AnalysisStatus::Completed
+            {
+                return Some(row);
             }
             if tokio::time::Instant::now() > deadline {
                 return None;

@@ -12,8 +12,8 @@ use mariner_db::models::technical_info::MediaTechnicalInfo;
 use mariner_media::hardware::Mechanism;
 use mariner_media::process::DEFAULT_STOP_POLICY;
 use mariner_media::transcode::{
-    audio_encoder_for, build_extra_flags, container_args, remuxable_pair, video_encoder_for,
-    REMUXABLE_SOURCE_CONTAINERS, REMUXABLE_VIDEO_CODECS,
+    REMUXABLE_SOURCE_CONTAINERS, REMUXABLE_VIDEO_CODECS, audio_encoder_for, build_extra_flags,
+    container_args, remuxable_pair, video_encoder_for,
 };
 use mariner_media::transcode::{TranscodeError, TranscodeRunner, TranscodeSession};
 use std::path::Path;
@@ -368,40 +368,38 @@ impl TranscodeService {
         // so resolve both in one match.
         if let (Some(hw), Some((mechanism, device))) =
             (self.hardware_runner.as_ref(), self.hardware)
-        {
-            if let Some((hw_video, hw_input_flags, hw_flags)) =
+            && let Some((hw_video, hw_input_flags, hw_flags)) =
                 hardware_encoder_for(sw_video_enc, mechanism, device)
+        {
+            // Device paths/flags are runtime strings (e.g. the resolved
+            // `-vaapi_device` path) that must outlive the ffmpeg run —
+            // build owned values here and borrow them into the runner call.
+            let input_refs: Vec<&str> = hw_input_flags.iter().map(|s| s.as_str()).collect();
+            let mut flags: Vec<String> = extra_flags.iter().map(|s| s.to_string()).collect();
+            flags.extend(hw_flags);
+            let flag_refs: Vec<&str> = flags.iter().map(|s| s.as_str()).collect();
+            match hw
+                .run(
+                    input,
+                    &input_refs,
+                    &hw_video,
+                    audio_enc,
+                    container_fmt,
+                    &flag_refs,
+                    start_seconds,
+                )
+                .await
             {
-                // Device paths/flags are runtime strings (e.g. the resolved
-                // `-vaapi_device` path) that must outlive the ffmpeg run —
-                // build owned values here and borrow them into the runner call.
-                let input_refs: Vec<&str> = hw_input_flags.iter().map(|s| s.as_str()).collect();
-                let mut flags: Vec<String> = extra_flags.iter().map(|s| s.to_string()).collect();
-                flags.extend(hw_flags);
-                let flag_refs: Vec<&str> = flags.iter().map(|s| s.as_str()).collect();
-                match hw
-                    .run(
-                        input,
-                        &input_refs,
-                        &hw_video,
-                        audio_enc,
-                        container_fmt,
-                        &flag_refs,
-                        start_seconds,
-                    )
-                    .await
-                {
-                    Ok(session) => {
-                        self.watch_transcode(&session);
-                        return Ok(session);
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            mechanism = mechanism.label(),
-                            error = %e,
-                            "hardware transcode failed, falling back to software"
-                        );
-                    }
+                Ok(session) => {
+                    self.watch_transcode(&session);
+                    return Ok(session);
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        mechanism = mechanism.label(),
+                        error = %e,
+                        "hardware transcode failed, falling back to software"
+                    );
                 }
             }
         }
@@ -523,9 +521,9 @@ mod tests {
     use async_trait::async_trait;
     use mariner_db::models::technical_info::MediaTechnicalInfo;
     use mariner_media::transcode::{StubTranscodeRunner, TranscodeRunner, TranscodeSession};
+    use std::sync::Arc;
     #[allow(unused_imports)]
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
 
     // ------------------------------------------------------------------
     // can_direct_play

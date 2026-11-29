@@ -6,10 +6,10 @@
 //! admin-only.
 
 use crate::error::ApiError;
-use crate::middleware::{require_admin, AuthUser, OptionalAuthUser};
+use crate::middleware::{AuthUser, OptionalAuthUser, require_admin};
 use crate::routes::dto::{SetThemeEngineRequest, ThemeEngineResponse, ThemeSummaryResponse};
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::Response;
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};

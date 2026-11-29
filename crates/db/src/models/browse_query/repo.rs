@@ -12,16 +12,16 @@
 
 use super::filters::{push_item_filter, push_show_filter};
 use super::keyset::{
-    build_page, fetch_page_rows, keyset_sort, push_branch_order_by, push_keyset_predicate,
-    KeysetPlan,
+    KeysetPlan, build_page, fetch_page_rows, keyset_sort, push_branch_order_by,
+    push_keyset_predicate,
 };
 use super::model::{
     BrowseQuery, BrowseScope, FilterField, FilterNode, SortDirection, SortField, SortKey,
 };
 use crate::models::error::ModelError;
 use crate::models::media_item::{
-    push_library_filter, push_metadata_present_item, push_metadata_present_show,
-    push_show_library_filter, SearchMatch,
+    SearchMatch, push_library_filter, push_metadata_present_item, push_metadata_present_show,
+    push_show_library_filter,
 };
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_filter_on};
 use crate::{LibraryId, UserId};

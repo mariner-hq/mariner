@@ -6,15 +6,15 @@
 //! 422 via `InvalidFieldName` / `InvalidFieldValue`.
 
 use crate::error::ApiError;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{MetadataDetailResponse, OverrideResponse};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
+use mariner_core::ItemId;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::OverrideService;
-use mariner_core::ItemId;
 use serde::Deserialize;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -173,9 +173,9 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
+    use mariner_core::LibraryType;
     use mariner_core::test_support::{now_secs, seed_library, seed_media_item};
     use mariner_core::write_actor::WriteActorHandle;
-    use mariner_core::LibraryType;
 
     /// A standard user without a grant for the item's library gets the same
     /// 404 as a missing item — metadata reads/writes are not a grant oracle.

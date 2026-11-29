@@ -17,9 +17,9 @@
 //! trace-id lookup then returns an empty context.
 
 use axum::http::{HeaderMap, Method, StatusCode};
+use opentelemetry::Context;
 use opentelemetry::propagation::{Extractor, TextMapPropagator};
 use opentelemetry::trace::TraceContextExt;
-use opentelemetry::Context;
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use tracing::Span;
 use tracing_opentelemetry::OpenTelemetrySpanExt;

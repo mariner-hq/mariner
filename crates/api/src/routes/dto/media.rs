@@ -1,9 +1,9 @@
 use super::*;
 
-use mariner_core::services::{HlsSessionInfo, TechnicalInfoDetail, TrickplayGenerateReport};
 use mariner_core::MediaAudioTrack;
 use mariner_core::PlaybackState;
 use mariner_core::Subtitle;
+use mariner_core::services::{HlsSessionInfo, TechnicalInfoDetail, TrickplayGenerateReport};
 use serde::Deserialize;
 use serde::Serialize;
 use utoipa::ToSchema;

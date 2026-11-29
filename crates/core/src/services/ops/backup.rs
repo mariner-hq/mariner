@@ -371,8 +371,8 @@ fn backup_is_valid(path: &Path) -> bool {
 pub fn apply_pending_restore(db_path: &Path, backups_dir: &Path) -> Option<String> {
     let marker = backups_dir.join("restore.pending");
     let contents = std::fs::read_to_string(&marker).ok()?; // no marker — nothing to do
-                                                           // Two lines: backup path, then backup id. The id line is optional (older
-                                                           // markers) — a bare path-only marker still restores, just without the event.
+    // Two lines: backup path, then backup id. The id line is optional (older
+    // markers) — a bare path-only marker still restores, just without the event.
     let mut lines = contents.lines();
     let backup_path = PathBuf::from(lines.next()?.trim());
     let backup_id = lines
@@ -435,7 +435,7 @@ pub fn apply_pending_restore(db_path: &Path, backups_dir: &Path) -> Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{seed_user, test_db, TestDb};
+    use crate::test_support::{TestDb, seed_user, test_db};
     use rusqlite::types::ValueRef;
 
     /// Tables whose rows a 0.1.0 restore must reproduce exactly: accounts,

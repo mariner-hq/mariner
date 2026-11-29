@@ -6,7 +6,7 @@
 //! or fabricated.
 
 use crate::error::ApiError;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{
     ActiveSessionsResponse, ApplyShowMetadataResponse, BucketSplitResponse, DuplicateGroupResponse,
     DuplicateResolutionAction, DuplicateResolutionResponse, HealthGroupResponse,
@@ -481,7 +481,7 @@ async fn get_needs_review(
         other => {
             return Err(ApiError::UnprocessableEntity(format!(
                 "needs-review type must be 'movie' or 'tv', got '{other}'"
-            )))
+            )));
         }
     };
     let page = q.page.unwrap_or(1);
@@ -1019,12 +1019,14 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(body_json(res)
-            .await
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|group| group["group_key"] != "identity:tmdb:603"));
+        assert!(
+            body_json(res)
+                .await
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|group| group["group_key"] != "identity:tmdb:603")
+        );
 
         // A removal cannot be undone server-side.
         let res = app
@@ -1186,10 +1188,10 @@ mod tests {
 
     #[tokio::test]
     async fn health_needs_review_and_fallback_shows_roll_up_episodes_into_one_show() {
-        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
         use mariner_core::LibraryType;
         use mariner_core::NewTvSeason;
         use mariner_core::NewTvShow;
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
 
         let db = mariner_core::test_support::test_db().await;
         let handle = db.handle.clone();
@@ -1330,8 +1332,8 @@ mod tests {
 
     #[tokio::test]
     async fn health_reports_fallback_bucket_for_filename_title_items() {
-        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
         use mariner_core::LibraryType;
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
         let db = mariner_core::test_support::test_db().await;
         let lib = mariner_core::test_support::seed_library(
             &db.handle,
@@ -1453,10 +1455,10 @@ mod tests {
 
     #[tokio::test]
     async fn metadata_providers_reports_defaults_for_movie_and_tv() {
-        use mariner_core::services::EnrichmentService;
         use mariner_core::Gateway;
         use mariner_core::LibraryType;
         use mariner_core::StubProvider;
+        use mariner_core::services::EnrichmentService;
         use std::sync::Arc;
 
         let db = mariner_core::test_support::test_db().await;
@@ -1524,11 +1526,11 @@ mod tests {
 
     #[tokio::test]
     async fn show_metadata_search_and_apply_handlers_work() {
-        use mariner_core::services::EnrichmentService;
         use mariner_core::Gateway;
         use mariner_core::LibraryType;
         use mariner_core::NewTvShow;
         use mariner_core::StubProvider;
+        use mariner_core::services::EnrichmentService;
         use std::sync::Arc;
 
         let db = mariner_core::test_support::test_db().await;
@@ -1763,9 +1765,9 @@ mod tests {
 
     #[tokio::test]
     async fn needs_review_pages_split_by_type_with_extras_rollup_and_pagination() {
-        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
         use mariner_core::LibraryType;
         use mariner_core::NewTvShow;
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
 
         let db = mariner_core::test_support::test_db().await;
         let handle = db.handle.clone();

@@ -1,6 +1,6 @@
 use super::model::{
-    ApplyOverride, EffectiveMetadata, MetadataOverride, NewMetadataOverride, UpdateOverrideParams,
-    OVERRIDE_FIELDS,
+    ApplyOverride, EffectiveMetadata, MetadataOverride, NewMetadataOverride, OVERRIDE_FIELDS,
+    UpdateOverrideParams,
 };
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};

@@ -1,10 +1,10 @@
 //! Profile service — the viewer persona, its avatar, and its preferences.
 
 use crate::preferences::{
-    default_value, find_preference_def, validate_preference, PreferenceDef, PreferenceError,
-    PreferenceSource, PROFILE_PREFERENCES,
+    PROFILE_PREFERENCES, PreferenceDef, PreferenceError, PreferenceSource, default_value,
+    find_preference_def, validate_preference,
 };
-use crate::profile::{validate_avatar_key, ProfileKind};
+use crate::profile::{ProfileKind, validate_avatar_key};
 use crate::services::ServiceError;
 use crate::{ProfileId, UserId};
 use mariner_db::models::error::ModelError;

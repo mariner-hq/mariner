@@ -146,17 +146,17 @@ impl BrowseCursor {
             (None, true) => {
                 return Err(ModelError::InvalidModel(
                     "cursor value is null for a non-nullable sort",
-                ))
+                ));
             }
             (Some(CursorValue::Text(_)), _) if field.is_numeric() => {
                 return Err(ModelError::InvalidModel(
                     "cursor value type does not match the sort field",
-                ))
+                ));
             }
             (Some(CursorValue::Integer(_) | CursorValue::Real(_)), _) if !field.is_numeric() => {
                 return Err(ModelError::InvalidModel(
                     "cursor value type does not match the sort field",
-                ))
+                ));
             }
             _ => {}
         }
@@ -203,7 +203,7 @@ impl<'r> sqlx::Decode<'r, Sqlite> for CursorValue {
 mod tests {
     use super::*;
     use crate::models::browse_query::model::{
-        serialize_sort_keys, SortDirection, SortField, SortKey,
+        SortDirection, SortField, SortKey, serialize_sort_keys,
     };
 
     fn cursor() -> BrowseCursor {
@@ -258,10 +258,12 @@ mod tests {
     fn malformed_tokens_are_rejected() {
         assert!(BrowseCursor::decode("not-json").is_err());
         assert!(BrowseCursor::decode("{}").is_err());
-        assert!(BrowseCursor::decode(
-            r#"{"v":1,"sort":"title_asc","value":null,"kind":"item","id":"nope"}"#
-        )
-        .is_err());
+        assert!(
+            BrowseCursor::decode(
+                r#"{"v":1,"sort":"title_asc","value":null,"kind":"item","id":"nope"}"#
+            )
+            .is_err()
+        );
         assert!(BrowseCursor::decode(&"x".repeat(MAX_CURSOR_TOKEN_LEN + 1)).is_err());
     }
 

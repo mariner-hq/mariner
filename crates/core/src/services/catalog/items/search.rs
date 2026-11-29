@@ -1,6 +1,6 @@
 //! Search service — local title/person-name search.
 
-use crate::services::browse::{hydrate_union_entries, PaginatedLibraryResult};
+use crate::services::browse::{PaginatedLibraryResult, hydrate_union_entries};
 use crate::services::person::PersonWithCount;
 use crate::services::{ServiceError, Viewer};
 use mariner_db::models::{media_item, person, tv_show};

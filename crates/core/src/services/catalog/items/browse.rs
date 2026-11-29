@@ -12,11 +12,12 @@
 //! `services::browse::{EnrichedItem, EpisodeArtSource, TechnicalInfoDetail}`
 //! paths keep working.
 
+use crate::services::ServiceError;
 use crate::services::access;
 use crate::services::mount_health::MountHealth;
 use crate::services::viewer::Viewer;
-use crate::services::ServiceError;
 use crate::{GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId, UserId};
+use mariner_db::models::SearchMatch;
 use mariner_db::models::browse_query::{
     self, BrowseParams, BrowseQuery, BrowseScope, FilterNode, SortKey,
 };
@@ -27,7 +28,6 @@ use mariner_db::models::media_item;
 use mariner_db::models::person;
 use mariner_db::models::tv_season::{self, TvSeason};
 use mariner_db::models::tv_show::{self, TvShow};
-use mariner_db::models::SearchMatch;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
@@ -190,12 +190,11 @@ impl BrowseService {
         viewer: &Viewer,
     ) -> Result<PaginatedLibraryResult, ServiceError> {
         library::find_by_id(&self.pool, library_id.clone()).await?;
-        if let Some(user_id) = &viewer.user_id {
-            if !access::can_access_library(&self.pool, viewer.is_admin, user_id, &library_id)
+        if let Some(user_id) = &viewer.user_id
+            && !access::can_access_library(&self.pool, viewer.is_admin, user_id, &library_id)
                 .await?
-            {
-                return Err(ModelError::LibraryNotFound(library_id.to_string()).into());
-            }
+        {
+            return Err(ModelError::LibraryNotFound(library_id.to_string()).into());
         }
         // Fail fast on a library whose mount the circuit breaker has opened.
         // The DB row exists, but listing it would silently serve an empty

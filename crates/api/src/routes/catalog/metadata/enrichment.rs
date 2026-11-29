@@ -7,13 +7,13 @@
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
+use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::post;
-use axum::Router;
+use mariner_core::ItemId;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{EnrichmentService, ServiceError};
-use mariner_core::ItemId;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]

@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use mariner_types::{refine_run_start, BlackRun, START_REFINE_BACK, START_REFINE_GAP};
+use mariner_types::{BlackRun, START_REFINE_BACK, START_REFINE_GAP, refine_run_start};
 use thiserror::Error;
 
 /// Errors from a marker extraction subprocess.
@@ -148,51 +148,51 @@ impl FfmpegMarkerExtractor {
             }
         }
         // Phase 2 — start refinement on the true 1 s grid, strict threshold.
-        if let Some(run) = best.as_mut() {
-            if run.start_seconds > 0.0 {
-                let probe_start = (run.start_seconds - START_REFINE_BACK).max(0.0);
-                let probe_len = (run.start_seconds - probe_start + 1.0).min(window_seconds as f64);
-                let probe = tokio::process::Command::new("ffmpeg")
-                    .args([
-                        "-v",
-                        "info",
-                        "-ss",
-                        &(offset + probe_start).to_string(),
-                        "-t",
-                        &probe_len.to_string(),
-                        "-i",
-                    ])
-                    .arg(path)
-                    .arg("-an")
-                    .args([
-                        "-vf",
-                        &format!("fps=1,blackdetect=d=0.1:pic_th={refine_pic_th}:pix_th={pix_th}"),
-                        "-f",
-                        "null",
-                        "-",
-                    ])
-                    .output()
-                    .await
-                    .map_err(|e| spawn_error("ffmpeg spawn failed", e))?;
-                if probe.status.success() {
-                    let stderr = String::from_utf8_lossy(&probe.stderr);
-                    let segments: Vec<(f64, f64)> = stderr
-                        .lines()
-                        .filter_map(|line| {
-                            let s = parse_tag(line, "black_start")?;
-                            let e = parse_tag(line, "black_end")?;
-                            Some((probe_start + s, probe_start + e))
-                        })
-                        .collect();
-                    let refined = refine_run_start(
-                        &segments,
-                        run.start_seconds,
-                        START_REFINE_BACK,
-                        START_REFINE_GAP,
-                    );
-                    if refined < run.start_seconds {
-                        run.start_seconds = refined;
-                    }
+        if let Some(run) = best.as_mut()
+            && run.start_seconds > 0.0
+        {
+            let probe_start = (run.start_seconds - START_REFINE_BACK).max(0.0);
+            let probe_len = (run.start_seconds - probe_start + 1.0).min(window_seconds as f64);
+            let probe = tokio::process::Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "info",
+                    "-ss",
+                    &(offset + probe_start).to_string(),
+                    "-t",
+                    &probe_len.to_string(),
+                    "-i",
+                ])
+                .arg(path)
+                .arg("-an")
+                .args([
+                    "-vf",
+                    &format!("fps=1,blackdetect=d=0.1:pic_th={refine_pic_th}:pix_th={pix_th}"),
+                    "-f",
+                    "null",
+                    "-",
+                ])
+                .output()
+                .await
+                .map_err(|e| spawn_error("ffmpeg spawn failed", e))?;
+            if probe.status.success() {
+                let stderr = String::from_utf8_lossy(&probe.stderr);
+                let segments: Vec<(f64, f64)> = stderr
+                    .lines()
+                    .filter_map(|line| {
+                        let s = parse_tag(line, "black_start")?;
+                        let e = parse_tag(line, "black_end")?;
+                        Some((probe_start + s, probe_start + e))
+                    })
+                    .collect();
+                let refined = refine_run_start(
+                    &segments,
+                    run.start_seconds,
+                    START_REFINE_BACK,
+                    START_REFINE_GAP,
+                );
+                if refined < run.start_seconds {
+                    run.start_seconds = refined;
                 }
             }
         }

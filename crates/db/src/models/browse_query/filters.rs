@@ -6,8 +6,8 @@
 //! only compiles an already-validated tree into bound SQL.
 
 use super::model::{
-    expect_bool, expect_number, expect_text, expect_text_list, validate_clause, Conjunction,
-    FilterField, FilterNode, FilterOperator, FilterValue,
+    Conjunction, FilterField, FilterNode, FilterOperator, FilterValue, expect_bool, expect_number,
+    expect_text, expect_text_list, validate_clause,
 };
 use super::repo::{Branch, BrowseParams};
 use crate::models::error::ModelError;
@@ -272,7 +272,7 @@ fn push_clause(
                 _ => {
                     return Err(ModelError::InvalidModel(
                         "provider_score accepts only comparison operators",
-                    ))
+                    ));
                 }
             };
             b.push("EXISTS (SELECT 1 FROM provider_scores ps WHERE ps.entity_type = ");
@@ -297,7 +297,7 @@ fn push_clause(
                 _ => {
                     return Err(ModelError::InvalidModel(
                         "genre accepts only 'in' or 'not_in'",
-                    ))
+                    ));
                 }
             };
             b.push(prefix);
@@ -327,7 +327,7 @@ fn push_clause(
                 _ => {
                     return Err(ModelError::InvalidModel(
                         "person accepts only 'in' or 'not_in'",
-                    ))
+                    ));
                 }
             };
             b.push(prefix);
@@ -440,12 +440,12 @@ fn push_scalar_bind(b: &mut QueryBuilder<Sqlite>, value: &FilterValue) -> Result
         FilterValue::TextList(_) => {
             return Err(ModelError::InvalidModel(
                 "a list value needs 'in' or 'not_in'",
-            ))
+            ));
         }
         FilterValue::ProviderScore { .. } => {
             return Err(ModelError::InvalidModel(
                 "a provider-score value needs the provider_score field",
-            ))
+            ));
         }
     }
     Ok(())

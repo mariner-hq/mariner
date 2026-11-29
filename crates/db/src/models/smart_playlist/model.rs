@@ -10,8 +10,8 @@
 use crate::models::browse_query::{FilterNode, SortKeys};
 use crate::models::error::ModelError;
 use crate::{SmartPlaylistId, UserId};
-use sqlx::types::Json;
 use sqlx::FromRow;
+use sqlx::types::Json;
 
 /// A user-owned smart playlist (rule-based, evaluated at read time).
 #[derive(Debug, Clone, PartialEq, FromRow)]

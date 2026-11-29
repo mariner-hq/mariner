@@ -4,8 +4,8 @@
 //! delete-for-entity cleanup invariant, and the polymorphic-entity mapping.
 
 use super::*;
-use crate::test_support;
 use crate::ProviderIdRowId;
+use crate::test_support;
 
 fn sample_row(entity_id: &str, provider: &str, provider_key: &str) -> NewProviderId {
     NewProviderId {

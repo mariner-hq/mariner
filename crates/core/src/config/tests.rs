@@ -147,6 +147,26 @@ fn write_config(dir: &Path, filename: &str, contents: &str) -> PathBuf {
     path
 }
 
+/// Set an env var on behalf of a test.
+///
+/// The caller must hold [`ENV_LOCK`]: mutating the process environment is
+/// `unsafe` in edition 2024 because another thread may read it concurrently.
+fn set_env_var(key: &str, value: &str) {
+    // SAFETY: the caller holds ENV_LOCK, which serializes every env mutation
+    // and env read in this module (config::store's tests take the same lock),
+    // so no other thread observes the environment mid-write.
+    unsafe { env::set_var(key, value) }
+}
+
+/// Remove an env var on behalf of a test. The caller must hold [`ENV_LOCK`],
+/// for the same reason as [`set_env_var`].
+fn remove_env_var(key: &str) {
+    // SAFETY: the caller holds ENV_LOCK, which serializes every env mutation
+    // and env read in this module (config::store's tests take the same lock),
+    // so no other thread observes the environment mid-write.
+    unsafe { env::remove_var(key) }
+}
+
 /// Save all `MARINER_` env vars, remove them, run `f`, then restore.
 /// This prevents parallel-test env-var pollution.
 fn with_clean_env(f: impl FnOnce()) {
@@ -156,13 +176,13 @@ fn with_clean_env(f: impl FnOnce()) {
         .map(|k| (*k, env::var(k).ok()))
         .collect();
     for k in MARINER_ENV_VARS {
-        env::remove_var(k);
+        remove_env_var(k);
     }
     f();
     for (k, v) in saved {
         match v {
-            Some(v) => env::set_var(k, v),
-            None => env::remove_var(k),
+            Some(v) => set_env_var(k, &v),
+            None => remove_env_var(k),
         }
     }
 }
@@ -177,16 +197,16 @@ fn with_env_var(key: &str, value: &str, f: impl FnOnce()) {
         .collect();
     // Clear everything first.
     for k in MARINER_ENV_VARS {
-        env::remove_var(k);
+        remove_env_var(k);
     }
     // Set the one we care about.
-    env::set_var(key, value);
+    set_env_var(key, value);
     f();
     // Restore everything.
     for (k, v) in saved_all {
         match v {
-            Some(v) => env::set_var(k, v),
-            None => env::remove_var(k),
+            Some(v) => set_env_var(k, &v),
+            None => remove_env_var(k),
         }
     }
 }
@@ -957,9 +977,9 @@ fn test_trickplay_env_vars() {
         || {
             let config = Config::load(None).expect("load should succeed");
             assert_eq!(
-            config.trickplay.hwaccel_recovery_grace_secs, 300,
-            "MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS should set trickplay.hwaccel_recovery_grace_secs"
-        );
+                config.trickplay.hwaccel_recovery_grace_secs, 300,
+                "MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS should set trickplay.hwaccel_recovery_grace_secs"
+            );
         },
     );
 }
@@ -2029,8 +2049,8 @@ fn test_public_url_env_var() {
 #[test]
 fn test_tls_env_vars_pair() {
     with_clean_env(|| {
-        std::env::set_var("MARINER_SERVER__TLS_CERT_PATH", "/certs/fullchain.pem");
-        std::env::set_var("MARINER_SERVER__TLS_KEY_PATH", "/certs/privkey.pem");
+        set_env_var("MARINER_SERVER__TLS_CERT_PATH", "/certs/fullchain.pem");
+        set_env_var("MARINER_SERVER__TLS_KEY_PATH", "/certs/privkey.pem");
         let config = Config::load(None).expect("valid config");
         assert_eq!(
             config.server.tls_cert_path.as_deref(),
@@ -2071,10 +2091,10 @@ fn database_pool_defaults_are_small() {
 #[test]
 fn database_pool_settings_come_from_env() {
     with_clean_env(|| {
-        std::env::set_var("MARINER_DATABASE__MAX_CONNECTIONS", "2");
-        std::env::set_var("MARINER_DATABASE__EVENTS_MAX_CONNECTIONS", "1");
-        std::env::set_var("MARINER_DATABASE__IDLE_TIMEOUT_SECONDS", "30");
-        std::env::set_var("MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS", "3");
+        set_env_var("MARINER_DATABASE__MAX_CONNECTIONS", "2");
+        set_env_var("MARINER_DATABASE__EVENTS_MAX_CONNECTIONS", "1");
+        set_env_var("MARINER_DATABASE__IDLE_TIMEOUT_SECONDS", "30");
+        set_env_var("MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS", "3");
         let config = Config::load(None).expect("valid config");
         assert_eq!(config.database.max_connections, 2);
         assert_eq!(config.database.events_max_connections, 1);
@@ -2086,7 +2106,7 @@ fn database_pool_settings_come_from_env() {
 #[test]
 fn database_pool_rejects_non_numeric_env() {
     with_clean_env(|| {
-        std::env::set_var("MARINER_DATABASE__MAX_CONNECTIONS", "four");
+        set_env_var("MARINER_DATABASE__MAX_CONNECTIONS", "four");
         let err = Config::load(None).expect_err("non-numeric pool size must fail");
         assert!(
             err.to_string()
@@ -2115,7 +2135,7 @@ fn jobs_config_defaults_to_eight() {
 #[test]
 fn scheduler_max_jobs_comes_from_env() {
     with_clean_env(|| {
-        std::env::set_var("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS", "4");
+        set_env_var("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS", "4");
         let config = Config::load(None).expect("valid config");
         assert_eq!(config.scheduler.max_concurrent_jobs, 4);
     });
@@ -2124,7 +2144,7 @@ fn scheduler_max_jobs_comes_from_env() {
 #[test]
 fn scheduler_rejects_zero_env() {
     with_clean_env(|| {
-        std::env::set_var("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS", "0");
+        set_env_var("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS", "0");
         let err = Config::load(None).expect_err("zero must fail");
         assert!(
             err.to_string()

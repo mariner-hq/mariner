@@ -194,10 +194,10 @@ impl ShareService {
         if row.revoked_at.is_some() {
             return Err(ModelError::ShareTokenRevoked(token.to_owned()).into());
         }
-        if let Some(expires_at) = row.expires_at {
-            if expires_at <= util::now_secs()? {
-                return Err(ModelError::ShareTokenExpired(token.to_owned()).into());
-            }
+        if let Some(expires_at) = row.expires_at
+            && expires_at <= util::now_secs()?
+        {
+            return Err(ModelError::ShareTokenExpired(token.to_owned()).into());
         }
         Ok(row)
     }

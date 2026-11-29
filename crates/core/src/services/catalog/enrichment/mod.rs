@@ -9,15 +9,15 @@
 
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
 use crate::parental::ContentRestriction;
-use crate::services::parental::assert_item_viewable;
 use crate::services::ImageService;
+use crate::services::parental::assert_item_viewable;
 use crate::{ItemId, LibraryId, MediaMetadataId, ShowId};
 use futures_util::FutureExt;
 use mariner_db::models::media_item::{self, MediaItem};
 use mariner_db::models::media_metadata;
 #[cfg(test)]
 use mariner_db::models::media_metadata::UpsertMetadata;
-use mariner_db::models::{tv_season, tv_show, LibraryType, ModelError};
+use mariner_db::models::{LibraryType, ModelError, tv_season, tv_show};
 use mariner_db::write_actor::{
     EnrichItemFullResult, EnrichShowFullResult, SqlValue, TableName, WriteActorHandle,
     WriteCommand, WritePriority,

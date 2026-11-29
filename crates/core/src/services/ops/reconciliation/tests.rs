@@ -237,8 +237,8 @@ async fn interrupted_queue_work_is_reported_and_its_partial_is_removed() {
     use crate::services::{
         ExecutorRegistry, Job, JobOutcome, QueueConfig, QueuePolicy, QueueService,
     };
-    use mariner_db::models::job as job_repo;
     use mariner_db::models::NewJob;
+    use mariner_db::models::job as job_repo;
     use std::sync::Arc;
 
     let db = crate::test_support::test_db().await;

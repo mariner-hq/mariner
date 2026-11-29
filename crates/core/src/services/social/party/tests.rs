@@ -1399,12 +1399,13 @@ async fn sweep_remints_a_gone_session_then_gives_up() {
     assert_eq!(starts, 1);
     // The retry ceiling is a room-end path too — the party-keyed permit
     // is pruned rather than leaked.
-    assert!(ops
-        .calls
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|c| matches!(c, OpsCall::Prune { party_id: pid } if *pid == party_id)));
+    assert!(
+        ops.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| matches!(c, OpsCall::Prune { party_id: pid } if *pid == party_id))
+    );
 }
 
 #[tokio::test]

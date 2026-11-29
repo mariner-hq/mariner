@@ -61,8 +61,7 @@ pub fn all() -> Vec<Scenario> {
         },
         Scenario {
             name: "twenty_disconnects_no_leak",
-            description:
-                "20 simultaneous stream disconnects kill every producer with no fd/task leak",
+            description: "20 simultaneous stream disconnects kill every producer with no fd/task leak",
             run: || Box::pin(disconnect_burst::run()),
         },
     ]

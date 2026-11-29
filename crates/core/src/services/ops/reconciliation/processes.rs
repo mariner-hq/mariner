@@ -8,7 +8,7 @@
 //! read — is left untouched, and the paths it holds are protected from the
 //! filesystem sweep.
 
-use super::{OrphanProcessReport, StartupReport, ORPHAN_KILL_GRACE, ORPHAN_TERM_GRACE};
+use super::{ORPHAN_KILL_GRACE, ORPHAN_TERM_GRACE, OrphanProcessReport, StartupReport};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;

@@ -6,7 +6,7 @@
 
 #![cfg_attr(test, allow(clippy::panic))]
 use mariner_types::ItemId;
-pub use mariner_types::{refine_run_start, BlackRun, START_REFINE_BACK, START_REFINE_GAP};
+pub use mariner_types::{BlackRun, START_REFINE_BACK, START_REFINE_GAP, refine_run_start};
 
 /// A content-time interval.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1044,9 +1044,11 @@ mod detection_tests {
                     .collect()
             })
             .collect();
-        assert!(find_repeating_run(&short, 0.6, 8, 199, 3, 0.5, MIN_RUN_LEN)
-            .runs
-            .is_empty());
+        assert!(
+            find_repeating_run(&short, 0.6, 8, 199, 3, 0.5, MIN_RUN_LEN)
+                .runs
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1446,9 +1448,11 @@ mod detection_tests {
         // the 7-episode group votes out of 6 other members, the 5-episode
         // group out of 4.
         assert_eq!(votes.len(), 40 * 12);
-        assert!(votes
-            .iter()
-            .all(|&(v, c)| (v == 6 && c == 7) || (v == 4 && c == 5)));
+        assert!(
+            votes
+                .iter()
+                .all(|&(v, c)| (v == 6 && c == 7) || (v == 4 && c == 5))
+        );
         // Union coverage: both groups qualify → 12/12, and nobody was
         // rejected.
         assert!((res.coverage - 1.0).abs() < 1e-9);
@@ -1516,10 +1520,11 @@ mod detection_tests {
             .collect();
         let res = find_repeating_run(&hashes, 0.5, 8, 199, 3, 0.5, MIN_RUN_LEN);
         assert!(res.runs.is_empty(), "12 s run must not pass the 15 s floor");
-        assert!(res
-            .outcomes
-            .iter()
-            .all(|o| *o == Some(RejectionReason::NoSharedSegment)));
+        assert!(
+            res.outcomes
+                .iter()
+                .all(|o| *o == Some(RejectionReason::NoSharedSegment))
+        );
     }
 
     #[test]

@@ -8,13 +8,13 @@
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
-use crate::middleware::require_admin;
 use crate::middleware::AuthUser;
+use crate::middleware::require_admin;
 use crate::routes::dto::{WebhookConfigResponse, WebhookConfigsResponse, WebhookTestResponse};
 use axum::extract::{Path, State};
 use axum::{Json, Router};
-use mariner_core::services::WebhookService;
 use mariner_core::WebhookConfigId;
+use mariner_core::services::WebhookService;
 use serde::Deserialize;
 use utoipa::ToSchema;
 

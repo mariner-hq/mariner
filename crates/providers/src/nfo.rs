@@ -32,10 +32,10 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
+use quick_xml::Reader;
 use quick_xml::de::from_str;
 use quick_xml::events::Event;
 use quick_xml::se::to_string;
-use quick_xml::Reader;
 use serde::Deserialize;
 use serde::Serialize;
 use thiserror::Error;
@@ -443,7 +443,9 @@ mod tests {
         assert_eq!(meta.year, Some(2010));
         assert_eq!(
             meta.overview.as_deref(),
-            Some("A thief who steals corporate secrets through dream-sharing technology is given the task of planting an idea into the mind of a C.E.O.")
+            Some(
+                "A thief who steals corporate secrets through dream-sharing technology is given the task of planting an idea into the mind of a C.E.O."
+            )
         );
         assert_eq!(meta.runtime, Some(148));
         assert_eq!(meta.release_date.as_deref(), Some("2010-07-16"));

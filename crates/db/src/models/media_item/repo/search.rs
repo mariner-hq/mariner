@@ -622,14 +622,18 @@ mod tests {
         );
         // Tokens too short to carry signal are never corrected, and a phrase
         // with no token close to the vocabulary yields nothing.
-        assert!(super::fuzzy_suggest(&db.pool, "two words")
-            .await
-            .expect("suggest")
-            .is_none());
-        assert!(super::fuzzy_suggest(&db.pool, "av")
-            .await
-            .expect("suggest")
-            .is_none());
+        assert!(
+            super::fuzzy_suggest(&db.pool, "two words")
+                .await
+                .expect("suggest")
+                .is_none()
+        );
+        assert!(
+            super::fuzzy_suggest(&db.pool, "av")
+                .await
+                .expect("suggest")
+                .is_none()
+        );
     }
 
     #[tokio::test]

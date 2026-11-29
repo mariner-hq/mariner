@@ -32,10 +32,11 @@ pub mod test_helpers;
 use crate::error::ErrorBody;
 use crate::events::LoggingSubscriber;
 use crate::middleware::ForwardedHeadersLayer;
-use axum::body::Body;
-use axum::http::{Request, Response, StatusCode};
 use axum::Json;
 use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, Response, StatusCode};
+use mariner_core::Mechanism;
 use mariner_core::config_store::ConfigStore;
 use mariner_core::events::EventBus;
 use mariner_core::scanner::ScanOrchestratorService;
@@ -50,20 +51,19 @@ use mariner_core::services::{
     TechnicalInfoService, ThemeRegistry, ThemeService, TranscodeService, TrickplayService,
     UserService, WebhookService,
 };
-use mariner_core::Mechanism;
 use sqlx::SqlitePool;
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tower::ServiceBuilder;
+use tower_http::ServiceBuilderExt;
 use tower_http::classify::ServerErrorsFailureClass;
 use tower_http::cors::CorsLayer;
 use tower_http::request_id::{MakeRequestUuid, RequestId};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
-use tower_http::ServiceBuilderExt;
-use tracing::{info_span, Span};
+use tracing::{Span, info_span};
 use utoipa::OpenApi;
 use utoipa_scalar::{Scalar, Servable};
 

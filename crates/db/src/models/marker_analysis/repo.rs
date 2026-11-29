@@ -1,7 +1,7 @@
 use super::model::{AttemptCountOp, MarkerAnalysis};
+use crate::SeasonId;
 use crate::models::error::ModelError;
 use crate::write_actor::WriteActorHandle;
-use crate::SeasonId;
 use sqlx::SqlitePool;
 
 /// One (show, season) row for the 2B status route: failed analyses with the

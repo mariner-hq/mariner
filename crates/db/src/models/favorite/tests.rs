@@ -94,9 +94,11 @@ async fn add_favorite_round_trips() {
         now_after
     );
 
-    assert!(is_favorited(&ctx.pool, ctx.user_id, media_item_id)
-        .await
-        .expect("is_favorited"));
+    assert!(
+        is_favorited(&ctx.pool, ctx.user_id, media_item_id)
+            .await
+            .expect("is_favorited")
+    );
 }
 
 #[tokio::test]
@@ -199,9 +201,11 @@ async fn is_favorited_false_when_never_added() {
     let ctx = setup().await;
     let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "never").await;
 
-    assert!(!is_favorited(&ctx.pool, ctx.user_id, media_item_id)
-        .await
-        .expect("is_favorited"));
+    assert!(
+        !is_favorited(&ctx.pool, ctx.user_id, media_item_id)
+            .await
+            .expect("is_favorited")
+    );
 }
 
 #[tokio::test]

@@ -158,9 +158,11 @@ mod tests {
         let pool = test_support::test_pool().await;
         // A nonexistent item id still passes when there is no restriction —
         // the caller's own item lookup reports the 404.
-        assert!(item_is_viewable(&pool, None, ItemId::new())
-            .await
-            .expect("no restriction"));
+        assert!(
+            item_is_viewable(&pool, None, ItemId::new())
+                .await
+                .expect("no restriction")
+        );
     }
 
     #[tokio::test]
@@ -173,15 +175,21 @@ mod tests {
         let unrated = seed_item_with_rating(&db.handle, &pool, "/movies/unrated.mkv", None).await;
 
         let restriction = ContentRestriction::from_max_rating("PG-13");
-        assert!(item_is_viewable(&pool, Some(&restriction), allowed)
-            .await
-            .expect("query"));
-        assert!(!item_is_viewable(&pool, Some(&restriction), restricted)
-            .await
-            .expect("query"));
-        assert!(item_is_viewable(&pool, Some(&restriction), unrated)
-            .await
-            .expect("query"));
+        assert!(
+            item_is_viewable(&pool, Some(&restriction), allowed)
+                .await
+                .expect("query")
+        );
+        assert!(
+            !item_is_viewable(&pool, Some(&restriction), restricted)
+                .await
+                .expect("query")
+        );
+        assert!(
+            item_is_viewable(&pool, Some(&restriction), unrated)
+                .await
+                .expect("query")
+        );
     }
 
     #[tokio::test]
@@ -224,22 +232,28 @@ mod tests {
 
         // Series are rated at the show level, so the episode itself carries no
         // rating — an item-only check would let it through every surface.
-        assert!(!item_is_viewable(
-            &db.pool,
-            Some(&ContentRestriction::from_max_rating("TV-14")),
-            episode.id.clone()
-        )
-        .await
-        .expect("query"));
-        assert!(item_is_viewable(
-            &db.pool,
-            Some(&ContentRestriction::from_max_rating("TV-MA")),
-            episode.id.clone()
-        )
-        .await
-        .expect("query"));
-        assert!(item_is_viewable(&db.pool, None, episode.id)
+        assert!(
+            !item_is_viewable(
+                &db.pool,
+                Some(&ContentRestriction::from_max_rating("TV-14")),
+                episode.id.clone()
+            )
             .await
-            .expect("query"));
+            .expect("query")
+        );
+        assert!(
+            item_is_viewable(
+                &db.pool,
+                Some(&ContentRestriction::from_max_rating("TV-MA")),
+                episode.id.clone()
+            )
+            .await
+            .expect("query")
+        );
+        assert!(
+            item_is_viewable(&db.pool, None, episode.id)
+                .await
+                .expect("query")
+        );
     }
 }

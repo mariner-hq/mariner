@@ -5,23 +5,23 @@
 
 #![cfg_attr(test, allow(clippy::panic))]
 use api::events::LoggingSubscriber;
-use api::{create_router, AppState};
+use api::{AppState, create_router};
+use mariner_core::WriteActorHandle;
 use mariner_core::boot::WriteActor;
 use mariner_core::config::Config;
 use mariner_core::event_subscribers::{
-    ActivityFeedSubscriber, SseSubscriber, WebhookSubscriber, SSE_CHANNEL_CAPACITY,
+    ActivityFeedSubscriber, SSE_CHANNEL_CAPACITY, SseSubscriber, WebhookSubscriber,
 };
 use mariner_core::events::EventBus;
 use mariner_core::services::{
     ActivityFeedService, DownloadService, EnrichmentService, HlsService, OidcService, RemuxService,
     ServiceError, TrickplayService, WebhookService,
 };
-use mariner_core::WriteActorHandle;
 use mariner_core::{LadderEncoder, Mechanism};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 /// Whether a queued job's opaque config snapshots any item that is being
 /// watched right now (marker analysis carries its season's episode ids).
@@ -272,11 +272,11 @@ async fn run() {
         use mariner_core::config::SettingDef;
         let reload = reload_handle.clone();
         let hook = std::sync::Arc::new(move |def: &SettingDef, value: &serde_json::Value| {
-            if def.key == "log_level" {
-                if let Some(level) = value.as_str() {
-                    tracing::info!(level, "reloading log level");
-                    let _ = reload.reload(EnvFilter::new(level));
-                }
+            if def.key == "log_level"
+                && let Some(level) = value.as_str()
+            {
+                tracing::info!(level, "reloading log level");
+                let _ = reload.reload(EnvFilter::new(level));
             }
         });
         config_store.set_on_apply(hook);
@@ -965,8 +965,8 @@ async fn run() {
     let queue_recovery: mariner_core::services::QueueRecoveryReport;
     {
         use mariner_core::services::{
-            builtin_jobs, DbMaintenance, ExecutorRegistry, ImageMaintenance, JobDeps, QueueConfig,
-            QueueService, ScheduleService, SchedulerService,
+            DbMaintenance, ExecutorRegistry, ImageMaintenance, JobDeps, QueueConfig, QueueService,
+            ScheduleService, SchedulerService, builtin_jobs,
         };
 
         let schedule_service = ScheduleService::new(pool.clone())
@@ -1190,7 +1190,7 @@ async fn run() {
     // artifact; the database/queue/pipeline outcomes were captured at their
     // boot points above.
     {
-        use mariner_core::services::{StartupReconciler, DEFAULT_STALE_PARTIAL_GRACE};
+        use mariner_core::services::{DEFAULT_STALE_PARTIAL_GRACE, StartupReconciler};
         let reconciler = StartupReconciler::new()
             .with_hls_cache(
                 config.hls.cache_dir.clone(),
@@ -1484,10 +1484,10 @@ async fn build_enrichment_service(
         for lt in &[LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
             let cfg = config.providers.effective(lt);
             for entry in cfg.match_providers.iter().chain(cfg.field_enrichers.iter()) {
-                if entry.name == provider_name {
-                    if let Some(ref key) = entry.key {
-                        return Some(key.clone());
-                    }
+                if entry.name == provider_name
+                    && let Some(ref key) = entry.key
+                {
+                    return Some(key.clone());
                 }
             }
         }

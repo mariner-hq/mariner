@@ -3,7 +3,7 @@
 
 use crate::parental::ContentRestriction;
 use crate::scanner::matching_extensions;
-use crate::services::{access, CacheCleaner, ServiceError};
+use crate::services::{CacheCleaner, ServiceError, access};
 use crate::{ItemId, LibraryId, UserId};
 use mariner_db::models::download;
 use mariner_db::models::library;
@@ -387,10 +387,10 @@ impl LibraryService {
 
         {
             let cache = self.detect_cache.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(cached) = cache.as_ref() {
-                if crate::util::now_secs().is_ok_and(|now| now - cached.at < CACHE_TTL_SECS) {
-                    return Ok(cached.folders.clone());
-                }
+            if let Some(cached) = cache.as_ref()
+                && crate::util::now_secs().is_ok_and(|now| now - cached.at < CACHE_TTL_SECS)
+            {
+                return Ok(cached.folders.clone());
             }
         }
 

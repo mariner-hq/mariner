@@ -111,9 +111,10 @@ mod tests {
         let b = opensubtitles_hash(&path).expect("hash");
         assert_eq!(a, b);
         assert_eq!(a.len(), 16);
-        assert!(a
-            .chars()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(
+            a.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
     }
 
     #[test]

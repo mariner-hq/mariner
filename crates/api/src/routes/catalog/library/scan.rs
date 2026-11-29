@@ -8,15 +8,15 @@
 //! `enrichment.progress`, `probe.batch_progress`, and `scan.completed`.
 
 use crate::error::ApiError;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::ScanAcceptedResponse;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
+use mariner_core::LibraryId;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::LibraryService;
-use mariner_core::LibraryId;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -99,11 +99,11 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::Request;
+    use mariner_core::LibraryType;
     use mariner_core::media_item;
     use mariner_core::services::LibraryService;
     use mariner_core::test_support;
     use mariner_core::write_actor::WriteActorHandle;
-    use mariner_core::LibraryType;
     use sqlx::SqlitePool;
     use std::fs;
     use tower::util::ServiceExt;

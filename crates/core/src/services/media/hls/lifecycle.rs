@@ -235,15 +235,15 @@ impl ReaderTable {
     /// was not already present. At [`MAX_READERS_PER_SESSION`] the oldest
     /// lease is evicted so the table stays bounded.
     pub(crate) fn attach(&mut self, key: String, user_id: String, now: Instant) -> bool {
-        if !self.readers.contains_key(&key) && self.readers.len() >= MAX_READERS_PER_SESSION {
-            if let Some(oldest) = self
+        if !self.readers.contains_key(&key)
+            && self.readers.len() >= MAX_READERS_PER_SESSION
+            && let Some(oldest) = self
                 .readers
                 .iter()
                 .min_by_key(|(_, lease)| lease.attached_at)
                 .map(|(key, _)| key.clone())
-            {
-                self.readers.remove(&oldest);
-            }
+        {
+            self.readers.remove(&oldest);
         }
         let inserted = self
             .readers

@@ -6,7 +6,7 @@
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::SessionResponse;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
