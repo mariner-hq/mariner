@@ -355,20 +355,11 @@ async fn normalize_hls_path(
     session_dir: &std::path::Path,
     file_path: &str,
 ) -> Result<PathBuf, ApiError> {
-    // Strip leading '/' if present (axum's wildcard captures it).
-    let relative = file_path.strip_prefix('/').unwrap_or(file_path);
-
-    // Reject only actual parent-dir traversal — a `..` path component — not
-    // every segment name that happens to contain the substring (e.g. a
-    // legitimate `foo..bar.ts`).
-    if std::path::Path::new(relative)
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err(ApiError::BadRequest("invalid HLS file path".into()));
-    }
-
-    let resolved = session_dir.join(relative);
+    // The lexical guard lives with the HLS session code (the media crate owns
+    // the session-dir rules). It strips the wildcard's leading slash, rejects
+    // `..` / NUL, and guarantees the joined path stays under the session dir.
+    let resolved = mariner_core::services::hls::resolve_session_file_path(session_dir, file_path)
+        .ok_or_else(|| ApiError::BadRequest("invalid HLS file path".into()))?;
 
     // One canonicalize on the resolved path suffices: `HlsService` canonical-
     // izes the cache dir at construction, so the session base is already
@@ -384,11 +375,8 @@ async fn normalize_hls_path(
         }
         Err(_) => {
             // Cannot canonicalize (e.g. directory doesn't exist yet for a
-            // still-running transcode). Fall back to a simple prefix check
-            // on the non-canonicalized path.
-            if !resolved.starts_with(session_dir) {
-                return Err(ApiError::BadRequest("path traversal detected".into()));
-            }
+            // still-running transcode). The lexical check above already
+            // proved containment.
             Ok(resolved)
         }
     }

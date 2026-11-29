@@ -48,6 +48,9 @@ libc = "0.2"
 # text exposition encoder. Default features are protobuf-only; text exposition
 # (the only format the `/api/v1/metrics` endpoint serves) needs none of it.
 prometheus = { version = "0.14", default-features = false }
+# Property-based tests for the untrusted-input parsers (filename, filter tree,
+# Range header, HLS paths, FTS5 query). Dev-only — never a runtime dependency.
+proptest = "1"
 rusqlite = { version = "0.43", features = ["backup"] }
 # Subtitle provider archives (SubDL/Podnapisi download endpoints return ZIPs).
 # Only deflate is enabled — the formats those providers serve.

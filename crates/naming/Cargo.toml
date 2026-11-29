@@ -8,5 +8,8 @@ rust-version.workspace = true
 [dependencies]
 mariner-types = { path = "../types" }
 
+[dev-dependencies]
+proptest = { workspace = true }
+
 [lints]
 workspace = true

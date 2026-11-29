@@ -8,6 +8,7 @@ http: reviewed workspace dependency
 libc: reviewed workspace dependency
 openidconnect: reviewed workspace dependency
 prometheus: metric registry + text exposition for GET /api/v1/metrics
+proptest: property-based tests for untrusted-input parsers (dev-only)
 quick-xml: reviewed workspace dependency
 reqwest: reviewed workspace dependency
 rusqlite: reviewed workspace dependency

@@ -32,6 +32,10 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::{watch, Mutex, OwnedSemaphorePermit, Semaphore};
 
+// The API boundary may not depend on `mariner-media` directly, so the HLS
+// session-path guard is re-exported here for the route layer.
+pub use mariner_media::hls::resolve_session_file_path;
+
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------

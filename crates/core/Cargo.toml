@@ -52,6 +52,7 @@ uuid = { workspace = true, features = ["v4", "v7"] }
 mariner-providers = { path = "../providers", features = ["test-utils"] }
 mariner-db = { path = "../db", features = ["test-utils"] }
 mariner-media = { path = "../media", features = ["test-utils"] }
+proptest = { workspace = true }
 sqlx = { workspace = true, features = ["migrate", "macros"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
