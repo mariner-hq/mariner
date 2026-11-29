@@ -189,7 +189,7 @@ fn push_favorites_base(
     );
     push_override_joins(b, fields);
     b.push(" WHERE 1 = 1");
-    push_visibility_item(b, params);
+    push_visibility_item(b, params.allowed, params.restriction);
     push_item_filter(b, params.query.filter.as_ref(), params)
 }
 
@@ -257,7 +257,7 @@ fn push_union(
     );
     push_override_joins(b, fields);
     b.push(" WHERE mi.season_id IS NULL");
-    push_visibility_item(b, params);
+    push_visibility_item(b, params.allowed, params.restriction);
     push_scope_item(b, &params.query.scope);
     push_item_filter(b, params.query.filter.as_ref(), params)?;
 
@@ -265,7 +265,7 @@ fn push_union(
     b.push(" UNION ALL SELECT 'show' AS result_kind, ts.id AS result_id");
     push_sort_columns(b, sorts, Branch::Show, select_sorts);
     b.push(" FROM tv_shows ts JOIN libraries l ON l.id = ts.library_id WHERE 1 = 1");
-    push_visibility_show(b, params);
+    push_visibility_show(b, params.allowed, params.restriction);
     push_scope_show(b, &params.query.scope);
     push_show_filter(b, params.query.filter.as_ref(), params)?;
 
@@ -273,16 +273,28 @@ fn push_union(
 }
 
 /// Push the viewer's library + rating predicates for the item branch.
-fn push_visibility_item(b: &mut QueryBuilder<Sqlite>, params: &BrowseParams<'_>) {
-    push_library_filter(b, params.allowed, "mi");
-    push_content_rating_filter(b, params.restriction);
+///
+/// Takes the two filter axes directly (rather than [`BrowseParams`]) so the
+/// per-collection count batch can reuse the exact predicate without inventing
+/// a throwaway [`BrowseQuery`].
+pub(super) fn push_visibility_item(
+    b: &mut QueryBuilder<Sqlite>,
+    allowed: Option<&[LibraryId]>,
+    restriction: Option<&ContentRestriction>,
+) {
+    push_library_filter(b, allowed, "mi");
+    push_content_rating_filter(b, restriction);
     push_metadata_present_item(b);
 }
 
 /// Push the viewer's library + rating predicates for the show branch.
-fn push_visibility_show(b: &mut QueryBuilder<Sqlite>, params: &BrowseParams<'_>) {
-    push_show_library_filter(b, params.allowed);
-    push_content_rating_filter_on(b, params.restriction, "ts.content_rating");
+pub(super) fn push_visibility_show(
+    b: &mut QueryBuilder<Sqlite>,
+    allowed: Option<&[LibraryId]>,
+    restriction: Option<&ContentRestriction>,
+) {
+    push_show_library_filter(b, allowed);
+    push_content_rating_filter_on(b, restriction, "ts.content_rating");
     push_metadata_present_show(b);
 }
 

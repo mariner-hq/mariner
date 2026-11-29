@@ -8,13 +8,13 @@ use crate::services::browse::{BrowseService, PaginatedLibraryResult};
 use crate::services::{ServiceError, Viewer};
 use crate::util;
 use crate::{CollectionId, ItemId, ShowId, UserId};
-use mariner_db::models::browse_query::{BrowseQuery, BrowseScope};
+use mariner_db::models::browse_query::{self, BrowseQuery, BrowseScope};
 use mariner_db::models::collection::{self, NewCollection, NewCollectionItem};
 use mariner_db::models::Collection;
 use mariner_db::models::ModelError;
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// A collection paired with the number of members it contains (items + shows,
 /// episodes collapsed) and, optionally, whether a given membership target is
@@ -77,6 +77,22 @@ impl CollectionService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
+    /// Count the viewer-visible members of the given collections — one grouped
+    /// query, the same predicate as [`BrowseService::count_entries`].
+    async fn count_members(
+        &self,
+        ids: &[CollectionId],
+        viewer: &Viewer,
+    ) -> Result<HashMap<CollectionId, i64>, ServiceError> {
+        Ok(browse_query::count_collection_members(
+            &self.pool,
+            ids,
+            viewer.allowed_libraries(),
+            viewer.restriction(),
+        )
+        .await?)
+    }
+
     /// List a user's collections, ordered by name, each with its member
     /// count. When `contains` is given, each result also reports whether that
     /// item/show is a member — one batch query, no N+1.
@@ -91,18 +107,20 @@ impl CollectionService {
         let collections = collection::find_by_owner_id(&self.pool, user_id).await?;
 
         // Each card's count is the engine's count for that collection's scope:
-        // the same predicate (and the same gating) as the page it opens.
-        let mut with_counts = Vec::with_capacity(collections.len());
-        for collection in collections {
-            let count = self
-                .browse
-                .count_entries(
-                    &BrowseQuery::new(BrowseScope::Collection(collection.id.clone()), 0, 1),
-                    viewer,
-                )
-                .await?;
-            with_counts.push((collection, count));
-        }
+        // the same predicate (and the same gating) as the page it opens, in one
+        // grouped query rather than one `count_entries` round-trip per row.
+        let ids: Vec<CollectionId> = collections
+            .iter()
+            .map(|collection| collection.id.clone())
+            .collect();
+        let counts = self.count_members(&ids, viewer).await?;
+        let with_counts: Vec<(Collection, i64)> = collections
+            .into_iter()
+            .map(|collection| {
+                let count = counts.get(&collection.id).copied().unwrap_or(0);
+                (collection, count)
+            })
+            .collect();
 
         let probing = contains.is_some();
         let containing = match contains {
@@ -137,10 +155,10 @@ impl CollectionService {
         viewer: &Viewer,
     ) -> Result<CollectionWithCount, ServiceError> {
         let collection = owned_collection(&self.pool, id.clone(), viewer).await?;
-        let item_count = self
-            .browse
-            .count_entries(&BrowseQuery::new(BrowseScope::Collection(id), 0, 1), viewer)
+        let counts = self
+            .count_members(std::slice::from_ref(&id), viewer)
             .await?;
+        let item_count = counts.get(&id).copied().unwrap_or(0);
         Ok(CollectionWithCount {
             collection,
             item_count,
@@ -193,10 +211,10 @@ impl CollectionService {
             name = %collection.name,
             "collection renamed"
         );
-        let item_count = self
-            .browse
-            .count_entries(&BrowseQuery::new(BrowseScope::Collection(id), 0, 1), viewer)
+        let counts = self
+            .count_members(std::slice::from_ref(&id), viewer)
             .await?;
+        let item_count = counts.get(&id).copied().unwrap_or(0);
         Ok(CollectionWithCount {
             collection,
             item_count,
@@ -366,4 +384,184 @@ async fn owned_collection(
         return Ok(collection);
     }
     Err(ModelError::CollectionNotFound(collection.id.to_string()).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{self, SeedMediaItemOptions, SeedMediaMetadata};
+    use crate::ContentRestriction;
+    use mariner_db::models::collection::NewCollectionItem;
+    use mariner_db::models::LibraryType;
+
+    async fn add_item_member(
+        db: &test_support::TestDb,
+        collection_id: &CollectionId,
+        item_id: ItemId,
+    ) {
+        collection::add_item(
+            &db.handle,
+            &NewCollectionItem {
+                collection_id: collection_id.clone(),
+                media_item_id: Some(item_id),
+                show_id: None,
+                created_at: test_support::now_secs(),
+            },
+        )
+        .await
+        .expect("add item member");
+    }
+
+    async fn add_show_member(
+        db: &test_support::TestDb,
+        collection_id: &CollectionId,
+        show_id: ShowId,
+    ) {
+        collection::add_item(
+            &db.handle,
+            &NewCollectionItem {
+                collection_id: collection_id.clone(),
+                media_item_id: None,
+                show_id: Some(show_id),
+                created_at: test_support::now_secs(),
+            },
+        )
+        .await
+        .expect("add show member");
+    }
+
+    /// A collection card's count must equal the page it opens: the grouped
+    /// batch applies the viewer's library grants and parental ceiling exactly
+    /// like `BrowseService::count_entries`, and a show is one member whether it
+    /// was added directly or through one of its episodes.
+    #[tokio::test]
+    async fn list_counts_match_the_collection_page_predicate() {
+        let db = test_support::test_db().await;
+        let viewer_user = test_support::seed_user(&db.handle, "viewer", false).await;
+        let other_user = test_support::seed_user(&db.handle, "other", false).await;
+
+        let granted =
+            test_support::seed_library(&db.handle, "Granted", LibraryType::Movie, "").await;
+        let hidden = test_support::seed_library(&db.handle, "Hidden", LibraryType::Movie, "").await;
+        let tv = test_support::seed_library(&db.handle, "Shows", LibraryType::Tv, "").await;
+
+        let owned = test_support::seed_collection(&db.handle, &viewer_user.id, "Mine").await;
+        let foreign = test_support::seed_collection(&db.handle, &other_user.id, "Theirs").await;
+
+        // A visible movie in a granted library.
+        let visible =
+            test_support::seed_media_item(&db.handle, &granted.id, "/movies/visible.mkv").await;
+        test_support::seed_media_metadata(&db.handle, &visible.id, "Visible Movie").await;
+        add_item_member(&db, &owned.id, visible.id.clone()).await;
+
+        // The same shape, but above the viewer's ceiling.
+        let restricted =
+            test_support::seed_media_item(&db.handle, &granted.id, "/movies/restricted.mkv").await;
+        test_support::seed_media_metadata_with(
+            &db.handle,
+            &restricted.id,
+            "Restricted Movie",
+            SeedMediaMetadata {
+                content_rating: Some("R".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await;
+        add_item_member(&db, &owned.id, restricted.id.clone()).await;
+
+        // Visible metadata, but in a library the viewer was not granted.
+        let ungranted =
+            test_support::seed_media_item(&db.handle, &hidden.id, "/movies/ungranted.mkv").await;
+        test_support::seed_media_metadata(&db.handle, &ungranted.id, "Ungranted Movie").await;
+        add_item_member(&db, &owned.id, ungranted.id.clone()).await;
+
+        // A show that only the episode membership reaches. The show has no
+        // provider row, so its presentability comes from the present episode.
+        let episode_show =
+            test_support::seed_tv_show(&db.handle, &tv.id, "Episode Show", None).await;
+        let season = test_support::seed_tv_season(&db.handle, &episode_show.id, 1).await;
+        let episode = test_support::seed_media_item_with(
+            &db.handle,
+            &tv.id,
+            "/tv/episode-show/s1e1.mkv",
+            SeedMediaItemOptions {
+                season_id: Some(season.id.clone()),
+                episode_number: Some(1),
+                ..Default::default()
+            },
+        )
+        .await;
+        test_support::seed_media_metadata(&db.handle, &episode.id, "Episode Show S1E1").await;
+        add_item_member(&db, &owned.id, episode.id.clone()).await;
+
+        // A show added as a direct member — and one of its episodes too, so
+        // the two show sub-branches must dedupe to a single member.
+        let direct_show =
+            test_support::seed_enriched_tv_show(&db.handle, &tv.id, "Direct Show", None).await;
+        add_show_member(&db, &owned.id, direct_show.id.clone()).await;
+        let direct_season = test_support::seed_tv_season(&db.handle, &direct_show.id, 1).await;
+        let direct_episode = test_support::seed_media_item_with(
+            &db.handle,
+            &tv.id,
+            "/tv/direct-show/s1e1.mkv",
+            SeedMediaItemOptions {
+                season_id: Some(direct_season.id),
+                episode_number: Some(1),
+                ..Default::default()
+            },
+        )
+        .await;
+        test_support::seed_media_metadata(&db.handle, &direct_episode.id, "Direct Show S1E1").await;
+        add_item_member(&db, &owned.id, direct_episode.id).await;
+
+        // Another user's collection does not leak into this viewer's list.
+        let foreign_movie =
+            test_support::seed_media_item(&db.handle, &granted.id, "/movies/foreign.mkv").await;
+        test_support::seed_media_metadata(&db.handle, &foreign_movie.id, "Foreign Movie").await;
+        add_item_member(&db, &foreign.id, foreign_movie.id.clone()).await;
+
+        let viewer = Viewer::standard(
+            viewer_user.id.clone(),
+            Some(ContentRestriction::from_max_rating("PG-13")),
+            vec![granted.id.clone(), tv.id.clone()],
+        );
+        let service = CollectionService::new(db.pool.clone());
+
+        let listed = service
+            .list(&viewer, None)
+            .await
+            .expect("list collections with grouped counts");
+        assert_eq!(
+            listed.len(),
+            1,
+            "only the viewer's own collection is listed"
+        );
+        let card = &listed[0];
+        assert_eq!(card.collection.id, owned.id);
+        assert_eq!(
+            card.item_count, 3,
+            "one visible movie plus two shows; restricted and ungranted members are excluded"
+        );
+
+        // The grouped count must agree with the single-collection page count.
+        let expected_owned = service
+            .browse
+            .count_entries(
+                &BrowseQuery::new(BrowseScope::Collection(owned.id.clone()), 0, 20),
+                &viewer,
+            )
+            .await
+            .expect("per-collection count");
+        assert_eq!(
+            card.item_count, expected_owned,
+            "grouped count disagrees with count_entries for the viewer's collection"
+        );
+
+        // Ownership still scopes the listing: the other user's collection is
+        // never a candidate for the grouped batch.
+        assert!(
+            listed.iter().all(|entry| entry.collection.id != foreign.id),
+            "a collection owned by another user must not appear"
+        );
+    }
 }
