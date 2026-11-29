@@ -11,7 +11,7 @@ pub use collection_members::count_collection_members;
 pub use model::{
     parse_sort_key, parse_sort_keys, serialize_sort_keys, sort_token, validate_clause,
     validate_filter_node, BrowseQuery, BrowseScope, Conjunction, FilterField, FilterNode,
-    FilterOperator, FilterValue, SortDirection, SortField, SortKey, MAX_FILTER_CHILDREN,
+    FilterOperator, FilterValue, SortDirection, SortField, SortKey, SortKeys, MAX_FILTER_CHILDREN,
     MAX_FILTER_DEPTH,
 };
 

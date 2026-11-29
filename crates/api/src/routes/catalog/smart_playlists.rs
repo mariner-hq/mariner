@@ -387,6 +387,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn update_round_trips_a_filter_and_sort_list() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(post(
+                "/api/v1/smart-playlists",
+                &token,
+                serde_json::json!({ "name": "Everything", "rules": null, "sorts": [] }),
+            ))
+            .await
+            .unwrap();
+        let created = body_json(res).await;
+        let id = created["id"].as_str().unwrap().to_owned();
+        assert_eq!(created["rules"], serde_json::Value::Null);
+        assert_eq!(created["sorts"], serde_json::Value::Null);
+
+        let rules = serde_json::json!({
+            "kind": "clause",
+            "field": "year",
+            "operator": "lte",
+            "value": { "type": "number", "value": 2010 }
+        });
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/smart-playlists/{id}"))
+                    .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::from(
+                        serde_json::json!({
+                            "name": "Older",
+                            "rules": rules,
+                            "sorts": ["year_desc", "title_asc"],
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let updated = body_json(res).await;
+        assert_eq!(updated["rules"], rules);
+        assert_eq!(updated["sorts"], "year_desc,title_asc");
+
+        let res = app
+            .oneshot(get(&format!("/api/v1/smart-playlists/{id}"), &token))
+            .await
+            .unwrap();
+        let fetched = body_json(res).await;
+        assert_eq!(fetched["rules"], rules);
+        assert_eq!(fetched["sorts"], "year_desc,title_asc");
+    }
+
+    #[tokio::test]
     async fn evaluate_runs_the_saved_filter_through_the_browse_engine() {
         let (state, token, db) = authenticated_test_state().await;
         let lib = seed_library(&db.handle, "Movies").await;

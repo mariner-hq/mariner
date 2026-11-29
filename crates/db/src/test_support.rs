@@ -1369,7 +1369,8 @@ pub async fn seed_subtitle_external(
 
 /// Seed a smart playlist owned by a user with sensible defaults.
 ///
-/// `sort` defaults to `"path"`. `rules` defaults to an empty JSON array.
+/// Both `rules` and `sorts` default to `None` (match everything, engine-default
+/// sort order).
 pub async fn seed_smart_playlist(
     handle: &crate::write_actor::WriteActorHandle,
     name: &str,
@@ -1381,7 +1382,7 @@ pub async fn seed_smart_playlist(
         &NewSmartPlaylist::builder()
             .owner_user_id(owner_user_id.clone())
             .name(name)
-            .rules(serde_json::Value::Null)
+            .rules(None)
             .sorts(None)
             .created_at(now)
             .updated_at(now)

@@ -12,8 +12,7 @@ use crate::services::ServiceError;
 use crate::util;
 use crate::SmartPlaylistId;
 use mariner_db::models::browse_query::{
-    parse_sort_keys, serialize_sort_keys, validate_filter_node, BrowseQuery, BrowseScope,
-    FilterNode, SortKey,
+    validate_filter_node, BrowseQuery, BrowseScope, FilterNode, SortKey, SortKeys,
 };
 use mariner_db::models::error::ModelError;
 use mariner_db::models::smart_playlist::{self, NewSmartPlaylist, SmartPlaylist};
@@ -75,8 +74,8 @@ impl SmartPlaylistService {
         let new = NewSmartPlaylist::builder()
             .owner_user_id(owner)
             .name(name.to_owned())
-            .rules(filter_to_json(filter.as_ref())?)
-            .sorts(non_empty_sorts(sorts))
+            .rules(filter)
+            .sorts(non_empty_sorts(SortKeys::from(sorts)))
             .created_at(now)
             .updated_at(now)
             .build()?;
@@ -129,8 +128,8 @@ impl SmartPlaylistService {
             self.wa()?,
             id.clone(),
             name,
-            &filter_to_json(filter.as_ref())?,
-            non_empty_sorts(sorts).as_deref(),
+            filter.as_ref(),
+            non_empty_sorts(SortKeys::from(sorts)).as_ref(),
             now,
         )
         .await?;
@@ -164,16 +163,13 @@ impl SmartPlaylistService {
         let playlist = smart_playlist::find_by_id(&self.pool, id).await?;
         assert_owned(&playlist, viewer)?;
 
-        let filter = filter_from_json(&playlist.rules.0)?;
+        // `BrowseQuery` owns its parts, so the stored typed values are cloned
+        // out of the row rather than re-parsed.
+        let filter = playlist.rules.0.clone();
         let sorts = playlist
             .sorts
-            .as_deref()
-            .map(|value| {
-                parse_sort_keys(value).ok_or(ModelError::InvalidModel(
-                    "stored smart playlist sort keys are invalid",
-                ))
-            })
-            .transpose()?
+            .clone()
+            .map(SortKeys::into_inner)
             .unwrap_or_default();
 
         let query = BrowseQuery {
@@ -187,26 +183,6 @@ impl SmartPlaylistService {
     }
 }
 
-/// Parse a stored `rules` blob into a filter tree; a JSON `null` is the
-/// match-everything playlist.
-fn filter_from_json(value: &serde_json::Value) -> Result<Option<FilterNode>, ServiceError> {
-    if value.is_null() {
-        return Ok(None);
-    }
-    serde_json::from_value(value.clone())
-        .map(Some)
-        .map_err(|_| ModelError::InvalidModel("stored smart playlist rules are invalid").into())
-}
-
-/// Serialize a filter tree for storage; `None`/empty stores JSON `null`.
-fn filter_to_json(filter: Option<&FilterNode>) -> Result<serde_json::Value, ServiceError> {
-    match filter {
-        None => Ok(serde_json::Value::Null),
-        Some(node) => serde_json::to_value(node)
-            .map_err(|_| ModelError::InvalidModel("rules must be valid JSON").into()),
-    }
-}
-
 fn validate_filter_node_opt(filter: Option<&FilterNode>) -> Result<(), ServiceError> {
     match filter {
         Some(node) => Ok(validate_filter_node(node)?),
@@ -216,8 +192,8 @@ fn validate_filter_node_opt(filter: Option<&FilterNode>) -> Result<(), ServiceEr
 
 /// Store the sort list only when it has keys (an empty list means "engine
 /// default", stored as NULL).
-fn non_empty_sorts(sorts: &[SortKey]) -> Option<String> {
-    (!sorts.is_empty()).then(|| serialize_sort_keys(sorts))
+fn non_empty_sorts(sorts: SortKeys) -> Option<SortKeys> {
+    (!sorts.is_empty()).then_some(sorts)
 }
 
 /// Ownership guard: a playlist is private to its owner (admins may manage any).

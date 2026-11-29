@@ -287,6 +287,105 @@ pub fn parse_sort_keys(value: &str) -> Option<Vec<SortKey>> {
     Some(keys)
 }
 
+/// An ordered sort-key list, as persisted — a newtype over the parsed keys.
+///
+/// Stored smart playlists keep their sorts in one TEXT column in the canonical
+/// token form ([`serialize_sort_keys`]). The newtype decodes that column once,
+/// at the database boundary (see the `sqlx` impls below), so readers receive
+/// the typed list instead of re-parsing a string on every evaluation. An empty
+/// list means "engine default" (title ascending).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SortKeys(Vec<SortKey>);
+
+impl SortKeys {
+    /// Wrap an already-parsed sort list.
+    pub fn new(keys: Vec<SortKey>) -> Self {
+        Self(keys)
+    }
+
+    /// The keys in order.
+    pub fn as_slice(&self) -> &[SortKey] {
+        &self.0
+    }
+
+    /// Consume the newtype, yielding the ordered keys.
+    pub fn into_inner(self) -> Vec<SortKey> {
+        self.0
+    }
+
+    /// True when the list is empty (the engine's title-ascending default).
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Parse the canonical token form; `None` when any token is unknown.
+    pub fn parse(value: &str) -> Option<Self> {
+        parse_sort_keys(value).map(Self)
+    }
+}
+
+impl From<Vec<SortKey>> for SortKeys {
+    fn from(keys: Vec<SortKey>) -> Self {
+        Self(keys)
+    }
+}
+
+impl From<&[SortKey]> for SortKeys {
+    fn from(keys: &[SortKey]) -> Self {
+        Self(keys.to_vec())
+    }
+}
+
+impl AsRef<[SortKey]> for SortKeys {
+    fn as_ref(&self) -> &[SortKey] {
+        self.as_slice()
+    }
+}
+
+impl std::fmt::Display for SortKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&serialize_sort_keys(&self.0))
+    }
+}
+
+// SQLite TEXT <-> newtype delegation: the column holds the canonical token
+// list, so decoding is where an unknown token becomes a clean row error.
+impl sqlx::Type<sqlx::Sqlite> for SortKeys {
+    fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
+        <String as sqlx::Type<sqlx::Sqlite>>::type_info()
+    }
+
+    fn compatible(ty: &<sqlx::Sqlite as sqlx::Database>::TypeInfo) -> bool {
+        <String as sqlx::Type<sqlx::Sqlite>>::compatible(ty)
+    }
+}
+
+impl<'q> sqlx::Encode<'q, sqlx::Sqlite> for SortKeys {
+    fn encode(
+        self,
+        buf: &mut <sqlx::Sqlite as sqlx::Database>::ArgumentBuffer,
+    ) -> Result<sqlx::encode::IsNull, Box<dyn std::error::Error + Send + Sync>> {
+        <String as sqlx::Encode<'q, sqlx::Sqlite>>::encode(self.to_string(), buf)
+    }
+
+    fn encode_by_ref(
+        &self,
+        buf: &mut <sqlx::Sqlite as sqlx::Database>::ArgumentBuffer,
+    ) -> Result<sqlx::encode::IsNull, Box<dyn std::error::Error + Send + Sync>> {
+        <String as sqlx::Encode<'q, sqlx::Sqlite>>::encode_by_ref(&self.to_string(), buf)
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for SortKeys {
+    fn decode(
+        value: <sqlx::Sqlite as sqlx::Database>::ValueRef<'r>,
+    ) -> Result<Self, Box<dyn std::error::Error + 'static + Send + Sync>> {
+        let raw = <String as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?;
+        Self::parse(&raw)
+            .ok_or_else(|| format!("stored smart playlist sort keys are invalid: {raw}").into())
+    }
+}
+
 /// The serialized token for one sort key (`rating_desc`).
 pub fn sort_token(key: SortKey) -> String {
     let field = match key.field {
