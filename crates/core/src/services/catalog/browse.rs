@@ -162,6 +162,34 @@ impl BrowseService {
             .await
     }
 
+    /// Query one library without re-resolving its existence/grant.
+    ///
+    /// The caller must already have validated the library (for example, it
+    /// came from `LibraryService::list_all`, which applies the viewer's
+    /// grants). The engine still applies the viewer's visibility/rating
+    /// predicate; this only removes the redundant `find_by_id` +
+    /// `can_access_library` round-trips on fan-out paths such as home.
+    pub(crate) async fn query_entries_for_library(
+        &self,
+        library_id: LibraryId,
+        offset: i64,
+        limit: i64,
+        sorts: Vec<SortKey>,
+        viewer: &Viewer,
+    ) -> Result<PaginatedLibraryResult, ServiceError> {
+        self.query_entries(
+            &BrowseQuery {
+                scope: BrowseScope::Library(library_id),
+                filter: None,
+                sorts,
+                offset,
+                limit,
+            },
+            viewer,
+        )
+        .await
+    }
+
     /// [`Self::list_library_entries`] with an optional compound filter (the
     /// guest library search builds a title `Contains` clause). Same library
     /// existence + grant checks, same engine.

@@ -228,7 +228,7 @@ impl HomeService {
         for with_count in &libraries {
             let page = self
                 .browse
-                .list_library_entries(
+                .query_entries_for_library(
                     with_count.library.id.clone(),
                     0,
                     ROW_SCAN,
