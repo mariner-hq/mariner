@@ -38,15 +38,10 @@ read `B` as "broken" — both mean only that no evidence exists.
 | Firefox (desktop, web player) | NR | NR | NR | NR | NR | NR | B¹ | B² |
 | Safari (desktop, web player) | NR | NR | NR | NR | NR | NR | B¹ | B² |
 | Chrome (Android, web player) | NR | NR | NR | NR | NR | NR | B¹ | B² |
-| Chromecast with Google TV (Android TV) | B⁴ | B⁴ | B⁴ | B⁴ | B⁴ | B⁴ | B¹ | B² |
-| NVIDIA Shield (Android TV) | B³ | B³ | B³ | B³ | B³ | B³ | B¹ | B² |
 | Samsung Tizen (built-in browser) | NR | NR | NR | NR | NR | NR | B¹ | B² |
 | LG webOS (built-in browser) | NR | NR | NR | NR | NR | NR | B¹ | B² |
-| Apple TV — Swiftfin | B³ | B³ | B³ | B³ | B³ | B³ | B¹ | B² |
-| Apple TV — Infuse | B³ | B³ | B³ | B³ | B³ | B³ | B¹ | B² |
-| Android — Findroid | B³ | B³ | B³ | B³ | B³ | B³ | B¹ | B² |
 
-Counts: **42 not-run, 54 blocked, 0 pass, 0 fail** (12 devices × 8 cells).
+Counts: **42 not-run, 14 blocked, 0 pass, 0 fail** (7 devices × 8 cells).
 
 ¹ **Burn-in is not implemented for streaming.** The ffmpeg 9.0.1 artifact can
 burn a subtitle into a **download** (`subtitles=` / libass, verified at the
@@ -61,23 +56,7 @@ shared audio stream; the player's audio tab is present but empty
 blocked on audio-index serving (`.agents/tasks/TASKS.md`). There is no
 alternate track to select, so every audio-track cell is blocked.
 
-³ **The Jellyfin-client path (C1) is not usable.** The adapter landed as a
-library (`crates/compat-jellyfin`), but it is not mounted in `crates/mariner`
-("Binary wiring" is a separate change), it does not mount remux or HLS, and
-real clients call discovery endpoints it does not serve
-(`crates/compat-jellyfin/README.md`, known gaps 2, 4, 5 and 9). Apple TV
-(Swiftfin, Infuse), Android TV Jellyfin clients and Findroid are blocked until
-C1 is wired, serves playback transport, and clients can log in and browse.
-This is the "Jellyfin clients only once C1 is usable" condition.
-
-⁴ **Chromecast has no client path.** There is no native Mariner TV app; the
-Android TV Jellyfin app needs C1 (³), and the cast receiver / device pairing
-work is MAR-052, not shipped. A sideloaded browser can reach the web UI, but
-that is not a supported Chromecast target and does not validate this row.
-
-The Samsung Tizen and LG webOS rows mean the **built-in browser**. Their
-Jellyfin apps are separate Jellyfin clients and are blocked by C1 (³) like the
-Apple TV and Findroid rows; they are not counted as testable here.
+The Samsung Tizen and LG webOS rows mean the **built-in browser**. They are counted as testable web-player targets; native TV apps are out of scope.
 
 ## Cell definitions
 
@@ -138,7 +117,7 @@ Recorded columns:
 | `cell` | yes | A cell id from the matrix |
 | `result` | yes | `pass`, `fail`, `blocked`, or `not-run` |
 | `checks` | pass/fail | The six checks above; required for `pass`/`fail`, forbidden for `blocked`/`not-run` |
-| `blocked_on` | blocked | The dependency, e.g. `C1 adapter not mounted`, `MAR-052` |
+| `blocked_on` | blocked | The dependency, e.g. `MAR-159`, `MAR-052` |
 | `evidence` | pass/fail | URL or repo-relative path to the recording/log/issue; required for `pass`/`fail` |
 | `notes` | fail/blocked/not-run | What was observed; required for `fail`/`blocked`/`not-run` |
 | `recorded_at` | yes | UTC ISO-8601 timestamp, filled by the helper |
@@ -154,8 +133,8 @@ bash scripts/record-device-result.sh \
   --server-commit n/a \
   --cell direct \
   --result blocked \
-  --blocked-on "C1 adapter not mounted" \
-  --notes "no usable Jellyfin endpoint"
+  --blocked-on "MAR-159" \
+  --notes "streaming burn-in not shipped"
 
 # A pass (all six checks required, evidence required) — only after a real run
 bash scripts/record-device-result.sh \
@@ -200,13 +179,11 @@ today, and each stops short of a run:
 
 | Cells | Count | Blocked on | Unblocks when |
 |---|---|---|---|
-| All `burn-in` cells | 12 | MAR-159 (streaming ASS/subtitle burn-in not shipped; download burn-in only) | Streaming burn-in lands and is playable |
-| All `audio-track-selection` cells | 12 | MAR-053 audio half (audio-index serving; one shared HLS audio stream today) | Alternate audio tracks/renditions are served and selectable |
-| Apple TV Swiftfin, Apple TV Infuse, Android TV Shield, Android Findroid — direct, remux, HLS, HEVC, AV1, text subs | 24 | C1 (Jellyfin adapter is a library, not mounted; no remux/HLS; discovery and device registration gaps) | `crates/mariner` mounts the adapter, playback transport is served, and a client can log in, browse, and play |
-| Chromecast with Google TV — direct, remux, HLS, HEVC, AV1, text subs | 6 | C1 (³) plus MAR-052 (casting/device pairing not shipped) | A supported TV/cast client path exists |
+| All `burn-in` cells | 7 | MAR-159 (streaming ASS/subtitle burn-in not shipped; download burn-in only) | Streaming burn-in lands and is playable |
+| All `audio-track-selection` cells | 7 | MAR-053 audio half (audio-index serving; one shared HLS audio stream today) | Alternate audio tracks/renditions are served and selectable |
 
-Burn-in and audio-track cells on the five client rows are counted in the first
-two rows (12 + 12), so the four rows total the 54 blocked cells.
+Burn-in and audio-track cells across the seven web-player rows are counted in the
+first two rows (7 + 7), so those rows total the 14 blocked cells.
 
 ## Not-run cells
 
@@ -244,7 +221,6 @@ Route-specific watch items before spending a run:
 | **MAR-144** — HLS seek loses audio until pause/resume | Open; needs client-side repro + fix | `seek_10s_60s` (and often `pause_resume`) in every `hls` cell |
 | **MAR-145** — Streaming NAS re-verify | Three fixes landed and are unit-tested; live NAS/browser re-verification (ac3 5.1 PCE reorder, AV1 dav1d fallback, keyframe-less AV1 trickplay, Firefox remux, remux seek contract, MI Rogue Nation recurrence) absorbed into MAR-157 | Firefox `remux`; AV1 `hls`; `remux` seek checks; audio checks (also blocked by MAR-053) |
 | **MAR-157** — Pre-release streaming environment gate | The umbrella gate that owns the actual browser/device/hardware runs; details in [streaming-validation](streaming-validation.md) | Every cell — T10 supplies the format, MAR-157 supplies the runs |
-| **C1** — Jellyfin-compatible adapter | Landed as a library; known gaps: binary wiring, remux/HLS transport, discovery endpoints, device registration, logout | All 5 Jellyfin/Android TV rows |
 | **MAR-052** — Casting/device pairing | Not shipped | Chromecast row |
 | **MAR-053** — Selectable audio tracks | Not shipped (audio half blocked on audio-index serving) | `audio-track-selection` column |
 | **MAR-159** — ASS subtitle burn-in in streaming | Not shipped (download burn-in only) | `burn-in` column |

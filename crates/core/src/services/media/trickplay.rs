@@ -1642,7 +1642,8 @@ mod tests {
             .await
             .expect("load item");
 
-        let runner = Arc::new(CountingGateRunner::counting());
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let runner = Arc::new(CountingGateRunner::gated(gate.clone()));
         let cache = TempDir::new().expect("tempdir");
         let svc = TrickplayService::new(
             pool.clone(),
@@ -1656,19 +1657,18 @@ mod tests {
             EventBus::new(),
         )
         .with_write_actor(db.handle.clone());
-        let (svc, queue) = service_with_queue(&db, svc).await;
-        let paused = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let gate_paused = paused.clone();
-        queue.set_politeness(Arc::new(move |_job| gate_paused.load(Ordering::SeqCst)));
+        let (svc, _queue) = service_with_queue(&db, svc).await;
 
         assert!(svc.enqueue_item(&record).await.expect("enqueue"));
+        // Wait until the first job is actually in-flight (blocked on the gate)
+        // before asserting dedupe; politeness/queue timing is not a guarantee.
+        wait_for_calls(&runner.calls, 1).await;
         assert!(
             !svc.enqueue_item(&record).await.expect("dedupe"),
             "an active duplicate must coalesce"
         );
 
-        paused.store(false, Ordering::SeqCst);
-        wait_for_calls(&runner.calls, 1).await;
+        gate.add_permits(1);
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         while svc.active(&lib) {
             assert!(
@@ -1683,6 +1683,7 @@ mod tests {
             svc.enqueue_item(&record).await.expect("re-enqueue"),
             "a completed job must not dedupe a fresh one"
         );
+        gate.add_permits(1);
         wait_for_calls(&runner.calls, 2).await;
     }
 

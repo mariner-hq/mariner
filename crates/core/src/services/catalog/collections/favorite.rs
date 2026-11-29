@@ -102,18 +102,6 @@ impl FavoriteService {
         })
     }
 
-    /// Whether a viewer has this item on their watchlist.
-    ///
-    /// The toggle responses (the Jellyfin-compatible played/favorite endpoints)
-    /// need the opposite flag without loading the whole watchlist.
-    pub async fn is_favorited(
-        &self,
-        user_id: UserId,
-        media_item_id: ItemId,
-    ) -> Result<bool, ServiceError> {
-        Ok(favorite::is_favorited(&self.pool, user_id, media_item_id).await?)
-    }
-
     /// Add a media item to the watchlist. Idempotent — a duplicate add
     /// returns the existing row unchanged (the toggle-button no-op).
     ///

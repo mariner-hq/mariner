@@ -147,9 +147,6 @@ pub async fn list_for_user(
 }
 
 /// Whether the given (user, media item) pair is currently favorited.
-///
-/// Read by [`crate::models::favorite`] consumers through the service layer
-/// (`FavoriteService::is_favorited`) and by this crate's tests.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn is_favorited(

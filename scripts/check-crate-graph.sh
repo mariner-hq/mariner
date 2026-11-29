@@ -19,7 +19,6 @@ import json, subprocess, sys
 ALLOWED = {
     "mariner":           {"api", "mariner-core"},
     "api":               {"mariner-core"},
-    "mariner-compat-jellyfin": {"mariner-core"},
     "mariner-core":      {"mariner-db", "mariner-providers", "mariner-media",
                           "mariner-subtitles", "mariner-markers", "mariner-naming", "mariner-types"},
     "mariner-db":        {"mariner-types"},

@@ -13,7 +13,7 @@ The per-device coverage plan, pass criteria and recording format live in
 as of 2026-11-29 no device cell has a recorded `pass` or `fail`, so the
 claims above remain server-side / code-derived, not client-verified. Use
 `scripts/record-device-result.sh` to append a run; the matrix names the cells
-blocked on C1, MAR-052, MAR-053 and MAR-159 and the cells gated by
+blocked on MAR-052, MAR-053 and MAR-159 and the cells gated by
 MAR-128/144/145/157.
 
 ## What checked out

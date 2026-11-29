@@ -90,7 +90,7 @@ runtime — ideally after the fingerprint moves to integer-only arithmetic.
 here. The exhaustive property run stays on `rust-nextest`.
 
 Crates that spawn processes, use async runtimes, or touch FFI (`media`, `db`,
-`core`, `api`, `providers`, `compat-jellyfin`, `mariner`, `mariner-bench`,
+`core`, `api`, `providers`, `mariner`, `mariner-bench`, `mariner-chaos`,
 `mariner-chaos`) are out of scope for now: Miri cannot execute subprocesses,
 and the external-FFI calls are unsupported.
 

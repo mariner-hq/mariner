@@ -10,7 +10,8 @@
 | **MAR-166** — onboarding journey polish | Web/UI polish; the production-excellence program is backend-only. Must land separately before 0.1.0. | TBD | 2026-11-29 |
 | **Web half of MAR-147** — per-feature hook split, SearchPage dialog, comment/doc sweep | Backend half (BrowseService split, typed smart-playlist, browse/collection indexes) is in the program; the web half is not. | TBD | 2026-11-29 |
 | **Plugin/extension implementation** (MAR-130) | The plan only researches/reports the seam (`docs/architecture/plugin-seam-research.md`); the separate plugin SDK effort owns design and implementation. ADR-100 is left free for it. | TBD | 2026-11-29 |
-| **MAR-170** — Clients | Conditional: C1's Jellyfin adapter + two real clients may close it, but the ticket is not claimed by the backend/reliability program. | TBD | 2026-11-29 |
+| **Jellyfin compatibility adapter (C1)** | **Reverted by decision:** no Jellyfin gateway/compat layer in 0.1.0. A future import/migration flow is a separate effort. The only retained artifact is the comparison doc. | TBD | 2026-11-29 |
+| **MAR-170** — Clients | Native/client strategy is a future effort; no adapter is claimed. | TBD | 2026-11-29 |
 
 ## Backlog by default
 

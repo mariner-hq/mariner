@@ -38,7 +38,7 @@ record options (all required unless noted):
   --result <enum>          pass | fail | blocked | not-run
   --evidence <url|path>    required for pass/fail (recording, HAR, logs, issue)
   --notes <text>           required for fail/blocked/not-run
-  --blocked-on <reason>    required for blocked (e.g. "C1 not mounted")
+  --blocked-on <reason>    required for blocked (e.g. "MAR-159 burn-in")
   --start <pass|fail|na>   cold start < 5 s
   --seek <pass|fail|na>    +/-10 s and +/-60 s seeks
   --pause <pass|fail|na>   pause >= 30 s then resume
@@ -138,13 +138,8 @@ DEVICES = {
     "firefox-desktop": "Firefox (desktop)",
     "safari-desktop": "Safari (desktop)",
     "android-chrome": "Chrome (Android)",
-    "android-tv-chromecast": "Chromecast with Google TV",
-    "android-tv-shield": "NVIDIA Shield (Android TV)",
     "samsung-tizen": "Samsung Tizen",
     "lg-webos": "LG webOS",
-    "apple-tv-swiftfin": "Apple TV (Swiftfin)",
-    "apple-tv-infuse": "Apple TV (Infuse)",
-    "android-findroid": "Android (Findroid)",
 }
 
 CELLS = {

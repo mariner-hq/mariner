@@ -40,10 +40,11 @@ breaking changes require a version bump.
 | [Features](features/) | Deep-dives that go beyond the API spec: [user profiles & preferences](features/user-profiles.md), [theming & personas](features/theming.md), [parental controls](features/parental-controls.md), [guest sharing](features/guest-sharing.md), [trickplay thumbnails](features/trickplay.md), [subtitles](features/subtitles.md), [skip intro/credits markers](features/markers.md), [watch-together party mode](features/party-mode.md), [admin panel](features/admin-panel.md) |
 | [Streaming capabilities](streaming-capabilities.md) | Playback reference: library census, the direct/remux/HLS decision layer, hardware decode × codec matrix, streaming options, gaps |
 | [Streaming validation](features/streaming-validation.md) | How the streaming-capabilities claims were verified: the AV1 forced-VAAPI result, the no-probe items decomposed, census corrections |
-| [Device & client matrix](features/device-matrix.md) | T10 real-device coverage plan: rows/columns, per-cell pass criteria, recorded-result format + helper, and the honest current state (0 pass, 54 blocked, 42 not-run) |
+| [Device & client matrix](features/device-matrix.md) | T10 real-device coverage plan: rows/columns, per-cell pass criteria, recorded-result format + helper, and the honest current state (0 pass, 14 blocked, 42 not-run) |
 | [Chaos / failure-injection harness](chaos.md) | The R5 matrix: shutdown reaping, SIGKILL tombstoning, source unlink, stalled readers, write-burst backpressure, 20-disconnect leaks; run policy and the FUSE/hardware gaps |
 | [Testing & test-depth tooling](testing.md) | Nextest (`cargo test` fallback), scheduled non-gating Miri, and report-only criterion benchmarks: what runs on PRs vs scheduled, crate exclusions, baseline format |
 | [Plugin seam research](architecture/plugin-seam-research.md) | Research-only input to the separate plugin SDK effort; no implementation in 0.1.0 |
+| [Jellyfin comparison](architecture/jellyfin-comparison.md) | Where Jellyfin is stronger, where Mariner is, and the deferred import/migration plan; no compatibility layer |
 | [Security threat model](security/threat-model.md) | Assets, trust boundaries, adversaries, controls, review triggers |
 | [Out of 0.1.0](out-of-0.1.0.md) | The public record of conscious deferrals and the cut order |
 | [CONTRIBUTING](../CONTRIBUTING.md) | Licensing, the ADR process, mandatory tests, doc-sync rules |
