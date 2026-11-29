@@ -107,6 +107,6 @@ pub use trailer::Trailer;
 pub use trickplay::{TrickplayData, TrickplaySpriteResult};
 pub use tv_season::{NewTvSeason, TvSeason};
 pub use tv_show::{NewTvShow, ShowHealthItem, ShowMetadataGaps, TvShow};
-pub use user::{NewUser, User};
+pub use user::{NewUser, User, UserIdentity};
 pub use user_library::UserLibrary;
 pub use webhook_config::{NewWebhookConfig, WebhookConfig};

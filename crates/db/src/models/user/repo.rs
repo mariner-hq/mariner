@@ -1,4 +1,4 @@
-use super::model::{NewUser, User};
+use super::model::{NewUser, User, UserIdentity};
 use crate::models::error::ModelError;
 use crate::models::profile::{NewProfile, Profile};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
@@ -120,6 +120,35 @@ pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> Result<User, ModelErro
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
     .ok_or_else(|| ModelError::UserNotFound(id.to_string()))
+}
+
+/// Load public account identities (id, username, display name) by id.
+///
+/// Returns an empty `Vec` when `ids` is empty — no query is executed. Used by
+/// read-only surfaces (admin diagnostics) that need the owner's name but must
+/// not load credential material.
+pub async fn find_identities_by_ids(
+    pool: &SqlitePool,
+    ids: &[UserId],
+) -> Result<Vec<UserIdentity>, ModelError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT id, username, display_name FROM users WHERE id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in ids {
+        separated.push_bind(id.clone());
+    }
+    separated.push_unseparated(")");
+
+    builder
+        .build_query_as::<UserIdentity>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// The concrete column values for an atomic account+profile update.

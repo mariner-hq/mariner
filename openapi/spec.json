@@ -1245,6 +1245,34 @@
         }
       }
     },
+    "/api/v1/admin/sessions": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Active playback sessions — the admin's \"what is this session doing, and\nwhy?\" view.",
+        "description": "Read-only: every field is copied from state the serving services already\nown (the HLS session registry and the remux in-flight map), enriched with\nthe item/show/library names. The list is bounded (50 sessions, most recent\nactivity first) and never carries a share token, a raw filesystem path, or\ncredential material.\n\nCovered: live HLS transcode sessions and in-flight remux jobs. Not\ncovered: direct play and HTTP transcode `/stream` requests (stateless\nrequest/response streams with no server-side session) and offline downloads\n(persisted rows served by `GET /api/v1/admin/downloads`). The response's\n`coverage` block states this explicitly.",
+        "operationId": "list_active_sessions",
+        "responses": {
+          "200": {
+            "description": "Bounded list of active playback sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveSessionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          }
+        }
+      }
+    },
     "/api/v1/admin/shows/{show_id}/metadata/apply": {
       "post": {
         "tags": [
@@ -11442,6 +11470,321 @@
   },
   "components": {
     "schemas": {
+      "ActiveSessionItemResponse": {
+        "type": "object",
+        "description": "The item a session is serving, with the catalogue names an operator needs\nto recognise it — never a filesystem path.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The media item id."
+          },
+          "library_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The item's library id, when the item still exists."
+          },
+          "library_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The library's display name, when the library still exists."
+          },
+          "show_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owning show's title for an episode, when known."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The item's title, when metadata exists."
+          }
+        }
+      },
+      "ActiveSessionPermitsResponse": {
+        "type": "object",
+        "description": "The concurrency permits a session currently holds.",
+        "required": [
+          "concurrency_slot",
+          "segment_readers"
+        ],
+        "properties": {
+          "concurrency_slot": {
+            "type": "boolean",
+            "description": "The session holds its kind's concurrency slot: for HLS the global\ntranscode permit (the per-user permit is acquired and released with\nit, and a paused/suspended producer releases both), for remux the\nremux concurrency permit."
+          },
+          "segment_readers": {
+            "type": "integer",
+            "format": "int32",
+            "description": "HLS only: segment-reader permits currently held (0 for remux).",
+            "minimum": 0
+          }
+        }
+      },
+      "ActiveSessionResponse": {
+        "type": "object",
+        "description": "One active playback session.",
+        "required": [
+          "session_id",
+          "kind",
+          "plan",
+          "reason",
+          "item",
+          "scope",
+          "paused",
+          "permits",
+          "start_seconds",
+          "tiers",
+          "started_at",
+          "last_activity_at"
+        ],
+        "properties": {
+          "audio_passthrough": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The ladder's audio handling; `null` when unknown (remux)."
+          },
+          "item": {
+            "$ref": "#/components/schemas/ActiveSessionItemResponse",
+            "description": "The item being served, with catalogue names."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`hls` or `remux`."
+          },
+          "last_activity_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The most recent serving activity (Unix seconds)."
+          },
+          "output_codec": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ladder's output video codec; `null` when unknown (remux)."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Whether the transcode is suspended by the pause watchdog."
+          },
+          "permits": {
+            "$ref": "#/components/schemas/ActiveSessionPermitsResponse",
+            "description": "The permits the session currently holds."
+          },
+          "pid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The child process pid, when one is running (HLS only — remux jobs do\nnot expose their ffmpeg pid).",
+            "minimum": 0
+          },
+          "plan": {
+            "type": "string",
+            "description": "The serving plan: `direct`, `remux`, `hls`, or `transcode`. Only\nserver-owned sessions appear, so today it is always `hls` or `remux`\n(the coverage block documents the rest)."
+          },
+          "reader_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Attached readers; `null` when the kind does not track readers (remux).",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the server serves the session this way —\n`player_requested_adaptive_hls`, `party_room_adaptive_hls`, or\n`container_not_directly_playable`."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ActiveSessionScopeResponse",
+            "description": "Who the session serves."
+          },
+          "segments_served": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`.ts` segments served; `null` when not applicable (remux).",
+            "minimum": 0
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The stable row key: the HLS session UUID, or\n`remux:<item_id>:<anchor_seconds>` for a remux job."
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ActiveSessionSourceResponse",
+                "description": "The source revision the session encodes."
+              }
+            ]
+          },
+          "start_seconds": {
+            "type": "number",
+            "format": "double",
+            "description": "The playback anchor the session starts at (seconds)."
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the session started (Unix seconds)."
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The active rendition tier names (empty for remux)."
+          }
+        }
+      },
+      "ActiveSessionScopeResponse": {
+        "type": "object",
+        "description": "Who a session serves.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owning account's display name, when set."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`user`, `party`, `guest`, or `untracked` (the kind records no\nrequester — remux jobs keep no requester identity). A guest is\nreported as a guest only; the share token never appears in a response."
+          },
+          "party_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The party room id, for a `party` scope."
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owning account id, for a `user` scope."
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owning account's username, when the account still exists."
+          }
+        }
+      },
+      "ActiveSessionSourceResponse": {
+        "type": "object",
+        "description": "The source revision a session was minted against.",
+        "required": [
+          "size_bytes",
+          "mtime_unix_secs"
+        ],
+        "properties": {
+          "mtime_unix_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Source modification time in Unix seconds."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Source length in bytes.",
+            "minimum": 0
+          }
+        }
+      },
+      "ActiveSessionsCoverageResponse": {
+        "type": "object",
+        "description": "Which session kinds this view covers, and which it deliberately does not.",
+        "required": [
+          "direct_play_sessions",
+          "http_transcode_sessions",
+          "offline_downloads"
+        ],
+        "properties": {
+          "direct_play_sessions": {
+            "type": "boolean",
+            "description": "Direct-play requests are stateless; no session exists to inspect."
+          },
+          "http_transcode_sessions": {
+            "type": "boolean",
+            "description": "HTTP transcode streams are request-scoped; none is tracked."
+          },
+          "offline_downloads": {
+            "type": "boolean",
+            "description": "Offline downloads are persisted rows with their own admin surface\n(`GET /api/v1/admin/downloads`), not playback sessions."
+          }
+        }
+      },
+      "ActiveSessionsResponse": {
+        "type": "object",
+        "description": "The bounded active-session list.",
+        "required": [
+          "generated_at",
+          "total",
+          "limit",
+          "truncated",
+          "coverage",
+          "sessions"
+        ],
+        "properties": {
+          "coverage": {
+            "$ref": "#/components/schemas/ActiveSessionsCoverageResponse",
+            "description": "The covered set — always present so a client can say what it sees."
+          },
+          "generated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the list was produced (Unix seconds)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "The cap applied to `sessions` (currently 50).",
+            "minimum": 0
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActiveSessionResponse"
+            },
+            "description": "The sessions, most recent activity first."
+          },
+          "total": {
+            "type": "integer",
+            "description": "The full number of covered sessions before the cap.",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether the cap dropped any session."
+          }
+        }
+      },
       "ActivityFeedEntryDto": {
         "type": "object",
         "description": "One activity-feed entry as exposed over the API.",
@@ -18540,7 +18883,7 @@
     },
     {
       "name": "admin",
-      "description": "Admin diagnostics — duplicates and media health"
+      "description": "Admin diagnostics — duplicates, media health, and the active playback-session inspector"
     },
     {
       "name": "backups",

@@ -1066,6 +1066,39 @@ startup-only `[telemetry]` section (`enabled`, `otlp_endpoint`,
 ffmpeg child work are not spanned yet, and exemplars/OpenMetrics are out of
 scope. Full contract: [`docs/telemetry.md`](telemetry.md).
 
+**Active playback-session diagnostics (O5):** `GET /api/v1/admin/sessions` is
+the admin's "what is this session doing, and why?" read-only surface
+(`require_admin`: 401 anonymous / 403 non-admin). It reports the sessions the
+process actually owns, most recent activity first, capped at 50 rows
+(`total`/`truncated` report the full covered count). Per session: the item id
+plus catalogue names (title, episode's show title, library display name —
+never a filesystem path), the requesting scope (`user` with account name,
+`party` with room id, `guest`, or `untracked`), the serving `plan`/`reason`
+(`hls` + `player_requested_adaptive_hls` or `party_room_adaptive_hls`;
+`remux` + `container_not_directly_playable`), the transcode pid, paused state,
+attached reader count, permits held (concurrency slot + segment-reader
+permits), `.ts` segments served, the source mtime/size revision, the playback
+anchor, the ladder tier names, and absolute start/last-activity stamps.
+Guest sessions report only that they are guest sessions — the share token
+never reaches the response, and no credential material is loaded (usernames
+come from a password-free identity projection).
+
+The covered set is honest rather than aspirational, and the response's
+`coverage` block states it: live HLS sessions (read from the session registry
+via `HlsService::session_snapshots`) and in-flight remux jobs (read from the
+remux in-flight map via `RemuxService::in_flight_snapshots`, keyed back to
+item/source/anchor). Direct play and HTTP `/stream` transcodes are stateless
+request/response streams with no server-side session registry, so they are
+**not** listed; offline downloads are persisted rows with their own admin
+surface (`GET /api/v1/admin/downloads`) and are excluded rather than
+duplicated. The diagnostics service
+(`services/ops/session_diagnostics.rs`) copies registry facts, batches its
+catalogue lookups (items, metadata, seasons, shows, libraries, identities —
+one query per dimension, never per session), writes nothing, and starts no
+background task. The one added hot-path cost is the `segments_served`
+counter: an in-memory `saturating_add` inside the registry lock that
+`note_segment_request` already takes for a `.ts` request.
+
 ---
 
 ## 6. Metadata Provider Architecture
