@@ -72,4 +72,3 @@ N/A
 - MAR-147 — Final cleanup & debt: comment/doc sweep, BrowseService split, typed smart-playlist storage, per-feature hook split, SearchPage dialog, browse/collection indexes (absorbs MAR-146).
 - MAR-157 — Pre-release streaming environment gate: browser/device/hardware matrix, content re-verify, remux lifecycle, test gaps, docs sync (details in `docs/features/streaming-validation.md`).
 - MAR-166 — Pre-0.1.0 onboarding journey polish.
-- MAR-162 — ADR-075 decomposition debt: split write_actor core/handlers, dto/catalog submodules, test_support directory, group the two flat catalog dirs, regroup linkage/browse_query repo.
