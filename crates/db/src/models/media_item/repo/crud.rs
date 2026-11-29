@@ -507,22 +507,30 @@ pub async fn find_by_ids(pool: &SqlitePool, ids: &[ItemId]) -> Result<Vec<MediaI
         return Ok(Vec::new());
     }
 
-    let mut builder = QueryBuilder::new(
-        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                    episode_number, album_id, track_number, created_at, updated_at \
-             FROM media_items WHERE id IN (",
-    );
-    let mut separated = builder.separated(", ");
-    for id in ids {
-        separated.push_bind(id.clone());
+    // SQLite's default host-parameter limit is 999; chunk well below it so a
+    // large favorites/progress batch cannot fail with "too many SQL variables".
+    const CHUNK: usize = 500;
+    let mut out = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(CHUNK) {
+        let mut builder = QueryBuilder::new(
+            "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
+                        episode_number, album_id, track_number, created_at, updated_at \
+                 FROM media_items WHERE id IN (",
+        );
+        let mut separated = builder.separated(", ");
+        for id in chunk {
+            separated.push_bind(id.clone());
+        }
+        separated.push_unseparated(")");
+        out.extend(
+            builder
+                .build_query_as::<MediaItem>()
+                .fetch_all(pool)
+                .await
+                .map_err(|e| ModelError::DatabaseError(e.to_string()))?,
+        );
     }
-    separated.push_unseparated(")");
-
-    builder
-        .build_query_as::<MediaItem>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    Ok(out)
 }
 
 // Batch operations — used by the scanner for bulk inserts/updates. Each
