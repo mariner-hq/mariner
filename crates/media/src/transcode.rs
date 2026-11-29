@@ -176,13 +176,88 @@ impl TranscodeRunner for FfmpegRunner {
             _ => TranscodeError::SpawnError(e.to_string()),
         })?;
 
-        Ok(TranscodeSession { child })
+        Ok(TranscodeSession::from_child(child))
     }
 }
 
 // -------------------------------------------------------------------------
 // Transcode session
 // ---------------------------------------------------------------------------
+
+/// Shared ownership of one direct-transcode child.
+///
+/// The HTTP response stream owns the [`TranscodeSession`]; the shutdown
+/// coordinator needs a way to stop the same child without owning the stream.
+/// The control is that meeting point: whoever holds the mutex may *take* the
+/// child exactly once (either the session's `Drop`, a stream cancel, or the
+/// shutdown watcher), and the loser observes `None`.
+pub struct TranscodeControl {
+    child: std::sync::Mutex<Option<tokio::process::Child>>,
+    /// Fires when the session ends, so the shutdown watcher does not linger
+    /// for the whole process lifetime after a normal playback.
+    released: tokio::sync::Notify,
+}
+
+impl TranscodeControl {
+    fn new(child: tokio::process::Child) -> Self {
+        Self {
+            child: std::sync::Mutex::new(Some(child)),
+            released: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<tokio::process::Child>> {
+        self.child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The transcode child's OS pid, while it is still runnable.
+    pub fn pid(&self) -> Option<u32> {
+        self.lock().as_ref().and_then(tokio::process::Child::id)
+    }
+
+    /// Take stdout without consuming the session.
+    pub fn take_stdout(&self) -> Result<tokio::process::ChildStdout, TranscodeError> {
+        // stdout is piped at spawn time (Stdio::piped), so this only fails
+        // if stdout was already taken — a caller bug, surfaced as an error
+        // rather than a panic.
+        self.lock()
+            .as_mut()
+            .and_then(|child| child.stdout.take())
+            .ok_or_else(|| {
+                TranscodeError::SpawnError("stdout already taken from transcode session".into())
+            })
+    }
+
+    /// Stop the child on the shutdown path: `SIGTERM`, bounded grace,
+    /// `SIGKILL`, bounded reap. `None` when the session already released it.
+    pub async fn stop(
+        &self,
+        policy: crate::process::StopPolicy,
+    ) -> Option<crate::process::ChildStop> {
+        let mut child = self.lock().take()?;
+        Some(crate::process::stop_child(&mut child, policy).await)
+    }
+
+    /// Wake the shutdown watcher when the session ends normally.
+    fn release(&self) {
+        self.released.notify_one();
+    }
+
+    /// Resolves when the session is dropped (or stopped).
+    pub async fn released(&self) {
+        self.released.notified().await;
+    }
+}
+
+impl std::fmt::Debug for TranscodeControl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TranscodeControl")
+            .field("child_id", &self.pid())
+            .finish()
+    }
+}
 
 /// A running transcode process streaming output.
 ///
@@ -194,40 +269,60 @@ impl TranscodeRunner for FfmpegRunner {
 ///
 /// Call [`take_stdout`](Self::take_stdout) to get the stdout stream, then
 /// hold the session alive while reading from it. Dropping the session kills
-/// the child.
+/// the child (after a non-blocking reap when it already exited).
 ///
 /// Do NOT call `into_stdout(self)` — that would consume the session and
 /// kill ffmpeg before any bytes are streamed.
 pub struct TranscodeSession {
-    pub child: tokio::process::Child,
+    control: std::sync::Arc<TranscodeControl>,
 }
 
 impl std::fmt::Debug for TranscodeSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TranscodeSession")
-            .field("child_id", &self.child.id())
+            .field("child_id", &self.control.pid())
             .finish()
     }
 }
 
 impl TranscodeSession {
+    /// Wrap a spawned child in a session (the runner boundary).
+    pub fn from_child(child: tokio::process::Child) -> Self {
+        Self {
+            control: std::sync::Arc::new(TranscodeControl::new(child)),
+        }
+    }
+
+    /// The shared control (the shutdown watcher's half of the child).
+    pub fn control(&self) -> std::sync::Arc<TranscodeControl> {
+        self.control.clone()
+    }
+
+    /// The transcode child's OS pid, while it runs.
+    pub fn pid(&self) -> Option<u32> {
+        self.control.pid()
+    }
+
     /// Take stdout without consuming the session.
     ///
     /// The session must be kept alive while the returned stdout is read —
     /// dropping the session kills the child process.
     pub fn take_stdout(&mut self) -> Result<tokio::process::ChildStdout, TranscodeError> {
-        // stdout is piped at spawn time (Stdio::piped), so this only fails
-        // if stdout was already taken — a caller bug, surfaced as an error
-        // rather than a panic.
-        self.child.stdout.take().ok_or_else(|| {
-            TranscodeError::SpawnError("stdout already taken from transcode session".into())
-        })
+        self.control.take_stdout()
     }
 }
 
 impl Drop for TranscodeSession {
     fn drop(&mut self) {
-        let _ = self.child.start_kill();
+        if let Some(mut child) = self.control.lock().take() {
+            // A naturally-finished child is a zombie until someone waits on
+            // it; reap it here instead of leaving that to tokio's orphan
+            // reaper. A still-running child gets the immediate kill (the
+            // client disconnected; there is no output to flush).
+            let _ = child.try_wait();
+            let _ = child.start_kill();
+        }
+        self.control.release();
     }
 }
 
@@ -254,6 +349,12 @@ pub enum TranscodeError {
     /// The transcoder could not be spawned (I/O error unrelated to PATH).
     #[error("failed to spawn transcoder: {0}")]
     SpawnError(String),
+
+    /// The run was cancelled (shutdown or a job cancel). The child was
+    /// stopped with a bounded `SIGTERM`→`SIGKILL` and the partial output was
+    /// removed — this is not a transcode failure.
+    #[error("transcode cancelled")]
+    Cancelled,
 }
 
 // ---------------------------------------------------------------------------
@@ -298,7 +399,7 @@ impl TranscodeRunner for StubTranscodeRunner {
                 _ => TranscodeError::SpawnError(e.to_string()),
             })?;
 
-        Ok(TranscodeSession { child })
+        Ok(TranscodeSession::from_child(child))
     }
 }
 
@@ -586,12 +687,14 @@ fn download_ffmpeg_args(
     Ok(args)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn transcode_download_rendition<F>(
     input: &Path,
     output: &Path,
     spec: &DownloadTranscodeSpec<'_>,
     burn_in: Option<&Path>,
     threads: u32,
+    cancel: &tokio_util::sync::CancellationToken,
     mut on_progress: F,
 ) -> Result<i64, TranscodeError>
 where
@@ -625,25 +728,60 @@ where
     let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(stdout));
     let mut out_time_us = 0_i64;
     let mut speed = None;
-    while let Ok(Some(line)) = lines.next_line().await {
-        if let Some(parsed) = parse_out_time_us(&line) {
-            out_time_us = parsed;
+    let read_progress = async {
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Some(parsed) = parse_out_time_us(&line) {
+                out_time_us = parsed;
+            }
+            if let Some(parsed) = parse_speed(&line) {
+                speed = Some(parsed);
+            }
+            if line.trim_start().starts_with("progress=") {
+                on_progress(TranscodeProgress {
+                    out_time_us,
+                    speed: speed.take(),
+                });
+            }
         }
-        if let Some(parsed) = parse_speed(&line) {
-            speed = Some(parsed);
-        }
-        if line.trim_start().starts_with("progress=") {
-            on_progress(TranscodeProgress {
-                out_time_us,
-                speed: speed.take(),
-            });
+    };
+
+    // R1: a shutdown or job cancel stops the child *explicitly* — SIGTERM for
+    // a clean MP4 close, a bounded SIGKILL, then a bounded reap — instead of
+    // dropping the handle and leaving the process to `kill_on_drop`.
+    tokio::select! {
+        _ = read_progress => {}
+        _ = cancel.cancelled() => {
+            let stopped =
+                crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY).await;
+            let _ = stderr_task.await;
+            let _ = tokio::fs::remove_file(output).await;
+            if !stopped.is_reaped() {
+                tracing::warn!(
+                    outcome = ?stopped,
+                    "download transcode child could not be reaped during cancellation"
+                );
+            }
+            return Err(TranscodeError::Cancelled);
         }
     }
 
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| TranscodeError::SpawnError(format!("ffmpeg wait failed: {e}")))?;
+    let status = tokio::select! {
+        status = child.wait() => status
+            .map_err(|e| TranscodeError::SpawnError(format!("ffmpeg wait failed: {e}")))?,
+        _ = cancel.cancelled() => {
+            let stopped =
+                crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY).await;
+            let _ = stderr_task.await;
+            let _ = tokio::fs::remove_file(output).await;
+            if !stopped.is_reaped() {
+                tracing::warn!(
+                    outcome = ?stopped,
+                    "download transcode child could not be reaped during cancellation"
+                );
+            }
+            return Err(TranscodeError::Cancelled);
+        }
+    };
     let stderr = stderr_task.await.unwrap_or_default();
 
     if !status.success() {
@@ -947,13 +1085,15 @@ mod tests {
             },
         };
         let mut ticks = 0_u32;
-        let size = transcode_download_rendition(&input, &output, &spec, None, 2, |progress| {
-            if progress.out_time_us > 0 {
-                ticks += 1;
-            }
-        })
-        .await
-        .expect("transcode");
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let size =
+            transcode_download_rendition(&input, &output, &spec, None, 2, &cancel, |progress| {
+                if progress.out_time_us > 0 {
+                    ticks += 1;
+                }
+            })
+            .await
+            .expect("transcode");
 
         assert!(size > 0, "the output is non-empty");
         assert_eq!(
@@ -992,5 +1132,59 @@ mod tests {
         assert!(args.windows(2).any(|pair| pair == ["-c:v", "libaom-av1"]));
         assert!(args.windows(2).any(|pair| pair == ["-cpu-used", "8"]));
         assert!(args.windows(2).any(|pair| pair == ["-row-mt", "1"]));
+    }
+
+    fn spawn_fake_transcoder() -> tokio::process::Child {
+        tokio::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("trap '' TERM; while :; do sleep 0.05; done")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn fake transcoder")
+    }
+
+    #[tokio::test]
+    async fn control_stop_sigkills_and_reaps_the_transcode_child() {
+        let session = TranscodeSession::from_child(spawn_fake_transcoder());
+        let pid = session.pid().expect("child pid");
+        // Give the shell time to install its SIGTERM trap before the stop.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        let stopped = session
+            .control()
+            .stop(crate::process::DEFAULT_STOP_POLICY)
+            .await
+            .expect("the session owns a child");
+        assert!(
+            matches!(stopped, crate::process::ChildStop::Killed(_)),
+            "a SIGTERM-ignoring child is killed: {stopped:?}"
+        );
+        // SAFETY: signal 0 probes a pid we spawned; no signal is delivered.
+        let rc = unsafe { libc::kill(pid as i32, 0) };
+        assert_ne!(rc, 0, "the child must be reaped, not left as a zombie");
+    }
+
+    #[tokio::test]
+    async fn dropping_a_finished_session_reaps_it() {
+        let child = tokio::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("exit 0")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn");
+        // Let it exit; Drop's `try_wait` collects the status instead of
+        // leaving a zombie for the orphan reaper.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let pid = child.id().expect("pid");
+        drop(TranscodeSession::from_child(child));
+        // SAFETY: signal 0 probes a pid we spawned; no signal is delivered.
+        let rc = unsafe { libc::kill(pid as i32, 0) };
+        assert_ne!(rc, 0, "a finished session must be reaped on drop");
     }
 }

@@ -145,6 +145,10 @@ impl DownloadService {
                 .and_then(|info| info.duration_seconds)
                 .map(|seconds| (seconds * 1_000_000.0) as i64);
 
+        // The queue's cancel token is the job's stop signal; the media layer
+        // hands it to the ffmpeg runner so a shutdown/cancel stops the child
+        // with a bounded SIGTERM→SIGKILL and a bounded reap.
+        let cancel = ctx.cancel.cancellation_token();
         let mut used_hardware = encoder.hardware;
         let result = self
             .transcode_attempt(
@@ -154,6 +158,7 @@ impl DownloadService {
                 &spec,
                 burn_in.as_deref(),
                 total_us,
+                &cancel,
             )
             .await;
         // A hardware encode that fails on a real file falls back to software
@@ -191,6 +196,7 @@ impl DownloadService {
                             &software_spec,
                             burn_in.as_deref(),
                             total_us,
+                            &cancel,
                         )
                         .await
                     }
@@ -255,6 +261,10 @@ impl DownloadService {
 
 impl DownloadService {
     /// One transcode attempt, bridging `-progress` into the job reporter.
+    // One attempt's full context (source, temp target, rendition snapshot,
+    // optional burn-in, duration, cancel token) — a parameter object here
+    // would only wrap the same fields.
+    #[allow(clippy::too_many_arguments)]
     async fn transcode_attempt(
         &self,
         progress: &crate::services::ProgressReporter,
@@ -263,6 +273,7 @@ impl DownloadService {
         spec: &DownloadTranscodeSpec<'_>,
         burn_in: Option<&std::path::Path>,
         total_us: Option<i64>,
+        cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<i64, TranscodeError> {
         let (progress_tx, mut progress_rx) = mpsc::channel::<TranscodeProgress>(8);
         let reporter = progress.clone();
@@ -288,6 +299,7 @@ impl DownloadService {
             spec,
             burn_in,
             threads,
+            cancel,
             |tick| {
                 // Dropping a tick under backpressure is fine; the next one
                 // arrives in a few hundred milliseconds.
@@ -342,6 +354,12 @@ fn map_transcode_error(error: TranscodeError) -> String {
         TranscodeError::SpawnError(message) => {
             tracing::warn!(error = %message, "download: cannot start ffmpeg");
             "the copy could not be prepared".to_owned()
+        }
+        TranscodeError::Cancelled => {
+            // Shutdown or an explicit cancel: the queue records the verdict,
+            // so this text is only a placeholder for the row.
+            tracing::info!("download: copy cancelled");
+            "the copy was cancelled".to_owned()
         }
     }
 }

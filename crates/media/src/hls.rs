@@ -179,6 +179,27 @@ impl HlsTranscodeHandle {
         status
     }
 
+    /// Stop the transcode on session teardown: `SIGTERM`, then a bounded
+    /// `SIGKILL`, and reap the child. Returns the stop outcome so shutdown can
+    /// log an unkillable (`D`-state) child instead of pretending it was
+    /// reaped.
+    ///
+    /// Idempotent with [`Drop`]: a reaped child is not signalled again, and a
+    /// child already stopped here is flagged so `Drop` is a no-op.
+    pub async fn terminate(
+        &mut self,
+        policy: crate::process::StopPolicy,
+    ) -> crate::process::ChildStop {
+        let outcome = crate::process::stop_child(&mut self.child, policy).await;
+        // `stop_child` reaps on every non-`Unreaped` path. Mark the handle so
+        // `Drop` does not `start_kill` a pid that is already gone (which would
+        // log a spurious warning on every teardown).
+        if outcome.is_reaped() {
+            self.reaped = true;
+        }
+        outcome
+    }
+
     /// Non-blocking exit check — `Some(status)` once the process has exited.
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         let status = self.child.try_wait();
@@ -2825,6 +2846,40 @@ mod tests {
             stderr.to_lowercase().contains("no-such-encoder"),
             "stderr tail should name the failing encoder, got: {stderr}"
         );
+    }
+
+    /// R1: session teardown stops the producer with a bounded SIGTERM →
+    /// SIGKILL and reaps it, instead of leaving the child to `kill_on_drop`.
+    #[tokio::test]
+    async fn terminate_stops_and_reaps_the_hls_producer() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let child = tokio::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("trap 'exit 0' TERM; while :; do sleep 0.05; done")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn fake ffmpeg");
+        let pid = child.id().expect("child pid");
+        let mut handle = HlsTranscodeHandle {
+            child,
+            session_dir: tmp.path().to_path_buf(),
+            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            reaped: false,
+        };
+        // Give the shell time to install its SIGTERM trap before the stop.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let stopped = handle.terminate(crate::process::DEFAULT_STOP_POLICY).await;
+        assert!(
+            matches!(stopped, crate::process::ChildStop::Terminated(_)),
+            "a cooperative producer exits on SIGTERM: {stopped:?}"
+        );
+        // SAFETY: signal 0 probes a pid we spawned; no signal is delivered.
+        let rc = unsafe { libc::kill(pid as i32, 0) };
+        assert_ne!(rc, 0, "the producer must be reaped, not left as a zombie");
     }
 
     /// The fast path: once the master playlist exists, a still-running

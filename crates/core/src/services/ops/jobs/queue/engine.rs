@@ -35,6 +35,15 @@ pub(super) const MAX_QUEUED_JOBS: i64 = 1_000;
 /// Bounded wait for running handlers to unwind during shutdown.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
+/// Bounded wait for a cancelled handler to observe its token and unwind.
+///
+/// Cancellation is cooperative: a handler that owns a media child needs time
+/// to stop it (`SIGTERM`, then a bounded `SIGKILL`/reap). Dropping the handler
+/// future immediately would fall back to `kill_on_drop` and leave the child
+/// unreaped. Four seconds covers the media stop policy (2 s + 1 s) with
+/// margin; a handler that ignores the token is still bounded.
+const CANCEL_UNWIND_GRACE: Duration = Duration::from_secs(4);
+
 /// Errors from the queue. Mapped to HTTP statuses by the API layer.
 #[derive(Debug, Error)]
 pub enum QueueError {
@@ -643,10 +652,18 @@ impl QueueService {
             }
         };
 
+        tokio::pin!(timed_run);
         let verdict = tokio::select! {
             biased;
-            _ = cancel.cancelled() => Verdict::Cancelled,
-            result = timed_run => Verdict::from_run(result),
+            _ = cancel.cancelled() => {
+                // Give the handler a bounded chance to observe the token and
+                // stop its child cleanly (the media layer reaps inside the
+                // stop policy). The verdict is still Cancelled; only the
+                // cleanup quality changes.
+                let _ = tokio::time::timeout(CANCEL_UNWIND_GRACE, &mut timed_run).await;
+                Verdict::Cancelled
+            }
+            result = &mut timed_run => Verdict::from_run(result),
         };
 
         let wa = match self.wa() {

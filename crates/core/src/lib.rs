@@ -96,6 +96,7 @@ pub mod profile;
 pub use profile::preferences;
 pub mod scanner;
 pub mod services;
+pub mod shutdown;
 pub mod system;
 pub mod util;
 
