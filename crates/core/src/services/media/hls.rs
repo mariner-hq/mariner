@@ -27,10 +27,10 @@ use mariner_media::probe;
 use mariner_media::transcode::{audio_encoder_for, video_encoder_for};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use thiserror::Error;
-use tokio::sync::{watch, Mutex, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{watch, Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
 
 mod lifecycle;
 use lifecycle::{reader_key, SessionShareKey, ShareScope, SourceIdentity};
@@ -493,6 +493,19 @@ enum Abort {
     Shutdown,
 }
 
+/// Take a registry map's `std::sync::Mutex`, recovering a poisoned guard.
+///
+/// Every registry critical section here is synchronous and touches only
+/// plain in-memory data (session entries, permit maps, semaphore handles), so
+/// a panic cannot leave the map half-mutated: recovering the guard keeps the
+/// service usable instead of poisoning every later session op, and avoids an
+/// `unwrap()` outside tests. No guard returned here may cross an `.await` —
+/// the caller clones/extracts under it and awaits after the block (enforced by
+/// `clippy::await_holding_lock`).
+fn lock_unpoisoned<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
+    map.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// A live HLS session's cancel handle, keyed by session id in
 /// [`HlsService::sessions`]. `end_session` flips [`SessionEntry::cancel`] to
 /// stop the transcode and release the transcode slot immediately — the
@@ -624,7 +637,8 @@ pub struct HlsService {
     /// One semaphore per user with `max_per_user` permits, each held exactly
     /// as long as the global one (released when the transcode ends or the
     /// watchdog kills it). Entries with all permits available are pruned by
-    /// `cleanup_expired`.
+    /// `cleanup_expired`. `std::sync::Mutex`: lookup/insert only, never held
+    /// across an await.
     per_user: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
     /// The resolved video encoder for the HLS ladder (software `libx264` by
     /// default, or a hardware mechanism from `[hardware]`), including its
@@ -642,12 +656,17 @@ pub struct HlsService {
     /// each session task deregisters itself when it exits. Completed sessions
     /// keep their entry for serving/ownership checks until the TTL cleanup;
     /// `active_sessions`/`is_item_active` count only live (non-completed)
-    /// entries.
+    /// entries. `std::sync::Mutex`: every critical section is synchronous
+    /// (lookup/insert/mutate, extract-then-await), so no guard crosses an
+    /// `.await`.
     sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
     /// Per-share-key creation locks (R3c): two clients starting the same
     /// `(item, source, anchor, ladder, audio, codec)` serialise on their key,
     /// so exactly one of them spawns the producer and the other attaches.
-    creation_locks: Arc<Mutex<HashMap<SessionShareKey, Arc<Mutex<()>>>>>,
+    /// The outer map is a `std::sync::Mutex` (lookup/insert only, never
+    /// across an await); each inner lock is a `tokio::sync::Mutex` and IS
+    /// held across the whole spawn-or-attach path, including its awaits.
+    creation_locks: Arc<Mutex<HashMap<SessionShareKey, Arc<AsyncMutex<()>>>>>,
     /// Per-session segment-reader permits (R3b): bounds how many segment
     /// bodies a single session may stream at once.
     segment_readers: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
@@ -906,7 +925,7 @@ impl HlsService {
         &self,
         permit_key: &str,
     ) -> Result<OwnedSemaphorePermit, HlsServiceError> {
-        let semaphore = self.per_user_semaphore(permit_key).await;
+        let semaphore = self.per_user_semaphore(permit_key);
         tokio::time::timeout(SESSION_SLOT_WAIT, semaphore.acquire_owned())
             .await
             .map_err(|_| HlsServiceError::Busy)?
@@ -918,8 +937,10 @@ impl HlsService {
     /// party). Exposed for the session task, which re-acquires it when a
     /// suspended session resumes (M5). Solo sessions key on the user id;
     /// party sessions on a party-scoped key (plan §6.5).
-    async fn per_user_semaphore(&self, permit_key: &str) -> Arc<Semaphore> {
-        let mut map = self.per_user.lock().await;
+    ///
+    /// Synchronous: the std map lock covers only the lookup/insert.
+    fn per_user_semaphore(&self, permit_key: &str) -> Arc<Semaphore> {
+        let mut map = lock_unpoisoned(&self.per_user);
         map.entry(permit_key.to_string())
             .or_insert_with(|| Arc::new(Semaphore::new(self.max_per_user)))
             .clone()
@@ -934,8 +955,12 @@ impl HlsService {
     /// (the prune-race `cleanup_expired` documents); a suspended session's
     /// task may still be releasing its permit on the orphaned semaphore,
     /// which is harmless — the permit holds its own `Arc`.
+    ///
+    /// Kept `async` only because the `PartySessionOps` trait is async
+    /// (`BoxFuture`); the body takes the sync map lock and returns without an
+    /// await.
     pub async fn prune_party_permit(&self, party_id: &PartyId) {
-        let mut map = self.per_user.lock().await;
+        let mut map = lock_unpoisoned(&self.per_user);
         map.remove(&party_permit_key(party_id));
     }
 
@@ -1069,7 +1094,10 @@ impl HlsService {
         // Serialise creation for this share key: two clients arriving
         // together must not race into two producers. The first spawns; the
         // second finds the registered entry and attaches (R3c).
-        let creation_lock = self.creation_lock(&share_key).await;
+        let creation_lock = self.creation_lock(&share_key);
+        // Held across the spawn-or-attach path (async lock: see
+        // `creation_lock`). The guard never coexists with a std registry
+        // guard.
         let _creation_guard = creation_lock.lock().await;
 
         // A new session replaces the same client's previous producer (quick
@@ -1413,7 +1441,7 @@ impl HlsService {
             entry
                 .readers
                 .attach(reader, owner_key.clone(), lifecycle::now());
-            let mut sessions = self.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&self.sessions);
             sessions.insert(bg_session_id.clone(), entry);
         }
         let sessions_registry = self.sessions.clone();
@@ -1429,7 +1457,7 @@ impl HlsService {
         // — capture the semaphores here (the per-user one is the same Arc
         // `acquire_per_user` resolved, so the cap is shared).
         let global_sem = self.semaphore.clone();
-        let per_user_sem = self.per_user_semaphore(&permit_key).await;
+        let per_user_sem = self.per_user_semaphore(&permit_key);
         //  the resume arm consults the party registry so a party-
         // owned session only wakes its transcode while the room is playing.
         let party_registry = self.party_registry.clone();
@@ -1512,7 +1540,7 @@ impl HlsService {
                         // lingers for teardown, and clear the pause watchdog's
                         // pid (the process is gone).
                         if let Some(entry) =
-                            sessions_registry.lock().await.get_mut(&bg_session_id)
+                            lock_unpoisoned(&sessions_registry).get_mut(&bg_session_id)
                         {
                             entry.completed = true;
                             entry.producer_live = false;
@@ -1543,7 +1571,7 @@ impl HlsService {
                         // same step as the room, so this arm is the backstop
                         // for rooms gone without an explicit end.
                         let party_id = {
-                            let sessions = sessions_registry.lock().await;
+                            let sessions = lock_unpoisoned(&sessions_registry);
                             sessions.get(&bg_session_id).and_then(|e| e.party_id.clone())
                         };
                         let room_alive = match (&party_registry, &party_id) {
@@ -1710,7 +1738,7 @@ impl HlsService {
             }
             // Drop the per-session segment-reader semaphore so the map does
             // not accumulate one entry per session ever served (R3b).
-            segment_readers.lock().await.remove(&bg_session_id);
+            lock_unpoisoned(&segment_readers).remove(&bg_session_id);
             // R1: stop the child explicitly (SIGTERM, then a bounded SIGKILL)
             // instead of dropping the handle and hoping `kill_on_drop` reaps
             // it. The outcome makes an unkillable (D-state) child visible.
@@ -1746,7 +1774,7 @@ impl HlsService {
             // Shutdown skips the cache-dir walk/unlink: it can block on a hung
             // mount and the TTL cleanup (or the next boot) reclaims it. The
             // producer is dead, so the dir is inert.
-            sessions_registry.lock().await.remove(&bg_session_id);
+            lock_unpoisoned(&sessions_registry).remove(&bg_session_id);
         };
         match &shutdown {
             Some(coordinator) => coordinator.spawn("hls-session", session_task),
@@ -1947,12 +1975,18 @@ impl HlsService {
     /// The per-share-key creation lock (R3c): starts with the same key
     /// serialise here so exactly one spawns the producer and the rest attach.
     /// Idle entries (only the map holds the `Arc`) are pruned opportunistically.
-    async fn creation_lock(&self, key: &SessionShareKey) -> Arc<Mutex<()>> {
-        let mut locks = self.creation_locks.lock().await;
+    ///
+    /// The outer map is synchronous (prune + lookup/insert, no await); the
+    /// returned inner lock is a `tokio::sync::Mutex` because it is held across
+    /// the whole spawn-or-attach path — [`Self::start_session`] awaits source
+    /// reads, permit acquisition and the producer spawn under it, so it cannot
+    /// be a `std::sync::Mutex` (a guard must never cross an `.await`).
+    fn creation_lock(&self, key: &SessionShareKey) -> Arc<AsyncMutex<()>> {
+        let mut locks = lock_unpoisoned(&self.creation_locks);
         locks.retain(|_, lock| Arc::strong_count(lock) > 1);
         locks
             .entry(key.clone())
-            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
             .clone()
     }
 
@@ -1966,7 +2000,7 @@ impl HlsService {
         reader: &str,
         reader_user: &str,
     ) -> Option<HlsSessionInfo> {
-        let mut sessions = self.sessions.lock().await;
+        let mut sessions = lock_unpoisoned(&self.sessions);
         for (session_id, entry) in sessions.iter_mut() {
             // Only a live producer is attachable: a completed dir is a
             // replay-only tail and is already on its teardown path.
@@ -1997,7 +2031,7 @@ impl HlsService {
         let now = lifecycle::now();
         let mut finished = Vec::new();
         {
-            let mut sessions = self.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&self.sessions);
             for (session_id, entry) in sessions.iter_mut() {
                 if entry.party_id.is_some() {
                     continue;
@@ -2027,7 +2061,7 @@ impl HlsService {
     /// The number of readers currently attached to `session_id` (diagnostics
     /// and tests; 0 for an unknown session).
     pub async fn session_reader_count(&self, session_id: &str) -> usize {
-        let sessions = self.sessions.lock().await;
+        let sessions = lock_unpoisoned(&self.sessions);
         sessions
             .get(session_id)
             .map(|entry| entry.readers.len())
@@ -2067,7 +2101,7 @@ impl HlsService {
         }
 
         let facts: Vec<EntryFacts> = {
-            let sessions = self.sessions.lock().await;
+            let sessions = lock_unpoisoned(&self.sessions);
             sessions
                 .iter()
                 .map(|(session_id, entry)| EntryFacts {
@@ -2123,7 +2157,7 @@ impl HlsService {
         // Read the per-session segment-reader semaphores in one pass; the map
         // lock is held only for the counts, never across the sessions lock.
         let segment_permits: HashMap<String, u32> = {
-            let readers = self.segment_readers.lock().await;
+            let readers = lock_unpoisoned(&self.segment_readers);
             readers
                 .iter()
                 .map(|(session_id, semaphore)| {
@@ -2233,7 +2267,7 @@ impl HlsService {
             last_segment_request: std::time::Instant::now(),
             last_grant_check: HashMap::new(),
         };
-        self.sessions.lock().await.insert(seed.session_id, entry);
+        lock_unpoisoned(&self.sessions).insert(seed.session_id, entry);
     }
 
     /// Try to take one of `session_id`'s segment-reader permits (R3b).
@@ -2245,7 +2279,7 @@ impl HlsService {
         session_id: &str,
     ) -> Option<OwnedSemaphorePermit> {
         let semaphore = {
-            let mut readers = self.segment_readers.lock().await;
+            let mut readers = lock_unpoisoned(&self.segment_readers);
             readers
                 .entry(session_id.to_string())
                 .or_insert_with(|| Arc::new(Semaphore::new(MAX_SEGMENT_READERS_PER_SESSION)))
@@ -2272,7 +2306,7 @@ impl HlsService {
             return true;
         }
         let party_id = {
-            let sessions = self.sessions.lock().await;
+            let sessions = lock_unpoisoned(&self.sessions);
             sessions.get(session_id).and_then(|e| e.party_id.clone())
         };
         let Some(party_id) = party_id else {
@@ -2365,7 +2399,7 @@ impl HlsService {
         // The party-membership lookup is async (in-memory registry lock), so
         // it runs outside the sessions lock.
         let membership = {
-            let sessions = self.sessions.lock().await;
+            let sessions = lock_unpoisoned(&self.sessions);
             let Some(entry) = sessions.get(session_id) else {
                 return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
             };
@@ -2398,7 +2432,7 @@ impl HlsService {
         let now = lifecycle::now();
         let mut remove_now = false;
         {
-            let mut sessions = self.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&self.sessions);
             let Some(entry) = sessions.get_mut(session_id) else {
                 return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
             };
@@ -2459,7 +2493,7 @@ impl HlsService {
                 }
             }
         }
-        self.segment_readers.lock().await.remove(session_id);
+        lock_unpoisoned(&self.segment_readers).remove(session_id);
     }
 
     /// Whether a guest token may serve files from the session: the session
@@ -2469,7 +2503,7 @@ impl HlsService {
     /// request. Also gates the dir touch, so a foreign request cannot keep a
     /// session's idle watchdog from firing.
     pub async fn guest_session_owner(&self, session_id: &str, token: &str) -> bool {
-        let sessions = self.sessions.lock().await;
+        let sessions = lock_unpoisoned(&self.sessions);
         sessions
             .get(session_id)
             .is_some_and(|entry| entry.guest_token.as_deref() == Some(token))
@@ -2500,7 +2534,7 @@ impl HlsService {
         // Ownership/membership is decided BEFORE the freshness
         // window — a foreign user must never ride a cached grant check.
         let (party_id, library_id) = {
-            let mut sessions = self.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&self.sessions);
             let Some(entry) = sessions.get_mut(session_id) else {
                 return false;
             };
@@ -2542,7 +2576,7 @@ impl HlsService {
         // member's check must never stand in for another's (a revoked member
         // is cut off within THEIR window, not the room's).
         {
-            let sessions = self.sessions.lock().await;
+            let sessions = lock_unpoisoned(&self.sessions);
             if let Some(entry) = sessions.get(session_id) {
                 if entry
                     .last_grant_check
@@ -2561,7 +2595,7 @@ impl HlsService {
         // stale timestamp makes every subsequent request re-check, so the
         // session is cut off instead of being served once per window.
         if allowed {
-            if let Some(entry) = self.sessions.lock().await.get_mut(session_id) {
+            if let Some(entry) = lock_unpoisoned(&self.sessions).get_mut(session_id) {
                 entry
                     .last_grant_check
                     .insert(user_id.to_string(), std::time::Instant::now());
@@ -2574,7 +2608,7 @@ impl HlsService {
     /// `Some(true)` = the transcode finished (end of item), `Some(false)` =
     /// still running, `None` = no such session (crashed/ended/never existed).
     pub async fn session_completed(&self, session_id: &str) -> Option<bool> {
-        let sessions = self.sessions.lock().await;
+        let sessions = lock_unpoisoned(&self.sessions);
         sessions.get(session_id).map(|e| e.completed)
     }
 
@@ -2586,7 +2620,7 @@ impl HlsService {
     /// so a running transcode always holds a permit. This keeps the fast
     /// path (never suspended) zero-cost and the contention path correct.
     pub async fn note_segment_request(&self, session_id: &str) {
-        let mut sessions = self.sessions.lock().await;
+        let mut sessions = lock_unpoisoned(&self.sessions);
         let Some(entry) = sessions.get_mut(session_id) else {
             return;
         };
@@ -2607,13 +2641,13 @@ impl HlsService {
     /// Returns the number of session entries dropped.
     pub async fn reset_ephemeral_registry(&self) -> usize {
         let dropped = {
-            let mut sessions = self.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&self.sessions);
             let dropped = sessions.len();
             sessions.clear();
             dropped
         };
-        self.creation_locks.lock().await.clear();
-        self.segment_readers.lock().await.clear();
+        lock_unpoisoned(&self.creation_locks).clear();
+        lock_unpoisoned(&self.segment_readers).clear();
         dropped
     }
 
@@ -2637,7 +2671,7 @@ impl HlsService {
         // is still registered. A session id is minted once, so no new session
         // can appear for a probed-dead id between the probe and the purge.
         let ids: Vec<String> = {
-            let sessions = self.sessions.lock().await;
+            let sessions = lock_unpoisoned(&self.sessions);
             sessions.keys().cloned().collect()
         };
         let mut dead: Vec<String> = Vec::new();
@@ -2650,7 +2684,7 @@ impl HlsService {
             }
         }
         let purged = {
-            let mut sessions = self.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&self.sessions);
             let mut purged = 0_u64;
             for id in &dead {
                 if sessions.remove(id.as_str()).is_some() {
@@ -2662,7 +2696,7 @@ impl HlsService {
         // Drop the dead sessions' segment-reader semaphores (R3b) — the map
         // is bounded by live sessions, never by sessions that ever served.
         if !dead.is_empty() {
-            let mut readers = self.segment_readers.lock().await;
+            let mut readers = lock_unpoisoned(&self.segment_readers);
             for id in &dead {
                 readers.remove(id.as_str());
             }
@@ -2737,7 +2771,7 @@ async fn party_room_playing(
         return None;
     };
     let party_id = {
-        let sessions = sessions.lock().await;
+        let sessions = lock_unpoisoned(sessions);
         sessions.get(session_id).and_then(|e| e.party_id.clone())
     };
     let party_id = party_id?;
@@ -2757,7 +2791,7 @@ async fn last_reader_should_reap(
     session_id: &str,
     grace: Duration,
 ) -> bool {
-    let mut sessions = sessions.lock().await;
+    let mut sessions = lock_unpoisoned(sessions);
     let lapsed = sessions.get(session_id).is_some_and(|entry| {
         // Party sessions are presence-owned: never refcount-cancel them.
         entry.party_id.is_none() && entry.readers.last_reader_lapsed(lifecycle::now(), grace)
@@ -2775,7 +2809,7 @@ async fn session_wants_resume(
     session_id: &str,
     pause_grace: Duration,
 ) -> bool {
-    let sessions = sessions.lock().await;
+    let sessions = lock_unpoisoned(sessions);
     sessions
         .get(session_id)
         .is_some_and(|e| e.paused && e.last_segment_request.elapsed() < pause_grace)
@@ -2799,7 +2833,7 @@ async fn resume_suspended_transcode(
     let reacquired_global =
         tokio::time::timeout(RESUME_SLOT_WAIT, global_sem.clone().acquire_owned()).await;
     let gp = reacquired_global.ok()?.ok()?; // `up` drops with the return
-    let mut sessions = sessions.lock().await;
+    let mut sessions = lock_unpoisoned(sessions);
     let entry = sessions.get_mut(session_id)?;
     let pid = entry.transcode_pid?;
     // SAFETY: `pid` is the transcode we spawned and just re-acquired the slot
@@ -2834,7 +2868,7 @@ async fn maybe_pause_transcode(
     session_id: &str,
     pause_grace: Duration,
 ) -> bool {
-    let mut sessions = sessions.lock().await;
+    let mut sessions = lock_unpoisoned(sessions);
     let Some(entry) = sessions.get_mut(session_id) else {
         return false;
     };
@@ -2992,15 +3026,128 @@ mod tests {
         let alice = "550e8400-e29b-41d4-a716-446655440000";
         {
             let _permit = service.acquire_per_user(alice).await.expect("alice");
-            assert_eq!(service.per_user.lock().await.len(), 1, "entry while in use");
+            assert_eq!(
+                lock_unpoisoned(&service.per_user).len(),
+                1,
+                "entry while in use"
+            );
         }
         // Permit dropped — cleanup still keeps the entry (see above).
         service.cleanup_expired().await.expect("cleanup");
         assert_eq!(
-            service.per_user.lock().await.len(),
+            lock_unpoisoned(&service.per_user).len(),
             1,
             "per-user semaphores must survive cleanup"
         );
+    }
+
+    #[test]
+    fn lock_unpoisoned_recovers_a_poisoned_registry_lock() {
+        // A panic under the guard poisons the std mutex. The registry maps
+        // hold plain data, so the helper must recover the guard and keep the
+        // service usable instead of propagating the poison (no unwrap/panic
+        // outside tests).
+        let map = Mutex::new(7_u32);
+        let poisoned = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _guard = map.lock().expect("first lock");
+                    panic!("poison the registry lock");
+                })
+                .join()
+        });
+        assert!(poisoned.is_err(), "the helper thread must have panicked");
+        assert_eq!(
+            *lock_unpoisoned(&map),
+            7,
+            "poison recovery must expose the untouched data"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn contended_registry_insert_lookup_and_cleanup_do_not_deadlock() {
+        // Exercises the std registry locks under real contention: writers
+        // insert + look up sessions and acquire per-user permits while the
+        // diagnostics reader snapshots the whole registry and the cleanup task
+        // purges dirless entries. If a guard were held across an await or the
+        // lock order inverted, this join would hang; the outer timeout turns
+        // that into a failure instead of a stuck suite.
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 8, 8);
+        let library = test_library_id();
+
+        let mut writers = Vec::new();
+        for writer in 0..4 {
+            let service = service.clone();
+            let library = library.clone();
+            writers.push(tokio::spawn(async move {
+                for round in 0..50 {
+                    let id = format!("contended-{writer}-{round}");
+                    // Give the entry a live dir so the concurrent cleanup pass
+                    // keeps it — the lookup assertions below must see the
+                    // entry the writer just inserted.
+                    std::fs::create_dir_all(service.cache_dir().join(&id)).expect("session dir");
+                    let _rx = register_test_session(&service, &id, "owner", &library, None).await;
+                    assert_eq!(
+                        service.session_reader_count(&id).await,
+                        1,
+                        "the inserted session keeps its reader"
+                    );
+                    assert_eq!(service.session_completed(&id).await, Some(false));
+                    // The per-user permit map is a different lock in the same
+                    // family — contend it from every writer too.
+                    let permit = service
+                        .acquire_per_user("550e8400-e29b-41d4-a716-446655440099")
+                        .await
+                        .expect("per-user permit");
+                    drop(permit);
+                }
+            }));
+        }
+
+        let reader = {
+            let service = service.clone();
+            tokio::spawn(async move {
+                for _ in 0..200 {
+                    // One pass over the sessions map plus the segment-reader
+                    // map, concurrently with the writers above.
+                    let _ = service.session_snapshots().await;
+                }
+            })
+        };
+
+        let cleaner = {
+            let service = service.clone();
+            tokio::spawn(async move {
+                for _ in 0..20 {
+                    // Purges entries whose session dir is gone. The writers'
+                    // dirs exist, so this races only inserts that have not
+                    // landed yet — exactly the interleaving under test.
+                    service.cleanup_expired().await.expect("cleanup");
+                    tokio::task::yield_now().await;
+                }
+            })
+        };
+
+        let joined = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            for handle in writers {
+                handle.await.expect("writer task");
+            }
+            reader.await.expect("reader task");
+            cleaner.await.expect("cleaner task");
+        })
+        .await;
+        assert!(
+            joined.is_ok(),
+            "contended registry access must not deadlock"
+        );
+
+        // A final reset still drains every map — the contended passes left the
+        // registry consistent and lockable.
+        let _ = service.reset_ephemeral_registry().await;
+        assert!(lock_unpoisoned(&service.sessions).is_empty());
+        assert!(lock_unpoisoned(&service.segment_readers).is_empty());
+        assert!(lock_unpoisoned(&service.creation_locks).is_empty());
     }
 
     #[test]
@@ -3113,7 +3260,7 @@ mod tests {
             owner.to_string(),
             lifecycle::now(),
         );
-        service.sessions.lock().await.insert(
+        lock_unpoisoned(&service.sessions).insert(
             session_id.to_string(),
             SessionEntry {
                 item_id: ItemId::new(),
@@ -3149,7 +3296,7 @@ mod tests {
         let owner = guest_permit_key(token);
         let mut readers = lifecycle::ReaderTable::default();
         readers.attach(reader_key(&owner, None), owner.clone(), lifecycle::now());
-        service.sessions.lock().await.insert(
+        lock_unpoisoned(&service.sessions).insert(
             session_id.to_string(),
             SessionEntry {
                 item_id: ItemId::new(),
@@ -3297,7 +3444,7 @@ mod tests {
 
         assert!(!dir.exists(), "session dir must be removed by end_session");
         assert!(
-            !service.sessions.lock().await.contains_key(&session_id),
+            !lock_unpoisoned(&service.sessions).contains_key(&session_id),
             "registry entry must be gone after end_session"
         );
     }
@@ -3371,7 +3518,7 @@ mod tests {
         )
         .await;
         {
-            let mut sessions = service.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&service.sessions);
             let entry = sessions.get_mut(&session_id).expect("entry");
             entry.transcode_pid = Some(pid);
             entry.last_segment_request = std::time::Instant::now() - Duration::from_secs(60);
@@ -3383,14 +3530,14 @@ mod tests {
             wait_for_proc_state(pid, 'T').await,
             "stale session's transcode must be suspended"
         );
-        assert!(service.sessions.lock().await[&session_id].paused);
+        assert!(lock_unpoisoned(&service.sessions)[&session_id].paused);
 
         // M5: a segment request clocks the watchdog but does NOT resume — the
         // session task owns resume so the transcode slot can be re-acquired
         // first (a running transcode always holds its permits).
         service.note_segment_request(&session_id).await;
         assert!(
-            service.sessions.lock().await[&session_id].paused,
+            lock_unpoisoned(&service.sessions)[&session_id].paused,
             "resume is task-owned"
         );
         assert_eq!(
@@ -3404,9 +3551,7 @@ mod tests {
         );
 
         // The task's resume half: re-acquire the released slot, then SIGCONT.
-        let per_user_sem = service
-            .per_user_semaphore("550e8400-e29b-41d4-a716-446655440000")
-            .await;
+        let per_user_sem = service.per_user_semaphore("550e8400-e29b-41d4-a716-446655440000");
         let (up, gp) = resume_suspended_transcode(
             &service.sessions,
             &session_id,
@@ -3421,7 +3566,7 @@ mod tests {
             wait_for_proc_state(pid, 'S').await,
             "a resumed session's transcode must be running again"
         );
-        assert!(!service.sessions.lock().await[&session_id].paused);
+        assert!(!lock_unpoisoned(&service.sessions)[&session_id].paused);
 
         let _ = child.kill().await;
     }
@@ -3446,7 +3591,7 @@ mod tests {
         )
         .await;
         {
-            let mut sessions = service.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&service.sessions);
             let entry = sessions.get_mut(&session_id).expect("entry");
             entry.transcode_pid = Some(pid);
             // Fresh: last request within the grace → no suspend.
@@ -3454,17 +3599,17 @@ mod tests {
         }
 
         maybe_pause_transcode(&service.sessions, &session_id, Duration::from_secs(20)).await;
-        assert!(!service.sessions.lock().await[&session_id].paused);
+        assert!(!lock_unpoisoned(&service.sessions)[&session_id].paused);
 
         // Already paused → no double signal (flag stays, process untouched).
         {
-            let mut sessions = service.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&service.sessions);
             let entry = sessions.get_mut(&session_id).expect("entry");
             entry.last_segment_request = std::time::Instant::now() - Duration::from_secs(60);
             entry.paused = true;
         }
         maybe_pause_transcode(&service.sessions, &session_id, Duration::from_secs(20)).await;
-        assert!(service.sessions.lock().await[&session_id].paused);
+        assert!(lock_unpoisoned(&service.sessions)[&session_id].paused);
         assert_ne!(
             proc_state(pid),
             Some('T'),
@@ -3565,7 +3710,7 @@ mod tests {
         assert!(matches!(err, HlsServiceError::SessionNotFound(_)));
         assert!(!*rx.borrow(), "cancel flag must stay false");
         assert!(
-            service.sessions.lock().await.contains_key(&session_id),
+            lock_unpoisoned(&service.sessions).contains_key(&session_id),
             "foreign DELETE must not deregister the session"
         );
 
@@ -3574,7 +3719,7 @@ mod tests {
             .end_session(&session_id, &test_user(owner), false)
             .await
             .expect("owner can still end the session");
-        assert!(!service.sessions.lock().await.contains_key(&session_id));
+        assert!(!lock_unpoisoned(&service.sessions).contains_key(&session_id));
     }
 
     #[tokio::test]
@@ -3591,10 +3736,7 @@ mod tests {
         let item_b = ItemId::new();
         register_test_session(&service, &session_id, "owner", &test_library_id(), None).await;
         // Pin the registered entry's item so the assertions are deterministic.
-        service
-            .sessions
-            .lock()
-            .await
+        lock_unpoisoned(&service.sessions)
             .get_mut(&session_id)
             .unwrap()
             .item_id = item_a.clone();
@@ -3604,17 +3746,14 @@ mod tests {
         assert!(!service.is_item_active(&item_b));
 
         // Transcode finished (entry lingers for serving): liveness drops.
-        service
-            .sessions
-            .lock()
-            .await
+        lock_unpoisoned(&service.sessions)
             .get_mut(&session_id)
             .unwrap()
             .completed = true;
         assert_eq!(service.active_sessions(), 0);
         assert!(!service.is_item_active(&item_a));
         assert!(
-            service.sessions.lock().await.contains_key(&session_id),
+            lock_unpoisoned(&service.sessions).contains_key(&session_id),
             "completed entries stay for serving/ownership checks"
         );
     }
@@ -3651,7 +3790,7 @@ mod tests {
             owner.to_string(),
             lifecycle::now(),
         );
-        service.sessions.lock().await.insert(
+        lock_unpoisoned(&service.sessions).insert(
             session_id.to_string(),
             SessionEntry {
                 item_id: ItemId::new(),
@@ -3718,15 +3857,15 @@ mod tests {
         );
         assert!(*alice_tab1_rx.borrow());
         assert!(
-            !service.sessions.lock().await.contains_key("alice-tab1"),
+            !lock_unpoisoned(&service.sessions).contains_key("alice-tab1"),
             "the replaced entry is gone"
         );
         assert!(
-            service.sessions.lock().await.contains_key("alice-tab2"),
+            lock_unpoisoned(&service.sessions).contains_key("alice-tab2"),
             "alice's other tab must stay alive"
         );
         assert!(
-            service.sessions.lock().await.contains_key("bob-tab1"),
+            lock_unpoisoned(&service.sessions).contains_key("bob-tab1"),
             "bob's session must stay alive"
         );
 
@@ -3736,7 +3875,7 @@ mod tests {
             .detach_client_from_previous_sessions(&reader_key(alice, None), &test_share_key())
             .await;
         assert!(
-            service.sessions.lock().await.contains_key("anonymous"),
+            lock_unpoisoned(&service.sessions).contains_key("anonymous"),
             "anonymous sessions are left alone"
         );
     }
@@ -3770,7 +3909,7 @@ mod tests {
             .await
             .expect("an attached reader may detach");
         assert!(
-            service.sessions.lock().await.contains_key("shared"),
+            lock_unpoisoned(&service.sessions).contains_key("shared"),
             "the producer survives while a reader remains"
         );
         assert_eq!(service.session_reader_count("shared").await, 1);
@@ -3787,7 +3926,7 @@ mod tests {
             .expect("the last reader may detach");
         assert_eq!(service.session_reader_count("shared").await, 0);
         assert!(
-            service.sessions.lock().await.contains_key("shared"),
+            lock_unpoisoned(&service.sessions).contains_key("shared"),
             "a live producer is left for its task to reap after the grace"
         );
         assert!(
@@ -3795,7 +3934,7 @@ mod tests {
             "the last reader's departure starts the grace clock"
         );
         assert!(
-            !service.sessions.lock().await.contains_key("shared"),
+            !lock_unpoisoned(&service.sessions).contains_key("shared"),
             "the reaped entry can no longer be attached to"
         );
     }
@@ -3818,7 +3957,7 @@ mod tests {
         )
         .await;
         {
-            let mut sessions = service.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&service.sessions);
             let entry = sessions.get_mut("party").expect("entry");
             entry.producer_live = true;
             entry.readers.detach_user("owner", lifecycle::now());
@@ -3828,7 +3967,7 @@ mod tests {
             "a party producer is not refcount-cancelled"
         );
         assert!(
-            service.sessions.lock().await.contains_key("party"),
+            lock_unpoisoned(&service.sessions).contains_key("party"),
             "the party entry survives"
         );
     }
@@ -3865,20 +4004,14 @@ mod tests {
             "tab-a",
         )
         .await;
-        let session_id = service
-            .sessions
-            .lock()
-            .await
+        let session_id = lock_unpoisoned(&service.sessions)
             .keys()
             .next()
             .expect("session")
             .clone();
         // Pin the session to the seeded library (the helper uses the static
         // test library id).
-        service
-            .sessions
-            .lock()
-            .await
+        lock_unpoisoned(&service.sessions)
             .get_mut(&session_id)
             .expect("entry")
             .library_id = lib.id.clone();
@@ -3967,7 +4100,7 @@ mod tests {
             "within the re-check window the cached decision stands (throttle)"
         );
         {
-            let mut sessions = service.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&service.sessions);
             sessions
                 .get_mut(&session_id)
                 .expect("entry")
@@ -4115,7 +4248,7 @@ mod tests {
         // Force alice's OWN re-check window stale (her earlier checks cached
         // her grant under her own key).
         {
-            let mut sessions = service.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&service.sessions);
             sessions
                 .get_mut(&session_id)
                 .expect("entry")
@@ -4132,7 +4265,7 @@ mod tests {
             "revoked participant is cut off"
         );
         {
-            let mut sessions = service.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&service.sessions);
             sessions
                 .get_mut(&session_id)
                 .expect("entry")
@@ -4244,7 +4377,7 @@ mod tests {
 
         // The transcode of the (final-minutes) window finishes.
         {
-            let mut sessions = service.sessions.lock().await;
+            let mut sessions = lock_unpoisoned(&service.sessions);
             sessions.get_mut(&session_id).expect("entry").completed = true;
         }
 
