@@ -155,6 +155,13 @@ under its `test-utils` feature (the ADR-018 facade).
 
 ## 3. Entity Relationship Diagram
 
+**Migration provenance:** migration filenames cited in this section (for example
+`20260824000001`) record *when* a schema object entered the history. As of 0.1.0
+(MAR-131) that history is consolidated into the single baseline
+`migrations/20260725000001_baseline.sql`; quoted filenames are provenance, not
+files to open. See `migrations/README.md` for the baseline, the dev-DB reset and
+the schema-drift check.
+
 ```mermaid
 erDiagram
     LIBRARIES {
