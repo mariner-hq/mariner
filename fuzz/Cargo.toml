@@ -1,0 +1,77 @@
+[package]
+name = "mariner-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Standalone workspace: cargo-fuzz needs its own lockfile/toolchain profile and
+# must never join the main workspace or its blocking gates (ADR-032).
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1"
+
+mariner-naming = { path = "../crates/naming" }
+mariner-types = { path = "../crates/types" }
+mariner-db = { path = "../crates/db" }
+mariner-core = { path = "../crates/core" }
+mariner-media = { path = "../crates/media" }
+mariner-providers = { path = "../crates/providers" }
+
+[[bin]]
+name = "naming"
+path = "fuzz_targets/naming.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "filter_tree"
+path = "fuzz_targets/filter_tree.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "range"
+path = "fuzz_targets/range.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hls_path"
+path = "fuzz_targets/hls_path.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nfo_xml"
+path = "fuzz_targets/nfo_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fts_match"
+path = "fuzz_targets/fts_match.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "theme_package"
+path = "fuzz_targets/theme_package.rs"
+test = false
+doc = false
+bench = false
+
+# libFuzzer runs instrumented release binaries; keep frame pointers/line info
+# so a crash report is actionable.
+[profile.release]
+debug = 1

@@ -1,0 +1,1 @@
+{"kind":"clause","field":"genre","operator":"in","value":{"type":"text_list","value":["a","b"]}}
