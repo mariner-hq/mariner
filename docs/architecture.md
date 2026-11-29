@@ -1359,6 +1359,18 @@ mount (a kernel-blocked directory operation with every other library staying
 responsive); the shipped tests use an injected fake probe and do not fake that
 chaos run.
 
+**Library write safety (ADR-105):** with default config, scan, probe, and
+enrichment never create, modify, delete, or chmod anything under a library
+root — all state goes to the database or a server-owned cache directory
+resolved from config. Any future library write (NFO export is the first
+candidate) is opt-in, canonicalized, root-contained, and restricted to the
+item's own directory; `mariner_providers::export` stays a public API with no
+production caller until that contract has tests. The property is checked by
+`crates/core/src/library_write_safety_tests.rs`, which runs the default
+scan → probe → NFO-enrichment pipeline against a `0o555` root and asserts a
+full tree snapshot is unchanged, and by
+`scripts/adr/guards/adr-105.sh`.
+
 ---
 
 ## 8. Configuration Resolution

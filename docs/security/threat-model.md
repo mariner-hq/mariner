@@ -73,7 +73,7 @@ untrusted input).
 - **Streaming:** per-user/global session caps, pause/teardown watchdogs, per-request grant
   rechecks, last-reader cancellation, segment completeness, source-loss detection (R3).
 - **Filesystem:** library roots read-only by default; any export opt-in and root-contained;
-  symlink/traversal tests; `:ro` integration/chaos runs (S10).
+  symlink/traversal tests; `:ro` integration/chaos runs (S10, ADR-105).
 - **Processes:** no shell; validated argv; child bounds; stderr drained; SIGTERM drain and
   crash reconciliation (R1/R2/R4).
 - **Data:** parameterized SQL; compile-time-checked static SQL (A4); migrations reviewed;

@@ -98,3 +98,4 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-089](089-themes-are-declarative-packages.md) | Themes are declarative token-and-layout packages | frontend | accepted | `adr-089.sh`, `theme-package.test.ts` |
 | [ADR-103](103-write-actor-lanes-are-bounded.md) | Write-actor lanes are bounded and producers await | backend | accepted | `tests.rs` |
 | [ADR-104](104-supply-chain-controls-on-release-artifacts.md) | Supply-chain controls on release artifacts | release | accepted | `adr-104.sh` |
+| [ADR-105](105-library-roots-are-read-only-by-default.md) | Library roots are read-only by default | backend | accepted | `adr-105.sh` |
