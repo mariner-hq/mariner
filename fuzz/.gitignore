@@ -1,0 +1,4 @@
+# cargo-fuzz build output and crash artifacts — never committed.
+target/
+artifacts/
+coverage/
