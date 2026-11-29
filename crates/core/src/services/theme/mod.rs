@@ -5,6 +5,7 @@
 //! has no runtime file dependency; uploaded packages will use the same
 //! registry when persistence lands.
 
+mod boot;
 mod error;
 mod registry;
 mod service;
@@ -21,9 +22,13 @@ pub use validate::parse_manifest;
 mod tests {
     use super::*;
     use crate::{Profile, ProfileKind};
+    use std::sync::Arc;
 
     fn registry_with(themes: Vec<ThemeManifest>) -> ThemeRegistry {
-        ThemeRegistry::from_manifests(themes, default_theme_id())
+        ThemeRegistry::from_manifests(
+            themes.into_iter().map(Arc::new).collect(),
+            default_theme_id(),
+        )
     }
 
     fn manifest(id: &str, extends: Option<&str>, tokens: &[(&str, &str)]) -> ThemeManifest {
@@ -297,8 +302,8 @@ mod tests {
     fn duplicate_ids_keep_the_first_declaration() {
         let registry = ThemeRegistry::from_manifests(
             vec![
-                manifest("dup", None, &[("accent", "#000")]),
-                manifest("dup", None, &[("accent", "#fff")]),
+                Arc::new(manifest("dup", None, &[("accent", "#000")])),
+                Arc::new(manifest("dup", None, &[("accent", "#fff")])),
             ],
             default_theme_id(),
         );
@@ -456,5 +461,137 @@ mod tests {
             service.import(invalid).await,
             Err(ThemeError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn resolve_returns_a_shared_precomputed_package() {
+        let registry = ThemeRegistry::try_builtin().expect("built-ins parse");
+        let first = registry.resolve(Some("vaporwave")).expect("resolves");
+        let second = registry.resolve(Some("vaporwave")).expect("resolves");
+        // A hit is an `Arc::clone` of the build-time resolution: same tokens,
+        // same allocation — nothing is re-merged or deep-cloned on the read
+        // path.
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(
+            first.tokens.get("color-scheme").map(String::as_str),
+            second.tokens.get("color-scheme").map(String::as_str)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_cold_misses_rebuild_the_catalog_once() {
+        let db = crate::test_support::test_db().await;
+        let service = ThemeService::new(db.pool.clone(), ThemeRegistry::builtin())
+            .with_write_actor(db.handle.clone());
+        assert_eq!(service.rebuild_count(), 0, "catalog starts cold");
+
+        let mut tasks = Vec::new();
+        for _ in 0..16 {
+            let service = service.clone();
+            tasks.push(tokio::spawn(async move {
+                service
+                    .active_theme_for(None)
+                    .await
+                    .expect("resolves")
+                    .id
+                    .clone()
+            }));
+        }
+        for task in tasks {
+            assert_eq!(task.await.expect("task joins"), default_theme_id());
+        }
+        assert_eq!(
+            service.rebuild_count(),
+            1,
+            "single-flight must collapse concurrent cold misses into one rebuild"
+        );
+    }
+
+    #[tokio::test]
+    async fn boot_script_cache_invalidates_on_mutation_and_stays_bounded() {
+        let db = crate::test_support::test_db().await;
+        let service = ThemeService::new(db.pool.clone(), ThemeRegistry::builtin())
+            .with_write_actor(db.handle.clone());
+
+        let first = service.boot_script(None).await.expect("default boot");
+        assert!(first.contains("\"id\":\"mariner-dark\""));
+        assert!(first.contains("window.__MARINER_THEME_ENGINE__=true"));
+        let again = service.boot_script(None).await.expect("cached boot");
+        assert!(Arc::ptr_eq(&first, &again), "repeat load is a cache hit");
+
+        let custom = r##"{"schema":1,"id":"custom","name":"Custom","tokens":{"surface":"#000"}}"##;
+        service.import(custom).await.expect("import");
+        service.activate("custom").await.expect("activate");
+        let after = service
+            .boot_script(None)
+            .await
+            .expect("boot after activate");
+        assert!(after.contains("\"id\":\"custom\""));
+        assert!(!after.contains("\"id\":\"mariner-dark\""));
+
+        // Every persona/package combination fits inside the documented bound.
+        let kinds = [
+            ProfileKind::Standard,
+            ProfileKind::Kid,
+            ProfileKind::Grandparent,
+        ];
+        for kind in kinds {
+            for id in ["mariner-light", "vaporwave", "custom"] {
+                let profile = profile_with(Some(id), kind);
+                service.boot_script(Some(&profile)).await.expect("boot");
+            }
+        }
+        let (len, limit) = service.script_cache_usage().await;
+        assert!(len <= limit, "{len} cached scripts exceeds bound {limit}");
+
+        // The kill switch is a mutation too: the cached script must not leak
+        // across it.
+        service
+            .set_engine_enabled(false)
+            .await
+            .expect("disable engine");
+        let (len, _) = service.script_cache_usage().await;
+        assert_eq!(len, 0, "invalidate clears rendered scripts");
+        let disabled = service.boot_script(None).await.expect("disabled boot");
+        assert!(disabled.contains("\"id\":\"mariner-dark\""));
+        assert!(disabled.contains("window.__MARINER_THEME_ENGINE__=false"));
+
+        // The timeout fallback is the embedded default with the engine on,
+        // rendered once and reused.
+        let fallback = service.fallback_boot_script().expect("fallback");
+        assert!(fallback.contains("\"id\":\"mariner-dark\""));
+        assert!(fallback.contains("window.__MARINER_THEME_ENGINE__=true"));
+        let fallback_again = service.fallback_boot_script().expect("fallback cached");
+        assert!(Arc::ptr_eq(&fallback, &fallback_again));
+    }
+
+    #[tokio::test]
+    async fn deleting_a_theme_clears_saved_profile_selections() {
+        use mariner_db::models::profile as profile_model;
+
+        let db = crate::test_support::test_db().await;
+        let service = ThemeService::new(db.pool.clone(), ThemeRegistry::builtin())
+            .with_write_actor(db.handle.clone());
+        let custom = r##"{"schema":1,"id":"custom","name":"Custom","tokens":{"surface":"#000"}}"##;
+        service.import(custom).await.expect("import");
+
+        let user = crate::test_support::seed_user(&db.handle, "viewer", false).await;
+        let profile = profile_model::find_by_user_id(&db.pool, user.id.clone())
+            .await
+            .expect("seed user has a profile");
+        let selected = service
+            .select_for_profile(profile.id.clone(), user.id.clone(), Some("custom"))
+            .await
+            .expect("select custom");
+        assert_eq!(selected.theme_id.as_deref(), Some("custom"));
+
+        service.delete("custom").await.expect("delete");
+        let reloaded = profile_model::find_by_id(&db.pool, profile.id)
+            .await
+            .expect("profile still exists");
+        assert!(
+            reloaded.theme_id.is_none(),
+            "a deleted package must not linger on a profile"
+        );
     }
 }

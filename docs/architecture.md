@@ -1003,8 +1003,13 @@ workflow runs the Vite dev server instead, which proxies `/api` to the binary.
 **Appearance theme boot (MAR-149 / ADR-089):** appearance is one declarative
 package in `themes/*.json` (embedded in the binary with `include_str!`), not
 per-persona components. `ThemeRegistry` in
-`crates/core/src/services/theme/` resolves the `extends` chain and exposes the
-catalog plus the default package. `GET /api/v1/theme/boot.js` is a public,
+`crates/core/src/services/theme/` resolves every `extends` chain once at build
+time and stores each package as a precomputed `Arc<ResolvedTheme>`; built-in
+manifests are shared (`Vec<Arc<ThemeManifest>>`) rather than re-parsed on
+rebuild, and `resolve()` is a map lookup plus `Arc::clone`. `ThemeService`
+builds the catalog single-flight (concurrent cold misses share one rebuild) and
+caches the rendered boot script per `(resolved theme id, ProfileKind, engine
+state)`, bounded at packages × 3 personas and cleared by any mutation. `GET /api/v1/theme/boot.js` is a public,
 render-blocking, same-origin script linked before the SPA module in
 `web/index.html`; it sets every `--theme-*` custom property and the layout
 `data-*` roles on `<html>` before first paint, then exposes the manifest on
@@ -1013,7 +1018,10 @@ render-blocking, same-origin script linked before the SPA module in
 a component. `GET /api/v1/themes` is the authenticated catalog. Uploaded
 packages live in `themes` and the single active selection plus kill switch in
 `theme_state`; admins import/activate/delete and toggle the engine through
-`/api/v1/admin/themes/*`, all writes through the WriteActor. Boot resolves
+`/api/v1/admin/themes/*`, all writes through the WriteActor. Deleting an upload
+also clears every `profiles.theme_id` that named it (WriteActor update), so the
+stale-selection fallback is never reached for a package that no longer exists.
+Boot resolves
 `profile.theme_id` first, then `profile.kind` to the `kid`/`grandparent`
 package, then the active package; a 1.5 s timeout falls back to the embedded
 default. Disabling the engine pins every viewer to that default. The optional

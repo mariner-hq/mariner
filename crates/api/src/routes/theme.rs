@@ -79,55 +79,25 @@ async fn theme_boot_script(
 ) -> Result<Response, ApiError> {
     // A stalled catalog/profile read must not block first paint. Fall back to
     // the embedded default package; the client applies the same defaults when
-    // even this asset fails to load.
-    let resolved = tokio::time::timeout(std::time::Duration::from_millis(1500), async {
-        let enabled = service.engine_enabled().await?;
-        let theme = service
-            .active_theme_for_profile(auth.profile.as_ref())
-            .await?;
-        Ok::<_, mariner_core::services::ThemeError>((theme, enabled))
-    })
+    // even this asset fails to load. The script itself is cached by the
+    // service per (theme, persona, engine state), so repeat loads skip
+    // resolution and serialization entirely.
+    let resolved = tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        service.boot_script(auth.profile.as_ref()),
+    )
     .await;
-    let (theme, engine_enabled) = match resolved {
-        Ok(Ok(resolved)) => resolved,
+    let script = match resolved {
+        Ok(Ok(script)) => script,
         Ok(Err(err)) => {
             tracing::warn!(%err, "theme boot resolution failed; serving the built-in default");
-            (service.builtin_default()?, true)
+            service.fallback_boot_script()?
         }
         Err(_) => {
             tracing::warn!("theme boot resolution timed out; serving the built-in default");
-            (service.builtin_default()?, true)
+            service.fallback_boot_script()?
         }
     };
-    let payload = serde_json::to_string(&theme)
-        .map_err(|err| ApiError::Internal(format!("serialize active theme: {err}")))?
-        // JSON is valid JS since ES2019, but escaping these two separators keeps
-        // the payload safe for older parsers too.
-        .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029");
-
-    // Keep the generated script dependency-free and idempotent: set every
-    // token, stamp the layout roles, expose the manifest, nothing else. The
-    // `typeScale` dataset key maps to `data-type-scale`.
-    let script = format!(
-        "(function(){{var t={payload};var r=document.documentElement;\
-         r.dataset.theme=t.id;r.dataset.colorScheme=t.tokens['color-scheme']||'dark';\
-         r.style.colorScheme=t.tokens['color-scheme']||'dark';\
-         r.dataset.nav=t.layout.nav;r.dataset.navSet=t.layout.navSet;\
-         r.dataset.targets=t.layout.targets;\
-         r.dataset.density=t.layout.density;\
-         r.dataset.content=t.layout.content;r.dataset.hero=t.layout.hero;\
-         r.dataset.cards=t.layout.cards;r.dataset.motion=t.layout.motion;\
-         r.dataset.chrome=t.layout.chrome;r.dataset.focus=t.layout.focus;\
-         r.dataset.typeScale=t.layout.typeScale;\
-         for(var k in t.tokens){{if(Object.prototype.hasOwnProperty.call(t.tokens,k)){{\
-         r.style.setProperty('--theme-'+k,t.tokens[k]);}}}}\
-         var p=document.getElementById('theme-power-css');\
-         if(t.css){{if(!p){{p=document.createElement('style');p.id='theme-power-css';document.head.appendChild(p);}}p.textContent=t.css;}}\
-         else if(p){{p.remove();}}\
-         window.__MARINER_THEME_ENGINE__={engine_enabled};\
-         window.__MARINER_THEME__=t;}})();"
-    );
 
     Response::builder()
         .status(StatusCode::OK)
@@ -137,7 +107,7 @@ async fn theme_boot_script(
         )
         .header(header::CACHE_CONTROL, "no-store")
         .header(header::VARY, "Cookie")
-        .body(axum::body::Body::from(script))
+        .body(axum::body::Body::from(script.as_bytes().to_vec()))
         .map_err(|err| ApiError::Internal(format!("build theme boot response: {err}")))
 }
 

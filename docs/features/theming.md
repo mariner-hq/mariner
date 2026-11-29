@@ -93,7 +93,9 @@ Every user chooses their own theme from the admin-owned catalog
 3. System default — `theme_state.active_theme_id` (admin-controlled).
 
 A stale/deleted saved id falls back to the next level and never fails the
-public boot route. Persona policy still applies: a `kid` profile cannot
+public boot route. Deleting an uploaded package also clears every profile whose
+`theme_id` named it, so the fallback path is only a safety net for
+externally-edited state. Persona policy still applies: a `kid` profile cannot
 re-enable rating text by picking a different package (`showRatingText` is
 forced off for `kid` regardless of the selected theme).
 
@@ -147,10 +149,13 @@ variable and the `data-*` layout roles on `<html>` **before first paint**, then
 exposes the manifest on `window.__MARINER_THEME__`. The SPA's `ThemeProvider`
 reads that manifest and re-applies it only when a preview needs restoring. The
 response is `no-store` with `Vary: Cookie`, so an activation takes effect on the
-next load. Resolution is bounded by a 1.5 s timeout; on timeout or a catalog
-read failure the route serves the embedded default package, and if the asset
-itself never loads the `:root` defaults paint and the shell falls back to the
-persona's nav role.
+next load. Each package's `extends` chain is resolved once when the catalog is
+built; the rendered script is cached per `(resolved theme id, profile kind,
+engine state)` and cleared by every mutation, so a repeat load performs no token
+merging and no JSON serialization. Resolution is bounded by a 1.5 s timeout; on
+timeout or a catalog read failure the route serves the embedded default package,
+and if the asset itself never loads the `:root` defaults paint and the shell
+falls back to the persona's nav role.
 
 ## Personas
 
