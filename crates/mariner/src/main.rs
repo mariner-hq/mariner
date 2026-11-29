@@ -177,6 +177,10 @@ async fn run() {
             tracing::error!("database error: {e}");
             std::process::exit(1);
         });
+    if let Err(e) = mariner_core::boot::quick_check(&pool).await {
+        tracing::error!("database integrity check failed: {e}");
+        std::process::exit(1);
+    }
 
     // Open the events DB (activity_feed on separate file — write-actor plan §7).
     let events_pool_config = mariner_core::boot::PoolConfig {
@@ -1104,6 +1108,7 @@ async fn run() {
     // Captured before `state` moves into the router: a shutdown signal drains
     // the queue (running jobs are requeued as interruptions, not failed).
     let queue_for_shutdown = state.queue_service.clone();
+    let pool_for_shutdown = pool.clone();
     let router = create_router(state, config.server.trusted_proxies.clone());
 
     // Direct TLS is not implemented yet — the config fields exist and are
@@ -1145,6 +1150,9 @@ async fn run() {
         shutdown_signal().await;
         tracing::info!("shutdown signal received — draining the job queue");
         queue_for_shutdown.shutdown().await;
+        if let Err(e) = mariner_core::boot::checkpoint_wal(&pool_for_shutdown).await {
+            tracing::warn!(error = %e, "shutdown WAL checkpoint failed");
+        }
     })
     .await
     {

@@ -13,6 +13,7 @@ pub mod config;
 /// Binary-only boot surface. `api` must never reference this.
 pub mod boot {
     pub use crate::external::check_external_tools;
+    pub use mariner_db::maintenance::{checkpoint_wal, quick_check};
     pub use mariner_db::models::app_setting;
     pub use mariner_db::write_actor::WriteActor;
     pub use mariner_db::{
