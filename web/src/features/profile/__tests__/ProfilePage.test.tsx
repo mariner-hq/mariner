@@ -154,6 +154,25 @@ describe("ProfilePage", () => {
     expect(systemDefault).toBeChecked();
   });
 
+  it("explains when theming is disabled by an administrator", async () => {
+    window.__MARINER_THEME_ENGINE__ = false;
+    vi.mocked(useCurrentUser).mockReturnValue(
+      authSession({
+        username: "alice",
+        display_name: "Alice",
+        theme_id: "mariner-light",
+      }) as never,
+    );
+    try {
+      renderWithProvider(<ProfilePage />);
+      expect(
+        await screen.findByText(/Mariner Light is saved, but it won't apply/),
+      ).toBeInTheDocument();
+    } finally {
+      delete window.__MARINER_THEME_ENGINE__;
+    }
+  });
+
   it("shows the persona and the admin-managed note", async () => {
     renderWithProvider(<ProfilePage />);
 

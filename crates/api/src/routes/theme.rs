@@ -80,20 +80,23 @@ async fn theme_boot_script(
     // A stalled catalog/profile read must not block first paint. Fall back to
     // the embedded default package; the client applies the same defaults when
     // even this asset fails to load.
-    let theme = match tokio::time::timeout(
-        std::time::Duration::from_millis(1500),
-        service.active_theme_for_profile(auth.profile.as_ref()),
-    )
-    .await
-    {
-        Ok(Ok(theme)) => theme,
+    let resolved = tokio::time::timeout(std::time::Duration::from_millis(1500), async {
+        let enabled = service.engine_enabled().await?;
+        let theme = service
+            .active_theme_for_profile(auth.profile.as_ref())
+            .await?;
+        Ok::<_, mariner_core::services::ThemeError>((theme, enabled))
+    })
+    .await;
+    let (theme, engine_enabled) = match resolved {
+        Ok(Ok(resolved)) => resolved,
         Ok(Err(err)) => {
             tracing::warn!(%err, "theme boot resolution failed; serving the built-in default");
-            service.builtin_default()?
+            (service.builtin_default()?, true)
         }
         Err(_) => {
             tracing::warn!("theme boot resolution timed out; serving the built-in default");
-            service.builtin_default()?
+            (service.builtin_default()?, true)
         }
     };
     let payload = serde_json::to_string(&theme)
@@ -122,6 +125,7 @@ async fn theme_boot_script(
          var p=document.getElementById('theme-power-css');\
          if(t.css){{if(!p){{p=document.createElement('style');p.id='theme-power-css';document.head.appendChild(p);}}p.textContent=t.css;}}\
          else if(p){{p.remove();}}\
+         window.__MARINER_THEME_ENGINE__={engine_enabled};\
          window.__MARINER_THEME__=t;}})();"
     );
 
@@ -406,6 +410,7 @@ mod tests {
             );
         }
         assert!(script.contains("r.style.colorScheme=t.tokens['color-scheme']"));
+        assert!(script.contains("window.__MARINER_THEME_ENGINE__=true"));
         assert!(script.contains("theme-power-css"));
         assert!(script.contains("\"id\":\"mariner-dark\""));
         assert!(script.contains("\"nav\":\"rail\""));
@@ -815,6 +820,7 @@ mod tests {
         let script = String::from_utf8(bytes.to_vec()).unwrap();
         assert!(script.contains("\"id\":\"mariner-dark\""));
         assert!(!script.contains("\"id\":\"mariner-light\""));
+        assert!(script.contains("window.__MARINER_THEME_ENGINE__=false"));
     }
 
     #[tokio::test]

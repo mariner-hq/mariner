@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { Banner } from "@/components/ui/Banner";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Switch } from "@/components/ui/Switch";
@@ -8,6 +9,7 @@ import { strings } from "@/lib/strings";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useSetMyTheme, useUpdateProfile } from "@/features/profile/hooks/use-profile";
 import { useThemes } from "@/features/theming/hooks/use-themes";
+import { useThemeEngineEnabled } from "@/features/theming/hooks/use-theme";
 import {
   usePreferences,
   useResetPreference,
@@ -52,6 +54,7 @@ export function ProfilePage() {
     isError: themesError,
     refetch: refetchThemes,
   } = useThemes();
+  const engineEnabled = useThemeEngineEnabled();
   const { data: preferences, isLoading: prefsLoading, isError: prefsError } = usePreferences();
   const setPreference = useSetPreference();
   const resetPreference = useResetPreference();
@@ -95,6 +98,7 @@ export function ProfilePage() {
     ? (profile.theme_id ?? "")
     : "";
   const displayedTheme = pendingTheme ?? selectedTheme;
+  const selectedThemeName = themes.find((theme) => theme.id === profile.theme_id)?.name ?? null;
 
   function selectAvatar(key: string | null) {
     updateProfile.mutate({ display_name: displayName, avatar_key: key });
@@ -162,6 +166,11 @@ export function ProfilePage() {
       </ProfileSection>
 
       <ProfileSection title={strings.profile.sections.appearance}>
+        {!engineEnabled && (
+          <Banner variant="warning" role="status" className="rounded-lg">
+            {strings.profile.appearance.engineDisabled(selectedThemeName)}
+          </Banner>
+        )}
         <ThemePicker
           themes={themes}
           selected={displayedTheme}

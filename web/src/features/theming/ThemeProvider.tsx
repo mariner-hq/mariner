@@ -7,6 +7,8 @@ declare global {
   interface Window {
     /** The resolved package written by `/api/v1/theme/boot.js`. */
     __MARINER_THEME__?: ResolvedTheme;
+    /** False when the server-side engine kill switch is off. */
+    __MARINER_THEME_ENGINE__?: boolean;
   }
 }
 
@@ -29,6 +31,10 @@ export function ThemeProvider({
   children: ReactNode;
 }) {
   const bootFromPayload = useMemo(() => readBootTheme(), []);
+  const engineEnabled = useMemo(
+    () => window.__MARINER_THEME_ENGINE__ !== false,
+    [],
+  );
   const boot = theme ?? bootFromPayload;
   const [preview, setPreview] = useState<ResolvedTheme | null>(null);
   const resolved = preview ?? boot;
@@ -59,9 +65,10 @@ export function ThemeProvider({
       theme: resolved,
       preview,
       isPreviewing: preview !== null,
+      engineEnabled,
       setPreview,
     }),
-    [resolved, preview],
+    [resolved, preview, engineEnabled],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

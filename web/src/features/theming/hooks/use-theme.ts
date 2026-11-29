@@ -17,6 +17,11 @@ export function useThemePreview(): {
   return { preview, isPreviewing, setPreview };
 }
 
+/** False when an operator disabled the theming engine. */
+export function useThemeEngineEnabled(): boolean {
+  return useContext(ThemeContext).engineEnabled;
+}
+
 /** Apply an admin preview (or `null` to restore the boot theme). */
 export function useSetThemePreview(): (theme: ResolvedTheme | null) => void {
   return useContext(ThemeContext).setPreview;

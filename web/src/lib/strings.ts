@@ -113,6 +113,10 @@ export const strings = {
       theme: "Theme",
       systemDefault: "System default",
       loading: "Loading themes…",
+      engineDisabled: (themeName: string | null) =>
+        themeName
+          ? `${themeName} is saved, but it won't apply until an administrator re-enables theming.`
+          : "You're seeing the built-in default until an administrator re-enables theming.",
       saveError: "Couldn't save your theme.",
       loadError: "Couldn't load themes.",
     },
