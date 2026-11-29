@@ -1,0 +1,555 @@
+//! Black-box integration suite for the Mariner HTTP API.
+//!
+//! Every test drives the real router built by [`api::create_router`] through
+//! `tower`'s in-process service interface — the exact request/response pairs
+//! an HTTP client sees, including middleware — against a real, migrated
+//! SQLite database. Nothing here reaches into service internals to arrange or
+//! assert state: data is seeded through the public
+//! `mariner_core::test_support` factories, and every observation is an HTTP
+//! status, header, or JSON body.
+//!
+//! First-suite scope: authentication, browse, item detail, local artwork, and
+//! Range streaming. HLS/transcode, downloads, and guest share links are left
+//! for the follow-up suite (they need a fake `ffmpeg` on `PATH`).
+
+// Integration-test targets are their own crate (not a `#[cfg(test)]` module),
+// so clippy's `allow-*-in-tests` does not reach them. Failing loudly with
+// `expect` is exactly the contract tests want — same allowance as
+// `mariner_db::test_support`.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use api::{create_router, AppState};
+use axum::body::Body;
+use axum::http::{header, Method, Request, StatusCode};
+use axum::response::Response;
+use axum::Router;
+use http_body_util::BodyExt;
+use mariner_core::services::ImageService;
+use mariner_core::test_support::{
+    seed_item_image, seed_item_with_stored_poster, seed_library, seed_media_item,
+    seed_media_metadata, seed_media_metadata_with, test_db, SeedMediaMetadata, TestDb,
+};
+use mariner_core::{ItemId, LibraryType};
+use serde_json::{json, Value};
+use tower::util::ServiceExt;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// Password every seeded test account uses.
+const PASSWORD: &str = "password";
+
+/// Bytes the wiremock artwork origin serves — distinguishable from anything
+/// the service could synthesize.
+const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nmariner-black-box-artwork";
+
+/// The artwork cache's origin-body ceiling (10 MiB). Mirrors the private
+/// constant in `mariner_core::services::catalog::image` — the black-box suite
+/// asserts the observable behaviour, not the constant itself.
+const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+
+// ---------------------------------------------------------------------------
+// Harness
+// ---------------------------------------------------------------------------
+
+/// The canonical app state: a migrated test DB plus the WriteActor wired into
+/// every service that has one.
+fn base_state(db: &TestDb) -> AppState {
+    AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle)
+}
+
+/// Issue a request through the full router. `body` is serialized as JSON when
+/// present; `token` becomes the session cookie when present.
+async fn call(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+    headers: &[(&str, &str)],
+) -> Response {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        builder = builder.header(header::COOKIE, format!("mariner_session={token}"));
+    }
+    if body.is_some() {
+        builder = builder.header(header::CONTENT_TYPE, "application/json");
+    }
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    let body = body.map_or_else(Body::empty, |value| Body::from(value.to_string()));
+    let request = builder.body(body).expect("request must build");
+    app.clone()
+        .oneshot(request)
+        .await
+        .expect("router must answer every request")
+}
+
+/// Collect a response body and parse it as JSON.
+async fn json_body(response: Response) -> Value {
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("response body must be collectable")
+        .to_bytes();
+    serde_json::from_slice(&bytes).expect("response body must be JSON")
+}
+
+/// Collect a response body as raw bytes.
+async fn raw_body(response: Response) -> Vec<u8> {
+    response
+        .into_body()
+        .collect()
+        .await
+        .expect("response body must be collectable")
+        .to_bytes()
+        .to_vec()
+}
+
+/// Log in over HTTP and return the session token from the response body.
+///
+/// Deliberately goes through `POST /api/v1/auth/login` rather than minting a
+/// session directly: the suite exercises the real auth path, including the
+/// `Set-Cookie`/body-token contract.
+async fn login(app: &Router, username: &str) -> String {
+    let response = call(
+        app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "username": username, "password": PASSWORD })),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "login for '{username}' must succeed"
+    );
+    json_body(response).await["token"]
+        .as_str()
+        .expect("login response carries the session token")
+        .to_owned()
+}
+
+/// Router + admin session + the test DB that keeps the temp directory alive.
+async fn admin_app() -> (Router, String, TestDb) {
+    let db = test_db().await;
+    let state = base_state(&db);
+    state
+        .user_service
+        .register_first_admin("admin", PASSWORD, None)
+        .await
+        .expect("register first admin");
+    let app = create_router(state, Vec::new());
+    let token = login(&app, "admin").await;
+    (app, token, db)
+}
+
+/// Items spanning every visibility boundary the read paths must enforce.
+struct ScopedItems {
+    /// In the granted library, no content rating — visible.
+    allowed: ItemId,
+    /// In the granted library, rated above the viewer's ceiling — hidden.
+    restricted: ItemId,
+    /// In a library the viewer was never granted — hidden.
+    foreign: ItemId,
+}
+
+/// Build a standard (non-admin) viewer granted exactly one library, capped at
+/// `PG`, plus one visible item, one over-ceiling item, and one item in a
+/// library the viewer cannot see.
+async fn scoped_app() -> (Router, String, TestDb, ScopedItems) {
+    let db = test_db().await;
+
+    let granted_library = seed_library(&db.handle, "Granted", LibraryType::Movie, "").await;
+    let other_library = seed_library(&db.handle, "Other", LibraryType::Movie, "").await;
+
+    let allowed = seed_media_item(&db.handle, &granted_library.id, "/movies/allowed.mkv").await;
+    seed_media_metadata(&db.handle, &allowed.id, "Allowed").await;
+
+    let restricted =
+        seed_media_item(&db.handle, &granted_library.id, "/movies/restricted.mkv").await;
+    seed_media_metadata_with(
+        &db.handle,
+        &restricted.id,
+        "Restricted",
+        SeedMediaMetadata {
+            content_rating: Some("R".to_owned()),
+            ..SeedMediaMetadata::default()
+        },
+    )
+    .await;
+
+    let foreign = seed_media_item(&db.handle, &other_library.id, "/movies/foreign.mkv").await;
+    seed_media_metadata(&db.handle, &foreign.id, "Foreign").await;
+
+    let state = base_state(&db);
+    state
+        .user_service
+        .register_first_admin("admin", PASSWORD, None)
+        .await
+        .expect("register first admin");
+
+    let viewer = state
+        .user_service
+        .create_user("viewer", PASSWORD, None, false)
+        .await
+        .expect("create standard user");
+    state
+        .user_service
+        .update_user(viewer.id.clone(), None, false, Some("PG"), None)
+        .await
+        .expect("apply content ceiling");
+    state
+        .user_service
+        .grant_library(viewer.id, granted_library.id.clone())
+        .await
+        .expect("grant the viewer's library");
+
+    let app = create_router(state, Vec::new());
+    let token = login(&app, "viewer").await;
+
+    let items = ScopedItems {
+        allowed: allowed.id,
+        restricted: restricted.id,
+        foreign: foreign.id,
+    };
+    (app, token, db, items)
+}
+
+/// Router with a local artwork cache wired to an owner-controlled directory,
+/// so tests can assert what did (and did not) get cached.
+async fn image_app() -> (Router, String, TestDb, tempfile::TempDir) {
+    let db = test_db().await;
+    let cache_dir = tempfile::tempdir().expect("artwork cache tempdir");
+    let state = base_state(&db).with_images(
+        ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true)
+            .with_write_actor(db.handle.clone()),
+    );
+    state
+        .user_service
+        .register_first_admin("admin", PASSWORD, None)
+        .await
+        .expect("register first admin");
+    let app = create_router(state, Vec::new());
+    let token = login(&app, "admin").await;
+    (app, token, db, cache_dir)
+}
+
+// ---------------------------------------------------------------------------
+// Authentication
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn unauthenticated_requests_are_rejected_with_401() {
+    let (app, _token, _db) = admin_app().await;
+    let item_id = ItemId::new();
+
+    let cases = [
+        (Method::GET, "/api/v1/libraries".to_owned()),
+        (Method::POST, "/api/v1/browse".to_owned()),
+        (Method::GET, format!("/api/v1/items/{item_id}")),
+        (
+            Method::GET,
+            format!("/api/v1/items/{item_id}/images/poster"),
+        ),
+        (Method::GET, format!("/api/v1/items/{item_id}/stream")),
+    ];
+
+    for (method, uri) in cases {
+        let body = (method == Method::POST).then(|| json!({ "scope": { "kind": "all" } }));
+        let response = call(&app, method.clone(), &uri, None, body, &[]).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {uri} must reject anonymous callers"
+        );
+    }
+}
+
+#[tokio::test]
+async fn invalid_session_cookie_is_rejected_with_401() {
+    let (app, _token, _db) = admin_app().await;
+
+    let response = call(
+        &app,
+        Method::GET,
+        "/api/v1/libraries",
+        Some("this-session-does-not-exist"),
+        None,
+        &[],
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let body = json_body(response).await;
+    assert_eq!(body["code"], "unauthorized");
+    assert_eq!(body["message"], "authentication required");
+}
+
+// ---------------------------------------------------------------------------
+// Browse
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn browse_returns_only_granted_under_ceiling_entries() {
+    let (app, token, _db, items) = scoped_app().await;
+
+    let response = call(
+        &app,
+        Method::POST,
+        "/api/v1/browse",
+        Some(&token),
+        Some(json!({ "scope": { "kind": "all" }, "limit": 50 })),
+        &[],
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    assert_eq!(
+        body["total"], 1,
+        "only the granted, under-ceiling item is browsable: {body}"
+    );
+
+    let ids: Vec<String> = body["items"]
+        .as_array()
+        .expect("browse response carries an items array")
+        .iter()
+        .map(|entry| {
+            entry["item"]["id"]
+                .as_str()
+                .expect("every entry carries its item id")
+                .to_owned()
+        })
+        .collect();
+
+    assert_eq!(ids, vec![items.allowed.to_string()]);
+    assert!(!ids.contains(&items.restricted.to_string()));
+    assert!(!ids.contains(&items.foreign.to_string()));
+}
+
+// ---------------------------------------------------------------------------
+// Item detail
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn item_detail_returns_the_item_and_hides_everything_else() {
+    let (app, token, _db, items) = scoped_app().await;
+
+    let allowed_uri = format!("/api/v1/items/{}", items.allowed);
+    let response = call(&app, Method::GET, &allowed_uri, Some(&token), None, &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    assert_eq!(body["id"], items.allowed.to_string());
+    assert_eq!(body["title"], "Allowed");
+
+    // Over-ceiling in a granted library, in an ungranted library, and absent
+    // entirely all answer the same 404 — never confirming existence.
+    for hidden in [
+        items.restricted.clone(),
+        items.foreign.clone(),
+        ItemId::new(),
+    ] {
+        let uri = format!("/api/v1/items/{hidden}");
+        let response = call(&app, Method::GET, &uri, Some(&token), None, &[]).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "item {hidden} must not be visible to this viewer"
+        );
+        let body = json_body(response).await;
+        assert_eq!(body["code"], "not_found", "404 body for {hidden}: {body}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Artwork
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn artwork_is_fetched_from_origin_once_then_served_from_cache() {
+    let (app, token, db, cache_dir) = image_app().await;
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/poster.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(PNG_BYTES.to_vec(), "image/png"))
+        .expect(1) // the origin is hit exactly once: later requests read the cache
+        .mount(&server)
+        .await;
+    let origin = format!("{}/poster.png", server.uri());
+
+    let library = seed_library(&db.handle, "Artwork", LibraryType::Movie, "").await;
+    let item = seed_media_item(&db.handle, &library.id, "/movies/artwork.mkv").await;
+    seed_media_metadata(&db.handle, &item.id, "Artwork").await;
+    let image_id = seed_item_image(&db.handle, &item.id, "poster", &origin).await;
+
+    let uri = format!("/api/v1/items/{}/images/poster", item.id);
+
+    // Cache miss: fetch the wiremock origin, cache, serve those exact bytes.
+    let response = call(&app, Method::GET, &uri, Some(&token), None, &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(header::CONTENT_TYPE),
+        Some(&header::HeaderValue::from_static("image/png"))
+    );
+    assert_eq!(
+        raw_body(response).await,
+        PNG_BYTES,
+        "served bytes must be the origin's"
+    );
+
+    let cached = cache_dir
+        .path()
+        .join(item.id.to_string())
+        .join("poster")
+        .join(&image_id);
+    assert!(
+        cached.is_file(),
+        "a successful fetch must cache the artwork at {}",
+        cached.display()
+    );
+
+    // Cache hit: same bytes, and the mock's `expect(1)` proves no second fetch.
+    let response = call(&app, Method::GET, &uri, Some(&token), None, &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(raw_body(response).await, PNG_BYTES);
+}
+
+#[tokio::test]
+async fn artwork_over_the_origin_body_cap_is_rejected_and_not_cached() {
+    let (app, token, db, cache_dir) = image_app().await;
+
+    let server = MockServer::start().await;
+    let oversized = vec![0u8; MAX_IMAGE_BYTES + 1];
+    Mock::given(method("GET"))
+        .and(path("/oversized.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(oversized, "image/png"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let origin = format!("{}/oversized.png", server.uri());
+
+    let library = seed_library(&db.handle, "Oversized", LibraryType::Movie, "").await;
+    let item = seed_media_item(&db.handle, &library.id, "/movies/oversized.mkv").await;
+    let image_id = seed_item_image(&db.handle, &item.id, "poster", &origin).await;
+
+    let uri = format!("/api/v1/items/{}/images/poster", item.id);
+    let response = call(&app, Method::GET, &uri, Some(&token), None, &[]).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::NOT_FOUND,
+        "an origin body over the 10 MiB cap must not be served"
+    );
+
+    let cached = cache_dir
+        .path()
+        .join(item.id.to_string())
+        .join("poster")
+        .join(&image_id);
+    assert!(
+        !cached.exists(),
+        "an over-cap body must never reach the cache ({})",
+        cached.display()
+    );
+}
+
+#[tokio::test]
+async fn artwork_falls_back_to_a_redirect_when_the_origin_fails() {
+    let (app, token, db, _cache_dir) = image_app().await;
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/broken.jpg"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let origin = format!("{}/broken.jpg", server.uri());
+
+    // No image row — only the stored metadata poster URL. The cache
+    // materializes the row, the origin fails, and the route hotlinks instead.
+    let item_id = seed_item_with_stored_poster(&db.handle, "Broken Poster", &origin).await;
+
+    let uri = format!("/api/v1/items/{item_id}/images/poster");
+    let response = call(&app, Method::GET, &uri, Some(&token), None, &[]).await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers().get(header::LOCATION),
+        Some(&header::HeaderValue::from_str(&origin).expect("valid origin header")),
+        "the redirect must point at the origin the browser should hotlink"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Range streaming
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn stream_serves_ranges_and_rejects_unsatisfiable_ones() {
+    let (app, token, db) = admin_app().await;
+    let media_dir = tempfile::tempdir().expect("media tempdir");
+    let media_path = media_dir.path().join("clip.mkv");
+    let bytes: Vec<u8> = (0..64u8).collect();
+    std::fs::write(&media_path, &bytes).expect("write media fixture");
+
+    let library = seed_library(&db.handle, "Streaming", LibraryType::Movie, "").await;
+    let item = seed_media_item(
+        &db.handle,
+        &library.id,
+        media_path.to_str().expect("utf-8 temp path"),
+    )
+    .await;
+    let uri = format!("/api/v1/items/{}/stream", item.id);
+
+    // Full direct play: the whole file, sized.
+    let response = call(&app, Method::GET, &uri, Some(&token), None, &[]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(header::CONTENT_LENGTH),
+        Some(&header::HeaderValue::from_str(&bytes.len().to_string()).expect("valid header"))
+    );
+    assert_eq!(raw_body(response).await, bytes);
+
+    // Range: 206 with an accurate Content-Range and exactly those bytes.
+    let response = call(
+        &app,
+        Method::GET,
+        &uri,
+        Some(&token),
+        None,
+        &[(header::RANGE.as_str(), "bytes=4-7")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        response.headers().get(header::CONTENT_RANGE),
+        Some(
+            &header::HeaderValue::from_str(&format!("bytes 4-7/{}", bytes.len()))
+                .expect("valid content-range")
+        )
+    );
+    assert_eq!(raw_body(response).await, bytes[4..=7]);
+
+    // A range starting past EOF is unsatisfiable, never a truncated 200.
+    let response = call(
+        &app,
+        Method::GET,
+        &uri,
+        Some(&token),
+        None,
+        &[(header::RANGE.as_str(), "bytes=1000-")],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(
+        response.headers().get(header::CONTENT_RANGE),
+        Some(
+            &header::HeaderValue::from_str(&format!("bytes */{}", bytes.len()))
+                .expect("valid unsatisfied content-range")
+        )
+    );
+}
