@@ -34,5 +34,13 @@ __pycache__/
 # Agent state (local only)
 .agents/context.md
 
+# Load harness (T8): local config holds credentials; results are run artifacts
+load/config.json
+load/config.*.json
+!load/config.example.json
+!load/config.arm64.example.json
+load/results/
+load/results-arm64/
+
 # Designs
 designs/screens/
