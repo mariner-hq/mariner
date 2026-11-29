@@ -210,6 +210,29 @@ jobs:
       - name: Check (no test-utils)
         run: bash scripts/verify/rust-check.sh
 
+  # ADR-003: static sqlx macros compile against the committed `.sqlx` metadata,
+  # so the metadata must never drift from the code or the migrations. The gate
+  # builds a throwaway database from `migrations/` and runs
+  # `cargo sqlx prepare --check`; a missing or stale `.sqlx/` fails.
+  sqlx-offline:
+    name: Rust — SQLx offline metadata is current
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-sqlx-offline
+      # Version-pinned to the workspace sqlx minor: the `.sqlx` format is
+      # version-coupled. Not in taiki-e/install-action's manifest, so cargo
+      # install it is.
+      - name: Install sqlx-cli
+        run: >-
+          cargo install sqlx-cli --version 0.9.1 --locked
+          --no-default-features --features sqlite,rustls
+      - name: Offline metadata is current
+        run: bash scripts/verify/sqlx-offline.sh
+
   rust-telemetry-matrix:
     name: Rust — telemetry feature matrix
     runs-on: ubuntu-latest

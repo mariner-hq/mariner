@@ -17,8 +17,8 @@
 #   --serial              run gates one at a time (default is parallel where safe)
 #   --list                print the gates that would run, then exit
 #
-# Gate names: rust-check, rust-fmt, rust-clippy, rust-test, guards,
-#             crate-graph, web-typecheck, web-lint, web-test, web-build,
+# Gate names: rust-check, rust-fmt, rust-clippy, rust-test, sqlx-offline,
+#             guards, crate-graph, web-typecheck, web-lint, web-test, web-build,
 #             openapi-drift, otel-feature-matrix
 set -euo pipefail
 
@@ -53,7 +53,7 @@ if ! git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1; then
   exit 2
 fi
 
-ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test crate-graph \
+ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test sqlx-offline crate-graph \
            deny audit openapi-drift rust-coverage otel-feature-matrix \
            web-typecheck web-lint web-test web-build web-coverage)
 
@@ -107,6 +107,7 @@ else
     add_gate rust-check
     add_gate rust-fmt
     add_gate rust-clippy
+    add_gate sqlx-offline
     add_gate deny
     add_gate audit
     [ "$FULL" = "0" ] && add_gate rust-test
@@ -183,7 +184,7 @@ run_gate() {
 
 # Cargo gates share one target-directory lock, so they run in a fixed order;
 # everything that does not need cargo runs in parallel with that chain.
-CARGO_GATES="rust-check rust-fmt rust-clippy rust-test openapi-drift rust-coverage"
+CARGO_GATES="rust-check rust-fmt rust-clippy rust-test sqlx-offline openapi-drift rust-coverage"
 is_cargo_gate() {
   case " $CARGO_GATES " in *" $1 "*) return 0 ;; *) return 1 ;; esac
 }

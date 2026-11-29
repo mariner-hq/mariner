@@ -5,6 +5,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
+# Static sqlx macros (ADR-003) compile against the checked-in `.sqlx` cache,
+# never a live database; regenerate with `cargo sqlx prepare --workspace`.
+# `.cargo/config.toml` sets the same default for bare cargo commands.
+export SQLX_OFFLINE="${SQLX_OFFLINE:-true}"
+
 LOGS="$ROOT/target/verify-logs"
 mkdir -p "$LOGS"
 
@@ -20,7 +25,7 @@ changed_paths() {
 to_scope() {
   case "$1" in
     crates/api/src/routes/*|crates/api/src/lib.rs|crates/api/src/error.rs|openapi/*|bin/gen-openapi.sh) echo "bridge" ;;
-    crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|clippy.toml|migrations/*|mariner.toml.example|bin/*) echo "rust" ;;
+    crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|clippy.toml|migrations/*|mariner.toml.example|bin/*|.sqlx/*|.cargo/config.toml) echo "rust" ;;
     web/*) echo "web" ;;
     *) echo "docs" ;;
   esac
