@@ -18,6 +18,9 @@ mod tests;
 
 pub use encoder::DownloadEncoders;
 pub use rendition::{DownloadCodec, DownloadRendition};
+/// The download temp-file shape (`{id}.part.{ext}`), shared with the startup
+/// reconciliation sweep so both places agree on what this service owns.
+pub(crate) use retention::is_partial_name;
 
 use crate::parental::ContentRestriction;
 use crate::services::access;

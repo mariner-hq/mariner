@@ -29,7 +29,8 @@ pub use descriptor::{Job, JobContext, JobError, JobExecutor, JobKindInfo, JobOri
 pub use policy::{QueuePolicy, RecoverPolicy};
 pub use progress::{JobProgressUpdate, ProgressReporter, ProgressSink};
 pub use queue::{
-    EnqueueOutcome, EnqueueRequest, QueueConfig, QueueError, QueueService, QueueSummary,
+    EnqueueOutcome, EnqueueRequest, QueueConfig, QueueError, QueueRecoveryReport, QueueService,
+    QueueSummary,
 };
 pub use registry::ExecutorRegistry;
 

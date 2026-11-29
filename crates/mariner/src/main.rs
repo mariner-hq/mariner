@@ -202,10 +202,15 @@ async fn run() {
             tracing::error!("database error: {e}");
             std::process::exit(1);
         });
-    if let Err(e) = mariner_core::boot::quick_check(&pool).await {
-        tracing::error!("database integrity check failed: {e}");
-        std::process::exit(1);
-    }
+    // R2 boot gate: quick_check still gates the boot, and the WAL left by a
+    // crashed process is checkpointed before anything else opens the file.
+    let database_report = match mariner_core::services::reconcile_database(&pool).await {
+        Ok(report) => report,
+        Err(e) => {
+            tracing::error!("database integrity check failed: {e}");
+            std::process::exit(1);
+        }
+    };
 
     // Open the events DB (activity_feed on separate file — write-actor plan §7).
     let events_pool_config = mariner_core::boot::PoolConfig {
@@ -220,6 +225,11 @@ async fn run() {
                 tracing::error!("events database error: {e}");
                 std::process::exit(1);
             });
+    // Same startup checkpoint for the events sidecar: it is not critical enough
+    // to fail the boot, but a crashed process must not leave its WAL behind.
+    if let Err(e) = mariner_core::boot::checkpoint_wal(&events_pool).await {
+        tracing::warn!(error = %e, "events WAL startup checkpoint failed");
+    }
 
     // Create and spawn the WriteActor — single serial writer for SQLite.
     let (write_actor, write_actor_handle) = WriteActor::new(&config.database.path)
@@ -277,13 +287,17 @@ async fn run() {
     // leftover. Reset both pipeline statuses so the next scan takes the
     // catch-up full enrichment pass. Routed through the WriteActor (generic
     // update) so no raw write SQL lives outside the actor.
-    if let Err(e) = mariner_core::services::LibraryService::new(pool.clone())
+    let pipeline_rows_reset = match mariner_core::services::LibraryService::new(pool.clone())
         .with_write_actor(write_actor_handle.clone())
         .reset_crash_leftover_pipeline_statuses()
         .await
     {
-        tracing::warn!(error = %e, "pipeline-status startup reconciliation failed");
-    }
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!(error = %e, "pipeline-status startup reconciliation failed");
+            0
+        }
+    };
 
     // Build the event bus and register every subscriber. The bus must be fully
     // populated BEFORE the enrichment service is constructed — enrichment
@@ -948,6 +962,7 @@ async fn run() {
     // and every global maintenance task. One 60 s tick replaces the ad-hoc
     // background loops; the first tick fires immediately so a window that fell
     // due while the server was down runs within seconds.
+    let queue_recovery: mariner_core::services::QueueRecoveryReport;
     {
         use mariner_core::services::{
             builtin_jobs, DbMaintenance, ExecutorRegistry, ImageMaintenance, JobDeps, QueueConfig,
@@ -1028,11 +1043,14 @@ async fn run() {
                 }
             }));
         }
-        if let Err(e) = queue.start().await {
-            // A queue that cannot recover is not a degraded mode: every queued
-            // feature would silently stall, so fail the boot instead.
-            tracing::error!(error = %e, "job queue failed to start");
-            std::process::exit(1);
+        match queue.start().await {
+            Ok(recovery) => queue_recovery = recovery,
+            Err(e) => {
+                // A queue that cannot recover is not a degraded mode: every
+                // queued feature would silently stall, so fail the boot.
+                tracing::error!(error = %e, "job queue failed to start");
+                std::process::exit(1);
+            }
         }
         let queue_cell = std::sync::Arc::new(tokio::sync::OnceCell::new());
         let _ = queue_cell.set(queue.clone());
@@ -1163,6 +1181,40 @@ async fn run() {
             }
             Err(e) => tracing::warn!(error = %e, "config library import failed"),
         }
+    }
+
+    // R2 crash-only startup reconciliation: everything a hard kill left behind
+    // (stale HLS dirs, interrupted remux partials/tombstones, app temp files,
+    // orphan ffmpeg, ephemeral registries) is reclaimed here, before the
+    // listener is bound. The report is one structured log event, not an
+    // artifact; the database/queue/pipeline outcomes were captured at their
+    // boot points above.
+    {
+        use mariner_core::services::{StartupReconciler, DEFAULT_STALE_PARTIAL_GRACE};
+        let reconciler = StartupReconciler::new()
+            .with_hls_cache(
+                config.hls.cache_dir.clone(),
+                Duration::from_secs(config.hls.teardown_grace_seconds),
+            )
+            .with_remux_cache(
+                config.remux.cache_dir.clone(),
+                Duration::from_secs(config.remux.ttl_seconds),
+                state.remux_service.retry_after(),
+                DEFAULT_STALE_PARTIAL_GRACE,
+            )
+            .with_download_cache(
+                config.downloads.cache_dir.clone(),
+                DEFAULT_STALE_PARTIAL_GRACE,
+            )
+            .with_image_cache(config.images.cache_dir.clone(), DEFAULT_STALE_PARTIAL_GRACE)
+            .with_hls_service(state.hls_service.clone())
+            .with_remux_service(state.remux_service.clone())
+            .with_party_registry(state.party_service.registry())
+            .with_database(database_report)
+            .with_pipeline_rows_reset(pipeline_rows_reset)
+            .with_queue_recovery(queue_recovery);
+        let report = reconciler.run().await;
+        report.log();
     }
 
     // Captured before `state` moves into the router: a shutdown signal drains

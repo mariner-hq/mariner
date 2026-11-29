@@ -104,33 +104,37 @@ impl LibraryService {
     /// crash leftover. Reset both to `'idle'` so the next scan takes the
     /// catch-up full enrichment pass, retrying whatever was left unenriched.
     /// Called once at boot, immediately after the WriteActor is spawned.
-    pub async fn reset_crash_leftover_pipeline_statuses(&self) -> Result<(), ServiceError> {
+    /// Returns the number of rows whose pipeline status was reset, so the
+    /// binary's startup reconciliation report can account for it.
+    pub async fn reset_crash_leftover_pipeline_statuses(&self) -> Result<u64, ServiceError> {
         use mariner_db::write_actor::{SqlValue, TableName, WritePriority};
         let wa = self
             .write_actor
             .as_ref()
             .ok_or(ServiceError::WriteActorNotConfigured)?;
-        wa.update(
-            WritePriority::Low,
-            TableName::Libraries,
-            vec!["enrichment_status"],
-            vec![SqlValue::text("idle")],
-            vec!["enrichment_status"],
-            vec![SqlValue::text("running")],
-        )
-        .await
-        .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?;
-        wa.update(
-            WritePriority::Low,
-            TableName::Libraries,
-            vec!["probe_status"],
-            vec![SqlValue::text("idle")],
-            vec!["probe_status"],
-            vec![SqlValue::text("running")],
-        )
-        .await
-        .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?;
-        Ok(())
+        let enrichment = wa
+            .update(
+                WritePriority::Low,
+                TableName::Libraries,
+                vec!["enrichment_status"],
+                vec![SqlValue::text("idle")],
+                vec!["enrichment_status"],
+                vec![SqlValue::text("running")],
+            )
+            .await
+            .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        let probe = wa
+            .update(
+                WritePriority::Low,
+                TableName::Libraries,
+                vec!["probe_status"],
+                vec![SqlValue::text("idle")],
+                vec!["probe_status"],
+                vec![SqlValue::text("running")],
+            )
+            .await
+            .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        Ok(enrichment + probe)
     }
 
     /// Return all libraries ordered by name, each with its item count, filtered
