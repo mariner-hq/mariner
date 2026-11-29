@@ -17,6 +17,7 @@
 //! If no --movies/--tv/--music flags are given, the tool falls back to
 //! `config.libraries` (plain paths, treated as Movie type).
 
+#![cfg_attr(test, allow(clippy::panic))]
 use mariner_core::config::Config;
 use mariner_core::events::{
     BulkEnrichmentProgress, DomainEvent, EventBus, EventSubscriber, ProbeBatchProgress,

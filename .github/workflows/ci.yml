@@ -68,6 +68,40 @@ jobs:
       - name: Clippy
         run: bash scripts/verify/rust-clippy.sh
 
+  cargo-deny:
+    name: Supply chain — advisories, bans, licenses, sources
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: cargo deny
+        run: bash scripts/verify/deny.sh
+
+  cargo-audit:
+    name: Supply chain — RustSec audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: cargo audit
+        run: bash scripts/verify/audit.sh
+
+  rust-msrv:
+    name: Rust — MSRV
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-msrv
+      - name: Check on MSRV
+        run: cargo check --workspace --locked
+
   rust-api-check:
     name: Rust — production-mode API check
     runs-on: ubuntu-latest

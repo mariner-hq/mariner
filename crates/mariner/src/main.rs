@@ -3,6 +3,7 @@
 //! Wires core + api into one executable: parses config, opens the database,
 //! runs migrations, builds the Axum router, and starts the server.
 
+#![cfg_attr(test, allow(clippy::panic))]
 use api::events::LoggingSubscriber;
 use api::{create_router, AppState};
 use mariner_core::boot::WriteActor;

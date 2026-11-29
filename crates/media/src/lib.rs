@@ -6,6 +6,7 @@
 //! signatures; it returns plain data and never
 //! touches the database, the event bus, or core's `AppState`.
 
+#![cfg_attr(test, allow(clippy::panic))]
 pub mod config;
 pub mod hardware;
 pub mod hls;

@@ -5,6 +5,7 @@
 //! crate graph plus core's re-export allowlist is the enforcement); services
 //! are the only public entry point for most callers.
 
+#![cfg_attr(test, allow(clippy::panic))]
 pub mod db;
 pub mod maintenance;
 pub mod models;

@@ -17,9 +17,12 @@ pub fn disk_usage(path: &Path) -> Option<DiskUsage> {
     {
         use std::os::unix::ffi::OsStrExt;
         let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-        // SAFETY: statvfs only reads the path; `c_path` is a valid NUL-terminated
-        // buffer for the duration of the call.
+        // SAFETY: `libc::statvfs` is plain-old-data; an all-zero value is a
+        // valid initial value for the out-parameter.
         let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: statvfs only reads the path; `c_path` is a valid
+        // NUL-terminated buffer for the duration of the call, and `stat` is a
+        // valid writable out-parameter.
         let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
         if rc != 0 {
             return None;

@@ -96,6 +96,7 @@ impl ThemeRegistry {
 
     /// Startup constructor: a checked-in manifest that fails to parse is a
     /// build invariant violation, so fail fast rather than serve a broken UI.
+    #[allow(clippy::panic)] // checked-in manifests; a parse failure is a build defect
     pub fn builtin() -> Self {
         Self::try_builtin().unwrap_or_else(|err| panic!("invalid built-in theme manifest: {err}"))
     }

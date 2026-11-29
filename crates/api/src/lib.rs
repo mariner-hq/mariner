@@ -20,6 +20,7 @@
 //! `/api/v1/openapi.json` (and browsable via Scalar UI at
 //! `/api/v1/docs/`).
 
+#![cfg_attr(test, allow(clippy::panic))]
 pub mod error;
 pub mod events;
 pub mod middleware;

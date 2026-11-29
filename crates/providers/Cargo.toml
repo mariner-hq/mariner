@@ -3,6 +3,7 @@ name = "mariner-providers"
 version = "0.1.0"
 edition = "2021"
 license.workspace = true
+rust-version.workspace = true
 
 [features]
 # Re-exports test-only helpers (e.g. `build_test_http_client`) to dependent

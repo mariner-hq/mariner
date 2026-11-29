@@ -3,6 +3,7 @@ name = "mariner-core"
 version = "0.1.0"
 edition = "2021"
 license.workspace = true
+rust-version.workspace = true
 
 [features]
 # Enable this feature when depending on mariner-core from test code in another
@@ -54,7 +55,6 @@ sqlx = { workspace = true, features = ["migrate", "macros"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
 wiremock = { workspace = true }
-filetime = { workspace = true }
 
 [lints]
 workspace = true

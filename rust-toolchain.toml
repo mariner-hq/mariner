@@ -1,4 +1,4 @@
-# Pin to a specific stable version once one is confirmed to work.
+# Pinned for reproducible builds and the declared MSRV. Bump deliberately.
 # See https://rust-lang.github.io/rustup/overrides.html#toolchain-documentation
 [toolchain]
-channel = "stable"
+channel = "1.99.0"

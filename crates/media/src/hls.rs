@@ -1257,11 +1257,13 @@ mod tests {
         let old_dir = cache.join("old-session");
         tokio::fs::create_dir_all(&old_dir).await.unwrap();
 
-        // Set mtime to the past via filetime.
+        // Set mtime to the past.
         let past = SystemTime::now()
             .checked_sub(Duration::from_secs(7200))
             .unwrap();
-        filetime::set_file_mtime(&old_dir, past.into()).ok();
+        let file = std::fs::File::open(&old_dir).expect("open old session dir");
+        file.set_times(std::fs::FileTimes::new().set_modified(past))
+            .expect("set old session mtime");
 
         // Create a fresh session dir (just created = now).
         let fresh_dir = cache.join("fresh-session");

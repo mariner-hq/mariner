@@ -42,6 +42,12 @@ const CONTRACT_JSON: &str = include_str!(concat!(
 ));
 
 /// The parsed contract. Checked-in data, parsed once at first use.
+///
+/// The parse is invariant-guarded: `themes/contract.json` is embedded at
+/// compile time and covered by `contract_json_parses`; a failure here means the
+/// binary's embedded data is corrupt, and failing fast is safer than running
+/// with empty limits.
+#[allow(clippy::panic)]
 pub fn contract() -> &'static ThemeContract {
     static CONTRACT: OnceLock<ThemeContract> = OnceLock::new();
     CONTRACT.get_or_init(|| {
@@ -53,4 +59,17 @@ pub fn contract() -> &'static ThemeContract {
 /// The default package id (`mariner-dark`).
 pub fn default_theme_id() -> &'static str {
     &contract().default_id
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contract_json_parses() {
+        let parsed: ThemeContract =
+            serde_json::from_str(CONTRACT_JSON).expect("checked-in theme contract must parse");
+        assert!(parsed.schema > 0);
+        assert!(!parsed.default_id.is_empty());
+    }
 }

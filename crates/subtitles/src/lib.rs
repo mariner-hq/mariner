@@ -10,6 +10,7 @@
 //! matching the existing lossy ffmpeg behavior. Override tags (`{...}`) are
 //! stripped and `\N` line breaks are honored.
 
+#![cfg_attr(test, allow(clippy::panic))]
 pub mod convert;
 
 pub use convert::{to_webvtt, ConvertError};

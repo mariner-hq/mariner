@@ -1,5 +1,6 @@
 //! Mariner core: scanning, metadata, library domain model
 
+#![cfg_attr(test, allow(clippy::panic))]
 /// Maximum simultaneous read-pool queries any single request path may hold.
 ///
 /// The pool itself is sized in [`mariner_db::PoolConfig`] (default four); this

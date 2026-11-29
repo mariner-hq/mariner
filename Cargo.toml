@@ -18,6 +18,7 @@ members = [
 # Dual MIT/Apache-2.0 (ADR-007). Every workspace crate inherits this via
 # `license.workspace = true` so the statement can never drift per-crate.
 license = "MIT OR Apache-2.0"
+rust-version = "1.99"
 
 [workspace.dependencies]
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "derive"] }
@@ -39,15 +40,17 @@ axum = "0.7"
 openidconnect = "4"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 wiremock = "0.6"
-filetime = "0.2"
 tower-http = { version = "0.6", default-features = false, features = [] }
 libc = "0.2"
-rusqlite = { version = "0.32", features = ["backup"] }
+rusqlite = { version = "0.43", features = ["backup"] }
 # Subtitle provider archives (SubDL/Podnapisi download endpoints return ZIPs).
 # Only deflate is enabled — the formats those providers serve.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 [workspace.lints.clippy]
 # ADR-006: no unwrap/expect in production code.
 unwrap_used = "deny"
 expect_used = "deny"
+panic = "deny"
+await_holding_lock = "deny"
+undocumented_unsafe_blocks = "deny"

@@ -821,6 +821,12 @@ pub struct WriteActor {
     conn: SqliteConnection,
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+#[allow(clippy::panic)] // deliberate test-only fault injection
+fn intentional_test_panic() -> ! {
+    panic!("intentional test panic in WriteActor");
+}
+
 impl WriteActor {
     /// Open a new write connection and return the actor + a handle for callers.
     pub async fn new(db_path: &std::path::Path) -> Result<(Self, WriteActorHandle), WriteError> {
@@ -1286,9 +1292,7 @@ impl WriteActor {
                 .await
                 .map(CommandOutcome::Rows),
             #[cfg(any(test, feature = "test-utils"))]
-            WriteCommand::TestPanic { .. } => {
-                panic!("intentional test panic in WriteActor");
-            }
+            WriteCommand::TestPanic { .. } => intentional_test_panic(),
         }
     }
 

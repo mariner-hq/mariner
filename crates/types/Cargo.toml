@@ -3,6 +3,7 @@ name = "mariner-types"
 version = "0.1.0"
 edition = "2021"
 license.workspace = true
+rust-version.workspace = true
 
 [features]
 # sqlx impls (Type/Encode/Decode) for the id newtypes and shared enums. Only

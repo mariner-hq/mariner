@@ -4,6 +4,7 @@
 //! intervals; no I/O, no database. The ffmpeg PCM/black-run extraction lives
 //! in the media layer, and core maps intervals to persisted markers.
 
+#![cfg_attr(test, allow(clippy::panic))]
 use mariner_types::ItemId;
 pub use mariner_types::{refine_run_start, BlackRun, START_REFINE_BACK, START_REFINE_GAP};
 

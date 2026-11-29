@@ -236,6 +236,8 @@ mod tests {
         // relevant vars so a concurrent config test can't pollute this read
         // (Env has priority over File/Default in the provenance order).
         let _guard = crate::config::ENV_LOCK.lock().unwrap();
+        // SAFETY: ENV_LOCK is held for this test and serializes env access;
+        // no other test reads or writes these variables concurrently.
         unsafe {
             std::env::remove_var("MARINER_SERVER__NAME");
             std::env::remove_var("MARINER_HARDWARE__ENABLED");
@@ -249,6 +251,8 @@ mod tests {
         let _guard = crate::config::ENV_LOCK.lock().unwrap();
         // Clear the env var for the key under test so the passive env read in
         // source can't report a concurrent test's value as Env over File.
+        // SAFETY: ENV_LOCK is held for this test and serializes env access;
+        // no other test reads or writes these variables concurrently.
         unsafe {
             std::env::remove_var("MARINER_LOGGING__FORMAT");
         }
@@ -262,6 +266,8 @@ mod tests {
     #[test]
     fn source_is_env_when_env_var_set() {
         let _guard = crate::config::ENV_LOCK.lock().unwrap();
+        // SAFETY: ENV_LOCK is held for this test and serializes env access;
+        // no other test reads or writes these variables concurrently.
         unsafe {
             std::env::set_var("MARINER_SERVER__NAME", "Env Box");
         }
@@ -270,6 +276,8 @@ mod tests {
         let store = store_from(base);
         assert_eq!(store.source(def("server.name")), Source::Env);
         assert_eq!(store.get(def("server.name")), serde_json::json!("Env Box"));
+        // SAFETY: ENV_LOCK is held for this test and serializes env access;
+        // no other test reads or writes these variables concurrently.
         unsafe {
             std::env::remove_var("MARINER_SERVER__NAME");
         }
@@ -278,6 +286,8 @@ mod tests {
     #[test]
     fn db_beats_env_in_source_and_effective_value() {
         let _guard = crate::config::ENV_LOCK.lock().unwrap();
+        // SAFETY: ENV_LOCK is held for this test and serializes env access;
+        // no other test reads or writes these variables concurrently.
         unsafe {
             std::env::set_var("MARINER_SERVER__NAME", "Env Box");
         }
@@ -288,6 +298,8 @@ mod tests {
             .expect("set");
         assert_eq!(store.source(def("server.name")), Source::Db);
         assert_eq!(store.get(def("server.name")), serde_json::json!("Db Box"));
+        // SAFETY: ENV_LOCK is held for this test and serializes env access;
+        // no other test reads or writes these variables concurrently.
         unsafe {
             std::env::remove_var("MARINER_SERVER__NAME");
         }
@@ -296,6 +308,8 @@ mod tests {
     #[test]
     fn reset_restores_file_value() {
         let _guard = crate::config::ENV_LOCK.lock().unwrap();
+        // SAFETY: ENV_LOCK is held for this test and serializes env access;
+        // no other test reads or writes these variables concurrently.
         unsafe {
             std::env::remove_var("MARINER_SERVER__NAME");
         }

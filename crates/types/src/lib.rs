@@ -5,6 +5,7 @@
 //! `sqlx` feature adds the SQLite conversions the database crate needs; it is
 //! off everywhere else.
 
+#![cfg_attr(test, allow(clippy::panic))]
 use thiserror::Error;
 
 pub mod content_restriction;

@@ -1142,7 +1142,8 @@ mod tests {
     }
 
     async fn set_mtime(path: &Path, time: SystemTime) {
-        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(time))
+        let file = std::fs::File::open(path).expect("open for mtime");
+        file.set_times(std::fs::FileTimes::new().set_modified(time))
             .expect("set mtime");
     }
 

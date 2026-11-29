@@ -22,6 +22,7 @@
 //! Test doubles (`StubSubtitleProvider` / `NotFoundSubtitleProvider` /
 //! `RecordingSubtitleProvider`) are gated behind the `test-utils` feature.
 
+#![cfg_attr(test, allow(clippy::panic))]
 pub mod error;
 pub mod gateway;
 pub mod http_client;

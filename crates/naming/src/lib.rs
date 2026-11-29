@@ -6,6 +6,7 @@
 //! pipeline — before any network call, the filename is parsed to build the
 //! provider search query.
 
+#![cfg_attr(test, allow(clippy::panic))]
 use mariner_types::LibraryType;
 use std::path::Path;
 

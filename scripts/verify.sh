@@ -54,8 +54,8 @@ if ! git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1; then
 fi
 
 ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test crate-graph \
-           openapi-drift rust-coverage web-typecheck web-lint web-test \
-           web-build web-coverage)
+           deny audit openapi-drift rust-coverage web-typecheck web-lint \
+           web-test web-build web-coverage)
 
 valid_gate() {
   local candidate="$1" gate
@@ -107,6 +107,8 @@ else
     add_gate rust-check
     add_gate rust-fmt
     add_gate rust-clippy
+    add_gate deny
+    add_gate audit
     [ "$FULL" = "0" ] && add_gate rust-test
     add_gate crate-graph
   fi

@@ -3,6 +3,7 @@ name = "mariner-db"
 version = "0.1.0"
 edition = "2021"
 license.workspace = true
+rust-version.workspace = true
 
 [features]
 # Seed factories + an in-memory migrated pool for dependent crates' tests.
