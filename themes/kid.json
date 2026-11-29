@@ -52,7 +52,11 @@
     "focus-color": "#0d9488",
     "muted-foreground-reading": "#7c2d12",
     "chrome-scrim": "rgba(255, 247, 237, 0.82)",
-    "on-media-accent": "#5eead4"
+    "on-media-accent": "#5eead4",
+    "hero-button-bg": "rgba(0, 0, 0, 0.4)",
+    "hero-button-border": "rgba(255, 255, 255, 0.15)",
+    "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
+    "hero-button-border-hover": "rgba(255, 255, 255, 0.25)"
   },
   "layout": {
     "nav": "bottom",

@@ -38,7 +38,12 @@
     "chrome-hover": "rgba(43, 36, 29, 0.08)",
     "chrome-border-strong": "rgba(43, 36, 29, 0.28)",
     "color-scheme": "light",
-    "muted-foreground-reading": "#5f5548"
+    "muted-foreground-reading": "#5f5548",
+    "hero-button-bg": "rgba(0, 0, 0, 0.4)",
+    "hero-button-border": "rgba(255, 255, 255, 0.15)",
+    "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
+    "hero-button-border-hover": "rgba(255, 255, 255, 0.25)",
+    "chrome-scrim": "rgba(248, 250, 252, 0.78)"
   },
   "layout": {
     "nav": "top",

@@ -26,7 +26,12 @@
     "warning": "#fbbf24",
     "overlay-scrim": "rgba(20, 10, 30, 0.7)",
     "maritime-inner": "#2e1745",
-    "maritime-outer": "#140a1e"
+    "maritime-outer": "#140a1e",
+    "hero-button-bg": "rgba(0, 0, 0, 0.4)",
+    "hero-button-border": "rgba(255, 255, 255, 0.15)",
+    "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
+    "hero-button-border-hover": "rgba(255, 255, 255, 0.25)",
+    "chrome-scrim": "rgba(19, 19, 20, 0.55)"
   },
   "layout": {
     "nav": "tiles",

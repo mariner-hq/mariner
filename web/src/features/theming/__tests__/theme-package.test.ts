@@ -106,6 +106,27 @@ describe("mariner-dark theme package", () => {
     expect(Object.keys(theme.tokens).some((key) => key.startsWith("shell-"))).toBe(false);
   });
 
+  it("declares the chrome and hero overrides on every built-in", () => {
+    const files = readdirSync(path.join(REPO_ROOT, "themes")).filter(
+      (file) => file.endsWith(".json") && file !== "contract.json",
+    );
+    for (const file of files) {
+      const pkg = parseThemePackage(readFileSync(path.join(REPO_ROOT, "themes", file), "utf8"));
+      for (const key of [
+        "chrome-scrim",
+        "hero-button-bg",
+        "hero-button-border",
+        "hero-button-bg-hover",
+        "hero-button-border-hover",
+      ]) {
+        expect(pkg.tokens[key], `${file}: ${key}`).toBeDefined();
+      }
+    }
+    const css = readFileSync(CSS_FILE, "utf8");
+    expect(css).toContain(".chrome-scrim");
+    expect(css).toContain(".hero-action");
+  });
+
   it("validates every built-in package against the token layer", () => {
     const css = normalize(cssRootTokens());
     const files = readdirSync(path.join(REPO_ROOT, "themes")).filter((file) => file.endsWith(".json") && file !== "contract.json");

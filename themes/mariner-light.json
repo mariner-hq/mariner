@@ -81,7 +81,11 @@
     "vignette-color": "rgba(15, 23, 42, 0.12)",
     "muted-foreground-reading": "#334155",
     "chrome-scrim": "rgba(248, 250, 252, 0.78)",
-    "on-media-accent": "#5eead4"
+    "on-media-accent": "#5eead4",
+    "hero-button-bg": "rgba(0, 0, 0, 0.4)",
+    "hero-button-border": "rgba(255, 255, 255, 0.15)",
+    "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
+    "hero-button-border-hover": "rgba(255, 255, 255, 0.25)"
   },
   "layout": {
     "nav": "rail",

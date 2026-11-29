@@ -792,6 +792,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn power_css_is_sanitized_and_scoped_in_the_boot_payload() {
+        let (app, token, _db) = admin_app().await;
+        let body = r##"{"manifest":{"schema":1,"id":"css-theme","name":"CSS Theme","css":"body { color: #fff; background: #000 }"}}"##;
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/themes/import")
+                    .header("cookie", cookie(&token))
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/v1/admin/themes/css-theme/activate")
+                    .header("cookie", cookie(&token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/theme/boot.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let script = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(script.contains("html[data-theme="));
+        assert!(script.contains("color:#fff;background:#000;"));
+        assert!(script.contains("theme-power-css"));
+    }
+
+    #[tokio::test]
     async fn import_accepts_a_minimal_manifest() {
         let (app, token, _db) = admin_app().await;
         let res = app

@@ -19,7 +19,12 @@
     "primary": "#2dd4bf",
     "primary-foreground": "#042f2e",
     "secondary": "#99f6e4",
-    "secondary-foreground": "#042f2e"
+    "secondary-foreground": "#042f2e",
+    "hero-button-bg": "rgba(0, 0, 0, 0.4)",
+    "hero-button-border": "rgba(255, 255, 255, 0.15)",
+    "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
+    "hero-button-border-hover": "rgba(255, 255, 255, 0.25)",
+    "chrome-scrim": "rgba(19, 19, 20, 0.55)"
   },
   "layout": {
     "nav": "rail",

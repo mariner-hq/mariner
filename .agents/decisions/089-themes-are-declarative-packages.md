@@ -78,8 +78,8 @@ URL/expression/escape/markup constructs, allows only paint/type properties and
   is kept as the seam and generalized from personas to all themes.
 - 2026-11-28 — themes are per-user: `profiles.theme_id` overrides the persona
   preset and the server default; admins own the catalog and the system default.
-  `navSet`/`targets` joined the layout vocabulary; the power-CSS layer remains
-  deferred.
+  `navSet`/`targets` joined the layout vocabulary; the power-CSS layer was
+  deferred at that point (implemented 2026-11-29).
 - 2026-11-29 — the schema/limits/vocabulary live in one shared
   `themes/contract.json` embedded by Rust and imported by TypeScript. The
   catalog requires a session; boot resolution has a 1.5 s fallback to the

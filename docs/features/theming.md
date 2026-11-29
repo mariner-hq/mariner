@@ -186,9 +186,9 @@ package cannot be deleted.
 - Only CSS custom properties are written (the sanctioned design-system
   carve-out); no arbitrary component code or inline layout properties.
 
-## Deferred
+## Power-CSS layer
 
-- **Power-CSS layer** — an optional admin-only `css` string (max 16 KiB) in
+- An optional admin-only `css` string (max 16 KiB) in
   the manifest. `parse_manifest` strips comments, rejects at-rules,
   `url(`/`expression(`/`image-set(`/`javascript:`/external references, escapes,
   and markup, allows only paint/type properties (plus `--theme-*` custom

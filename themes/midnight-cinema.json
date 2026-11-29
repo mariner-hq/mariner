@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "midnight-cinema",
   "name": "Midnight Cinema",
-  "description": "Deep navy, warm gold, and a top navigation — a late-show theatre mood.",
+  "description": "Deep navy, warm gold, and a top navigation \u2014 a late-show theatre mood.",
   "extends": "mariner-dark",
   "tokens": {
     "background": "#050914",
@@ -25,7 +25,12 @@
     "tertiary-foreground": "#1e1b4b",
     "warning": "#fbbf24",
     "maritime-inner": "#0b1220",
-    "maritime-outer": "#050914"
+    "maritime-outer": "#050914",
+    "hero-button-bg": "rgba(0, 0, 0, 0.4)",
+    "hero-button-border": "rgba(255, 255, 255, 0.15)",
+    "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
+    "hero-button-border-hover": "rgba(255, 255, 255, 0.25)",
+    "chrome-scrim": "rgba(19, 19, 20, 0.55)"
   },
   "layout": {
     "nav": "top",

@@ -33,7 +33,12 @@
     "chrome-border-strong": "rgba(245, 230, 211, 0.3)",
     "overlay-scrim": "rgba(20, 18, 16, 0.8)",
     "maritime-inner": "#1e1a16",
-    "maritime-outer": "#141210"
+    "maritime-outer": "#141210",
+    "hero-button-bg": "rgba(0, 0, 0, 0.4)",
+    "hero-button-border": "rgba(255, 255, 255, 0.15)",
+    "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
+    "hero-button-border-hover": "rgba(255, 255, 255, 0.25)",
+    "chrome-scrim": "rgba(19, 19, 20, 0.55)"
   },
   "layout": {
     "nav": "rail",
