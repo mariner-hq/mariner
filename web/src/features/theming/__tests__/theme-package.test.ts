@@ -108,9 +108,7 @@ describe("mariner-dark theme package", () => {
 
   it("validates every built-in package against the token layer", () => {
     const css = normalize(cssRootTokens());
-    const files = readdirSync(path.join(REPO_ROOT, "themes")).filter((file) =>
-      file.endsWith(".json"),
-    );
+    const files = readdirSync(path.join(REPO_ROOT, "themes")).filter((file) => file.endsWith(".json") && file !== "contract.json");
     expect(files.length).toBeGreaterThanOrEqual(10);
     for (const file of files) {
       const raw = readFileSync(path.join(REPO_ROOT, "themes", file), "utf8");
@@ -198,9 +196,7 @@ describe("mariner-dark theme package", () => {
   });
 
   it("keeps active-navigation text above AA contrast in every built-in", () => {
-    const files = readdirSync(path.join(REPO_ROOT, "themes")).filter((file) =>
-      file.endsWith(".json"),
-    );
+    const files = readdirSync(path.join(REPO_ROOT, "themes")).filter((file) => file.endsWith(".json") && file !== "contract.json");
     const packages = Object.fromEntries(
       files.map((file) => {
         const pkg = parseThemePackage(readFileSync(path.join(REPO_ROOT, "themes", file), "utf8"));
@@ -366,9 +362,7 @@ describe("isResolvedTheme", () => {
 });
 
 describe("built-in contrast", () => {
-  const files = readdirSync(path.join(REPO_ROOT, "themes")).filter((file) =>
-    file.endsWith(".json"),
-  );
+  const files = readdirSync(path.join(REPO_ROOT, "themes")).filter((file) => file.endsWith(".json") && file !== "contract.json");
   const packages = Object.fromEntries(
     files.map((file) => {
       const pkg = parseThemePackage(readFileSync(path.join(REPO_ROOT, "themes", file), "utf8"));
