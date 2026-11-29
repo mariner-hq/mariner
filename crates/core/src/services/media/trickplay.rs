@@ -1678,11 +1678,20 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
 
-        // The completed job no longer blocks a fresh request.
-        assert!(
-            svc.enqueue_item(&record).await.expect("re-enqueue"),
-            "a completed job must not dedupe a fresh one"
-        );
+        // The completed job no longer blocks a fresh request. The queue may
+        // release its active-scope key a hair after `svc.active` drops, so
+        // poll the enqueue rather than assuming the two are simultaneous.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if svc.enqueue_item(&record).await.expect("re-enqueue") {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "the queue never released the completed item's dedupe slot"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         gate.add_permits(1);
         wait_for_calls(&runner.calls, 2).await;
     }
