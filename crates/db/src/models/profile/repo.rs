@@ -198,6 +198,33 @@ pub async fn update_theme(
     find_by_id(pool, id).await
 }
 
+/// Clear the theme override on every profile that still names `theme_id`.
+///
+/// Called when a package is deleted: the pointer has no foreign key (built-in
+/// ids are not rows), so the delete path normalizes it explicitly. Returns the
+/// number of affected profiles.
+pub async fn clear_theme(
+    write_actor: &WriteActorHandle,
+    theme_id: &str,
+) -> Result<u64, ModelError> {
+    let now = crate::util::now_secs()?;
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericUpdate {
+            table: TableName::Profiles,
+            set_columns: vec!["theme_id", "updated_at"],
+            set_values: vec![SqlValue::null(), SqlValue::integer(now)],
+            filter_columns: vec!["theme_id"],
+            filter_values: vec![SqlValue::text(theme_id)],
+            reply: tx,
+        })
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Update the admin-controlled fields of a profile (full replace).
 pub async fn update_admin(
     pool: &SqlitePool,

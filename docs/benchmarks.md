@@ -331,6 +331,42 @@ non-NULL → NULL boundary.
 
 ---
 
+## 6. Theme boot hot path (2026-11-29, P14)
+
+`GET /api/v1/theme/boot.js` is render-blocking, so its cost lands in front of
+every cold page load. Before this change the route re-resolved the package's
+`extends` chain (cloning the token map once per level) and re-serialized the
+whole manifest on every request. Resolution now runs at registry-build time and
+the rendered script is cached per `(resolved theme id, ProfileKind, engine
+state)`; the read path is a map lookup plus an `Arc::clone`.
+
+Measured on the HDD dev box, `--release`, in-process (real router through
+`tower`'s `oneshot`, anonymous viewer, warm catalog), 2,000 `boot.js` requests
+and 20,000–200,000 micro-iterations. Allocation counts come from a counting
+global allocator in the temporary harness (removed after capture). Before =
+`feat/production-excellence` @ `e7fdab7d`.
+
+| Path | Before | After | Change |
+|---|---|---|---|
+| `ThemeRegistry::resolve()` (one package) | 18.2 µs · 479 allocs | **0.013 µs · 0 allocs** | ~1,400× faster; token-map clone gone |
+| Resolve + serialize + render a script (cold) | 22.5 µs · 491 allocs | **2.8 µs · 12 allocs** | ~8× faster |
+| `GET /api/v1/theme/boot.js` end to end | 73.7 µs · 673 allocs | **~40 µs · 347 allocs** (39.9–46.9 µs across runs) | ~1.9× faster; remaining cost is middleware + one engine-state read |
+
+The end-to-end row still includes the auth middleware, the engine kill-switch
+read, and the response body copy; the render itself no longer allocates a token
+map or a JSON payload per request.
+
+**Cache bound:** the rendered-script cache holds at most
+`packages × 3 personas` entries — 30 with the 10 built-ins, plus 3 per upload —
+cleared by every import/activate/delete/kill-switch write. The engine state is
+part of the key, but the kill switch invalidates the cache, so at most one state
+is live per generation. At ~5.2 KB per script that is ~156 KB for the built-in
+catalog, a hard ceiling rather than a hint. `invalidate()` bumps a generation
+that is part of every key, so a script rendered from a pre-mutation registry can
+never be served.
+
+---
+
 ## Analysis (as of 2026-08-30)
 
 - **Scanning is not the bottleneck.** Synthetic cold scan 48 ms / ~6.2k files;
