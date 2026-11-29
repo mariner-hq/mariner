@@ -54,12 +54,10 @@ pub async fn assert_item_visible(
     item_id: ItemId,
 ) -> Result<(), ServiceError> {
     let item = mariner_db::models::media_item::find_by_id(pool, item_id.clone()).await?;
-    if let Some(user_id) = &viewer.user_id {
-        if !can_access_library(pool, viewer.is_admin, user_id, &item.library_id).await? {
-            return Err(
-                mariner_db::models::ModelError::MediaItemNotFound(item_id.to_string()).into(),
-            );
-        }
+    if let Some(user_id) = &viewer.user_id
+        && !can_access_library(pool, viewer.is_admin, user_id, &item.library_id).await?
+    {
+        return Err(mariner_db::models::ModelError::MediaItemNotFound(item_id.to_string()).into());
     }
     crate::services::parental::assert_item_viewable(pool, viewer.restriction(), item_id).await?;
     Ok(())
@@ -130,10 +128,10 @@ pub async fn assert_show_visible(
     show_id: ShowId,
 ) -> Result<(), ServiceError> {
     let show = mariner_db::models::tv_show::find_by_id(pool, show_id.clone()).await?;
-    if let Some(user_id) = &viewer.user_id {
-        if !can_access_library(pool, viewer.is_admin, user_id, &show.library_id).await? {
-            return Err(mariner_db::models::ModelError::TvShowNotFound(show_id.to_string()).into());
-        }
+    if let Some(user_id) = &viewer.user_id
+        && !can_access_library(pool, viewer.is_admin, user_id, &show.library_id).await?
+    {
+        return Err(mariner_db::models::ModelError::TvShowNotFound(show_id.to_string()).into());
     }
     crate::services::parental::assert_show_viewable(pool, viewer.restriction(), show_id).await?;
     Ok(())
@@ -200,11 +198,15 @@ mod tests {
         mariner_db::models::user_library::grant(&db.handle, user.id.clone(), lib.id.clone())
             .await
             .expect("grant");
-        assert!(assert_show_grant(&db.pool, show.id, false, &user.id)
-            .await
-            .is_ok());
-        assert!(assert_season_grant(&db.pool, season.id, false, &user.id)
-            .await
-            .is_ok());
+        assert!(
+            assert_show_grant(&db.pool, show.id, false, &user.id)
+                .await
+                .is_ok()
+        );
+        assert!(
+            assert_season_grant(&db.pool, season.id, false, &user.id)
+                .await
+                .is_ok()
+        );
     }
 }

@@ -8,10 +8,10 @@ use crate::config_store::ConfigStore;
 use crate::services::ServiceError;
 use crate::util;
 use crate::{DeviceId, SessionId, UserId};
+use mariner_db::models::User;
 use mariner_db::models::error::ModelError;
 use mariner_db::models::profile::Profile;
 use mariner_db::models::session::{self, NewSession, SessionWithUser, ValidatedSessionRow};
-use mariner_db::models::User;
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::sync::Arc;
@@ -111,12 +111,11 @@ impl AuthService {
     /// present (new sessions only — existing sessions keep their expiry),
     /// otherwise the construction-time value.
     fn current_expiry_seconds(&self) -> i64 {
-        if let Some(store) = &self.config_store {
-            if let Some(def) = find_setting_def("auth.session_expiry_hours") {
-                if let Some(hours) = store.get(def).as_u64() {
-                    return (hours as i64).max(1) * 3600;
-                }
-            }
+        if let Some(store) = &self.config_store
+            && let Some(def) = find_setting_def("auth.session_expiry_hours")
+            && let Some(hours) = store.get(def).as_u64()
+        {
+            return (hours as i64).max(1) * 3600;
         }
         self.session_expiry_seconds
     }

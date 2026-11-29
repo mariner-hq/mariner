@@ -36,8 +36,8 @@ pub mod types;
 
 pub use error::{GatewayError, ProviderError};
 pub use gateway::Gateway;
-pub use http_client::{build_http_client, HttpClient};
-pub use nfo::{export, import, nfo_path_for, NfoError};
+pub use http_client::{HttpClient, build_http_client};
+pub use nfo::{NfoError, export, import, nfo_path_for};
 pub use pacing::RateLimiter;
 pub use providers::{
     ItunesProvider, MusicBrainzProvider, NotFoundProvider, StubProvider, TmdbProvider,

@@ -25,6 +25,8 @@
 
 use std::collections::HashMap;
 
+use crate::ItemId;
+use crate::UserId;
 use crate::services::browse::{BrowseService, LibraryItem};
 use crate::services::error::ServiceError;
 use crate::services::favorite::FavoriteService;
@@ -32,13 +34,11 @@ use crate::services::item::{EnrichedItem, EpisodeArtSource, ItemService};
 use crate::services::library::{LibraryService, LibraryWithCount};
 use crate::services::playback::PlaybackService;
 use crate::services::viewer::Viewer;
-use crate::ItemId;
-use crate::UserId;
 use mariner_db::models::browse_query::{SortDirection, SortField, SortKey};
-use mariner_db::models::{profile, profile_preference, PlaybackState};
+use mariner_db::models::{PlaybackState, profile, profile_preference};
 use sqlx::SqlitePool;
 
-use super::home_ordering::{rank, RankInput};
+use super::home_ordering::{RankInput, rank};
 
 /// Entries fetched per library before the artwork filter — the rows want ≤
 /// [`ROW_LIMIT`] with art and the featured union needs backdrops on top, so

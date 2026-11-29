@@ -6,8 +6,8 @@
 //! re-parses a manifest.
 
 use super::{
-    contract, default_theme_id, parse_manifest, ResolvedTheme, ThemeCapabilities, ThemeError,
-    ThemeLayout, ThemeManifest,
+    ResolvedTheme, ThemeCapabilities, ThemeError, ThemeLayout, ThemeManifest, contract,
+    default_theme_id, parse_manifest,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

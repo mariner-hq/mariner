@@ -27,8 +27,8 @@ use mariner_db::models::media_item;
 use mariner_db::models::subtitle::{self, NewSubtitle, Subtitle, SubtitleSource};
 use mariner_db::write_actor::WriteActorHandle;
 use mariner_media::subtitles::{
-    format_from_codec, format_from_extension, format_from_string, format_label, match_sidecar_stem,
-    native_extension, SubtitleError, SubtitleFormat, SubtitleRunner,
+    SubtitleError, SubtitleFormat, SubtitleRunner, format_from_codec, format_from_extension,
+    format_from_string, format_label, match_sidecar_stem, native_extension,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -332,13 +332,12 @@ impl SubtitleService {
     ) -> Result<media_item::MediaItem, SubtitleServiceError> {
         assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
         let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        if let Some((user_id, is_admin)) = viewer {
-            if !access::can_access_library(&self.pool, is_admin, user_id, &item.library_id)
+        if let Some((user_id, is_admin)) = viewer
+            && !access::can_access_library(&self.pool, is_admin, user_id, &item.library_id)
                 .await
                 .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
-            {
-                return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
-            }
+        {
+            return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
         }
         Ok(item)
     }

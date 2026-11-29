@@ -13,8 +13,8 @@
 //! pagination and never mint a cursor.
 
 use super::cursor::{BrowseCursor, CursorValue};
-use super::model::{serialize_sort_keys, SortDirection, SortKey};
-use super::repo::{sort_expr, Branch};
+use super::model::{SortDirection, SortKey, serialize_sort_keys};
+use super::repo::{Branch, sort_expr};
 use crate::models::error::ModelError;
 use crate::models::media_item::{ResultKind, SearchMatch};
 use crate::{ItemId, ShowId};

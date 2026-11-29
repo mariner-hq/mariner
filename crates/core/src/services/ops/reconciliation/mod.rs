@@ -500,15 +500,15 @@ impl StartupReconciler {
         let protected =
             reconcile_orphan_processes(&candidate_dirs, &candidate_files, &mut report).await;
 
-        if let Some(scan) = hls_scan {
-            if let Some(spec) = &self.hls {
-                sweep_hls(spec, scan, &protected, &mut report).await;
-            }
+        if let Some(scan) = hls_scan
+            && let Some(spec) = &self.hls
+        {
+            sweep_hls(spec, scan, &protected, &mut report).await;
         }
-        if let Some(scan) = remux_scan {
-            if let Some(spec) = &self.remux {
-                sweep_remux(spec, scan, &protected, &mut report).await;
-            }
+        if let Some(scan) = remux_scan
+            && let Some(spec) = &self.remux
+        {
+            sweep_remux(spec, scan, &protected, &mut report).await;
         }
         for spec in &self.temp {
             sweep_temp(spec, self.max_entries, &mut report).await;

@@ -8,9 +8,9 @@
 //! owns the probe pipeline itself ([`crate::services::probe`]).
 
 use crate::parental::ContentRestriction;
+use crate::services::ServiceError;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
-use crate::services::ServiceError;
 use crate::services::{ProbeInput, ProbeService};
 use crate::{ItemId, UserId};
 use mariner_db::models::error::ModelError;
@@ -59,10 +59,10 @@ impl TechnicalInfoService {
     ) -> Result<Option<TechnicalInfoDetail>, ServiceError> {
         assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
         let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        if let Some(viewer) = &viewer {
-            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id).await? {
-                return Err(ModelError::MediaItemNotFound(item_id.to_string()).into());
-            }
+        if let Some(viewer) = &viewer
+            && !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id).await?
+        {
+            return Err(ModelError::MediaItemNotFound(item_id.to_string()).into());
         }
 
         // Sequential to stay inside the two-connection read budget: this is a
@@ -99,19 +99,18 @@ impl TechnicalInfoService {
         let detail = self
             .get_technical_info(item_id.clone(), restriction, viewer, is_admin)
             .await?;
-        if detail.is_none() {
-            if let Some(probe) = probe {
-                if let Ok(item) = media_item::find_by_id(&self.pool, item_id).await {
-                    probe
-                        .enqueue_probes(vec![ProbeInput {
-                            library_id: item.library_id,
-                            item_id: item.id,
-                            path: item.path,
-                            mtime: item.mtime,
-                        }])
-                        .await;
-                }
-            }
+        if detail.is_none()
+            && let Some(probe) = probe
+            && let Ok(item) = media_item::find_by_id(&self.pool, item_id).await
+        {
+            probe
+                .enqueue_probes(vec![ProbeInput {
+                    library_id: item.library_id,
+                    item_id: item.id,
+                    path: item.path,
+                    mtime: item.mtime,
+                }])
+                .await;
         }
         Ok(detail)
     }

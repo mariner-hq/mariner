@@ -29,14 +29,14 @@ pub use enums::{
 };
 pub use helpers::{iso_date_to_epoch, truncate_chars};
 pub use jobs::{JobStatus, ProgressUnit, WaitingReason};
-pub use markers::{refine_run_start, BlackRun, START_REFINE_BACK, START_REFINE_GAP};
+pub use markers::{BlackRun, START_REFINE_BACK, START_REFINE_GAP, refine_run_start};
 pub use naming::ParsedFilename;
 pub use normalize::normalize_name;
 pub use probe::{
-    classify_chapter, ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo,
+    ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo, classify_chapter,
 };
 pub use theme::*;
-pub use theme_contract::{contract, default_theme_id, ThemeContract, ThemeLimits};
+pub use theme_contract::{ThemeContract, ThemeLimits, contract, default_theme_id};
 
 /// Errors raised while parsing or validating shared data types.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

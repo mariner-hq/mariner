@@ -1,8 +1,8 @@
 //! Duplicate-resolution model — one row per resolved duplicate group.
 
+use crate::DuplicateResolutionId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
-use crate::DuplicateResolutionId;
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 

@@ -183,10 +183,10 @@ impl ImageService {
             "backdrop" => override_backdrop.as_deref(),
             _ => None,
         };
-        if let (Some(row), Some(url)) = (row.as_ref(), effective_url) {
-            if row.url != url {
-                return Ok(ImageResolution::Redirect(url.to_owned()));
-            }
+        if let (Some(row), Some(url)) = (row.as_ref(), effective_url)
+            && row.url != url
+        {
+            return Ok(ImageResolution::Redirect(url.to_owned()));
         }
         // No row: fall back to the stored (override-aware) poster/backdrop
         // columns (items whose artwork predates provider artwork rows).
@@ -470,7 +470,7 @@ impl ImageService {
                         subject_type,
                         subject_id: subject_id.to_owned(),
                         kind: kind.to_owned(),
-                    })
+                    });
                 }
             };
             if !self.enabled {
@@ -615,7 +615,7 @@ impl ImageService {
                 return Err(ImageServiceError::FetchFailed {
                     url: url.to_owned(),
                     detail: e.to_string(),
-                })
+                });
             }
         };
         if !response.status().is_success() {
@@ -729,13 +729,13 @@ fn origin_for_kind(urls: Option<(Option<&str>, Option<&str>)>, kind: &str) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ImageId;
     use crate::test_support::{
-        insert_media_metadata, now_secs, seed_item_image, seed_item_image_scored,
+        TestDb, insert_media_metadata, now_secs, seed_item_image, seed_item_image_scored,
         seed_item_with_stored_poster, seed_library, seed_media_item, seed_media_metadata,
         seed_metadata_override, seed_person, seed_person_image, seed_person_with_headshot,
-        seed_tv_show, test_db, TestDb,
+        seed_tv_show, test_db,
     };
-    use crate::ImageId;
     use mariner_db::models::library::LibraryType;
     use mariner_db::models::media_metadata::NewMediaMetadata;
     use wiremock::matchers::{method, path};
@@ -794,9 +794,11 @@ mod tests {
         };
         assert_eq!(cached.content_type, "image/png");
         // Per-row cache path: {cache_dir}/{item_id}/{kind}/{row_id}.
-        assert!(cached
-            .path
-            .starts_with(cache_dir.path().join(item_id.to_string()).join("poster")));
+        assert!(
+            cached
+                .path
+                .starts_with(cache_dir.path().join(item_id.to_string()).join("poster"))
+        );
         assert_eq!(
             tokio::fs::read(&cached.path)
                 .await
@@ -1135,9 +1137,11 @@ mod tests {
         assert_eq!(cached.content_type, "image/png");
         // The still row is served through the poster cache slot — per-row
         // path under {cache_dir}/{item_id}/poster/.
-        assert!(cached
-            .path
-            .starts_with(cache_dir.path().join(item_id.to_string()).join("poster")));
+        assert!(
+            cached
+                .path
+                .starts_with(cache_dir.path().join(item_id.to_string()).join("poster"))
+        );
         assert_eq!(
             tokio::fs::read(&cached.path)
                 .await
@@ -1288,12 +1292,14 @@ mod tests {
             other => panic!("expected Cached, got {other:?}"),
         };
         assert_eq!(cached.content_type, "image/png");
-        assert!(cached.path.starts_with(
-            cache_dir
-                .path()
-                .join(person.id.to_string())
-                .join("headshot")
-        ));
+        assert!(
+            cached.path.starts_with(
+                cache_dir
+                    .path()
+                    .join(person.id.to_string())
+                    .join("headshot")
+            )
+        );
         assert_eq!(
             tokio::fs::read(&cached.path)
                 .await

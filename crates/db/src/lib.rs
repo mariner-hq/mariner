@@ -17,7 +17,7 @@ pub mod write_actor;
 pub mod test_support;
 
 pub use db::{
-    init_event_pool, init_event_pool_with, init_pool, init_pool_with, DbError, PoolConfig, MIGRATOR,
+    DbError, MIGRATOR, PoolConfig, init_event_pool, init_event_pool_with, init_pool, init_pool_with,
 };
 pub use profile::parse_stored_kind;
 pub use util::{normalize_genre_name, now_secs};

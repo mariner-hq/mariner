@@ -4,13 +4,13 @@
 //! One business capability: user lifecycle management. Session management is
 //! delegated to [`super::auth::AuthService`].
 
-use crate::profile::{validate_avatar_key, ProfileKind};
+use crate::profile::{ProfileKind, validate_avatar_key};
 use crate::services::ServiceError;
 use crate::util;
 use crate::{LibraryId, UserId};
 use argon2::{
-    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng},
 };
 use mariner_db::models::download;
 use mariner_db::models::error::ModelError;

@@ -8,10 +8,10 @@ use crate::services::browse::{BrowseService, PaginatedLibraryResult};
 use crate::services::{ServiceError, Viewer};
 use crate::util;
 use crate::{CollectionId, ItemId, ShowId, UserId};
-use mariner_db::models::browse_query::{self, BrowseQuery, BrowseScope};
-use mariner_db::models::collection::{self, NewCollection, NewCollectionItem};
 use mariner_db::models::Collection;
 use mariner_db::models::ModelError;
+use mariner_db::models::browse_query::{self, BrowseQuery, BrowseScope};
+use mariner_db::models::collection::{self, NewCollection, NewCollectionItem};
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -288,7 +288,7 @@ impl CollectionService {
                 return Err(ModelError::InvalidModel(
                     "exactly one of media_item_id or show_id is required",
                 )
-                .into())
+                .into());
             }
         }
 
@@ -360,7 +360,7 @@ impl CollectionService {
                 return Err(ModelError::InvalidModel(
                     "membership must target exactly one of media item or show",
                 )
-                .into())
+                .into());
             }
         }
         tracing::info!(collection_id = %id, "membership removed from collection");
@@ -389,10 +389,10 @@ async fn owned_collection(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{self, SeedMediaItemOptions, SeedMediaMetadata};
     use crate::ContentRestriction;
-    use mariner_db::models::collection::NewCollectionItem;
+    use crate::test_support::{self, SeedMediaItemOptions, SeedMediaMetadata};
     use mariner_db::models::LibraryType;
+    use mariner_db::models::collection::NewCollectionItem;
 
     async fn add_item_member(
         db: &test_support::TestDb,

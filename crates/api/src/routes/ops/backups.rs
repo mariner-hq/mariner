@@ -5,15 +5,15 @@
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{BackupResponse, RestoreAcceptedResponse};
 use crate::routes::serve::serve_file;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get};
 use axum::{Json, Router};
-use mariner_core::services::{BackupError, BackupService};
 use mariner_core::BackupId;
+use mariner_core::services::{BackupError, BackupService};
 
 /// Routes for `/api/v1/backups`.
 pub fn router() -> Router<crate::AppState> {
@@ -277,11 +277,13 @@ mod tests {
         let id = created["id"].as_str().unwrap().to_owned();
         assert!(created["size_bytes"].as_i64().unwrap() > 0);
         assert!(!backups_dir.join("restore.pending").exists());
-        assert!(backups_dir
-            .read_dir()
-            .expect("read backups dir")
-            .filter_map(|e| e.ok())
-            .any(|e| e.file_name().to_string_lossy().ends_with(".db")));
+        assert!(
+            backups_dir
+                .read_dir()
+                .expect("read backups dir")
+                .filter_map(|e| e.ok())
+                .any(|e| e.file_name().to_string_lossy().ends_with(".db"))
+        );
 
         // List → 1 entry.
         let res = app
@@ -313,13 +315,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        assert!(res
-            .headers()
-            .get("content-disposition")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .contains("attachment"));
+        assert!(
+            res.headers()
+                .get("content-disposition")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("attachment")
+        );
 
         // Restore → 202 + restart banner.
         let res = app

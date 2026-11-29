@@ -4,7 +4,7 @@
 //! never by a client. Every route is admin-only.
 
 use crate::error::{ApiError, ErrorBody};
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{JobListResponse, JobResponse, JobRunResponse, JobSummaryResponse};
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};

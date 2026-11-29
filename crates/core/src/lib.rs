@@ -17,8 +17,8 @@ pub mod boot {
     pub use mariner_db::models::app_setting;
     pub use mariner_db::write_actor::WriteActor;
     pub use mariner_db::{
-        init_event_pool, init_event_pool_with, init_pool, init_pool_with, DbError, PoolConfig,
-        MIGRATOR,
+        DbError, MIGRATOR, PoolConfig, init_event_pool, init_event_pool_with, init_pool,
+        init_pool_with,
     };
 }
 pub use config::store as config_store;
@@ -47,38 +47,38 @@ pub use mariner_providers::subtitles::{
 };
 pub use mariner_providers::traits::{ArtworkFetcher, FieldEnricher, MatchProvider};
 pub use mariner_providers::{
-    build_http_client, Gateway, GatewayError, HttpClient, NfoError, ProviderError,
-    ProviderSearchResult,
+    Gateway, GatewayError, HttpClient, NfoError, ProviderError, ProviderSearchResult,
+    build_http_client,
 };
 // Database surface re-exported by name for the API and binary.
 pub use mariner_db::models::{
-    parse_sort_key, AggregatedCast, AggregatedCrew, FailedAnalysisRow, HealthItem, NewDownload,
-    PersonSort, ShowHealthItem, ShowMetadataGaps,
-};
-pub use mariner_db::models::{
-    validate_filter_node, ActivityFeedEntry, AdminUserWatchStats, Album, AnalysisStatus,
-    AppSetting, Artist, AttemptCountOp, Backup, BrowseCursor, BrowseQuery, BrowseScope,
-    CastWithPerson, Collection, CollectionItem, Company, Conjunction, CrewWithPerson, CursorValue,
-    Device, DeviceWithCounts, DeviceWithUser, Download, DownloadWithUser, DuplicateAction,
-    DuplicateGroup, DuplicateItem, DuplicateResolution, EffectiveMetadata, FilterField, FilterNode,
-    FilterOperator, FilterValue, FindByAlbumIdPaginated, FindByArtistIdPaginated,
-    FindByGenrePaginated, FindByPersonPaginated, FindBySeasonIdPaginated, FindByShowIdPaginated,
-    FindItemsByGenreParams, Genre, GenreArtwork, Job, JobFilter, JobListRow, JobRun, Library,
-    LibraryWatchStat, LinkToAlbumParams, LinkToSeasonParams, MarkerAnalysis, MediaAudioTrack,
+    ActivityFeedEntry, AdminUserWatchStats, Album, AnalysisStatus, AppSetting, Artist,
+    AttemptCountOp, Backup, BrowseCursor, BrowseQuery, BrowseScope, CastWithPerson, Collection,
+    CollectionItem, Company, Conjunction, CrewWithPerson, CursorValue, Device, DeviceWithCounts,
+    DeviceWithUser, Download, DownloadWithUser, DuplicateAction, DuplicateGroup, DuplicateItem,
+    DuplicateResolution, EffectiveMetadata, FilterField, FilterNode, FilterOperator, FilterValue,
+    FindByAlbumIdPaginated, FindByArtistIdPaginated, FindByGenrePaginated, FindByPersonPaginated,
+    FindBySeasonIdPaginated, FindByShowIdPaginated, FindItemsByGenreParams, Genre, GenreArtwork,
+    Job, JobFilter, JobListRow, JobRun, Library, LibraryWatchStat, LinkToAlbumParams,
+    LinkToSeasonParams, MAX_FILTER_CHILDREN, MAX_FILTER_DEPTH, MarkerAnalysis, MediaAudioTrack,
     MediaImage, MediaItem, MediaItemCast, MediaItemCompany, MediaItemCrew, MediaItemGenre,
     MediaItemWithLibrary, MediaMarker, MediaMetadata, MediaTechnicalInfo, MetadataOverride,
     ModelError, MonthlyWatchStat, NewAlbum, NewArtist, NewCollection, NewCollectionItem,
     NewCompany, NewGenre, NewLibrary, NewMarker, NewMediaItem, NewMediaItemCast,
     NewMediaItemCompany, NewMediaItemCrew, NewMediaItemGenre, NewMediaMetadata,
     NewMetadataOverride, NewPerson, NewProfile, NewProviderId, NewSession, NewShareToken,
-    NewSmartPlaylist, NewSubtitle, NewTvSeason, NewTvShow, NewUser, NewWebhookConfig, Person,
-    PipelineStatus, PlaybackState, Profile, ProfilePreference, ProviderId, ProviderIdEntity,
-    ResultKind, ScanPreload, ScanStatus, SearchMatch, Session, SessionWithUser, ShareScope,
-    ShareToken, SmartPlaylist, SortDirection, SortField, SortKey, Subtitle, SubtitleSource,
-    TopWatchedTitle, Trailer, TrickplayData, TrickplaySpriteResult, TvSeason, TvShow,
-    UncreditCastParams, UncreditCrewParams, UpdateAdminProfile, UpdateMediaMetadata, UpdateProfile,
-    UpsertPlaybackState, User, UserFavorite, UserLibrary, UserWatchStats, WebhookConfig,
-    MAX_FILTER_CHILDREN, MAX_FILTER_DEPTH, OVERRIDE_FIELDS,
+    NewSmartPlaylist, NewSubtitle, NewTvSeason, NewTvShow, NewUser, NewWebhookConfig,
+    OVERRIDE_FIELDS, Person, PipelineStatus, PlaybackState, Profile, ProfilePreference, ProviderId,
+    ProviderIdEntity, ResultKind, ScanPreload, ScanStatus, SearchMatch, Session, SessionWithUser,
+    ShareScope, ShareToken, SmartPlaylist, SortDirection, SortField, SortKey, Subtitle,
+    SubtitleSource, TopWatchedTitle, Trailer, TrickplayData, TrickplaySpriteResult, TvSeason,
+    TvShow, UncreditCastParams, UncreditCrewParams, UpdateAdminProfile, UpdateMediaMetadata,
+    UpdateProfile, UpsertPlaybackState, User, UserFavorite, UserLibrary, UserWatchStats,
+    WebhookConfig, validate_filter_node,
+};
+pub use mariner_db::models::{
+    AggregatedCast, AggregatedCrew, FailedAnalysisRow, HealthItem, NewDownload, PersonSort,
+    ShowHealthItem, ShowMetadataGaps, parse_sort_key,
 };
 pub use mariner_db::models::{
     NewScheduledTask, NewTaskRun, RunOutcome, ScheduleSpec, ScheduledTask, TaskRun,
@@ -109,13 +109,13 @@ pub use mariner_media::config::{
     TrickplayConfig,
 };
 pub use mariner_media::hardware::{
-    accel_plan, decode_probe_plan, detect_devices, h264_encoder, h264_encoder_for,
-    ladder_encoder_for, ladder_encoder_for_mechanism, probe_codec_decode, probe_h264_decode,
-    probe_ladder_encoder, vaapi_device, AccelPlan, LadderEncoder, Mechanism, OutputCodec,
-    AUTO_DETECT_CANDIDATES,
+    AUTO_DETECT_CANDIDATES, AccelPlan, LadderEncoder, Mechanism, OutputCodec, accel_plan,
+    decode_probe_plan, detect_devices, h264_encoder, h264_encoder_for, ladder_encoder_for,
+    ladder_encoder_for_mechanism, probe_codec_decode, probe_h264_decode, probe_ladder_encoder,
+    vaapi_device,
 };
-pub use mariner_media::hls::touch_session_dir;
 pub use mariner_media::hls::RenditionTier;
+pub use mariner_media::hls::touch_session_dir;
 pub use mariner_media::probe::{
     ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo,
 };
@@ -124,7 +124,7 @@ pub use mariner_media::subtitles::RecordingSubtitleRunner;
 pub use mariner_media::subtitles::{ProbedSubtitleStream, SubtitleError};
 pub use mariner_media::transcode::{FfmpegRunner, TranscodeError, TranscodeSession};
 pub use mariner_media::trickplay::{
-    FfmpegTrickplayRunner, HwAccel, TrickplayError, TrickplayRunner, FFMPEG,
+    FFMPEG, FfmpegTrickplayRunner, HwAccel, TrickplayError, TrickplayRunner,
 };
 
 pub use config_store::TrickplayConfigOverrides;

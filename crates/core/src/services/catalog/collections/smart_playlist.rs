@@ -6,13 +6,13 @@
 //! shared browse engine, so it can express everything live browsing can and
 //! can never drift from it.
 
+use crate::SmartPlaylistId;
+use crate::services::ServiceError;
 use crate::services::browse::{BrowseService, PaginatedLibraryResult};
 use crate::services::viewer::Viewer;
-use crate::services::ServiceError;
 use crate::util;
-use crate::SmartPlaylistId;
 use mariner_db::models::browse_query::{
-    validate_filter_node, BrowseQuery, BrowseScope, FilterNode, SortKey, SortKeys,
+    BrowseQuery, BrowseScope, FilterNode, SortKey, SortKeys, validate_filter_node,
 };
 use mariner_db::models::error::ModelError;
 use mariner_db::models::smart_playlist::{self, NewSmartPlaylist, SmartPlaylist};

@@ -163,7 +163,7 @@ impl EnrichmentWorkerPool {
             }
         };
         let c = enrichment_counters_for(&self.counters, &lid);
-        let gen = c.generation.load(Ordering::Relaxed);
+        let generation = c.generation.load(Ordering::Relaxed);
         let count = tasks.len() as u64;
         let item_count = tasks
             .iter()
@@ -188,7 +188,7 @@ impl EnrichmentWorkerPool {
                     library_id,
                     path,
                     mtime,
-                    generation: gen,
+                    generation,
                 },
                 show @ EnrichmentTask::Show { .. } => show,
             };

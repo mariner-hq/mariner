@@ -542,10 +542,11 @@ fn extract_cookie_value(headers: &axum::http::HeaderMap, name: &str) -> Option<S
     let cookie_header = headers.get("cookie")?.to_str().ok()?;
     for pair in cookie_header.split(';') {
         let pair = pair.trim();
-        if let Some((key, value)) = pair.split_once('=') {
-            if key.trim() == name && !value.trim().is_empty() {
-                return Some(value.trim().to_owned());
-            }
+        if let Some((key, value)) = pair.split_once('=')
+            && key.trim() == name
+            && !value.trim().is_empty()
+        {
+            return Some(value.trim().to_owned());
         }
     }
     None

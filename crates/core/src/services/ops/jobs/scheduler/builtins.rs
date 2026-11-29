@@ -5,6 +5,7 @@
 //! `main.rs` changes. Each factory is a thin adapter over a service; the engine
 //! only schedules and dispatches.
 
+use crate::LibraryId;
 use crate::scanner::{ScanOrchestratorError, ScanOrchestratorService};
 use crate::services::ops::jobs::{Job, JobContext, JobError, JobExecutor, JobOutcome, QueuePolicy};
 use crate::services::{
@@ -12,7 +13,6 @@ use crate::services::{
     MaintenanceTask, MarkerAnalysisService, ProbeService, RemuxService, SubtitleService,
     TrickplayService,
 };
-use crate::LibraryId;
 use std::sync::Arc;
 
 /// Every dependency a built-in job needs. Bundled so `main.rs` passes one

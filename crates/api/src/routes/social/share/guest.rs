@@ -8,20 +8,20 @@ use crate::routes::dto::{
     GuestShareResponse, HlsSessionResponse, ItemResponse, LibraryResponse, PaginatedItemsResponse,
     PaginatedLibraryItemsResponse, ShowDetailResponse, SubtitleResponse, TechnicalInfoResponse,
 };
-use crate::routes::hls::{hls_file_not_found, serve_hls_session_file, HlsEndQuery, HlsStartQuery};
+use crate::routes::hls::{HlsEndQuery, HlsStartQuery, hls_file_not_found, serve_hls_session_file};
 use crate::routes::images::{api_error, checked_kind, respond};
-use crate::routes::pagination::{clamp_pagination, PaginationParams};
-use crate::routes::stream::{serve_media, TranscodeQuery};
-use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, Method, StatusCode};
-use axum::response::Response;
+use crate::routes::pagination::{PaginationParams, clamp_pagination};
+use crate::routes::stream::{TranscodeQuery, serve_media};
 use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::response::Response;
+use mariner_core::ModelError;
+use mariner_core::ShareScope;
 use mariner_core::services::{
     HlsService, HlsSessionOptions, RemuxService, ShareService, StreamService, TranscodeService,
     Viewer,
 };
-use mariner_core::ModelError;
-use mariner_core::ShareScope;
 use mariner_core::{FilterField, FilterNode, FilterOperator, FilterValue};
 use mariner_core::{ItemId, LibraryId, SeasonId, ShowId, SubtitleId};
 use mariner_core::{SortDirection, SortField, SortKey};
@@ -442,7 +442,7 @@ pub(crate) async fn guest_hls_session(
         Some(_) => {
             return Err(ApiError::UnprocessableEntity(
                 "start_seconds must be a non-negative number".into(),
-            ))
+            ));
         }
         None => 0.0,
     };

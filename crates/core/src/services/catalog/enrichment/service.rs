@@ -1097,12 +1097,11 @@ impl EnrichmentService {
                 artist_hint: None,
                 track_number: None,
             };
-            let metadata = self
-                .gateway
+
+            self.gateway
                 .resolve(&parsed, &LibraryType::Tv)
                 .await
-                .map_err(EnrichmentError::Gateway)?;
-            metadata
+                .map_err(EnrichmentError::Gateway)?
         };
 
         // Send write command to the WriteActor — all writes atomic.
@@ -1274,11 +1273,11 @@ impl EnrichmentService {
 
             // Pre-check: skip items that were enriched between the
             // pre-filter and now (rare race, but cheap to catch).
-            if let Some(existing) = by_item.get(&item.id) {
-                if !existing.needs_review {
-                    report.items_skipped += 1;
-                    continue;
-                }
+            if let Some(existing) = by_item.get(&item.id)
+                && !existing.needs_review
+            {
+                report.items_skipped += 1;
+                continue;
             }
 
             // enrich_item acquires its own semaphore permit for network I/O.

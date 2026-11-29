@@ -5,8 +5,8 @@
 //! can; a process kill is covered by the retention sweep in `cleanup_expired`.
 
 use super::DownloadService;
-use crate::services::{JobContext, JobError, JobOutcome, JobProgressUpdate};
 use crate::ProgressUnit;
+use crate::services::{JobContext, JobError, JobOutcome, JobProgressUpdate};
 use mariner_db::models::download as download_repo;
 use mariner_db::models::job as job_repo;
 use mariner_db::models::media_item;
@@ -47,13 +47,12 @@ impl DownloadService {
             // A crash between enqueue and the link leaves the row unlinked;
             // repair it before working so retention never treats it as an
             // orphan.
-            if let Some(wa) = self.write_actor.as_ref() {
-                if download_repo::set_job_id(wa, &download_id, &job_id)
+            if let Some(wa) = self.write_actor.as_ref()
+                && download_repo::set_job_id(wa, &download_id, &job_id)
                     .await
                     .unwrap_or(false)
-                {
-                    row.job_id = Some(job_id.clone());
-                }
+            {
+                row.job_id = Some(job_id.clone());
             }
         }
         if row.ready_at.is_some() {

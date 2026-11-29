@@ -9,8 +9,8 @@ use crate::models::browse_query::{FilterNode, SortKeys};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use crate::{SmartPlaylistId, UserId};
-use sqlx::types::Json;
 use sqlx::SqlitePool;
+use sqlx::types::Json;
 use tokio::sync::oneshot;
 
 /// Serialize a filter tree for its `rules` TEXT column; `None` stores JSON

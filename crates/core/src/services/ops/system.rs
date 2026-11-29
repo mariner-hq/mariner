@@ -4,10 +4,10 @@
 //! counters, and storage footprint. Every number comes from real state
 //! (config, DB queries, filesystem probes) — nothing is fabricated.
 
+use crate::LibraryId;
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
 use crate::services::ServiceError;
-use crate::LibraryId;
 use mariner_db::models::{download, library, media_item, media_metadata, session, tv_show, user};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -213,12 +213,11 @@ impl SystemService {
 
     /// The configured server display name (hot: reads the runtime store).
     pub fn server_name(&self) -> String {
-        if let Some(store) = &self.config_store {
-            if let Some(def) = find_setting_def("server.name") {
-                if let Some(name) = store.get(def).as_str() {
-                    return name.to_owned();
-                }
-            }
+        if let Some(store) = &self.config_store
+            && let Some(def) = find_setting_def("server.name")
+            && let Some(name) = store.get(def).as_str()
+        {
+            return name.to_owned();
         }
         self.server_name.clone()
     }
@@ -467,14 +466,12 @@ fn parent_folder_name(path: &str, library_roots: &[String]) -> Option<String> {
         let root_path = Path::new(root);
         // Strip the root prefix, keeping the first segment after it. The
         // longest matching root wins (sibling roots sharing a prefix).
-        if let Ok(rel) = path.strip_prefix(root_path) {
-            if let Some(first) = rel.components().next() {
-                if let Some(name) = first.as_os_str().to_str() {
-                    if best.as_ref().is_none_or(|(len, _)| root.len() > *len) {
-                        best = Some((root.len(), name.to_owned()));
-                    }
-                }
-            }
+        if let Ok(rel) = path.strip_prefix(root_path)
+            && let Some(first) = rel.components().next()
+            && let Some(name) = first.as_os_str().to_str()
+            && best.as_ref().is_none_or(|(len, _)| root.len() > *len)
+        {
+            best = Some((root.len(), name.to_owned()));
         }
     }
     best.map(|(_, name)| name)

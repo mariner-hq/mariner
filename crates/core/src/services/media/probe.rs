@@ -24,7 +24,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{oneshot, Semaphore};
+use tokio::sync::{Semaphore, oneshot};
 
 /// Queue kind token for one item probe job.
 pub const JOB_KIND: &str = "probe";
@@ -442,18 +442,19 @@ impl ProbeService {
         let done = c.total_processed.fetch_add(1, Ordering::Relaxed) + 1;
         let total = c.enqueued_total.load(Ordering::Relaxed);
         let interval = crate::util::progress_interval(done);
-        if (done.is_multiple_of(interval) || done >= total) && self.events.is_some() {
-            if let Some(bus) = &self.events {
-                bus.publish(&ProbeBatchProgress {
-                    library_id: lid.clone(),
-                    done,
-                    total,
-                    probed: c.probed.load(Ordering::Relaxed),
-                    already_fresh: c.already_fresh.load(Ordering::Relaxed),
-                    failed: c.failed.load(Ordering::Relaxed),
-                })
-                .await;
-            }
+        if (done.is_multiple_of(interval) || done >= total)
+            && self.events.is_some()
+            && let Some(bus) = &self.events
+        {
+            bus.publish(&ProbeBatchProgress {
+                library_id: lid.clone(),
+                done,
+                total,
+                probed: c.probed.load(Ordering::Relaxed),
+                already_fresh: c.already_fresh.load(Ordering::Relaxed),
+                failed: c.failed.load(Ordering::Relaxed),
+            })
+            .await;
         }
         probe_maybe_finalize(&self.counters, &lid, &self.write_actor).await;
 
@@ -554,18 +555,18 @@ impl ProbeService {
             done += 1;
 
             let interval = crate::util::progress_interval(done as u64);
-            if (done as u64).is_multiple_of(interval) || done == items.len() {
-                if let Some(bus) = &self.events {
-                    bus.publish(&ProbeBatchProgress {
-                        library_id: batch_library_id.clone(),
-                        done: done as u64,
-                        total: items.len() as u64,
-                        probed: report.probed as u64,
-                        already_fresh: report.already_fresh as u64,
-                        failed: report.failed as u64,
-                    })
-                    .await;
-                }
+            if ((done as u64).is_multiple_of(interval) || done == items.len())
+                && let Some(bus) = &self.events
+            {
+                bus.publish(&ProbeBatchProgress {
+                    library_id: batch_library_id.clone(),
+                    done: done as u64,
+                    total: items.len() as u64,
+                    probed: report.probed as u64,
+                    already_fresh: report.already_fresh as u64,
+                    failed: report.failed as u64,
+                })
+                .await;
             }
         }
         report
@@ -599,10 +600,9 @@ async fn probe_one(
     // mtime, meaning the file hasn't changed since it was last probed.
     if let Ok(Some(existing)) =
         models::technical_info::find_optional_by_media_item_id(pool, input.item_id.clone()).await
+        && input.mtime <= existing.updated_at
     {
-        if input.mtime <= existing.updated_at {
-            return ProbeOutcome::AlreadyFresh;
-        }
+        return ProbeOutcome::AlreadyFresh;
     }
 
     // The runner enforces `per_timeout` itself so it can stop and reap its
@@ -737,12 +737,12 @@ mod tests {
     use super::*;
 
     use crate::test_support;
-    use mariner_db::models::media_item;
     use mariner_db::models::LibraryType;
-    use mariner_db::models::{library, PipelineStatus};
+    use mariner_db::models::media_item;
+    use mariner_db::models::{PipelineStatus, library};
     use mariner_media::probe::{ProbeError, ProbedTechnicalInfo};
-    use std::sync::atomic::AtomicUsize;
     use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
     use tempfile::TempDir;
 

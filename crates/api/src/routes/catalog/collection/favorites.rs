@@ -7,13 +7,13 @@
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
 use crate::routes::dto::PaginatedItemsResponse;
-use crate::routes::pagination::{clamp_pagination, PaginationParams};
+use crate::routes::pagination::{PaginationParams, clamp_pagination};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use mariner_core::services::FavoriteService;
 use mariner_core::ItemId;
+use mariner_core::services::FavoriteService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -111,8 +111,8 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::LibraryType;
+    use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
 
     async fn seed_item(handle: &WriteActorHandle, name: &str) -> ItemId {

@@ -22,7 +22,7 @@ use crate::services::transcode::{TranscodeProfile, TranscodeService};
 use crate::{ItemId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::technical_info;
-use mariner_db::models::{media_item, MediaItem};
+use mariner_db::models::{MediaItem, media_item};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -568,10 +568,10 @@ fn resolve_content_type(probe_container: Option<&str>, file_path: &str) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support;
     use crate::ItemId;
-    use mariner_db::models::media_item::NewMediaItem;
+    use crate::test_support;
     use mariner_db::models::LibraryType;
+    use mariner_db::models::media_item::NewMediaItem;
 
     // ------------------------------------------------------------------
     // resolve_metadata
@@ -1090,10 +1090,12 @@ mod tests {
         let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
 
         // Allowed item streams normally.
-        assert!(service
-            .resolve_metadata(allowed.id, Some(&restriction), None)
-            .await
-            .is_ok());
+        assert!(
+            service
+                .resolve_metadata(allowed.id, Some(&restriction), None)
+                .await
+                .is_ok()
+        );
 
         // Restricted item is reported as not found (404 semantics).
         let err = service
@@ -1106,10 +1108,12 @@ mod tests {
         );
 
         // Without a restriction it resolves.
-        assert!(service
-            .resolve_metadata(restricted.id, None, None)
-            .await
-            .is_ok());
+        assert!(
+            service
+                .resolve_metadata(restricted.id, None, None)
+                .await
+                .is_ok()
+        );
     }
 
     // ------------------------------------------------------------------

@@ -8,14 +8,14 @@
 
 use crate::util;
 use crate::{UserId, WebhookConfigId};
-use mariner_db::models::webhook_config::{self, NewWebhookConfig, WebhookConfig};
 use mariner_db::models::ModelError;
+use mariner_db::models::webhook_config::{self, NewWebhookConfig, WebhookConfig};
 use mariner_db::write_actor::WriteActorHandle;
 use mariner_providers::net_safety::check_ssrf_safe;
 use reqwest::Url;
 use sqlx::SqlitePool;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 
 /// Maximum delivery attempts per event (initial + up to 3 retries).

@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
-use crate::transcode::{anchored_input, TRANSCODER};
+use crate::transcode::{TRANSCODER, anchored_input};
 
 /// Errors from a single remux subprocess run.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]

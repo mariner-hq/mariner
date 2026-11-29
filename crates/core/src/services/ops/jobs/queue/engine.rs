@@ -26,7 +26,7 @@ use tokio::sync::Notify;
 
 use futures_util::FutureExt;
 
-use super::run_support::{retry_backoff_seconds, QueueProgressSink, Verdict};
+use super::run_support::{QueueProgressSink, Verdict, retry_backoff_seconds};
 
 /// Hard ceiling on queued+running jobs, so a runaway caller cannot grow the
 /// table without bound. Per-owner quotas are the calling feature's business.

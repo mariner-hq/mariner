@@ -556,12 +556,12 @@ pub async fn credit_as_cast(
     handle: &crate::write_actor::WriteActorHandle,
     new: &NewMediaItemCast,
 ) -> Result<MediaItemCast, ModelError> {
-    if let Some(order) = new.billing_order {
-        if order < 0 {
-            return Err(ModelError::DatabaseError(
-                "billing_order must be non-negative".to_string(),
-            ));
-        }
+    if let Some(order) = new.billing_order
+        && order < 0
+    {
+        return Err(ModelError::DatabaseError(
+            "billing_order must be non-negative".to_string(),
+        ));
     }
     let id = MediaItemCastId::new();
     handle

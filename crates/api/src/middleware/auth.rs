@@ -9,11 +9,11 @@
 
 use async_trait::async_trait;
 use axum::extract::FromRequestParts;
-use axum::http::request::Parts;
 use axum::http::StatusCode;
+use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use mariner_core::services::{LibraryService, ServiceError, Viewer};
 use mariner_core::ContentRestriction;
+use mariner_core::services::{LibraryService, ServiceError, Viewer};
 use mariner_core::{Profile, User};
 use std::convert::Infallible;
 
@@ -144,10 +144,9 @@ fn record_activity(state: &crate::AppState, session: &mariner_core::services::Va
             .touch_session(&session_id, last_seen_at, now)
             .await
             .is_ok()
+            && let Some(device_id) = device_id
         {
-            if let Some(device_id) = device_id {
-                let _ = devices.touch(&device_id, now).await;
-            }
+            let _ = devices.touch(&device_id, now).await;
         }
     });
 }

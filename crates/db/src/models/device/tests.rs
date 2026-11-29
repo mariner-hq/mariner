@@ -31,14 +31,18 @@ async fn insert_and_find_round_trip_scoped_to_user() {
     assert_eq!(device.label.as_deref(), Some("Chrome on macOS"));
 
     // Scoped by user: bob cannot resolve alice's token.
-    assert!(find_by_token_for_user(&db.pool, &alice.id, "token-a")
-        .await
-        .expect("query")
-        .is_some());
-    assert!(find_by_token_for_user(&db.pool, &bob.id, "token-a")
-        .await
-        .expect("query")
-        .is_none());
+    assert!(
+        find_by_token_for_user(&db.pool, &alice.id, "token-a")
+            .await
+            .expect("query")
+            .is_some()
+    );
+    assert!(
+        find_by_token_for_user(&db.pool, &bob.id, "token-a")
+            .await
+            .expect("query")
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -62,14 +66,18 @@ async fn revoke_kills_sessions_and_removes_the_device() {
     let revoked = revoke(&db.handle, &device.id).await.expect("revoke");
     assert_eq!(revoked, 1);
     // The session and the device row are both gone — no zero-session entry.
-    assert!(session::find_by_id(&db.pool, session.id)
-        .await
-        .expect("find")
-        .is_none());
-    assert!(list_for_user(&db.pool, &user.id)
-        .await
-        .expect("list 2")
-        .is_empty());
+    assert!(
+        session::find_by_id(&db.pool, session.id)
+            .await
+            .expect("find")
+            .is_none()
+    );
+    assert!(
+        list_for_user(&db.pool, &user.id)
+            .await
+            .expect("list 2")
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -102,14 +110,18 @@ async fn revoke_removes_the_whole_merged_group() {
     let revoked = revoke(&db.handle, &c.id).await.expect("revoke");
     assert_eq!(revoked, 1);
     // The whole group is gone; no merged source re-surfaces as an empty entry.
-    assert!(list_for_user(&db.pool, &user.id)
-        .await
-        .expect("list")
-        .is_empty());
-    assert!(session::find_by_id(&db.pool, session.id)
-        .await
-        .expect("find")
-        .is_none());
+    assert!(
+        list_for_user(&db.pool, &user.id)
+            .await
+            .expect("list")
+            .is_empty()
+    );
+    assert!(
+        session::find_by_id(&db.pool, session.id)
+            .await
+            .expect("find")
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -159,9 +171,11 @@ async fn insert_mints_unique_ids() {
     assert_ne!(first.id, second.id);
 
     // A duplicate (user_id, token) is rejected.
-    assert!(insert(&db.handle, &new_device(&user.id, "t1"))
-        .await
-        .is_err());
+    assert!(
+        insert(&db.handle, &new_device(&user.id, "t1"))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

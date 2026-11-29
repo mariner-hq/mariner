@@ -769,12 +769,12 @@ fn build_hls_command(
     cmd.arg("-f").arg("hls");
     cmd.arg("-hls_time").arg("6");
     cmd.arg("-hls_list_size").arg("0"); // keep all segments in playlist
-                                        // `temp_file` (R3e): ffmpeg writes each segment (and playlist) to a
-                                        // temporary name and renames only once it is closed, so the final `.ts`
-                                        // name never refers to a partially-written segment — a guessed/early URL
-                                        // cannot observe a half-flushed file. The serving route additionally
-                                        // requires the segment to be referenced by its playlist.
-                                        // Verified against the ffmpeg 8 muxer docs / `ffmpeg -h muxer=hls`.
+    // `temp_file` (R3e): ffmpeg writes each segment (and playlist) to a
+    // temporary name and renames only once it is closed, so the final `.ts`
+    // name never refers to a partially-written segment — a guessed/early URL
+    // cannot observe a half-flushed file. The serving route additionally
+    // requires the segment to be referenced by its playlist.
+    // Verified against the ffmpeg 8 muxer docs / `ffmpeg -h muxer=hls`.
     cmd.arg("-hls_flags").arg("independent_segments+temp_file");
     cmd.arg("-hls_segment_type").arg("mpegts"); //  ts segments
 
@@ -1066,14 +1066,12 @@ pub async fn cleanup_expired(cache_dir: &Path, ttl: Duration) -> Result<u64, Hls
 /// between refreshes.
 pub async fn touch_session_dir(session_dir: &Path) -> Result<(), HlsError> {
     const TOUCH_INTERVAL: Duration = Duration::from_secs(15);
-    if let Ok(meta) = tokio::fs::metadata(session_dir).await {
-        if let Ok(modified) = meta.modified() {
-            if let Ok(age) = modified.elapsed() {
-                if age < TOUCH_INTERVAL {
-                    return Ok(());
-                }
-            }
-        }
+    if let Ok(meta) = tokio::fs::metadata(session_dir).await
+        && let Ok(modified) = meta.modified()
+        && let Ok(age) = modified.elapsed()
+        && age < TOUCH_INTERVAL
+    {
+        return Ok(());
     }
     // Update the directory's mtime in place — one open + utimensat, no
     // content write (the old marker-file write never changed the dir mtime
@@ -1645,7 +1643,9 @@ mod tests {
             .expect("failed to spawn ffmpeg for test input");
 
         if !gen_status.success() {
-            eprintln!("skipping hls_transcode_produces_segments_and_master_playlist: failed to generate test input");
+            eprintln!(
+                "skipping hls_transcode_produces_segments_and_master_playlist: failed to generate test input"
+            );
             return;
         }
 
@@ -1785,7 +1785,9 @@ mod tests {
             .await
             .expect("failed to spawn ffmpeg for test input");
         if !gen_status.success() {
-            eprintln!("skipping hls_transcode_passthrough_preserves_ac3_in_the_ladder: failed to generate test input");
+            eprintln!(
+                "skipping hls_transcode_passthrough_preserves_ac3_in_the_ladder: failed to generate test input"
+            );
             return;
         }
 

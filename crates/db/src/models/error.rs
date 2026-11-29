@@ -148,9 +148,7 @@ pub enum ModelError {
     InvalidSubtitleSource(String),
 
     /// The provided field name is not a valid override field.
-    #[error(
-        "invalid override field name: {0} (valid: title, year, overview, runtime, poster_url)"
-    )]
+    #[error("invalid override field name: {0} (valid: title, year, overview, runtime, poster_url)")]
     InvalidFieldName(String),
 
     /// The provided override value is invalid for the given field.

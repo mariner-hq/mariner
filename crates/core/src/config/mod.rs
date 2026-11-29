@@ -793,12 +793,11 @@ impl Config {
                 let mut codes: Vec<String> = Vec::new();
                 if let Some(items) = value.as_array() {
                     for item in items {
-                        if let Some(s) = item.as_str() {
-                            if let Some(code) = mariner_types::subtitle::normalize_language(s) {
-                                if !codes.contains(&code) {
-                                    codes.push(code);
-                                }
-                            }
+                        if let Some(s) = item.as_str()
+                            && let Some(code) = mariner_types::subtitle::normalize_language(s)
+                            && !codes.contains(&code)
+                        {
+                            codes.push(code);
                         }
                     }
                 }

@@ -9,8 +9,8 @@
 //! → `ScanCompleted`. Cancellation is cooperative via an [`Arc<AtomicBool>`]
 //! checked at the walk phase boundary.
 
-use crate::events::{EventBus, ScanCompleted, ScanStarted, ScanWalkProgress};
 use crate::LibraryId;
+use crate::events::{EventBus, ScanCompleted, ScanStarted, ScanWalkProgress};
 use mariner_db::models::library;
 use mariner_db::models::media_item;
 use mariner_db::models::tv_show;
@@ -27,8 +27,8 @@ use mariner_db::write_actor::{SqlValue, TableName, WriteActorHandle, WriteComman
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 
 /// Errors from scan orchestration.

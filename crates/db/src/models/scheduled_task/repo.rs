@@ -1,9 +1,9 @@
 //! Scheduled-task repository — typed access to `scheduled_tasks`/`task_runs`.
 
 use super::model::{NewScheduledTask, NewTaskRun, ScheduledTask, TaskRun};
+use crate::ScheduledTaskId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
-use crate::ScheduledTaskId;
 use sqlx::SqlitePool;
 
 /// One run's outcome, fed to [`mark_run`].

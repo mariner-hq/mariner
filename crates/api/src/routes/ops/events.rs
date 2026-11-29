@@ -10,9 +10,9 @@ use crate::error::ApiError;
 use crate::error::ErrorBody;
 use crate::middleware::auth::AuthUser;
 use crate::middleware::require_admin;
+use axum::Router;
 use axum::extract::State;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
-use axum::Router;
 use std::convert::Infallible;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -120,8 +120,8 @@ mod tests {
     use mariner_core::events::StreamStarted;
     use tower::util::ServiceExt;
 
-    async fn test_state_with_subscriber(
-    ) -> (crate::AppState, String, mariner_core::test_support::TestDb) {
+    async fn test_state_with_subscriber()
+    -> (crate::AppState, String, mariner_core::test_support::TestDb) {
         let db = mariner_core::test_support::test_db().await;
         let user = mariner_core::test_support::seed_user(&db.handle, "admin", true).await;
         let session = mariner_core::test_support::seed_session(&db.handle, &user.id).await;

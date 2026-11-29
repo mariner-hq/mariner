@@ -5,9 +5,11 @@
 //! Every endpoint returns errors through [`ApiError`] so the response shape
 //! is uniform across the entire API.
 
+use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
+use mariner_core::ModelError;
+use mariner_core::TranscodeError;
 use mariner_core::config::ConfigError;
 use mariner_core::scanner::{ScanError, ScanOrchestratorError};
 use mariner_core::services::transcode::TranscodeServiceError;
@@ -17,8 +19,6 @@ use mariner_core::services::{
     SettingsError, StreamError, SubtitleServiceError, ThemeError, TrickplayServiceError,
     WebhookError,
 };
-use mariner_core::ModelError;
-use mariner_core::TranscodeError;
 use mariner_core::{GatewayError, ProviderError};
 use serde::Serialize;
 use thiserror::Error;
@@ -797,11 +797,11 @@ impl From<String> for ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::Router;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use axum::response::IntoResponse;
     use axum::routing::get;
-    use axum::Router;
     use http_body_util::BodyExt;
     use tower::util::ServiceExt;
 
@@ -888,10 +888,12 @@ mod tests {
         let (status, body) = response_for(err).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["code"], "not_found");
-        assert!(body["message"]
-            .as_str()
-            .unwrap()
-            .contains("user 1, item 42"));
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("user 1, item 42")
+        );
     }
 
     #[tokio::test]
@@ -1157,10 +1159,12 @@ mod tests {
         let (status, body) = response_for(err).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["code"], "not_found");
-        assert!(body["message"]
-            .as_str()
-            .unwrap()
-            .contains("user 1, item 42"));
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("user 1, item 42")
+        );
     }
 
     #[tokio::test]
@@ -1188,10 +1192,12 @@ mod tests {
         let (status, body) = response_for(err).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(body["code"], "unprocessable_entity");
-        assert!(body["message"]
-            .as_str()
-            .unwrap()
-            .contains("hdmv_pgs_subtitle"));
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("hdmv_pgs_subtitle")
+        );
     }
 
     #[tokio::test]

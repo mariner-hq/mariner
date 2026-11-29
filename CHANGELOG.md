@@ -26,6 +26,11 @@ the section is still expected to exist before the tag is cut
 
 ### Changed
 
+- The workspace is on Rust **edition 2024** (ADR-000): `edition = "2024"` in
+  `[workspace.package]`, inherited by every crate. The migration also pulls
+  the 2024 rustfmt style edition, so the whole tree is reformatted by
+  `cargo fmt --all`.
+
 ### Fixed
 
 ## [0.1.0] — unreleased

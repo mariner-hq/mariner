@@ -13,4 +13,4 @@
 #![cfg_attr(test, allow(clippy::panic))]
 pub mod convert;
 
-pub use convert::{to_webvtt, ConvertError};
+pub use convert::{ConvertError, to_webvtt};

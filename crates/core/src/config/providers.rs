@@ -96,12 +96,11 @@ impl ProvidersConfig {
         use mariner_db::models::LibraryType;
         for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
             let cfg = self.effective(&lt);
-            if let Some(entry) = cfg.match_providers.iter().find(|e| e.name == name) {
-                if let Some(key) = &entry.key {
-                    if !key.is_empty() {
-                        return Some(key.clone());
-                    }
-                }
+            if let Some(entry) = cfg.match_providers.iter().find(|e| e.name == name)
+                && let Some(key) = &entry.key
+                && !key.is_empty()
+            {
+                return Some(key.clone());
             }
         }
         None

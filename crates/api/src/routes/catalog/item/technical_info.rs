@@ -10,9 +10,9 @@ use crate::routes::dto::TechnicalInfoResponse;
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use mariner_core::ItemId;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{ProbeService, TechnicalInfoService};
-use mariner_core::ItemId;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -74,9 +74,9 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
+    use mariner_core::LibraryType;
     use mariner_core::technical_info;
     use mariner_core::test_support::now_secs;
-    use mariner_core::LibraryType;
     use mariner_core::{self, NewMediaItem};
     use mariner_core::{ProbedAudioTrack, ProbedSubtitleTrack, ProbedTechnicalInfo};
     use tower::util::ServiceExt;

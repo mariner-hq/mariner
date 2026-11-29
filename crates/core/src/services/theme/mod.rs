@@ -399,9 +399,10 @@ mod tests {
         assert!(!imported.active);
 
         let list = service.list().await.expect("list");
-        assert!(list
-            .iter()
-            .any(|theme| theme.id == "custom" && theme.source == ThemeSource::Upload));
+        assert!(
+            list.iter()
+                .any(|theme| theme.id == "custom" && theme.source == ThemeSource::Upload)
+        );
 
         service.activate("custom").await.expect("activate");
         let active = service.active_theme().await.expect("active");
@@ -417,12 +418,14 @@ mod tests {
             .await
             .expect("re-activate default");
         service.delete("custom").await.expect("delete");
-        assert!(service
-            .list()
-            .await
-            .expect("list")
-            .iter()
-            .all(|theme| theme.id != "custom"));
+        assert!(
+            service
+                .list()
+                .await
+                .expect("list")
+                .iter()
+                .all(|theme| theme.id != "custom")
+        );
     }
 
     #[tokio::test]

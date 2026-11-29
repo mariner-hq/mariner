@@ -318,12 +318,11 @@ impl TrickplayService {
     /// Read one hot u32 override from the config store, falling back to the
     /// construction-time value when the store is absent or the key unknown.
     fn effective_u32(&self, key: &str, fallback: u32) -> u32 {
-        if let Some(store) = &self.config_store {
-            if let Some(def) = crate::config::find_setting_def(key) {
-                if let Some(v) = store.get(def).as_u64() {
-                    return v as u32;
-                }
-            }
+        if let Some(store) = &self.config_store
+            && let Some(def) = crate::config::find_setting_def(key)
+            && let Some(v) = store.get(def).as_u64()
+        {
+            return v as u32;
         }
         fallback
     }
@@ -621,15 +620,15 @@ impl TrickplayService {
 
         // Respect the per-library trickplay toggle — if the admin disabled
         // trickplay for this library, don't generate on demand either.
-        if let Ok(lib) = library::find_by_id(&self.pool, item.library_id.clone()).await {
-            if !lib.trickplay_enabled {
-                tracing::debug!(
-                    item_id = %item_id,
-                    library_id = %item.library_id,
-                    "trickplay disabled for library — skipping on-demand generation"
-                );
-                return;
-            }
+        if let Ok(lib) = library::find_by_id(&self.pool, item.library_id.clone()).await
+            && !lib.trickplay_enabled
+        {
+            tracing::debug!(
+                item_id = %item_id,
+                library_id = %item.library_id,
+                "trickplay disabled for library — skipping on-demand generation"
+            );
+            return;
         }
 
         // Spawn the enqueue: the queue insert is durable and bounded, and when
@@ -771,12 +770,12 @@ impl TrickplayService {
             .await
             .map_err(|e| JobError::new(format!("load media item: {e}")))?;
         let library_id = item.library_id.clone();
-        if let Ok(lib) = library::find_by_id(&self.pool, library_id.clone()).await {
-            if !lib.trickplay_enabled {
-                return Ok(JobOutcome {
-                    summary: Some("skipped — trickplay disabled for library".to_owned()),
-                });
-            }
+        if let Ok(lib) = library::find_by_id(&self.pool, library_id.clone()).await
+            && !lib.trickplay_enabled
+        {
+            return Ok(JobOutcome {
+                summary: Some("skipped — trickplay disabled for library".to_owned()),
+            });
         }
         let counters = trickplay_counters_for(&self.counters, &library_id);
         let path = PathBuf::from(&item.path);

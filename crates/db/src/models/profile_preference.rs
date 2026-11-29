@@ -4,9 +4,9 @@
 //! generic commands (upsert conflicts on `(profile_id, key)`); reads are plain
 //! pool queries.
 
+use crate::ProfileId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
-use crate::ProfileId;
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 

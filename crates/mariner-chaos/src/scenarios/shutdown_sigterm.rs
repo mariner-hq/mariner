@@ -9,9 +9,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use mariner_core::FfmpegRunner;
 use mariner_core::services::TranscodeService;
 use mariner_core::shutdown::ShutdownCoordinator;
-use mariner_core::FfmpegRunner;
 
 use crate::fake_ffmpeg::{executable, shell_quote, write_script};
 use crate::scenarios::mp4_profile;

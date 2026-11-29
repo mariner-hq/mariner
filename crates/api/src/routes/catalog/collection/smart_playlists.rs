@@ -10,13 +10,13 @@
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
 use crate::routes::dto::{PaginatedLibraryItemsResponse, SmartPlaylistResponse};
-use crate::routes::pagination::{clamp_pagination, PaginationParams};
+use crate::routes::pagination::{PaginationParams, clamp_pagination};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::SmartPlaylistId;
-use mariner_core::{parse_sort_key, FilterNode, SortKey};
+use mariner_core::{FilterNode, SortKey, parse_sort_key};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -255,10 +255,10 @@ mod tests {
     use crate::test_helpers::{authenticated_test_state, body_json};
     use axum::body::Body;
     use axum::http::Request;
-    use mariner_core::test_support::{self, TestDb};
-    use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::LibraryType;
     use mariner_core::NewMediaMetadata;
+    use mariner_core::test_support::{self, TestDb};
+    use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle, name: &str) -> mariner_core::Library {

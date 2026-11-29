@@ -5,7 +5,7 @@
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{
     DetectedFolderResponse, LibraryResponse, PaginatedLibraryItemsResponse, ScanScheduleResponse,
 };
@@ -14,10 +14,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
+use mariner_core::LibraryId;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{LibraryService, ScheduleService};
-use mariner_core::LibraryId;
 use mariner_core::{LibraryType, ModelError};
 use mariner_core::{SortDirection, SortField, SortKey};
 use serde::Deserialize;
@@ -502,11 +502,11 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::test_support::{now_secs, test_db};
-    use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::ItemId;
     use mariner_core::NewMediaMetadata;
     use mariner_core::SeasonId;
+    use mariner_core::test_support::{now_secs, test_db};
+    use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::{Library, LibraryType};
     use tower::util::ServiceExt;
 
@@ -684,10 +684,12 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
         let body = body_json(res).await;
         assert_eq!(body["code"], "not_found");
-        assert!(body["message"]
-            .as_str()
-            .unwrap()
-            .contains("00000000-0000-4000-8000-000000000000"));
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("00000000-0000-4000-8000-000000000000")
+        );
     }
 
     #[tokio::test]
@@ -965,14 +967,18 @@ mod tests {
         assert_eq!(item["overview"], "Test overview");
         // Artwork routes through the local image cache — presence is
         // the contract, not the origin URL.
-        assert!(item["poster_url"]
-            .as_str()
-            .unwrap()
-            .starts_with("/api/v1/items/"));
-        assert!(item["poster_url"]
-            .as_str()
-            .unwrap()
-            .ends_with("/images/poster"));
+        assert!(
+            item["poster_url"]
+                .as_str()
+                .unwrap()
+                .starts_with("/api/v1/items/")
+        );
+        assert!(
+            item["poster_url"]
+                .as_str()
+                .unwrap()
+                .ends_with("/images/poster")
+        );
         assert_eq!(item["provider"], "test");
         assert_eq!(item["release_date"], "2023-01-01");
         assert!((item["vote_average"].as_f64().unwrap() - 7.5).abs() < 0.001);

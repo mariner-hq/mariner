@@ -8,8 +8,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mariner_core::services::remux::{FfmpegRemuxRunner, RemuxService, RemuxTarget};
 use mariner_core::ItemId;
+use mariner_core::services::remux::{FfmpegRemuxRunner, RemuxService, RemuxTarget};
 
 use crate::fake_ffmpeg::{executable, shell_quote, write_script};
 use crate::util::{ensure, pid_alive, read_pid, source_key, wait_for_path, wait_for_pid_gone};
@@ -49,7 +49,7 @@ pub async fn run() -> ChaosResult<()> {
         RemuxTarget::Complete { .. } => {
             return Err(ChaosError::Contract(
                 "a fresh remux target was already complete".into(),
-            ))
+            ));
         }
     }
 

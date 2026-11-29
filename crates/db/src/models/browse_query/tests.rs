@@ -4,7 +4,7 @@
 use super::*;
 use crate::models::collection::NewCollection;
 use crate::models::collection::{
-    add_item as add_collection_item, insert as insert_collection, NewCollectionItem,
+    NewCollectionItem, add_item as add_collection_item, insert as insert_collection,
 };
 use crate::models::library::LibraryType;
 use crate::models::media_item::ResultKind;
@@ -878,24 +878,30 @@ async fn numeric_fields_reject_non_numeric_values() {
 
     // A rating keeps its fraction; every other numeric field takes whole
     // numbers only.
-    assert!(validate_clause(
-        FilterField::Rating,
-        FilterOperator::Gte,
-        &FilterValue::Float(7.5)
-    )
-    .is_ok());
-    assert!(validate_clause(
-        FilterField::Year,
-        FilterOperator::Gte,
-        &FilterValue::Float(2000.5)
-    )
-    .is_err());
-    assert!(validate_clause(
-        FilterField::Year,
-        FilterOperator::Gte,
-        &FilterValue::Number(2000)
-    )
-    .is_ok());
+    assert!(
+        validate_clause(
+            FilterField::Rating,
+            FilterOperator::Gte,
+            &FilterValue::Float(7.5)
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_clause(
+            FilterField::Year,
+            FilterOperator::Gte,
+            &FilterValue::Float(2000.5)
+        )
+        .is_err()
+    );
+    assert!(
+        validate_clause(
+            FilterField::Year,
+            FilterOperator::Gte,
+            &FilterValue::Number(2000)
+        )
+        .is_ok()
+    );
 }
 
 /// The tree's depth and width are bounded: a hand-written body cannot ask the
@@ -960,37 +966,43 @@ fn mariner_score_sort_tokens_parse() {
 fn provider_score_clause_requires_a_valid_threshold() {
     use crate::models::provider_score::ScoreMetric;
     // A valid threshold passes.
-    assert!(validate_clause(
-        FilterField::ProviderScore,
-        FilterOperator::Gte,
-        &FilterValue::ProviderScore {
-            provider: "rottentomatoes".to_owned(),
-            metric: ScoreMetric::CriticRating,
-            threshold: 80.0,
-        },
-    )
-    .is_ok());
+    assert!(
+        validate_clause(
+            FilterField::ProviderScore,
+            FilterOperator::Gte,
+            &FilterValue::ProviderScore {
+                provider: "rottentomatoes".to_owned(),
+                metric: ScoreMetric::CriticRating,
+                threshold: 80.0,
+            },
+        )
+        .is_ok()
+    );
     // Out-of-range threshold and non-matching operator are rejected.
-    assert!(validate_clause(
-        FilterField::ProviderScore,
-        FilterOperator::Gte,
-        &FilterValue::ProviderScore {
-            provider: "rottentomatoes".to_owned(),
-            metric: ScoreMetric::CriticRating,
-            threshold: 120.0,
-        },
-    )
-    .is_err());
-    assert!(validate_clause(
-        FilterField::ProviderScore,
-        FilterOperator::Eq,
-        &FilterValue::ProviderScore {
-            provider: "rottentomatoes".to_owned(),
-            metric: ScoreMetric::CriticRating,
-            threshold: 80.0,
-        },
-    )
-    .is_err());
+    assert!(
+        validate_clause(
+            FilterField::ProviderScore,
+            FilterOperator::Gte,
+            &FilterValue::ProviderScore {
+                provider: "rottentomatoes".to_owned(),
+                metric: ScoreMetric::CriticRating,
+                threshold: 120.0,
+            },
+        )
+        .is_err()
+    );
+    assert!(
+        validate_clause(
+            FilterField::ProviderScore,
+            FilterOperator::Eq,
+            &FilterValue::ProviderScore {
+                provider: "rottentomatoes".to_owned(),
+                metric: ScoreMetric::CriticRating,
+                threshold: 80.0,
+            },
+        )
+        .is_err()
+    );
 }
 
 #[tokio::test]

@@ -16,7 +16,7 @@
 //! so it is the representative hot path: pure, allocation-happy string work
 //! with no I/O, which makes it stable enough to benchmark on a shared runner.
 
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 use mariner_naming::parse_filename;
 use mariner_types::LibraryType;
 use std::hint::black_box;

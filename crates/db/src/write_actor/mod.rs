@@ -5,6 +5,7 @@
 //! See `docs/plans/archive/write-actor.md` for the full design rationale.
 
 use crate::models::{
+    LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker, UpsertPlaybackState,
     album::{self, NewAlbum},
     artist::{self, Artist},
     duplicate_resolution::DuplicateAction,
@@ -14,7 +15,6 @@ use crate::models::{
     tv_season::{self, TvSeason},
     tv_show::{self, TvShow},
     user::NewUser,
-    LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker, UpsertPlaybackState,
 };
 use crate::util::normalize_genre_name;
 use crate::{
@@ -24,17 +24,17 @@ use crate::{
     PlaybackStateId, ProfileId, ProviderIdRowId, SeasonId, ShowId, SubtitleId, TrailerId, UserId,
 };
 use futures_util::FutureExt;
+use mariner_types::ParsedFilename;
+use mariner_types::ProbedTechnicalInfo;
+use mariner_types::ProfileKind;
 use mariner_types::probe::classify_chapter;
 use mariner_types::providers::{
     ProviderCastMember, ProviderCompany, ProviderCrewMember, ProviderEpisode, ProviderGenre,
     ProviderImage, ProviderMetadata, ProviderRemoteId, ProviderTrailer,
 };
-use mariner_types::ParsedFilename;
-use mariner_types::ProbedTechnicalInfo;
-use mariner_types::ProfileKind;
-use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::ConnectOptions;
 use sqlx::SqliteConnection;
+use sqlx::sqlite::SqliteConnectOptions;
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -826,11 +826,7 @@ enum ReplyChannel {
 /// an empty `provider_id`/`provider`, and an empty string must never be stored
 /// (or seeded into the `provider_ids` registry) as if it were a real id.
 fn non_empty(value: &str) -> Option<&str> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 /// Total-ish ordering for optional `f64` values (f64 has no `Ord` — NaN-safe

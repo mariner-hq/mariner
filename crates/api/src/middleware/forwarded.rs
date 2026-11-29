@@ -113,15 +113,14 @@ where
             // rate limiter) have a real key even without a trusted proxy; a
             // trusted proxy's `X-Forwarded-For` overrides it below.
             req.extensions_mut().insert(ClientIp(peer));
-            if self.trusted_proxies.contains(&peer) {
-                if let Some(forwarded) =
+            if self.trusted_proxies.contains(&peer)
+                && let Some(forwarded) =
                     parse_forwarded_headers(req.headers(), &self.trusted_proxies, peer)
-                {
-                    req.extensions_mut().insert(ClientIp(forwarded.client_ip));
-                    req.extensions_mut().insert(ClientScheme(forwarded.scheme));
-                    if let Some(host) = forwarded.host {
-                        req.extensions_mut().insert(ClientHost(host));
-                    }
+            {
+                req.extensions_mut().insert(ClientIp(forwarded.client_ip));
+                req.extensions_mut().insert(ClientScheme(forwarded.scheme));
+                if let Some(host) = forwarded.host {
+                    req.extensions_mut().insert(ClientHost(host));
                 }
             }
         }
@@ -209,12 +208,12 @@ fn resolve_client_ip(
 mod tests {
     use super::*;
     use axum::{
+        Router,
         body::Body,
         extract::ConnectInfo,
         http::{Request, StatusCode},
         response::IntoResponse,
         routing::get,
-        Router,
     };
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
     use tower::ServiceExt;
@@ -264,7 +263,7 @@ mod tests {
     /// Handler that returns the resolved scheme (or "unknown" if absent).
     async fn echo_scheme(scheme: Option<axum::Extension<ClientScheme>>) -> impl IntoResponse {
         let s = scheme
-            .map(|ext| ext.0 .0.clone())
+            .map(|ext| ext.0.0.clone())
             .unwrap_or_else(|| "unknown".to_string());
         (StatusCode::OK, s)
     }

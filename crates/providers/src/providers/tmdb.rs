@@ -37,7 +37,7 @@ use serde::Deserialize;
 use std::time::Duration;
 
 use crate::error::ProviderError;
-use crate::http_client::{build_http_client, HttpClient};
+use crate::http_client::{HttpClient, build_http_client};
 use crate::pacing::RateLimiter;
 use crate::traits::{MatchProvider, RateLimit};
 use crate::types::{
@@ -634,10 +634,10 @@ impl TmdbProvider {
         for entry in results {
             if entry.iso_3166_1.as_deref() == Some("US") {
                 for rd in &entry.release_dates {
-                    if let Some(ref cert) = rd.certification {
-                        if !cert.is_empty() {
-                            return Some(cert.clone());
-                        }
+                    if let Some(ref cert) = rd.certification
+                        && !cert.is_empty()
+                    {
+                        return Some(cert.clone());
                     }
                 }
             }
@@ -645,10 +645,10 @@ impl TmdbProvider {
         // Fallback: any entry with a non-empty certification.
         for entry in results {
             for rd in &entry.release_dates {
-                if let Some(ref cert) = rd.certification {
-                    if !cert.is_empty() {
-                        return Some(cert.clone());
-                    }
+                if let Some(ref cert) = rd.certification
+                    && !cert.is_empty()
+                {
+                    return Some(cert.clone());
                 }
             }
         }
@@ -661,20 +661,19 @@ impl TmdbProvider {
     fn pick_tv_rating(results: &[TmdbContentRatingEntry]) -> Option<String> {
         // First pass: look for a US entry with a non-empty rating.
         for entry in results {
-            if entry.iso_3166_1.as_deref() == Some("US") {
-                if let Some(ref rating) = entry.rating {
-                    if !rating.is_empty() {
-                        return Some(rating.clone());
-                    }
-                }
+            if entry.iso_3166_1.as_deref() == Some("US")
+                && let Some(ref rating) = entry.rating
+                && !rating.is_empty()
+            {
+                return Some(rating.clone());
             }
         }
         // Fallback: any entry with a non-empty rating.
         for entry in results {
-            if let Some(ref rating) = entry.rating {
-                if !rating.is_empty() {
-                    return Some(rating.clone());
-                }
+            if let Some(ref rating) = entry.rating
+                && !rating.is_empty()
+            {
+                return Some(rating.clone());
             }
         }
         None
@@ -905,7 +904,7 @@ impl MatchProvider for TmdbProvider {
             other => {
                 return Err(ProviderError::ProviderFailure(format!(
                     "TMDb search does not support media type: {other:?}"
-                )))
+                )));
             }
         };
 

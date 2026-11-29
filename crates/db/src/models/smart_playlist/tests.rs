@@ -8,11 +8,11 @@
 
 use super::model::*;
 use super::repo::*;
+use crate::models::ModelError;
 use crate::models::browse_query::{
     Conjunction, FilterField, FilterNode, FilterOperator, FilterValue, SortKeys,
 };
-use crate::models::ModelError;
-use crate::test_support::{self, test_db, TestDb};
+use crate::test_support::{self, TestDb, test_db};
 use crate::write_actor::{SqlValue, TableName, WriteCommand};
 use crate::{SmartPlaylistId, UserId};
 use tokio::sync::oneshot;

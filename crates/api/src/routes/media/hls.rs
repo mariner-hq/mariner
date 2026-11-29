@@ -6,17 +6,17 @@
 //! - `GET /api/v1/hls/:session_id/*path` — serve `.m3u8` playlists and
 //!   `.ts` segment files from the HLS cache.
 
+use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::Response;
-use axum::Router;
+use mariner_core::ItemId;
 use mariner_core::events::EventBus;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
     HlsService, HlsSessionOptions, PlaybackRequest, PlaybackService, StreamService,
 };
-use mariner_core::ItemId;
 use serde::Deserialize;
 use std::path::PathBuf;
 use tokio::io::AsyncReadExt;
@@ -113,7 +113,7 @@ async fn start_hls_session(
         Some(_) => {
             return Err(ApiError::UnprocessableEntity(
                 "start_seconds must be a non-negative number".into(),
-            ))
+            ));
         }
         None => 0.0,
     };
@@ -330,7 +330,7 @@ pub(crate) async fn serve_hls_session_file(
             None => {
                 return Err(ApiError::TooManyRequests(
                     "too many concurrent segment readers for this HLS session".into(),
-                ))
+                ));
             }
         }
     } else {
@@ -780,11 +780,11 @@ mod tests {
         input_seconds: u64,
         lifecycle_guards: Option<(tokio::time::Duration, tokio::time::Duration)>,
     ) -> Option<HlsTestEnv> {
+        use mariner_core::LibraryType;
+        use mariner_core::ProbedTechnicalInfo;
         use mariner_core::models::technical_info::store_probe_result;
         use mariner_core::services::HlsService;
         use mariner_core::test_support;
-        use mariner_core::LibraryType;
-        use mariner_core::ProbedTechnicalInfo;
 
         let has_ffmpeg = tokio::process::Command::new("ffmpeg")
             .arg("-version")
@@ -807,7 +807,7 @@ mod tests {
         // light under parallel load. Ultrafast keeps the input generation
         // itself fast (source quality is irrelevant here).
         let input = tmp.path().join("input.mp4");
-        let gen = tokio::process::Command::new("ffmpeg")
+        let generated = tokio::process::Command::new("ffmpeg")
             .args([
                 "-y",
                 "-f",
@@ -831,7 +831,7 @@ mod tests {
             .status()
             .await
             .expect("failed to spawn ffmpeg for test input");
-        if !gen.success() {
+        if !generated.success() {
             eprintln!("skipping hls test: failed to generate test input");
             return None;
         }

@@ -35,7 +35,7 @@ use thiserror::Error;
 // Imports for the test-only recording runner (gated so production builds
 // never compile it).
 #[cfg(any(test, feature = "test-utils"))]
-use std::sync::{atomic::AtomicUsize, Arc};
+use std::sync::{Arc, atomic::AtomicUsize};
 
 /// The ffprobe binary name resolved from `PATH` by default.
 pub const FFPROBE: &str = "ffprobe";
@@ -162,7 +162,7 @@ impl SubtitleRunner for FfmpegSubtitleRunner {
             SubtitleFormat::Ass => "ass",
             SubtitleFormat::Vtt => "webvtt",
             SubtitleFormat::Unsupported => {
-                return Err(SubtitleError::UnsupportedFormat(format!("{format:?}")))
+                return Err(SubtitleError::UnsupportedFormat(format!("{format:?}")));
             }
         };
         // Select by absolute stream index (`-map 0:{n}`), NOT the per-type
@@ -287,8 +287,8 @@ pub struct ProbedSubtitleStream {
 }
 
 pub use mariner_types::subtitle::{
-    format_from_codec, format_from_extension, format_from_string, format_label, native_extension,
-    SubtitleFormat,
+    SubtitleFormat, format_from_codec, format_from_extension, format_from_string, format_label,
+    native_extension,
 };
 
 // ---------------------------------------------------------------------------

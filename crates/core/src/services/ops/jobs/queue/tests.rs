@@ -5,7 +5,7 @@ use super::{EnqueueOutcome, EnqueueRequest, QueueConfig, QueueError, QueueServic
 use crate::services::ops::jobs::{
     ExecutorRegistry, Job, JobError, JobExecutor, JobOutcome, QueuePolicy,
 };
-use crate::test_support::{now_secs, test_db, TestDb};
+use crate::test_support::{TestDb, now_secs, test_db};
 use crate::{JobId, JobStatus, WaitingReason};
 use mariner_db::models::job::{self as job_repo, Job as JobRow, NewJob};
 use std::sync::atomic::{AtomicUsize, Ordering};

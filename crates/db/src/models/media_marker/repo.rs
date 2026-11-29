@@ -1,7 +1,7 @@
 use super::model::{MarkerKind, MarkerSource, MediaMarker, NewMarker};
+use crate::ItemId;
 use crate::models::error::ModelError;
 use crate::write_actor::WriteActorHandle;
-use crate::ItemId;
 use sqlx::SqlitePool;
 
 /// Find all markers for a media item in the player's precedence order:

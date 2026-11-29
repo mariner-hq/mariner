@@ -1323,10 +1323,10 @@ impl PartyService {
             PartyChatKind::Reaction => PARTY_CHAT_REACTION_COOLDOWN,
         };
         let now = Instant::now();
-        if let Some(last) = party.chat_cooldowns.get(&actor.user_id) {
-            if now.duration_since(*last) < cooldown {
-                return Err(PartyError::ChatThrottled);
-            }
+        if let Some(last) = party.chat_cooldowns.get(&actor.user_id)
+            && now.duration_since(*last) < cooldown
+        {
+            return Err(PartyError::ChatThrottled);
         }
         let message = PartyChatMessage {
             id: party.chat_seq,

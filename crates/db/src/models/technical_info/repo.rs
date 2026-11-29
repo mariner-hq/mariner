@@ -1,6 +1,6 @@
 use super::model::{MediaAudioTrack, MediaTechnicalInfo};
-use crate::models::error::ModelError;
 use crate::ItemId;
+use crate::models::error::ModelError;
 use mariner_types::ProbedTechnicalInfo;
 use sqlx::SqlitePool;
 use std::collections::HashMap;

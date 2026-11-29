@@ -5,7 +5,7 @@
 //! fully enriched (same batch path as every item-returning surface).
 
 use crate::services::access::assert_item_visible;
-use crate::services::browse::{enrich_items, PaginatedItemsResult};
+use crate::services::browse::{PaginatedItemsResult, enrich_items};
 use crate::services::{ServiceError, Viewer};
 use crate::{ItemId, UserId};
 use mariner_db::models::favorite;

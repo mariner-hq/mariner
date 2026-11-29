@@ -296,10 +296,12 @@ mod tests {
             "the tour preference must not render as a setting"
         );
         assert_eq!(default_value(def), json!(false));
-        assert!(PROFILE_PREFERENCES
-            .iter()
-            .filter(|d| !d.hidden)
-            .all(|d| d.key != "onboarding.tour_completed"));
+        assert!(
+            PROFILE_PREFERENCES
+                .iter()
+                .filter(|d| !d.hidden)
+                .all(|d| d.key != "onboarding.tour_completed")
+        );
     }
 
     #[test]

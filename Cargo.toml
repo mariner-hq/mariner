@@ -16,6 +16,9 @@ members = [
 ]
 
 [workspace.package]
+# Rust 2024 (ADR-000). Every workspace crate inherits the edition via
+# `edition.workspace = true` so the language version can never drift per-crate.
+edition = "2024"
 # Dual MIT/Apache-2.0 (ADR-007). Every workspace crate inherits this via
 # `license.workspace = true` so the statement can never drift per-crate.
 license = "MIT OR Apache-2.0"

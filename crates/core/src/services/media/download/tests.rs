@@ -1,11 +1,11 @@
 //! Download service authorization and passthrough tests.
 
 use super::*;
+use crate::LibraryType;
 use crate::services::{CancelToken, JobContext, JobOrigin, ProgressReporter};
 use crate::test_support::{
-    insert_media_metadata, now_secs, seed_library, seed_media_item, seed_user, test_db, TestDb,
+    TestDb, insert_media_metadata, now_secs, seed_library, seed_media_item, seed_user, test_db,
 };
-use crate::LibraryType;
 use mariner_db::models::media_metadata::NewMediaMetadata;
 
 async fn seed_item(db: &TestDb, name: &str, rating: Option<&str>) -> (ItemId, tempfile::TempDir) {
@@ -100,10 +100,12 @@ async fn options_offer_the_ladder_the_original_and_codecs() {
     assert!(!options.tiers.is_empty());
     let original = options.original.expect("original metadata");
     assert_eq!(original.filename, "options.mkv");
-    assert!(options
-        .codecs
-        .iter()
-        .any(|codec| codec.video_codec == "h264"));
+    assert!(
+        options
+            .codecs
+            .iter()
+            .any(|codec| codec.video_codec == "h264")
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@
 //! Reuses the shared encoder mappings for video/audio codec selection and
 //! NVENC hardware-acceleration fallback.
 
+use crate::PartyId;
 use crate::events::{EventBus, StreamStarted};
 use crate::parental::ContentRestriction;
 use crate::services::access;
@@ -16,7 +17,6 @@ use crate::services::{
     PlaybackService, PlaybackSessionOptions, ServiceError, StreamError, StreamMetadata,
     StreamService,
 };
-use crate::PartyId;
 use crate::{ItemId, LibraryId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::{media_item, technical_info};
@@ -30,10 +30,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use thiserror::Error;
-use tokio::sync::{watch, Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore, watch};
 
 mod lifecycle;
-use lifecycle::{reader_key, SessionShareKey, ShareScope, SourceIdentity};
+use lifecycle::{SessionShareKey, ShareScope, SourceIdentity, reader_key};
 
 // The API boundary may not depend on `mariner-media` directly, so the HLS
 // session-path guard is re-exported here for the route layer.
@@ -373,10 +373,10 @@ const END_RUNWAY_S: f64 = 1.0;
 /// A missing/absent video end falls back to the container clamp.
 fn clamp_session_start(start: f64, probed_duration: f64, video_end: Option<f64>) -> f64 {
     let mut capped = start.min(probed_duration);
-    if start >= probed_duration - NEAR_END_ANCHOR_GUARD_S {
-        if let Some(video_end) = video_end {
-            capped = capped.min((video_end - END_RUNWAY_S).max(0.0));
-        }
+    if start >= probed_duration - NEAR_END_ANCHOR_GUARD_S
+        && let Some(video_end) = video_end
+    {
+        capped = capped.min((video_end - END_RUNWAY_S).max(0.0));
     }
     capped
 }
@@ -1622,8 +1622,7 @@ impl HlsService {
                                 )
                                 .await,
                             )
-                        {
-                            if let Some((up, gp)) = resume_suspended_transcode(
+                            && let Some((up, gp)) = resume_suspended_transcode(
                                 &sessions_registry,
                                 &bg_session_id,
                                 &global_sem,
@@ -1634,7 +1633,6 @@ impl HlsService {
                                 user_permit = Some(up);
                                 permit = Some(gp);
                             }
-                        }
                         continue;
                     }
                     _ = reader_check.tick() => {
@@ -1757,14 +1755,14 @@ impl HlsService {
                 // container's counted memory drops immediately (the pages were
                 // reclaimable but nothing was dropping them).
                 mariner_media::util::drop_dir_page_cache(&bg_session_dir).await;
-                if let Err(e) = tokio::fs::remove_dir_all(&bg_session_dir).await {
-                    if e.kind() != std::io::ErrorKind::NotFound {
-                        tracing::warn!(
-                            session_id = %bg_session_id,
-                            error = %e,
-                            "failed to clean up HLS session dir"
-                        );
-                    }
+                if let Err(e) = tokio::fs::remove_dir_all(&bg_session_dir).await
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    tracing::warn!(
+                        session_id = %bg_session_id,
+                        error = %e,
+                        "failed to clean up HLS session dir"
+                    );
                 }
                 // The transcode read the whole source (or a long prefix); evict
                 // its pages from the cgroup's file cache so an evening of
@@ -2484,14 +2482,14 @@ impl HlsService {
     async fn remove_session_dir(&self, session_id: &str) {
         if let Some(dir) = self.session_dir(session_id) {
             mariner_media::util::drop_dir_page_cache(&dir).await;
-            if let Err(e) = tokio::fs::remove_dir_all(&dir).await {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    tracing::warn!(
-                        session_id = %session_id,
-                        error = %e,
-                        "failed to remove HLS session dir on end"
-                    );
-                }
+            if let Err(e) = tokio::fs::remove_dir_all(&dir).await
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(
+                    session_id = %session_id,
+                    error = %e,
+                    "failed to remove HLS session dir on end"
+                );
             }
         }
         lock_unpoisoned(&self.segment_readers).remove(session_id);
@@ -2578,14 +2576,13 @@ impl HlsService {
         // is cut off within THEIR window, not the room's).
         {
             let sessions = lock_unpoisoned(&self.sessions);
-            if let Some(entry) = sessions.get(session_id) {
-                if entry
+            if let Some(entry) = sessions.get(session_id)
+                && entry
                     .last_grant_check
                     .get(user_id.as_str())
                     .is_some_and(|t| t.elapsed() < GRANT_RECHECK_INTERVAL)
-                {
-                    return true;
-                }
+            {
+                return true;
             }
         }
         let allowed = access::can_access_library(pool, false, user_id, &library_id)
@@ -2595,12 +2592,10 @@ impl HlsService {
         // (revoked grant) must not be hidden for the rest of the window — the
         // stale timestamp makes every subsequent request re-check, so the
         // session is cut off instead of being served once per window.
-        if allowed {
-            if let Some(entry) = lock_unpoisoned(&self.sessions).get_mut(session_id) {
-                entry
-                    .last_grant_check
-                    .insert(user_id.to_string(), std::time::Instant::now());
-            }
+        if allowed && let Some(entry) = lock_unpoisoned(&self.sessions).get_mut(session_id) {
+            entry
+                .last_grant_check
+                .insert(user_id.to_string(), std::time::Instant::now());
         }
         allowed
     }
@@ -4500,10 +4495,12 @@ mod tests {
             register_test_guest_session(&service, &session_id, "tok-a", &test_library_id()).await;
 
         // A foreign token cannot end the session (reported as not found).
-        assert!(service
-            .end_guest_session(&session_id, "tok-b")
-            .await
-            .is_err());
+        assert!(
+            service
+                .end_guest_session(&session_id, "tok-b")
+                .await
+                .is_err()
+        );
         assert!(
             service.guest_session_owner(&session_id, "tok-a").await,
             "the foreign end attempt must not remove the session"

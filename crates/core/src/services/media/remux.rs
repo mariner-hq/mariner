@@ -37,8 +37,8 @@ use async_trait::async_trait;
 pub use mariner_media::remux::{FfmpegRemuxRunner, RemuxRunError, RemuxRunner};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
@@ -653,25 +653,25 @@ impl RemuxService {
         entry: Arc<InFlightRemux>,
         permit: tokio::sync::OwnedSemaphorePermit,
     ) {
-        if let Some(parent) = target.parent() {
-            if let Err(e) = tokio::fs::create_dir_all(parent).await {
-                tracing::error!(
-                    path = %parent.display(),
-                    error = %e,
-                    "failed to create remux dir"
-                );
-                self.settle_remux_run(
-                    &target,
-                    &entry,
-                    Err(RemuxError::Io(format!(
-                        "failed to create remux dir {}: {e}",
-                        parent.display()
-                    ))),
-                )
-                .await;
-                drop(permit);
-                return;
-            }
+        if let Some(parent) = target.parent()
+            && let Err(e) = tokio::fs::create_dir_all(parent).await
+        {
+            tracing::error!(
+                path = %parent.display(),
+                error = %e,
+                "failed to create remux dir"
+            );
+            self.settle_remux_run(
+                &target,
+                &entry,
+                Err(RemuxError::Io(format!(
+                    "failed to create remux dir {}: {e}",
+                    parent.display()
+                ))),
+            )
+            .await;
+            drop(permit);
+            return;
         }
         let result = self
             .runner

@@ -16,8 +16,8 @@ use crate::events::{DomainEvent, EventSubscriber};
 use crate::services::ActivityFeedService;
 use async_trait::async_trait;
 use serde_json::Value;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Bounded decoupling channel between `handle` and the DB worker — a
 /// stalled worker drops the newest entries instead of letting memory grow

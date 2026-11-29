@@ -378,9 +378,11 @@ async fn visible_album_reads_include_album_after_the_library_is_granted() {
         .expect("granted");
     assert_eq!(albums.len(), 1);
     assert_eq!(albums[0].id, album);
-    assert!(find_by_id_visible(&db.pool, album, None, Some(&allowed))
-        .await
-        .is_ok());
+    assert!(
+        find_by_id_visible(&db.pool, album, None, Some(&allowed))
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]

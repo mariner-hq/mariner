@@ -1,6 +1,6 @@
 //! Manifest parsing and validation.
 
-use super::{contract, ThemeError, ThemeManifest};
+use super::{ThemeError, ThemeManifest, contract};
 use serde_json;
 
 /// Parse and validate a theme package. Public because uploaded manifests and
@@ -31,12 +31,12 @@ pub fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
             "name must be 1–120 characters".to_owned(),
         ));
     }
-    if let Some(description) = &manifest.description {
-        if description.chars().count() > 280 {
-            return Err(ThemeError::Invalid(
-                "description must be at most 280 characters".to_owned(),
-            ));
-        }
+    if let Some(description) = &manifest.description
+        && description.chars().count() > 280
+    {
+        return Err(ThemeError::Invalid(
+            "description must be at most 280 characters".to_owned(),
+        ));
     }
     if let Some(parent) = manifest.extends.as_deref() {
         if !is_valid_id(parent) || parent.len() > contract().limits.id_bytes {

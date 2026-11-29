@@ -100,25 +100,25 @@ impl SubtitleService {
                 // Native text conversion first — no ffmpeg for SRT/ASS files.
                 // The parse is CPU-bound; the file read is async, the convert
                 // runs on the blocking pool.
-                if matches!(format, SubtitleFormat::Srt | SubtitleFormat::Ass) {
-                    if let Ok(text) = tokio::fs::read_to_string(&source).await {
-                        let converted = tokio::task::spawn_blocking(move || {
-                            mariner_subtitles::to_webvtt(format, &text)
-                        })
-                        .await
-                        .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?;
-                        if let Ok(vtt) = converted {
-                            tokio::fs::write(&output, vtt)
-                                .await
-                                .map_err(|e| SubtitleServiceError::IoError(e.to_string()))?;
-                            subtitle::mark_converted(
-                                self.wa()?,
-                                track.id.clone(),
-                                &output.to_string_lossy(),
-                            )
-                            .await?;
-                            return Ok(ServedSubtitle { path: output });
-                        }
+                if matches!(format, SubtitleFormat::Srt | SubtitleFormat::Ass)
+                    && let Ok(text) = tokio::fs::read_to_string(&source).await
+                {
+                    let converted = tokio::task::spawn_blocking(move || {
+                        mariner_subtitles::to_webvtt(format, &text)
+                    })
+                    .await
+                    .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?;
+                    if let Ok(vtt) = converted {
+                        tokio::fs::write(&output, vtt)
+                            .await
+                            .map_err(|e| SubtitleServiceError::IoError(e.to_string()))?;
+                        subtitle::mark_converted(
+                            self.wa()?,
+                            track.id.clone(),
+                            &output.to_string_lossy(),
+                        )
+                        .await?;
+                        return Ok(ServedSubtitle { path: output });
                     }
                 }
                 // Fallback: ffmpeg (container extraction / unusual sources).
@@ -241,10 +241,9 @@ impl SubtitleService {
                 if let Ok(Some(fresh)) =
                     subtitle::find_by_id_and_item(&this.pool, track_id.clone(), item_id.clone())
                         .await
+                    && fresh.converted_path.is_some()
                 {
-                    if fresh.converted_path.is_some() {
-                        continue;
-                    }
+                    continue;
                 }
                 if this.create_cache_dir(item_id.clone()).await.is_err() {
                     continue;

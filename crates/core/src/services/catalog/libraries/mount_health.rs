@@ -729,10 +729,12 @@ mod tests {
         assert!(matches!(first, Err(MountError::Offline { .. })));
         let status = health.status(&library).expect("status recorded");
         assert_eq!(status.state, MountState::Offline);
-        assert!(status
-            .last_error
-            .as_deref()
-            .is_some_and(|message| message.contains("timed out")));
+        assert!(
+            status
+                .last_error
+                .as_deref()
+                .is_some_and(|message| message.contains("timed out"))
+        );
         assert!(status.next_probe_at.is_some());
         assert_eq!(probe.started.load(Ordering::SeqCst), 1);
 

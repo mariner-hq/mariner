@@ -1,8 +1,8 @@
 //! DB-backed catalog and viewer resolution.
 
 use super::{
-    boot::render_boot_script, default_theme_id, parse_manifest, ResolvedTheme, ThemeError,
-    ThemeRegistry, ThemeSource, ThemeSummary,
+    ResolvedTheme, ThemeError, ThemeRegistry, ThemeSource, ThemeSummary, boot::render_boot_script,
+    default_theme_id, parse_manifest,
 };
 use crate::profile::ProfileKind;
 use crate::{Profile, ProfileId, UserId};
@@ -309,12 +309,11 @@ impl ThemeService {
             }
         }
 
-        if let Some(id) = persona_preset(kind) {
-            if registry.get(id).is_some() {
-                if let Ok(theme) = registry.resolve(Some(id)) {
-                    return Ok(theme);
-                }
-            }
+        if let Some(id) = persona_preset(kind)
+            && registry.get(id).is_some()
+            && let Ok(theme) = registry.resolve(Some(id))
+        {
+            return Ok(theme);
         }
 
         let default = registry.default_id();
@@ -424,10 +423,10 @@ impl ThemeService {
             if row.id == id {
                 continue;
             }
-            if let Ok(theme) = parse_manifest(&row.manifest_json) {
-                if theme.extends.as_deref() == Some(id) {
-                    return Err(ThemeError::InUse(id.to_owned()));
-                }
+            if let Ok(theme) = parse_manifest(&row.manifest_json)
+                && theme.extends.as_deref() == Some(id)
+            {
+                return Err(ThemeError::InUse(id.to_owned()));
             }
         }
         let active = theme_model::active_id(&self.pool).await?;

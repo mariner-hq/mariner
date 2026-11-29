@@ -18,7 +18,7 @@ use serde::Deserialize;
 use super::super::error::SubtitleProviderError;
 use super::super::traits::SubtitleProvider;
 use super::super::types::{SubtitleCandidate, SubtitleQuery};
-use crate::http_client::{build_http_client, build_untrusted_download_client, HttpClient};
+use crate::http_client::{HttpClient, build_http_client, build_untrusted_download_client};
 use crate::traits::RateLimit;
 
 /// Default OpenSubtitles REST base URL.
