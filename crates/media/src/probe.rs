@@ -920,7 +920,7 @@ mod tests {
         });
         // Wait for the script to install its trap and publish its pid.
         let mut pid = None;
-        for _ in 0..100 {
+        for _ in 0..500 {
             if let Ok(text) = tokio::fs::read_to_string(&pid_file).await {
                 pid = text.trim().parse::<u32>().ok();
                 if pid.is_some() {
@@ -966,7 +966,7 @@ mod tests {
             probe_file_managed(&script, &source, &cancel, Duration::from_millis(150)).await
         });
         let mut pid = None;
-        for _ in 0..100 {
+        for _ in 0..500 {
             if let Ok(text) = tokio::fs::read_to_string(&pid_file).await {
                 pid = text.trim().parse::<u32>().ok();
                 if pid.is_some() {

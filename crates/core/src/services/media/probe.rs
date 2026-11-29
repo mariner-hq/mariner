@@ -1496,8 +1496,21 @@ mod tests {
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        let recovered = queue.get(&job.id).await.expect("job row");
+        // The row can be written before the queue finalizes the job status;
+        // poll for the terminal status rather than assuming the two are
+        // synchronous.
+        let recovered = loop {
+            let row = queue.get(&job.id).await.expect("job row");
+            if row.status == crate::JobStatus::Succeeded {
+                break row;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "recovered probe never reached Succeeded: {:?}",
+                row.status
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
         assert_eq!(recovered.interruptions, 1);
-        assert_eq!(recovered.status, crate::JobStatus::Succeeded);
     }
 }
