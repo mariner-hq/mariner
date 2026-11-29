@@ -14,7 +14,7 @@ import { strings } from "@/lib/strings";
  *  background change (the color animation owns the text color). */
 function PartyIconTrigger({ children }: { children: ReactNode }) {
   return (
-    <span className="party-breathe relative flex h-10 w-10 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors hover:border-white/10 hover:bg-white/10 hover:text-on-surface">
+    <span className="party-breathe relative flex h-10 w-10 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors chrome-hover-border chrome-hover hover:text-on-surface">
       {children}
     </span>
   );

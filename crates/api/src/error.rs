@@ -14,7 +14,8 @@ use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{
     ActivityFeedError, BackupError, DownloadServiceError, EnrichmentError, HlsServiceError,
     MarkerServiceError, PartyError, QueueError, RemuxError, ScheduleError, ServiceError,
-    SettingsError, StreamError, SubtitleServiceError, TrickplayServiceError, WebhookError,
+    SettingsError, StreamError, SubtitleServiceError, ThemeError, TrickplayServiceError,
+    WebhookError,
 };
 use mariner_core::ModelError;
 use mariner_core::TranscodeError;
@@ -400,6 +401,31 @@ impl From<WebhookError> for ApiError {
             WebhookError::InvalidUrl(_) => ApiError::UnprocessableEntity(e.to_string()),
             WebhookError::InvalidEventTypes => ApiError::UnprocessableEntity(e.to_string()),
             WebhookError::Repository(inner) => ApiError::Model(inner),
+        }
+    }
+}
+
+impl From<ThemeError> for ApiError {
+    fn from(e: ThemeError) -> Self {
+        match e {
+            ThemeError::Unknown(id) => ApiError::NotFound(format!("theme not found: {id}")),
+            ThemeError::Builtin(id) => {
+                ApiError::Conflict(format!("built-in theme cannot be modified: {id}"))
+            }
+            ThemeError::Active(id) => {
+                ApiError::Conflict(format!("active theme cannot be deleted: {id}"))
+            }
+            ThemeError::InUse(id) => {
+                ApiError::Conflict(format!("theme is extended by another package: {id}"))
+            }
+            ThemeError::Repository(inner) => ApiError::Model(inner),
+            ThemeError::Unavailable => {
+                ApiError::ServiceUnavailable("theme writes are unavailable".to_owned())
+            }
+            ThemeError::UnsupportedSchema { .. }
+            | ThemeError::Invalid(_)
+            | ThemeError::Cycle(_)
+            | ThemeError::UnknownParent { .. } => ApiError::UnprocessableEntity(e.to_string()),
         }
     }
 }

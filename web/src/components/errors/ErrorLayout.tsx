@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { WavePattern } from "@/components/WavePattern";
 import { strings } from "@/lib/strings";
 
@@ -39,7 +39,7 @@ export function ErrorLayout({
 export function ErrorBrand() {
   return (
     <span className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
-      <MarinerLogo size={28} aria-hidden="true" />
+      <MarinerMark size={28} aria-hidden="true" />
       {strings.brand.name}
     </span>
   );

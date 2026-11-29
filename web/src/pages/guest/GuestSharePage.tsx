@@ -5,7 +5,7 @@ import { PosterCard } from "@/components/media/PosterCard";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Button } from "@/components/ui/Button";
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { WavePattern } from "@/components/WavePattern";
 import { GuestFrame } from "@/features/guest/components/GuestFrame";
 import { GuestLibraryGrid } from "@/features/guest/components/GuestLibraryGrid";
@@ -86,7 +86,7 @@ export function GuestSharePage() {
         </div>
         <div className="z-10 flex flex-1 flex-col items-center justify-center gap-6 p-6 text-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-full border border-outline-variant/50 bg-primary-container text-accent-sea-glass">
-            <MarinerLogo size={40} aria-hidden="true" />
+            <MarinerMark size={40} aria-hidden="true" />
           </div>
           <div>
             <h1 className="text-headline-lg font-headline-lg text-on-surface">

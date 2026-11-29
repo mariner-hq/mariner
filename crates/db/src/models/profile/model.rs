@@ -12,6 +12,8 @@ pub struct Profile {
     pub kind: ProfileKind,
     /// Built-in avatar key; `None` renders initials.
     pub avatar_key: Option<String>,
+    /// Per-user theme override; `None` = persona preset / system default.
+    pub theme_id: Option<String>,
     /// Admin-set content ceiling; `None` = unrestricted.
     pub max_content_rating: Option<String>,
     pub created_at: i64,
@@ -25,6 +27,8 @@ pub struct NewProfile {
     pub display_name: String,
     pub kind: ProfileKind,
     pub avatar_key: Option<String>,
+    /// Optional per-user theme override; account creation leaves it unset.
+    pub theme_id: Option<String>,
     pub max_content_rating: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,

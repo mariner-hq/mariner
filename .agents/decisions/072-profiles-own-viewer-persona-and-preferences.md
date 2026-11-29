@@ -31,12 +31,12 @@ ceiling, and the preference registry.
    `user_id` because the relationship is 1:1 — re-keying them to
    `profile_id` buys nothing today. The middleware derives the profile from
    the same session JOIN (`sessions → users → profiles`).
-3. **`kind` is an admin-set persona flag**, not an authorization input.
-   `standard | kid | grandparent`. MAR-155 declares the type and the admin
-   ability to set it; it does **not** change rendering — persona-specific
-   shells and layout are deferred (MAR-081 / MAR-089). `kind` and
-   `max_content_rating` are admin-only; the owner may edit only their
-   display name and avatar.
+3. **`kind` is an admin-set persona preset**, not an authorization input.
+   `standard | kid | grandparent`. It selects the built-in persona theme pack
+   (ADR-089); a user may override the visual package with `profiles.theme_id`,
+   but persona policy (e.g. rating visibility) still applies. `kind` and
+   `max_content_rating` are admin-only; the owner may edit their display name,
+   avatar, and theme choice.
 4. **Profiles never grant or restrict access by themselves.** The content
    ceiling is enforced by the existing parental pushdown; preferences are
    presentation/UX state and are **never an authorization input**. Access
@@ -73,6 +73,11 @@ types and validators (`profile.rs`, `preferences.rs`, `services/profile.rs`,
 `models/profile/*`, `models/profile_preference.rs`) across the new
 `mariner-types`/`mariner-db`/`mariner-core` boundaries. The decision is
 otherwise unchanged.
+
+**Amendment (2026-11-28):** `profiles.theme_id` is a nullable per-user theme
+override (ADR-089). It is presentation only, resolved before the persona preset
+and the server default; persona policy still applies. The owner may set it via
+`PUT /api/v1/me/theme`.
 
 ## Enforcement
 

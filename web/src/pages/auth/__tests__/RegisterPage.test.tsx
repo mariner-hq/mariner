@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { RegisterPage } from "../RegisterPage";
 import { renderWithProvider } from "@/test/render-page";
@@ -8,29 +8,26 @@ vi.mock("@/hooks/use-auth", () => ({
   useRegister: vi.fn(),
 }));
 
-const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
-
-// The page calls useNavigate on successful registration — no router context
-// needed in tests.
-import type * as TanStackRouter from "@tanstack/react-router";
-
-vi.mock("@tanstack/react-router", async (importOriginal) => {
-  const actual = await importOriginal<typeof TanStackRouter>();
-  return { ...actual, useNavigate: () => navigateMock };
-});
-
 import { useRegister } from "@/hooks/use-auth";
 
 const registerMock = vi.mocked(useRegister);
+const assignMock = vi.fn();
+let originalLocation: Location;
 
 describe("RegisterPage", () => {
   beforeEach(() => {
-    navigateMock.mockReset();
+    assignMock.mockReset();
+    originalLocation = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { assign: assignMock } });
     registerMock.mockReturnValue({
       mutateAsync: vi.fn(),
       isPending: false,
       error: null,
     } as never);
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
   });
 
   it("renders the registration form with its title, reassurance, and local-auth note", () => {
@@ -99,6 +96,6 @@ describe("RegisterPage", () => {
     expect(form).not.toBeNull();
     if (form) fireEvent.submit(form);
 
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/setup" }));
+    await waitFor(() => expect(assignMock).toHaveBeenCalledWith("/setup"));
   });
 });

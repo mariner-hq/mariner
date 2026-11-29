@@ -15,6 +15,11 @@
     />
   </head>
   <body>
+    <!-- Render-blocking, same-origin: applies the active theme's CSS variables
+         and layout roles before first paint. It must execute before the SPA
+         module, but lives in the body so the module/preload links in <head>
+         are discovered in parallel. -->
+    <script src="/api/v1/theme/boot.js"></script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

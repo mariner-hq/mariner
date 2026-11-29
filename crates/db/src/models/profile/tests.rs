@@ -30,6 +30,7 @@ async fn a_second_profile_for_the_same_account_is_rejected() {
             display_name: "Other".to_owned(),
             kind: ProfileKind::Kid,
             avatar_key: None,
+            theme_id: None,
             max_content_rating: None,
             created_at: now,
             updated_at: now,

@@ -83,7 +83,7 @@ export function AuthField({ id, label, icon, labelAction, invalid, className, ..
         {labelAction}
       </div>
       <div className="input-ring relative rounded-sm transition-shadow duration-200">
-        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant/70">
+        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant">
           {icon}
         </span>
         <input
@@ -92,7 +92,7 @@ export function AuthField({ id, label, icon, labelAction, invalid, className, ..
           type={resolvedType}
           aria-invalid={invalid}
           className={cn(
-            "w-full rounded-sm border border-outline-variant/50 bg-surface-container py-3 pl-10 pr-4 text-body-lg text-on-surface placeholder:text-on-surface-variant/50 transition-colors focus:border-transparent focus:outline-none",
+            "w-full rounded-sm border border-outline-variant bg-surface-container py-3 pl-10 pr-4 text-body-lg text-on-surface placeholder:text-on-surface-variant transition-colors focus:border-transparent focus:outline-none",
             isPassword && "pr-10",
             invalid && "border-error/60 focus:border-error",
             className,
@@ -103,7 +103,7 @@ export function AuthField({ id, label, icon, labelAction, invalid, className, ..
             type="button"
             aria-label={visible ? strings.auth.hidePassword : strings.auth.showPassword}
             onClick={() => setVisible((value) => !value)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant/70 transition-colors hover:text-on-surface"
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant transition-colors hover:text-on-surface"
           >
             {visible ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
           </button>

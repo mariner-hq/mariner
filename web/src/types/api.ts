@@ -487,6 +487,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/themes/engine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the theming-engine kill switch. */
+        get: operations["get_engine"];
+        /** Toggle the theming-engine kill switch. */
+        put: operations["set_engine"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/themes/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import (or replace) an uploaded theme package. */
+        post: operations["import_theme"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/themes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an uploaded package (built-ins and the active package are refused). */
+        delete: operations["delete_theme"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/themes/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Activate one package server-wide. */
+        put: operations["activate_theme"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/trickplay/generate": {
         parameters: {
             query?: never;
@@ -2192,6 +2261,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/theme": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the caller's per-user theme override. */
+        put: operations["set_theme"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/parties": {
         parameters: {
             query?: never;
@@ -3222,6 +3308,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/theme/boot.js": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Render-blocking boot script: applies the resolved package's CSS variables
+         *     and layout attributes to `<html>` before the first paint, then exposes the
+         *     manifest on `window.__MARINER_THEME__` for the SPA.
+         * @description Served as a separate same-origin resource (not inline) so the strict CSP
+         *     stays intact. `no-store` keeps a theme change effective on the next load.
+         */
+        get: operations["theme_boot_script"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/themes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The catalog of available theme packages. */
+        get: operations["list_themes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users": {
         parameters: {
             query?: never;
@@ -3584,6 +3710,8 @@ export interface components {
             name: string;
             path: string;
         };
+        /** @enum {string} */
+        CardShape: "poster" | "landscape";
         /** @description Lightweight cast reference for embedding in item responses. */
         CastSummary: {
             /** Format: int64 */
@@ -3620,6 +3748,8 @@ export interface components {
             body: string;
             kind: components["schemas"]["ChatKindDto"];
         };
+        /** @enum {string} */
+        ChromeMode: "glass" | "flat";
         /** @description Request body for clearing a manual override (DELETE). */
         ClearOverrideRequest: {
             /** @description One of the supported override fields (title, year, overview, runtime, poster_url). */
@@ -3655,6 +3785,8 @@ export interface components {
             name: string;
             slug?: string | null;
         };
+        /** @enum {string} */
+        ContentWidth: "wide" | "boxed";
         /** @description Transport-control action (any participant, last writer wins). */
         ControlAction: {
             /** @enum {string} */
@@ -3728,6 +3860,8 @@ export interface components {
             name: string;
             person_id: string;
         };
+        /** @enum {string} */
+        Density: "compact" | "comfortable" | "spacious";
         /** @description A media folder found on the server filesystem during setup. */
         DetectedFolderResponse: {
             /**
@@ -3956,6 +4090,8 @@ export interface components {
             show_id: string;
             show_name?: string | null;
         };
+        /** @enum {string} */
+        FocusMode: "subtle" | "bold";
         /** @description Body for the manual trickplay generation trigger (admin action). */
         GenerateTrickplayRequest: {
             /** @description Restrict the pass to one library; absent/null = every library. */
@@ -4047,6 +4183,8 @@ export interface components {
             /** @description Always "ok" when the server is healthy. */
             status: string;
         };
+        /** @enum {string} */
+        HeroMode: "cinema" | "simple" | "none";
         /**
          * @description Response body for a newly-created HLS session (the 200 body of
          *     `GET /items/{id}/hls`).
@@ -4151,6 +4289,11 @@ export interface components {
              * @description Width in pixels, when the provider reports it.
              */
             width?: number | null;
+        };
+        /** @description A complete theme manifest submitted by the admin. */
+        ImportThemeRequest: {
+            /** @description The schema-1 manifest; validation happens server-side. */
+            manifest: components["schemas"]["ThemeManifest"];
         };
         /** @description A media item with its effective metadata merged in. */
         ItemResponse: {
@@ -4718,6 +4861,16 @@ export interface components {
             /** Format: int64 */
             watched_seconds: number;
         };
+        /** @enum {string} */
+        MotionMode: "full" | "reduced";
+        /**
+         * @description The closed layout vocabulary. The enums make an invalid token a parse
+         *     error instead of a runtime string check.
+         * @enum {string}
+         */
+        NavRole: "rail" | "top" | "tiles" | "bottom";
+        /** @enum {string} */
+        NavSet: "full" | "simple" | "kid";
         /**
          * @description One page of the unified needs-review list (Issue 6) — the health page's
          *     Movies / TV Shows columns. Exactly one of `items` / `shows` is populated
@@ -5027,6 +5180,8 @@ export interface components {
              *     profile owner.
              */
             max_content_rating?: string | null;
+            /** @description Per-user theme override; null = persona preset / system default. */
+            theme_id?: string | null;
             /** Format: int64 */
             updated_at: number;
         };
@@ -5300,6 +5455,10 @@ export interface components {
         };
         SetLibrariesRequest: {
             library_ids: string[];
+        };
+        /** @description Toggle the kill switch. */
+        SetThemeEngineRequest: {
+            enabled: boolean;
         };
         /** @description Result of a successful set/reset. */
         SettingAppliedResponse: {
@@ -5664,6 +5823,8 @@ export interface components {
             uptime_seconds: number;
             version: string;
         };
+        /** @enum {string} */
+        TargetSize: "standard" | "large";
         /**
          * @description A media item's probed technical data: the summary row plus
          *     audio and subtitle tracks.
@@ -5709,6 +5870,70 @@ export interface components {
             video_frame_rate?: number | null;
             video_pix_fmt?: string | null;
             video_profile?: string | null;
+        };
+        /** @description A partial capability set; missing values inherit from the parent package. */
+        ThemeCapabilitiesPatch: {
+            showRatingText?: boolean | null;
+        };
+        /** @description The admin kill switch state. */
+        ThemeEngineResponse: {
+            /** @description False pins every viewer to the built-in default package. */
+            enabled: boolean;
+        };
+        /**
+         * @description A partial layout, exactly as a package authors it. Missing roles inherit
+         *     from the parent package (or the defaults), which is what the client
+         *     resolver previews.
+         */
+        ThemeLayoutPatch: {
+            cards?: null | components["schemas"]["CardShape"];
+            chrome?: null | components["schemas"]["ChromeMode"];
+            content?: null | components["schemas"]["ContentWidth"];
+            density?: null | components["schemas"]["Density"];
+            focus?: null | components["schemas"]["FocusMode"];
+            hero?: null | components["schemas"]["HeroMode"];
+            motion?: null | components["schemas"]["MotionMode"];
+            nav?: null | components["schemas"]["NavRole"];
+            navSet?: null | components["schemas"]["NavSet"];
+            targets?: null | components["schemas"]["TargetSize"];
+            typeScale?: null | components["schemas"]["TypeScale"];
+        };
+        /**
+         * @description A raw theme package as authored on disk. `layout` and `capabilities` are
+         *     optional so a package can inherit them through `extends`.
+         */
+        ThemeManifest: {
+            capabilities?: null | components["schemas"]["ThemeCapabilitiesPatch"];
+            /** @description Optional admin-only, sanitized power-CSS layer (scoped to the package). */
+            css?: string | null;
+            description?: string | null;
+            extends?: string | null;
+            id: string;
+            layout?: null | components["schemas"]["ThemeLayoutPatch"];
+            name: string;
+            /** Format: int32 */
+            schema: number;
+            tokens?: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * @description Where a package came from.
+         * @enum {string}
+         */
+        ThemeSourceResponse: "builtin" | "upload";
+        /** @description One built-in (or uploaded) theme package in the catalog. */
+        ThemeSummaryResponse: {
+            /** @description True for the server-wide active package. */
+            active: boolean;
+            /** @description Optional one-line description. */
+            description?: string | null;
+            /** @description Stable theme id (e.g. `mariner-dark`). */
+            id: string;
+            /** @description Human-readable name. */
+            name: string;
+            /** @description `builtin` or `upload`. */
+            source: components["schemas"]["ThemeSourceResponse"];
         };
         /** @description One most-watched title in the admin watch-stats breakdown. */
         TopTitleResponse: {
@@ -5848,6 +6073,8 @@ export interface components {
             episodes: components["schemas"]["ItemResponse"][];
             season: components["schemas"]["SeasonResponse"];
         };
+        /** @enum {string} */
+        TypeScale: "standard" | "large";
         /** @description Body for `POST /admin/duplicates/undo`. */
         UndoDuplicateResolutionRequest: {
             group_key: string;
@@ -5891,6 +6118,14 @@ export interface components {
         /** @description The body for `PUT /api/v1/settings/{key}`. */
         UpdateSettingRequest: {
             value: unknown;
+        };
+        /**
+         * @description Choose the caller's own appearance theme. `null` clears the override and
+         *     falls back to the persona preset / system default.
+         */
+        UpdateThemeRequest: {
+            /** @description Catalog theme id, or `null` to use the persona/system default. */
+            theme_id?: string | null;
         };
         /**
          * @description Body for `PUT /users/{id}`. `display_name`, `is_admin`, `max_content_rating`
@@ -7208,6 +7443,289 @@ export interface operations {
                 };
             };
             /** @description No metadata providers configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_engine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Engine state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThemeEngineResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_engine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetThemeEngineRequest"];
+            };
+        };
+        responses: {
+            /** @description Engine state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThemeEngineResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme writes unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    import_theme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportThemeRequest"];
+            };
+        };
+        responses: {
+            /** @description Theme imported */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThemeSummaryResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Reserved built-in id */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid manifest */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme writes unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_theme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Theme deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown theme */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Built-in, active, or extended-by-another theme */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme writes unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    activate_theme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Theme activated */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown theme */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme cannot be resolved */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Theme writes unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -12101,6 +12619,60 @@ export interface operations {
             };
         };
     };
+    set_theme: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateThemeRequest"];
+            };
+        };
+        responses: {
+            /** @description Theme selection saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Profile not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown or unresolvable theme */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Database failure */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_parties: {
         parameters: {
             query?: never;
@@ -14925,6 +15497,67 @@ export interface operations {
             };
             /** @description Admin only */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    theme_boot_script: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JavaScript that applies the active theme */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/javascript": unknown;
+                };
+            };
+            /** @description Active theme could not be resolved */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_themes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available theme packages */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThemeSummaryResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Database failure */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

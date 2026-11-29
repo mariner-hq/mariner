@@ -91,6 +91,7 @@ export const strings = {
       settings: "Settings",
       help: "Help",
     },
+    primaryNav: "Primary navigation",
     profile: {
       menuLabel: "Profile menu",
       signOut: "Sign out",
@@ -103,9 +104,21 @@ export const strings = {
     loading: "Loading your profile…",
     sections: {
       profile: "Profile",
+      appearance: "Appearance",
       activity: "Activity",
       accessibility: "Accessibility",
       security: "Security",
+    },
+    appearance: {
+      theme: "Theme",
+      systemDefault: "System default",
+      loading: "Loading themes…",
+      engineDisabled: (themeName: string | null) =>
+        themeName
+          ? `${themeName} is saved, but it won't apply until an administrator re-enables theming.`
+          : "You're seeing the built-in default until an administrator re-enables theming.",
+      saveError: "Couldn't save your theme.",
+      loadError: "Couldn't load themes.",
     },
     kinds: {
       standard: "Standard",
@@ -807,6 +820,7 @@ export const strings = {
       devices: "Devices",
       tasks: "Scheduled tasks",
       health: "Media health",
+      appearance: "Appearance",
     },
     /** Group labels for the admin rail (desktop sidebar navigation). */
     navGroups: {
@@ -1020,6 +1034,37 @@ export const strings = {
       deleteLabel: (url: string) => `Delete ${url}`,
       empty: "No webhooks",
       emptyBody: "Add an endpoint to receive domain events.",
+    },
+    appearance: {
+      title: "Appearance",
+      body: "Choose the server theme, or import a theme package. A theme controls colour, type, density, navigation, and layout.",
+      current: "Current theme",
+      engineTitle: "Theming engine",
+      engineBody:
+        "When off, every viewer is pinned to the built-in default and per-user/persona packages are ignored.",
+      builtin: "Built-in",
+      upload: "Uploaded",
+      active: "Active",
+      activate: "Activate",
+      activating: "Activating…",
+      deleteNamed: (name: string) => `Delete ${name}`,
+      deleting: "Deleting…",
+      import: "Import theme",
+      importing: "Importing…",
+      importHint: "Select a schema-1 theme JSON file.",
+      previewing: "Previewing",
+      resetPreview: "Stop preview",
+      previewExtended: "This package extends another theme; activate it to see it.",
+      previewError: "That file is not a valid theme package.",
+      fileTooLarge: "That file is too large (max 64 KB).",
+      imported: "Theme imported.",
+      empty: "No themes",
+      emptyBody: "The default theme is always available.",
+      loadError: "Couldn't load themes.",
+      deleteTitle: "Delete theme?",
+      deleteBody: (name: string) =>
+        `Delete “${name}”? Uploaded packages are removed; built-ins and the active theme are protected.`,
+      deleteConfirm: "Delete theme",
     },
     overviewReal: {
       serverName: "Server",

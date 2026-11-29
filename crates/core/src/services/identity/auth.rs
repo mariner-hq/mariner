@@ -321,6 +321,7 @@ impl From<ValidatedSessionRow> for ValidatedSession {
                 // Stored tokens are written only through `ProfileKind::as_str`.
                 kind: crate::profile::parse_stored_kind(&r.profile_kind),
                 avatar_key: r.profile_avatar_key,
+                theme_id: r.profile_theme_id,
                 max_content_rating: r.max_content_rating,
                 created_at: r.profile_created_at,
                 updated_at: r.profile_updated_at,

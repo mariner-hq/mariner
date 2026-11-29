@@ -4,9 +4,10 @@ import { KeyRound, LogIn, User } from "lucide-react";
 import { AuthCard, AuthField, AuthLayout } from "@/components/auth/AuthLayout";
 import { Banner } from "@/components/ui/Banner";
 import { Button } from "@/components/ui/Button";
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { useCurrentUser, useLogin, useRegistrationOpen } from "@/hooks/use-auth";
 import { isApiError, isSafeRedirectPath } from "@/lib/api";
+import { assignDocument } from "@/lib/navigation";
 import { strings } from "@/lib/strings";
 
 export function LoginPage() {
@@ -42,9 +43,9 @@ export function LoginPage() {
       // Session-expired redirects carry the original target — send the user
       // back there instead of the home screen (P1.5).
       if (search.redirect && isSafeRedirectPath(search.redirect)) {
-        window.location.assign(search.redirect);
+        assignDocument(search.redirect);
       } else {
-        await navigate({ to: "/" });
+        assignDocument("/");
       }
     } catch {
       // error surfaced in the banner below
@@ -74,7 +75,7 @@ export function LoginPage() {
       <div className="flex w-full max-w-md flex-col gap-3">
         {sessionExpired && <Banner variant="neutral">{strings.auth.sessionExpired}</Banner>}
         <AuthCard
-          icon={<MarinerLogo className="h-50 w-50" aria-hidden="true" />}
+          icon={<MarinerMark className="h-50 w-50" aria-hidden="true" />}
           title={strings.auth.loginTitle}
           subtitle={strings.auth.loginSubtitle}
         >

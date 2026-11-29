@@ -1,19 +1,22 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { Banner } from "@/components/ui/Banner";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Switch } from "@/components/ui/Switch";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { useCurrentUser } from "@/hooks/use-auth";
-import { useUpdateProfile } from "@/features/profile/hooks/use-profile";
+import { useSetMyTheme, useUpdateProfile } from "@/features/profile/hooks/use-profile";
+import { useThemes } from "@/features/theming/hooks/use-themes";
+import { useThemeEngineEnabled } from "@/features/theming/hooks/use-theme";
 import {
   usePreferences,
   useResetPreference,
   useSetPreference,
 } from "@/features/profile/hooks/use-preferences";
 import { useEasyReading } from "@/features/profile/hooks/use-easy-reading";
-import { asPersonaKind } from "@/features/personas/lib/persona";
+import { profileKindLabel } from "@/features/profile/lib/kind-label";
 import {
   sectionLabel,
   type Preference,
@@ -25,6 +28,7 @@ import { PreferenceRow } from "@/features/profile/components/PreferenceRow";
 import { ActivityCard } from "@/features/profile/components/ActivityCard";
 import { ChangePasswordDialog } from "@/features/profile/components/ChangePasswordDialog";
 import { DeviceList } from "@/features/profile/components/DeviceList";
+import { ThemePicker } from "@/features/profile/components/ThemePicker";
 
 function groupBySection(preferences: Preference[]): Array<[string, Preference[]]> {
   const groups = new Map<string, Preference[]>();
@@ -43,12 +47,21 @@ function groupBySection(preferences: Preference[]): Array<[string, Preference[]]
 export function ProfilePage() {
   const { data: user, isLoading } = useCurrentUser();
   const updateProfile = useUpdateProfile();
+  const setMyTheme = useSetMyTheme();
+  const {
+    data: themes = [],
+    isPending: themesLoading,
+    isError: themesError,
+    refetch: refetchThemes,
+  } = useThemes();
+  const engineEnabled = useThemeEngineEnabled();
   const { data: preferences, isLoading: prefsLoading, isError: prefsError } = usePreferences();
   const setPreference = useSetPreference();
   const resetPreference = useResetPreference();
   const easyReading = useEasyReading();
   const [name, setName] = useState<string | null>(null);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [pendingTheme, setPendingTheme] = useState<string | null>(null);
 
   const groups = groupBySection(preferences ?? []);
   const updateProfileMutate = updateProfile.mutate;
@@ -80,6 +93,12 @@ export function ProfilePage() {
   const profile = user.profile;
   const displayName = name ?? profile.display_name;
   const avatarKey = profile.avatar_key ?? null;
+  // A saved theme that was deleted falls back to "System default".
+  const selectedTheme = themes.some((theme) => theme.id === profile.theme_id)
+    ? (profile.theme_id ?? "")
+    : "";
+  const displayedTheme = pendingTheme ?? selectedTheme;
+  const selectedThemeName = themes.find((theme) => theme.id === profile.theme_id)?.name ?? null;
 
   function selectAvatar(key: string | null) {
     updateProfile.mutate({ display_name: displayName, avatar_key: key });
@@ -133,7 +152,7 @@ export function ProfilePage() {
           <div>
             <dt className="text-xs text-on-surface-variant">{strings.profile.managed.kind}</dt>
             <dd className="text-on-surface">
-              {strings.profile.kinds[asPersonaKind(profile.kind)]} ·{" "}
+              {profileKindLabel(profile.kind)} ·{" "}
               <span className="text-xs">{strings.profile.managed.kindNote}</span>
             </dd>
           </div>
@@ -144,6 +163,36 @@ export function ProfilePage() {
             </dd>
           </div>
         </dl>
+      </ProfileSection>
+
+      <ProfileSection title={strings.profile.sections.appearance}>
+        {!engineEnabled && (
+          <Banner variant="warning" role="status" className="rounded-lg">
+            {strings.profile.appearance.engineDisabled(selectedThemeName)}
+          </Banner>
+        )}
+        <ThemePicker
+          themes={themes}
+          selected={displayedTheme}
+          loading={themesLoading}
+          error={themesError}
+          applying={setMyTheme.isPending}
+          onSelect={(themeId) => {
+            setPendingTheme(themeId);
+            setMyTheme.mutate(
+              { theme_id: themeId === "" ? null : themeId },
+              { onError: () => setPendingTheme(null) },
+            );
+          }}
+          onRetry={() => void refetchThemes()}
+        />
+        {setMyTheme.isError && (
+          <p role="alert" className="text-sm text-error">
+            {isApiError(setMyTheme.error)
+              ? setMyTheme.error.message
+              : strings.profile.appearance.saveError}
+          </p>
+        )}
       </ProfileSection>
 
       <ProfileSection title={strings.profile.sections.activity}>

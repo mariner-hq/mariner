@@ -1349,6 +1349,210 @@
         }
       }
     },
+    "/api/v1/admin/themes/engine": {
+      "get": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "Read the theming-engine kill switch.",
+        "operationId": "get_engine",
+        "responses": {
+          "200": {
+            "description": "Engine state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeEngineResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "500": {
+            "description": "Database failure"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "Toggle the theming-engine kill switch.",
+        "operationId": "set_engine",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetThemeEngineRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Engine state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeEngineResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "500": {
+            "description": "Database failure"
+          },
+          "503": {
+            "description": "Theme writes unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/themes/import": {
+      "post": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "Import (or replace) an uploaded theme package.",
+        "operationId": "import_theme",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportThemeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Theme imported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeSummaryResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "409": {
+            "description": "Reserved built-in id"
+          },
+          "422": {
+            "description": "Invalid manifest"
+          },
+          "500": {
+            "description": "Database failure"
+          },
+          "503": {
+            "description": "Theme writes unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/themes/{id}": {
+      "delete": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "Delete an uploaded package (built-ins and the active package are refused).",
+        "operationId": "delete_theme",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Theme deleted"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "404": {
+            "description": "Unknown theme"
+          },
+          "409": {
+            "description": "Built-in, active, or extended-by-another theme"
+          },
+          "500": {
+            "description": "Database failure"
+          },
+          "503": {
+            "description": "Theme writes unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/themes/{id}/activate": {
+      "put": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "Activate one package server-wide.",
+        "operationId": "activate_theme",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Theme activated"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "404": {
+            "description": "Unknown theme"
+          },
+          "422": {
+            "description": "Theme cannot be resolved"
+          },
+          "500": {
+            "description": "Database failure"
+          },
+          "503": {
+            "description": "Theme writes unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/admin/trickplay/generate": {
       "post": {
         "tags": [
@@ -7069,6 +7273,56 @@
         }
       }
     },
+    "/api/v1/me/theme": {
+      "put": {
+        "tags": [
+          "me"
+        ],
+        "summary": "Set the caller's per-user theme override.",
+        "operationId": "set_theme",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateThemeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Theme selection saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Profile not found"
+          },
+          "422": {
+            "description": "Unknown or unresolvable theme",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Database failure"
+          }
+        }
+      }
+    },
     "/api/v1/parties": {
       "get": {
         "tags": [
@@ -10360,6 +10614,57 @@
         }
       }
     },
+    "/api/v1/theme/boot.js": {
+      "get": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "Render-blocking boot script: applies the resolved package's CSS variables\nand layout attributes to `<html>` before the first paint, then exposes the\nmanifest on `window.__MARINER_THEME__` for the SPA.",
+        "description": "Served as a separate same-origin resource (not inline) so the strict CSP\nstays intact. `no-store` keeps a theme change effective on the next load.",
+        "operationId": "theme_boot_script",
+        "responses": {
+          "200": {
+            "description": "JavaScript that applies the active theme",
+            "content": {
+              "application/javascript": {}
+            }
+          },
+          "500": {
+            "description": "Active theme could not be resolved"
+          }
+        }
+      }
+    },
+    "/api/v1/themes": {
+      "get": {
+        "tags": [
+          "theme"
+        ],
+        "summary": "The catalog of available theme packages.",
+        "operationId": "list_themes",
+        "responses": {
+          "200": {
+            "description": "Available theme packages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ThemeSummaryResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Database failure"
+          }
+        }
+      }
+    },
     "/api/v1/users": {
       "get": {
         "tags": [
@@ -11596,6 +11901,13 @@
           }
         }
       },
+      "CardShape": {
+        "type": "string",
+        "enum": [
+          "poster",
+          "landscape"
+        ]
+      },
       "CastSummary": {
         "type": "object",
         "description": "Lightweight cast reference for embedding in item responses.",
@@ -11688,6 +12000,13 @@
           }
         }
       },
+      "ChromeMode": {
+        "type": "string",
+        "enum": [
+          "glass",
+          "flat"
+        ]
+      },
       "ClearOverrideRequest": {
         "type": "object",
         "description": "Request body for clearing a manual override (DELETE).",
@@ -11773,6 +12092,13 @@
             ]
           }
         }
+      },
+      "ContentWidth": {
+        "type": "string",
+        "enum": [
+          "wide",
+          "boxed"
+        ]
       },
       "ControlAction": {
         "oneOf": [
@@ -12001,6 +12327,14 @@
             "type": "string"
           }
         }
+      },
+      "Density": {
+        "type": "string",
+        "enum": [
+          "compact",
+          "comfortable",
+          "spacious"
+        ]
       },
       "DetectedFolderResponse": {
         "type": "object",
@@ -12639,6 +12973,13 @@
           }
         }
       },
+      "FocusMode": {
+        "type": "string",
+        "enum": [
+          "subtle",
+          "bold"
+        ]
+      },
       "GenerateTrickplayRequest": {
         "type": "object",
         "description": "Body for the manual trickplay generation trigger (admin action).",
@@ -12870,6 +13211,14 @@
           }
         }
       },
+      "HeroMode": {
+        "type": "string",
+        "enum": [
+          "cinema",
+          "simple",
+          "none"
+        ]
+      },
       "HlsSessionResponse": {
         "type": "object",
         "description": "Response body for a newly-created HLS session (the 200 body of\n`GET /items/{id}/hls`).",
@@ -13047,6 +13396,19 @@
             ],
             "format": "int64",
             "description": "Width in pixels, when the provider reports it."
+          }
+        }
+      },
+      "ImportThemeRequest": {
+        "type": "object",
+        "description": "A complete theme manifest submitted by the admin.",
+        "required": [
+          "manifest"
+        ],
+        "properties": {
+          "manifest": {
+            "$ref": "#/components/schemas/ThemeManifest",
+            "description": "The schema-1 manifest; validation happens server-side."
           }
         }
       },
@@ -14361,6 +14723,31 @@
           }
         }
       },
+      "MotionMode": {
+        "type": "string",
+        "enum": [
+          "full",
+          "reduced"
+        ]
+      },
+      "NavRole": {
+        "type": "string",
+        "description": "The closed layout vocabulary. The enums make an invalid token a parse\nerror instead of a runtime string check.",
+        "enum": [
+          "rail",
+          "top",
+          "tiles",
+          "bottom"
+        ]
+      },
+      "NavSet": {
+        "type": "string",
+        "enum": [
+          "full",
+          "simple",
+          "kid"
+        ]
+      },
       "NeedsReviewPageResponse": {
         "type": "object",
         "description": "One page of the unified needs-review list (Issue 6) — the health page's\nMovies / TV Shows columns. Exactly one of `items` / `shows` is populated\nper `type`; `orphan_extras` is TV-only.",
@@ -15109,6 +15496,13 @@
               "null"
             ],
             "description": "Admin-set content ceiling; null = unrestricted. Read-only for the\nprofile owner."
+          },
+          "theme_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Per-user theme override; null = persona preset / system default."
           },
           "updated_at": {
             "type": "integer",
@@ -15904,6 +16298,18 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "SetThemeEngineRequest": {
+        "type": "object",
+        "description": "Toggle the kill switch.",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
           }
         }
       },
@@ -16771,6 +17177,13 @@
           }
         }
       },
+      "TargetSize": {
+        "type": "string",
+        "enum": [
+          "standard",
+          "large"
+        ]
+      },
       "TechnicalInfoResponse": {
         "type": "object",
         "description": "A media item's probed technical data: the summary row plus\naudio and subtitle tracks.\n\n`summary` is `null` when the item has not been probed yet — absence is a\nnormal state (the track lists are empty in that case too).",
@@ -16904,6 +17317,263 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ThemeCapabilitiesPatch": {
+        "type": "object",
+        "description": "A partial capability set; missing values inherit from the parent package.",
+        "properties": {
+          "showRatingText": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ThemeEngineResponse": {
+        "type": "object",
+        "description": "The admin kill switch state.",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False pins every viewer to the built-in default package."
+          }
+        }
+      },
+      "ThemeLayoutPatch": {
+        "type": "object",
+        "description": "A partial layout, exactly as a package authors it. Missing roles inherit\nfrom the parent package (or the defaults), which is what the client\nresolver previews.",
+        "properties": {
+          "cards": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CardShape"
+              }
+            ]
+          },
+          "chrome": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChromeMode"
+              }
+            ]
+          },
+          "content": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ContentWidth"
+              }
+            ]
+          },
+          "density": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Density"
+              }
+            ]
+          },
+          "focus": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FocusMode"
+              }
+            ]
+          },
+          "hero": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HeroMode"
+              }
+            ]
+          },
+          "motion": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MotionMode"
+              }
+            ]
+          },
+          "nav": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NavRole"
+              }
+            ]
+          },
+          "navSet": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NavSet"
+              }
+            ]
+          },
+          "targets": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TargetSize"
+              }
+            ]
+          },
+          "typeScale": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TypeScale"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ThemeManifest": {
+        "type": "object",
+        "description": "A raw theme package as authored on disk. `layout` and `capabilities` are\noptional so a package can inherit them through `extends`.",
+        "required": [
+          "schema",
+          "id",
+          "name"
+        ],
+        "properties": {
+          "capabilities": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThemeCapabilitiesPatch"
+              }
+            ]
+          },
+          "css": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional admin-only, sanitized power-CSS layer (scoped to the package)."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "extends": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "layout": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ThemeLayoutPatch"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "schema": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "tokens": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ThemeSourceResponse": {
+        "type": "string",
+        "description": "Where a package came from.",
+        "enum": [
+          "builtin",
+          "upload"
+        ]
+      },
+      "ThemeSummaryResponse": {
+        "type": "object",
+        "description": "One built-in (or uploaded) theme package in the catalog.",
+        "required": [
+          "id",
+          "name",
+          "source",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "True for the server-wide active package."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional one-line description."
+          },
+          "id": {
+            "type": "string",
+            "description": "Stable theme id (e.g. `mariner-dark`)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable name."
+          },
+          "source": {
+            "$ref": "#/components/schemas/ThemeSourceResponse",
+            "description": "`builtin` or `upload`."
           }
         }
       },
@@ -17157,6 +17827,13 @@
           }
         }
       },
+      "TypeScale": {
+        "type": "string",
+        "enum": [
+          "standard",
+          "large"
+        ]
+      },
       "UndoDuplicateResolutionRequest": {
         "type": "object",
         "description": "Body for `POST /admin/duplicates/undo`.",
@@ -17279,6 +17956,19 @@
         ],
         "properties": {
           "value": {}
+        }
+      },
+      "UpdateThemeRequest": {
+        "type": "object",
+        "description": "Choose the caller's own appearance theme. `null` clears the override and\nfalls back to the persona preset / system default.",
+        "properties": {
+          "theme_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Catalog theme id, or `null` to use the persona/system default."
+          }
         }
       },
       "UpdateUserRequest": {
@@ -17499,6 +18189,10 @@
     {
       "name": "settings",
       "description": "Runtime settings — read, apply, and reset editable config"
+    },
+    {
+      "name": "theme",
+      "description": "Appearance themes — catalog, per-user selection, and the render-blocking boot payload"
     },
     {
       "name": "users",

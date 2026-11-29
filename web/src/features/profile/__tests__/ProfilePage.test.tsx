@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
@@ -22,6 +22,8 @@ const mocks = createClientMocksFromRef(clientRef);
 const prefsGet = mocks("me.preferences.get");
 const statsGet = mocks("me.stats.get");
 const devicesGet = mocks("me.devices.get");
+const themesGet = mocks("theme.themes.get");
+const themePut = mocks("me.theme.put");
 
 const PREFS = {
   preferences: [
@@ -41,6 +43,19 @@ beforeEach(() => {
   prefsGet.mockReset();
   statsGet.mockReset();
   devicesGet.mockReset();
+  themesGet.mockReset();
+  themePut.mockReset();
+  themesGet.mockResolvedValue(
+    apiOk([
+      {
+        id: "mariner-light",
+        name: "Mariner Light",
+        description: null,
+        source: "builtin",
+        active: true,
+      },
+    ]),
+  );
   vi.mocked(useCurrentUser).mockReturnValue(
     authSession({ username: "alice", display_name: "Alice", kind: "kid" }) as never,
   );
@@ -87,6 +102,120 @@ describe("ProfilePage", () => {
       name: strings.profile.preferences.labels["playback.next_up_wait"],
     });
     expect(wait).toBeEnabled();
+  });
+
+  it("selects a per-user theme from the catalog", async () => {
+    themePut.mockResolvedValue(
+      apiOk({
+        id: "p1",
+        display_name: "Alice",
+        kind: "kid",
+        theme_id: "mariner-light",
+        avatar_key: null,
+        max_content_rating: null,
+        created_at: 0,
+        updated_at: 0,
+      }),
+    );
+    const originalLocation = window.location;
+    const reloadMock = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { reload: reloadMock },
+    });
+    try {
+      renderWithProvider(<ProfilePage />);
+
+      const systemDefault = await screen.findByRole("radio", {
+        name: strings.profile.appearance.systemDefault,
+      });
+      expect(systemDefault).toBeChecked();
+
+      fireEvent.click(screen.getByRole("radio", { name: "Mariner Light" }));
+
+      await waitFor(() =>
+        expect(themePut).toHaveBeenCalledWith({ theme_id: "mariner-light" }),
+      );
+      await waitFor(() => expect(reloadMock).toHaveBeenCalled());
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    }
+  });
+
+  it("falls back to System default when the saved theme was deleted", async () => {
+    vi.mocked(useCurrentUser).mockReturnValue(
+      authSession({ username: "alice", display_name: "Alice", theme_id: "deleted" }) as never,
+    );
+    renderWithProvider(<ProfilePage />);
+
+    const systemDefault = await screen.findByRole("radio", {
+      name: strings.profile.appearance.systemDefault,
+    });
+    expect(systemDefault).toBeChecked();
+  });
+
+  it("explains when theming is disabled by an administrator", async () => {
+    window.__MARINER_THEME_ENGINE__ = false;
+    vi.mocked(useCurrentUser).mockReturnValue(
+      authSession({
+        username: "alice",
+        display_name: "Alice",
+        theme_id: "mariner-light",
+      }) as never,
+    );
+    try {
+      renderWithProvider(<ProfilePage />);
+      expect(
+        await screen.findByText(/Mariner Light is saved, but it won't apply/),
+      ).toBeInTheDocument();
+    } finally {
+      delete window.__MARINER_THEME_ENGINE__;
+    }
+  });
+
+  it("saves a theme without reloading when the engine is disabled", async () => {
+    window.__MARINER_THEME_ENGINE__ = false;
+    themesGet.mockResolvedValue(
+      apiOk([
+        { id: "mariner-light", name: "Mariner Light", description: null, source: "builtin", active: true },
+        { id: "paper", name: "Paper", description: null, source: "builtin", active: false },
+      ]),
+    );
+    themePut.mockResolvedValue(
+      apiOk({
+        id: "p1",
+        display_name: "Alice",
+        kind: "kid",
+        theme_id: "paper",
+        avatar_key: null,
+        max_content_rating: null,
+        created_at: 0,
+        updated_at: 0,
+      }),
+    );
+    vi.mocked(useCurrentUser).mockReturnValue(
+      authSession({
+        username: "alice",
+        display_name: "Alice",
+        theme_id: "mariner-light",
+      }) as never,
+    );
+    const originalLocation = window.location;
+    const reloadMock = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { reload: reloadMock },
+    });
+    try {
+      renderWithProvider(<ProfilePage />);
+      fireEvent.click(await screen.findByRole("radio", { name: "Paper" }));
+
+      await waitFor(() => expect(themePut).toHaveBeenCalledWith({ theme_id: "paper" }));
+      expect(reloadMock).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+      delete window.__MARINER_THEME_ENGINE__;
+    }
   });
 
   it("shows the persona and the admin-managed note", async () => {

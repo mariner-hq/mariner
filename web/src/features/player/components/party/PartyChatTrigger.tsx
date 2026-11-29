@@ -51,7 +51,7 @@ export function PartyChatTrigger({ partyId, open, onOpen }: PartyChatTriggerProp
         unread > 0 ? strings.party.chat.openChatUnread(unread) : strings.party.chat.openChat
       }
       onClick={onOpen}
-      className="relative rounded-full p-unit text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
+      className="relative rounded-full p-unit text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent"
     >
       <MessageCircle className="h-5 w-5" aria-hidden="true" />
       {unread > 0 && (

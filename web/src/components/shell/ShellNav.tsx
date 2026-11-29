@@ -26,6 +26,24 @@ export const BOTTOM_NAV = PRIMARY_NAV.filter(
 /** A navigation destination (a `PRIMARY_NAV` entry). */
 export type NavItem = (typeof PRIMARY_NAV)[number];
 
+/** Theme `navSet` filters. The theme's layout role picks one; components
+ *  never branch on a persona or theme id. */
+export const SIMPLE_NAV: readonly NavItem[] = PRIMARY_NAV.filter((item) =>
+  ["/", "/library", "/favorites", "/downloads"].includes(item.to),
+);
+
+export const KID_NAV: readonly NavItem[] = PRIMARY_NAV.filter((item) =>
+  ["/", "/library", "/favorites"].includes(item.to),
+);
+
+export function navFor(
+  navSet: "full" | "simple" | "kid" | null | undefined,
+): readonly NavItem[] {
+  if (navSet === "kid") return KID_NAV;
+  if (navSet === "simple") return SIMPLE_NAV;
+  return PRIMARY_NAV;
+}
+
 /** True when `to` matches the current route (`/` matches exactly, others by prefix). */
 export function isActive(pathname: string, to: string): boolean {
   return to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`);
@@ -41,12 +59,14 @@ export function RailLink({
   icon: Icon,
   exact,
   collapsed = false,
+  large = false,
 }: {
   to: string;
   label: string;
   icon: typeof Home;
   exact?: boolean;
   collapsed?: boolean;
+  large?: boolean;
 }) {
   const { pathname } = useLocation();
   const active = exact ? pathname === to : isActive(pathname, to);
@@ -62,12 +82,13 @@ export function RailLink({
       className={cn(
         "flex w-full items-center rounded-lg border transition-all active:scale-95",
         collapsed ? "h-11 justify-center px-0" : "gap-3 px-4 py-3",
+        large && !collapsed && "py-4 text-lg",
         active
-          ? "border-accent-sea-glass/30 bg-accent-sea-glass/15 text-accent-sea-glass"
+          ? "border-accent-sea-glass bg-accent-sea-glass text-on-primary"
           : "border-transparent text-on-surface-variant hover:bg-surface-variant",
       )}
     >
-      <Icon className="h-5 w-5" aria-hidden="true" />
+      <Icon className={large && !collapsed ? "h-6 w-6" : "h-5 w-5"} aria-hidden="true" />
       {!collapsed && <span>{label}</span>}
     </Link>
   );

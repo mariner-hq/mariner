@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import { Suspense } from "react";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { ShellBottomNav } from "@/components/shell/ShellBottomNav";
+import { BOTTOM_NAV, navFor } from "@/components/shell/ShellNav";
+import { ShellNavStrip } from "@/components/shell/ShellNavStrip";
 import { ShellRail } from "@/components/shell/ShellRail";
 import { ShellTopBar } from "@/components/shell/ShellTopBar";
 import { RouteFallback } from "@/components/ui/RouteFallback";
@@ -14,13 +16,10 @@ import { useCurrentProfile } from "@/features/profile/hooks/use-profile";
 import { useResetPreference } from "@/features/profile/hooks/use-preferences";
 import { useEasyReading, EasyReadingProvider } from "@/features/profile/hooks/use-easy-reading";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
-import { asPersonaKind } from "@/features/personas/lib/persona";
-import { shellFor } from "@/features/personas/lib/shells";
-import { PersonaTileNav } from "@/features/personas/components/PersonaTileNav";
-import { PersonaProvider } from "@/features/personas/hooks/use-persona";
+import { useTheme } from "@/features/theming/hooks/use-theme";
+import { assignDocument } from "@/lib/navigation";
 import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import { strings } from "@/lib/strings";
-import { cn } from "@/lib/utils";
 
 /** App shell — glass top bar + full-height collapsible left rail + mobile
  *  bottom nav. Owns the Easy Reading provider so the shell toggle and the
@@ -67,18 +66,26 @@ function AppShellChrome() {
     profile?.display_name ?? user?.display_name ?? user?.username ?? strings.shell.fallbackName;
   const avatarSrc = avatarUrl(profile?.avatar_key ?? null);
   const isAdmin = user?.is_admin ?? false;
+  // The boot payload has already applied the theme; the provider exposes the
+  // same manifest. If it has not run (tests, failed asset), fall back to the
+  // persona's shell so a kid never lands in the admin-style rail.
+  const theme = useTheme();
+  const personaNav = profile?.kind === "kid" ? "bottom" : "rail";
+  const personaNavSet = profile?.kind === "kid" ? "kid" : "full";
+  const nav = theme?.layout.nav ?? personaNav;
+  const navSet = theme?.layout.navSet ?? personaNavSet;
 
-  // The viewer's persona selects the shell layout and capability flags; the
-  // attribute drives the CSS token/scale overrides (grandparent type scale).
-  const persona = asPersonaKind(profile?.kind);
-  const variant = shellFor(persona);
-
-  useEffect(() => {
-    document.documentElement.dataset.persona = persona;
+  // The boot payload owns `data-nav` (the active theme's layout role); the
+  // shell only owns the user's collapse preference. Keep the attribute in
+  // sync with the resolved fallback too.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.nav = nav;
+    root.dataset.navCollapsed = String(railCollapsed);
     return () => {
-      delete document.documentElement.dataset.persona;
+      delete root.dataset.navCollapsed;
     };
-  }, [persona]);
+  }, [nav, railCollapsed]);
 
   const onSearch = useCallback(
     (query: string) => {
@@ -91,10 +98,11 @@ function AppShellChrome() {
   const onSignOut = useCallback(() => {
     logout.mutate(undefined, {
       onSuccess: () => {
-        void navigate({ to: "/login" });
+        // Full load: the boot payload must resolve the anonymous theme.
+        assignDocument("/login");
       },
     });
-  }, [logout, navigate]);
+  }, [logout]);
 
   const onMarkAllRead = useCallback(() => markAllRead(), [markAllRead]);
 
@@ -118,9 +126,8 @@ function AppShellChrome() {
   const activity = useMemo(() => feed.slice(0, 3), [feed]);
 
   return (
-    <PersonaProvider kind={persona}>
-      <PosterHoverProvider>
-        <div className="min-h-screen">
+    <PosterHoverProvider>
+      <div className="min-h-screen">
         <a
           href="#main-content"
           className="sr-only z-50 rounded-md bg-surface-container-high px-4 py-2 text-sm text-on-surface focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
@@ -140,23 +147,18 @@ function AppShellChrome() {
           easyReading={easyReading.enabled}
           onToggleEasyReading={onToggleEasyReading}
           isAdmin={isAdmin}
-          hasRail={variant.layout === "rail"}
+          hasRail={nav === "rail"}
           railCollapsed={railCollapsed}
           onToggleRail={toggleRail}
         />
-        {variant.layout === "rail" ? (
+        {nav === "rail" ? (
           <ShellRail isAdmin={isAdmin} collapsed={railCollapsed} />
-        ) : (
-          <PersonaTileNav persona={persona} nav={variant.nav} />
-        )}
+        ) : nav === "top" || nav === "tiles" ? (
+          <ShellNavStrip variant={nav} isAdmin={isAdmin} />
+        ) : null}
         <main
           id="main-content"
-          className={cn(
-            "pb-24 transition-padding duration-300 ease-out",
-            variant.layout === "rail"
-              ? cn("pt-24", railCollapsed ? "lg:pl-28" : "lg:pl-72")
-              : "pt-44 lg:pt-48",
-          )}
+          className="shell-main transition-padding duration-300 ease-out"
         >
           <div className="content-main px-gutter-mobile md:px-gutter-desktop">
             {/* Inner Suspense for lazy SHELL pages (party lobby, …): the root
@@ -171,11 +173,10 @@ function AppShellChrome() {
         </main>
         <ShellBottomNav
           isAdmin={isAdmin}
-          items={variant.layout === "rail" ? undefined : variant.nav}
-          largeTargets={variant.capabilities.largeTargets}
+          primary={nav === "bottom"}
+          items={nav === "bottom" ? navFor(navSet) : BOTTOM_NAV}
         />
-        </div>
-      </PosterHoverProvider>
-    </PersonaProvider>
+      </div>
+    </PosterHoverProvider>
   );
 }

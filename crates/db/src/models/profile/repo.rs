@@ -21,6 +21,7 @@ pub async fn insert(
                 "display_name",
                 "kind",
                 "avatar_key",
+                "theme_id",
                 "max_content_rating",
                 "created_at",
                 "updated_at",
@@ -31,6 +32,7 @@ pub async fn insert(
                 SqlValue::text(&new.display_name),
                 SqlValue::text(new.kind.as_str()),
                 SqlValue::opt_text(new.avatar_key.clone()),
+                SqlValue::opt_text(new.theme_id.clone()),
                 SqlValue::opt_text(new.max_content_rating.clone()),
                 SqlValue::integer(new.created_at),
                 SqlValue::integer(new.updated_at),
@@ -54,6 +56,7 @@ pub async fn insert(
         display_name: new.display_name.clone(),
         kind: new.kind,
         avatar_key: new.avatar_key.clone(),
+        theme_id: new.theme_id.clone(),
         max_content_rating: new.max_content_rating.clone(),
         created_at: new.created_at,
         updated_at: new.updated_at,
@@ -63,7 +66,7 @@ pub async fn insert(
 /// Find a profile by id.
 pub async fn find_by_id(pool: &SqlitePool, id: ProfileId) -> Result<Profile, ModelError> {
     sqlx::query_as::<_, ProfileRow>(
-        "SELECT id, user_id, display_name, kind, avatar_key, max_content_rating, \
+        "SELECT id, user_id, display_name, kind, avatar_key, theme_id, max_content_rating, \
                 created_at, updated_at \
          FROM profiles WHERE id = ?1",
     )
@@ -78,7 +81,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: ProfileId) -> Result<Profile, Mod
 /// Every profile.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Profile>, ModelError> {
     sqlx::query_as::<_, ProfileRow>(
-        "SELECT id, user_id, display_name, kind, avatar_key, max_content_rating, \
+        "SELECT id, user_id, display_name, kind, avatar_key, theme_id, max_content_rating, \
                 created_at, updated_at \
          FROM profiles",
     )
@@ -91,7 +94,7 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Profile>, ModelError> {
 /// Find the profile owned by an account.
 pub async fn find_by_user_id(pool: &SqlitePool, user_id: UserId) -> Result<Profile, ModelError> {
     sqlx::query_as::<_, ProfileRow>(
-        "SELECT id, user_id, display_name, kind, avatar_key, max_content_rating, \
+        "SELECT id, user_id, display_name, kind, avatar_key, theme_id, max_content_rating, \
                 created_at, updated_at \
          FROM profiles WHERE user_id = ?1",
     )
@@ -112,7 +115,7 @@ pub async fn find_by_id_for_user(
     user_id: UserId,
 ) -> Result<Profile, ModelError> {
     sqlx::query_as::<_, ProfileRow>(
-        "SELECT id, user_id, display_name, kind, avatar_key, max_content_rating, \
+        "SELECT id, user_id, display_name, kind, avatar_key, theme_id, max_content_rating, \
                 created_at, updated_at \
          FROM profiles WHERE id = ?1 AND user_id = ?2",
     )
@@ -141,6 +144,39 @@ pub async fn update(
             set_values: vec![
                 SqlValue::text(&params.display_name),
                 SqlValue::opt_text(params.avatar_key.clone()),
+                SqlValue::integer(now),
+            ],
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(id.to_string())],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let rows = rx
+        .await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    if rows == 0 {
+        return Err(ModelError::ProfileNotFound(id.to_string()));
+    }
+    find_by_id(pool, id).await
+}
+
+/// Set or clear the per-user theme override (`None` = system default).
+pub async fn update_theme(
+    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
+    id: ProfileId,
+    theme_id: Option<&str>,
+) -> Result<Profile, ModelError> {
+    let now = crate::util::now_secs()?;
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericUpdate {
+            table: TableName::Profiles,
+            set_columns: vec!["theme_id", "updated_at"],
+            set_values: vec![
+                SqlValue::opt_text(theme_id.map(str::to_owned)),
                 SqlValue::integer(now),
             ],
             filter_columns: vec!["id"],
@@ -208,6 +244,7 @@ struct ProfileRow {
     display_name: String,
     kind: String,
     avatar_key: Option<String>,
+    theme_id: Option<String>,
     max_content_rating: Option<String>,
     created_at: i64,
     updated_at: i64,
@@ -223,6 +260,7 @@ impl From<ProfileRow> for Profile {
             // an unrecognised value is schema corruption — logged, not guessed.
             kind: crate::profile::parse_stored_kind(&r.kind),
             avatar_key: r.avatar_key,
+            theme_id: r.theme_id,
             max_content_rating: r.max_content_rating,
             created_at: r.created_at,
             updated_at: r.updated_at,

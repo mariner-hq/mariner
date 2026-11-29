@@ -69,9 +69,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo fetch --locked
 
 # Full sources. `migrations/` is required: sqlx::migrate!() embeds the
-# migration files into the binary at compile time (crates/mariner/src/db.rs).
+# migration files into the binary at compile time (crates/db/src/db.rs).
+# `themes/` is required: core's ThemeRegistry include_str!s the built-in
+# appearance packages at compile time. The shared theme contract lives in `themes/` and is embedded by
+# mariner-types too.
 COPY crates/ ./crates/
 COPY migrations/ ./migrations/
+COPY themes/ ./themes/
 
 # BuildKit may cache the `COPY crates/` layer and the /build/target cargo cache
 # in a way that leaves a stale workspace-crate artifact (cargo's freshness
@@ -108,6 +112,7 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     corepack enable && pnpm install --frozen-lockfile
 
 COPY web/ ./
+COPY themes/ /themes/
 RUN pnpm run build
 
 # ── Stage 3: runtime ─────────────────────────────────────────────────────────

@@ -58,7 +58,7 @@ export function ActivityList({ entries, onMarkRead, showHeader = true, className
                   {entry.unread && <span role="img" aria-label={strings.activity.unread} className="h-2 w-2 shrink-0 rounded-full bg-accent-sea-glass" />}
                 </span>
                 {entry.detail && <span className="mt-0.5 block text-xs text-on-surface-variant">{entry.detail}</span>}
-                <span className="mt-0.5 block text-label-md text-on-surface-variant/70">
+                <span className="mt-0.5 block text-label-md text-on-surface-variant">
                   {entry.time === 0 ? strings.activity.now : formatRelativeTime(entry.time)}
                 </span>
               </span>

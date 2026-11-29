@@ -278,6 +278,7 @@ export function createClientMockShape() {
         merge: { post: vi.fn() },
       },
       stats: { get: vi.fn() },
+      theme: { put: vi.fn() },
     },
     share: {
       getById: { get: vi.fn() },
@@ -315,6 +316,18 @@ export function createClientMockShape() {
       list: { get: vi.fn(), post: vi.fn() },
       deleteById: { delete: vi.fn() },
       test: { post: vi.fn() },
+    },
+    theme: {
+      themes: { get: vi.fn() },
+      "boot.js": { get: vi.fn() },
+      admin: {
+        themes: {
+          import: { post: vi.fn() },
+          activate: { put: vi.fn() },
+          deleteById: { delete: vi.fn() },
+          engine: { get: vi.fn(), put: vi.fn() },
+        },
+      },
     },
     events: {
       activity_feed: { get: vi.fn() },

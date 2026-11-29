@@ -191,7 +191,7 @@ function RecentActivityCard({ entries }: { entries: ActivityFeedEntryDto[] }) {
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent-sea-glass/60" aria-hidden="true" />
                 <span className="truncate text-sm text-on-surface">{eventLabel(entry.event_name)}</span>
               </span>
-              <span className="shrink-0 text-label-md text-on-surface-variant/70">{formatRelativeTime(entry.created_at)}</span>
+              <span className="shrink-0 text-label-md text-on-surface-variant">{formatRelativeTime(entry.created_at)}</span>
             </li>
           ))}
         </ul>

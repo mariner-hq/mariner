@@ -8,6 +8,7 @@ import { AddToCollectionButton } from "@/components/collections/AddToCollectionB
 import { DownloadDialog } from "@/components/downloads/DownloadDialog";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
 import { useCurrentUser } from "@/hooks/use-auth";
+import { useShowRating } from "@/features/profile/hooks/use-show-rating";
 import { useEpisodeArt } from "@/hooks/use-episode-poster";
 import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useResumeRow, useSeason, useTechnicalInfo } from "@/hooks/use-items";
 import { useLibrary } from "@/hooks/use-libraries";
@@ -23,7 +24,6 @@ import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
 import { PlaybackModeBadge } from "./components/PlaybackModeBadge";
 import { TrailersSection } from "./components/TrailersSection";
 import { WatchTogetherButton } from "@/features/party/components/WatchTogetherButton";
-import { usePersonaCapabilities } from "@/features/personas/hooks/use-persona";
 import { SubtitlePickerDialog } from "@/features/subtitles/components/SubtitlePickerDialog";
 import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
@@ -41,7 +41,7 @@ export function ItemDetailPage() {
   const { data: library } = useLibrary(item?.library_id ?? "");
   const canHaveSubtitles = library?.type === "movie" || library?.type === "tv";
   const { data: currentUser } = useCurrentUser();
-  const { canSeeRatingText } = usePersonaCapabilities();
+  const showRating = useShowRating();
   // Art curation and per-field metadata overrides are admin-only (the server
   // refuses both for non-admins).
   const isAdmin = currentUser?.is_admin === true;
@@ -139,7 +139,7 @@ export function ItemDetailPage() {
         title={heroTitle}
         tagline={item.tagline}
         meta={[
-          canSeeRatingText
+          showRating
             ? strings.detail.yearAndRating(effectiveYear, item.content_rating)
             : effectiveYear !== null
               ? String(effectiveYear)

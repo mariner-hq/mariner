@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "forest",
+  "name": "Forest",
+  "description": "Deep evergreen, emerald accent, and a quiet boxed layout.",
+  "extends": "mariner-dark",
+  "tokens": {
+    "background": "#08130e",
+    "card": "#0f1f17",
+    "card-foreground": "#ecfdf5",
+    "surface-container": "#0f1f17",
+    "surface-container-high": "#162b20",
+    "surface-container-highest": "#1f3a2b",
+    "on-surface": "#ecfdf5",
+    "on-surface-variant": "#bbf7d0",
+    "outline": "#4ade80",
+    "outline-variant": "#166534",
+    "accent-sea-glass": "#34d399",
+    "focus-color": "#6ee7b7",
+    "primary": "#34d399",
+    "primary-foreground": "#052e16",
+    "secondary": "#fbbf24",
+    "secondary-foreground": "#422006",
+    "tertiary": "#a3e635",
+    "tertiary-foreground": "#1a2e05",
+    "warning": "#fbbf24",
+    "maritime-inner": "#0f1f17",
+    "maritime-outer": "#08130e",
+    "hero-button-bg": "rgba(0, 0, 0, 0.4)",
+    "hero-button-border": "rgba(255, 255, 255, 0.15)",
+    "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
+    "hero-button-border-hover": "rgba(255, 255, 255, 0.25)",
+    "chrome-scrim": "rgba(19, 19, 20, 0.55)"
+  },
+  "layout": {
+    "nav": "rail",
+    "navSet": "full",
+    "density": "comfortable",
+    "content": "boxed",
+    "hero": "simple",
+    "cards": "poster",
+    "motion": "full",
+    "chrome": "glass",
+    "focus": "subtle",
+    "typeScale": "standard"
+  },
+  "capabilities": {
+    "showRatingText": true
+  }
+}

@@ -120,7 +120,7 @@ function MediaScroller({ children }: { children: ReactNode }) {
           type="button"
           aria-label={strings.common.scrollLeft}
           onClick={() => scrollByPage(-1)}
-          className="absolute left-1 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/50 text-on-surface opacity-90 shadow-lg backdrop-blur-md transition hover:bg-black/75 md:flex"
+          className="absolute left-1 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center hero-action rounded-full border text-on-media opacity-90 shadow-lg backdrop-blur-md transition md:flex"
         >
           <ChevronLeft className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -130,7 +130,7 @@ function MediaScroller({ children }: { children: ReactNode }) {
           type="button"
           aria-label={strings.common.scrollRight}
           onClick={() => scrollByPage(1)}
-          className="absolute right-1 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/50 text-on-surface opacity-90 shadow-lg backdrop-blur-md transition hover:bg-black/75 md:flex"
+          className="absolute right-1 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center hero-action rounded-full border text-on-media opacity-90 shadow-lg backdrop-blur-md transition md:flex"
         >
           <ChevronRight className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -162,7 +162,7 @@ export function MediaRow({
         <h2 className="text-label-md uppercase tracking-widest text-on-surface-variant">{title}</h2>
         <MediaScroller>
           {playable.map((item) => (
-            <div key={item.id} className="w-72 shrink-0 snap-start sm:w-96">
+            <div key={item.id} className="row-card shrink-0 snap-start">
               <ContinueWatchingCard
                 item={item}
                 progress={progress?.[item.id]}

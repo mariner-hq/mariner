@@ -43,6 +43,11 @@ enforced_by:
   never exposed, deleted by rowid on FTS sync.
 - `sessions` — opaque v7 `id` primary key so the admin device list can revoke
   by id; the bearer token is a UNIQUE v4 column.
+- `themes` — the slug `id` is the external package identity
+  (`mariner-dark`, `kid`, …), like `app_settings`; never a bearer token and
+  never filesystem-derived.
+- `theme_state` — singleton pointer (`id = 'active'`), the same shape as
+  `app_settings`.
 
 ## Enforcement
 
@@ -55,3 +60,4 @@ enforced_by:
 - 2026-10-03 — the newtype count changed (38); the rule is unchanged.
 - 2026-10-04 — newtypes moved to `mariner-types`.
 - 2026-10-09 — `search_index_rows` composite-PK exception.
+- 2026-11-28 — `themes`/`theme_state` natural-key exceptions.

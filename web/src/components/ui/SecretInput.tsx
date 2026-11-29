@@ -63,7 +63,7 @@ export function SecretInput({
         autoCorrect="off"
         autoCapitalize="off"
         spellCheck={false}
-        className="min-w-0 flex-1 bg-transparent py-2 text-sm text-on-surface outline-none placeholder:text-on-surface-variant/60"
+        className="min-w-0 flex-1 bg-transparent py-2 text-sm text-on-surface outline-none placeholder:text-on-surface-variant"
       />
       {isSet && value.length === 0 && (
         <button

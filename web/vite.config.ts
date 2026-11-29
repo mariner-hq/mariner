@@ -12,6 +12,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      "@theme-contract": path.resolve(__dirname, "../themes/contract.json"),
     },
   },
   server: {

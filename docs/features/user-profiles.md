@@ -9,7 +9,7 @@ OpenAPI spec and the ADR is ADR-072.
 | Concept | Owns |
 |---|---|
 | Account (`users`) | username, password/PIN hash, admin flag, sessions |
-| Profile (`profiles`) | display name, persona `kind`, avatar, content ceiling, preferences |
+| Profile (`profiles`) | display name, persona `kind`, theme override, avatar, content ceiling, preferences |
 | Device | a client installation (browser/app), identified by a server-issued opaque token; groups its sessions and is revocable/renameable/mergeable |
 
 The relationship is **strict 1:1, with no switching**. Every account is born
@@ -22,15 +22,18 @@ JOIN it already needed.
 ## Personas (`kind`)
 
 `kind` is **admin-set** and recorded on the profile: `standard | kid |
-grandparent`. It drives a **declarative shell variant** (ADR-078): the shell
-picks a rail or tile navigation and a set of capability flags
-(`canSeeRatingText`, `forcedReadingMode`, `largeTargets`), and the grandparent
-persona forces the readable type scale. Components read the capability flags,
-never the persona id. The kid's over-limit PIN gate is the server-side session
-override (ADR-061).
+grandparent`. It selects the built-in persona **theme package** (ADR-089) when
+the user has not chosen one; a user may override the visual package with
+`profiles.theme_id` via `PUT /api/v1/me/theme`. The render-blocking boot
+payload applies the resolved package; the old persona-only shell registry
+(ADR-078) is superseded and removed.
 
-It is **never an authorization input** — access is the library grants plus
-the content ceiling, exactly as before. Over-limit items stay hidden by the
+Policy that must survive a user override is enforced after resolution: a `kid`
+profile always gets rating text hidden (`showRatingText = false`), whichever
+package it selects. Large targets and the readable type scale are properties of
+the grandparent/kid packs, not an enforced override — choosing another package
+changes them, and "System default" returns to the persona pack. Access is still
+the library grants plus the content ceiling. Over-limit items stay hidden by the
 existing parental pushdown; the PIN gate for lifting a limit is separate.
 
 ## Avatars

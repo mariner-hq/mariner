@@ -13,7 +13,7 @@ import { ParentalTab } from "@/pages/admin/user-detail/ParentalTab";
 import { ScreenTimeTab } from "@/pages/admin/user-detail/ScreenTimeTab";
 import { StatsTab } from "@/pages/admin/user-detail/StatsTab";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
-import { asPersonaKind } from "@/features/personas/lib/persona";
+import { profileKindLabel } from "@/features/profile/lib/kind-label";
 
 type TabId = "parental" | "access" | "screen-time" | "stats";
 
@@ -56,7 +56,7 @@ function UserDetail({ id }: { id: string }) {
     { id: "stats", label: strings.admin.users.watchStats },
   ];
 
-  const persona = asPersonaKind(user.profile.kind);
+  const kindLabel = profileKindLabel(user.profile.kind);
 
   return (
     <div className="py-4">
@@ -69,7 +69,7 @@ function UserDetail({ id }: { id: string }) {
         <div>
           <h1 className="text-headline-lg font-headline-lg text-on-surface">{user.display_name ?? user.username}</h1>
           <p className="text-body-md text-on-surface-variant">
-            {strings.shell.atUsername(user.username)} · {strings.profile.kinds[persona]}
+            {strings.shell.atUsername(user.username)} · {kindLabel}
           </p>
         </div>
       </div>

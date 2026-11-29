@@ -1,7 +1,7 @@
 /* eslint-disable react/no-array-index-key -- static illustration rows */
 import type { ReactNode } from "react";
 import { Accessibility, Bell, Film, Heart, Home, Library, LogOut, Search, Tags, User } from "lucide-react";
-import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
@@ -32,9 +32,9 @@ const RAIL_ICONS = [Home, Film, Tags, Library, Heart] as const;
 function TopBar({ focus }: { focus?: "profile" }) {
   return (
     <div className="flex items-center gap-2 border-b border-outline-variant/30 px-3 py-2">
-      <MarinerLogo size={18} aria-hidden="true" className="shrink-0" />
+      <MarinerMark size={18} aria-hidden="true" className="shrink-0" />
       <div className="flex min-w-0 flex-1 justify-center px-2">
-        <div className="hidden h-5 w-32 items-center gap-1.5 rounded-full border border-outline-variant/50 bg-white/5 px-2 sm:flex">
+        <div className="hidden h-5 w-32 items-center gap-1.5 rounded-full border border-outline-variant/50 chrome-surface px-2 sm:flex">
           <Search className="h-2.5 w-2.5 text-on-surface-variant/60" aria-hidden="true" />
           <Bar className="w-16" />
         </div>
