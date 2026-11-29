@@ -643,8 +643,8 @@ export const client = {
     },
     hls: {
       deleteById: {
-        delete: (token: string, session_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.DELETE("/api/v1/share/{token}/hls/{session_id}", { params: { path: { token, session_id } }, ...init }),
+        delete: (token: string, session_id: string, query: paths["/api/v1/share/{token}/hls/{session_id}"]["delete"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.DELETE("/api/v1/share/{token}/hls/{session_id}", { params: { path: { token, session_id }, query }, ...init }),
       },
       path: {
         get: (token: string, session_id: string, path: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
@@ -795,8 +795,8 @@ export const client = {
   streaming: {
     hls: {
       deleteById: {
-        delete: (session_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.DELETE("/api/v1/hls/{session_id}", { params: { path: { session_id } }, ...init }),
+        delete: (session_id: string, query: paths["/api/v1/hls/{session_id}"]["delete"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.DELETE("/api/v1/hls/{session_id}", { params: { path: { session_id }, query }, ...init }),
       },
       path: {
         get: (session_id: string, path: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

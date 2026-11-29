@@ -747,7 +747,13 @@ fn build_hls_command(
     cmd.arg("-f").arg("hls");
     cmd.arg("-hls_time").arg("6");
     cmd.arg("-hls_list_size").arg("0"); // keep all segments in playlist
-    cmd.arg("-hls_flags").arg("independent_segments");
+                                        // `temp_file` (R3e): ffmpeg writes each segment (and playlist) to a
+                                        // temporary name and renames only once it is closed, so the final `.ts`
+                                        // name never refers to a partially-written segment — a guessed/early URL
+                                        // cannot observe a half-flushed file. The serving route additionally
+                                        // requires the segment to be referenced by its playlist.
+                                        // Verified against the ffmpeg 8 muxer docs / `ffmpeg -h muxer=hls`.
+    cmd.arg("-hls_flags").arg("independent_segments+temp_file");
     cmd.arg("-hls_segment_type").arg("mpegts"); //  ts segments
 
     // var_stream_map: one variant per (video, audio) pair, each NAMED after
@@ -913,6 +919,58 @@ pub fn resolve_session_file_path(session_dir: &Path, file_path: &str) -> Option<
     }
     let resolved = session_dir.join(relative);
     resolved.starts_with(session_dir).then_some(resolved)
+}
+
+/// Whether an HLS media playlist references `segment_file` as one of its
+/// segment entries.
+///
+/// ffmpeg's HLS muxer appends a segment's `#EXTINF` + filename only after the
+/// segment file is closed, so membership in the playlist is the completion
+/// manifest (R3e) — combined with the muxer's `temp_file` flag, the final
+/// `.ts` name never holds a partial segment.
+pub fn playlist_references_segment(playlist: &str, segment_file: &str) -> bool {
+    playlist.lines().any(|line| {
+        let line = line.trim();
+        !line.is_empty() && !line.starts_with('#') && line == segment_file
+    })
+}
+
+/// Whether `file_path` names a COMPLETE segment inside `session_dir` (R3e).
+///
+/// A `.ts` is servable only when:
+/// - the path resolves inside the session dir (the lexical guard), and
+/// - its tier playlist references it (the completion marker), and
+/// - the file is non-empty.
+///
+/// A guessed/future segment name (`segment_999.ts`), a segment still being
+/// written, and a `.ts` outside a tier dir all report `false` → 404, so a
+/// client can never receive a truncated segment.
+pub async fn segment_is_complete(session_dir: &Path, file_path: &str) -> bool {
+    let Some(resolved) = resolve_session_file_path(session_dir, file_path) else {
+        return false;
+    };
+    let Some(file_name) = resolved.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if !file_name.ends_with(".ts") {
+        return false;
+    }
+    let Some(tier_dir) = resolved.parent().filter(|p| *p != session_dir) else {
+        // A `.ts` at the session root is never a produced segment (ffmpeg
+        // writes them under a tier dir).
+        return false;
+    };
+    let playlist = match tokio::fs::read_to_string(tier_dir.join("playlist.m3u8")).await {
+        Ok(playlist) => playlist,
+        Err(_) => return false,
+    };
+    if !playlist_references_segment(&playlist, file_name) {
+        return false;
+    }
+    tokio::fs::metadata(&resolved)
+        .await
+        .map(|meta| meta.len() > 0)
+        .unwrap_or(false)
 }
 
 /// Clean up session directories whose last access time is older than `ttl`.
@@ -1264,6 +1322,97 @@ mod tests {
             }
             Ok(())
         });
+    }
+
+    #[tokio::test]
+    async fn segment_completeness_requires_a_playlist_reference_and_bytes() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let session = tmp.path().join("session");
+        let tier = session.join("720p");
+        tokio::fs::create_dir_all(&tier).await.unwrap();
+
+        // A referenced, non-empty segment is complete.
+        tokio::fs::write(tier.join("segment_000.ts"), b"full segment")
+            .await
+            .unwrap();
+        tokio::fs::write(
+            tier.join("playlist.m3u8"),
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6.000000,\nsegment_000.ts\n",
+        )
+        .await
+        .unwrap();
+        assert!(segment_is_complete(&session, "720p/segment_000.ts").await);
+
+        // A guessed/future segment (on disk, not yet in the playlist) is not
+        // served — the R3e partial-segment guard.
+        tokio::fs::write(tier.join("segment_001.ts"), b"partial")
+            .await
+            .unwrap();
+        assert!(!segment_is_complete(&session, "720p/segment_001.ts").await);
+
+        // A referenced but empty segment is incomplete too.
+        tokio::fs::write(tier.join("segment_002.ts"), b"")
+            .await
+            .unwrap();
+        tokio::fs::write(
+            tier.join("playlist.m3u8"),
+            "#EXTM3U\n#EXTINF:6.0,\nsegment_000.ts\n#EXTINF:6.0,\nsegment_002.ts\n",
+        )
+        .await
+        .unwrap();
+        assert!(!segment_is_complete(&session, "720p/segment_002.ts").await);
+
+        // `.ts` at the session root / unknown tier / traversal: never complete.
+        assert!(!segment_is_complete(&session, "segment_000.ts").await);
+        assert!(!segment_is_complete(&session, "360p/segment_000.ts").await);
+        assert!(!segment_is_complete(&session, "../720p/segment_000.ts").await);
+    }
+
+    #[test]
+    fn playlist_reference_parser_ignores_tags_comments_and_blank_lines() {
+        let playlist = "#EXTM3U\n#EXTINF:6.0,\nsegment_000.ts\n\n#EXT-X-ENDLIST\n";
+        assert!(playlist_references_segment(playlist, "segment_000.ts"));
+        assert!(!playlist_references_segment(playlist, "#EXTINF:6.0,"));
+        assert!(!playlist_references_segment(playlist, "segment_001.ts"));
+    }
+
+    #[test]
+    fn build_hls_command_marks_segments_temporary_until_closed() {
+        // R3e: the muxer renames a segment only after it is complete, so a
+        // guessed URL never observes a partial `.ts`.
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..1],
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+            None,
+            "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        let flags = args
+            .iter()
+            .position(|a| a == "-hls_flags")
+            .map(|i| args[i + 1].clone())
+            .expect("-hls_flags must be emitted");
+        assert!(
+            flags.split('+').any(|flag| flag == "temp_file"),
+            "segments must be renamed only when complete, got {flags}"
+        );
+        assert!(
+            flags.split('+').any(|flag| flag == "independent_segments"),
+            "independent segments stay enabled, got {flags}"
+        );
+        assert_eq!(
+            args.iter()
+                .position(|a| a == "-hls_list_size")
+                .map(|i| args[i + 1].as_str()),
+            Some("0"),
+            "the playlist must keep every referenced segment"
+        );
     }
 
     #[test]

@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type HlsType from "hls.js";
 import { client } from "@/lib/client";
+import { clientSessionId } from "@/features/player/lib/client-session";
 import {
   explainPlaybackMode,
   type PlaybackExplanation,
@@ -336,7 +337,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const endSession = useCallback(() => {
     if (!hlsSession) return;
     void client.streaming.hls.deleteById
-      .delete(hlsSession.session_id, { keepalive: true })
+      .delete(
+        hlsSession.session_id,
+        // Detach THIS tab's reader from the shared producer (R3c): closing
+        // one tab must not cancel a producer another tab still watches.
+        { client_session_id: clientSessionId() },
+        { keepalive: true },
+      )
       .catch(() => {
         // Session already ended server-side — nothing to do.
       });

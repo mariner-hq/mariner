@@ -9913,7 +9913,10 @@ export interface operations {
     };
     end_hls_session: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The client's per-tab/device identity as sent on start; detaches this tab's reader from a shared session. Omit to detach all of the caller's readers. */
+                client_session_id?: string;
+            };
             header?: never;
             path: {
                 /** @description HLS session ID */
@@ -9939,6 +9942,15 @@ export interface operations {
             };
             /** @description Session not found or not owned by the caller */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many concurrent segment readers for this session */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14336,7 +14348,10 @@ export interface operations {
     };
     guest_end_hls_session: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The guest tab's client identity as sent on start; detaches this tab's reader from a shared session. Omit to detach all of the token's readers. */
+                client_session_id?: string;
+            };
             header?: never;
             path: {
                 /** @description The share token from the share link */

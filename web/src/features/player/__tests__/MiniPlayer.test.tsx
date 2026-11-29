@@ -211,7 +211,11 @@ describe("MiniPlayer", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.player.miniClose }));
 
     await waitFor(() =>
-      expect(api("streaming.hls.deleteById.delete")).toHaveBeenCalledWith("sess-1", { keepalive: true }),
+      expect(api("streaming.hls.deleteById.delete")).toHaveBeenCalledWith(
+        "sess-1",
+        expect.objectContaining({ client_session_id: expect.any(String) }),
+        { keepalive: true },
+      ),
     );
     await waitFor(() => expect(resultRef.current?.state.isMini).toBe(false));
     expect(document.querySelector('[data-testid="player-stage"]')).toBeNull();

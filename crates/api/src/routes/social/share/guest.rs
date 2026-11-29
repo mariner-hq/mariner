@@ -8,7 +8,7 @@ use crate::routes::dto::{
     GuestShareResponse, HlsSessionResponse, ItemResponse, LibraryResponse, PaginatedItemsResponse,
     PaginatedLibraryItemsResponse, ShowDetailResponse, SubtitleResponse, TechnicalInfoResponse,
 };
-use crate::routes::hls::{hls_file_not_found, serve_hls_session_file, HlsStartQuery};
+use crate::routes::hls::{hls_file_not_found, serve_hls_session_file, HlsEndQuery, HlsStartQuery};
 use crate::routes::images::{api_error, checked_kind, respond};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use crate::routes::stream::{serve_media, TranscodeQuery};
@@ -505,6 +505,7 @@ pub(crate) async fn guest_hls_session(
     params(
         ("token" = String, Path, description = "The share token from the share link"),
         ("session_id" = String, Path, description = "HLS session id"),
+        ("client_session_id" = Option<String>, Query, description = "The guest tab's client identity as sent on start; detaches this tab's reader from a shared session. Omit to detach all of the token's readers."),
     ),
     responses(
         (status = 204, description = "Session ended"),
@@ -517,11 +518,21 @@ pub(crate) async fn guest_hls_session(
 pub(crate) async fn guest_end_hls_session(
     State(state): State<crate::AppState>,
     Path((token, session_id)): Path<(String, String)>,
+    Query(query): Query<HlsEndQuery>,
 ) -> Result<StatusCode, ApiError> {
     state.share_service.validate(&token).await?;
+    if query
+        .client_session_id
+        .as_ref()
+        .is_some_and(|id| id.len() > 128)
+    {
+        return Err(ApiError::UnprocessableEntity(
+            "client_session_id must be at most 128 characters".into(),
+        ));
+    }
     state
         .hls_service
-        .end_guest_session(&session_id, &token)
+        .end_guest_session_with_client(&session_id, &token, query.client_session_id.as_deref())
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

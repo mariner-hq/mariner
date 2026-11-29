@@ -55,6 +55,15 @@ to HTTP by a thin `/stream` handler. `MediaServePlan` = `Direct` |
   transcode; a completed session's dir is reaped after teardown grace;
   `end_session` removes the dir itself; teardown drops segment + source page
   caches first.
+- **Streaming-session lifecycle (R3a–e):** producers are refcounted by
+  `(scope, item, source mtime+size, start, ladder, audio, codec)` — a second
+  start attaches and replays the current playlist, and the producer stops at
+  refcount 0 after a 3 s last-reader grace (party rooms stay presence-owned,
+  scope keeps solo/guest/party producers apart). The task fails the session on
+  a source mtime/size change (5 s poll); `.ts` is served only once closed
+  (`temp_file` + tier-playlist reference); each session admits 4 concurrent
+  segment bodies and aborts a body the client stops draining after 10 s.
+  Detail: `docs/architecture.md`.
 - **Audio passthrough (MAR-127):** when the primary codec is in
   `hls.audio_passthrough_codecs` — **empty by default** (desktop Chrome's MSE
   has no AC-3; opt-in for Safari/TV apps) — the ladder emits `-c:a copy` per
