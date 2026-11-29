@@ -1,0 +1,33 @@
+# Trivy allowlist for the Mariner container image (ADR-104).
+#
+# The publish workflow (`.github/workflows/publish.yml` → `image-scan`) fails
+# on CRITICAL/HIGH findings that have an upstream fix (`--ignore-unfixed`).
+# An accepted finding goes here — never in the workflow's severity filter, and
+# never by turning off `ignore-unfixed`.
+#
+# Every entry MUST carry:
+#   id:          the vulnerability id (CVE-…/GHSA-…)
+#   paths:       the image paths the finding applies to (narrow it as much as
+#                possible; omit only when the id is the whole story)
+#   statement:   why the risk is accepted, and what would remove it
+#   expired_at:  an ISO date (YYYY-MM-DD) after which trivy ignores the entry
+#                and the finding gates again — force a re-review, no permanent
+#                allowlists
+#
+# Template:
+#
+#   vulnerabilities:
+#     - id: CVE-2026-00000
+#       paths:
+#         - "usr/lib/x86_64-linux-gnu/libfoo.so.1"
+#       statement: >-
+#         Not reachable: Mariner never parses the affected container format.
+#         Upstream fix is in libfoo 2.4; the base image bump (trixie-slim)
+#         tracks it.
+#       expired_at: 2026-12-31
+#
+# The scanned image is the digest that was just pushed, so an entry here can
+# only hide a finding that existed at review time — a new CVE in the same
+# package still fails the gate.
+
+vulnerabilities: []

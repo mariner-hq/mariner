@@ -151,7 +151,8 @@ Two distribution paths, one server:
 - **Single binary** -- static tarball, ffmpeg is your install.
 
 Full guide (config reference, volumes, hardware transcoding, release
-builds, checksums, the ffmpeg licensing decision):
+builds, checksums, SBOMs + keyless signatures, the ffmpeg licensing
+decision):
 → **[docs/deployment.md](docs/deployment.md)**
 
 Need it reachable outside your network? Reverse proxy (Caddy/nginx/
