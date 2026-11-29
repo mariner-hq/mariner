@@ -1040,6 +1040,18 @@ Deliberately **not** reported yet because no cheap accessor exists: write-actor
 lane high-water, provider latency, cache hit/miss, SSE subscriber count, party
 room count, and mount health — report the gap rather than invent a counter.
 
+**OpenTelemetry traces (optional `telemetry` feature):** a feature build can
+export one server span per HTTP request over OTLP/HTTP, with the route
+template, method, status code, and trace/span ids (also attached to the
+structured request log lines). An inbound W3C `traceparent` becomes the span's
+remote parent. The feature is **off by default**: the OTel crates are optional
+dependencies, so the default build neither compiles nor links them, and CI
+asserts the default dependency tree is OTel-free. Configuration is the
+startup-only `[telemetry]` section (`enabled`, `otlp_endpoint`,
+`service_name`, `sample_ratio`); batch buffering is bounded. Database and
+ffmpeg child work are not spanned yet, and exemplars/OpenMetrics are out of
+scope. Full contract: [`docs/telemetry.md`](telemetry.md).
+
 ---
 
 ## 6. Metadata Provider Architecture

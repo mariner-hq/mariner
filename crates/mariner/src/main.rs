@@ -131,7 +131,7 @@ async fn run() {
             std::process::exit(1);
         });
 
-    let reload_handle = init_tracing(&config);
+    let (reload_handle, telemetry_guard) = init_tracing(&config);
 
     // Warn (not fail) when the built SPA is missing — a dev workflow runs the
     // Vite dev server instead and never builds web/dist.
@@ -1161,7 +1161,7 @@ async fn run() {
             std::process::exit(1);
         }
     };
-    if let Err(e) = axum::serve(
+    let serve_result = axum::serve(
         listener,
         // ConnectInfo: the auth rate limiter keys on the client IP; without
         // this the ForwardedHeadersLayer never sees a peer address and every
@@ -1185,8 +1185,13 @@ async fn run() {
             tracing::warn!(error = %e, "shutdown WAL checkpoint failed");
         }
     })
-    .await
-    {
+    .await;
+
+    // Flush queued telemetry spans before the process exits (dropping the
+    // provider shuts the batch processor down with a timeout).
+    telemetry_guard.shutdown();
+
+    if let Err(e) = serve_result {
         tracing::error!("server error: {e}");
         std::process::exit(1);
     }
@@ -1226,10 +1231,13 @@ async fn shutdown_signal() {
 
 fn init_tracing(
     config: &Config,
-) -> tracing_subscriber::reload::Handle<
-    tracing_subscriber::filter::EnvFilter,
-    tracing_subscriber::Registry,
-> {
+) -> (
+    tracing_subscriber::reload::Handle<
+        tracing_subscriber::filter::EnvFilter,
+        tracing_subscriber::Registry,
+    >,
+    TelemetryGuard,
+) {
     let env_filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new(config.log_level.as_str()));
 
@@ -1239,12 +1247,72 @@ fn init_tracing(
         .with_target(false)
         .with_writer(std::io::stderr);
 
-    tracing_subscriber::registry()
-        .with(filter_layer)
-        .with(fmt_layer)
-        .init();
+    // Build the OTLP pipeline before the subscriber: the layer needs the
+    // tracer, and a configuration/export failure must degrade to "logs only",
+    // never to a failed boot.
+    #[cfg(feature = "telemetry")]
+    let telemetry = match mariner_core::telemetry::Telemetry::init(&config.telemetry) {
+        Ok(telemetry) => telemetry,
+        Err(error) => {
+            // tracing is not initialized yet — report on stderr.
+            eprintln!("warning: telemetry export disabled: {error}");
+            None
+        }
+    };
 
-    reload_handle
+    #[cfg(feature = "telemetry")]
+    match &telemetry {
+        Some(telemetry) => {
+            tracing_subscriber::registry()
+                .with(filter_layer)
+                .with(fmt_layer)
+                .with(tracing_opentelemetry::layer().with_tracer(telemetry.tracer()))
+                .init();
+        }
+        None => {
+            tracing_subscriber::registry()
+                .with(filter_layer)
+                .with(fmt_layer)
+                .init();
+        }
+    }
+
+    #[cfg(not(feature = "telemetry"))]
+    {
+        tracing_subscriber::registry()
+            .with(filter_layer)
+            .with(fmt_layer)
+            .init();
+    }
+
+    #[cfg(feature = "telemetry")]
+    let guard = TelemetryGuard {
+        _telemetry: telemetry,
+    };
+    #[cfg(not(feature = "telemetry"))]
+    let guard = TelemetryGuard;
+
+    (reload_handle, guard)
+}
+
+/// Keeps the OTLP provider alive for the process lifetime when the feature is
+/// compiled in; shutting it down flushes the batch processor.
+#[cfg(feature = "telemetry")]
+struct TelemetryGuard {
+    // Held for the process lifetime: dropping it flushes the batch processor.
+    _telemetry: Option<mariner_core::telemetry::Telemetry>,
+}
+
+/// No-op guard for the default build.
+#[cfg(not(feature = "telemetry"))]
+struct TelemetryGuard;
+
+impl TelemetryGuard {
+    /// Flush queued telemetry spans at shutdown.
+    ///
+    /// Consuming the guard drops the provider (which shuts the batch processor
+    /// down with a timeout); the default build has nothing to flush.
+    fn shutdown(self) {}
 }
 
 // ── Missing external tools ───────────────────────────────────────────────────

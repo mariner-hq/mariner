@@ -19,7 +19,7 @@
 #
 # Gate names: rust-check, rust-fmt, rust-clippy, rust-test, guards,
 #             crate-graph, web-typecheck, web-lint, web-test, web-build,
-#             openapi-drift
+#             openapi-drift, otel-feature-matrix
 set -euo pipefail
 
 . "$(dirname "$0")/verify/lib.sh"
@@ -54,8 +54,8 @@ if ! git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1; then
 fi
 
 ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test crate-graph \
-           deny audit openapi-drift rust-coverage web-typecheck web-lint \
-           web-test web-build web-coverage)
+           deny audit openapi-drift rust-coverage otel-feature-matrix \
+           web-typecheck web-lint web-test web-build web-coverage)
 
 valid_gate() {
   local candidate="$1" gate
@@ -113,6 +113,7 @@ else
     add_gate crate-graph
   fi
   if [ "$FULL" = "1" ]; then add_gate rust-coverage; fi
+  if [ "$FULL" = "1" ] && [ "$HAS_RUST" = "1" ]; then add_gate otel-feature-matrix; fi
   if [ "$HAS_BRIDGE" = "1" ]; then add_gate openapi-drift; fi
   if [ "$HAS_WEB" = "1" ] || [ "$HAS_WEB_LITE" = "1" ]; then
     add_gate web-typecheck

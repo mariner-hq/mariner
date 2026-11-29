@@ -159,6 +159,33 @@ format = "text"
 # Environment variable: MARINER_LOGGING__FILE
 # file = "./data/mariner.log"
 
+# ── [telemetry] ──────────────────────────────────────────────────────────────
+# Optional OTLP trace export. Requires a binary built with the `telemetry`
+# feature (`cargo build -p mariner --features telemetry`); on a default build
+# this whole section is ignored and the server never touches OpenTelemetry.
+# Startup-only: changing it needs a restart. See docs/telemetry.md.
+# [telemetry]
+# Master switch. When false (default) no exporter or background thread exists.
+# Environment variable: MARINER_TELEMETRY__ENABLED
+# enabled = false
+
+# Full OTLP/HTTP traces endpoint of your collector.
+# Default: http://127.0.0.1:4318/v1/traces
+# Environment variable: MARINER_TELEMETRY__OTLP_ENDPOINT
+# otlp_endpoint = "http://127.0.0.1:4318/v1/traces"
+
+# OpenTelemetry `service.name` resource attribute — set it per deployment so
+# instances sharing a collector stay distinguishable.
+# Default: mariner
+# Environment variable: MARINER_TELEMETRY__SERVICE_NAME
+# service_name = "mariner"
+
+# Fraction of root traces to sample, 0.0–1.0. Inbound `traceparent` decisions
+# are always honoured (parent-based sampling).
+# Default: 1.0
+# Environment variable: MARINER_TELEMETRY__SAMPLE_RATIO
+# sample_ratio = 1.0
+
 # ── [subtitles] ───────────────────────────────────────────────────────────────
 # Directory where extracted/converted subtitle files are cached (MAR-030).
 # Embedded subtitle tracks are extracted from the container and SRT/ASS

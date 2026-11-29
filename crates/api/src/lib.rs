@@ -1494,16 +1494,41 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
             // HLS session id is a session-scoped credential) — redact those
             // segments before they reach the logs (audit finding L30).
             let path = redact_sensitive_path(request.uri().path());
-            info_span!(
+            let span = info_span!(
                 "http_request",
                 request_id = %request_id,
                 method = %request.method().as_str(),
                 path = %path,
-            )
+                // OpenTelemetry fields. They are declared unconditionally so
+                // the span shape does not depend on how the tracing layer
+                // chooses to serialize it; without the `telemetry` feature
+                // they stay `Empty` and are never recorded (invisible in
+                // both text and JSON output).
+                otel.name = tracing::field::Empty,
+                otel.kind = tracing::field::Empty,
+                trace_id = tracing::field::Empty,
+                span_id = tracing::field::Empty,
+            );
+            #[cfg(feature = "telemetry")]
+            {
+                let route = request
+                    .extensions()
+                    .get::<axum::extract::MatchedPath>()
+                    .map(|matched| matched.as_str());
+                crate::middleware::telemetry::enrich_request_span(
+                    &span,
+                    request.headers(),
+                    request.method(),
+                    route,
+                );
+            }
+            span
         })
         .on_response(
             |response: &Response<Body>, latency: Duration, span: &Span| {
                 let status = response.status();
+                #[cfg(feature = "telemetry")]
+                crate::middleware::telemetry::record_response_status(span, status);
                 // 5xx responses also fire `on_failure` (see the doc comment
                 // above) — skip the info line so failures aren't double-logged.
                 if status.is_server_error() {
