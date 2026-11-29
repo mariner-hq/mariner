@@ -110,6 +110,13 @@ pub enum ApiError {
     /// The server's storage cannot satisfy the request right now.
     #[error("{0}")]
     InsufficientStorage(String),
+
+    /// The server is at its concurrent-subscriber capacity for a long-lived
+    /// resource (today: the global SSE stream). Returning 503 with a
+    /// `Retry-After` hint tells the client to back off rather than reconnect
+    /// in a tight loop.
+    #[error("{0}")]
+    SubscriberLimitReached(String),
 }
 
 impl From<mariner_core::TypeError> for ApiError {
@@ -672,6 +679,9 @@ impl IntoResponse for ApiError {
             ApiError::InsufficientStorage(_) => {
                 (StatusCode::INSUFFICIENT_STORAGE, "insufficient_storage")
             }
+            ApiError::SubscriberLimitReached(_) => {
+                (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
+            }
         };
 
         // Split message policy at the 5xx boundary:
@@ -679,11 +689,17 @@ impl IntoResponse for ApiError {
         //   - 5xx (server errors): log the real detail server-side and return
         //     a generic message to avoid leaking internals (SQL strings,
         //     filesystem paths, schema details) over the wire.
-        let message = if status.is_server_error() {
-            tracing::error!(detail = %self, "internal server error");
-            "internal server error".to_string()
-        } else {
-            self.to_string()
+        //
+        // `SubscriberLimitReached` is the deliberate exception: it is a
+        // transient capacity signal with no internals to leak, and the client
+        // needs the reason to back off instead of treating the 503 as a bug.
+        let message = match &self {
+            ApiError::SubscriberLimitReached(message) => message.clone(),
+            _ if status.is_server_error() => {
+                tracing::error!(detail = %self, "internal server error");
+                "internal server error".to_string()
+            }
+            _ => self.to_string(),
         };
 
         let body = ErrorBody {
@@ -691,7 +707,16 @@ impl IntoResponse for ApiError {
             message,
         };
 
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        // Capacity responses carry the retry hint (seconds), built from the
+        // shared constant so behaviour and documentation cannot drift.
+        if matches!(self, ApiError::SubscriberLimitReached(_)) {
+            response.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from(crate::SSE_RETRY_AFTER_SECONDS),
+            );
+        }
+        response
     }
 }
 

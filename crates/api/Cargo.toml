@@ -15,7 +15,7 @@ tokio-util = { workspace = true, features = ["io"] }
 futures = "0.3"
 bytes = "1"
 tower = "0.5"
-tower-http = { workspace = true, features = ["cors", "trace", "request-id", "util", "fs", "set-header"] }
+tower-http = { workspace = true, features = ["cors", "trace", "request-id", "util", "fs", "set-header", "timeout"] }
 tracing = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

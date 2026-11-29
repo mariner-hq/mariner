@@ -3410,7 +3410,7 @@
           "events"
         ],
         "summary": "Stream every domain event as a server-sent event.",
-        "description": "Each SSE message carries the event name in the `event:` field and the\nserialized event (including its `event` field) in `data:`. A client that\nfalls behind the broadcast buffer receives one `error` event and the\nstream closes — reconnect to resume.",
+        "description": "Each SSE message carries the event name in the `event:` field and the\nserialized event (including its `event` field) in `data:`. A client that\nfalls behind the broadcast buffer receives one `error` event and the\nstream closes — reconnect to resume.\n\nConcurrency is bounded: each stream holds one of the server's 64\nsubscriber slots until it ends, and a request arriving at the cap is\nrefused with `503` + `Retry-After` rather than opening another stream.",
         "operationId": "events",
         "responses": {
           "200": {
@@ -3431,6 +3431,16 @@
           },
           "403": {
             "description": "Forbidden — the global event stream is admin-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Too many concurrent event streams; retry after the `Retry-After` delay (seconds)",
             "content": {
               "application/json": {
                 "schema": {

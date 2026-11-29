@@ -67,6 +67,28 @@ use tracing::{info_span, Span};
 use utoipa::OpenApi;
 use utoipa_scalar::{Scalar, Servable};
 
+/// Maximum inbound request-body size accepted by the API, in bytes.
+///
+/// 2 MiB — the Axum default, pinned here so the bound is explicit and
+/// reviewable. Every JSON/configuration payload the API accepts is far
+/// smaller than this; media bytes travel in *responses* (Range/stream/HLS),
+/// never in request bodies. Bodies above the limit are rejected with
+/// `413 Payload Too Large` by the extractor, so the server never buffers an
+/// unbounded body.
+pub const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+/// Maximum number of concurrent `GET /api/v1/events` SSE subscribers.
+///
+/// Each open stream holds one permit for its entire lifetime. At the cap the
+/// route answers `503` with `Retry-After` instead of opening another
+/// unbounded long-lived connection (the broadcast channel itself is already
+/// bounded; this bounds the number of receivers).
+pub const MAX_SSE_SUBSCRIBERS: usize = 64;
+
+/// `Retry-After` value (seconds) advertised when the SSE subscriber cap is
+/// reached.
+pub const SSE_RETRY_AFTER_SECONDS: u64 = 5;
+
 /// The Scalar API-reference standalone bundle, vendored so the docs page
 /// works without any CDN dependency and the strict CSP (no remote scripts)
 /// stays intact.
@@ -632,6 +654,11 @@ pub struct AppState {
     /// [`SseSubscriber`](mariner_core::event_subscribers::SseSubscriber)
     /// pushes onto it; `GET /api/v1/events` fans out to one receiver per client.
     pub event_broadcast: tokio::sync::broadcast::Sender<(String, String)>,
+    /// Bounds concurrent `GET /api/v1/events` subscribers at
+    /// [`MAX_SSE_SUBSCRIBERS`]. Each stream acquires one permit for its
+    /// lifetime; at the cap the route returns `503` + `Retry-After` instead of
+    /// opening another unbounded stream.
+    pub sse_subscribers: Arc<tokio::sync::Semaphore>,
     /// Externally-visible base URL of this server.
     ///
     /// When set, handlers should use this to construct absolute URLs
@@ -790,6 +817,7 @@ impl AppState {
             oidc_service: None,
             events,
             event_broadcast,
+            sse_subscribers: Arc::new(tokio::sync::Semaphore::new(MAX_SSE_SUBSCRIBERS)),
             public_url: None,
             system_service: SystemService::new(
                 pool.clone(),
@@ -1384,12 +1412,6 @@ impl axum::extract::FromRef<AppState> for EventBus {
     }
 }
 
-impl axum::extract::FromRef<AppState> for tokio::sync::broadcast::Sender<(String, String)> {
-    fn from_ref(state: &AppState) -> Self {
-        state.event_broadcast.clone()
-    }
-}
-
 /// Serialize the compile-time OpenAPI spec to pretty JSON.
 ///
 /// Used by the binary's `--dump-openapi` flag — keeps utoipa knowledge
@@ -1595,6 +1617,13 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
         .fallback_service(spa_service(Path::new(SPA_STATIC_DIR)))
         // Global middleware as a single layer (see the doc comment above).
         .layer(middleware)
+        // Inbound request-body bound. `DefaultBodyLimit` applies to every
+        // body-consuming extractor (`Json`, `Form`, `Bytes`, `String`) that
+        // does not set its own limit, so an oversized body is rejected with
+        // 413 while it is still arriving instead of being buffered. This is a
+        // *request* limit only — Range/stream/HLS/download responses are
+        // unaffected.
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .with_state(state)
 }
 
@@ -1703,6 +1732,39 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let text = body_text(res).await;
         assert!(text.contains("ok"));
+    }
+
+    /// A request body over [`MAX_REQUEST_BODY_BYTES`] must be refused with
+    /// 413 by the extractor — never buffered and handed to the handler.
+    #[tokio::test]
+    async fn over_limit_request_body_is_rejected_with_413() {
+        let app = create_router(test_state().await, Vec::new());
+
+        let oversized = vec![b' '; MAX_REQUEST_BODY_BYTES + 1];
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(oversized))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            res.status(),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "an over-limit request body must be rejected with 413"
+        );
+        // The rejection is a short extractor error, not an echo of the body.
+        let text = body_text(res).await;
+        assert!(
+            text.len() < 1024,
+            "rejection body must be small, got {} bytes",
+            text.len()
+        );
     }
 
     #[tokio::test]
