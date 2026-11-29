@@ -27,7 +27,8 @@ These are design decisions we consciously deferred, not product features. Revisi
 |---|---|---|---|---|
 | **Event transport: SSE vs WebSocket / tRPC / JSON-RPC** | S5 admin-gates the global SSE stream for 0.1.0; non-admin party presence and live scan updates are lost. | per-user filtered SSE; WebSocket; tRPC subscriptions; JSON-RPC over WebSocket | TBD | 2026-11-29 |
 
-## Drop list
+## No date-driven drop list
 
-If the 0.1.0 date slips, the production-excellence plan's §17.6 defines the cut order. Each cut is
-recorded here when it happens, with the same reason/owner/date columns.
+There is no target date and no cut order (solo operator; see plan §17.6). A non-blocker is
+recorded here when it is consciously deferred, with a reason/owner/date. Blockers still stop the
+tag; nothing is cut just because a calendar moved.
