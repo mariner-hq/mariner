@@ -15,6 +15,7 @@ pub fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
             v4.is_private()
                 || v4.is_loopback()
                 || v4.is_link_local()
+                || v4.is_multicast()
                 || v4.is_broadcast()
                 || v4.is_documentation()
                 || v4.is_unspecified()

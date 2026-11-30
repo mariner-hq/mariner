@@ -384,6 +384,7 @@ mod tests {
             IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),        // CGNAT 100.64/10
             IpAddr::V4(Ipv4Addr::new(192, 0, 0, 1)),         // 192.0.0.0/24
             IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)),        // 198.18.0.0/15
+            IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)),         // multicast 224.0.0.0/4
             IpAddr::V4(Ipv4Addr::new(240, 0, 0, 1)),         // 240.0.0.0/4
             IpAddr::V6("fe80::1".parse().unwrap()),          // link-local
             IpAddr::V6("2001:db8::1".parse().unwrap()),      // documentation
