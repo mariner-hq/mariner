@@ -738,6 +738,8 @@ mod tests {
     };
     use mariner_db::models::library::LibraryType;
     use mariner_db::models::media_metadata::NewMediaMetadata;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1179,6 +1181,55 @@ mod tests {
             matches!(resolution, ImageResolution::NotFound),
             "an over-cap origin body must not be cached or served: {resolution:?}"
         );
+    }
+
+    /// The streaming cap must be exercised without a Content-Length header:
+    /// `set_body_raw` lets the header check return NotFound first, so a
+    /// chunked origin is the only fixture that proves the body loop's bound.
+    #[tokio::test]
+    async fn oversized_chunked_origin_without_content_length_is_not_cached() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let origin = format!("http://{addr}{ORIGIN_PATH}");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            let body = vec![b'x'; (MAX_IMAGE_BYTES + 1) as usize];
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .expect("headers");
+            // One chunk larger than the cap, then the terminator. No
+            // Content-Length header exists, so the pre-read check cannot
+            // reject it; the streaming loop must.
+            socket
+                .write_all(format!("{:x}\r\n", body.len()).as_bytes())
+                .await
+                .expect("chunk size");
+            let _ = socket.write_all(&body).await;
+            let _ = socket.write_all(b"\r\n0\r\n\r\n").await;
+        });
+
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true)
+                .with_write_actor(db.handle.clone());
+        let item_id = seed_item(&db).await;
+        seed_item_image(&db.handle, &item_id, "poster", &origin).await;
+
+        let resolution = service
+            .resolve_item(&item_id, "poster")
+            .await
+            .expect("resolve");
+        assert!(
+            matches!(resolution, ImageResolution::NotFound),
+            "an over-cap chunked origin body must not be cached or served: {resolution:?}"
+        );
+        let _ = server.await;
     }
 
     #[tokio::test]
