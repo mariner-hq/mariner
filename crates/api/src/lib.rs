@@ -553,6 +553,10 @@ pub struct ApiDoc;
 pub struct AppState {
     /// Database connection pool — available for handlers that need direct DB access.
     pub pool: SqlitePool,
+    /// External tool availability captured at startup (`ffmpeg`/`ffprobe`).
+    /// Readiness reports this cached verdict instead of rescanning `PATH` on
+    /// every probe; the binary fails fast at boot when a tool is missing.
+    pub external_tools: Result<(), String>,
     /// Process-wide Prometheus registry. One instance per server: the HTTP
     /// middleware records into it and `GET /api/v1/metrics` encodes it.
     pub metrics: Arc<mariner_core::metrics::Metrics>,
@@ -779,6 +783,9 @@ impl AppState {
 
         Self {
             pool: pool.clone(),
+            // The binary's startup check is the authoritative gate; an
+            // embedded/test AppState is ready unless explicitly overridden.
+            external_tools: Ok(()),
             metrics: Arc::new(mariner_core::metrics::Metrics::new()),
             browse_service: browse_service.clone(),
             technical_info_service,
@@ -936,6 +943,12 @@ impl AppState {
 
     /// Replace the system service — called from `main.rs` so server name,
     /// cache directories, and OIDC status come from config.
+    /// Override the cached external-tool verdict (startup wiring and tests).
+    pub fn with_external_tools(mut self, status: Result<(), String>) -> Self {
+        self.external_tools = status;
+        self
+    }
+
     pub fn with_system_service(mut self, service: SystemService) -> Self {
         self.system_service = service;
         self
