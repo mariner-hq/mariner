@@ -206,7 +206,10 @@ fn admin_actor(uid: &UserId) -> PartyActor {
     }
 }
 
-async fn subscribe(ctx: &Ctx, party_id: &PartyId) -> broadcast::Receiver<(String, String)> {
+async fn subscribe(
+    ctx: &Ctx,
+    party_id: &PartyId,
+) -> broadcast::Receiver<crate::events::EventEnvelope> {
     // Clone the sender out of the locked room so the returned receiver
     // outlives both guards.
     let tx = ctx
@@ -221,6 +224,11 @@ async fn subscribe(ctx: &Ctx, party_id: &PartyId) -> broadcast::Receiver<(String
         .tx
         .clone();
     tx.subscribe()
+}
+
+/// Unpack an envelope for the existing name/payload assertions.
+fn split(envelope: crate::events::EventEnvelope) -> (String, String) {
+    (envelope.name, envelope.payload)
 }
 
 // -- Tests ----------------------------------------------------------------------
@@ -381,10 +389,11 @@ async fn create_for_the_same_item_returns_the_existing_room() {
 
 #[tokio::test]
 async fn create_and_teardown_publish_presence_events() {
-    //  presence: room creation and every room removal publish
-    // `party.created` / `party.ended` on the global fan-out channel
+    // Presence: room creation and every room removal publish
+    // `party.created` / `party.ended` on the viewer-scoped fan-out channel
     // (non-member discovery — nav indicator, item-page join affordance).
-    // The payload is presence-only: party id / item id / state.
+    // The payload is presence-only: party id / state, never item id or
+    // transport (S5: a non-member has no item grant).
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/presence.mkv").await;
@@ -393,18 +402,27 @@ async fn create_and_teardown_publish_presence_events() {
     let svc = ctx.service(FakeOps::default()).with_presence_events(tx);
     let party = svc.create(&admin_actor(&alice.id), item).await.unwrap();
 
-    let (name, data) = rx.recv().await.unwrap();
+    let envelope = rx.recv().await.unwrap();
+    assert_eq!(
+        envelope.audience,
+        crate::events::EventAudience::Authenticated
+    );
+    let (name, data) = split(envelope);
     assert_eq!(name, "party.created");
     let json: Value = serde_json::from_str(&data).unwrap();
     assert_eq!(json["party_id"], party.id.to_string());
     assert_eq!(json["state"], "lobby");
+    assert!(
+        json.get("item_id").is_none(),
+        "presence must not leak the item identity to a non-member"
+    );
 
     // The creator leaving an empty room tears it down — the removal
     // publishes the matching ended event.
     svc.leave(&admin_actor(&alice.id), &party.id)
         .await
         .expect("leave");
-    let (name, data) = rx.recv().await.unwrap();
+    let (name, data) = split(rx.recv().await.unwrap());
     assert_eq!(name, "party.ended");
     let json: Value = serde_json::from_str(&data).unwrap();
     assert_eq!(json["party_id"], party.id.to_string());
@@ -668,7 +686,7 @@ async fn control_play_pause_broadcasts_and_guards() {
     )
     .await
     .expect("pause");
-    let (name, data) = rx.recv().await.unwrap();
+    let (name, data) = split(rx.recv().await.unwrap());
     assert_eq!(name, "party.transport");
     let json: Value = serde_json::from_str(&data).unwrap();
     let transport = &json["transport"];
@@ -722,7 +740,7 @@ async fn chat_text_and_reactions_broadcast_and_backfill() {
     )
     .await
     .expect("text");
-    let (name, data) = rx.recv().await.unwrap();
+    let (name, data) = split(rx.recv().await.unwrap());
     assert_eq!(name, "party.chat");
     let json: Value = serde_json::from_str(&data).unwrap();
     assert_eq!(json["event"], "party.chat");
@@ -745,7 +763,7 @@ async fn chat_text_and_reactions_broadcast_and_backfill() {
     )
     .await
     .expect("reaction");
-    let (name, data) = rx.recv().await.unwrap();
+    let (name, data) = split(rx.recv().await.unwrap());
     assert_eq!(name, "party.chat");
     let json: Value = serde_json::from_str(&data).unwrap();
     assert_eq!(json["message"]["id"], 1);
@@ -1289,7 +1307,7 @@ async fn sweep_keeps_the_party_alive_when_the_item_completes() {
     assert!(
         matches!(
             rx.recv().await,
-            Ok((name, _)) if name == "party.transport"
+            Ok(envelope) if envelope.name == "party.transport"
         ),
         "pause broadcasts the transport"
     );
@@ -2258,10 +2276,12 @@ async fn heartbeat_broadcasts_only_while_playing() {
 
     // Playing → every heartbeat emits an authoritative transport snapshot.
     svc.heartbeat_tick(Instant::now()).await;
-    let (name, data) = tokio::time::timeout(Duration::from_secs(1), rx.recv())
-        .await
-        .expect("heartbeat while playing")
-        .expect("channel open");
+    let (name, data) = split(
+        tokio::time::timeout(Duration::from_secs(1), rx.recv())
+            .await
+            .expect("heartbeat while playing")
+            .expect("channel open"),
+    );
     assert_eq!(name, "party.transport");
     let json: Value = serde_json::from_str(&data).unwrap();
     assert_eq!(json["transport"]["playing"], true);
@@ -2277,10 +2297,11 @@ async fn heartbeat_broadcasts_only_while_playing() {
     )
     .await
     .expect("pause");
-    let (name, _) = tokio::time::timeout(Duration::from_secs(1), rx.recv())
+    let envelope = tokio::time::timeout(Duration::from_secs(1), rx.recv())
         .await
         .expect("pause broadcast")
         .unwrap();
+    let name = envelope.name;
     assert_eq!(name, "party.transport");
     svc.heartbeat_tick(Instant::now()).await;
     assert!(
@@ -2301,16 +2322,19 @@ async fn heartbeat_broadcasts_only_while_playing() {
     )
     .await
     .expect("play");
-    let (name, _) = tokio::time::timeout(Duration::from_secs(1), rx.recv())
+    let envelope = tokio::time::timeout(Duration::from_secs(1), rx.recv())
         .await
         .expect("play broadcast")
         .unwrap();
+    let name = envelope.name;
     assert_eq!(name, "party.transport");
     svc.heartbeat_tick(Instant::now()).await;
-    let (name, data) = tokio::time::timeout(Duration::from_secs(1), rx.recv())
-        .await
-        .expect("heartbeat after resume")
-        .unwrap();
+    let (name, data) = split(
+        tokio::time::timeout(Duration::from_secs(1), rx.recv())
+            .await
+            .expect("heartbeat after resume")
+            .unwrap(),
+    );
     assert_eq!(name, "party.transport");
     let json: Value = serde_json::from_str(&data).unwrap();
     assert_eq!(json["transport"]["playing"], true);

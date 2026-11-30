@@ -4,8 +4,8 @@
 //! and the player's room chat over plain JSON, plus a **per-party SSE stream**
 //! (`GET /parties/{id}/events`) that delivers only this room's events to
 //! current participants. The room channel is deliberately separate from the
-//! global domain-event stream — party transport state must reach participants
-//! only (server-side membership, not UI filtering).
+//! viewer-scoped domain-event stream — party transport state must reach
+//! participants only (server-side membership, not UI filtering).
 //!
 //! The SSE endpoint is also the seat's **liveness signal**: a new connection
 //! from a seated user reconnects their seat (clearing the disconnect grace),
@@ -25,7 +25,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::stream::Stream;
-use mariner_core::events::EventBus;
+use mariner_core::events::{EventBus, EventEnvelope};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
     PartyActor, PartyChatKind, PartyControl, PartyService, PlaybackService, StreamService,
@@ -415,7 +415,7 @@ pub async fn party_events(
 
 /// Which end-state the room stream is in (mirror of `routes/events.rs`).
 enum StreamState {
-    Receiving(broadcast::Receiver<(String, String)>),
+    Receiving(broadcast::Receiver<EventEnvelope>),
     Ended,
 }
 
@@ -437,7 +437,7 @@ struct PartyCleanup {
 
 impl PartyEventStream {
     fn new(
-        rx: broadcast::Receiver<(String, String)>,
+        rx: broadcast::Receiver<EventEnvelope>,
         party: PartyService,
         party_id: PartyId,
         user_id: UserId,
@@ -461,7 +461,7 @@ impl PartyEventStream {
                     return None;
                 };
                 match rx.recv().await {
-                    Ok((name, payload)) => {
+                    Ok(envelope) => {
                         // The stream serves CURRENT participants only, and the
                         // broadcast sender outlives a seat — so an eviction
                         // (leave, sweep) must end the stream at the next room
@@ -474,12 +474,14 @@ impl PartyEventStream {
                         // to discover the removal via 404 and show the
                         // eviction overlay instead of playing out the tail
                         //
-                        if name != "party.ended"
+                        if envelope.name != "party.ended"
                             && !registry.contains_participant(&party_id, &user_id).await
                         {
                             return None;
                         }
-                        let event = SseEvent::default().data(payload).event(name);
+                        let event = SseEvent::default()
+                            .data(envelope.payload)
+                            .event(envelope.name);
                         Some((Ok::<_, Infallible>(event), StreamState::Receiving(rx)))
                     }
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
@@ -660,7 +662,7 @@ mod tests {
         // Route-level tests exercise the party surface; the shared-HLS ops are
         // faked so no ffmpeg is needed. The registry stays state's own, so the
         // HLS serving-gate wiring remains coherent. Presence events keep their
-        // AppState wiring (route tests that publish to the global feed read
+        // AppState wiring (route tests that publish to the viewer feed read
         // them from the same channel the /api/v1/events route fans out).
         let registry = state.party_service.registry();
         state.party_service = PartyService::new(db.pool.clone(), registry)

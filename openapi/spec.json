@@ -3464,28 +3464,18 @@
         "tags": [
           "events"
         ],
-        "summary": "Stream every domain event as a server-sent event.",
-        "description": "Each SSE message carries the event name in the `event:` field and the\nserialized event (including its `event` field) in `data:`. A client that\nfalls behind the broadcast buffer receives one `error` event and the\nstream closes — reconnect to resume.\n\nConcurrency is bounded: each stream holds one of the server's 64\nsubscriber slots until it ends, and a request arriving at the cap is\nrefused with `503` + `Retry-After` rather than opening another stream.",
+        "summary": "Stream the events visible to the authenticated viewer.",
+        "description": "Each SSE message carries the event name in the `event:` field and the\nserialized event (including its `event` field) in `data:`. The server\nfilters every envelope against the viewer: admin-only events never reach a\nnon-admin, and a user-scoped event only reaches its recipient.\n\nEvents are invalidation HINTS, not a durable log: a client that falls\nbehind the broadcast buffer receives one `error` event and the stream\ncloses; on reconnect it must refetch the authoritative REST snapshots.\n\nConcurrency is bounded: each stream holds one of the server's 64\nsubscriber slots until it ends, and a request arriving at the cap is\nrefused with `503` + `Retry-After` rather than opening another stream.",
         "operationId": "events",
         "responses": {
           "200": {
-            "description": "Server-sent event stream",
+            "description": "Viewer-scoped server-sent event stream",
             "content": {
               "text/event-stream": {}
             }
           },
           "401": {
             "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden — the global event stream is admin-only",
             "content": {
               "application/json": {
                 "schema": {
@@ -12982,6 +12972,29 @@
           }
         }
       },
+      "DomainEventName": {
+        "type": "string",
+        "description": "Names of events published on the viewer-scoped `/api/v1/events` stream.",
+        "enum": [
+          "library.scanned",
+          "settings.updated",
+          "session.revoked",
+          "backup.created",
+          "backup.restored",
+          "scan_schedule.updated",
+          "scheduled_task.updated",
+          "item.metadata_updated",
+          "enrichment.progress",
+          "probe.batch_progress",
+          "stream.started",
+          "scan.started",
+          "scan.walk_progress",
+          "scan.completed",
+          "trickplay.generated",
+          "trickplay.failed",
+          "trickplay.batch_progress"
+        ]
+      },
       "DownloadCodecResponse": {
         "type": "object",
         "description": "One encodable video codec.",
@@ -15684,6 +15697,17 @@
             ]
           }
         }
+      },
+      "PartyEventName": {
+        "type": "string",
+        "description": "Names of events on the membership-scoped party room channel.",
+        "enum": [
+          "party.updated",
+          "party.transport",
+          "party.live",
+          "party.chat",
+          "party.ended"
+        ]
       },
       "PartyMemberDto": {
         "type": "object",

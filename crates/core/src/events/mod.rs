@@ -12,7 +12,7 @@
 //! break the scan that published the event.
 
 use crate::scanner::ScanReport;
-use crate::{ItemId, LibraryId, UserId};
+use crate::{ItemId, LibraryId, PartyId, UserId};
 use async_trait::async_trait;
 use std::any::Any;
 use std::fmt::Debug;
@@ -21,10 +21,73 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
 
+/// Who may receive an event on a viewer-scoped stream.
+///
+/// This is the server-side authorization boundary for realtime delivery: a
+/// transport must filter every event against the connection's viewer before
+/// sending it. The default is deliberately the narrowest audience, so a new
+/// event cannot become visible to non-admins by accident.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventAudience {
+    /// Admin-only (the default for every new domain event).
+    Admin,
+    /// Any authenticated user.
+    Authenticated,
+    /// Exactly one user.
+    User(UserId),
+    /// A party room channel. Never valid on the global viewer stream; the
+    /// party route owns its own membership gate.
+    Party(PartyId),
+}
+
+/// One serialized event ready for a realtime transport.
+///
+/// The name rides alongside the already-serialized payload so a transport
+/// never has to re-parse the JSON to route it. The audience is the delivery
+/// contract: transports filter on it and never trust the client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventEnvelope {
+    pub name: String,
+    pub audience: EventAudience,
+    pub payload: String,
+}
+
+impl EventEnvelope {
+    pub fn new(
+        name: impl Into<String>,
+        audience: EventAudience,
+        payload: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            audience,
+            payload: payload.into(),
+        }
+    }
+
+    /// Whether this envelope may be delivered on a viewer-scoped connection.
+    pub fn visible_to(&self, user_id: &UserId, is_admin: bool) -> bool {
+        match &self.audience {
+            EventAudience::Admin => is_admin,
+            EventAudience::Authenticated => true,
+            EventAudience::User(recipient) => recipient == user_id,
+            // Party events travel only on their per-room channel.
+            EventAudience::Party(_) => false,
+        }
+    }
+}
+
 /// A domain event — something that already happened, not a command.
 pub trait DomainEvent: Any + Debug + Send + Sync + 'static {
     /// Stable name for the event type. Subscribers use it in `interested_in`.
     fn event_name(&self) -> &'static str;
+
+    /// Who may receive this event on a viewer-scoped realtime stream.
+    ///
+    /// Defaults to [`EventAudience::Admin`] (deny by default).
+    fn audience(&self) -> EventAudience {
+        EventAudience::Admin
+    }
 
     /// Downcast support for subscribers that need the concrete event type.
     fn as_any(&self) -> &dyn Any;
@@ -691,6 +754,29 @@ mod tests {
             let concrete = event.as_any().downcast_ref::<LibraryScanned>().unwrap();
             *self.captured.lock().unwrap() = Some(concrete.clone());
         }
+    }
+
+    #[test]
+    fn event_envelope_audience_matches_the_viewer() {
+        let viewer = UserId::new();
+        let other = UserId::new();
+        let party = PartyId::new();
+
+        let admin = EventEnvelope::new("a", EventAudience::Admin, "{}");
+        assert!(admin.visible_to(&viewer, true));
+        assert!(!admin.visible_to(&viewer, false));
+
+        let public = EventEnvelope::new("b", EventAudience::Authenticated, "{}");
+        assert!(public.visible_to(&viewer, false));
+        assert!(public.visible_to(&other, true));
+
+        let personal = EventEnvelope::new("c", EventAudience::User(viewer.clone()), "{}");
+        assert!(personal.visible_to(&viewer, false));
+        assert!(!personal.visible_to(&other, true));
+
+        let room = EventEnvelope::new("d", EventAudience::Party(party), "{}");
+        assert!(!room.visible_to(&viewer, true));
+        assert!(!room.visible_to(&viewer, false));
     }
 }
 

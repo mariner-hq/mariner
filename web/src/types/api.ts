@@ -1204,11 +1204,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Stream every domain event as a server-sent event.
+         * Stream the events visible to the authenticated viewer.
          * @description Each SSE message carries the event name in the `event:` field and the
-         *     serialized event (including its `event` field) in `data:`. A client that
-         *     falls behind the broadcast buffer receives one `error` event and the
-         *     stream closes — reconnect to resume.
+         *     serialized event (including its `event` field) in `data:`. The server
+         *     filters every envelope against the viewer: admin-only events never reach a
+         *     non-admin, and a user-scoped event only reaches its recipient.
+         *
+         *     Events are invalidation HINTS, not a durable log: a client that falls
+         *     behind the broadcast buffer receives one `error` event and the stream
+         *     closes; on reconnect it must refetch the authoritative REST snapshots.
          *
          *     Concurrency is bounded: each stream holds one of the server's 64
          *     subscriber slots until it ends, and a request arriving at the cap is
@@ -4186,6 +4190,11 @@ export interface components {
             /** Format: int64 */
             used_bytes: number;
         };
+        /**
+         * @description Names of events published on the viewer-scoped `/api/v1/events` stream.
+         * @enum {string}
+         */
+        DomainEventName: "library.scanned" | "settings.updated" | "session.revoked" | "backup.created" | "backup.restored" | "scan_schedule.updated" | "scheduled_task.updated" | "item.metadata_updated" | "enrichment.progress" | "probe.batch_progress" | "stream.started" | "scan.started" | "scan.walk_progress" | "scan.completed" | "trickplay.generated" | "trickplay.failed" | "trickplay.batch_progress";
         /** @description One encodable video codec. */
         DownloadCodecResponse: {
             container: string;
@@ -5355,6 +5364,11 @@ export interface components {
             state: string;
             transport?: null | components["schemas"]["PartyTransportDto"];
         };
+        /**
+         * @description Names of events on the membership-scoped party room channel.
+         * @enum {string}
+         */
+        PartyEventName: "party.updated" | "party.transport" | "party.live" | "party.chat" | "party.ended";
         /** @description A party participant as shown in seat lists and transport events. */
         PartyMemberDto: {
             avatar_key?: string | null;
@@ -9779,7 +9793,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Server-sent event stream */
+            /** @description Viewer-scoped server-sent event stream */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9790,15 +9804,6 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Forbidden — the global event stream is admin-only */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -499,6 +499,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::theme::ImportThemeRequest,
             routes::dto::ThemeEngineResponse,
             routes::dto::SetThemeEngineRequest,
+            mariner_core::DomainEventName,
+            mariner_core::PartyEventName,
             ErrorBody
         )
     ),
@@ -658,12 +660,13 @@ pub struct AppState {
     /// [`AppState::new`] — today that is the logging subscriber; future
     /// subscribers (search index, websockets, …) register here too.
     pub events: EventBus,
-    /// Broadcast channel carrying `(event_name, payload_json)` pairs for SSE
-    /// clients — the name rides alongside the payload so the route never
-    /// re-parses the JSON. The
+    /// Broadcast channel carrying serialized [`EventEnvelope`]s for realtime
+    /// clients — the envelope carries the name, audience, and payload so a
+    /// transport never re-parses the JSON. The
     /// [`SseSubscriber`](mariner_core::event_subscribers::SseSubscriber)
-    /// pushes onto it; `GET /api/v1/events` fans out to one receiver per client.
-    pub event_broadcast: tokio::sync::broadcast::Sender<(String, String)>,
+    /// pushes domain events onto it; the party service pushes presence and
+    /// room events; `GET /api/v1/events` fans out the viewer-visible subset.
+    pub event_broadcast: tokio::sync::broadcast::Sender<mariner_core::events::EventEnvelope>,
     /// Bounds concurrent `GET /api/v1/events` subscribers at
     /// [`MAX_SSE_SUBSCRIBERS`]. Each stream acquires one permit for its
     /// lifetime; at the cap the route returns `503` + `Retry-After` instead of
@@ -759,8 +762,8 @@ impl AppState {
         let party_service = PartyService::new(pool.clone(), party_registry.clone())
             .with_session_ops(hls_service.clone())
             // Presence lifecycle events (`party.created` / `party.ended`)
-            // ride the global SSE fan-out — the binary re-wires this to the
-            // live channel after its bus is populated.
+            // ride the viewer-scoped SSE stream — the binary re-wires this to
+            // the live channel after its bus is populated.
             .with_presence_events(event_broadcast.clone());
         let hls_service = hls_service.with_party_registry(party_registry);
         // mkv→fMP4 remux (Direct Stream) — the binary replaces it with a

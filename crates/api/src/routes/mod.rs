@@ -114,7 +114,7 @@ fn non_streaming_router() -> Router<crate::AppState> {
 /// Sub-routers owning at least one response body that streams for an
 /// unbounded time: direct play (`stream`), HLS segments (`hls`), subtitle
 /// bytes (`subtitles`), cached downloads (`downloads`), guest links
-/// (`share`), watch-together SSE (`party`), the global SSE feed (`events`),
+/// (`share`), watch-together SSE (`party`), the viewer SSE feed (`events`),
 /// and database snapshot downloads (`backups`).
 ///
 /// Mixed modules stay here wholesale: their ordinary JSON routes simply keep

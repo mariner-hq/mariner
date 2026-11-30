@@ -8,8 +8,8 @@
 use crate::events::{
     BackupCreated, BackupRestored, BulkEnrichmentProgress, DomainEvent, ItemMetadataUpdated,
     LibraryScanned, ProbeBatchProgress, ScanCompleted, ScanScheduleUpdated, ScanStarted,
-    ScanWalkProgress, SessionRevoked, SettingsUpdated, StreamStarted, TrickplayBatchProgress,
-    TrickplayFailed, TrickplayGenerated,
+    ScanWalkProgress, ScheduledTaskUpdated, SessionRevoked, SettingsUpdated, StreamStarted,
+    TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
 };
 
 /// Serialize any known event to a JSON object.
@@ -79,6 +79,9 @@ fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
     if let Some(e) = event.as_any().downcast_ref::<ScanScheduleUpdated>() {
         return serde_json::to_value(e).ok();
     }
+    if let Some(e) = event.as_any().downcast_ref::<ScheduledTaskUpdated>() {
+        return serde_json::to_value(e).ok();
+    }
     None
 }
 
@@ -118,7 +121,7 @@ mod tests {
     }
 
     #[test]
-    fn serialize_all_sixteen_known_events() {
+    fn serialize_all_known_events() {
         let events: Vec<Box<dyn DomainEvent>> = vec![
             Box::new(LibraryScanned {
                 library_id: LibraryId::new(),
@@ -202,6 +205,9 @@ mod tests {
             Box::new(crate::events::ScanScheduleUpdated {
                 library_id: LibraryId::new().to_string(),
             }),
+            Box::new(crate::events::ScheduledTaskUpdated {
+                task_id: "task-1".to_owned(),
+            }),
         ];
 
         for event in &events {
@@ -210,6 +216,13 @@ mod tests {
                 value["event"],
                 event.event_name(),
                 "payload must be self-describing"
+            );
+            assert!(
+                crate::DomainEventName::ALL
+                    .iter()
+                    .any(|name| name.as_str() == event.event_name()),
+                "{} is missing from DomainEventName",
+                event.event_name()
             );
         }
     }

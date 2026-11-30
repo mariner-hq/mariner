@@ -131,13 +131,13 @@ pub use config_store::TrickplayConfigOverrides;
 pub use mariner_types::TypeError;
 pub use mariner_types::{
     ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, CompanyId,
-    DetectionMethod, DeviceId, DownloadId, GenreId, ImageId, ItemId, JobId, JobRunId, JobStatus,
-    LibraryId, LibraryType, MarkerKind, MarkerSource, MediaAudioTrackId, MediaItemCastId,
-    MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId, MediaMetadataId,
-    MediaTechnicalInfoId, MetadataOverrideId, PartyId, PersonId, PlaybackStateId, ProfileId,
-    ProgressUnit, ProviderIdRowId, ScheduledTaskId, SeasonId, SessionId, ShowId, SmartPlaylistId,
-    SubtitleId, TaskRunId, TrailerId, TrickplayId, UserFavoriteId, UserId, WaitingReason,
-    WebhookConfigId,
+    DetectionMethod, DeviceId, DomainEventName, DownloadId, GenreId, ImageId, ItemId, JobId,
+    JobRunId, JobStatus, LibraryId, LibraryType, MarkerKind, MarkerSource, MediaAudioTrackId,
+    MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
+    MediaMetadataId, MediaTechnicalInfoId, MetadataOverrideId, PartyEventName, PartyId, PersonId,
+    PlaybackStateId, ProfileId, ProgressUnit, ProviderIdRowId, ScheduledTaskId, SeasonId,
+    SessionId, ShowId, SmartPlaylistId, SubtitleId, TaskRunId, TrailerId, TrickplayId,
+    UserFavoriteId, UserId, WaitingReason, WebhookConfigId,
 };
 pub use parental::ContentRestriction;
 pub use profile::{ProfileError, ProfileKind};

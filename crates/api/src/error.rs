@@ -113,7 +113,7 @@ pub enum ApiError {
     InsufficientStorage(String),
 
     /// The server is at its concurrent-subscriber capacity for a long-lived
-    /// resource (today: the global SSE stream). Returning 503 with a
+    /// resource (today: the viewer SSE stream). Returning 503 with a
     /// `Retry-After` hint tells the client to back off rather than reconnect
     /// in a tight loop.
     #[error("{0}")]

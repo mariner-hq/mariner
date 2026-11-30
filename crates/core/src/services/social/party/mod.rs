@@ -11,16 +11,17 @@
 //! [`PartySessionOps`]) and the item/user repositories used by the access
 //! checks every join/start performs.
 //!
-//! The room channel is deliberately NOT the global domain-event
-//! `EventBus`/SSE fan-out: that channel delivers every event to every
-//! authenticated client, and party transport state must reach only current
-//! participants (server-side membership, not UI filtering). HlsService reads
-//! participant membership through [`PartyRegistry`] so its serving gate can
-//! accept any current participant of a party-owned session without a
-//! core-service cycle. Presence-only lifecycle events (`party.created` /
-//! `party.ended`) DO ride the global `/api/v1/events` fan-out — discovery is
-//! for non-members (the nav indicator / item-page join affordance), and the
-//! payloads carry no transport state.
+//! The room channel is deliberately NOT the viewer-scoped
+//! `EventBus`/SSE fan-out: that channel is filtered by `EventAudience`, but
+//! party transport state must reach only current participants (server-side
+//! membership, not UI filtering). HlsService reads participant membership
+//! through [`PartyRegistry`] so its serving gate can accept any current
+//! participant of a party-owned session without a core-service cycle.
+//! Presence-only lifecycle events (`party.created` / `party.ended`) DO ride
+//! the viewer-scoped `/api/v1/events` stream with an `Authenticated`
+//! audience — discovery is for non-members (the nav indicator / item-page
+//! join affordance), and the payloads carry party id/state only: never item
+//! identity or transport state.
 //!
 //! Lock discipline: the per-room [`Mutex`] is never held across an await of
 //! the session ops or a DB query. State-changing flows lock → validate +
@@ -39,7 +40,7 @@ use sqlx::SqlitePool;
 use thiserror::Error;
 use tokio::sync::{Mutex, RwLock, broadcast};
 
-use crate::events::EventBus;
+use crate::events::{EventAudience, EventBus, EventEnvelope};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::error::ServiceError;

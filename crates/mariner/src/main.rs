@@ -882,10 +882,10 @@ async fn run() {
 
     state.events = events;
     state.event_broadcast = event_tx;
-    // Party presence events (`party.created`/`party.ended`) ride the global
-    // SSE fan-out: re-point the party service at the LIVE broadcast channel
-    // (with_hls ran before this replacement and captured the AppState
-    // default sender, which no client ever reads —).
+    // Party presence events (`party.created`/`party.ended`) ride the
+    // viewer-scoped SSE stream: re-point the party service at the LIVE
+    // broadcast channel (with_hls ran before this replacement and captured the
+    // AppState default sender, which no client ever reads —).
     state.party_service = state
         .party_service
         .with_presence_events(state.event_broadcast.clone());

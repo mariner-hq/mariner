@@ -8,12 +8,13 @@ pub struct PartyService {
     pub(super) pool: SqlitePool,
     pub(super) registry: PartyRegistry,
     pub(super) ops: Arc<dyn PartySessionOps>,
-    /// Presence-only lifecycle events on the GLOBAL `/api/v1/events` fan-out
-    ///  `party.created` on create, `party.ended` on every room
-    /// removal. Discovery is for non-members — members have the per-party
-    /// room channel — so the payloads carry party id/item/state only, never
-    /// transport. `None` (default: tests, embedded use) disables the events.
-    pub(super) presence: Option<tokio::sync::broadcast::Sender<(String, String)>>,
+    /// Presence-only lifecycle events on the viewer-scoped
+    /// `/api/v1/events` stream: `party.created` on create, `party.ended` on
+    /// every room removal. Discovery is for non-members — members have the
+    /// per-party room channel — so the payloads carry party id/state only,
+    /// never item identity or transport. `None` (default: tests, embedded
+    /// use) disables the events.
+    pub(super) presence: Option<tokio::sync::broadcast::Sender<EventEnvelope>>,
 }
 
 impl PartyService {
@@ -36,12 +37,12 @@ impl PartyService {
     }
 
     /// Publish presence events onto the given broadcast channel (the same
-    /// `(name, payload)` wire shape the room channel and the global SSE
-    /// fan-out use). The binary wires the AppState `event_broadcast` sender
-    /// here; tests can wire a private channel and observe the events.
+    /// `EventEnvelope` shape the room channel and the viewer SSE fan-out
+    /// use). The binary wires the AppState `event_broadcast` sender here;
+    /// tests can wire a private channel and observe the events.
     pub fn with_presence_events(
         mut self,
-        tx: tokio::sync::broadcast::Sender<(String, String)>,
+        tx: tokio::sync::broadcast::Sender<EventEnvelope>,
     ) -> Self {
         self.presence = Some(tx);
         self
@@ -139,7 +140,11 @@ impl PartyService {
             return;
         }
         let payload = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
-        let _ = party.tx.send((name.to_owned(), payload));
+        let _ = party.tx.send(EventEnvelope::new(
+            name,
+            EventAudience::Party(party.id.clone()),
+            payload,
+        ));
     }
 
     fn updated_payload(party: &Party, now: Instant) -> Value {
@@ -166,15 +171,16 @@ impl PartyService {
         json!({ "event": "party.ended", "reason": reason })
     }
 
-    /// Presence payload for the GLOBAL `/api/v1/events` fan-out — party id /
-    /// item / state only. Members get their state over the per-party room
-    /// channel; this feed exists for non-member discovery, so transport
-    /// never travels here (design §5).
+    /// Presence payload for the VIEWER-scoped `/api/v1/events` stream — party
+    /// id / state only. It deliberately omits `item_id`: non-members may
+    /// receive this event without holding a grant for the item, and the
+    /// grant-filtered party list remains the only source of item identity
+    /// (S5). Members get their state over the per-party room channel, so
+    /// transport never travels here either (design §5).
     fn presence_payload(event: &'static str, party: &Party) -> String {
         serde_json::to_string(&json!({
             "event": event,
             "party_id": party.id.to_string(),
-            "item_id": party.item_id.to_string(),
             "state": party.state,
         }))
         .unwrap_or_else(|_| "{}".into())
@@ -191,7 +197,11 @@ impl PartyService {
             let party = room.lock().await;
             Self::presence_payload(event, &party)
         };
-        let _ = tx.send((event.to_string(), payload));
+        let _ = tx.send(EventEnvelope::new(
+            event,
+            EventAudience::Authenticated,
+            payload,
+        ));
     }
 
     // -- Access ---------------------------------------------------------------
@@ -384,7 +394,11 @@ impl PartyService {
                         let party = room.lock().await;
                         Self::presence_payload("party.ended", &party)
                     };
-                    Some(("party.ended".to_string(), payload))
+                    Some(EventEnvelope::new(
+                        "party.ended",
+                        EventAudience::Authenticated,
+                        payload,
+                    ))
                 }
                 None => None,
             }
@@ -392,8 +406,8 @@ impl PartyService {
             None
         };
         self.registry.rooms.write().await.remove(party_id);
-        if let (Some(tx), Some((name, payload))) = (&self.presence, presence) {
-            let _ = tx.send((name, payload));
+        if let (Some(tx), Some(envelope)) = (&self.presence, presence) {
+            let _ = tx.send(envelope);
         }
     }
 
@@ -1439,7 +1453,7 @@ impl PartyService {
     pub async fn room_receiver(
         &self,
         party_id: &PartyId,
-    ) -> Option<broadcast::Receiver<(String, String)>> {
+    ) -> Option<broadcast::Receiver<EventEnvelope>> {
         let room = self.room(party_id).await.ok()?;
         let party = room.lock().await;
         Some(party.tx.subscribe())
