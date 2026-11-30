@@ -349,6 +349,9 @@ async fn cancel_download(
         )
         .await?;
     let title = title_for(&service, &view.download.media_item_id).await?;
+    // Tell the owner's other devices the preparation stopped, without making
+    // them wait for the poll backstop.
+    service.announce_view(&view).await;
     Ok(Json(DownloadResponse::from_view(&view, &title)))
 }
 
@@ -401,6 +404,9 @@ async fn retry_download(
         )
         .await?;
     let title = title_for(&service, &view.download.media_item_id).await?;
+    // A retried preparation is queued again — announce it so the owner's
+    // other devices leave the failed state immediately.
+    service.announce_view(&view).await;
     Ok(Json(DownloadResponse::from_view(&view, &title)))
 }
 

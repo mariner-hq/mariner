@@ -802,6 +802,7 @@ async fn run() {
             config_store.clone(),
             write_actor_handle.clone(),
             download_encoders,
+            &events,
         )
         .with_subtitle_service(subtitle_service),
     );
@@ -1823,6 +1824,7 @@ fn wire_download_service(
     config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
     write_actor: mariner_core::WriteActorHandle,
     encoders: mariner_core::services::DownloadEncoders,
+    events: &mariner_core::events::EventBus,
 ) -> DownloadService {
     if let Err(e) = std::fs::create_dir_all(&config.downloads.cache_dir) {
         tracing::warn!(
@@ -1842,8 +1844,11 @@ fn wire_download_service(
 
     // Attach the write actor here — with_write_actor_all ran on the AppState
     // default, which this replacement discards; a fresh DownloadService starts
-    // with write_actor: None and request_download would 500 without it.
+    // with write_actor: None and request_download would 500 without it. The
+    // event bus is the fully-populated one, so `download.updated` reaches SSE,
+    // webhooks and the owner's other devices.
     DownloadService::new(pool, cache_dir, config.downloads.ttl_seconds)
+        .with_events(events.clone())
         .with_config_store(config_store)
         .with_limits(mariner_core::services::DownloadLimits {
             max_concurrent: config.downloads.max_concurrent.clamp(1, 16),

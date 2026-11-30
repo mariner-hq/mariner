@@ -4,10 +4,13 @@
 //! never servable. Cancellation/failure paths unlink the temp file when they
 //! can; a process kill is covered by the retention sweep in `cleanup_expired`.
 
-use super::DownloadService;
+use super::{DownloadService, DownloadStatus};
 use crate::ProgressUnit;
+use crate::UserId;
+use crate::events::DownloadProgress;
 use crate::services::{JobContext, JobError, JobOutcome, JobProgressUpdate};
 use mariner_db::models::download as download_repo;
+use mariner_db::models::download::Download;
 use mariner_db::models::job as job_repo;
 use mariner_db::models::media_item;
 use mariner_db::models::technical_info;
@@ -19,6 +22,10 @@ use tokio::sync::mpsc;
 
 impl DownloadService {
     /// Execute one prepared copy. Returns the job outcome on success.
+    ///
+    /// Every exit that ends the preparation for good publishes an owner-scoped
+    /// `download.updated` hint: `ready` at the rename, `failed`/`cancelled`
+    /// after any error, and `preparing` before the first encode tick.
     pub async fn run_job(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
         let job_id = ctx
             .job_id()
@@ -60,6 +67,36 @@ impl DownloadService {
                 summary: Some("already prepared".to_owned()),
             });
         }
+
+        let result = self.prepare_copy(&ctx, &download_id, &row).await;
+        if let Err(error) = &result {
+            // The queue records the verdict either way; this is the owner's
+            // live hint. A cancelled run reports `cancelled`, not `failed`.
+            let status = if ctx.cancel.is_cancelled() {
+                DownloadStatus::Cancelled
+            } else {
+                DownloadStatus::Failed
+            };
+            self.announce_state(
+                &row.user_id,
+                &download_id,
+                status,
+                None,
+                None,
+                Some(error.to_string()),
+            )
+            .await;
+        }
+        result
+    }
+
+    /// Materialize the prepared copy for an already-loaded row.
+    async fn prepare_copy(
+        &self,
+        ctx: &JobContext,
+        download_id: &crate::DownloadId,
+        row: &Download,
+    ) -> Result<JobOutcome, JobError> {
         let item = media_item::find_by_id(&self.pool, row.media_item_id.clone())
             .await
             .map_err(|e| internal_error("load media item", e))?;
@@ -149,9 +186,22 @@ impl DownloadService {
         // with a bounded SIGTERM→SIGKILL and a bounded reap.
         let cancel = ctx.cancel.cancellation_token();
         let mut used_hardware = encoder.hardware;
+        // The job is running now: flip the owner's view from queued/waiting to
+        // preparing without waiting for the first ffmpeg tick.
+        self.announce_state(
+            &row.user_id,
+            download_id,
+            DownloadStatus::Preparing,
+            None,
+            None,
+            None,
+        )
+        .await;
         let result = self
             .transcode_attempt(
                 &ctx.progress,
+                &row.user_id,
+                download_id,
                 &source,
                 &temp,
                 &spec,
@@ -190,6 +240,8 @@ impl DownloadService {
                         };
                         self.transcode_attempt(
                             &ctx.progress,
+                            &row.user_id,
+                            download_id,
                             &source,
                             &temp,
                             &software_spec,
@@ -231,7 +283,7 @@ impl DownloadService {
         };
         let linked = download_repo::mark_ready(
             wa,
-            &download_id,
+            download_id,
             &output.to_string_lossy(),
             size,
             now,
@@ -247,6 +299,16 @@ impl DownloadService {
                 "the download row was removed while preparing",
             ));
         }
+
+        self.announce_state(
+            &row.user_id,
+            download_id,
+            DownloadStatus::Ready,
+            None,
+            Some(size),
+            None,
+        )
+        .await;
 
         Ok(JobOutcome {
             summary: Some(format!(
@@ -267,6 +329,8 @@ impl DownloadService {
     async fn transcode_attempt(
         &self,
         progress: &crate::services::ProgressReporter,
+        owner: &UserId,
+        download_id: &crate::DownloadId,
         source: &std::path::Path,
         temp: &std::path::Path,
         spec: &DownloadTranscodeSpec<'_>,
@@ -276,8 +340,16 @@ impl DownloadService {
     ) -> Result<i64, TranscodeError> {
         let (progress_tx, mut progress_rx) = mpsc::channel::<TranscodeProgress>(8);
         let reporter = progress.clone();
+        // The live hint rides the same ticks that feed the persisted progress.
+        // It is coalesced to the queue's 1/s write cadence, never a second
+        // high-frequency source.
+        let events = self.clone();
+        let owner = owner.clone();
+        let download_id = download_id.clone();
         let progress_task = tokio::spawn(async move {
+            let mut last_announce: Option<std::time::Instant> = None;
             while let Some(tick) = progress_rx.recv().await {
+                let rate = tick.speed.map(|speed| speed * 1_000_000.0);
                 reporter
                     .report(JobProgressUpdate {
                         done: tick.out_time_us,
@@ -285,9 +357,28 @@ impl DownloadService {
                         unit: ProgressUnit::Microseconds,
                         // Media microseconds per wall-clock second: a
                         // realtime multiplier (`2.5x`) in progress units.
-                        rate: tick.speed.map(|speed| speed * 1_000_000.0),
+                        rate,
                     })
                     .await;
+                if last_announce.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1))
+                {
+                    last_announce = Some(std::time::Instant::now());
+                    events
+                        .announce_state(
+                            &owner,
+                            &download_id,
+                            DownloadStatus::Preparing,
+                            Some(DownloadProgress::new(
+                                tick.out_time_us,
+                                total_us,
+                                ProgressUnit::Microseconds.as_str(),
+                                rate,
+                            )),
+                            None,
+                            None,
+                        )
+                        .await;
+                }
             }
         });
 

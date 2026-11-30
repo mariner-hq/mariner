@@ -22,6 +22,7 @@ pub use rendition::{DownloadCodec, DownloadRendition};
 /// reconciliation sweep so both places agree on what this service owns.
 pub(crate) use retention::is_partial_name;
 
+use crate::events::{DownloadProgress, DownloadUpdated, EventBus};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
@@ -305,6 +306,10 @@ pub struct DownloadService {
     /// is cheaper than a keyed map and makes check → insert → enqueue → link
     /// atomic: two clients can never create two rows for one deduped job.
     pub(super) request_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Owner-scoped live hints (`download.updated`). Absent in unit tests and
+    /// tooling that build the service without a bus; publishing is always
+    /// best-effort and never gates the request/prepare path.
+    pub(super) events: Option<EventBus>,
 }
 
 impl DownloadService {
@@ -321,7 +326,14 @@ impl DownloadService {
             codecs: Arc::new(OnceCell::new()),
             encoders: Arc::new(DownloadEncoders::default()),
             request_lock: Arc::new(tokio::sync::Mutex::new(())),
+            events: None,
         }
+    }
+
+    /// Attach the event bus — enables owner-scoped `download.updated` hints.
+    pub fn with_events(mut self, events: EventBus) -> Self {
+        self.events = Some(events);
+        self
     }
 
     /// Attach admission/encode limits (`[downloads]` config).
@@ -366,6 +378,98 @@ impl DownloadService {
 
     pub fn limits(&self) -> DownloadLimits {
         self.limits
+    }
+
+    // ------------------------------------------------------------------
+    // Live hints (owner-scoped SSE)
+    // ------------------------------------------------------------------
+
+    /// Publish one owner-scoped hint. The audience is the row's owner, so a
+    /// download never reaches another account. Publishing is best-effort: a
+    /// missing bus is a no-op and subscriber failures are contained by the bus
+    /// (they must never make a download depend on realtime delivery).
+    pub(super) async fn announce(&self, event: DownloadUpdated) {
+        if let Some(events) = &self.events {
+            events.publish(&event).await;
+        }
+    }
+
+    /// Re-publish a view's current derived state.
+    ///
+    /// Used by the API after a caller-driven transition (cancel/retry) and
+    /// after admission; it always reflects the row + job, so the event can
+    /// never disagree with the next REST snapshot.
+    pub async fn announce_view(&self, view: &DownloadWithJob) {
+        self.announce(Self::event_for(view)).await;
+    }
+
+    /// Build the event for a loaded row + job.
+    pub(super) fn event_for(view: &DownloadWithJob) -> DownloadUpdated {
+        let DownloadWithJob { download, job } = view;
+        let status = status_of(download, job.as_ref());
+        DownloadUpdated {
+            owner: download.user_id.clone(),
+            download_id: download.id.clone(),
+            status: status.as_str().to_owned(),
+            progress: job.as_ref().and_then(|job| {
+                job.progress_done.map(|done| {
+                    DownloadProgress::new(
+                        done,
+                        job.progress_total,
+                        job.progress_unit
+                            .map(|unit| unit.as_str())
+                            .unwrap_or("percent"),
+                        job.progress_rate,
+                    )
+                })
+            }),
+            waiting_reason: job
+                .as_ref()
+                .and_then(|job| job.waiting_reason)
+                .map(|reason| reason.as_str().to_owned()),
+            file_size: download.file_size,
+            error: job.as_ref().and_then(|job| job.error.clone()),
+        }
+    }
+
+    /// Publish a transition the row/job rows cannot express on their own
+    /// (e.g. `preparing` before the first persisted tick, or `ready` with the
+    /// final artifact size).
+    pub(super) async fn announce_state(
+        &self,
+        owner: &UserId,
+        download_id: &DownloadId,
+        status: DownloadStatus,
+        progress: Option<DownloadProgress>,
+        file_size: Option<i64>,
+        error: Option<String>,
+    ) {
+        self.announce(DownloadUpdated {
+            owner: owner.clone(),
+            download_id: download_id.clone(),
+            status: status.as_str().to_owned(),
+            progress,
+            waiting_reason: None,
+            file_size,
+            error,
+        })
+        .await;
+    }
+
+    /// Publish the terminal hint for a row that no longer exists (deleted,
+    /// expired, evicted or found unavailable). The vocabulary has no
+    /// `removed` status, so `cancelled` marks "the row is gone"; the client
+    /// refetches the list to confirm.
+    pub(super) async fn announce_removed(&self, row: &Download) {
+        self.announce_state(
+            &row.user_id,
+            &row.id,
+            DownloadStatus::Cancelled,
+            None,
+            None,
+            None,
+        )
+        .await;
     }
 
     fn wa(&self) -> Result<&WriteActorHandle, DownloadServiceError> {
@@ -545,10 +649,21 @@ impl DownloadService {
         }
         created.job_id = Some(job.id.clone());
 
-        Ok(DownloadWithJob {
+        // Re-read the job so an admission that landed while the kind was
+        // parked reports `waiting`; the queue sets that reason inside the same
+        // enqueue, and the returned value predates it.
+        let job = job_store::find_by_id(&self.pool, &job.id)
+            .await?
+            .unwrap_or(job);
+        let view = DownloadWithJob {
             download: created,
             job: Some(job),
-        })
+        };
+        // Announce outside the admission lock: a slow subscriber must never
+        // extend the window in which another request waits.
+        drop(_guard);
+        self.announce_view(&view).await;
+        Ok(view)
     }
 
     /// The caller's downloads (retained), newest first.
@@ -670,7 +785,11 @@ impl DownloadService {
                 .await
                 .map_err(|e| DownloadServiceError::IoError(e.to_string()))?;
         }
-        Ok(download::delete_by_id(self.wa()?, row.id).await?)
+        let deleted = download::delete_by_id(self.wa()?, row.id.clone()).await?;
+        if deleted {
+            self.announce_removed(&row).await;
+        }
+        Ok(deleted)
     }
 
     // ------------------------------------------------------------------
@@ -949,8 +1068,14 @@ impl DownloadService {
         if let Some(path) = &row.file_path {
             let _ = tokio::fs::remove_file(path).await;
         }
-        if let Some(wa) = self.write_actor.as_ref() {
-            let _ = download::delete_by_id(wa, row.id.clone()).await;
+        if let Some(wa) = self.write_actor.as_ref()
+            && download::delete_by_id(wa, row.id.clone())
+                .await
+                .unwrap_or(false)
+        {
+            // Retention, expiry, eviction or a vanished artifact: tell the
+            // owner the row is gone instead of waiting for the poll backstop.
+            self.announce_removed(row).await;
         }
     }
 

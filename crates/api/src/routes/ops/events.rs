@@ -174,6 +174,104 @@ mod tests {
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
+    /// A signed-in non-admin with the SSE subscriber wired, plus their id.
+    async fn standard_viewer_state_with_subscriber() -> (
+        crate::AppState,
+        String,
+        mariner_core::UserId,
+        mariner_core::test_support::TestDb,
+    ) {
+        let db = mariner_core::test_support::test_db().await;
+        let user = mariner_core::test_support::seed_user(&db.handle, "viewer", false).await;
+        let session = mariner_core::test_support::seed_session(&db.handle, &user.id).await;
+        let mut state =
+            crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let (tx, _) =
+            tokio::sync::broadcast::channel(mariner_core::event_subscribers::SSE_CHANNEL_CAPACITY);
+        state.event_broadcast = tx.clone();
+        state.events.subscribe(SseSubscriber::new(tx));
+        (state, session.token, user.id, db)
+    }
+
+    fn download_hint(
+        owner: mariner_core::UserId,
+        download_id: mariner_core::DownloadId,
+    ) -> mariner_core::events::DownloadUpdated {
+        mariner_core::events::DownloadUpdated {
+            owner,
+            download_id,
+            status: "preparing".to_owned(),
+            progress: Some(mariner_core::events::DownloadProgress::new(
+                1_000,
+                Some(2_000),
+                "us",
+                None,
+            )),
+            waiting_reason: None,
+            file_size: None,
+            error: None,
+        }
+    }
+
+    /// A `User(owner)` download hint reaches exactly its owner: another
+    /// account's hint is filtered out of the same connection, and the payload
+    /// never carries the recipient identity.
+    #[tokio::test]
+    async fn download_events_are_owner_scoped_on_the_viewer_stream() {
+        let (state, token, viewer, _db) = standard_viewer_state_with_subscriber().await;
+        let app = create_router(state.clone(), Vec::new());
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/events")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let mut data = res.into_body().into_data_stream();
+
+        // Another account's download must be filtered; the viewer's own hint
+        // must be the first frame that arrives.
+        let stranger_download = mariner_core::DownloadId::new();
+        state
+            .events
+            .publish(&download_hint(
+                mariner_core::UserId::new(),
+                stranger_download.clone(),
+            ))
+            .await;
+        let own_download = mariner_core::DownloadId::new();
+        state
+            .events
+            .publish(&download_hint(viewer.clone(), own_download.clone()))
+            .await;
+
+        let chunk = tokio::time::timeout(std::time::Duration::from_secs(5), data.next())
+            .await
+            .expect("timed out waiting for the owner's hint")
+            .expect("stream ended before the owner's hint arrived")
+            .expect("SSE body read error");
+        let text = String::from_utf8_lossy(&chunk);
+        assert!(text.contains("event: download.updated"), "got: {text}");
+        assert!(
+            text.contains(&own_download.to_string()),
+            "the owner's own hint must arrive: {text}"
+        );
+        assert!(
+            !text.contains(&stranger_download.to_string()),
+            "another account's download leaked: {text}"
+        );
+        assert!(
+            !text.contains(viewer.as_str()),
+            "the payload must not carry the recipient identity: {text}"
+        );
+    }
+
     #[tokio::test]
     async fn non_admin_receives_authenticated_events_but_not_admin_events() {
         let db = mariner_core::test_support::test_db().await;

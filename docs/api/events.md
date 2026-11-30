@@ -42,14 +42,26 @@ connection. The default for a new event is admin-only.
 | `Party(id)` | Only the per-party room channel (never the viewer stream) |
 
 Today all domain events are admin-only except the party presence hints
-(`party.created` / `party.ended`), which are authenticated. The generated
-`DomainEventName` and `PartyEventName` unions in the OpenAPI spec are the
-authoritative name lists; `web/src/lib/events.ts` and the party types consume
-them.
+(`party.created` / `party.ended`), which are authenticated, and
+`download.updated`, which is `User(owner)` — the signed-in account that owns
+the download row. The generated `DomainEventName` and `PartyEventName` unions
+in the OpenAPI spec are the authoritative name lists; `web/src/lib/events.ts`
+and the party types consume them.
 
 Presence payloads deliberately omit the item id: a non-member may receive the
 hint without holding a grant for the item. The grant-filtered party list
 remains the only source of item identity.
+
+`download.updated` is likewise payload-minimal: `download_id`, `status`, an
+optional `progress` snapshot (`done`/`total`/`unit`/`rate`/`percent`), and
+optional `waiting_reason`/`file_size`/`error`. It carries no media path, title
+or owner identity — the audience alone selects the recipient — and is
+published on admission, on preparation progress (coalesced to the queue's 1/s
+persistence), on `ready`/`failed`/`cancelled`, and when a row disappears to
+retention or expiry (reported as `cancelled`; refetch to confirm the row is
+gone). It is a live-state hint, not an audit fact: the activity-feed
+subscriber deliberately does not persist it (a single preparation would
+otherwise add ~1 row per second to the admin-visible feed).
 
 ## Event catalog
 
@@ -61,6 +73,7 @@ Viewer stream (`DomainEventName`):
 | `probe.batch_progress`, `enrichment.progress` | Admin | Background pool progress |
 | `trickplay.generated`, `trickplay.failed`, `trickplay.batch_progress` | Admin | Trickplay work |
 | `item.metadata_updated` | Admin | Metadata changed |
+| `download.updated` | `User(owner)` | The owner's offline download changed (queued/waiting/preparing/ready/failed/cancelled) |
 | `library.scanned` | Admin | Scan summary |
 | `settings.updated`, `scan_schedule.updated`, `scheduled_task.updated` | Admin | Admin state changed |
 | `session.revoked`, `backup.created`, `backup.restored`, `stream.started` | Admin | Ops audit |
