@@ -39,7 +39,7 @@ pub struct JobDeps {
 }
 
 /// Assemble every built-in job. The one place a new job is registered.
-pub fn builtin_jobs(deps: JobDeps) -> Vec<Arc<dyn JobExecutor>> {
+pub fn builtin_jobs(deps: JobDeps, queue_max_concurrent: usize) -> Vec<Arc<dyn JobExecutor>> {
     let mut jobs = vec![
         scan_job(deps.scanner),
         image_maintenance_job(deps.images),
@@ -61,7 +61,7 @@ pub fn builtin_jobs(deps: JobDeps) -> Vec<Arc<dyn JobExecutor>> {
         jobs.push(marker_analysis_job(markers));
     }
     if let Some(probe) = deps.probe {
-        jobs.push(probe_job(probe));
+        jobs.push(probe_job_with_global_limit(probe, queue_max_concurrent));
     }
     jobs
 }
@@ -344,7 +344,25 @@ pub fn marker_analysis_job(markers: MarkerAnalysisService) -> Arc<dyn JobExecuto
 /// GPU job. A failed probe records the verdict; the next scan or item-detail
 /// request re-enqueues the item.
 pub fn probe_job(probe: ProbeService) -> Arc<dyn JobExecutor> {
-    let concurrency = probe.max_concurrent();
+    probe_job_with_global_limit(probe, usize::MAX)
+}
+
+/// Probe width that always leaves one global queue slot free for interactive
+/// work (notably `download_transcode`). Without the reserve, probe's per-kind
+/// width can equal the global cap and an admitted download waits behind the
+/// whole scan backlog.
+fn probe_concurrency(probe_max_concurrent: usize, queue_max_concurrent: usize) -> usize {
+    probe_max_concurrent.min(queue_max_concurrent.saturating_sub(1).max(1))
+}
+
+/// The production constructor: reserve one global queue slot for interactive
+/// work (notably `download_transcode`) so a scan's probe backlog cannot fill
+/// every slot.
+pub fn probe_job_with_global_limit(
+    probe: ProbeService,
+    queue_max_concurrent: usize,
+) -> Arc<dyn JobExecutor> {
+    let concurrency = probe_concurrency(probe.max_concurrent(), queue_max_concurrent);
     Job::new(crate::services::PROBE_JOB_KIND, "Technical probe")
         .subject()
         .queue(
@@ -449,7 +467,7 @@ mod tests {
 
         let trickplay = trickplay_job(trickplay);
         let markers = marker_analysis_job(markers);
-        let probe = probe_job(probe);
+        let probe = probe_job_with_global_limit(probe, 8);
 
         assert_eq!(trickplay.kind(), crate::services::TRICKPLAY_JOB_KIND);
         assert_eq!(markers.kind(), crate::services::MARKER_ANALYSIS_JOB_KIND);
@@ -467,9 +485,18 @@ mod tests {
         assert!(marker_policy.politeness);
 
         let probe_policy = probe.queue_policy().expect("queueable");
-        assert_eq!(probe_policy.concurrency, 8);
+        // One global slot is reserved for interactive work: probe max 8 with
+        // global 8 leaves 7 probe slots, so an admitted download can start.
+        assert_eq!(probe_policy.concurrency, 7);
         assert_eq!(probe_policy.priority, PROBE_PRIORITY);
         assert!(!probe_policy.politeness);
         assert!(probe_policy.priority > trickplay_policy.priority);
+
+        // The reserve follows the global cap, including tiny configurations;
+        // a narrow probe setting is never widened.
+        assert_eq!(probe_concurrency(8, 8), 7);
+        assert_eq!(probe_concurrency(8, 4), 3);
+        assert_eq!(probe_concurrency(8, 1), 1);
+        assert_eq!(probe_concurrency(2, 8), 2);
     }
 }

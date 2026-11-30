@@ -977,33 +977,39 @@ async fn run() {
 
         // Every built-in job is registered from the catalog — see
         // `core::services::ops::scheduler::builtins`. Adding a job touches only
-        // that module.
-        let registry = ExecutorRegistry::from_jobs(builtin_jobs(JobDeps {
-            scanner: orch,
-            auth: state.auth_service.clone(),
-            activity_feed: state.activity_feed_service.clone(),
-            downloads: state.download_service.clone(),
-            hls: state.hls_service.clone(),
-            remux: state.remux_service.clone(),
-            images: ImageMaintenance::new(
-                pool.clone(),
-                config.images.cache_dir.clone(),
-                config.images.max_cache_mb,
-            )
-            .with_write_actor(write_actor_handle.clone()),
-            db: DbMaintenance::new(write_actor_handle.clone()),
-            subtitles: config
-                .subtitles
-                .pre_extract
-                .then(|| state.subtitle_service.clone()),
-            trickplay: state.trickplay_service.clone(),
-            markers: state.marker_analysis.clone(),
-            probe: config
-                .enrichment
-                .probe_enabled
-                .then(|| state.probe_service.clone())
-                .flatten(),
-        }));
+        // that module. The queue's global cap is passed to the catalog so
+        // background kinds (notably probe) cannot fill every slot and starve
+        // an interactive download.
+        let queue_max_concurrent = config.jobs.max_concurrent.clamp(1, 16);
+        let registry = ExecutorRegistry::from_jobs(builtin_jobs(
+            JobDeps {
+                scanner: orch,
+                auth: state.auth_service.clone(),
+                activity_feed: state.activity_feed_service.clone(),
+                downloads: state.download_service.clone(),
+                hls: state.hls_service.clone(),
+                remux: state.remux_service.clone(),
+                images: ImageMaintenance::new(
+                    pool.clone(),
+                    config.images.cache_dir.clone(),
+                    config.images.max_cache_mb,
+                )
+                .with_write_actor(write_actor_handle.clone()),
+                db: DbMaintenance::new(write_actor_handle.clone()),
+                subtitles: config
+                    .subtitles
+                    .pre_extract
+                    .then(|| state.subtitle_service.clone()),
+                trickplay: state.trickplay_service.clone(),
+                markers: state.marker_analysis.clone(),
+                probe: config
+                    .enrichment
+                    .probe_enabled
+                    .then(|| state.probe_service.clone())
+                    .flatten(),
+            },
+            queue_max_concurrent,
+        ));
 
         // The on-demand queue resolves the same catalog through the same
         // registry: a job is defined once and can be scheduled, queued, or
@@ -1013,7 +1019,7 @@ async fn run() {
             .with_write_actor(write_actor_handle.clone())
             .with_events(state.events.clone())
             .with_config(QueueConfig {
-                max_concurrent: config.jobs.max_concurrent.clamp(1, 16),
+                max_concurrent: queue_max_concurrent,
                 retry_base_seconds: 30,
             });
         {
