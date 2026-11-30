@@ -233,6 +233,14 @@ jobs:
       - name: Offline metadata is current
         run: bash scripts/verify/sqlx-offline.sh
 
+  migration-schema:
+    name: Rust — migration baseline matches 0.1.0 schema
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Applied migrations match the frozen schema
+        run: bash scripts/verify/migration-schema.sh
+
   rust-telemetry-matrix:
     name: Rust — telemetry feature matrix
     runs-on: ubuntu-latest

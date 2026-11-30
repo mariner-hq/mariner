@@ -83,9 +83,9 @@ not touch. Don't reach for nightly features without an ADR justifying it.
 `scripts/verify.sh` auto-scopes to the packages your change touches
 (ADR-032) and runs independent gates in parallel. Each gate is its own
 script under `scripts/verify/` (`rust-check`, `rust-fmt`, `rust-clippy`,
-`rust-test`, `rust-nextest`, `guards`, `crate-graph`, `web-typecheck`,
-`web-lint`, `web-test`, `web-build`, `openapi-drift`, `rust-coverage`,
-`web-coverage`) and can be run alone. Use
+`rust-test`, `rust-nextest`, `sqlx-offline`, `migration-schema`, `guards`,
+`crate-graph`, `web-typecheck`, `web-lint`, `web-test`, `web-build`,
+`openapi-drift`, `rust-coverage`, `web-coverage`) and can be run alone. Use
 `--only=`, `--skip=`, `--serial`, or `--all` as needed. CI runs each gate
 as its own job through the same scripts. Miri and criterion are scheduled,
 non-gating workflows — see `docs/testing.md`.

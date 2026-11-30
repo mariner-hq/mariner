@@ -18,8 +18,9 @@
 #   --list                print the gates that would run, then exit
 #
 # Gate names: rust-check, rust-fmt, rust-clippy, rust-test, rust-nextest,
-#             sqlx-offline, guards, crate-graph, web-typecheck, web-lint,
-#             web-test, web-build, openapi-drift, otel-feature-matrix
+#             sqlx-offline, migration-schema, guards, crate-graph,
+#             web-typecheck, web-lint, web-test, web-build, openapi-drift,
+#             otel-feature-matrix
 set -euo pipefail
 
 . "$(dirname "$0")/verify/lib.sh"
@@ -53,7 +54,7 @@ if ! git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1; then
   exit 2
 fi
 
-ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test rust-nextest sqlx-offline crate-graph \
+ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test rust-nextest sqlx-offline migration-schema crate-graph \
            deny audit openapi-drift rust-coverage otel-feature-matrix \
            web-typecheck web-lint web-test web-build web-coverage)
 
@@ -120,6 +121,7 @@ else
     add_gate rust-fmt
     add_gate rust-clippy
     add_gate sqlx-offline
+    add_gate migration-schema
     add_gate deny
     add_gate audit
     [ "$FULL" = "0" ] && add_gate "$(test_gate)"
