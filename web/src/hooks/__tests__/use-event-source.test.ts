@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { subscribeToEvents } from "@/hooks/use-event-source";
+import { subscribeToEventSourceOpen, subscribeToEvents } from "@/hooks/use-event-source";
 import { FakeEventSource } from "@/test/mocks/event-source";
 
 beforeEach(() => {
@@ -8,6 +8,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -75,5 +76,39 @@ describe("subscribeToEvents", () => {
     expect(a).not.toHaveBeenCalled();
     expect(b).toHaveBeenCalledTimes(1);
     unsubscribeB();
+  });
+
+  it("recreates a fatally closed source and reattaches every handler", () => {
+    vi.useFakeTimers();
+    const handler = vi.fn();
+    const unsubscribe = subscribeToEvents("scan.started", handler);
+
+    FakeEventSource.instances[0].fail();
+    expect(FakeEventSource.instances[0].readyState).toBe(FakeEventSource.CLOSED);
+
+    vi.advanceTimersByTime(2_000);
+    expect(FakeEventSource.instances).toHaveLength(2);
+
+    FakeEventSource.instances[1].emit("scan.started", { library_id: "l1" });
+    expect(handler).toHaveBeenCalledWith({ event: "scan.started", library_id: "l1" });
+    unsubscribe();
+  });
+
+  it("notifies open observers on connect and after a reconnect", () => {
+    vi.useFakeTimers();
+    const open = vi.fn();
+    const unsubscribeOpen = subscribeToEventSourceOpen(open);
+    const unsubscribe = subscribeToEvents("scan.started", () => {});
+
+    FakeEventSource.instances[0].open();
+    expect(open).toHaveBeenCalledTimes(1);
+
+    FakeEventSource.instances[0].fail();
+    vi.advanceTimersByTime(2_000);
+    FakeEventSource.instances[1].open();
+    expect(open).toHaveBeenCalledTimes(2);
+
+    unsubscribe();
+    unsubscribeOpen();
   });
 });

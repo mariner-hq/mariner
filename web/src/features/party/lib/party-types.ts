@@ -43,15 +43,15 @@ export type PartyState = "lobby" | "live";
  *  having played out, so the tail plays into the normal ended flow). */
 export type PartyEndReason = "item_completed" | "stream_failed";
 
-/** The five room-channel event names. */
+/** The five room-channel event names. The generated union is authoritative. */
 export const PARTY_EVENT_NAMES = [
   "party.updated",
   "party.transport",
   "party.live",
   "party.chat",
   "party.ended",
-] as const;
-export type PartyEventName = (typeof PARTY_EVENT_NAMES)[number];
+] as const satisfies readonly components["schemas"]["PartyEventName"][];
+export type PartyEventName = components["schemas"]["PartyEventName"];
 
 /** Seats/state/transport change (join, leave, ready, away, live). */
 export interface PartyUpdatedEvent {
