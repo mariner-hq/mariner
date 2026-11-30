@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { adminDownloadKeys, downloadKeys, jobKeys } from "@/lib/query-keys";
+import { useSseEvents } from "@/hooks/use-event-source";
 import type { components } from "@/types/api";
 
 export type DownloadResponse = components["schemas"]["DownloadResponse"];
@@ -83,19 +84,40 @@ function toDownloadRow(download: DownloadResponse): DownloadRow {
 /**
  * The authenticated user's downloads — live state included.
  *
- * Preparation state lives on the job row and the queue emits no events, so the
- * list polls while anything is active and stops the moment it is idle.
+ * The server publishes an owner-scoped `download.updated` hint on every
+ * meaningful transition (queued/waiting, coalesced 1/s preparation progress,
+ * ready, failed, cancelled, and retention when a row disappears). The list is
+ * ONE cache entry, so a single `downloadKeys.all` invalidation refetches it;
+ * the tier ladder (`downloadKeys.tiers`) is a separate key and is not touched.
+ * A (re)connect invalidates once so events missed while the stream was down
+ * are healed.
+ *
+ * The 2 s/5 s refetch interval is a BACKSTOP, not the primary path: it covers
+ * a browser without `EventSource`, a dropped stream, and changes made on
+ * another device while the event is in flight.
  */
 export function useDownloads() {
+  const queryClient = useQueryClient();
+  useSseEvents(
+    ["download.updated"],
+    () => {
+      void queryClient.invalidateQueries({ queryKey: downloadKeys.all });
+    },
+    () => {
+      // Reconnect is a recovery point: refetch the authoritative snapshot.
+      void queryClient.invalidateQueries({ queryKey: downloadKeys.all });
+    },
+  );
+
   return useQuery({
     queryKey: downloadKeys.all,
     queryFn: async () => {
       const downloads = assertOk(await client.downloads.list.get({}));
       return downloads.map(toDownloadRow);
     },
-    // Preparation progress is numeric and persisted at most 1/s. Keep polling
-    // while the page is open even when idle: another device (or an admin
-    // cancelling in the queue) can change this list without a local mutation.
+    // Fallback only: preparation progress is numeric and persisted at most
+    // 1/s, and SSE carries it live. Keep polling while the page is open so a
+    // missed hint (or another device's change) still converges.
     refetchInterval: (query) => {
       const rows = query.state.data;
       const active = rows?.some(

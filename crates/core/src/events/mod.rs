@@ -12,7 +12,7 @@
 //! break the scan that published the event.
 
 use crate::scanner::ScanReport;
-use crate::{ItemId, LibraryId, PartyId, UserId};
+use crate::{DownloadId, ItemId, LibraryId, PartyId, UserId};
 use async_trait::async_trait;
 use std::any::Any;
 use std::fmt::Debug;
@@ -297,6 +297,98 @@ impl DomainEvent for ScheduledTaskUpdated {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+/// Emitted when a download's state or numeric progress changes.
+///
+/// Delivered to exactly one viewer ([`EventAudience::User`] of the row's
+/// owner) — a download belongs to one account, so it must never ride the
+/// admin or authenticated-wide audience. The payload describes only that
+/// account's row: no media path, title, or other account's identity.
+///
+/// A row removed by retention, expiry, eviction or an explicit delete
+/// publishes `cancelled` (the terminal vocabulary has no `removed`); the
+/// client refetches the authoritative list to confirm the row is gone.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct DownloadUpdated {
+    /// The delivery recipient. Never serialized: the payload must not carry
+    /// an account identity, and the transport routes on the envelope audience.
+    #[serde(skip)]
+    pub owner: UserId,
+    /// The download row that changed.
+    pub download_id: DownloadId,
+    /// The download status vocabulary: `queued` | `waiting` | `preparing` |
+    /// `ready` | `failed` | `cancelled`.
+    pub status: String,
+    /// Last persisted progress snapshot, when the preparation has reported any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<DownloadProgress>,
+    /// `playback_active` while the preparation is parked behind live playback.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_reason: Option<String>,
+    /// Size of the finished artifact, once it exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<i64>,
+    /// The preparation's owner-visible failure reason, when it failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl DownloadUpdated {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "download.updated";
+}
+
+impl DomainEvent for DownloadUpdated {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn audience(&self) -> EventAudience {
+        EventAudience::User(self.owner.clone())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Numeric progress carried by [`DownloadUpdated`].
+///
+/// Mirrors the API's `DownloadProgressResponse` so a client parses one shape
+/// whether it reads the REST snapshot or the live event.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct DownloadProgress {
+    /// Work completed, in `unit` units.
+    pub done: i64,
+    /// Total work when known (e.g. the probed duration in microseconds).
+    pub total: Option<i64>,
+    /// `us` | `bytes` | `items` | `percent`.
+    pub unit: &'static str,
+    /// Throughput in `unit` units per second, when the encoder reports it.
+    pub rate: Option<f64>,
+    /// `done / total` as a percentage, clamped to `0..=100`.
+    pub percent: Option<f64>,
+}
+
+impl DownloadProgress {
+    /// Build the snapshot from the job's persisted numeric fields.
+    pub fn new(done: i64, total: Option<i64>, unit: &'static str, rate: Option<f64>) -> Self {
+        Self {
+            done,
+            total,
+            unit,
+            rate,
+            percent: progress_percent(done, total),
+        }
+    }
+}
+
+fn progress_percent(done: i64, total: Option<i64>) -> Option<f64> {
+    match total {
+        Some(total) if total > 0 => Some((done as f64 / total as f64 * 100.0).clamp(0.0, 100.0)),
+        _ => None,
     }
 }
 
@@ -688,6 +780,7 @@ mod tests {
         assert_eq!(ScanStarted::EVENT_NAME, "scan.started");
         assert_eq!(ScanWalkProgress::EVENT_NAME, "scan.walk_progress");
         assert_eq!(ScanCompleted::EVENT_NAME, "scan.completed");
+        assert_eq!(DownloadUpdated::EVENT_NAME, "download.updated");
         assert_eq!(TrickplayGenerated::EVENT_NAME, "trickplay.generated");
         assert_eq!(TrickplayFailed::EVENT_NAME, "trickplay.failed");
         assert_eq!(
@@ -754,6 +847,48 @@ mod tests {
             let concrete = event.as_any().downcast_ref::<LibraryScanned>().unwrap();
             *self.captured.lock().unwrap() = Some(concrete.clone());
         }
+    }
+
+    #[test]
+    fn download_updated_is_scoped_to_its_owner() {
+        let owner = UserId::new();
+        let other = UserId::new();
+        let event = DownloadUpdated {
+            owner: owner.clone(),
+            download_id: DownloadId::new(),
+            status: "preparing".to_owned(),
+            progress: Some(DownloadProgress::new(
+                60_000_000,
+                Some(120_000_000),
+                "us",
+                Some(2.0),
+            )),
+            waiting_reason: None,
+            file_size: None,
+            error: None,
+        };
+
+        // Exactly one recipient: the row's owner, never admin/authenticated-wide.
+        assert_eq!(event.audience(), EventAudience::User(owner.clone()));
+        let envelope = EventEnvelope::new(
+            event.event_name(),
+            event.audience(),
+            serde_json::to_string(&event).expect("serialize"),
+        );
+        assert!(envelope.visible_to(&owner, false));
+        assert!(!envelope.visible_to(&other, true));
+    }
+
+    #[test]
+    fn download_progress_mirrors_the_api_percentage() {
+        let half = DownloadProgress::new(50, Some(200), "us", None);
+        assert_eq!(half.percent, Some(25.0));
+
+        let unknown_total = DownloadProgress::new(50, None, "us", None);
+        assert_eq!(unknown_total.percent, None, "no total means no percentage");
+
+        let over = DownloadProgress::new(300, Some(200), "us", None);
+        assert_eq!(over.percent, Some(100.0), "clamped, never above 100");
     }
 
     #[test]

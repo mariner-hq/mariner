@@ -31,6 +31,8 @@ pub enum DomainEventName {
     ScheduledTaskUpdated,
     #[serde(rename = "item.metadata_updated")]
     ItemMetadataUpdated,
+    #[serde(rename = "download.updated")]
+    DownloadUpdated,
     #[serde(rename = "enrichment.progress")]
     EnrichmentProgress,
     #[serde(rename = "probe.batch_progress")]
@@ -61,6 +63,7 @@ impl DomainEventName {
         Self::ScanScheduleUpdated,
         Self::ScheduledTaskUpdated,
         Self::ItemMetadataUpdated,
+        Self::DownloadUpdated,
         Self::EnrichmentProgress,
         Self::ProbeBatchProgress,
         Self::StreamStarted,
@@ -82,6 +85,7 @@ impl DomainEventName {
             Self::ScanScheduleUpdated => "scan_schedule.updated",
             Self::ScheduledTaskUpdated => "scheduled_task.updated",
             Self::ItemMetadataUpdated => "item.metadata_updated",
+            Self::DownloadUpdated => "download.updated",
             Self::EnrichmentProgress => "enrichment.progress",
             Self::ProbeBatchProgress => "probe.batch_progress",
             Self::StreamStarted => "stream.started",

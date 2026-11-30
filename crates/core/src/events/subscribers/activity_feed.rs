@@ -24,6 +24,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// without bound during a huge scan (SONIC-2026-08-16).
 const ACTIVITY_FEED_CHANNEL_CAP: usize = 1024;
 
+/// Event names that are live state hints only, never audit entries.
+///
+/// `download.updated` is published at most once per second while a copy is
+/// being prepared and carries no owner identity (the audience scopes it), so
+/// the feed could neither attribute nor meaningfully retain it.
+const TRANSIENT_EVENTS: &[&str] = &[crate::events::DownloadUpdated::EVENT_NAME];
+
 struct ActivityFeedEntry {
     event_name: String,
     payload: Value,
@@ -100,8 +107,11 @@ impl Clone for ActivityFeedSubscriber {
 
 #[async_trait]
 impl EventSubscriber for ActivityFeedSubscriber {
-    fn interested_in(&self, _event: &dyn DomainEvent) -> bool {
-        true
+    fn interested_in(&self, event: &dyn DomainEvent) -> bool {
+        // Per-second live hints are not audit facts. Persisting them would
+        // flood the admin-visible feed (a 30-minute preparation alone is
+        // ~1 800 rows) and evict real audit history from the 10k cap.
+        !TRANSIENT_EVENTS.contains(&event.event_name())
     }
 
     async fn handle(&self, event: &dyn DomainEvent) {

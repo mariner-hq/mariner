@@ -6,10 +6,10 @@
 //! the same linear-chain pattern `LoggingSubscriber` uses for logging.
 
 use crate::events::{
-    BackupCreated, BackupRestored, BulkEnrichmentProgress, DomainEvent, ItemMetadataUpdated,
-    LibraryScanned, ProbeBatchProgress, ScanCompleted, ScanScheduleUpdated, ScanStarted,
-    ScanWalkProgress, ScheduledTaskUpdated, SessionRevoked, SettingsUpdated, StreamStarted,
-    TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
+    BackupCreated, BackupRestored, BulkEnrichmentProgress, DomainEvent, DownloadUpdated,
+    ItemMetadataUpdated, LibraryScanned, ProbeBatchProgress, ScanCompleted, ScanScheduleUpdated,
+    ScanStarted, ScanWalkProgress, ScheduledTaskUpdated, SessionRevoked, SettingsUpdated,
+    StreamStarted, TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
 };
 
 /// Serialize any known event to a JSON object.
@@ -35,6 +35,9 @@ fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
         return serde_json::to_value(e).ok();
     }
     if let Some(e) = event.as_any().downcast_ref::<ItemMetadataUpdated>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<DownloadUpdated>() {
         return serde_json::to_value(e).ok();
     }
     if let Some(e) = event.as_any().downcast_ref::<BulkEnrichmentProgress>() {
@@ -121,6 +124,39 @@ mod tests {
     }
 
     #[test]
+    fn download_updated_serializes_the_state_without_the_owner() {
+        let owner = UserId::new();
+        let download_id = crate::DownloadId::new();
+        let event = DownloadUpdated {
+            owner: owner.clone(),
+            download_id: download_id.clone(),
+            status: "failed".to_owned(),
+            progress: None,
+            waiting_reason: Some("playback_active".to_owned()),
+            file_size: None,
+            error: Some("the copy could not be prepared".to_owned()),
+        };
+
+        let value = serialize_event(&event).expect("known event serializes");
+        assert_eq!(value["event"], "download.updated");
+        assert_eq!(value["download_id"], download_id.to_string());
+        assert_eq!(value["status"], "failed");
+        assert_eq!(value["waiting_reason"], "playback_active");
+        assert_eq!(value["error"], "the copy could not be prepared");
+        assert!(
+            value.get("progress").is_none(),
+            "absent progress is omitted"
+        );
+        assert!(value.get("file_size").is_none(), "absent size is omitted");
+        assert!(
+            value.get("owner").is_none() && !value.to_string().contains(owner.as_str()),
+            "the recipient's identity never rides the payload"
+        );
+        // Delivery stays scoped to the owner.
+        assert_eq!(event.audience(), crate::events::EventAudience::User(owner));
+    }
+
+    #[test]
     fn serialize_all_known_events() {
         let events: Vec<Box<dyn DomainEvent>> = vec![
             Box::new(LibraryScanned {
@@ -130,6 +166,20 @@ mod tests {
             Box::new(ItemMetadataUpdated {
                 item_id: ItemId::new(),
                 provider: "tmdb".to_owned(),
+            }),
+            Box::new(DownloadUpdated {
+                owner: UserId::new(),
+                download_id: crate::DownloadId::new(),
+                status: "ready".to_owned(),
+                progress: Some(crate::events::DownloadProgress::new(
+                    10,
+                    Some(10),
+                    "us",
+                    None,
+                )),
+                waiting_reason: None,
+                file_size: Some(1024),
+                error: None,
             }),
             Box::new(BulkEnrichmentProgress {
                 library_id: LibraryId::new(),

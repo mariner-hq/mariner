@@ -12984,6 +12984,7 @@
           "scan_schedule.updated",
           "scheduled_task.updated",
           "item.metadata_updated",
+          "download.updated",
           "enrichment.progress",
           "probe.batch_progress",
           "stream.started",

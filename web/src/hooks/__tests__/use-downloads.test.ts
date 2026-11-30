@@ -1,5 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHookWithProvider } from "@/test/render-page";
+import { FakeEventSource } from "@/test/mocks/event-source";
 import { apiOk } from "@/test/api";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import {
@@ -51,6 +53,13 @@ const DOWNLOADS = [
 beforeEach(() => {
   downloadsListMock.mockReset();
   tiersMock.mockReset();
+  // `useDownloads` subscribes to the SSE feed; jsdom has no EventSource.
+  FakeEventSource.instances = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("use-download hooks", () => {
@@ -102,5 +111,40 @@ describe("use-download hooks", () => {
 
     expect(tiersMock).toHaveBeenCalledWith("item-1");
     expect(result.current.data?.tiers[0]?.name).toBe("720p");
+  });
+
+  it("refetches the list when a download.updated hint arrives", async () => {
+    downloadsListMock.mockResolvedValue(apiOk(DOWNLOADS));
+
+    const { result } = renderHookWithProvider(() => useDownloads());
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    await vi.waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+
+    downloadsListMock.mockClear();
+    act(() => {
+      FakeEventSource.instances[0].emit("download.updated", {
+        download_id: "dl-1",
+        status: "preparing",
+        progress: { done: 50, total: 100, unit: "us", percent: 50, rate: 2 },
+      });
+    });
+
+    // The event is an invalidation hint: the list refetches from REST.
+    await vi.waitFor(() => expect(downloadsListMock).toHaveBeenCalledTimes(1));
+  });
+
+  it("refetches on reconnect to heal hints missed while the stream was down", async () => {
+    downloadsListMock.mockResolvedValue(apiOk(DOWNLOADS));
+
+    const { result } = renderHookWithProvider(() => useDownloads());
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    await vi.waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+
+    downloadsListMock.mockClear();
+    act(() => {
+      FakeEventSource.instances[0].open();
+    });
+
+    await vi.waitFor(() => expect(downloadsListMock).toHaveBeenCalledTimes(1));
   });
 });

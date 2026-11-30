@@ -812,7 +812,10 @@ impl AppState {
                 pool.clone(),
                 std::path::PathBuf::from("./data/downloads"),
                 86400,
-            ),
+            )
+            // The binary replaces this instance with the config-backed one;
+            // both carry the live bus so `download.updated` reaches SSE.
+            .with_events(events.clone()),
             webhook_service: WebhookService::new(pool.clone()),
             activity_feed_service: ActivityFeedService::new(pool.clone()),
             // Auth attempt budget: 10 attempts per 15 minutes per key —

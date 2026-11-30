@@ -1103,6 +1103,7 @@ export const strings = {
       scanScheduleUpdated: "Scan schedule updated",
       scheduledTaskUpdated: "Scheduled task updated",
       itemMetadataUpdated: "Item metadata updated",
+      downloadUpdated: "Download updated",
       enrichmentProgress: "Enrichment progress",
       probeBatchProgress: "Probing progress",
       streamStarted: "Playback started",
