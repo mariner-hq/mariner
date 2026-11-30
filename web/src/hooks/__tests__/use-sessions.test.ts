@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { renderHookWithProvider } from "@/test/render-page";
+import { FakeEventSource } from "@/test/mocks/event-source";
 import { useRevokeSession, useSessions } from "@/hooks/use-sessions";
 import { apiOk } from "@/test/api";
 import type { components } from "@/types/api";
@@ -46,6 +47,14 @@ const SESSIONS: SessionResponse[] = [
 beforeEach(() => {
   sessionsMock.mockReset();
   revokeMock.mockReset();
+  // `useSessions` subscribes to the SSE feed for live refresh; jsdom has no
+  // EventSource.
+  FakeEventSource.instances = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("use-sessions hooks", () => {

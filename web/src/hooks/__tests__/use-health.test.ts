@@ -1,7 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { makeItem } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
+import { FakeEventSource } from "@/test/mocks/event-source";
 import { useEnrichItem } from "@/hooks/use-enrich-item";
 import {
   useApplyProviderMetadata,
@@ -15,6 +19,7 @@ import {
 } from "@/hooks/use-health";
 import { useLibraries } from "@/hooks/use-libraries";
 import { useItem } from "@/hooks/use-items";
+import { healthKeys } from "@/lib/query-keys";
 import { apiOk } from "@/test/api";
 import type { components } from "@/types/api";
 
@@ -92,6 +97,14 @@ beforeEach(() => {
   enrichMock.mockReset();
   showSearchMock.mockReset();
   showApplyMock.mockReset();
+  // `useHealth` subscribes to the SSE feed for live refresh; jsdom has no
+  // EventSource.
+  FakeEventSource.instances = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("use-health hooks", () => {
@@ -283,5 +296,43 @@ describe("use-health hooks", () => {
       provider_id: "tvdb-tv-99",
     });
     await vi.waitFor(() => expect(healthMock.mock.calls.length).toBeGreaterThan(healthCalls));
+  });
+
+  it("useHealth ignores enrichment progress ticks until the terminal run_complete tick", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    renderHook(() => useHealth(), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client: queryClient }, children),
+    });
+    invalidateSpy.mockClear();
+
+    // Intermediate tick: high-frequency progress, not a state change.
+    FakeEventSource.instances[0].emit("enrichment.progress", {
+      library_id: "lib-1",
+      done: 10,
+      total: 40,
+      run_complete: false,
+    });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: healthKeys.all });
+
+    // Terminal tick: the run finalized, re-read the report.
+    FakeEventSource.instances[0].emit("enrichment.progress", {
+      library_id: "lib-1",
+      done: 40,
+      total: 40,
+      run_complete: true,
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });
+
+    // A completed scan invalidates too, and a reconnect re-reads the snapshot.
+    invalidateSpy.mockClear();
+    FakeEventSource.instances[0].emit("scan.completed", { library_id: "lib-1" });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });
+
+    invalidateSpy.mockClear();
+    FakeEventSource.instances[0].open();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });
   });
 });
