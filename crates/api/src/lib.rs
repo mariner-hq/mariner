@@ -750,7 +750,8 @@ impl AppState {
         let schedule_service = ScheduleService::new(pool.clone());
         // Empty scheduler — the binary registers the executors and replaces it.
         let scheduler_service = SchedulerService::new(pool.clone(), ExecutorRegistry::new());
-        let queue_service = QueueService::new(pool.clone(), ExecutorRegistry::new());
+        let queue_service =
+            QueueService::new(pool.clone(), ExecutorRegistry::new()).with_events(events.clone());
 
         // Party rooms: one registry shared between the party service
         // and the HLS serving gate (no core-service cycle), and the party

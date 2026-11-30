@@ -8,8 +8,9 @@
 
 use async_trait::async_trait;
 use mariner_core::events::{
-    BulkEnrichmentProgress, DomainEvent, EventSubscriber, ItemMetadataUpdated, LibraryScanned,
-    ProbeBatchProgress, StreamStarted, TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
+    BulkEnrichmentProgress, DomainEvent, DownloadUpdated, EventSubscriber, ItemMetadataUpdated,
+    JobUpdated, LibraryScanned, ProbeBatchProgress, StreamStarted, TrickplayBatchProgress,
+    TrickplayFailed, TrickplayGenerated,
 };
 
 /// Logs every domain event with structured, event-specific fields.
@@ -87,6 +88,50 @@ impl EventSubscriber for LoggingSubscriber {
         }
         if let Some(e) = event.as_any().downcast_ref::<TrickplayBatchProgress>() {
             log_trickplay_batch_progress(e);
+            return;
+        }
+        if let Some(e) = event.as_any().downcast_ref::<DownloadUpdated>() {
+            if mariner_core::events::is_transient(event) {
+                tracing::debug!(
+                    event = DownloadUpdated::EVENT_NAME,
+                    download_id = %e.download_id,
+                    status = %e.status,
+                    progress = ?e.progress,
+                    "download progress"
+                );
+            } else {
+                tracing::info!(
+                    event = DownloadUpdated::EVENT_NAME,
+                    download_id = %e.download_id,
+                    status = %e.status,
+                    file_size = ?e.file_size,
+                    error = ?e.error,
+                    "download updated"
+                );
+            }
+            return;
+        }
+        if let Some(e) = event.as_any().downcast_ref::<JobUpdated>() {
+            if mariner_core::events::is_transient(event) {
+                tracing::debug!(
+                    event = JobUpdated::EVENT_NAME,
+                    job_id = %e.job_id,
+                    kind = %e.kind,
+                    status = e.status.as_str(),
+                    progress = ?e.progress,
+                    "job progress"
+                );
+            } else {
+                tracing::info!(
+                    event = JobUpdated::EVENT_NAME,
+                    job_id = %e.job_id,
+                    kind = %e.kind,
+                    status = e.status.as_str(),
+                    attempts = e.attempts,
+                    interruptions = e.interruptions,
+                    "job updated"
+                );
+            }
             return;
         }
         tracing::info!(event = event.event_name(), ?event, "domain event");

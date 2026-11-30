@@ -2,7 +2,9 @@
 
 mod admin;
 mod engine;
+mod notify;
 mod run_support;
+mod signal;
 
 #[cfg(test)]
 mod tests;

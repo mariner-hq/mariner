@@ -12,7 +12,9 @@
 //! break the scan that published the event.
 
 use crate::scanner::ScanReport;
-use crate::{DownloadId, ItemId, LibraryId, PartyId, UserId};
+use crate::{
+    DownloadId, ItemId, JobId, JobStatus, LibraryId, PartyId, ProgressUnit, UserId, WaitingReason,
+};
 use async_trait::async_trait;
 use std::any::Any;
 use std::fmt::Debug;
@@ -354,6 +356,50 @@ impl DomainEvent for DownloadUpdated {
     }
 }
 
+/// Emitted whenever an on-demand job changes state: enqueued, claimed,
+/// progress reported, parked/waiting, cancel requested, retried, or terminal.
+///
+/// Admin-audience and payload-minimal: no subject path/title and no owner
+/// identity. The payload is a live-update hint — the job row remains the
+/// source of truth, and the admin panel still polls it as a fallback.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct JobUpdated {
+    pub job_id: JobId,
+    /// Stable catalog token (e.g. `download_transcode`). Never a user title.
+    pub kind: String,
+    pub status: JobStatus,
+    pub attempts: i64,
+    pub interruptions: i64,
+    /// Last persisted progress snapshot, when the job has reported any.
+    pub progress: Option<JobProgressSnapshot>,
+    /// Set while a `queued` job is deliberately parked.
+    pub waiting_reason: Option<WaitingReason>,
+}
+
+/// Numeric progress carried by [`JobUpdated`].
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct JobProgressSnapshot {
+    pub done: i64,
+    pub total: Option<i64>,
+    pub unit: ProgressUnit,
+    pub rate: Option<f64>,
+}
+
+impl JobUpdated {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "job.updated";
+}
+
+impl DomainEvent for JobUpdated {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 /// Numeric progress carried by [`DownloadUpdated`].
 ///
 /// Mirrors the API's `DownloadProgressResponse` so a client parses one shape
@@ -390,6 +436,24 @@ fn progress_percent(done: i64, total: Option<i64>) -> Option<f64> {
         Some(total) if total > 0 => Some((done as f64 / total as f64 * 100.0).clamp(0.0, 100.0)),
         _ => None,
     }
+}
+
+/// Whether an event is a high-frequency live-state hint rather than an audit
+/// fact.
+///
+/// Subscribers that persist or forward history (activity feed, webhooks) skip
+/// transient events; the terminal transition of the same job/download still
+/// lands. This keeps a 1/s progress tick from flooding the 10k-row activity
+/// feed or an admin-configured webhook while preserving "it finished" audit
+/// facts.
+pub fn is_transient(event: &dyn DomainEvent) -> bool {
+    if let Some(e) = event.as_any().downcast_ref::<JobUpdated>() {
+        return e.status.is_active();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<DownloadUpdated>() {
+        return matches!(e.status.as_str(), "queued" | "waiting" | "preparing");
+    }
+    false
 }
 
 /// Emitted after a media item's metadata is (re)written by a provider.
@@ -787,6 +851,7 @@ mod tests {
             TrickplayBatchProgress::EVENT_NAME,
             "trickplay.batch_progress"
         );
+        assert_eq!(JobUpdated::EVENT_NAME, "job.updated");
         assert_eq!(scanned_event().event_name(), "library.scanned");
         assert_eq!(
             ItemMetadataUpdated {
@@ -912,6 +977,45 @@ mod tests {
         let room = EventEnvelope::new("d", EventAudience::Party(party), "{}");
         assert!(!room.visible_to(&viewer, true));
         assert!(!room.visible_to(&viewer, false));
+    }
+
+    #[test]
+    fn transient_events_are_progress_but_terminal_events_are_audit_facts() {
+        let job = |status| JobUpdated {
+            job_id: JobId::new(),
+            kind: "download_transcode".to_owned(),
+            status,
+            attempts: 0,
+            interruptions: 0,
+            progress: Some(JobProgressSnapshot {
+                done: 1,
+                total: Some(2),
+                unit: ProgressUnit::Percent,
+                rate: None,
+            }),
+            waiting_reason: None,
+        };
+        assert!(is_transient(&job(JobStatus::Queued)));
+        assert!(is_transient(&job(JobStatus::Running)));
+        assert!(!is_transient(&job(JobStatus::Succeeded)));
+        assert!(!is_transient(&job(JobStatus::Failed)));
+        assert!(!is_transient(&job(JobStatus::Cancelled)));
+
+        let download = |status: &str| DownloadUpdated {
+            owner: UserId::new(),
+            download_id: DownloadId::new(),
+            status: status.to_owned(),
+            progress: None,
+            waiting_reason: None,
+            file_size: None,
+            error: None,
+        };
+        assert!(is_transient(&download("queued")));
+        assert!(is_transient(&download("waiting")));
+        assert!(is_transient(&download("preparing")));
+        assert!(!is_transient(&download("ready")));
+        assert!(!is_transient(&download("failed")));
+        assert!(!is_transient(&download("cancelled")));
     }
 }
 

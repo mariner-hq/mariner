@@ -12983,6 +12983,7 @@
           "backup.restored",
           "scan_schedule.updated",
           "scheduled_task.updated",
+          "job.updated",
           "item.metadata_updated",
           "download.updated",
           "enrichment.progress",

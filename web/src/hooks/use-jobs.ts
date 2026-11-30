@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { useSseEvents } from "@/hooks/use-event-source";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { adminDownloadKeys, downloadKeys, jobKeys } from "@/lib/query-keys";
@@ -19,11 +20,19 @@ export interface JobListFilter {
 
 /** One page of the on-demand job queue (admin only).
  *
- * Polling is deliberate: job state and progress are persisted at most once per
- * second, so a 2 s poll while work is active is indistinguishable from a push —
- * without a global event stream, cache patching, or a second source of truth.
+ * Live-updates on the server's admin `job.updated` event: the queue publishes
+ * it on enqueue, claim, the throttled (≤1/s) progress write, waiting/retry and
+ * every terminal verdict, so the list refetches as work moves. The 2 s/5 s
+ * poll is now only a fallback for a dropped stream (it keeps the panel alive
+ * when SSE is unavailable); reconnect (`onOpen`) refetches the snapshot.
  * The interval stops as soon as no row is active. */
 export function useJobs(filter: JobListFilter = {}) {
+  const queryClient = useQueryClient();
+  const invalidate = () => {
+    // Targeted: only this filter's page — never a blanket admin-jobs wipe.
+    void queryClient.invalidateQueries({ queryKey: jobKeys.list(filter) });
+  };
+  useSseEvents(["job.updated"], invalidate, invalidate);
   return useQuery({
     queryKey: jobKeys.list(filter),
     queryFn: async () =>
@@ -35,9 +44,9 @@ export function useJobs(filter: JobListFilter = {}) {
           offset: filter.offset,
         }),
       ),
-    // Always poll while the panel is mounted: a job can be enqueued from
-    // another tab (a download started by any user), so "idle" must still
-    // notice new work without a manual refresh. Background tabs pause.
+    // Fallback poll while the panel is mounted: a job can be enqueued from
+    // another tab (a download started by any user), so the backstop must still
+    // notice new work if the event stream drops. Background tabs pause.
     refetchInterval: (query) => {
       const jobs = query.state.data?.jobs;
       const active = jobs?.some(
@@ -49,9 +58,15 @@ export function useJobs(filter: JobListFilter = {}) {
   });
 }
 
-/** Queue totals for the admin header — polled alongside the list so the
- *  counts stay live while the table is filtered or paginated. */
+/** Queue totals for the admin header — driven by `job.updated`, with the same
+ *  poll kept as a fallback so the counts stay live while the table is filtered
+ *  or paginated. */
 export function useJobSummary(active: boolean) {
+  const queryClient = useQueryClient();
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: jobKeys.summary() });
+  };
+  useSseEvents(["job.updated"], invalidate, invalidate);
   return useQuery({
     queryKey: jobKeys.summary(),
     queryFn: async () => assertOk(await client.jobs.admin.summary.get({})),

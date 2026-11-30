@@ -26,8 +26,11 @@ impl WebhookSubscriber {
 
 #[async_trait]
 impl EventSubscriber for WebhookSubscriber {
-    fn interested_in(&self, _event: &dyn DomainEvent) -> bool {
-        true
+    fn interested_in(&self, event: &dyn DomainEvent) -> bool {
+        // Progress ticks are live-state hints, not webhook-worthy facts: a
+        // 1/s job/download would hammer every configured endpoint. The
+        // terminal transition still dispatches.
+        !crate::events::is_transient(event)
     }
 
     async fn handle(&self, event: &dyn DomainEvent) {

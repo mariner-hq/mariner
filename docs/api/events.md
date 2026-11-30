@@ -59,9 +59,19 @@ or owner identity — the audience alone selects the recipient — and is
 published on admission, on preparation progress (coalesced to the queue's 1/s
 persistence), on `ready`/`failed`/`cancelled`, and when a row disappears to
 retention or expiry (reported as `cancelled`; refetch to confirm the row is
-gone). It is a live-state hint, not an audit fact: the activity-feed
-subscriber deliberately does not persist it (a single preparation would
-otherwise add ~1 row per second to the admin-visible feed).
+gone).
+
+`job.updated` is the admin queue equivalent: `job_id`, catalog `kind`,
+`status`, `attempts`/`interruptions`, numeric `progress`, and
+`waiting_reason`; never a subject title/path or owner identity. It is published
+on enqueue, claim, the throttled ≤1/s progress write, waiting/retry, cancel
+request, and terminal verdict.
+
+Both are live-state hints, not audit facts. The activity-feed subscriber skips
+their transient (`queued`/`running`/`waiting`/`preparing`) transitions and
+records only terminal ones; webhooks follow the same rule, so a 1/s progress
+tick cannot flood the feed or a configured endpoint. The terminal transition is
+still persisted and dispatched.
 
 ## Event catalog
 
@@ -76,6 +86,7 @@ Viewer stream (`DomainEventName`):
 | `download.updated` | `User(owner)` | The owner's offline download changed (queued/waiting/preparing/ready/failed/cancelled) |
 | `library.scanned` | Admin | Scan summary |
 | `settings.updated`, `scan_schedule.updated`, `scheduled_task.updated` | Admin | Admin state changed |
+| `job.updated` | Admin | On-demand queue lifecycle: enqueue, claim, throttled progress, waiting/retry, cancel request, terminal verdict |
 | `session.revoked`, `backup.created`, `backup.restored`, `stream.started` | Admin | Ops audit |
 | `party.created`, `party.ended` | Authenticated | Party discovery/teardown hint |
 

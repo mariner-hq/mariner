@@ -3,8 +3,9 @@
 
 use super::super::{JobError, JobOutcome, JobProgressUpdate, ProgressSink};
 use super::engine::QueueService;
-use crate::JobId;
-use mariner_db::models::job::{self, JobProgress};
+use crate::events::{JobProgressSnapshot, JobUpdated};
+use crate::{JobId, JobStatus};
+use mariner_db::models::job::{self, Job as JobRow, JobProgress};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -44,14 +45,20 @@ impl Verdict {
 /// Persists a handler's progress (throttled) and publishes the numeric event.
 pub(super) struct QueueProgressSink {
     service: QueueService,
+    kind: String,
+    attempts: i64,
+    interruptions: i64,
     last_write: Mutex<Option<Instant>>,
     last_update: Mutex<Option<JobProgressUpdate>>,
 }
 
 impl QueueProgressSink {
-    pub(super) fn new(service: QueueService) -> Self {
+    pub(super) fn new(service: QueueService, row: &JobRow) -> Self {
         Self {
             service,
+            kind: row.kind.clone(),
+            attempts: row.attempts,
+            interruptions: row.interruptions,
             last_write: Mutex::new(None),
             last_update: Mutex::new(None),
         }
@@ -91,6 +98,29 @@ impl ProgressSink for QueueProgressSink {
             unit: update.unit,
             rate: update.rate,
         };
-        let _ = job::set_progress(wa, &job_id, &stored, now).await;
+        // This sink is already throttled to one write per second, so the event
+        // inherits that cadence instead of adding a second progress source.
+        if !job::set_progress(wa, &job_id, &stored, now)
+            .await
+            .unwrap_or(false)
+        {
+            return;
+        }
+        self.service
+            .emit_job_updated(JobUpdated {
+                job_id,
+                kind: self.kind.clone(),
+                status: JobStatus::Running,
+                attempts: self.attempts,
+                interruptions: self.interruptions,
+                progress: Some(JobProgressSnapshot {
+                    done: update.done,
+                    total: update.total,
+                    unit: update.unit,
+                    rate: update.rate,
+                }),
+                waiting_reason: None,
+            })
+            .await;
     }
 }

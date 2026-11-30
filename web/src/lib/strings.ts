@@ -1102,6 +1102,7 @@ export const strings = {
       backupRestored: "Backup restored",
       scanScheduleUpdated: "Scan schedule updated",
       scheduledTaskUpdated: "Scheduled task updated",
+      jobUpdated: "Job queue updated",
       itemMetadataUpdated: "Item metadata updated",
       downloadUpdated: "Download updated",
       enrichmentProgress: "Enrichment progress",
