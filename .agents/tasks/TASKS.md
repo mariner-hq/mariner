@@ -20,6 +20,12 @@ N/A
 - MAR-141 — Configurable continue-watching ignore floor (currently hardcoded at 5%).
 - MAR-142 — Remux webm output target for AV1/VP9.
 - MAR-144 — HLS seek can lose audio until pause/resume (client-side repro + fix).
+- MAR-150 — Turtle mode.
+- MAR-172 — Next/Previous episode buttons in the player.
+- MAR-173 — Episodes list in the player.
+- MAR-174 — Start us on Github / Support us in Mariner.
+- MAR-175 — Investigate fast party mode vs. slow solo sessions.
+- MAR-176 — Load more revolution.
 
 ## Lane 2 — Trust & Transparency
 
@@ -47,7 +53,6 @@ N/A
 
 ## Lane 5 — Platform Maturity
 
-- MAR-150 — Turtle mode
 - MAR-108 — HDR tone mapping (zscale/tonemap chain).
 - MAR-130 — Plugin SDK / developer tooling.
 - MAR-109 — Managed profiles + access schedules.
