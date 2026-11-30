@@ -1010,6 +1010,7 @@ async fn run() {
         // download) is now admitted here.
         let queue = QueueService::new(pool.clone(), registry.clone())
             .with_write_actor(write_actor_handle.clone())
+            .with_events(state.events.clone())
             .with_config(QueueConfig {
                 max_concurrent: config.jobs.max_concurrent.clamp(1, 16),
                 retry_base_seconds: 30,

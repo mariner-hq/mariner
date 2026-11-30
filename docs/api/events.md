@@ -63,6 +63,7 @@ Viewer stream (`DomainEventName`):
 | `item.metadata_updated` | Admin | Metadata changed |
 | `library.scanned` | Admin | Scan summary |
 | `settings.updated`, `scan_schedule.updated`, `scheduled_task.updated` | Admin | Admin state changed |
+| `job.updated` | Admin | On-demand queue lifecycle: enqueue, claim, throttled progress, waiting/retry, cancel request, terminal verdict |
 | `session.revoked`, `backup.created`, `backup.restored`, `stream.started` | Admin | Ops audit |
 | `party.created`, `party.ended` | Authenticated | Party discovery/teardown hint |
 

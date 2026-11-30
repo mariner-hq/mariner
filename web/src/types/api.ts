@@ -4194,7 +4194,7 @@ export interface components {
          * @description Names of events published on the viewer-scoped `/api/v1/events` stream.
          * @enum {string}
          */
-        DomainEventName: "library.scanned" | "settings.updated" | "session.revoked" | "backup.created" | "backup.restored" | "scan_schedule.updated" | "scheduled_task.updated" | "item.metadata_updated" | "enrichment.progress" | "probe.batch_progress" | "stream.started" | "scan.started" | "scan.walk_progress" | "scan.completed" | "trickplay.generated" | "trickplay.failed" | "trickplay.batch_progress";
+        DomainEventName: "library.scanned" | "settings.updated" | "session.revoked" | "backup.created" | "backup.restored" | "scan_schedule.updated" | "scheduled_task.updated" | "job.updated" | "item.metadata_updated" | "enrichment.progress" | "probe.batch_progress" | "stream.started" | "scan.started" | "scan.walk_progress" | "scan.completed" | "trickplay.generated" | "trickplay.failed" | "trickplay.batch_progress";
         /** @description One encodable video codec. */
         DownloadCodecResponse: {
             container: string;

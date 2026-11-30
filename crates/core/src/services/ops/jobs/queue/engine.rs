@@ -10,7 +10,11 @@ use super::super::{
     CancelToken, ExecutorRegistry, JobContext, JobError, JobKindInfo, JobOrigin, ProgressReporter,
     QueuePolicy, RecoverPolicy,
 };
+use crate::events::{EventBus, JobUpdated};
 use crate::{JobId, JobStatus, UserId, WaitingReason};
+
+use super::notify;
+use super::signal::QueueSignal;
 use mariner_db::models::error::ModelError;
 use mariner_db::models::job::{self, Job as JobRow, NewJobRun};
 use mariner_db::write_actor::WriteActorHandle;
@@ -18,7 +22,7 @@ use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::future::pending;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -187,29 +191,6 @@ impl EnqueueOutcome {
     }
 }
 
-/// Bumped by the dispatcher to decide when to wake.
-#[derive(Debug, Default)]
-pub(super) struct QueueSignal {
-    queued: AtomicU64,
-    next_available_at: AtomicI64,
-}
-
-impl QueueSignal {
-    fn set(&self, queued: u64, next_available_at: Option<i64>) {
-        self.queued.store(queued, Ordering::Relaxed);
-        self.next_available_at
-            .store(next_available_at.unwrap_or(i64::MAX), Ordering::Relaxed);
-    }
-
-    fn queued(&self) -> u64 {
-        self.queued.load(Ordering::Relaxed)
-    }
-
-    fn next_available_at(&self) -> i64 {
-        self.next_available_at.load(Ordering::Relaxed)
-    }
-}
-
 pub(super) struct RunningEntry {
     kind: &'static str,
     pub(super) cancel: CancelToken,
@@ -230,6 +211,9 @@ pub struct QueueService {
     pub(super) write_actor: Option<WriteActorHandle>,
     pub(super) registry: ExecutorRegistry,
     pub(super) config: QueueConfig,
+    /// Optional domain-event bus. Publishing is best-effort and never feeds
+    /// back into queue state; a subscriber cannot change a transition.
+    pub(super) events: Option<EventBus>,
     pub(super) signal: Arc<QueueSignal>,
     pub(super) notify: Arc<Notify>,
     stopping: CancelToken,
@@ -248,6 +232,7 @@ impl QueueService {
             write_actor: None,
             registry,
             config: QueueConfig::default(),
+            events: None,
             signal: Arc::new(QueueSignal::default()),
             notify: Arc::new(Notify::new()),
             stopping: CancelToken::new(),
@@ -267,6 +252,21 @@ impl QueueService {
     pub fn with_config(mut self, config: QueueConfig) -> Self {
         self.config = config;
         self
+    }
+
+    /// Attach the domain-event bus for admin `job.updated` notifications.
+    pub fn with_events(mut self, events: EventBus) -> Self {
+        self.events = Some(events);
+        self
+    }
+
+    /// Publish `job.updated` when a bus is attached. Never awaited under a
+    /// queue lock, and the return value is deliberately `()`: a subscriber's
+    /// failure cannot roll back or block a queue transition.
+    pub(super) async fn emit_job_updated(&self, event: JobUpdated) {
+        if let Some(events) = &self.events {
+            events.publish(&event).await;
+        }
     }
 
     /// Attach the "defer while playback is live" predicate. Only consulted by
@@ -395,6 +395,10 @@ impl QueueService {
                     now,
                 )
                 .await?;
+                let mut event = notify::from_row(&row);
+                event.status = JobStatus::Cancelled;
+                event.attempts = row.attempts.saturating_sub(1);
+                self.emit_job_updated(event).await;
                 self.record_run(&row, "cancelled", Some("cancelled before restart"), None)
                     .await;
                 report.cancelled += 1;
@@ -411,6 +415,11 @@ impl QueueService {
                     now,
                 )
                 .await?;
+                let mut event = notify::from_row(&row);
+                event.status = JobStatus::Queued;
+                event.attempts = row.attempts.saturating_sub(1);
+                event.interruptions = row.interruptions + 1;
+                self.emit_job_updated(event).await;
                 self.record_run(&row, "interrupted", Some("interrupted by restart"), None)
                     .await;
                 report.requeued += 1;
@@ -426,6 +435,11 @@ impl QueueService {
                     now,
                 )
                 .await?;
+                let mut event = notify::from_row(&row);
+                event.status = JobStatus::Failed;
+                event.attempts = row.attempts.saturating_sub(1);
+                event.interruptions = row.interruptions + 1;
+                self.emit_job_updated(event).await;
                 self.record_run(&row, "interrupted", Some(error), None)
                     .await;
                 report.failed += 1;
@@ -559,19 +573,37 @@ impl QueueService {
 
             for kind in newly_parked {
                 if let Ok(ids) = job::queued_ids_for_kind(&self.pool, kind, 100).await {
-                    for id in ids {
-                        let _ = job::set_waiting_reason(
+                    // One read for the whole kind, then one guarded write per
+                    // row. The publish happens after the write and outside the
+                    // parked lock.
+                    let rows = job::find_by_ids(&self.pool, &ids).await.unwrap_or_default();
+                    for mut row in rows {
+                        if job::set_waiting_reason(
                             wa,
-                            &id,
+                            &row.id,
                             Some(WaitingReason::PlaybackActive),
                             now,
                         )
-                        .await;
+                        .await
+                        .unwrap_or(false)
+                        {
+                            row.waiting_reason = Some(WaitingReason::PlaybackActive);
+                            self.emit_job_updated(notify::from_row(&row)).await;
+                        }
                     }
                 }
             }
             for kind in unparked {
+                let parked_rows = match job::queued_ids_for_kind(&self.pool, &kind, 100).await {
+                    Ok(ids) => job::find_by_ids(&self.pool, &ids).await.unwrap_or_default(),
+                    Err(_) => Vec::new(),
+                };
                 let _ = job::clear_waiting_reason(wa, &kind, now).await;
+                for mut row in parked_rows {
+                    if row.waiting_reason.take().is_some() {
+                        self.emit_job_updated(notify::from_row(&row)).await;
+                    }
+                }
             }
             if recheck > 0 {
                 parked_wake = Some(now + recheck as i64);
@@ -592,14 +624,20 @@ impl QueueService {
             };
 
             let Some(executor) = self.registry.get(&claimed.kind) else {
-                let _ = job::finish(
+                let finished = job::finish(
                     wa,
                     &claimed.id,
                     JobStatus::Failed,
                     Some("no executor registered for kind"),
                     now,
                 )
-                .await;
+                .await
+                .unwrap_or(false);
+                if finished {
+                    let mut event = notify::from_row(&claimed);
+                    event.status = JobStatus::Failed;
+                    self.emit_job_updated(event).await;
+                }
                 continue;
             };
 
@@ -616,6 +654,9 @@ impl QueueService {
                         cancel: cancel.clone(),
                     },
                 );
+            // Claimed row is already `running`; publish before spawning so the
+            // "started" hint cannot be overtaken by the job's own progress.
+            self.emit_job_updated(notify::from_row(&claimed)).await;
             let this = self.clone();
             tokio::spawn(async move {
                 this.run_job(claimed, executor, cancel).await;
@@ -646,7 +687,14 @@ impl QueueService {
                 };
                 let now = Self::now();
                 let error = "invalid job payload";
-                let _ = job::finish(wa, &row.id, JobStatus::Failed, Some(error), now).await;
+                let finished = job::finish(wa, &row.id, JobStatus::Failed, Some(error), now)
+                    .await
+                    .unwrap_or(false);
+                if finished {
+                    let mut event = notify::from_row(&row);
+                    event.status = JobStatus::Failed;
+                    self.emit_job_updated(event).await;
+                }
                 self.record_run(&row, "failed", Some(error), None).await;
                 self.finish_local(&row.id);
                 self.refresh_signal().await;
@@ -660,7 +708,7 @@ impl QueueService {
             now: started_at,
             progress: ProgressReporter::new(
                 row.id.clone(),
-                Arc::new(QueueProgressSink::new(self.clone())),
+                Arc::new(QueueProgressSink::new(self.clone(), &row)),
             ),
             cancel: cancel.clone(),
         };
@@ -720,9 +768,14 @@ impl QueueService {
                 if requeued {
                     self.record_run(&row, "interrupted", Some("interrupted by shutdown"), None)
                         .await;
+                    let mut event = notify::from_row(&row);
+                    event.status = JobStatus::Queued;
+                    event.attempts = row.attempts.saturating_sub(1);
+                    event.interruptions = row.interruptions + 1;
+                    self.emit_job_updated(event).await;
                 } else {
                     let error = "interrupted by shutdown";
-                    let _ = job::finish_interrupted(
+                    let finished = job::finish_interrupted(
                         wa,
                         &row.id,
                         JobStatus::Failed,
@@ -731,11 +784,26 @@ impl QueueService {
                         row.interruptions + 1,
                         finished_at,
                     )
-                    .await;
+                    .await
+                    .unwrap_or(false);
+                    if finished {
+                        let mut event = notify::from_row(&row);
+                        event.status = JobStatus::Failed;
+                        event.attempts = row.attempts.saturating_sub(1);
+                        event.interruptions = row.interruptions + 1;
+                        self.emit_job_updated(event).await;
+                    }
                     self.record_run(&row, "failed", Some(error), None).await;
                 }
             } else {
-                let _ = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at).await;
+                let finished = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at)
+                    .await
+                    .unwrap_or(false);
+                if finished {
+                    let mut event = notify::from_row(&row);
+                    event.status = JobStatus::Cancelled;
+                    self.emit_job_updated(event).await;
+                }
                 self.record_run(&row, "cancelled", None, None).await;
             }
             self.finish_local(&row.id);
@@ -749,7 +817,14 @@ impl QueueService {
             .as_ref()
             .is_some_and(|current| current.cancel_requested || current.status != JobStatus::Running)
         {
-            let _ = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at).await;
+            let finished = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at)
+                .await
+                .unwrap_or(false);
+            if finished {
+                let mut event = notify::from_row(&row);
+                event.status = JobStatus::Cancelled;
+                self.emit_job_updated(event).await;
+            }
             self.record_run(&row, "cancelled", None, None).await;
             self.finish_local(&row.id);
             self.refresh_signal().await;
@@ -775,16 +850,29 @@ impl QueueService {
         if retry {
             let available_at =
                 finished_at + retry_backoff_seconds(self.config.retry_base_seconds, row.attempts);
-            let _ =
+            let requeued =
                 job::requeue_for_retry(wa, &row.id, available_at, error.as_deref(), finished_at)
-                    .await;
-        } else if !job::finish(wa, &row.id, status, error.as_deref(), finished_at)
-            .await
-            .unwrap_or(false)
-        {
-            // The row moved under us (e.g. cancelled); the run is still recorded
-            // for the attempt history.
-            tracing::debug!(job_id = %row.id, "queue: verdict lost the guard");
+                    .await
+                    .unwrap_or(false);
+            if requeued {
+                let mut event = notify::from_row(&row);
+                event.status = JobStatus::Queued;
+                event.waiting_reason = None;
+                self.emit_job_updated(event).await;
+            }
+        } else {
+            let finished = job::finish(wa, &row.id, status, error.as_deref(), finished_at)
+                .await
+                .unwrap_or(false);
+            if finished {
+                let mut event = notify::from_row(&row);
+                event.status = status;
+                self.emit_job_updated(event).await;
+            } else {
+                // The row moved under us (e.g. cancelled); the run is still
+                // recorded for the attempt history.
+                tracing::debug!(job_id = %row.id, "queue: verdict lost the guard");
+            }
         }
 
         let run_status = match status {

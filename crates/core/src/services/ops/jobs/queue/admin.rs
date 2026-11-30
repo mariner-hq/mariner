@@ -4,6 +4,7 @@
 //! `pub(super)` fields and never touches the dispatcher.
 
 use super::engine::{EnqueueOutcome, EnqueueRequest, MAX_QUEUED_JOBS, QueueError, QueueService};
+use super::notify;
 use crate::{JobId, JobStatus, UserId, WaitingReason};
 use mariner_db::models::job::{self, Job as JobRow, JobFilter, JobRun, NewJob};
 
@@ -93,12 +94,19 @@ impl QueueService {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .contains_key(job.kind.as_str());
+        let mut event = notify::from_row(&job);
         if is_parked {
-            let _ = job::set_waiting_reason(wa, &job.id, Some(WaitingReason::PlaybackActive), now)
-                .await;
+            let reason = WaitingReason::PlaybackActive;
+            if job::set_waiting_reason(wa, &job.id, Some(reason), now)
+                .await
+                .unwrap_or(false)
+            {
+                event.waiting_reason = Some(reason);
+            }
         }
         self.refresh_signal().await;
         self.notify.notify_one();
+        self.emit_job_updated(event).await;
         Ok(EnqueueOutcome::Created(job))
     }
 
@@ -191,6 +199,11 @@ impl QueueService {
         }
         let updated = self.get(id).await?;
         self.refresh_signal().await;
+        // A terminal job is left unchanged; a meaningful cancel request (and
+        // the resulting status transition) is announced either way.
+        if current.status.is_active() {
+            self.emit_job_updated(notify::from_row(&updated)).await;
+        }
         Ok(updated)
     }
 
@@ -227,6 +240,7 @@ impl QueueService {
         let updated = self.get(id).await?;
         self.refresh_signal().await;
         self.notify.notify_one();
+        self.emit_job_updated(notify::from_row(&updated)).await;
         Ok(updated)
     }
 

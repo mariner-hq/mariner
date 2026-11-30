@@ -12,7 +12,7 @@
 //! break the scan that published the event.
 
 use crate::scanner::ScanReport;
-use crate::{ItemId, LibraryId, PartyId, UserId};
+use crate::{ItemId, JobId, JobStatus, LibraryId, PartyId, ProgressUnit, UserId, WaitingReason};
 use async_trait::async_trait;
 use std::any::Any;
 use std::fmt::Debug;
@@ -291,6 +291,50 @@ impl ScheduledTaskUpdated {
 }
 
 impl DomainEvent for ScheduledTaskUpdated {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted whenever an on-demand job changes state: enqueued, claimed,
+/// progress reported, parked/waiting, cancel requested, retried, or terminal.
+///
+/// Admin-audience and payload-minimal: no subject path/title and no owner
+/// identity. The payload is a live-update hint — the job row remains the
+/// source of truth, and the admin panel still polls it as a fallback.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct JobUpdated {
+    pub job_id: JobId,
+    /// Stable catalog token (e.g. `download_transcode`). Never a user title.
+    pub kind: String,
+    pub status: JobStatus,
+    pub attempts: i64,
+    pub interruptions: i64,
+    /// Last persisted progress snapshot, when the job has reported any.
+    pub progress: Option<JobProgressSnapshot>,
+    /// Set while a `queued` job is deliberately parked.
+    pub waiting_reason: Option<WaitingReason>,
+}
+
+/// Numeric progress carried by [`JobUpdated`].
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct JobProgressSnapshot {
+    pub done: i64,
+    pub total: Option<i64>,
+    pub unit: ProgressUnit,
+    pub rate: Option<f64>,
+}
+
+impl JobUpdated {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "job.updated";
+}
+
+impl DomainEvent for JobUpdated {
     fn event_name(&self) -> &'static str {
         Self::EVENT_NAME
     }
@@ -694,6 +738,7 @@ mod tests {
             TrickplayBatchProgress::EVENT_NAME,
             "trickplay.batch_progress"
         );
+        assert_eq!(JobUpdated::EVENT_NAME, "job.updated");
         assert_eq!(scanned_event().event_name(), "library.scanned");
         assert_eq!(
             ItemMetadataUpdated {

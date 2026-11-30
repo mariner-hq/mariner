@@ -7,9 +7,9 @@
 
 use crate::events::{
     BackupCreated, BackupRestored, BulkEnrichmentProgress, DomainEvent, ItemMetadataUpdated,
-    LibraryScanned, ProbeBatchProgress, ScanCompleted, ScanScheduleUpdated, ScanStarted,
-    ScanWalkProgress, ScheduledTaskUpdated, SessionRevoked, SettingsUpdated, StreamStarted,
-    TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
+    JobUpdated, LibraryScanned, ProbeBatchProgress, ScanCompleted, ScanScheduleUpdated,
+    ScanStarted, ScanWalkProgress, ScheduledTaskUpdated, SessionRevoked, SettingsUpdated,
+    StreamStarted, TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
 };
 
 /// Serialize any known event to a JSON object.
@@ -80,6 +80,9 @@ fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
         return serde_json::to_value(e).ok();
     }
     if let Some(e) = event.as_any().downcast_ref::<ScheduledTaskUpdated>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<JobUpdated>() {
         return serde_json::to_value(e).ok();
     }
     None
@@ -207,6 +210,20 @@ mod tests {
             }),
             Box::new(crate::events::ScheduledTaskUpdated {
                 task_id: "task-1".to_owned(),
+            }),
+            Box::new(crate::events::JobUpdated {
+                job_id: crate::JobId::new(),
+                kind: "trickplay".to_owned(),
+                status: crate::JobStatus::Running,
+                attempts: 1,
+                interruptions: 0,
+                progress: Some(crate::events::JobProgressSnapshot {
+                    done: 5,
+                    total: Some(10),
+                    unit: crate::ProgressUnit::Items,
+                    rate: Some(2.0),
+                }),
+                waiting_reason: None,
             }),
         ];
 

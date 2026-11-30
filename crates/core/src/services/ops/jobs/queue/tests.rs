@@ -2,11 +2,14 @@
 //! boot recovery, panic containment and shutdown.
 
 use super::{EnqueueOutcome, EnqueueRequest, QueueConfig, QueueError, QueueService};
+use crate::events::{
+    DomainEvent, EventAudience, EventBus, EventSubscriber, JobProgressSnapshot, JobUpdated,
+};
 use crate::services::ops::jobs::{
-    ExecutorRegistry, Job, JobError, JobExecutor, JobOutcome, QueuePolicy,
+    ExecutorRegistry, Job, JobError, JobExecutor, JobOutcome, JobProgressUpdate, QueuePolicy,
 };
 use crate::test_support::{TestDb, now_secs, test_db};
-use crate::{JobId, JobStatus, WaitingReason};
+use crate::{JobId, JobStatus, ProgressUnit, WaitingReason};
 use mariner_db::models::job::{self as job_repo, Job as JobRow, NewJob};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -54,6 +57,139 @@ async fn wait_until(
 
 async fn wait_for_status(service: &QueueService, id: &JobId, status: JobStatus) -> JobRow {
     wait_until(service, id, |job| job.status == status).await
+}
+
+#[derive(Clone, Default)]
+struct JobEventRecorder {
+    seen: Arc<Mutex<Vec<(JobUpdated, EventAudience)>>>,
+}
+
+impl JobEventRecorder {
+    fn snapshot(&self) -> Vec<(JobUpdated, EventAudience)> {
+        self.seen
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl EventSubscriber for JobEventRecorder {
+    fn interested_in(&self, event: &dyn DomainEvent) -> bool {
+        event.event_name() == JobUpdated::EVENT_NAME
+    }
+
+    async fn handle(&self, event: &dyn DomainEvent) {
+        let audience = event.audience();
+        let job = event
+            .as_any()
+            .downcast_ref::<JobUpdated>()
+            .expect("recorder only asks for JobUpdated")
+            .clone();
+        self.seen
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((job, audience));
+    }
+}
+
+#[tokio::test]
+async fn publishes_job_updated_on_create_progress_and_terminal() {
+    let reporting = Job::new("test_progress", "Progress")
+        .queue(QueuePolicy::new())
+        .on(|ctx| async move {
+            ctx.progress
+                .report(JobProgressUpdate {
+                    done: 5,
+                    total: Some(10),
+                    unit: ProgressUnit::Items,
+                    rate: Some(2.0),
+                })
+                .await;
+            Ok(JobOutcome::default())
+        })
+        .executor();
+
+    let db = test_db().await;
+    let mut bus = EventBus::new();
+    let recorder = JobEventRecorder::default();
+    bus.subscribe(recorder.clone());
+    let service = QueueService::new(db.pool.clone(), registry(vec![reporting]))
+        .with_write_actor(db.handle.clone())
+        .with_events(bus)
+        .with_config(config());
+    service.start().await.expect("start");
+
+    let id = service
+        .enqueue(EnqueueRequest::new("test_progress"))
+        .await
+        .expect("enqueue")
+        .job()
+        .id
+        .clone();
+
+    // The status write lands before the terminal event is published, so poll
+    // the recorder rather than the row.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let events = loop {
+        let events = recorder.snapshot();
+        if events
+            .iter()
+            .any(|(event, _)| event.status == JobStatus::Succeeded)
+        {
+            break events;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "terminal job.updated never arrived; saw {events:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+
+    assert!(
+        events
+            .iter()
+            .all(|(_, audience)| *audience == EventAudience::Admin),
+        "every job.updated is admin-audience"
+    );
+    assert!(
+        events.iter().all(|(event, _)| event.job_id == id),
+        "every event names the job"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|(event, _)| event.kind == "test_progress"),
+        "the catalog kind rides along, never a subject title"
+    );
+
+    let queued = events
+        .iter()
+        .find(|(event, _)| event.status == JobStatus::Queued)
+        .expect("enqueue publishes a queued event");
+    assert_eq!(queued.0.waiting_reason, None);
+
+    let progress = events
+        .iter()
+        .find(|(event, _)| event.progress.is_some())
+        .expect("progress publishes a snapshot");
+    assert_eq!(progress.0.status, JobStatus::Running);
+    assert_eq!(
+        progress.0.progress,
+        Some(JobProgressSnapshot {
+            done: 5,
+            total: Some(10),
+            unit: ProgressUnit::Items,
+            rate: Some(2.0),
+        })
+    );
+
+    let terminal = events
+        .iter()
+        .find(|(event, _)| event.status == JobStatus::Succeeded)
+        .expect("terminal verdict publishes");
+    assert_eq!(terminal.0.attempts, 1);
+    service.shutdown().await;
 }
 
 #[tokio::test]
