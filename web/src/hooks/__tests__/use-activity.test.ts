@@ -1,7 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
 import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
+import { FakeEventSource } from "@/test/mocks/event-source";
 import { useActivityEntries, useActivityFeed, useRecentActivity } from "@/hooks/use-activity";
 import { eventLabel } from "@/lib/events";
 
@@ -26,6 +30,14 @@ const FEED_ITEMS = [
 
 beforeEach(() => {
   activityFeedMock.mockReset();
+  // `useRecentActivity` subscribes to the SSE feed for live refresh; jsdom has
+  // no EventSource.
+  FakeEventSource.instances = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("use-activity hooks", () => {
@@ -80,5 +92,35 @@ describe("use-activity hooks", () => {
     await vi.waitFor(() => expect(result.current.data).toEqual(items));
     expect(activityFeedMock).toHaveBeenCalledWith({ per_page: 10 });
     expect(activityFeedMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("useRecentActivity invalidates the recent-activity root on a low-frequency event", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    renderHook(() => useRecentActivity(5), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client: queryClient }, children),
+    });
+
+    // The shared stream is open; a terminal/admin event lands.
+    FakeEventSource.instances[0].emit("library.scanned", { library_id: "lib-1" });
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["activity", "recent"] });
+  });
+
+  it("useRecentActivity refetches on every SSE (re)connect", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    renderHook(() => useRecentActivity(5), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client: queryClient }, children),
+    });
+
+    invalidateSpy.mockClear();
+    FakeEventSource.instances[0].open();
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["activity", "recent"] });
   });
 });

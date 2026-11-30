@@ -4,6 +4,7 @@ import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { eventLabel, type EventName } from "@/lib/events";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
+import { useSseEvents } from "@/hooks/use-event-source";
 import { type ActivityEntry, type ActivityKind } from "@/lib/mock";
 import { activityKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
@@ -72,13 +73,43 @@ export function useActivityFeed() {
   });
 }
 
+/** Events that add or change a feed entry. Deliberately EXCLUDES the
+ *  high-frequency progress ticks (`scan.walk_progress`, `scan.started`,
+ *  `enrichment.progress`, `probe.batch_progress`,
+ *  `trickplay.batch_progress`) — the feed only records terminal/admin actions,
+ *  and invalidating per tick would turn the page poll into a request storm. */
+export const RECENT_ACTIVITY_EVENT_NAMES = [
+  "library.scanned",
+  "scan.completed",
+  "item.metadata_updated",
+  "settings.updated",
+  "session.revoked",
+  "backup.created",
+  "backup.restored",
+  "scheduled_task.updated",
+  "stream.started",
+] as const satisfies readonly EventName[];
+
+/** Root prefix of `activityKeys.recent(limit)` — every limit-keyed entry
+ *  shares it, so one invalidation reaches whichever page size is mounted. */
+const RECENT_ACTIVITY_ROOT = ["activity", "recent"] as const;
+
 /**
  * The admin overview's "Recent activity" — the newest `limit` entries from
  * the activity-feed endpoint, shown as event name + time. Keyed by limit on
  * its own `activityKeys.recent` root, so different page sizes are separate
  * cache entries and never share one payload.
+ *
+ * Live-updates on the low-frequency events that change the feed (see
+ * `RECENT_ACTIVITY_EVENT_NAMES`) and on every SSE (re)connect; the overview's
+ * 30 s poll stays as a fallback for anything the hint stream misses.
  */
 export function useRecentActivity(limit = 5, options?: { refetchInterval?: number | false }) {
+  const queryClient = useQueryClient();
+  const invalidate = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: RECENT_ACTIVITY_ROOT });
+  }, [queryClient]);
+  useSseEvents(RECENT_ACTIVITY_EVENT_NAMES, invalidate, invalidate);
   return useQuery({
     queryKey: activityKeys.recent(limit),
     queryFn: async () => assertOk(await client.events.activity_feed.get({ per_page: limit })).items,
