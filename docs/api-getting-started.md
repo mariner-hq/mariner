@@ -221,7 +221,9 @@ Cookie: mariner_session=<token>
 `GET /api/v1/events` (SSE) as `scan.started`, `scan.walk_progress`,
 `probe.batch_progress`, `enrichment.progress`, `scan.completed` — the
 `event:` field routes the message, and each payload embeds its own
-`event` name plus the `library_id`. `POST /libraries/{id}/scan/cancel`
+`event` name plus the `library_id`. These events are admin-audience; see
+[Realtime events](api/events.md) for the viewer/audience contract and
+authenticated non-admin events. `POST /libraries/{id}/scan/cancel`
 requests a cooperative stop. A second start while one is running returns
 `409 conflict`.
 

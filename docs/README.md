@@ -26,6 +26,7 @@ design).
 | Doc | What it covers |
 |---|---|
 | [API getting-started](api-getting-started.md) | Auth (sessions, cookies, OIDC), pagination, list → browse → stream walkthrough, versioning stance |
+| [Realtime events](api/events.md) | SSE endpoints, audience filtering, reconnect/snapshot semantics, event catalog, and per-platform client recipes |
 | OpenAPI spec | The live spec at `GET /api/v1/openapi.json` (interactive: `GET /api/v1/docs`) |
 
 The versioning commitment: **additive changes are safe within `/api/v1`**;

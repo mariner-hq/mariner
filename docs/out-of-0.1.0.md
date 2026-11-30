@@ -26,7 +26,7 @@ These are design decisions we consciously deferred, not product features. Revisi
 
 | Decision | Current state | Options to evaluate | Owner | Parked |
 |---|---|---|---|---|
-| **Event transport: SSE vs WebSocket / tRPC / JSON-RPC** | S5 admin-gates the global SSE stream for 0.1.0; non-admin party presence and live scan updates are lost. | per-user filtered SSE; WebSocket; tRPC subscriptions; JSON-RPC over WebSocket | TBD | 2026-11-29 |
+| **Event transport: SSE vs WebSocket / tRPC / JSON-RPC** | **Decided (ADR-106):** SSE remains the server→client transport; `/api/v1/events` is viewer-scoped with server-side `EventAudience` filtering, so non-admin party presence works again. WebSocket is not adopted for 0.1.0; an additive gateway is only justified when a feature needs client→server realtime. tRPC/JSON-RPC are not transports and do not fit the Rust/OpenAPI stack. | — (settled) | TBD | 2026-11-30 |
 
 ## No date-driven drop list
 

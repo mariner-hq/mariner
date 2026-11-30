@@ -197,8 +197,9 @@ The job handler publishes three event types over the in-process `EventBus`:
 | `TrickplayFailed` | `item_id`, `library_id`, `reason` | Per item when ffmpeg fails |
 | `TrickplayBatchProgress` | `library_id`, `done`, `total`, `generated`, `already_fresh`, `failed` | Every 10 processed jobs |
 
-Events are broadcast to SSE subscribers (`GET /api/v1/events`), persisted to
-the activity feed, and forwarded to configured webhooks.
+Events are broadcast to admin-audience SSE subscribers
+(`GET /api/v1/events`), persisted to the activity feed, and forwarded to
+configured webhooks.
 
 ## API
 

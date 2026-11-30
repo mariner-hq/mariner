@@ -102,10 +102,11 @@ validation, admin mutation routes, filesystem writes, or the container image's p
 
 ## Open risks tracked by the program
 
-S4 browse-filter DoS, S5 SSE activity leak, S6 image body cap, N2 season-artwork rating, N3
-enrichment grant, L1 webhook IP/TOCTOU, L3 OIDC state compare, R9 hung-mount health, R8 inbound
-abuse limits, and the theming package parser (S9/T1/T2). See the production-excellence plan for
-owners and acceptance tests.
+S4 browse-filter DoS, S6 image body cap, N2 season-artwork rating, N3 enrichment grant, L1
+webhook IP/TOCTOU, L3 OIDC state compare, R9 hung-mount health, R8 inbound abuse limits, and the
+theming package parser (S9/T1/T2). S5 (SSE activity leak) is closed by the viewer-scoped stream
+and server-side `EventAudience` filtering (ADR-106). See the production-excellence plan for owners
+and acceptance tests.
 
 ## Out of scope
 
