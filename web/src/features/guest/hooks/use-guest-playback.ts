@@ -4,6 +4,7 @@ import type { Level } from "hls.js";
 import type { components } from "@/types/api";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
+import { clientSessionId } from "@/features/player/lib/client-session";
 import { strings } from "@/lib/strings";
 import {
   AUTO_QUALITY_ID,
@@ -382,7 +383,12 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
     const sessionId = hls.data?.session_id;
     return () => {
       if (sessionId) {
-        void client.share.hls.deleteById.delete(token, sessionId, { keepalive: true });
+        void client.share.hls.deleteById.delete(
+          token,
+          sessionId,
+          { client_session_id: clientSessionId() },
+          { keepalive: true },
+        );
       }
     };
   }, [token, hls.data?.session_id]);

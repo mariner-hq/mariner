@@ -17,5 +17,7 @@ mod engine;
 #[cfg(test)]
 mod tests;
 
-pub use builtins::{builtin_jobs, JobDeps, ScanLibraryExecutor};
-pub use engine::{next_run_after, SchedulerService};
+pub use builtins::{
+    JobDeps, ScanLibraryExecutor, builtin_jobs, marker_analysis_job, probe_job, trickplay_job,
+};
+pub use engine::{SchedulerService, next_run_after};

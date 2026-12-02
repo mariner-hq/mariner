@@ -1,0 +1,1 @@
+{"schema":1,"id":"seed","name":"Seed","extends":"mariner-dark","tokens":{"accent":"#14b8a6","font-sans":"Inter, system-ui, sans-serif"},"css":"html[data-theme=seed] .card { color: #e5e2e3; }"}

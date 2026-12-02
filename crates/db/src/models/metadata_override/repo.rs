@@ -1,6 +1,6 @@
 use super::model::{
-    ApplyOverride, EffectiveMetadata, MetadataOverride, NewMetadataOverride, UpdateOverrideParams,
-    OVERRIDE_FIELDS,
+    ApplyOverride, EffectiveMetadata, MetadataOverride, NewMetadataOverride, OVERRIDE_FIELDS,
+    UpdateOverrideParams,
 };
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
@@ -171,6 +171,7 @@ pub async fn insert(
             ],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -279,6 +280,7 @@ pub async fn update(
             ],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     let rows = rx
         .await
@@ -337,6 +339,7 @@ pub async fn apply_override(
             update_columns: vec!["override_value", "updated_at"],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -477,6 +480,7 @@ pub async fn delete(
             ],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

@@ -3,7 +3,7 @@ use crate::write_actor::WriteActorHandle;
 use uuid::Uuid;
 
 use super::*;
-use crate::models::library::{insert as insert_lib, Library, LibraryType, NewLibrary};
+use crate::models::library::{Library, LibraryType, NewLibrary, insert as insert_lib};
 use crate::models::media_item::{self, NewMediaItem};
 use crate::models::tv_season::{NewTvSeason, TvSeason};
 use crate::models::tv_show::NewTvShow;

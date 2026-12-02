@@ -1,0 +1,1 @@
+{"kind":"group","conjunction":"and","children":[{"kind":"clause","field":"year","operator":"gte","value":{"type":"number","value":2000}},{"kind":"group","conjunction":"or","children":[{"kind":"clause","field":"year","operator":"lte","value":{"type":"number","value":2010}},{"kind":"clause","field":"title","operator":"contains","value":{"type":"text","value":"c"}}]}]}

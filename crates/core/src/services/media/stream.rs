@@ -22,7 +22,7 @@ use crate::services::transcode::{TranscodeProfile, TranscodeService};
 use crate::{ItemId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::technical_info;
-use mariner_db::models::{media_item, MediaItem};
+use mariner_db::models::{MediaItem, media_item};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -130,6 +130,7 @@ pub struct ServingRequest<'a> {
 
 /// Errors specific to the streaming capability.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StreamError {
     /// The item does not exist in the database.
     #[error("media item not found: {0}")]
@@ -567,10 +568,10 @@ fn resolve_content_type(probe_container: Option<&str>, file_path: &str) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support;
     use crate::ItemId;
-    use mariner_db::models::media_item::NewMediaItem;
+    use crate::test_support;
     use mariner_db::models::LibraryType;
+    use mariner_db::models::media_item::NewMediaItem;
 
     // ------------------------------------------------------------------
     // resolve_metadata
@@ -861,6 +862,159 @@ mod tests {
         );
     }
 
+    // ---- Property tests: untrusted Range headers ----
+
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+
+    /// Run one property with a fixed seed and a CI-sized case count.
+    fn assert_property<S: Strategy>(
+        strategy: S,
+        check: impl Fn(S::Value) -> Result<(), TestCaseError>,
+    ) {
+        let config = Config {
+            cases: 128,
+            ..Config::default()
+        };
+        let rng = TestRng::deterministic_rng(RngAlgorithm::ChaCha);
+        let mut runner = TestRunner::new_with_rng(config, rng);
+        runner
+            .run(&strategy, check)
+            .expect("property must hold for every generated Range header");
+    }
+
+    fn arbitrary_range_header() -> impl Strategy<Value = String> {
+        prop_oneof![
+            4 => proptest::collection::vec(any::<char>(), 0..80).prop_map(String::from_iter),
+            1 => proptest::sample::select(vec![
+                String::new(),
+                "bytes=".to_owned(),
+                "bytes=-".to_owned(),
+                "bytes=--1".to_owned(),
+                "bytes=1-2-3".to_owned(),
+                "bytes=abc-def".to_owned(),
+                "bytes=18446744073709551616-".to_owned(),
+                "bytes=0-18446744073709551616".to_owned(),
+                "bytes=-18446744073709551616".to_owned(),
+                "bytes=0-0,1-1".to_owned(),
+                "items=0-1".to_owned(),
+                "bytes=.0-1".to_owned(),
+                "\u{0}bytes=0-1".to_owned(),
+                "bytes=0-😀".to_owned(),
+            ]),
+        ]
+    }
+
+    /// Any header text is a total input: parsing never panics, and every
+    /// `Partial` result is a valid byte range inside the file (start ≤ end <
+    /// file_size) — never a reversed or out-of-bounds window.
+    #[test]
+    fn arbitrary_range_headers_never_panic_and_stay_bounded() {
+        assert_property(
+            (arbitrary_range_header(), any::<u64>()),
+            |(header, file_size)| {
+                match StreamService::parse_range(Some(&header), file_size) {
+                    ParseRangeResult::Partial(range) => {
+                        prop_assert!(file_size > 0, "a zero-byte file satisfies nothing");
+                        prop_assert!(range.start <= range.end, "reversed range {range:?}");
+                        prop_assert!(range.end < file_size, "range past EOF {range:?}");
+                    }
+                    ParseRangeResult::Full => {
+                        prop_assert!(false, "an explicit header never means Full: {header:?}");
+                    }
+                    ParseRangeResult::Unsatisfiable => {}
+                }
+                Ok(())
+            },
+        );
+    }
+
+    /// A syntactically valid closed range maps to exactly the clamped window,
+    /// and an invalid window is rejected — no silent widening or reversal.
+    #[test]
+    fn closed_ranges_map_to_the_clamped_window() {
+        assert_property(
+            (0u64..1_000_000, 0u64..2_000_000, 1u64..1_000_000),
+            |(start, end, file_size)| {
+                let header = format!("bytes={start}-{end}");
+                let clamped_end = end.min(file_size - 1);
+                let expected = if start > clamped_end {
+                    ParseRangeResult::Unsatisfiable
+                } else {
+                    ParseRangeResult::Partial(ByteRange {
+                        start,
+                        end: clamped_end,
+                    })
+                };
+                prop_assert_eq!(
+                    StreamService::parse_range(Some(&header), file_size),
+                    expected
+                );
+                Ok(())
+            },
+        );
+    }
+
+    /// Open-ended (`N-`) and suffix (`-N`) forms map to exactly their window;
+    /// a zero suffix or a start at/after EOF is unsatisfiable.
+    #[test]
+    fn open_ended_and_suffix_ranges_map_to_exact_windows() {
+        assert_property(
+            (0u64..1_000_000, 0u64..2_000_000, 1u64..1_000_000),
+            |(start, count, file_size)| {
+                let open = format!("bytes={start}-");
+                let expected_open = if start >= file_size {
+                    ParseRangeResult::Unsatisfiable
+                } else {
+                    ParseRangeResult::Partial(ByteRange {
+                        start,
+                        end: file_size - 1,
+                    })
+                };
+                prop_assert_eq!(
+                    StreamService::parse_range(Some(&open), file_size),
+                    expected_open
+                );
+
+                let suffix = format!("bytes=-{count}");
+                let expected_suffix = if count == 0 {
+                    ParseRangeResult::Unsatisfiable
+                } else {
+                    ParseRangeResult::Partial(ByteRange {
+                        start: file_size.saturating_sub(count),
+                        end: file_size - 1,
+                    })
+                };
+                prop_assert_eq!(
+                    StreamService::parse_range(Some(&suffix), file_size),
+                    expected_suffix
+                );
+                Ok(())
+            },
+        );
+    }
+
+    /// Numbers that do not fit in `u64` are rejected, never wrapped or
+    /// truncated.
+    #[test]
+    fn overflowing_and_malformed_numbers_are_rejected() {
+        for header in [
+            "bytes=18446744073709551616-",
+            "bytes=0-18446744073709551616",
+            "bytes=-18446744073709551616",
+            "bytes=99999999999999999999999999999999-1",
+            "bytes=abc-def",
+            "bytes=--1",
+            "bytes=1-2-3",
+        ] {
+            assert_eq!(
+                StreamService::parse_range(Some(header), 1000),
+                ParseRangeResult::Unsatisfiable,
+                "{header:?} must be rejected"
+            );
+        }
+    }
+
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
@@ -936,10 +1090,12 @@ mod tests {
         let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
 
         // Allowed item streams normally.
-        assert!(service
-            .resolve_metadata(allowed.id, Some(&restriction), None)
-            .await
-            .is_ok());
+        assert!(
+            service
+                .resolve_metadata(allowed.id, Some(&restriction), None)
+                .await
+                .is_ok()
+        );
 
         // Restricted item is reported as not found (404 semantics).
         let err = service
@@ -952,10 +1108,12 @@ mod tests {
         );
 
         // Without a restriction it resolves.
-        assert!(service
-            .resolve_metadata(restricted.id, None, None)
-            .await
-            .is_ok());
+        assert!(
+            service
+                .resolve_metadata(restricted.id, None, None)
+                .await
+                .is_ok()
+        );
     }
 
     // ------------------------------------------------------------------

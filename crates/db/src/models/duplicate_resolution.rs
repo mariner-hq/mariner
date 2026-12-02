@@ -1,8 +1,8 @@
 //! Duplicate-resolution model — one row per resolved duplicate group.
 
+use crate::DuplicateResolutionId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
-use crate::DuplicateResolutionId;
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
@@ -89,6 +89,7 @@ pub async fn upsert(
             update_columns: vec!["action", "resolved_by", "resolved_at"],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -109,6 +110,7 @@ pub async fn delete_by_group_key(
             filter_values: vec![SqlValue::text(group_key)],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

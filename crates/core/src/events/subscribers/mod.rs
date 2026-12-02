@@ -13,5 +13,5 @@ mod webhook;
 
 pub use activity_feed::ActivityFeedSubscriber;
 pub use serialization::serialize_event;
-pub use sse::{SseSubscriber, SSE_CHANNEL_CAPACITY};
+pub use sse::{SSE_CHANNEL_CAPACITY, SseSubscriber};
 pub use webhook::WebhookSubscriber;

@@ -2,6 +2,7 @@ use thiserror::Error;
 
 /// Errors that can occur when working with domain models.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ModelError {
     /// A library with the given identifier was not found.
     #[error("library not found: {0}")]
@@ -147,9 +148,7 @@ pub enum ModelError {
     InvalidSubtitleSource(String),
 
     /// The provided field name is not a valid override field.
-    #[error(
-        "invalid override field name: {0} (valid: title, year, overview, runtime, poster_url)"
-    )]
+    #[error("invalid override field name: {0} (valid: title, year, overview, runtime, poster_url)")]
     InvalidFieldName(String),
 
     /// The provided override value is invalid for the given field.
@@ -224,6 +223,46 @@ impl From<mariner_types::TypeError> for ModelError {
             mariner_types::TypeError::InvalidLibraryType(value) => {
                 ModelError::InvalidLibraryType(value)
             }
+            // `TypeError` is `#[non_exhaustive]`; a future shared type error has
+            // no dedicated model variant, so surface it as a generic invalid
+            // model rather than refusing to compile.
+            _ => ModelError::InvalidModel("unexpected shared type error"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_is_stable_for_user_facing_variants() {
+        assert_eq!(
+            ModelError::LibraryNotFound("movies".into()).to_string(),
+            "library not found: movies"
+        );
+        assert_eq!(
+            ModelError::DuplicateLibrary("Movies".into()).to_string(),
+            "a library named 'Movies' already exists"
+        );
+        assert_eq!(
+            ModelError::InvalidFieldValue {
+                field_name: "year".into(),
+                message: "not a number".into(),
+            }
+            .to_string(),
+            "year: not a number"
+        );
+        assert_eq!(
+            ModelError::ShareTokenExpired("token".into()).to_string(),
+            "share token has expired: token"
+        );
+        assert_eq!(
+            ModelError::PinLocked {
+                retry_after_seconds: 30,
+            }
+            .to_string(),
+            "too many incorrect PIN attempts; try again in 30 seconds"
+        );
     }
 }

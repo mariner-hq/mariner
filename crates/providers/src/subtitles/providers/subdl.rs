@@ -17,7 +17,7 @@ use super::super::error::SubtitleProviderError;
 use super::super::traits::SubtitleProvider;
 use super::super::types::{SubtitleCandidate, SubtitleQuery};
 use super::archive::first_file_from_zip;
-use crate::http_client::{build_http_client, build_untrusted_download_client, HttpClient};
+use crate::http_client::{HttpClient, build_http_client, build_untrusted_download_client};
 use crate::traits::RateLimit;
 
 /// Default SubDL REST base URL.

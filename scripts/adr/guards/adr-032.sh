@@ -4,12 +4,18 @@ set -euo pipefail
 
 require_file scripts/verify.sh
 require_file scripts/verify/lib.sh
-for gate in rust-check rust-fmt rust-clippy rust-test guards crate-graph \
+for gate in rust-check rust-fmt rust-clippy rust-test rust-nextest guards crate-graph \
             web-typecheck web-lint web-test web-build openapi-drift \
             rust-coverage web-coverage; do
   require_file "scripts/verify/$gate.sh"
   [ -x "scripts/verify/$gate.sh" ] || fail "scripts/verify/$gate.sh is not executable"
 done
+# Scheduled, non-gating depth checks promised by the rule (Miri, criterion) and
+# their documentation anchor.
+require_file .github/workflows/miri.yml
+require_file .github/workflows/benchmarks.yml
+require_file crates/mariner-bench/benches/filename_parse.rs
+require_file docs/testing.md
 grep -q -- '--scope=' scripts/verify.sh || fail "verify.sh must support --scope"
 grep -q -- '--all' scripts/verify.sh || fail "verify.sh must support --all"
 grep -q -- '--only=' scripts/verify.sh || fail "verify.sh must support --only"

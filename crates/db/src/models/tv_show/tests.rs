@@ -3,7 +3,7 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use uuid::Uuid;
 
 use super::*;
-use crate::models::{media_item, LibraryType, NewTvSeason, TvSeason};
+use crate::models::{LibraryType, NewTvSeason, TvSeason, media_item};
 use crate::test_support;
 use crate::{LibraryId, SeasonId, ShowId};
 

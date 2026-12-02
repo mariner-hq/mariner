@@ -20,6 +20,7 @@
 //! `/api/v1/openapi.json` (and browsable via Scalar UI at
 //! `/api/v1/docs/`).
 
+#![cfg_attr(test, allow(clippy::panic))]
 pub mod error;
 pub mod events;
 pub mod middleware;
@@ -31,10 +32,11 @@ pub mod test_helpers;
 use crate::error::ErrorBody;
 use crate::events::LoggingSubscriber;
 use crate::middleware::ForwardedHeadersLayer;
-use axum::body::Body;
-use axum::http::{Request, Response, StatusCode};
 use axum::Json;
 use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, Response, StatusCode};
+use mariner_core::Mechanism;
 use mariner_core::config_store::ConfigStore;
 use mariner_core::events::EventBus;
 use mariner_core::scanner::ScanOrchestratorService;
@@ -43,28 +45,124 @@ use mariner_core::services::{
     DeviceService, DownloadService, DuplicateService, EnrichmentService, ExecutorRegistry,
     FavoriteService, GenreService, HlsService, HomeService, ImageService, ItemService,
     LibraryService, MarkerService, MusicService, OidcService, OverrideService, PartyRegistry,
-    PartyService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool, ProfileService,
-    QueueService, RemuxService, ScheduleService, SchedulerService, SearchService, SettingsService,
-    ShareService, ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService,
-    SystemService, ThemeRegistry, ThemeService, TranscodeService, TrickplayService,
-    TrickplayWorkerPool, UserService, WebhookService,
+    PartyService, PersonService, PlaybackService, ProbeService, ProfileService, QueueService,
+    RemuxService, ScheduleService, SchedulerService, SearchService, SettingsService, ShareService,
+    ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
+    TechnicalInfoService, ThemeRegistry, ThemeService, TranscodeService, TrickplayService,
+    UserService, WebhookService,
 };
-use mariner_core::Mechanism;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tower::ServiceBuilder;
+use tower_http::ServiceBuilderExt;
 use tower_http::classify::ServerErrorsFailureClass;
 use tower_http::cors::CorsLayer;
 use tower_http::request_id::{MakeRequestUuid, RequestId};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
-use tower_http::ServiceBuilderExt;
-use tracing::{info_span, Span};
+use tracing::{Span, info_span};
 use utoipa::OpenApi;
 use utoipa_scalar::{Scalar, Servable};
+
+/// Maximum inbound request-body size accepted by the API, in bytes.
+///
+/// 2 MiB — the Axum default, pinned here so the bound is explicit and
+/// reviewable. Every JSON/configuration payload the API accepts is far
+/// smaller than this; media bytes travel in *responses* (Range/stream/HLS),
+/// never in request bodies. Bodies above the limit are rejected with
+/// `413 Payload Too Large` by the extractor, so the server never buffers an
+/// unbounded body.
+pub const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+/// Maximum number of concurrent `GET /api/v1/events` SSE subscribers.
+///
+/// Each open stream holds one permit for its entire lifetime. At the cap the
+/// route answers `503` with `Retry-After` instead of opening another
+/// unbounded long-lived connection (the broadcast channel itself is already
+/// bounded; this bounds the number of receivers).
+pub const MAX_SSE_SUBSCRIBERS: usize = 64;
+
+/// Per-account SSE quota, below the global cap. A single signed-in account
+/// may hold a handful of tabs/devices; it must not be able to occupy every
+/// global slot and 503 every other viewer.
+pub const MAX_SSE_SUBSCRIBERS_PER_USER: usize = 8;
+
+/// `Retry-After` value (seconds) advertised when the SSE subscriber cap is
+/// reached.
+pub const SSE_RETRY_AFTER_SECONDS: u64 = 5;
+
+/// Global + per-account SSE subscriber accounting.
+///
+/// The global cap bounds the process; the per-account cap ensures one signed-in
+/// user cannot occupy every slot and deny events to every other viewer. A
+/// permit holds both: dropping the stream releases both counters.
+#[derive(Clone)]
+pub struct SseLimits {
+    global: Arc<Semaphore>,
+    per_user: Arc<Mutex<HashMap<mariner_core::UserId, usize>>>,
+    max_per_user: usize,
+}
+
+/// One SSE subscriber's permits. Dropping it releases the global slot and the
+/// account's slot.
+pub struct SsePermit {
+    _global: OwnedSemaphorePermit,
+    user_id: mariner_core::UserId,
+    per_user: Arc<Mutex<HashMap<mariner_core::UserId, usize>>>,
+}
+
+impl SseLimits {
+    pub fn new(global_max: usize, max_per_user: usize) -> Self {
+        Self {
+            global: Arc::new(Semaphore::new(global_max)),
+            per_user: Arc::new(Mutex::new(HashMap::new())),
+            max_per_user: max_per_user.max(1),
+        }
+    }
+
+    pub fn try_acquire(&self, user_id: &mariner_core::UserId) -> Option<SsePermit> {
+        let global = self.global.clone().try_acquire_owned().ok()?;
+        {
+            let mut counts = self
+                .per_user
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let count = counts.get(user_id).copied().unwrap_or(0);
+            if count >= self.max_per_user {
+                return None;
+            }
+            counts.insert(user_id.clone(), count + 1);
+        }
+        Some(SsePermit {
+            _global: global,
+            user_id: user_id.clone(),
+            per_user: self.per_user.clone(),
+        })
+    }
+}
+
+impl Drop for SsePermit {
+    fn drop(&mut self) {
+        let mut counts = self
+            .per_user
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match counts.get(&self.user_id).copied() {
+            Some(n) if n > 1 => {
+                counts.insert(self.user_id.clone(), n - 1);
+            }
+            Some(_) => {
+                counts.remove(&self.user_id);
+            }
+            None => {}
+        }
+    }
+}
 
 /// The Scalar API-reference standalone bundle, vendored so the docs page
 /// works without any CDN dependency and the strict CSP (no remote scripts)
@@ -106,6 +204,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
 #[openapi(
     paths(
         routes::health::health_check,
+        routes::health::health_live,
+        routes::health::health_ready,
         routes::libraries::list_libraries,
         routes::libraries::create_library,
         routes::libraries::get_library,
@@ -238,11 +338,13 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::users::set_user_libraries,
         routes::users::get_user_stats,
         routes::webhooks::test_webhook,
+        routes::admin::list_active_sessions,
         routes::admin::get_duplicates,
         routes::admin::resolve_duplicates,
         routes::admin::get_resolved_duplicates,
         routes::admin::undo_duplicate_resolution,
         routes::admin::get_health,
+        routes::admin::get_library_mounts,
         routes::admin::get_needs_review,
         routes::admin::get_metadata_providers,
         routes::admin::search_metadata,
@@ -289,6 +391,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::scheduled_tasks::list_runs,
         routes::system::get_system_info,
         routes::system::get_system_storage,
+        routes::metrics::get_metrics,
         routes::settings::get_settings,
         routes::settings::update_setting,
         routes::settings::reset_setting,
@@ -421,6 +524,13 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::CreateScheduledTaskRequest,
             routes::dto::UpdateScheduledTaskRequest,
             routes::dto::AdminDownloadResponse,
+            routes::dto::ActiveSessionsResponse,
+            routes::dto::ActiveSessionResponse,
+            routes::dto::ActiveSessionItemResponse,
+            routes::dto::ActiveSessionScopeResponse,
+            routes::dto::ActiveSessionPermitsResponse,
+            routes::dto::ActiveSessionSourceResponse,
+            routes::dto::ActiveSessionsCoverageResponse,
             routes::dto::SettingValueResponse,
             routes::dto::ReadOnlySettingResponse,
             routes::dto::SettingsResponse,
@@ -433,6 +543,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::ResolveDuplicatesRequest,
             routes::dto::UndoDuplicateResolutionRequest,
             routes::dto::HealthReportResponse,
+            routes::dto::LibraryMountResponse,
+            routes::dto::LibraryMountsResponse,
             routes::dto::HealthGroupResponse,
             routes::dto::HealthItemResponse,
             routes::dto::NeedsReviewPageResponse,
@@ -462,6 +574,9 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::theme::ImportThemeRequest,
             routes::dto::ThemeEngineResponse,
             routes::dto::SetThemeEngineRequest,
+            mariner_core::DomainEventName,
+            mariner_core::PartyEventName,
+            mariner_core::PresenceEventName,
             ErrorBody
         )
     ),
@@ -498,7 +613,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         (name = "jobs", description = "On-demand background jobs — inspect, cancel, and retry queued work"),
         (name = "events", description = "Real-time domain events — SSE stream and the persisted activity feed"),
         (name = "webhooks", description = "Admin-managed webhook destinations for domain events"),
-        (name = "admin", description = "Admin diagnostics — duplicates and media health"),
+        (name = "admin", description = "Admin diagnostics — duplicates, media health, and the active playback-session inspector"),
         (name = "backups", description = "Database backups — create, list, download, delete, restore"),
         (name = "scheduled-tasks", description = "Background scheduled tasks — list, edit, run, and inspect run history"),
     )
@@ -514,8 +629,21 @@ pub struct ApiDoc;
 pub struct AppState {
     /// Database connection pool — available for handlers that need direct DB access.
     pub pool: SqlitePool,
-    /// Item browsing: paginated listings and detail with enrichment.
+    /// External tool availability captured at startup (`ffmpeg`/`ffprobe`).
+    /// Readiness reports this cached verdict instead of rescanning `PATH` on
+    /// every probe; the binary fails fast at boot when a tool is missing.
+    pub external_tools: Result<(), String>,
+    /// Process-wide Prometheus registry. One instance per server: the HTTP
+    /// middleware records into it and `GET /api/v1/metrics` encodes it.
+    pub metrics: Arc<mariner_core::metrics::Metrics>,
+    /// Item browsing: paginated listings with enrichment.
     pub browse_service: BrowseService,
+    /// Technical info: an item's probed container/codec data plus lazy probe
+    /// requests.
+    pub technical_info_service: TechnicalInfoService,
+    /// Per-library mount circuit breaker, shared by browse and the scan
+    /// orchestrator. `None` in tests and compatibility shims.
+    pub mount_health: Option<mariner_core::services::MountHealth>,
     /// Genre listing/detail.
     pub genre_service: GenreService,
     /// Library listing/detail.
@@ -570,6 +698,10 @@ pub struct AppState {
     /// mkv→fMP4 remux (Direct Stream): the `-c copy` cache between direct play
     /// and transcode.
     pub remux_service: RemuxService,
+    /// Read-only admin playback-session diagnostics over the live HLS session
+    /// registry and the remux in-flight map. Rebuilt whenever either service
+    /// is replaced ([`Self::with_hls`] / [`Self::with_remux`]).
+    pub session_diagnostics_service: mariner_core::services::SessionDiagnosticsService,
     /// Offline download orchestration: transcode, cache, track, serve.
     pub download_service: DownloadService,
     /// On-demand background jobs: enqueue, dispatch, progress, cancel, retry.
@@ -594,16 +726,9 @@ pub struct AppState {
     /// [`AppState::with_trickplay`]. When set, enrichment also generates
     /// trickplay sprite sheets.
     pub trickplay_service: Option<TrickplayService>,
-    /// Trickplay background worker pool. Optional — set via
-    /// [`AppState::with_trickplay_pool`]. Workers process enqueued tasks
-    /// (on-demand + the admin manual pass) without blocking request handling.
-    pub trickplay_pool: Option<TrickplayWorkerPool>,
     /// Skip intro/credits markers. Optional — set via [`AppState::with_markers`]
     /// from config in the binary; routes 503 until then.
     pub markers_service: Option<MarkerService>,
-    /// Marker analysis worker pool. Optional — set via [`AppState::with_markers_pool`]
-    /// so the status endpoint can report it.
-    pub markers_pool: Option<mariner_core::services::MarkerWorkerPool>,
     /// Marker analysis service. Optional — set via [`AppState::with_marker_analysis`]
     /// so the admin analyze endpoint can enqueue sweeps.
     pub marker_analysis: Option<mariner_core::services::MarkerAnalysisService>,
@@ -611,20 +736,22 @@ pub struct AppState {
     /// from config in the binary; routes 503 until then (test AppStates that
     /// don't exercise images are unaffected).
     pub image_service: Option<ImageService>,
-    /// Probe background worker pool. Optional — set via [`AppState::with_probe_pool`].
-    /// On-demand probes and scan-enqueued probes route through this pool for
-    /// consistent concurrency control and SSE progress events.
-    pub probe_pool: Option<ProbeWorkerPool>,
     /// In-process domain-event bus. Subscribers are registered in
     /// [`AppState::new`] — today that is the logging subscriber; future
     /// subscribers (search index, websockets, …) register here too.
     pub events: EventBus,
-    /// Broadcast channel carrying `(event_name, payload_json)` pairs for SSE
-    /// clients — the name rides alongside the payload so the route never
-    /// re-parses the JSON. The
+    /// Broadcast channel carrying serialized [`EventEnvelope`]s for realtime
+    /// clients — the envelope carries the name, audience, and payload so a
+    /// transport never re-parses the JSON. The
     /// [`SseSubscriber`](mariner_core::event_subscribers::SseSubscriber)
-    /// pushes onto it; `GET /api/v1/events` fans out to one receiver per client.
-    pub event_broadcast: tokio::sync::broadcast::Sender<(String, String)>,
+    /// pushes domain events onto it; the party service pushes presence and
+    /// room events; `GET /api/v1/events` fans out the viewer-visible subset.
+    pub event_broadcast: tokio::sync::broadcast::Sender<mariner_core::events::EventEnvelope>,
+    /// Bounds concurrent `GET /api/v1/events` subscribers globally and per
+    /// account. Each stream holds one permit for its lifetime; at either cap
+    /// the route returns `503` + `Retry-After` instead of opening another
+    /// unbounded stream.
+    pub sse_subscribers: Arc<SseLimits>,
     /// Externally-visible base URL of this server.
     ///
     /// When set, handlers should use this to construct absolute URLs
@@ -635,7 +762,8 @@ pub struct AppState {
     /// defaults in [`AppState::new`]; the binary replaces it with the
     /// config-backed instance via [`AppState::with_system_service`].
     pub system_service: SystemService,
-    /// Media-item deletion (DB teardown + cache collection).
+    /// Media-item detail (single-item enrichment, trailers/companies, episode
+    /// artwork fallback) and deletion (DB teardown + cache collection).
     pub item_service: ItemService,
     /// Duplicate detection + durable resolution.
     pub duplicate_service: DuplicateService,
@@ -679,10 +807,12 @@ impl AppState {
         let expiry = session_expiry_seconds
             .unwrap_or(mariner_core::services::auth::DEFAULT_SESSION_EXPIRY_SECONDS);
 
-        // Home-feed composition aggregates these four capability services —
+        // Home-feed composition aggregates these capability services —
         // built as locals so the same instances back both the individual
         // routes and /home.
         let browse_service = BrowseService::new(pool.clone());
+        let item_service = ItemService::new(pool.clone());
+        let technical_info_service = TechnicalInfoService::new(pool.clone());
         let library_service = LibraryService::new(pool.clone())
             .with_cache_cleaner(mariner_core::services::CacheCleaner::default_dirs());
         let playback_service = PlaybackService::new(pool.clone());
@@ -691,6 +821,7 @@ impl AppState {
             pool.clone(),
             library_service.clone(),
             browse_service.clone(),
+            item_service.clone(),
             playback_service.clone(),
             favorite_service.clone(),
         );
@@ -699,7 +830,8 @@ impl AppState {
         let schedule_service = ScheduleService::new(pool.clone());
         // Empty scheduler — the binary registers the executors and replaces it.
         let scheduler_service = SchedulerService::new(pool.clone(), ExecutorRegistry::new());
-        let queue_service = QueueService::new(pool.clone(), ExecutorRegistry::new());
+        let queue_service =
+            QueueService::new(pool.clone(), ExecutorRegistry::new()).with_events(events.clone());
 
         // Party rooms: one registry shared between the party service
         // and the HLS serving gate (no core-service cycle), and the party
@@ -711,14 +843,29 @@ impl AppState {
         let party_service = PartyService::new(pool.clone(), party_registry.clone())
             .with_session_ops(hls_service.clone())
             // Presence lifecycle events (`party.created` / `party.ended`)
-            // ride the global SSE fan-out — the binary re-wires this to the
-            // live channel after its bus is populated.
+            // ride the viewer-scoped SSE stream — the binary re-wires this to
+            // the live channel after its bus is populated.
             .with_presence_events(event_broadcast.clone());
         let hls_service = hls_service.with_party_registry(party_registry);
+        // mkv→fMP4 remux (Direct Stream) — the binary replaces it with a
+        // config-backed instance (`with_remux`), which also rebuilds the
+        // diagnostics view below.
+        let remux_service = RemuxService::new(std::path::PathBuf::from("./data/remux"), 2, 604_800);
+        let session_diagnostics_service = mariner_core::services::SessionDiagnosticsService::new(
+            pool.clone(),
+            hls_service.clone(),
+            remux_service.clone(),
+        );
 
         Self {
             pool: pool.clone(),
+            // The binary's startup check is the authoritative gate; an
+            // embedded/test AppState is ready unless explicitly overridden.
+            external_tools: Ok(()),
+            metrics: Arc::new(mariner_core::metrics::Metrics::new()),
             browse_service: browse_service.clone(),
+            technical_info_service,
+            mount_health: None,
             genre_service: GenreService::new(pool.clone()),
             library_service,
             person_service: PersonService::new(pool.clone()),
@@ -743,12 +890,16 @@ impl AppState {
             subtitle_service: SubtitleService::new(pool.clone()),
             hls_service,
             party_service,
-            remux_service: RemuxService::new(std::path::PathBuf::from("./data/remux"), 2, 604_800),
+            remux_service,
+            session_diagnostics_service,
             download_service: DownloadService::new(
                 pool.clone(),
                 std::path::PathBuf::from("./data/downloads"),
                 86400,
-            ),
+            )
+            // The binary replaces this instance with the config-backed one;
+            // both carry the live bus so `download.updated` reaches SSE.
+            .with_events(events.clone()),
             webhook_service: WebhookService::new(pool.clone()),
             activity_feed_service: ActivityFeedService::new(pool.clone()),
             // Auth attempt budget: 10 attempts per 15 minutes per key —
@@ -766,7 +917,6 @@ impl AppState {
             )),
             enrichment_service: None,
             probe_service: None,
-            probe_pool: None,
             scan_orchestrator: ScanOrchestratorService::new(
                 pool.clone(),
                 mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), events.clone()),
@@ -774,14 +924,16 @@ impl AppState {
                 None,
             ),
             trickplay_service: None,
-            trickplay_pool: None,
             markers_service: None,
-            markers_pool: None,
             marker_analysis: None,
             image_service: None,
             oidc_service: None,
             events,
             event_broadcast,
+            sse_subscribers: Arc::new(SseLimits::new(
+                MAX_SSE_SUBSCRIBERS,
+                MAX_SSE_SUBSCRIBERS_PER_USER,
+            )),
             public_url: None,
             system_service: SystemService::new(
                 pool.clone(),
@@ -797,13 +949,7 @@ impl AppState {
                 None,
                 std::time::Instant::now(),
             ),
-            item_service: ItemService::new(
-                pool.clone(),
-                std::path::PathBuf::from("./data/subtitles"),
-                std::path::PathBuf::from("./data/trickplay"),
-                std::path::PathBuf::from("./data/images"),
-                std::path::PathBuf::from("./data/remux"),
-            ),
+            item_service,
             duplicate_service: DuplicateService::new(pool.clone()),
             config_store: std::sync::Arc::new(ConfigStore::new(
                 mariner_core::config::Config::default(),
@@ -837,6 +983,23 @@ impl AppState {
         self
     }
 
+    /// Attach the shared per-library mount circuit breaker — called from
+    /// `main.rs`. Wires the same registry into library browsing (fail fast with
+    /// 503 when a mount is offline) and the scan orchestrator (probe before a
+    /// walk). The binary also attaches it to the orchestrator it builds.
+    pub fn with_mount_health(mut self, mount_health: mariner_core::services::MountHealth) -> Self {
+        self.browse_service = self
+            .browse_service
+            .clone()
+            .with_mount_health(mount_health.clone());
+        self.scan_orchestrator = self
+            .scan_orchestrator
+            .clone()
+            .with_mount_health(mount_health.clone());
+        self.mount_health = Some(mount_health);
+        self
+    }
+
     /// Attach the scan-schedule service.
     pub fn with_schedule_service(mut self, service: ScheduleService) -> Self {
         self.schedule_service = service;
@@ -859,9 +1022,29 @@ impl AppState {
 
     /// Replace the system service — called from `main.rs` so server name,
     /// cache directories, and OIDC status come from config.
+    /// Override the cached external-tool verdict (startup wiring and tests).
+    pub fn with_external_tools(mut self, status: Result<(), String>) -> Self {
+        self.external_tools = status;
+        self
+    }
+
     pub fn with_system_service(mut self, service: SystemService) -> Self {
         self.system_service = service;
         self
+    }
+
+    /// Rebuild the /home composer around the current capability-service
+    /// instances, so a replaced service (item, library, browse, playback,
+    /// favorite) leaves exactly one live clone in the composition.
+    fn refreshed_home_service(&self) -> HomeService {
+        HomeService::new(
+            self.pool.clone(),
+            self.library_service.clone(),
+            self.browse_service.clone(),
+            self.item_service.clone(),
+            self.playback_service.clone(),
+            self.favorite_service.clone(),
+        )
     }
 
     /// Replace the item service — called from `main.rs` so cache directories
@@ -874,6 +1057,9 @@ impl AppState {
             .duplicate_service
             .clone()
             .with_item_service(self.item_service.clone());
+        // /home composes the item service for its flat rails; re-point it at
+        // the replaced instance so the state has no stale clone.
+        self.home_service = self.refreshed_home_service();
         self
     }
 
@@ -888,6 +1074,8 @@ impl AppState {
             .duplicate_service
             .clone()
             .with_item_service(self.item_service.clone());
+        // Keep /home's item clone on the same instance.
+        self.home_service = self.refreshed_home_service();
         self
     }
 
@@ -956,12 +1144,6 @@ impl AppState {
         self
     }
 
-    /// Attach a probe worker pool.
-    pub fn with_probe_pool(mut self, pool: ProbeWorkerPool) -> Self {
-        self.probe_pool = Some(pool);
-        self
-    }
-
     /// Attach a trickplay service — called from `main.rs` after
     /// the runner is constructed from config.
     pub fn with_trickplay(mut self, service: TrickplayService) -> Self {
@@ -969,24 +1151,10 @@ impl AppState {
         self
     }
 
-    /// Attach a trickplay worker pool — called from `main.rs` so the status
-    /// endpoint can report it.
-    pub fn with_trickplay_pool(mut self, pool: TrickplayWorkerPool) -> Self {
-        self.trickplay_pool = Some(pool);
-        self
-    }
-
     /// Attach a marker service — called from `main.rs` after the service is
     /// constructed from config.
     pub fn with_markers(mut self, service: MarkerService) -> Self {
         self.markers_service = Some(service);
-        self
-    }
-
-    /// Attach the marker analysis worker pool — called from `main.rs` so the
-    /// status endpoint can report it.
-    pub fn with_markers_pool(mut self, pool: mariner_core::services::MarkerWorkerPool) -> Self {
-        self.markers_pool = Some(pool);
         self
     }
 
@@ -1027,6 +1195,7 @@ impl AppState {
             // this — the service is re-pointed there too, see main.rs).
             .with_presence_events(self.event_broadcast.clone());
         self.hls_service = service;
+        self.rebuild_session_diagnostics();
         self
     }
 
@@ -1034,7 +1203,19 @@ impl AppState {
     /// concurrency, and TTL come from config.
     pub fn with_remux(mut self, service: RemuxService) -> Self {
         self.remux_service = service;
+        self.rebuild_session_diagnostics();
         self
+    }
+
+    /// Re-point the admin session-diagnostics view at the current HLS/remux
+    /// services — every replacement path goes through one place, so the view
+    /// can never report a stale registry.
+    fn rebuild_session_diagnostics(&mut self) {
+        self.session_diagnostics_service = mariner_core::services::SessionDiagnosticsService::new(
+            self.pool.clone(),
+            self.hls_service.clone(),
+            self.remux_service.clone(),
+        );
     }
 
     /// Replace the download service — called from `main.rs` so the cache
@@ -1094,9 +1275,21 @@ impl axum::extract::FromRef<AppState> for ThemeService {
     }
 }
 
+impl axum::extract::FromRef<AppState> for mariner_core::services::SessionDiagnosticsService {
+    fn from_ref(state: &AppState) -> Self {
+        state.session_diagnostics_service.clone()
+    }
+}
+
 impl axum::extract::FromRef<AppState> for BrowseService {
     fn from_ref(state: &AppState) -> Self {
         state.browse_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for TechnicalInfoService {
+    fn from_ref(state: &AppState) -> Self {
+        state.technical_info_service.clone()
     }
 }
 
@@ -1214,12 +1407,6 @@ impl axum::extract::FromRef<AppState> for Option<ProbeService> {
     }
 }
 
-impl axum::extract::FromRef<AppState> for Option<ProbeWorkerPool> {
-    fn from_ref(state: &AppState) -> Self {
-        state.probe_pool.clone()
-    }
-}
-
 impl axum::extract::FromRef<AppState> for ScanOrchestratorService {
     fn from_ref(state: &AppState) -> Self {
         state.scan_orchestrator.clone()
@@ -1244,12 +1431,6 @@ impl axum::extract::FromRef<AppState> for Option<MarkerService> {
     }
 }
 
-impl axum::extract::FromRef<AppState> for Option<mariner_core::services::MarkerWorkerPool> {
-    fn from_ref(state: &AppState) -> Self {
-        state.markers_pool.clone()
-    }
-}
-
 impl axum::extract::FromRef<AppState> for Option<mariner_core::services::MarkerAnalysisService> {
     fn from_ref(state: &AppState) -> Self {
         state.marker_analysis.clone()
@@ -1259,12 +1440,6 @@ impl axum::extract::FromRef<AppState> for Option<mariner_core::services::MarkerA
 impl axum::extract::FromRef<AppState> for Option<ImageService> {
     fn from_ref(state: &AppState) -> Self {
         state.image_service.clone()
-    }
-}
-
-impl axum::extract::FromRef<AppState> for Option<TrickplayWorkerPool> {
-    fn from_ref(state: &AppState) -> Self {
-        state.trickplay_pool.clone()
     }
 }
 
@@ -1376,12 +1551,6 @@ impl axum::extract::FromRef<AppState> for EventBus {
     }
 }
 
-impl axum::extract::FromRef<AppState> for tokio::sync::broadcast::Sender<(String, String)> {
-    fn from_ref(state: &AppState) -> Self {
-        state.event_broadcast.clone()
-    }
-}
-
 /// Serialize the compile-time OpenAPI spec to pretty JSON.
 ///
 /// Used by the binary's `--dump-openapi` flag — keeps utoipa knowledge
@@ -1440,16 +1609,41 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
             // HLS session id is a session-scoped credential) — redact those
             // segments before they reach the logs (audit finding L30).
             let path = redact_sensitive_path(request.uri().path());
-            info_span!(
+            let span = info_span!(
                 "http_request",
                 request_id = %request_id,
                 method = %request.method().as_str(),
                 path = %path,
-            )
+                // OpenTelemetry fields. They are declared unconditionally so
+                // the span shape does not depend on how the tracing layer
+                // chooses to serialize it; without the `telemetry` feature
+                // they stay `Empty` and are never recorded (invisible in
+                // both text and JSON output).
+                otel.name = tracing::field::Empty,
+                otel.kind = tracing::field::Empty,
+                trace_id = tracing::field::Empty,
+                span_id = tracing::field::Empty,
+            );
+            #[cfg(feature = "telemetry")]
+            {
+                let route = request
+                    .extensions()
+                    .get::<axum::extract::MatchedPath>()
+                    .map(|matched| matched.as_str());
+                crate::middleware::telemetry::enrich_request_span(
+                    &span,
+                    request.headers(),
+                    request.method(),
+                    route,
+                );
+            }
+            span
         })
         .on_response(
             |response: &Response<Body>, latency: Duration, span: &Span| {
                 let status = response.status();
+                #[cfg(feature = "telemetry")]
+                crate::middleware::telemetry::record_response_status(span, status);
                 // 5xx responses also fire `on_failure` (see the doc comment
                 // above) — skip the info line so failures aren't double-logged.
                 if status.is_server_error() {
@@ -1486,9 +1680,14 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
             },
         );
 
+    // Capture the registry for the RED middleware below. The middleware is
+    // installed inside the router (see the final `.layer`), so path matching
+    // has already run and `MatchedPath` is available on the request.
+    let metrics = state.metrics.clone();
+
     let middleware = ServiceBuilder::new()
-        // Forwarded headers from trusted proxies — innermost so it
-        // runs before trace logging resolves the client IP.
+        // Forwarded headers from trusted proxies — inner, so it runs
+        // before trace logging resolves the client IP.
         .layer(ForwardedHeadersLayer::new(trusted_proxies))
         .set_x_request_id(MakeRequestUuid)
         .layer(trace)
@@ -1535,7 +1734,13 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
                 ),
             ),
         )
-        .layer(CorsLayer::new());
+        .layer(CorsLayer::new())
+        .layer(axum::middleware::from_fn(
+            move |request: Request<Body>, next: axum::middleware::Next| {
+                let metrics = metrics.clone();
+                async move { crate::middleware::metrics::record(metrics, request, next).await }
+            },
+        ));
 
     // Serve the built web UI at `/` with an index.html fallback so client-side
     // routes (e.g. `/login`) work on refresh. The API wildcard below runs
@@ -1576,6 +1781,13 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
         .fallback_service(spa_service(Path::new(SPA_STATIC_DIR)))
         // Global middleware as a single layer (see the doc comment above).
         .layer(middleware)
+        // Inbound request-body bound. `DefaultBodyLimit` applies to every
+        // body-consuming extractor (`Json`, `Form`, `Bytes`, `String`) that
+        // does not set its own limit, so an oversized body is rejected with
+        // 413 while it is still arriving instead of being buffered. This is a
+        // *request* limit only — Range/stream/HLS/download responses are
+        // unaffected.
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .with_state(state)
 }
 
@@ -1684,6 +1896,39 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let text = body_text(res).await;
         assert!(text.contains("ok"));
+    }
+
+    /// A request body over [`MAX_REQUEST_BODY_BYTES`] must be refused with
+    /// 413 by the extractor — never buffered and handed to the handler.
+    #[tokio::test]
+    async fn over_limit_request_body_is_rejected_with_413() {
+        let app = create_router(test_state().await, Vec::new());
+
+        let oversized = vec![b' '; MAX_REQUEST_BODY_BYTES + 1];
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(oversized))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            res.status(),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "an over-limit request body must be rejected with 413"
+        );
+        // The rejection is a short extractor error, not an echo of the body.
+        let text = body_text(res).await;
+        assert!(
+            text.len() < 1024,
+            "rejection body must be small, got {} bytes",
+            text.len()
+        );
     }
 
     #[tokio::test]
@@ -1842,6 +2087,33 @@ mod tests {
             text.contains("endpoint not found"),
             "API 404 must carry a human-readable message, got: {text}"
         );
+    }
+
+    #[test]
+    fn sse_limits_enforce_global_and_per_user_caps() {
+        let limits = SseLimits::new(2, 1);
+        let alice = mariner_core::UserId::new();
+        let bob = mariner_core::UserId::new();
+
+        let alice_first = limits.try_acquire(&alice).expect("alice's first slot");
+        assert!(
+            limits.try_acquire(&alice).is_none(),
+            "the per-user cap must reject a second stream for the same account"
+        );
+
+        let bob_first = limits.try_acquire(&bob).expect("bob's slot");
+        let other = mariner_core::UserId::new();
+        assert!(
+            limits.try_acquire(&other).is_none(),
+            "the global cap must reject an unrelated account"
+        );
+
+        drop(alice_first);
+        assert!(
+            limits.try_acquire(&other).is_some(),
+            "releasing alice's slot must free global capacity"
+        );
+        drop(bob_first);
     }
 
     /// The SPA fallback serves index.html for client-side routes so deep links

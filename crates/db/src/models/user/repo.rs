@@ -1,4 +1,4 @@
-use super::model::{NewUser, User};
+use super::model::{NewUser, User, UserIdentity};
 use crate::models::error::ModelError;
 use crate::models::profile::{NewProfile, Profile};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
@@ -54,6 +54,7 @@ pub async fn insert_with_profile(
             profile_id: profile_id.clone(),
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -107,18 +108,57 @@ pub async fn find_by_username(pool: &SqlitePool, username: &str) -> Result<User,
 }
 
 /// Find a user by their id.
+///
+/// Compile-time checked against the checked-in `.sqlx` offline metadata.
 pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> Result<User, ModelError> {
-    sqlx::query_as::<_, User>(
-        "SELECT id, username, password_hash, display_name, is_admin, \
-                    pin_hash, pin_failed_attempts, pin_locked_until, \
-                    created_at, updated_at \
-             FROM users WHERE id = ?1",
+    sqlx::query_as!(
+        User,
+        "SELECT id AS \"id!: UserId\", \
+                username AS \"username!: String\", \
+                password_hash AS \"password_hash!: String\", \
+                display_name AS \"display_name?: String\", \
+                is_admin AS \"is_admin!: bool\", \
+                pin_hash AS \"pin_hash?: String\", \
+                pin_failed_attempts AS \"pin_failed_attempts!: i64\", \
+                pin_locked_until AS \"pin_locked_until?: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM users WHERE id = ?1",
+        id
     )
-    .bind(id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
     .ok_or_else(|| ModelError::UserNotFound(id.to_string()))
+}
+
+/// Load public account identities (id, username, display name) by id.
+///
+/// Returns an empty `Vec` when `ids` is empty — no query is executed. Used by
+/// read-only surfaces (admin diagnostics) that need the owner's name but must
+/// not load credential material.
+pub async fn find_identities_by_ids(
+    pool: &SqlitePool,
+    ids: &[UserId],
+) -> Result<Vec<UserIdentity>, ModelError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT id, username, display_name FROM users WHERE id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in ids {
+        separated.push_bind(id.clone());
+    }
+    separated.push_unseparated(")");
+
+    builder
+        .build_query_as::<UserIdentity>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// The concrete column values for an atomic account+profile update.
@@ -155,6 +195,7 @@ pub async fn update_with_profile(
             profile_max_content_rating: params.profile_max_content_rating.clone(),
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -180,6 +221,7 @@ pub async fn update_password(
             filter_values: vec![SqlValue::text(id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     let rows = rx
         .await
@@ -235,6 +277,7 @@ pub async fn delete(write_actor: &WriteActorHandle, id: UserId) -> Result<(), Mo
             filter_values: vec![SqlValue::text(id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -279,6 +322,7 @@ pub async fn link_oidc(
             filter_values: vec![SqlValue::text(user_id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -310,6 +354,7 @@ pub async fn record_pin_failure(
             filter_values: vec![SqlValue::text(user_id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -341,6 +386,7 @@ pub async fn set_pin_locked(
             filter_values: vec![SqlValue::text(user_id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -364,6 +410,7 @@ pub async fn clear_pin_failures(
             filter_values: vec![SqlValue::text(user_id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

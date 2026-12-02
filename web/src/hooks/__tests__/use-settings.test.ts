@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { renderHookWithProvider } from "@/test/render-page";
+import { FakeEventSource } from "@/test/mocks/event-source";
 import { apiOk } from "@/test/api";
 import { useResetSetting, useSettings, useUpdateSetting } from "@/hooks/use-settings";
 import { settingKeys } from "@/lib/query-keys";
@@ -54,6 +55,14 @@ beforeEach(() => {
   listGetMock.mockReset();
   updatePutMock.mockReset();
   deleteMock.mockReset();
+  // `useSettings` subscribes to the SSE feed for live refresh; jsdom has no
+  // EventSource.
+  FakeEventSource.instances = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("use-settings hooks", () => {

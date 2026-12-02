@@ -74,6 +74,7 @@ async fn find_probe_needing_filters_by_freshness() {
             }),
             reply: tx,
         })
+        .await
         .expect("send ProbeItem");
     rx.await.expect("probe reply").expect("probe write");
 
@@ -130,6 +131,7 @@ async fn probe_item(
             }),
             reply: tx,
         })
+        .await
         .expect("send ProbeItem");
     rx.await.expect("probe reply").expect("probe write");
     item

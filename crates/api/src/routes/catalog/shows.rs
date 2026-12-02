@@ -5,18 +5,18 @@
 //! paginated and fully enriched through the shared batch path.
 
 use crate::error::ApiError;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{
     PaginatedItemsResponse, SeasonDetailResponse, SeasonResponse, ShowDetailResponse, ShowResponse,
 };
-use crate::routes::pagination::{clamp_pagination, PaginationParams};
+use crate::routes::pagination::{PaginationParams, clamp_pagination};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use mariner_core::ModelError;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{EnrichmentService, ShowService};
-use mariner_core::ModelError;
 use mariner_core::{LibraryId, SeasonId, ShowId};
 use serde::Deserialize;
 
@@ -71,16 +71,15 @@ pub async fn list_shows(
         .transpose()?;
     //  an explicit library_id is grant-checked here; the cross-library
     // listing is scoped to the viewer's granted libraries (None = admin).
-    if let Some(lib_id) = &library_id {
-        if !state
+    if let Some(lib_id) = &library_id
+        && !state
             .library_service
             .can_access(auth.is_admin(), &auth.id(), lib_id)
             .await?
-        {
-            return Err(ApiError::Model(ModelError::LibraryNotFound(
-                lib_id.to_string(),
-            )));
-        }
+    {
+        return Err(ApiError::Model(ModelError::LibraryNotFound(
+            lib_id.to_string(),
+        )));
     }
     let allowed = state
         .library_service
@@ -306,12 +305,12 @@ mod tests {
     use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::test_support::now_secs;
-    use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::ItemId;
     use mariner_core::LibraryType;
     use mariner_core::NewTvSeason;
     use mariner_core::NewTvShow;
+    use mariner_core::test_support::now_secs;
+    use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::{self, NewMediaItem};
     use mariner_core::{NewMediaItemCast, NewMediaItemCrew};
     use sqlx::SqlitePool;

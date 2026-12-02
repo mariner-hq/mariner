@@ -16,7 +16,11 @@
 //! * Export is deliberately a standalone function callable on demand.
 //!   It is **not** wired into the scanner or any automatic trigger — export
 //!   writes files into the user's media library, which is a
-//!   human-in-the-loop action.
+//!   human-in-the-loop action. It must stay unwired until a production caller
+//!   implements the library-write contract: an explicit default-off opt-in, a
+//!   canonicalized target, containment to the item's own directory under the
+//!   canonical library root, and a test for each. `scripts/adr/guards/adr-105.sh`
+//!   fails the build if a caller appears first.
 //! * [`export`] requires the caller to supply the target path. The helper
 //!   [`nfo_path_for`] derives the deterministic path (`same_dir/same_stem.nfo`)
 //!   from a media item's path — use it rather than constructing paths manually
@@ -28,10 +32,10 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
+use quick_xml::Reader;
 use quick_xml::de::from_str;
 use quick_xml::events::Event;
 use quick_xml::se::to_string;
-use quick_xml::Reader;
 use serde::Deserialize;
 use serde::Serialize;
 use thiserror::Error;
@@ -46,6 +50,7 @@ use crate::ProviderMetadata;
 
 /// Errors that can occur when importing or exporting NFO files.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NfoError {
     /// The NFO file is malformed XML or does not follow the expected schema.
     #[error("malformed NFO XML: {0}")]
@@ -226,6 +231,13 @@ pub fn import(nfo_path: &Path) -> Result<ProviderMetadata, NfoError> {
 /// NFO XML file. The caller is responsible for providing the correct path
 /// — use [`nfo_path_for`] to derive it deterministically from a media
 /// item's path.
+///
+/// **Not wired into production.** Library roots are read-only by default.
+/// Any production caller must gate this behind an explicit, default-off
+/// opt-in, canonicalize both the library root and the target, and refuse any
+/// target that is not a direct child of the canonical root and of the item's
+/// own directory before calling `export`. Until that caller and its tests
+/// exist, `scripts/adr/guards/adr-105.sh` keeps this function unwired.
 ///
 /// # Errors
 ///
@@ -431,7 +443,9 @@ mod tests {
         assert_eq!(meta.year, Some(2010));
         assert_eq!(
             meta.overview.as_deref(),
-            Some("A thief who steals corporate secrets through dream-sharing technology is given the task of planting an idea into the mind of a C.E.O.")
+            Some(
+                "A thief who steals corporate secrets through dream-sharing technology is given the task of planting an idea into the mind of a C.E.O."
+            )
         );
         assert_eq!(meta.runtime, Some(148));
         assert_eq!(meta.release_date.as_deref(), Some("2010-07-16"));

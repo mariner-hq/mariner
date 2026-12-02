@@ -260,12 +260,19 @@ The gates are separate scripts you can run alone:
 - `scripts/verify/rust-check.sh` — `cargo check --workspace` + production-mode `cargo check -p api`
 - `scripts/verify/rust-fmt.sh` — `cargo fmt --all -- --check`
 - `scripts/verify/rust-clippy.sh` — `cargo clippy --workspace --all-targets -- -D warnings`
-- `scripts/verify/rust-test.sh` — `cargo test --workspace`
+- `scripts/verify/rust-test.sh` — `cargo test --workspace` (the fallback runner)
+- `scripts/verify/rust-nextest.sh` — `cargo nextest run --workspace` + `cargo test --workspace --doc`; `verify.sh` picks it automatically when `cargo-nextest` is installed
 - `scripts/verify/guards.sh` — ADR format/index/guards
 - `scripts/verify/crate-graph.sh` — the ADR-073 edge table
 - `scripts/verify/web-{typecheck,lint,test,build}.sh` — the web gates
 - `scripts/verify/openapi-drift.sh` — regenerates the spec/client and fails on drift
-- `scripts/verify/rust-coverage.sh` / `web-coverage.sh` — run the tests and enforce the coverage floors (used by `--all` and CI; the plain test gates are scoped/local)
+- `scripts/verify/rust-coverage.sh` / `web-coverage.sh` — run the tests and enforce the coverage floors (used by `--all` and CI; the plain test gates are scoped/local). The Rust coverage gate drives nextest when it is installed, so the suite runs once; doc-tests run separately because nextest cannot run them.
+
+Scheduled, non-gating depth checks live outside `verify.sh`: Miri on the
+pure-Rust crates (`.github/workflows/miri.yml`, pinned nightly) and criterion
+micro-benchmarks (`.github/workflows/benchmarks.yml`, report-only). Neither
+blocks a pull request. See [docs/testing.md](docs/testing.md) for the crate
+matrix, exclusions, and the baseline format.
 
 CI runs each gate as its own job. Every job calls these same scripts, so a
 green local run and a green CI run mean the same thing.

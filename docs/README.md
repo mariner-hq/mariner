@@ -10,8 +10,10 @@ Pick your role:
 | Doc | What it covers |
 |---|---|
 | [Deployment](deployment.md) | Docker image **or** single binary -- choose your path, config reference, volumes, GPU passthrough, the ffmpeg decision |
+| [Recovery runbook](runbook/recovery.md) | Backup, verify, restore, and recover the database: RPO/RTO, the restart-required marker, corrupt-DB steps |
 | [Remote access](remote-access.md) | Decision tree: reverse proxy (Caddy/nginx/Traefik), Cloudflare Tunnel, direct TLS, `trusted_proxies` |
-| [Benchmarks](benchmarks.md) | Measured scan/enrichment throughput vs the north-star targets |
+| [Benchmarks](benchmarks.md) | Measured scan/enrichment throughput vs the north-star targets, plus the O4 playback/seek/memory/error-budget targets and how each one is measured |
+| [OpenTelemetry traces](telemetry.md) | Optional `telemetry` feature: OTLP/HTTP export, `[telemetry]` config, span/attribute contract, cost when enabled |
 
 **First run:** start the server (see Deployment), then create the admin
 account with `POST /api/v1/auth/register` -- the exact curl is in the
@@ -24,6 +26,7 @@ design).
 | Doc | What it covers |
 |---|---|
 | [API getting-started](api-getting-started.md) | Auth (sessions, cookies, OIDC), pagination, list → browse → stream walkthrough, versioning stance |
+| [Realtime events](api/events.md) | SSE endpoints, audience filtering, reconnect/snapshot semantics, event catalog, and per-platform client recipes |
 | OpenAPI spec | The live spec at `GET /api/v1/openapi.json` (interactive: `GET /api/v1/docs`) |
 
 The versioning commitment: **additive changes are safe within `/api/v1`**;
@@ -38,10 +41,17 @@ breaking changes require a version bump.
 | [Features](features/) | Deep-dives that go beyond the API spec: [user profiles & preferences](features/user-profiles.md), [theming & personas](features/theming.md), [parental controls](features/parental-controls.md), [guest sharing](features/guest-sharing.md), [trickplay thumbnails](features/trickplay.md), [subtitles](features/subtitles.md), [skip intro/credits markers](features/markers.md), [watch-together party mode](features/party-mode.md), [admin panel](features/admin-panel.md) |
 | [Streaming capabilities](streaming-capabilities.md) | Playback reference: library census, the direct/remux/HLS decision layer, hardware decode × codec matrix, streaming options, gaps |
 | [Streaming validation](features/streaming-validation.md) | How the streaming-capabilities claims were verified: the AV1 forced-VAAPI result, the no-probe items decomposed, census corrections |
+| [Device & client matrix](features/device-matrix.md) | T10 real-device coverage plan: rows/columns, per-cell pass criteria, recorded-result format + helper, and the honest current state (0 pass, 14 blocked, 42 not-run) |
+| [Chaos / failure-injection harness](chaos.md) | The R5 matrix: shutdown reaping, SIGKILL tombstoning, source unlink, stalled readers, write-burst backpressure, 20-disconnect leaks; run policy and the FUSE/hardware gaps |
+| [Testing & test-depth tooling](testing.md) | Nextest (`cargo test` fallback), scheduled non-gating Miri, and report-only criterion benchmarks: what runs on PRs vs scheduled, crate exclusions, baseline format |
+| [Plugin seam research](architecture/plugin-seam-research.md) | Research-only input to the separate plugin SDK effort; no implementation in 0.1.0 |
+| [Jellyfin comparison](architecture/jellyfin-comparison.md) | Where Jellyfin is stronger, where Mariner is, and the deferred import/migration plan; no compatibility layer |
+| [Security threat model](security/threat-model.md) | Assets, trust boundaries, adversaries, controls, review triggers |
+| [Out of 0.1.0](out-of-0.1.0.md) | The public record of conscious deferrals and the cut order |
 | [CONTRIBUTING](../CONTRIBUTING.md) | Licensing, the ADR process, mandatory tests, doc-sync rules |
 
-Task history lives in `.agents/context.md` (current state) and
-`.agents/decisions/` (ADRs). Working plans (gitignored, local only) live in
+Tracked task history lives in `.agents/tasks/` and `.agents/decisions/` (ADRs);
+`.agents/context.md` is agent-local and gitignored. Working plans (gitignored, local only) live in
 [`plans/`](plans/); plans of shipped tasks are in
 [`plans/archive/`](plans/archive/).
 

@@ -15,9 +15,16 @@ type ScheduleSpec = components["schemas"]["ScheduleSpecDto"];
  * itself is fire-and-forget and returns before the run finishes). */
 export function useScheduledTasks() {
   const queryClient = useQueryClient();
-  useSseEvents(["scheduled_task.updated"], () => {
-    void queryClient.invalidateQueries({ queryKey: scheduledTaskKeys.all });
-  });
+  useSseEvents(
+    ["scheduled_task.updated"],
+    () => {
+      void queryClient.invalidateQueries({ queryKey: scheduledTaskKeys.all });
+    },
+    () => {
+      // A reconnect may have missed a run-completed event; refetch the list.
+      void queryClient.invalidateQueries({ queryKey: scheduledTaskKeys.all });
+    },
+  );
   return useQuery({
     queryKey: scheduledTaskKeys.all,
     queryFn: async () => assertOk(await client.scheduled_tasks.admin.list.get()),

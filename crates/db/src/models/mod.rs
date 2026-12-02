@@ -53,8 +53,9 @@ pub use app_setting::AppSetting;
 pub use artist::{Artist, NewArtist};
 pub use backup::Backup;
 pub use browse_query::{
-    parse_sort_key, BrowseQuery, BrowseScope, Conjunction, FilterField, FilterNode, FilterOperator,
-    FilterValue, SortDirection, SortField, SortKey,
+    BrowseCursor, BrowseQuery, BrowseScope, Conjunction, CursorValue, FilterField, FilterNode,
+    FilterOperator, FilterValue, MAX_FILTER_CHILDREN, MAX_FILTER_DEPTH, SortDirection, SortField,
+    SortKey, parse_sort_key, validate_filter_node,
 };
 pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionItem};
 pub use company::{Company, MediaItemCompany, NewCompany, NewMediaItemCompany};
@@ -106,6 +107,6 @@ pub use trailer::Trailer;
 pub use trickplay::{TrickplayData, TrickplaySpriteResult};
 pub use tv_season::{NewTvSeason, TvSeason};
 pub use tv_show::{NewTvShow, ShowHealthItem, ShowMetadataGaps, TvShow};
-pub use user::{NewUser, User};
+pub use user::{NewUser, User, UserIdentity};
 pub use user_library::UserLibrary;
 pub use webhook_config::{NewWebhookConfig, WebhookConfig};

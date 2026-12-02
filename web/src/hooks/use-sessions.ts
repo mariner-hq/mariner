@@ -1,11 +1,23 @@
+import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
+import { useSseEvents } from "@/hooks/use-event-source";
 import { sessionKeys } from "@/lib/query-keys";
 
 /** Every session (expired included) with its owning user — the admin Devices
- *  page's data surface. */
+ *  page's data surface.
+ *
+ * Live-updates on the server's `session.revoked` event. That event is
+ * `Admin`-audience, so only an admin's list sees it: a standard user's own
+ * session list still relies on its normal refetch. Also refetches on every
+ * SSE (re)connect so a revocation missed while the stream was down heals. */
 export function useSessions() {
+  const queryClient = useQueryClient();
+  const invalidate = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: sessionKeys.all });
+  }, [queryClient]);
+  useSseEvents(["session.revoked"], invalidate, invalidate);
   return useQuery({
     queryKey: sessionKeys.all,
     queryFn: async () => assertOk(await client.sessions.list.get()),

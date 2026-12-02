@@ -28,6 +28,14 @@ compound filters; copied predicates make counts drift from the listings.
 - **Effective metadata drives sort/filter.** `COALESCE` the
   `metadata_overrides` row onto provider columns, adding joins only when the
   query touches them.
+- **Pagination is keyset-first.** Pages are ordered by
+  `(sort value, result_kind, result_id)` — a total order even under ties. A
+  single-key sort on a row-local field mints an opaque `next_cursor` (sort
+  token + typed value + kind + id); the next request seeks past it (`>` ASC,
+  `<` DESC, NULLs last) with each union branch capped at one page, so a later
+  page never sorts the whole union. `offset` stays the fallback for multi-key
+  and per-show aggregate sorts (`size`, `episode_count`, `season_count`), which
+  never mint a cursor. A malformed or sort-mismatched cursor is a 422.
 - **Viewer scope is structural.** `Viewer { user_id, is_admin, restriction,
   allowed_libraries }` participates in the compiler, never as a post-filter;
   hidden content never reaches a count.
@@ -74,3 +82,5 @@ compound filters; copied predicates make counts drift from the listings.
 - 2026-10-04 — vocabulary/compiler moved to `mariner-db`.
 - 2026-10-09 — Mariner-score sort/filter dimensions (ADR-080); global search
   stays a separate FTS5 path (ADR-081), sharing only `hydrate_union_entries`.
+- 2026-11-29 — keyset/cursor pagination (P2); the rule above plus the
+  `idx_tv_shows_browse (library_id, created_at)` index for `added` sorts.

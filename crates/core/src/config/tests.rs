@@ -28,6 +28,14 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_LOG_LEVEL",
     "MARINER_LOGGING__FORMAT",
     "MARINER_LOGGING__FILE",
+    #[cfg(feature = "telemetry")]
+    "MARINER_TELEMETRY__ENABLED",
+    #[cfg(feature = "telemetry")]
+    "MARINER_TELEMETRY__OTLP_ENDPOINT",
+    #[cfg(feature = "telemetry")]
+    "MARINER_TELEMETRY__SERVICE_NAME",
+    #[cfg(feature = "telemetry")]
+    "MARINER_TELEMETRY__SAMPLE_RATIO",
     "MARINER_DOWNLOADS__CACHE_DIR",
     "MARINER_DOWNLOADS__TTL_SECONDS",
     "MARINER_DOWNLOADS__MAX_CONCURRENT",
@@ -139,6 +147,26 @@ fn write_config(dir: &Path, filename: &str, contents: &str) -> PathBuf {
     path
 }
 
+/// Set an env var on behalf of a test.
+///
+/// The caller must hold [`ENV_LOCK`]: mutating the process environment is
+/// `unsafe` in edition 2024 because another thread may read it concurrently.
+fn set_env_var(key: &str, value: &str) {
+    // SAFETY: the caller holds ENV_LOCK, which serializes every env mutation
+    // and env read in this module (config::store's tests take the same lock),
+    // so no other thread observes the environment mid-write.
+    unsafe { env::set_var(key, value) }
+}
+
+/// Remove an env var on behalf of a test. The caller must hold [`ENV_LOCK`],
+/// for the same reason as [`set_env_var`].
+fn remove_env_var(key: &str) {
+    // SAFETY: the caller holds ENV_LOCK, which serializes every env mutation
+    // and env read in this module (config::store's tests take the same lock),
+    // so no other thread observes the environment mid-write.
+    unsafe { env::remove_var(key) }
+}
+
 /// Save all `MARINER_` env vars, remove them, run `f`, then restore.
 /// This prevents parallel-test env-var pollution.
 fn with_clean_env(f: impl FnOnce()) {
@@ -148,13 +176,13 @@ fn with_clean_env(f: impl FnOnce()) {
         .map(|k| (*k, env::var(k).ok()))
         .collect();
     for k in MARINER_ENV_VARS {
-        env::remove_var(k);
+        remove_env_var(k);
     }
     f();
     for (k, v) in saved {
         match v {
-            Some(v) => env::set_var(k, v),
-            None => env::remove_var(k),
+            Some(v) => set_env_var(k, &v),
+            None => remove_env_var(k),
         }
     }
 }
@@ -169,16 +197,16 @@ fn with_env_var(key: &str, value: &str, f: impl FnOnce()) {
         .collect();
     // Clear everything first.
     for k in MARINER_ENV_VARS {
-        env::remove_var(k);
+        remove_env_var(k);
     }
     // Set the one we care about.
-    env::set_var(key, value);
+    set_env_var(key, value);
     f();
     // Restore everything.
     for (k, v) in saved_all {
         match v {
-            Some(v) => env::set_var(k, v),
-            None => env::remove_var(k),
+            Some(v) => set_env_var(k, &v),
+            None => remove_env_var(k),
         }
     }
 }
@@ -219,6 +247,25 @@ fn test_defaults() {
             config.logging.file.is_none(),
             "default logging.file should be None (stderr only)"
         );
+        #[cfg(feature = "telemetry")]
+        {
+            assert!(
+                !config.telemetry.enabled,
+                "telemetry must be off by default even when the feature is compiled"
+            );
+            assert_eq!(
+                config.telemetry.otlp_endpoint, "http://127.0.0.1:4318/v1/traces",
+                "default telemetry endpoint should be the local collector traces path"
+            );
+            assert_eq!(
+                config.telemetry.service_name, "mariner",
+                "default telemetry service name should be mariner"
+            );
+            assert!(
+                (config.telemetry.sample_ratio - 1.0).abs() < f64::EPSILON,
+                "default telemetry sample ratio should be 1.0"
+            );
+        }
         assert_eq!(
             config.subtitles.cache_dir,
             PathBuf::from("./data/subtitles"),
@@ -468,6 +515,114 @@ fn test_logging_env_vars() {
             Some(Path::new("/var/log/mariner.log")),
             "MARINER_LOGGING__FILE should set logging.file"
         );
+    });
+}
+
+// ── 6b-2. Telemetry env vars + validation (feature-gated) ──
+
+#[cfg(feature = "telemetry")]
+#[test]
+fn test_telemetry_env_vars() {
+    with_env_var("MARINER_TELEMETRY__ENABLED", "true", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert!(
+            config.telemetry.enabled,
+            "MARINER_TELEMETRY__ENABLED should set telemetry.enabled"
+        );
+    });
+
+    with_env_var(
+        "MARINER_TELEMETRY__OTLP_ENDPOINT",
+        "https://collector.example.test/v1/traces",
+        || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.telemetry.otlp_endpoint, "https://collector.example.test/v1/traces",
+                "MARINER_TELEMETRY__OTLP_ENDPOINT should set telemetry.otlp_endpoint"
+            );
+        },
+    );
+
+    with_env_var("MARINER_TELEMETRY__SERVICE_NAME", "mariner-lab", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(
+            config.telemetry.service_name, "mariner-lab",
+            "MARINER_TELEMETRY__SERVICE_NAME should set telemetry.service_name"
+        );
+    });
+
+    with_env_var("MARINER_TELEMETRY__SAMPLE_RATIO", "0.1", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert!(
+            (config.telemetry.sample_ratio - 0.1).abs() < f64::EPSILON,
+            "MARINER_TELEMETRY__SAMPLE_RATIO should set telemetry.sample_ratio"
+        );
+    });
+}
+
+#[cfg(feature = "telemetry")]
+#[test]
+fn test_telemetry_sample_ratio_out_of_range_is_rejected() {
+    with_clean_env(|| {
+        let dir = test_dir("telemetry_ratio");
+        let toml = r#"
+[telemetry]
+enabled = true
+sample_ratio = 1.5
+"#;
+        let path = write_config(&dir, "telemetry-ratio.toml", toml);
+        match Config::load(Some(&path)) {
+            Err(ConfigError::InvalidConfig(message)) => {
+                assert!(
+                    message.contains("sample_ratio"),
+                    "error should name the offending field: {message}"
+                );
+            }
+            other => panic!("expected InvalidConfig, got {other:?}"),
+        }
+    });
+}
+
+#[cfg(feature = "telemetry")]
+#[test]
+fn test_telemetry_invalid_endpoint_is_rejected_when_enabled() {
+    with_clean_env(|| {
+        let dir = test_dir("telemetry_endpoint");
+        let toml = r#"
+[telemetry]
+enabled = true
+otlp_endpoint = "collector:4318"
+"#;
+        let path = write_config(&dir, "telemetry-endpoint.toml", toml);
+        match Config::load(Some(&path)) {
+            Err(ConfigError::InvalidConfig(message)) => {
+                assert!(
+                    message.contains("otlp_endpoint"),
+                    "error should name the offending field: {message}"
+                );
+            }
+            other => panic!("expected InvalidConfig, got {other:?}"),
+        }
+    });
+}
+
+#[cfg(feature = "telemetry")]
+#[test]
+fn test_telemetry_disabled_ignores_empty_endpoint() {
+    with_clean_env(|| {
+        // A disabled section must never block boot, even with placeholder
+        // values an operator left half-filled.
+        let dir = test_dir("telemetry_disabled");
+        let toml = r#"
+[telemetry]
+enabled = false
+otlp_endpoint = ""
+service_name = ""
+"#;
+        let path = write_config(&dir, "telemetry-disabled.toml", toml);
+        let config = Config::load(Some(&path))
+            .expect("a disabled telemetry section must not fail validation");
+        assert!(!config.telemetry.enabled);
     });
 }
 
@@ -822,9 +977,9 @@ fn test_trickplay_env_vars() {
         || {
             let config = Config::load(None).expect("load should succeed");
             assert_eq!(
-            config.trickplay.hwaccel_recovery_grace_secs, 300,
-            "MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS should set trickplay.hwaccel_recovery_grace_secs"
-        );
+                config.trickplay.hwaccel_recovery_grace_secs, 300,
+                "MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS should set trickplay.hwaccel_recovery_grace_secs"
+            );
         },
     );
 }
@@ -991,6 +1146,12 @@ acquire_timeout_seconds = 8
 [logging]
 format = "json"
 file = "./data/mariner.log"
+
+[telemetry]
+enabled = true
+otlp_endpoint = "http://collector.example.test:4318/v1/traces"
+service_name = "mariner-test"
+sample_ratio = 0.25
 
 [downloads]
 cache_dir = "./data/downloads"
@@ -1220,6 +1381,27 @@ field_enrichers = [{ name = "wikipedia" }]
             Some(Path::new("./data/mariner.log")),
             "logging.file should come from the [logging] section"
         );
+
+        // [telemetry] fields — only compiled with the feature.
+        #[cfg(feature = "telemetry")]
+        {
+            assert!(
+                config.telemetry.enabled,
+                "telemetry.enabled should come from the [telemetry] section"
+            );
+            assert_eq!(
+                config.telemetry.otlp_endpoint, "http://collector.example.test:4318/v1/traces",
+                "telemetry.otlp_endpoint should come from the [telemetry] section"
+            );
+            assert_eq!(
+                config.telemetry.service_name, "mariner-test",
+                "telemetry.service_name should come from the [telemetry] section"
+            );
+            assert!(
+                (config.telemetry.sample_ratio - 0.25).abs() < f64::EPSILON,
+                "telemetry.sample_ratio should come from the [telemetry] section"
+            );
+        }
 
         // [downloads] fields.
         assert_eq!(
@@ -1867,8 +2049,8 @@ fn test_public_url_env_var() {
 #[test]
 fn test_tls_env_vars_pair() {
     with_clean_env(|| {
-        std::env::set_var("MARINER_SERVER__TLS_CERT_PATH", "/certs/fullchain.pem");
-        std::env::set_var("MARINER_SERVER__TLS_KEY_PATH", "/certs/privkey.pem");
+        set_env_var("MARINER_SERVER__TLS_CERT_PATH", "/certs/fullchain.pem");
+        set_env_var("MARINER_SERVER__TLS_KEY_PATH", "/certs/privkey.pem");
         let config = Config::load(None).expect("valid config");
         assert_eq!(
             config.server.tls_cert_path.as_deref(),
@@ -1909,10 +2091,10 @@ fn database_pool_defaults_are_small() {
 #[test]
 fn database_pool_settings_come_from_env() {
     with_clean_env(|| {
-        std::env::set_var("MARINER_DATABASE__MAX_CONNECTIONS", "2");
-        std::env::set_var("MARINER_DATABASE__EVENTS_MAX_CONNECTIONS", "1");
-        std::env::set_var("MARINER_DATABASE__IDLE_TIMEOUT_SECONDS", "30");
-        std::env::set_var("MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS", "3");
+        set_env_var("MARINER_DATABASE__MAX_CONNECTIONS", "2");
+        set_env_var("MARINER_DATABASE__EVENTS_MAX_CONNECTIONS", "1");
+        set_env_var("MARINER_DATABASE__IDLE_TIMEOUT_SECONDS", "30");
+        set_env_var("MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS", "3");
         let config = Config::load(None).expect("valid config");
         assert_eq!(config.database.max_connections, 2);
         assert_eq!(config.database.events_max_connections, 1);
@@ -1924,7 +2106,7 @@ fn database_pool_settings_come_from_env() {
 #[test]
 fn database_pool_rejects_non_numeric_env() {
     with_clean_env(|| {
-        std::env::set_var("MARINER_DATABASE__MAX_CONNECTIONS", "four");
+        set_env_var("MARINER_DATABASE__MAX_CONNECTIONS", "four");
         let err = Config::load(None).expect_err("non-numeric pool size must fail");
         assert!(
             err.to_string()
@@ -1943,17 +2125,17 @@ fn scheduler_defaults_to_two() {
 }
 
 #[test]
-fn jobs_config_defaults_to_four() {
+fn jobs_config_defaults_to_eight() {
     with_clean_env(|| {
         let config = Config::default();
-        assert_eq!(config.jobs.max_concurrent, 4);
+        assert_eq!(config.jobs.max_concurrent, 8);
     });
 }
 
 #[test]
 fn scheduler_max_jobs_comes_from_env() {
     with_clean_env(|| {
-        std::env::set_var("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS", "4");
+        set_env_var("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS", "4");
         let config = Config::load(None).expect("valid config");
         assert_eq!(config.scheduler.max_concurrent_jobs, 4);
     });
@@ -1962,7 +2144,7 @@ fn scheduler_max_jobs_comes_from_env() {
 #[test]
 fn scheduler_rejects_zero_env() {
     with_clean_env(|| {
-        std::env::set_var("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS", "0");
+        set_env_var("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS", "0");
         let err = Config::load(None).expect_err("zero must fail");
         assert!(
             err.to_string()

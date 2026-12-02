@@ -1,0 +1,131 @@
+{
+  "baseUrl": "http://127.0.0.1:7797",
+  "credentials": {
+    "username": "admin",
+    "password": "change-me"
+  },
+  "safety": {
+    "allowRemote": false,
+    "allowWriteScenarios": false,
+    "insecureTls": false
+  },
+  "discovery": {
+    "pageSize": 100,
+    "maxLibraries": 5,
+    "maxItemsPerLibrary": 100,
+    "probeItems": 20,
+    "minHlsHeight": 480,
+    "libraryTypes": ["movie", "tv"],
+    "explicitOnly": false
+  },
+  "items": {
+    "direct": [],
+    "remux": [],
+    "hls": [],
+    "detail": []
+  },
+  "stream": {
+    "rangeBytes": 131072,
+    "remux": {
+      "anchorStepSeconds": 60
+    },
+    "hls": {
+      "variantIndex": 2,
+      "segmentRequestsPerPoll": 2,
+      "playlistPollMs": 2000,
+      "masterTimeoutMs": 60000,
+      "busyRetryMs": 3000
+    }
+  },
+  "browse": {
+    "limit": 25,
+    "sorts": ["added_desc"],
+    "thinkTimeMs": 50
+  },
+  "search": {
+    "terms": ["the", "a"],
+    "limit": 20,
+    "thinkTimeMs": 50
+  },
+  "sessionCaps": {
+    "hlsMaxConcurrent": 1,
+    "hlsMaxPerUser": 1,
+    "remuxMaxConcurrent": 2
+  },
+  "timeouts": {
+    "requestMs": 120000,
+    "maxBodyBytes": 8388608
+  },
+  "stats": {
+    "maxSamplesPerOp": 50000
+  },
+  "output": {
+    "dir": "load/results-arm64",
+    "formats": ["json", "csv"]
+  },
+  "thresholds": {
+    "enabled": true,
+    "minRequests": 30,
+    "p50Ms": 1500,
+    "p95Ms": 6000,
+    "p99Ms": 12000,
+    "errorRate": 0.02
+  },
+  "scenarios": {
+    "direct": {
+      "sessions": 2,
+      "durationSeconds": 60,
+      "rangeBytes": 131072,
+      "thinkTimeMs": 25
+    },
+    "remux": {
+      "sessions": 1,
+      "durationSeconds": 60,
+      "rangeBytes": 131072,
+      "thinkTimeMs": 100
+    },
+    "hls": {
+      "sessions": 1,
+      "durationSeconds": 60,
+      "startSeconds": 0
+    },
+    "seek": {
+      "workers": 2,
+      "durationSeconds": 45,
+      "rangeBytes": 65536,
+      "thinkTimeMs": 25,
+      "hlsSeeks": 1,
+      "hlsSeeksEnabled": true,
+      "hlsSeekGapMs": 1000
+    },
+    "browse": {
+      "workers": 2,
+      "durationSeconds": 45
+    },
+    "search": {
+      "workers": 1,
+      "durationSeconds": 45
+    },
+    "jobs": {
+      "requests": 5,
+      "concurrency": 1,
+      "tier": null,
+      "videoCodec": null,
+      "drainTimeoutSeconds": 180,
+      "pollIntervalMs": 2000,
+      "cleanup": true
+    },
+    "mixed": {
+      "durationSeconds": 90,
+      "directSessions": 2,
+      "remuxSessions": 1,
+      "hlsSessions": 1,
+      "seekWorkers": 1,
+      "browseWorkers": 2,
+      "searchWorkers": 1,
+      "jobRequests": 0,
+      "jobsConcurrency": 1,
+      "hlsSeeks": 0
+    }
+  }
+}

@@ -7,11 +7,13 @@
 //! The runner is injectable so tests can substitute a stub without a real
 //! ffmpeg on `PATH` — the same pattern as `ProbeService` / `ProbeRunner`.
 
+use crate::shutdown::ShutdownCoordinator;
 use mariner_db::models::technical_info::MediaTechnicalInfo;
 use mariner_media::hardware::Mechanism;
+use mariner_media::process::DEFAULT_STOP_POLICY;
 use mariner_media::transcode::{
-    audio_encoder_for, build_extra_flags, container_args, remuxable_pair, video_encoder_for,
-    REMUXABLE_SOURCE_CONTAINERS, REMUXABLE_VIDEO_CODECS,
+    REMUXABLE_SOURCE_CONTAINERS, REMUXABLE_VIDEO_CODECS, audio_encoder_for, build_extra_flags,
+    container_args, remuxable_pair, video_encoder_for,
 };
 use mariner_media::transcode::{TranscodeError, TranscodeRunner, TranscodeSession};
 use std::path::Path;
@@ -39,6 +41,7 @@ pub struct TranscodeProfile {
 
 /// Errors from the transcode service layer (wraps runner errors).
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum TranscodeServiceError {
     /// The runner could not spawn or complete the transcode.
     #[error(transparent)]
@@ -76,6 +79,10 @@ pub struct TranscodeService {
     /// names and device flags at transcode time. `None` when software-only.
     hardware: Option<(Mechanism, u32)>,
     semaphore: Arc<Semaphore>,
+    /// Root shutdown signal. When wired, every spawned direct transcode gets a
+    /// watcher that stops its child (`SIGTERM` → bounded `SIGKILL`) as soon as
+    /// the shutdown begins, even if the HTTP response stream is not polled.
+    shutdown: Option<ShutdownCoordinator>,
 }
 
 /// Resolve a requested video codec to the software encoder this artifact
@@ -103,7 +110,42 @@ impl TranscodeService {
             hardware_runner: None,
             hardware: None,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSCODES)),
+            shutdown: None,
         }
+    }
+
+    /// Attach the root shutdown coordinator: a direct transcode's child is
+    /// stopped by a watcher when shutdown begins, independent of whether the
+    /// response stream is still being polled.
+    pub fn with_shutdown(mut self, coordinator: ShutdownCoordinator) -> Self {
+        self.shutdown = Some(coordinator);
+        self
+    }
+
+    /// Register a shutdown watcher for one live transcode session. The watcher
+    /// exits as soon as the session is dropped, so a normal playback leaves no
+    /// long-lived task behind.
+    fn watch_transcode(&self, session: &TranscodeSession) {
+        let Some(coordinator) = self.shutdown.clone() else {
+            return;
+        };
+        let token = coordinator.token();
+        let control = session.control();
+        coordinator.spawn("direct-transcode", async move {
+            tokio::select! {
+                _ = token.cancelled() => {}
+                _ = control.released() => return,
+            }
+            match control.stop(DEFAULT_STOP_POLICY).await {
+                Some(outcome) if !outcome.is_reaped() => {
+                    tracing::warn!(
+                        outcome = ?outcome,
+                        "direct transcode child could not be reaped during shutdown"
+                    );
+                }
+                _ => {}
+            }
+        });
     }
 
     /// Create a service with both software and a hardware runner for the
@@ -121,6 +163,7 @@ impl TranscodeService {
             hardware_runner: Some(hardware),
             hardware: Some((mechanism, device)),
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSCODES)),
+            shutdown: None,
         }
     }
 
@@ -287,6 +330,15 @@ impl TranscodeService {
         start_seconds: f64,
         audio_channels: Option<i64>,
     ) -> Result<TranscodeSession, TranscodeServiceError> {
+        // Refuse new work once the root shutdown has begun: the child would be
+        // killed by the same shutdown before it streamed a byte.
+        if self
+            .shutdown
+            .as_ref()
+            .is_some_and(crate::shutdown::ShutdownCoordinator::is_shutting_down)
+        {
+            return Err(TranscodeServiceError::Runner(TranscodeError::Cancelled));
+        }
         let _permit = self.semaphore.acquire().await.map_err(|_| {
             TranscodeServiceError::Runner(TranscodeError::SpawnError(
                 "transcode semaphore closed".into(),
@@ -316,43 +368,45 @@ impl TranscodeService {
         // so resolve both in one match.
         if let (Some(hw), Some((mechanism, device))) =
             (self.hardware_runner.as_ref(), self.hardware)
-        {
-            if let Some((hw_video, hw_input_flags, hw_flags)) =
+            && let Some((hw_video, hw_input_flags, hw_flags)) =
                 hardware_encoder_for(sw_video_enc, mechanism, device)
+        {
+            // Device paths/flags are runtime strings (e.g. the resolved
+            // `-vaapi_device` path) that must outlive the ffmpeg run —
+            // build owned values here and borrow them into the runner call.
+            let input_refs: Vec<&str> = hw_input_flags.iter().map(|s| s.as_str()).collect();
+            let mut flags: Vec<String> = extra_flags.iter().map(|s| s.to_string()).collect();
+            flags.extend(hw_flags);
+            let flag_refs: Vec<&str> = flags.iter().map(|s| s.as_str()).collect();
+            match hw
+                .run(
+                    input,
+                    &input_refs,
+                    &hw_video,
+                    audio_enc,
+                    container_fmt,
+                    &flag_refs,
+                    start_seconds,
+                )
+                .await
             {
-                // Device paths/flags are runtime strings (e.g. the resolved
-                // `-vaapi_device` path) that must outlive the ffmpeg run —
-                // build owned values here and borrow them into the runner call.
-                let input_refs: Vec<&str> = hw_input_flags.iter().map(|s| s.as_str()).collect();
-                let mut flags: Vec<String> = extra_flags.iter().map(|s| s.to_string()).collect();
-                flags.extend(hw_flags);
-                let flag_refs: Vec<&str> = flags.iter().map(|s| s.as_str()).collect();
-                match hw
-                    .run(
-                        input,
-                        &input_refs,
-                        &hw_video,
-                        audio_enc,
-                        container_fmt,
-                        &flag_refs,
-                        start_seconds,
-                    )
-                    .await
-                {
-                    Ok(session) => return Ok(session),
-                    Err(e) => {
-                        tracing::warn!(
-                            mechanism = mechanism.label(),
-                            error = %e,
-                            "hardware transcode failed, falling back to software"
-                        );
-                    }
+                Ok(session) => {
+                    self.watch_transcode(&session);
+                    return Ok(session);
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        mechanism = mechanism.label(),
+                        error = %e,
+                        "hardware transcode failed, falling back to software"
+                    );
                 }
             }
         }
 
         // Software path (also the fallback). No pre-input device flags.
-        self.software_runner
+        let session = self
+            .software_runner
             .run(
                 input,
                 &[],
@@ -363,7 +417,9 @@ impl TranscodeService {
                 start_seconds,
             )
             .await
-            .map_err(Into::into)
+            .map_err(TranscodeServiceError::from)?;
+        self.watch_transcode(&session);
+        Ok(session)
     }
 }
 
@@ -465,9 +521,9 @@ mod tests {
     use async_trait::async_trait;
     use mariner_db::models::technical_info::MediaTechnicalInfo;
     use mariner_media::transcode::{StubTranscodeRunner, TranscodeRunner, TranscodeSession};
+    use std::sync::Arc;
     #[allow(unused_imports)]
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
 
     // ------------------------------------------------------------------
     // can_direct_play
@@ -1040,7 +1096,7 @@ mod tests {
                         .kill_on_drop(true)
                         .spawn()
                         .map_err(|e| TranscodeError::SpawnError(e.to_string()))?;
-                    Ok(TranscodeSession { child })
+                    Ok(TranscodeSession::from_child(child))
                 }
                 Err(e) => Err(e.clone()),
             }
@@ -1190,5 +1246,36 @@ mod tests {
                 "{codec} must be rejected before spawning ffmpeg"
             );
         }
+    }
+
+    /// R1: once shutdown starts, a new direct transcode is refused before the
+    /// runner is reached (no child is spawned into a dying process).
+    #[tokio::test]
+    async fn transcode_refuses_new_work_once_shutdown_began() {
+        let runner = Arc::new(RecordingRunner::new_success());
+        let coordinator = crate::shutdown::ShutdownCoordinator::new();
+        coordinator
+            .shutdown(std::time::Duration::from_millis(10))
+            .await;
+        let service = TranscodeService::new(runner.clone()).with_shutdown(coordinator);
+
+        let result = service
+            .start_transcode(
+                Path::new("/media/movie.mkv"),
+                &TranscodeProfile {
+                    container: "mp4".into(),
+                    video_codec: Some("h264".into()),
+                    audio_codec: Some("aac".into()),
+                },
+                0.0,
+                None,
+            )
+            .await;
+
+        assert!(matches!(
+            result,
+            Err(TranscodeServiceError::Runner(TranscodeError::Cancelled))
+        ));
+        assert_eq!(runner.call_count(), 0, "no child may be spawned");
     }
 }

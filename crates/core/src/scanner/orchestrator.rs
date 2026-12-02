@@ -9,8 +9,8 @@
 //! → `ScanCompleted`. Cancellation is cooperative via an [`Arc<AtomicBool>`]
 //! checked at the walk phase boundary.
 
-use crate::events::{EventBus, ScanCompleted, ScanStarted, ScanWalkProgress};
 use crate::LibraryId;
+use crate::events::{EventBus, ScanCompleted, ScanStarted, ScanWalkProgress};
 use mariner_db::models::library;
 use mariner_db::models::media_item;
 use mariner_db::models::tv_show;
@@ -19,7 +19,7 @@ use mariner_db::models::{LibraryType, NewLibrary};
 // Re-imported for tests below.
 use crate::scanner::{ScanError, ScannerService};
 use crate::services::{EnrichmentTask, EnrichmentWorkerPool};
-use crate::services::{ProbeTask, ProbeWorkerPool};
+use crate::services::{ProbeInput, ProbeService};
 use futures_util::FutureExt;
 #[allow(unused_imports)]
 use mariner_db::models::{PipelineStatus, ScanStatus};
@@ -27,12 +27,13 @@ use mariner_db::write_actor::{SqlValue, TableName, WriteActorHandle, WriteComman
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 
 /// Errors from scan orchestration.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum ScanOrchestratorError {
     /// A scan pipeline is already running for this library.
     #[error("a scan is already running for this library")]
@@ -57,6 +58,10 @@ pub enum ScanOrchestratorError {
     /// enrichment phase failures are normally recorded and swallowed).
     #[error(transparent)]
     Enrichment(#[from] crate::services::EnrichmentError),
+    /// The library's mount circuit is open — the scan is refused before any
+    /// filesystem work is spawned.
+    #[error(transparent)]
+    Mount(#[from] crate::services::mount_health::MountError),
 }
 
 /// Registry of in-flight scans: one cancellation flag per library.
@@ -121,10 +126,11 @@ pub struct ScanOrchestratorService {
     pool: SqlitePool,
     scanner: ScannerService,
     enrichment_pool: Option<EnrichmentWorkerPool>,
-    probe_pool: Option<ProbeWorkerPool>,
+    probe: Option<ProbeService>,
     events: EventBus,
     registry: ScanRegistry,
     write_actor: Option<WriteActorHandle>,
+    mount_health: Option<crate::services::MountHealth>,
 }
 
 impl ScanOrchestratorService {
@@ -138,11 +144,20 @@ impl ScanOrchestratorService {
             pool,
             scanner,
             enrichment_pool: None,
-            probe_pool: None,
+            probe: None,
             events,
             registry: ScanRegistry::default(),
             write_actor,
+            mount_health: None,
         }
+    }
+
+    /// Attach the shared mount-health registry. A scan trigger probes the
+    /// library root once (bounded) and refuses to start when the circuit is
+    /// open; the background pipeline re-checks the cached verdict.
+    pub fn with_mount_health(mut self, mount_health: crate::services::MountHealth) -> Self {
+        self.mount_health = Some(mount_health);
+        self
     }
 
     /// Attach an enrichment worker pool (metacore).
@@ -151,9 +166,9 @@ impl ScanOrchestratorService {
         self
     }
 
-    /// Attach a probe worker pool (ffprobe).
-    pub fn with_probe_pool(mut self, pool: ProbeWorkerPool) -> Self {
-        self.probe_pool = Some(pool);
+    /// Attach the probe service (ffprobe jobs go through the shared queue).
+    pub fn with_probe(mut self, probe: ProbeService) -> Self {
+        self.probe = Some(probe);
         self
     }
 
@@ -190,12 +205,16 @@ impl ScanOrchestratorService {
             .enrichment_pool
             .as_ref()
             .is_some_and(|p| p.active(&library_id))
-            || self
-                .probe_pool
-                .as_ref()
-                .is_some_and(|p| p.active(&library_id))
+            || self.probe.as_ref().is_some_and(|p| p.active(&library_id))
         {
             return Err(ScanOrchestratorError::Busy);
+        }
+
+        // Probe the mount once, bounded, before claiming the library as
+        // scanning. A dead mount must fail the trigger cleanly (503) instead
+        // of parking a walk on a hung syscall.
+        if let Some(mount_health) = &self.mount_health {
+            mount_health.probe_now(&library_id).await?;
         }
 
         let cancel = self.registry.insert(library_id.clone());
@@ -229,14 +248,16 @@ impl ScanOrchestratorService {
                     // it so the library isn't permanently stuck.
                     if let Some(ref wa) = this.write_actor {
                         let (tx, rx) = tokio::sync::oneshot::channel();
-                        let _ = wa.send_low(WriteCommand::GenericUpdate {
-                            table: TableName::Libraries,
-                            set_columns: vec!["scan_status"],
-                            set_values: vec![SqlValue::text("idle")],
-                            filter_columns: vec!["id"],
-                            filter_values: vec![SqlValue::text(cleanup_id.as_str())],
-                            reply: tx,
-                        });
+                        let _ = wa
+                            .send_low(WriteCommand::GenericUpdate {
+                                table: TableName::Libraries,
+                                set_columns: vec!["scan_status"],
+                                set_values: vec![SqlValue::text("idle")],
+                                filter_columns: vec!["id"],
+                                filter_values: vec![SqlValue::text(cleanup_id.as_str())],
+                                reply: tx,
+                            })
+                            .await;
                         if let Ok(Err(e)) = rx.await {
                             tracing::error!(library_id = %cleanup_id, error = %e, "failed to reset scan_status after panic");
                         }
@@ -273,6 +294,7 @@ impl ScanOrchestratorService {
                 filter_values: vec![SqlValue::text(library_id.as_str())],
                 reply: tx,
             })
+            .await
             .is_err()
         {
             tracing::error!(library_id = %library_id, "write_actor not running — scan_status not updated");
@@ -306,6 +328,7 @@ impl ScanOrchestratorService {
                 filter_values: vec![SqlValue::text(library_id.as_str())],
                 reply: tx,
             })
+            .await
             .is_err()
         {
             tracing::error!(library_id = %library_id, "write_actor not running — scan_completed not recorded");
@@ -378,6 +401,7 @@ impl ScanOrchestratorService {
                 filter_values: vec![SqlValue::text(library_id.as_str())],
                 reply: tx,
             })
+            .await
             .is_err()
         {
             tracing::error!(
@@ -413,6 +437,12 @@ impl ScanOrchestratorService {
         let library = library::find_by_id(&self.pool, library_id.clone()).await?;
         if library.path.is_empty() {
             return Err(ScanOrchestratorError::PathUnset);
+        }
+
+        // Cache-only re-check: `start` probed synchronously; direct callers
+        // (tests, internal runs) still observe an already-open circuit.
+        if let Some(mount_health) = &self.mount_health {
+            mount_health.ensure_available(&library_id)?;
         }
 
         self.write_scan_status(&library_id, "scanning").await;
@@ -571,26 +601,25 @@ impl ScanOrchestratorService {
             // Probe pool: only items that need probing (no technical_info row,
             // or their mtime changed since the last probe) — already
             // freshness-aware, so an unchanged re-scan naturally enqueues 0.
-            if let Some(ref pool) = self.probe_pool {
+            if let Some(ref probe) = self.probe {
                 let items_to_probe =
                     media_item::find_probe_needing_by_library_id(&self.pool, library_id.clone())
                         .await?;
                 let count = items_to_probe.len();
-                if count > 0 && pool.has_workers() {
-                    pool.note_run_started(&library_id);
+                if count > 0 && probe.has_workers() {
+                    probe.note_run_started(&library_id);
                     self.write_pipeline_status(&library_id, "probe", "running", 0, count as i64, 0)
                         .await;
-                    let tasks: Vec<ProbeTask> = items_to_probe
+                    let tasks: Vec<ProbeInput> = items_to_probe
                         .iter()
-                        .map(|item| ProbeTask {
+                        .map(|item| ProbeInput {
                             library_id: library_id.clone(),
                             item_id: item.id.clone(),
                             path: item.path.clone(),
                             mtime: item.mtime,
-                            generation: 0,
                         })
                         .collect();
-                    pool.enqueue(tasks).await;
+                    probe.enqueue_probes(tasks).await;
 
                     tracing::info!(
                         %library_id,
@@ -1276,13 +1305,22 @@ mod tests {
             "expected Busy for active enrichment, got {err:?}"
         );
 
-        // --- probe pool active ---
+        // --- probe run active ---
         let probe_svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone()).await;
-        let probe_pool = probe_svc.spawn_pool();
-        probe_pool.note_run_started(&lib.id);
+        // A started queue makes `has_workers` true; the run is marked active
+        // directly, mirroring the orchestrator's sequence.
+        let queue = crate::services::ops::jobs::start_test_queue(
+            vec![crate::services::ops::jobs::scheduler::probe_job(
+                probe_svc.clone(),
+            )],
+            &db,
+        )
+        .await;
+        let probe_svc = probe_svc.with_queue(queue);
+        probe_svc.note_run_started(&lib.id);
         let orch = orchestrator(&pool, handle.clone(), EventBus::new())
             .await
-            .with_probe_pool(probe_pool);
+            .with_probe(probe_svc);
         let err = orch
             .start(lib.id.clone())
             .await

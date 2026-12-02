@@ -6,6 +6,7 @@ pub mod admin;
 pub mod backups;
 pub mod events;
 pub mod jobs;
+pub mod metrics;
 pub mod scheduled_tasks;
 pub mod settings;
 pub mod system;

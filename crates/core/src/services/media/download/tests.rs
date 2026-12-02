@@ -1,11 +1,12 @@
 //! Download service authorization and passthrough tests.
 
 use super::*;
+use crate::LibraryType;
+use crate::events::DomainEvent;
 use crate::services::{CancelToken, JobContext, JobOrigin, ProgressReporter};
 use crate::test_support::{
-    insert_media_metadata, now_secs, seed_library, seed_media_item, seed_user, test_db, TestDb,
+    TestDb, insert_media_metadata, now_secs, seed_library, seed_media_item, seed_user, test_db,
 };
-use crate::LibraryType;
 use mariner_db::models::media_metadata::NewMediaMetadata;
 
 async fn seed_item(db: &TestDb, name: &str, rating: Option<&str>) -> (ItemId, tempfile::TempDir) {
@@ -100,10 +101,12 @@ async fn options_offer_the_ladder_the_original_and_codecs() {
     assert!(!options.tiers.is_empty());
     let original = options.original.expect("original metadata");
     assert_eq!(original.filename, "options.mkv");
-    assert!(options
-        .codecs
-        .iter()
-        .any(|codec| codec.video_codec == "h264"));
+    assert!(
+        options
+            .codecs
+            .iter()
+            .any(|codec| codec.video_codec == "h264")
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -467,6 +470,165 @@ async fn a_deleted_download_does_not_block_requesting_it_again() {
             .len(),
         1
     );
+}
+
+// ---------------------------------------------------------------------------
+// Live hints (`download.updated`)
+// ---------------------------------------------------------------------------
+
+/// Records every owner-scoped download hint published on the bus.
+#[derive(Clone)]
+struct DownloadRecorder {
+    seen: std::sync::Arc<std::sync::Mutex<Vec<crate::events::DownloadUpdated>>>,
+}
+
+impl DownloadRecorder {
+    fn new() -> (
+        Self,
+        std::sync::Arc<std::sync::Mutex<Vec<crate::events::DownloadUpdated>>>,
+    ) {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        (Self { seen: seen.clone() }, seen)
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::events::EventSubscriber for DownloadRecorder {
+    fn interested_in(&self, event: &dyn crate::events::DomainEvent) -> bool {
+        event.event_name() == crate::events::DownloadUpdated::EVENT_NAME
+    }
+
+    async fn handle(&self, event: &dyn crate::events::DomainEvent) {
+        let concrete = event
+            .as_any()
+            .downcast_ref::<crate::events::DownloadUpdated>()
+            .expect("only download hints are recorded");
+        self.seen.lock().unwrap().push(concrete.clone());
+    }
+}
+
+fn recording_service(
+    db: &TestDb,
+) -> (
+    DownloadService,
+    std::sync::Arc<std::sync::Mutex<Vec<crate::events::DownloadUpdated>>>,
+) {
+    let (recorder, seen) = DownloadRecorder::new();
+    let mut bus = crate::events::EventBus::new();
+    bus.subscribe(recorder);
+    let service = service(db)
+        .with_limits(offline_limits())
+        .with_queue(queue_with(db))
+        .with_events(bus);
+    (service, seen)
+}
+
+#[tokio::test]
+async fn request_download_announces_queued_to_the_owner() {
+    let db = test_db().await;
+    let (item_id, _dir) = seed_probed_item(&db, "announce-request").await;
+    let user = seed_user(&db.handle, "announcer", false).await;
+    let (service, seen) = recording_service(&db);
+
+    let view = service
+        .request_download(
+            &actor(user.id.clone(), true),
+            item_id,
+            None,
+            DownloadRequest::default(),
+        )
+        .await
+        .expect("enqueue");
+
+    let events = seen.lock().unwrap();
+    assert_eq!(events.len(), 1, "one hint per admission");
+    let event = &events[0];
+    assert_eq!(event.download_id, view.download.id);
+    assert_eq!(event.status, "queued");
+    assert_eq!(event.owner, user.id);
+    assert_eq!(event.file_size, None);
+    assert_eq!(event.error, None);
+    assert_eq!(
+        event.audience(),
+        crate::events::EventAudience::User(user.id.clone()),
+        "a download hint is owner-scoped, never admin/authenticated-wide"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_preparation_announces_failed_to_the_owner() {
+    let db = test_db().await;
+    let (item_id, dir) = seed_probed_item(&db, "announce-failed").await;
+    let user = seed_user(&db.handle, "failed-owner", false).await;
+    let (service, seen) = recording_service(&db);
+
+    let view = service
+        .request_download(
+            &actor(user.id.clone(), true),
+            item_id,
+            None,
+            DownloadRequest::default(),
+        )
+        .await
+        .expect("enqueue");
+    let job = view.job.expect("job");
+    drop(dir); // the source vanishes before the handler can read it
+
+    let error = service
+        .run_job(JobContext {
+            origin: JobOrigin::Queued(job.id),
+            subject: None,
+            config: serde_json::json!({}),
+            now: now_secs(),
+            progress: ProgressReporter::noop(),
+            cancel: CancelToken::new(),
+        })
+        .await
+        .expect_err("missing source");
+
+    let events = seen.lock().unwrap();
+    assert_eq!(events.len(), 2, "queued, then failed");
+    let terminal = events.last().expect("terminal hint");
+    assert_eq!(terminal.download_id, view.download.id);
+    assert_eq!(terminal.status, "failed");
+    assert_eq!(terminal.owner, user.id);
+    let reason = terminal.error.as_deref().expect("owner-visible reason");
+    assert_eq!(reason, error.to_string());
+    assert_eq!(reason, "the source file is no longer available");
+    assert!(!reason.contains("announce-failed"), "{reason}");
+}
+
+#[tokio::test]
+async fn deleting_a_download_announces_the_row_is_gone() {
+    let db = test_db().await;
+    let (item_id, _dir) = seed_probed_item(&db, "announce-delete").await;
+    let user = seed_user(&db.handle, "delete-owner", false).await;
+    let (service, seen) = recording_service(&db);
+
+    let view = service
+        .request_download(
+            &actor(user.id.clone(), true),
+            item_id,
+            None,
+            DownloadRequest::default(),
+        )
+        .await
+        .expect("enqueue");
+    seen.lock().unwrap().clear();
+
+    service
+        .delete_download(user.id.clone(), view.download.id.clone())
+        .await
+        .expect("delete");
+
+    let events = seen.lock().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].download_id, view.download.id);
+    assert_eq!(
+        events[0].status, "cancelled",
+        "the terminal vocabulary marks the row gone as cancelled"
+    );
+    assert_eq!(events[0].owner, user.id);
 }
 
 #[test]

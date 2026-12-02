@@ -17,6 +17,7 @@ use thiserror::Error;
 
 /// Errors from the backup service.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum BackupError {
     /// A repository error surfaced by the underlying query.
     #[error(transparent)]
@@ -370,8 +371,8 @@ fn backup_is_valid(path: &Path) -> bool {
 pub fn apply_pending_restore(db_path: &Path, backups_dir: &Path) -> Option<String> {
     let marker = backups_dir.join("restore.pending");
     let contents = std::fs::read_to_string(&marker).ok()?; // no marker — nothing to do
-                                                           // Two lines: backup path, then backup id. The id line is optional (older
-                                                           // markers) — a bare path-only marker still restores, just without the event.
+    // Two lines: backup path, then backup id. The id line is optional (older
+    // markers) — a bare path-only marker still restores, just without the event.
     let mut lines = contents.lines();
     let backup_path = PathBuf::from(lines.next()?.trim());
     let backup_id = lines
@@ -434,7 +435,206 @@ pub fn apply_pending_restore(db_path: &Path, backups_dir: &Path) -> Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{seed_user, test_db};
+    use crate::test_support::{TestDb, seed_user, test_db};
+    use rusqlite::types::ValueRef;
+
+    /// Tables whose rows a 0.1.0 restore must reproduce exactly: accounts,
+    /// library content, playback/session state, the operator control plane,
+    /// and the SQLx migration ledger (schema version). `search_index_rows`
+    /// proves the FTS mapping survived; `activity_feed` proves rows committed
+    /// while only in the WAL are part of the snapshot.
+    const FINGERPRINT_TABLES: &[&str] = &[
+        "_sqlx_migrations",
+        "activity_feed",
+        "app_settings",
+        "backups",
+        "devices",
+        "libraries",
+        "media_items",
+        "media_metadata",
+        "playback_state",
+        "scheduled_tasks",
+        "search_index_rows",
+        "sessions",
+        "smart_playlists",
+        "user_favorites",
+        "users",
+        "webhook_configs",
+    ];
+
+    /// A content-level fingerprint of the database: per-table row counts plus
+    /// an FNV-1a 64 hash over each table's rows rendered canonically and
+    /// sorted. It is independent of page layout, freelist state, and WAL
+    /// contents, so it compares two databases by logical content rather than
+    /// by bytes — exactly what a restore must preserve.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Fingerprint {
+        tables: Vec<TableFingerprint>,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct TableFingerprint {
+        table: &'static str,
+        rows: i64,
+        /// FNV-1a 64-bit digest of the table's sorted, canonically rendered rows.
+        hash: u64,
+    }
+
+    impl Fingerprint {
+        fn of(conn: &rusqlite::Connection) -> rusqlite::Result<Self> {
+            let tables = FINGERPRINT_TABLES
+                .iter()
+                .map(|table| table_fingerprint(conn, table))
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(Self { tables })
+        }
+
+        /// Compact, diff-friendly rendering for assertion messages.
+        fn summary(&self) -> String {
+            self.tables
+                .iter()
+                .map(|t| format!("{}={} rows/fnv1a:{:016x}", t.table, t.rows, t.hash))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    }
+
+    fn table_fingerprint(
+        conn: &rusqlite::Connection,
+        table: &'static str,
+    ) -> rusqlite::Result<TableFingerprint> {
+        let rows: i64 =
+            conn.query_row(&format!("SELECT COUNT(*) FROM \"{table}\""), [], |row| {
+                row.get(0)
+            })?;
+        let mut statement = conn.prepare(&format!("SELECT * FROM \"{table}\""))?;
+        let column_count = statement.column_count();
+        let mut rendered = Vec::new();
+        let mut query = statement.query([])?;
+        while let Some(row) = query.next()? {
+            let mut line = String::new();
+            for column in 0..column_count {
+                if column > 0 {
+                    line.push('\u{1f}'); // unit separator between columns
+                }
+                match row.get_ref(column)? {
+                    ValueRef::Null => line.push('~'),
+                    ValueRef::Integer(value) => {
+                        line.push_str("i:");
+                        line.push_str(&value.to_string());
+                    }
+                    ValueRef::Real(value) => {
+                        // Hash the IEEE-754 bits so equal floats render equally.
+                        line.push_str("r:");
+                        line.push_str(&value.to_bits().to_string());
+                    }
+                    ValueRef::Text(bytes) => {
+                        line.push_str("t:");
+                        line.push_str(&bytes.len().to_string());
+                        line.push(':');
+                        line.push_str(&String::from_utf8_lossy(bytes));
+                    }
+                    ValueRef::Blob(bytes) => {
+                        line.push_str("b:");
+                        for byte in bytes {
+                            line.push_str(&format!("{byte:02x}"));
+                        }
+                    }
+                }
+            }
+            rendered.push(line);
+        }
+        // Row order is not semantic: sort before hashing so a restore that
+        // rewrites pages or the freelist still fingerprints identically.
+        rendered.sort_unstable();
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64; // FNV-1a 64-bit offset basis
+        for line in &rendered {
+            for byte in line.as_bytes() {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            // Record separator between rows: hash the set of rows, not an
+            // ambiguous concatenation where "ab"+"c" could equal "a"+"bc".
+            hash ^= u64::from(b'\x1e');
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Ok(TableFingerprint { table, rows, hash })
+    }
+
+    fn open_readonly(path: &Path) -> rusqlite::Connection {
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .expect("open database read-only")
+    }
+
+    fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+        PathBuf::from(format!("{}{suffix}", path.display()))
+    }
+
+    /// Seed one representative row (or small set) per table a restore must
+    /// preserve. Returns the admin id for the backup service call.
+    async fn seed_representative_rows(db: &TestDb) -> UserId {
+        let admin = seed_user(&db.handle, "admin", true).await;
+        let viewer = seed_user(&db.handle, "viewer", false).await;
+
+        let media_root = tempfile::tempdir().expect("media root");
+        let library =
+            crate::test_support::seed_movie_library(&db.handle, "Movies", &media_root).await;
+        let movie = crate::test_support::seed_media_item(
+            &db.handle,
+            &library.id,
+            "/media/movies/example_title.mkv",
+        )
+        .await;
+        let second = crate::test_support::seed_media_item(
+            &db.handle,
+            &library.id,
+            "/media/movies/arrival.mkv",
+        )
+        .await;
+        crate::test_support::seed_media_metadata(&db.handle, &movie.id, "Example Title").await;
+        crate::test_support::seed_playback_state(
+            &db.handle, &db.pool, &viewer.id, &movie.id, 42.5, 8_880.0,
+        )
+        .await;
+        crate::test_support::seed_session(&db.handle, &viewer.id).await;
+        crate::test_support::seed_device(&db.handle, &viewer.id).await;
+        crate::test_support::seed_user_favorite(&db.handle, &db.pool, &viewer.id, &second.id).await;
+        crate::test_support::seed_smart_playlist(&db.handle, "Weekend", &viewer.id).await;
+        crate::test_support::seed_scheduled_task(&db.handle, "scan", Some(&library.id.to_string()))
+            .await;
+        crate::test_support::seed_webhook_config(
+            &db.handle,
+            "https://example.test/hook",
+            &["backup.created"],
+            &admin.id,
+        )
+        .await;
+        mariner_db::models::app_setting::upsert(
+            &db.handle,
+            "auth.session_expiry_hours",
+            "24",
+            crate::util::now_secs().expect("clock"),
+        )
+        .await
+        .expect("seed app_setting");
+
+        admin.id
+    }
+
+    /// Delete the live database and both sidecars, ignoring absent files.
+    fn remove_db_files(db_path: &Path) {
+        for path in [
+            db_path.to_path_buf(),
+            sidecar(db_path, "-wal"),
+            sidecar(db_path, "-shm"),
+        ] {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => panic!("remove {}: {e}", path.display()),
+            }
+        }
+    }
 
     async fn open_pool(path: &Path) -> SqlitePool {
         sqlx::sqlite::SqlitePoolOptions::new()
@@ -668,5 +868,254 @@ mod tests {
             .await
             .expect("count");
         assert_eq!(count, 1, "existing DB untouched");
+    }
+
+    /// R6 backup drill: seed a real SQLite DB → online backup → wipe the live
+    /// DB (and its sidecars) → restore through the pending-restore path →
+    /// assert the logical content is byte-for-byte equivalent in meaning
+    /// (same per-table counts and row hashes) and quick_check passes.
+    #[tokio::test]
+    async fn backup_wipe_restore_round_trips_logical_fingerprint() {
+        let mut db = test_db().await;
+        let admin_id = seed_representative_rows(&db).await;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let backups_dir = dir.path().join("backups");
+        let live_path = db.db_path();
+        let svc = BackupService::new(
+            db.pool.clone(),
+            live_path.clone(),
+            backups_dir.clone(),
+            "Mariner".to_owned(),
+        )
+        .with_write_actor(db.handle.clone());
+
+        // The state the backup must preserve — captured before the backup row
+        // itself is inserted (the snapshot intentionally excludes it).
+        let expected = Fingerprint::of(&open_readonly(&live_path)).expect("fingerprint live DB");
+        println!(
+            "[R6] backup drill fingerprint ({} tables): {}",
+            expected.tables.len(),
+            expected.summary()
+        );
+
+        // The live DB is in WAL mode with a populated -wal sidecar: the drill
+        // covers the state a file copy would get wrong.
+        let wal = sidecar(&live_path, "-wal");
+        assert!(wal.is_file(), "live DB has a WAL sidecar before backup");
+        assert!(
+            std::fs::metadata(&wal).expect("wal metadata").len() > 0,
+            "WAL sidecar has committed frames before backup"
+        );
+
+        let backup = svc.create(admin_id).await.expect("create backup");
+        // Online backup, not a file copy: the snapshot is a complete logical
+        // copy of the live DB, including rows that lived only in the WAL.
+        let snapshot = Fingerprint::of(&open_readonly(Path::new(&backup.file_path)))
+            .expect("fingerprint backup file");
+        assert_eq!(
+            snapshot,
+            expected,
+            "online backup captured the same logical content\nlive:     {}\nbackup:   {}",
+            expected.summary(),
+            snapshot.summary()
+        );
+
+        // Mutate after the snapshot: every one of these must disappear on restore.
+        let latecomer = seed_user(&db.handle, "latecomer", false).await;
+        crate::test_support::seed_session(&db.handle, &latecomer.id).await;
+        mariner_db::models::app_setting::upsert(
+            &db.handle,
+            "auth.session_expiry_hours",
+            "1",
+            crate::util::now_secs().expect("clock"),
+        )
+        .await
+        .expect("late setting");
+        assert_ne!(
+            Fingerprint::of(&open_readonly(&live_path)).expect("fingerprint mutated DB"),
+            expected,
+            "post-backup mutations change the live fingerprint"
+        );
+
+        let accepted = svc
+            .restore(backup.id.clone())
+            .await
+            .expect("restore accepted");
+        assert!(accepted.restart_required);
+        let marker = backups_dir.join("restore.pending");
+        assert!(marker.is_file(), "restore marker written");
+
+        // Simulate the operator wiping the live DB before the restart, then
+        // booting with the marker in place. Shutting the pool + actor down is
+        // what a real process exit does; the stale sidecars model a crashed
+        // WAL lifetime that the restore must not inherit.
+        db.shutdown().await;
+        remove_db_files(&live_path);
+        assert!(!live_path.exists(), "live DB wiped");
+        std::fs::write(sidecar(&live_path, "-wal"), b"stale-wal").expect("plant stale wal");
+        std::fs::write(sidecar(&live_path, "-shm"), b"stale-shm").expect("plant stale shm");
+
+        let expected_id = backup.id.to_string();
+        assert_eq!(
+            apply_pending_restore(&live_path, &backups_dir).as_deref(),
+            Some(expected_id.as_str()),
+            "restore applied from the pending marker"
+        );
+        assert!(!marker.exists(), "restore marker consumed");
+        assert!(
+            !sidecar(&live_path, "-wal").exists(),
+            "restore removes stale WAL state"
+        );
+        assert!(
+            !sidecar(&live_path, "-shm").exists(),
+            "restore removes stale SHM state"
+        );
+
+        // Reopen exactly like the server's next boot: pool, quick_check, then
+        // compare the logical fingerprint.
+        let pool = open_pool(&live_path).await;
+        mariner_db::maintenance::quick_check(&pool)
+            .await
+            .expect("restored DB passes PRAGMA quick_check");
+        println!("[R6] restored DB quick_check: ok");
+        let restored =
+            Fingerprint::of(&open_readonly(&live_path)).expect("fingerprint restored DB");
+        assert_eq!(
+            restored,
+            expected,
+            "restore reproduced the backup's logical content exactly\nrestored: {}\nexpected: {}",
+            restored.summary(),
+            expected.summary()
+        );
+
+        // Rollback, not merge: the post-snapshot rows are gone.
+        let late_users: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE username = 'latecomer'")
+                .fetch_one(&pool)
+                .await
+                .expect("count late users");
+        assert_eq!(late_users, 0, "post-backup user rolled back");
+        let backup_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM backups")
+            .fetch_one(&pool)
+            .await
+            .expect("count backups");
+        assert_eq!(
+            backup_rows, 0,
+            "the backups control plane reverts to the snapshot point too"
+        );
+        pool.close().await;
+    }
+
+    /// A backup created while committed rows live only in the WAL must include
+    /// those rows, and the restore must leave no stale WAL behind.
+    #[tokio::test]
+    async fn backup_created_with_live_wal_restores_committed_rows_and_drops_stale_wal() {
+        let mut db = test_db().await;
+        let admin_id = seed_representative_rows(&db).await;
+        let live_path = db.db_path();
+
+        // Commit a batch through the pool; WAL auto-checkpoint fires at 1000
+        // pages, so these frames stay in the -wal while the backup runs.
+        let now = crate::util::now_secs().expect("clock");
+        for index in 0..200 {
+            crate::test_support::seed_activity_feed_entry(
+                &db.pool,
+                "drill.bulk",
+                &format!("{{\"index\":{index}}}"),
+                now + index,
+            )
+            .await;
+        }
+        let wal = sidecar(&live_path, "-wal");
+        assert!(
+            std::fs::metadata(&wal).map(|meta| meta.len()).unwrap_or(0) > 0,
+            "WAL holds uncheckpointed frames before the backup"
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let backups_dir = dir.path().join("backups");
+        let svc = BackupService::new(
+            db.pool.clone(),
+            live_path.clone(),
+            backups_dir.clone(),
+            "Mariner".to_owned(),
+        )
+        .with_write_actor(db.handle.clone());
+
+        let expected = Fingerprint::of(&open_readonly(&live_path)).expect("fingerprint live DB");
+        assert_eq!(
+            expected
+                .tables
+                .iter()
+                .find(|table| table.table == "activity_feed")
+                .expect("activity_feed fingerprinted")
+                .rows,
+            200,
+            "all 200 WAL-resident rows are visible to the live fingerprint"
+        );
+
+        let backup = svc.create(admin_id).await.expect("create backup");
+        let snapshot = Fingerprint::of(&open_readonly(Path::new(&backup.file_path)))
+            .expect("fingerprint backup file");
+        assert_eq!(
+            snapshot,
+            expected,
+            "backup includes rows that were only in the WAL\nlive:   {}\nbackup: {}",
+            expected.summary(),
+            snapshot.summary()
+        );
+        let wal_backup_count: i64 = open_readonly(Path::new(&backup.file_path))
+            .query_row(
+                "SELECT COUNT(*) FROM activity_feed WHERE event_name = 'drill.bulk'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count WAL rows in backup");
+        assert_eq!(
+            wal_backup_count, 200,
+            "the online backup copied WAL-resident rows"
+        );
+
+        let accepted = svc
+            .restore(backup.id.clone())
+            .await
+            .expect("restore accepted");
+        assert!(accepted.restart_required);
+
+        db.shutdown().await;
+        remove_db_files(&live_path);
+        std::fs::write(sidecar(&live_path, "-wal"), b"stale-wal").expect("plant stale wal");
+        std::fs::write(sidecar(&live_path, "-shm"), b"stale-shm").expect("plant stale shm");
+
+        let expected_id = backup.id.to_string();
+        assert_eq!(
+            apply_pending_restore(&live_path, &backups_dir).as_deref(),
+            Some(expected_id.as_str()),
+            "restore applied"
+        );
+        assert!(
+            !sidecar(&live_path, "-wal").exists(),
+            "no stale WAL after restore"
+        );
+        assert!(
+            !sidecar(&live_path, "-shm").exists(),
+            "no stale SHM after restore"
+        );
+
+        let pool = open_pool(&live_path).await;
+        mariner_db::maintenance::quick_check(&pool)
+            .await
+            .expect("restored DB passes PRAGMA quick_check");
+        let restored_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM activity_feed WHERE event_name = 'drill.bulk'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("count restored WAL rows");
+        assert_eq!(
+            restored_count, 200,
+            "WAL-resident rows survived the wipe/restore"
+        );
+        pool.close().await;
     }
 }

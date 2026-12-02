@@ -1,58 +1,48 @@
 //! Canonical stop signal handed to a job handler.
 
-use std::sync::Arc;
-
-use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 /// A cheap-to-clone, cooperative cancellation signal.
 ///
 /// Handlers either poll [`is_cancelled`](Self::is_cancelled) or await
-/// [`cancelled`](Self::cancelled) in a `select!`. Dropping the handler's future
-/// kills any child process it owns (the media layer spawns ffmpeg with
-/// `kill_on_drop`), so a handler never needs a second cleanup channel.
+/// [`cancelled`](Self::cancelled) in a `select!`. The underlying
+/// [`CancellationToken`] is also exposed through
+/// [`cancellation_token`](Self::cancellation_token) so a handler can hand it
+/// to the media layer, whose subprocess runners select on it and stop their
+/// child with a bounded `SIGTERM`→`SIGKILL` instead of relying on
+/// `kill_on_drop`.
 #[derive(Clone, Debug)]
 pub struct CancelToken {
-    tx: Arc<watch::Sender<bool>>,
-    rx: watch::Receiver<bool>,
+    token: CancellationToken,
 }
 
 impl CancelToken {
     /// A fresh, not-yet-cancelled token.
     pub fn new() -> Self {
-        let (tx, rx) = watch::channel(false);
         Self {
-            tx: Arc::new(tx),
-            rx,
+            token: CancellationToken::new(),
         }
     }
 
     /// Ask the run to stop. Idempotent; later calls are no-ops.
     pub fn cancel(&self) {
-        // No receivers left (the run already finished) is the normal case.
-        let _ = self.tx.send(true);
+        self.token.cancel();
     }
 
     /// Whether cancellation has been requested.
     pub fn is_cancelled(&self) -> bool {
-        *self.rx.borrow()
+        self.token.is_cancelled()
+    }
+
+    /// A clone of the underlying token (the media layer's stop signal).
+    pub fn cancellation_token(&self) -> CancellationToken {
+        self.token.clone()
     }
 
     /// Resolves once cancellation is requested. Awaiting a token that is never
     /// cancelled is intentional for scheduled runs (they only end by returning).
     pub async fn cancelled(&self) {
-        let mut rx = self.rx.clone();
-        if *rx.borrow() {
-            return;
-        }
-        loop {
-            if rx.changed().await.is_err() {
-                // The sender is gone with the run — nothing can cancel it now.
-                return;
-            }
-            if *rx.borrow() {
-                return;
-            }
-        }
+        self.token.cancelled().await;
     }
 }
 
@@ -73,6 +63,7 @@ mod tests {
         assert!(!token.is_cancelled());
         clone.cancel();
         assert!(token.is_cancelled());
+        assert!(token.cancellation_token().is_cancelled());
     }
 
     #[tokio::test]

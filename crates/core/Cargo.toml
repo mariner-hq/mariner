@@ -1,8 +1,9 @@
 [package]
 name = "mariner-core"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [features]
 # Enable this feature when depending on mariner-core from test code in another
@@ -15,6 +16,14 @@ test-utils = [
     "mariner-providers/test-utils",
     "mariner-media/test-utils",
     "mariner-db/test-utils",
+]
+# Optional OTLP trace export. Off by default: the three OTel crates below are
+# optional, so a default build neither compiles nor links them. See
+# docs/telemetry.md for the cost and configuration.
+telemetry = [
+    "dep:opentelemetry",
+    "dep:opentelemetry_sdk",
+    "dep:opentelemetry-otlp",
 ]
 
 [dependencies]
@@ -30,7 +39,11 @@ async-trait = { workspace = true }
 http = { workspace = true }
 libc = { workspace = true }
 openidconnect = { workspace = true }
+opentelemetry = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+opentelemetry-otlp = { workspace = true, optional = true }
 password-hash = "0.5"
+prometheus = { workspace = true }
 rand_core = { version = "0.6", features = ["getrandom"] }
 reqwest = { workspace = true, features = ["json", "rustls-tls"] }
 rusqlite = { workspace = true }
@@ -40,7 +53,7 @@ sqlx = { workspace = true, features = ["json"] }
 tempfile = { workspace = true, optional = true }
 thiserror = { workspace = true }
 futures-util = { workspace = true }
-tokio = { workspace = true, features = ["time", "macros", "process", "sync"] }
+tokio = { workspace = true, features = ["fs", "rt", "time", "macros", "process", "sync"] }
 tokio-util = { workspace = true }
 tracing = { workspace = true }
 toml = { workspace = true }
@@ -50,11 +63,11 @@ uuid = { workspace = true, features = ["v4", "v7"] }
 mariner-providers = { path = "../providers", features = ["test-utils"] }
 mariner-db = { path = "../db", features = ["test-utils"] }
 mariner-media = { path = "../media", features = ["test-utils"] }
+proptest = { workspace = true }
 sqlx = { workspace = true, features = ["migrate", "macros"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros"] }
 wiremock = { workspace = true }
-filetime = { workspace = true }
 
 [lints]
 workspace = true

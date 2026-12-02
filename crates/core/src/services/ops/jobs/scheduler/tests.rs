@@ -2,14 +2,14 @@
 
 use super::builtins::{db_maintenance_job, session_cleanup_job};
 use super::engine::{next_daily, validate_schedule};
-use super::{next_run_after, SchedulerService};
+use super::{SchedulerService, next_run_after};
+use crate::ScheduledTaskId;
 use crate::services::ops::jobs::{
     CancelToken, ExecutorRegistry, Job, JobContext, JobError, JobExecutor, JobOrigin, JobOutcome,
     ProgressReporter,
 };
 use crate::services::{AuthService, DbMaintenance};
 use crate::test_support::{now_secs, seed_user, test_db};
-use crate::ScheduledTaskId;
 use mariner_db::models::scheduled_task::{self, ScheduleSpec};
 use mariner_db::models::session::{self, NewSession};
 use std::collections::HashMap;
@@ -59,23 +59,27 @@ fn weekly_lands_on_the_target_weekday() {
 
 #[test]
 fn validate_rejects_out_of_range_clock_values() {
-    assert!(validate_schedule(
-        "stub",
-        &ScheduleSpec::Daily {
-            hour: 24,
-            minute: 0
-        }
-    )
-    .is_err());
-    assert!(validate_schedule(
-        "stub",
-        &ScheduleSpec::Weekly {
-            weekday: 7,
-            hour: 0,
-            minute: 0
-        }
-    )
-    .is_err());
+    assert!(
+        validate_schedule(
+            "stub",
+            &ScheduleSpec::Daily {
+                hour: 24,
+                minute: 0
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        validate_schedule(
+            "stub",
+            &ScheduleSpec::Weekly {
+                weekday: 7,
+                hour: 0,
+                minute: 0
+            }
+        )
+        .is_err()
+    );
     assert!(validate_schedule("stub", &ScheduleSpec::Daily { hour: 4, minute: 0 }).is_ok());
     assert!(validate_schedule("stub", &ScheduleSpec::Interval { seconds: 30 }).is_err());
 }
@@ -148,14 +152,18 @@ async fn session_cleanup_removes_only_expired_sessions() {
         Some("removed 1 expired sessions")
     );
 
-    assert!(session::find_by_token(&db.pool, "expired")
-        .await
-        .expect("find expired")
-        .is_none());
-    assert!(session::find_by_token(&db.pool, "live")
-        .await
-        .expect("find live")
-        .is_some());
+    assert!(
+        session::find_by_token(&db.pool, "expired")
+            .await
+            .expect("find expired")
+            .is_none()
+    );
+    assert!(
+        session::find_by_token(&db.pool, "live")
+            .await
+            .expect("find live")
+            .is_some()
+    );
 }
 
 #[tokio::test]

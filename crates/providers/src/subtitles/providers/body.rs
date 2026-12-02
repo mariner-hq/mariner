@@ -16,10 +16,10 @@ pub(crate) async fn read_capped(
     mut resp: reqwest::Response,
     cap: usize,
 ) -> Result<Vec<u8>, SubtitleProviderError> {
-    if let Some(len) = resp.content_length() {
-        if len as usize > cap {
-            return Err(exceeds_cap());
-        }
+    if let Some(len) = resp.content_length()
+        && len as usize > cap
+    {
+        return Err(exceeds_cap());
     }
     let mut out: Vec<u8> = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(map_reqwest)? {

@@ -17,9 +17,10 @@
 #   --serial              run gates one at a time (default is parallel where safe)
 #   --list                print the gates that would run, then exit
 #
-# Gate names: rust-check, rust-fmt, rust-clippy, rust-test, guards,
-#             crate-graph, web-typecheck, web-lint, web-test, web-build,
-#             openapi-drift
+# Gate names: rust-check, rust-fmt, rust-clippy, rust-test, rust-nextest,
+#             sqlx-offline, migration-schema, guards, crate-graph,
+#             web-typecheck, web-lint, web-test, web-build, openapi-drift,
+#             otel-feature-matrix
 set -euo pipefail
 
 . "$(dirname "$0")/verify/lib.sh"
@@ -53,9 +54,21 @@ if ! git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1; then
   exit 2
 fi
 
-ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test crate-graph \
-           openapi-drift rust-coverage web-typecheck web-lint web-test \
-           web-build web-coverage)
+ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test rust-nextest sqlx-offline migration-schema crate-graph \
+           deny audit openapi-drift rust-coverage otel-feature-matrix \
+           web-typecheck web-lint web-test web-build web-coverage)
+
+# The plain Rust test gate: nextest when it is installed (fast, one process per
+# test, every failure in one pass), cargo test otherwise. `--all` and CI run the
+# coverage gate instead, which picks the same runner internally -- the suite is
+# never executed twice (ADR-032).
+test_gate() {
+  if command -v cargo-nextest >/dev/null 2>&1; then
+    echo rust-nextest
+  else
+    echo rust-test
+  fi
+}
 
 valid_gate() {
   local candidate="$1" gate
@@ -107,10 +120,15 @@ else
     add_gate rust-check
     add_gate rust-fmt
     add_gate rust-clippy
-    [ "$FULL" = "0" ] && add_gate rust-test
+    add_gate sqlx-offline
+    add_gate migration-schema
+    add_gate deny
+    add_gate audit
+    [ "$FULL" = "0" ] && add_gate "$(test_gate)"
     add_gate crate-graph
   fi
   if [ "$FULL" = "1" ]; then add_gate rust-coverage; fi
+  if [ "$FULL" = "1" ] && [ "$HAS_RUST" = "1" ]; then add_gate otel-feature-matrix; fi
   if [ "$HAS_BRIDGE" = "1" ]; then add_gate openapi-drift; fi
   if [ "$HAS_WEB" = "1" ] || [ "$HAS_WEB_LITE" = "1" ]; then
     add_gate web-typecheck
@@ -134,7 +152,7 @@ if [ -n "$SKIP" ]; then
   gates=("${kept[@]}")
   if [ "$FULL" = "1" ]; then
     printf '%s\n' "${gates[@]}" | grep -qx 'rust-coverage' || {
-      [ "$HAS_RUST" = "1" ] && gates+=(rust-test)
+      [ "$HAS_RUST" = "1" ] && gates+=("$(test_gate)")
     }
     if [ "$HAS_WEB" = "1" ]; then
       printf '%s\n' "${gates[@]}" | grep -qx 'web-coverage' || gates+=(web-test)
@@ -180,7 +198,7 @@ run_gate() {
 
 # Cargo gates share one target-directory lock, so they run in a fixed order;
 # everything that does not need cargo runs in parallel with that chain.
-CARGO_GATES="rust-check rust-fmt rust-clippy rust-test openapi-drift rust-coverage"
+CARGO_GATES="rust-check rust-fmt rust-clippy rust-test rust-nextest sqlx-offline openapi-drift rust-coverage"
 is_cargo_gate() {
   case " $CARGO_GATES " in *" $1 "*) return 0 ;; *) return 1 ;; esac
 }

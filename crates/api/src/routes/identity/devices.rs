@@ -7,7 +7,7 @@
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -190,8 +190,8 @@ mod tests {
     use super::*;
     use crate::test_helpers::{authenticated_test_state, body_json};
     use axum::body::Body;
-    use axum::http::header;
     use axum::http::Request;
+    use axum::http::header;
     use tower::util::ServiceExt;
 
     fn test_app(state: crate::AppState) -> axum::Router {
@@ -205,10 +205,10 @@ mod tests {
         for value in res.headers().get_all(header::SET_COOKIE) {
             let text = value.to_str().ok()?;
             for pair in text.split(';') {
-                if let Some((k, v)) = pair.trim().split_once('=') {
-                    if k == name {
-                        return Some(v.to_owned());
-                    }
+                if let Some((k, v)) = pair.trim().split_once('=')
+                    && k == name
+                {
+                    return Some(v.to_owned());
                 }
             }
         }

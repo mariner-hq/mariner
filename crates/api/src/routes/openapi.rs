@@ -9,8 +9,8 @@ use axum::{Json, Router};
 use serde_json::Value;
 use utoipa::OpenApi;
 
-use crate::error::ApiError;
 use crate::ApiDoc;
+use crate::error::ApiError;
 
 /// Routes for the raw-spec resource.
 pub fn router() -> Router<crate::AppState> {

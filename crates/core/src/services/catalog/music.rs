@@ -6,8 +6,8 @@
 //! enrich through the same batch path as every other item-returning endpoint.
 
 use crate::parental::ContentRestriction;
-use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
+use crate::services::browse::{PaginatedItemsResult, enrich_items};
 use crate::{AlbumId, ArtistId, LibraryId, UserId};
 use mariner_db::models::album::{self, Album};
 use mariner_db::models::artist::{self, Artist};
@@ -121,6 +121,7 @@ impl MusicService {
             total,
             offset,
             limit,
+            next_cursor: None,
         })
     }
 
@@ -182,6 +183,7 @@ impl MusicService {
             total,
             offset,
             limit,
+            next_cursor: None,
         })
     }
 }
@@ -190,8 +192,8 @@ impl MusicService {
 mod tests {
     use super::*;
     use crate::test_support;
-    use mariner_db::models::error::ModelError;
     use mariner_db::models::LibraryType;
+    use mariner_db::models::error::ModelError;
 
     /// Seed a music library with one artist → one album → one track, and
     /// return their ids.

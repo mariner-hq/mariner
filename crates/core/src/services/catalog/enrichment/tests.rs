@@ -3,14 +3,14 @@ use crate::events::{DomainEvent, EventSubscriber};
 use crate::test_support;
 use mariner_db::models::media_item;
 use mariner_db::models::{self, genre, person};
-use mariner_db::models::{library, PipelineStatus};
+use mariner_db::models::{PipelineStatus, library};
 use mariner_providers::gateway::Gateway;
 use mariner_providers::{
     MatchProvider, ProviderCastMember, ProviderCrewMember, ProviderMediaType, ProviderMetadata,
     ProviderSearchResult, ProviderSeason, RateLimit, StubProvider,
 };
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use tempfile::TempDir;
 
@@ -2102,8 +2102,8 @@ async fn enqueued_total_stays_stable_in_progress_events() {
         if tokio::time::Instant::now() > deadline {
             let totals = captured.lock().unwrap();
             panic!(
-                    "events never reached total={expected_total} within 5s; captured totals: {totals:?}"
-                );
+                "events never reached total={expected_total} within 5s; captured totals: {totals:?}"
+            );
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -2249,8 +2249,8 @@ async fn show_tasks_do_not_inflate_item_progress() {
         }
         if tokio::time::Instant::now() > deadline {
             panic!(
-                    "progress never reached done=2 (got {done}) or show never enriched (poster={show_enriched})"
-                );
+                "progress never reached done=2 (got {done}) or show never enriched (poster={show_enriched})"
+            );
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -3327,9 +3327,11 @@ async fn two_shows_in_one_library_with_same_episode_numbers_never_cross_write() 
         !ids_a.iter().any(|r| r.provider_key == "beta-ep-1"),
         "ep A must NOT carry beta-ep-1 (cross-show write)"
     );
-    assert!(ids_a
-        .iter()
-        .any(|r| r.provider == "imdb" && r.provider_key == "tt1111111"));
+    assert!(
+        ids_a
+            .iter()
+            .any(|r| r.provider == "imdb" && r.provider_key == "tt1111111")
+    );
     assert!(
         !ids_a.iter().any(|r| r.provider_key == "tt2222222"),
         "ep A must NOT carry Beta's IMDb id"
@@ -3350,9 +3352,11 @@ async fn two_shows_in_one_library_with_same_episode_numbers_never_cross_write() 
         !ids_b.iter().any(|r| r.provider_key == "alpha-ep-1"),
         "ep B must NOT carry alpha-ep-1 (cross-show write)"
     );
-    assert!(ids_b
-        .iter()
-        .any(|r| r.provider == "imdb" && r.provider_key == "tt2222222"));
+    assert!(
+        ids_b
+            .iter()
+            .any(|r| r.provider == "imdb" && r.provider_key == "tt2222222")
+    );
     assert!(
         !ids_b.iter().any(|r| r.provider_key == "tt1111111"),
         "ep B must NOT carry Alpha's IMDb id"

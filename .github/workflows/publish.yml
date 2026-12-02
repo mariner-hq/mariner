@@ -18,6 +18,32 @@
 # GHCR auth uses the built-in GITHUB_TOKEN (packages: write on this repo).
 # The image lives in the mariner-hq org, so the org's GITHUB_TOKEN scope
 # covers pushing ghcr.io/mariner-hq/mariner-app.
+#
+# Release integrity (ADR-104, docs/deployment.md §"Release integrity"):
+#   - `sbom` generates CycloneDX SBOMs with cargo-cyclonedx via
+#     `scripts/sbom.sh`; they are workflow artifacts on every run and GitHub
+#     release assets on `vX.Y.Z` tags.
+#   - `image-scan` runs trivy against the pushed digest and fails on
+#     CRITICAL/HIGH with an available fix. Accepted findings live in
+#     `.trivyignore.yaml` (per-CVE, with a reason and expiry) — never widen
+#     the severity filter or set `ignore-unfixed` to go green.
+#   - `sign-image` signs the image digest with Sigstore cosign **keyless**
+#     (GitHub OIDC, `id-token: write`) and attests the SBOM to it; `release`
+#     adds SHA-256 checksums and keyless blob signatures for the files.
+#
+# Pinning: the release-integrity actions added here (trivy, cosign) and the
+# SBOM toolchain action are pinned to full commit SHAs with the release tag in
+# a trailing comment; CLI tools are pinned by version (cargo-cyclonedx 0.5.10,
+# trivy v0.70.0 via the pinned action). Bump them deliberately, never to a
+# branch. The pre-existing Docker actions keep their `@vN` pins; converting
+# the older steps to SHAs is follow-up work (ADR-104, Consequences).
+#
+# Multi-arch is deliberately NOT enabled: an arm64 image needs an arm64
+# `mariner-ffmpeg` artifact, which the ffmpeg repo does not publish yet.
+# Add `platforms: linux/amd64,linux/arm64` only once that artifact exists
+# (ADR-104 §6; docs/deployment.md §"Multi-arch — gated on the ffmpeg
+# artifact"). `scripts/adr/guards/adr-104.sh` fails the build if `platforms:`
+# appears before then.
 
 name: Publish Mariner Image
 
@@ -27,13 +53,23 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# Least privilege at the workflow level: no job inherits a write scope it
+# does not use. Each job opts in below.
 permissions:
   contents: read
-  packages: write
+
+env:
+  IMAGE: ghcr.io/mariner-hq/mariner-app
 
 jobs:
   build-and-push:
+    name: Build & push
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -52,7 +88,7 @@ jobs:
         id: tags
         run: |
           COMMIT_SHA=$(git rev-parse --short HEAD)
-          BASE_IMAGE="ghcr.io/mariner-hq/mariner-app"
+          BASE_IMAGE="${{ env.IMAGE }}"
 
           # Always: <sha> + latest.
           TAGS="$BASE_IMAGE:$COMMIT_SHA,$BASE_IMAGE:latest"
@@ -68,6 +104,7 @@ jobs:
           echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
 
       - name: Build & Push Docker Image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -75,3 +112,200 @@ jobs:
           tags: ${{ steps.tags.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  sbom:
+    name: SBOM — CycloneDX inventory
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Install cargo-cyclonedx (pinned)
+        run: cargo install cargo-cyclonedx --version 0.5.10 --locked
+
+      - name: Generate SBOMs
+        run: bash scripts/sbom.sh
+
+      - name: Upload SBOM artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: dist/sbom/
+          if-no-files-found: error
+          retention-days: 90
+
+  image-scan:
+    name: Container — CVE scan + image SBOM
+    needs: [build-and-push]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # pull the (private) GHCR image
+    steps:
+      - name: Checkout (for the trivy allowlist)
+        uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The gate: CRITICAL/HIGH findings that have a fix fail the workflow.
+      # `ignore-unfixed: true` is the documented default -- an advisory the
+      # base image cannot patch yet cannot be fixed by a Mariner commit, and
+      # gating on it would make every publish red. Accepted findings go in
+      # `.trivyignore.yaml` with a reason and an expiry date.
+      - name: Scan image (gate)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}@${{ needs.build-and-push.outputs.digest }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          format: table
+          exit-code: "1"
+
+      # Always produce the machine-readable record, even when the gate fails:
+      # a failed publish must leave the evidence behind. (The gate prints the
+      # human-readable table to the run log; this file is the audit trail.)
+      - name: Image SBOM (CycloneDX, carries the vulnerability record)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}@${{ needs.build-and-push.outputs.digest }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          format: cyclonedx
+          output: trivy-image.cdx.json
+          exit-code: "0"
+
+      - name: Upload scan artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: container-scan
+          path: trivy-image.cdx.json
+          if-no-files-found: warn
+          retention-days: 90
+
+  sign-image:
+    name: Sign image + attest SBOM (cosign keyless)
+    needs: [build-and-push, image-scan, sbom]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push the signature/attestation to GHCR
+      id-token: write # keyless: Fulcio cert minted from the GitHub OIDC token
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Download SBOM artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: sbom
+          path: dist/sbom
+
+      - name: Sign the image digest
+        env:
+          DIGEST: ${{ needs.build-and-push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Attest the SBOM to the image
+        env:
+          DIGEST: ${{ needs.build-and-push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          VERSION="$(cat dist/sbom/version.txt)"
+          cosign attest --yes --type cyclonedx \
+            --predicate "dist/sbom/mariner-${VERSION}.cdx.json" \
+            "${IMAGE}@${DIGEST}"
+
+  release:
+    name: Release assets — checksums, signatures, upload
+    # Release assets only exist for a version tag; main builds keep the
+    # workflow artifacts (90 days) instead of creating a release.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-and-push, image-scan, sbom, sign-image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create/append the GitHub release
+      id-token: write # keyless blob signatures
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Download SBOM artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: sbom
+          path: dist/sbom
+
+      - name: Verify SBOM checksums
+        working-directory: dist/sbom
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Sign SBOM files (keyless blob signatures)
+        working-directory: dist/sbom
+        run: |
+          set -euo pipefail
+          VERSION="$(cat version.txt)"
+          cosign sign-blob --yes \
+            --bundle "mariner-${VERSION}.cdx.json.bundle" \
+            "mariner-${VERSION}.cdx.json"
+          cosign sign-blob --yes \
+            --bundle "mariner-${VERSION}-workspace.tar.gz.bundle" \
+            "mariner-${VERSION}-workspace.tar.gz"
+
+      - name: Publish release notes + assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+
+          # Curated notes come from CHANGELOG.md when the tag's section
+          # exists; otherwise fall back to GitHub's generated notes so the
+          # release never blocks on a missing changelog entry.
+          NOTES="$(awk -v heading="## [${VERSION}]" '
+            index($0, heading) == 1 { capture = 1; next }
+            capture && /^## \[/ { exit }
+            capture { print }
+          ' CHANGELOG.md)"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; uploading assets."
+          elif [ -n "$NOTES" ]; then
+            gh release create "$TAG" --title "Mariner ${TAG}" --notes "$NOTES"
+          else
+            echo "::warning::CHANGELOG.md has no '## [${VERSION}]' section; using generated notes."
+            gh release create "$TAG" --title "Mariner ${TAG}" --generate-notes
+          fi
+
+          # SBOMs, checksums, and their signatures. Release tarballs are still
+          # produced by `scripts/release.sh` (ADR-029) and uploaded by the
+          # maintainer; this step never touches them.
+          gh release upload "$TAG" dist/sbom/* --clobber

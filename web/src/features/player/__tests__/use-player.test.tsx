@@ -444,9 +444,11 @@ describe("PlayerProvider", () => {
     unmount();
 
     await waitFor(() =>
-      expect(api("streaming.hls.deleteById.delete")).toHaveBeenCalledWith("sess-1", {
-        keepalive: true,
-      }),
+      expect(api("streaming.hls.deleteById.delete")).toHaveBeenCalledWith(
+        "sess-1",
+        expect.objectContaining({ client_session_id: expect.any(String) }),
+        { keepalive: true },
+      ),
     );
   });
 
@@ -460,9 +462,11 @@ describe("PlayerProvider", () => {
     fireEvent(window, new Event("pagehide"));
 
     await waitFor(() =>
-      expect(api("streaming.hls.deleteById.delete")).toHaveBeenCalledWith("sess-1", {
-        keepalive: true,
-      }),
+      expect(api("streaming.hls.deleteById.delete")).toHaveBeenCalledWith(
+        "sess-1",
+        expect.objectContaining({ client_session_id: expect.any(String) }),
+        { keepalive: true },
+      ),
     );
   });
 
@@ -952,9 +956,11 @@ describe("PlayerProvider", () => {
       ),
     );
     await waitFor(() =>
-      expect(api("streaming.hls.deleteById.delete")).toHaveBeenCalledWith("sess-1", {
-        keepalive: true,
-      }),
+      expect(api("streaming.hls.deleteById.delete")).toHaveBeenCalledWith(
+        "sess-1",
+        expect.objectContaining({ client_session_id: expect.any(String) }),
+        { keepalive: true },
+      ),
     );
   });
 

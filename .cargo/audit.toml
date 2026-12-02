@@ -1,0 +1,9 @@
+# cargo-audit configuration.
+#
+# RUSTSEC-2023-0071 (rsa 0.9 "Marvin" private-key timing side channel) is
+# transitive through openidconnect 4.x, which pins rsa ^0.9. Mariner uses the
+# rsa crate only for public-key JWT *verification* via the OIDC client; the
+# vulnerable private-key decryption path is not exercised. Revisit when
+# openidconnect supports rsa 0.10, or when a provider needs RSA decryption.
+[advisories]
+ignore = ["RUSTSEC-2023-0071"]

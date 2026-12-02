@@ -1,0 +1,24 @@
+{
+  "name": "mariner-load",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Operator load harness for a running Mariner instance (zero runtime deps)",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "check": "node check.mjs",
+    "test": "node --test test/*.test.mjs",
+    "discover": "node run.mjs discover --config config.json",
+    "dry-run": "node run.mjs mixed --config config.json --dry-run",
+    "mixed": "node run.mjs mixed --config config.json",
+    "direct": "node run.mjs direct --config config.json",
+    "remux": "node run.mjs remux --config config.json",
+    "hls": "node run.mjs hls --config config.json",
+    "seek": "node run.mjs seek --config config.json",
+    "browse": "node run.mjs browse --config config.json",
+    "search": "node run.mjs search --config config.json",
+    "jobs": "node run.mjs jobs --config config.json --allow-writes"
+  }
+}

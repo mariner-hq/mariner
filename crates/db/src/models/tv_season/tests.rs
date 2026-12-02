@@ -4,7 +4,7 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use super::*;
-use crate::models::{tv_show, LibraryType, NewTvShow};
+use crate::models::{LibraryType, NewTvShow, tv_show};
 use crate::test_support;
 use crate::{SeasonId, ShowId};
 

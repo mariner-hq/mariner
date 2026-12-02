@@ -467,7 +467,13 @@ async fn oidc_callback(
     // CSRF: compare the OIDC `state` param against the CSRF cookie set by oidc_login.
     let state_param = params.get("state").cloned().unwrap_or_default();
     let csrf_cookie = extract_cookie_value(&headers, OIDC_CSRF_COOKIE).unwrap_or_default();
-    if state_param != csrf_cookie || state_param.is_empty() {
+    use subtle::ConstantTimeEq;
+    let state_matches = state_param
+        .as_bytes()
+        .ct_eq(csrf_cookie.as_bytes())
+        .unwrap_u8()
+        == 1;
+    if state_param.is_empty() || !state_matches {
         return Err(ApiError::BadRequest("CSRF token mismatch".into()));
     }
 
@@ -536,10 +542,11 @@ fn extract_cookie_value(headers: &axum::http::HeaderMap, name: &str) -> Option<S
     let cookie_header = headers.get("cookie")?.to_str().ok()?;
     for pair in cookie_header.split(';') {
         let pair = pair.trim();
-        if let Some((key, value)) = pair.split_once('=') {
-            if key.trim() == name && !value.trim().is_empty() {
-                return Some(value.trim().to_owned());
-            }
+        if let Some((key, value)) = pair.split_once('=')
+            && key.trim() == name
+            && !value.trim().is_empty()
+        {
+            return Some(value.trim().to_owned());
         }
     }
     None

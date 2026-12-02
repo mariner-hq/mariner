@@ -9,8 +9,8 @@ pub mod model;
 pub mod repo;
 
 pub use model::{
-    aggregate, normalize, provider_scale, provider_weight, scores_from_provider_metadata,
-    validate_score, NewProviderScore, ProviderScore, ScoreEntity, ScoreMetric, ScoreSample,
+    NewProviderScore, ProviderScore, ScoreEntity, ScoreMetric, ScoreSample, aggregate, normalize,
+    provider_scale, provider_weight, scores_from_provider_metadata, validate_score,
 };
 pub use repo::{delete_for_entity, find_for_entity};
 

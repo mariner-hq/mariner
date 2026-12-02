@@ -6,7 +6,7 @@
 use crate::error::ApiError;
 use crate::routes::content_disposition;
 use axum::body::Body;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use mariner_core::services::stream::{ByteRange, ParseRangeResult, StreamService};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};

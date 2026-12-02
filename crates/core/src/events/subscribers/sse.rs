@@ -11,22 +11,22 @@
 //! build on.
 
 use crate::event_subscribers::serialize_event;
-use crate::events::{DomainEvent, EventSubscriber};
+use crate::events::{DomainEvent, EventEnvelope, EventSubscriber};
 use async_trait::async_trait;
 
 /// Broadcast capacity — slow clients that lag beyond this many events get
 /// `RecvError::Lagged` and the SSE stream ends, prompting a reconnect.
 pub const SSE_CHANNEL_CAPACITY: usize = 1024;
 
-/// Pushes `(event_name, payload_json)` pairs onto a broadcast channel.
+/// Pushes serialized [`EventEnvelope`]s onto a broadcast channel.
 #[derive(Clone)]
 pub struct SseSubscriber {
-    tx: tokio::sync::broadcast::Sender<(String, String)>,
+    tx: tokio::sync::broadcast::Sender<EventEnvelope>,
 }
 
 impl SseSubscriber {
     /// Create a subscriber bound to the shared broadcast channel.
-    pub fn new(tx: tokio::sync::broadcast::Sender<(String, String)>) -> Self {
+    pub fn new(tx: tokio::sync::broadcast::Sender<EventEnvelope>) -> Self {
         Self { tx }
     }
 }
@@ -43,8 +43,10 @@ impl EventSubscriber for SseSubscriber {
         };
         // No receivers → send fails with a SendError; that is the normal
         // "nobody is listening" case, not an error worth logging.
-        let _ = self
-            .tx
-            .send((event.event_name().to_owned(), payload.to_string()));
+        let _ = self.tx.send(EventEnvelope::new(
+            event.event_name(),
+            event.audience(),
+            payload.to_string(),
+        ));
     }
 }

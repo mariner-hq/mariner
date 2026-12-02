@@ -3,7 +3,8 @@
 //! It shares the engine state through
 //! `pub(super)` fields and never touches the dispatcher.
 
-use super::engine::{EnqueueOutcome, EnqueueRequest, QueueError, QueueService, MAX_QUEUED_JOBS};
+use super::engine::{EnqueueOutcome, EnqueueRequest, MAX_QUEUED_JOBS, QueueError, QueueService};
+use super::notify;
 use crate::{JobId, JobStatus, UserId, WaitingReason};
 use mariner_db::models::job::{self, Job as JobRow, JobFilter, JobRun, NewJob};
 
@@ -42,15 +43,15 @@ impl QueueService {
         }
         let wa = self.wa()?;
 
-        if let Some(key) = request.dedupe_key.as_deref() {
-            if let Some(existing) = job::find_active_by_dedupe_key(&self.pool, key).await? {
-                // Coalescing is owner-scoped: never hand one account another
-                // account's job row.
-                if existing.owner_user_id != request.owner_user_id {
-                    return Err(QueueError::OwnerMismatch);
-                }
-                return Ok(EnqueueOutcome::Existing(existing));
+        if let Some(key) = request.dedupe_key.as_deref()
+            && let Some(existing) = job::find_active_by_dedupe_key(&self.pool, key).await?
+        {
+            // Coalescing is owner-scoped: never hand one account another
+            // account's job row.
+            if existing.owner_user_id != request.owner_user_id {
+                return Err(QueueError::OwnerMismatch);
             }
+            return Ok(EnqueueOutcome::Existing(existing));
         }
 
         let queued = job::queued_stats(&self.pool).await?.queued;
@@ -76,13 +77,13 @@ impl QueueService {
             Ok(job) => job,
             // A racing enqueue won the dedupe key — return its job.
             Err(error) => {
-                if let Some(key) = new.dedupe_key.as_deref() {
-                    if let Some(existing) = job::find_active_by_dedupe_key(&self.pool, key).await? {
-                        if existing.owner_user_id == new.owner_user_id {
-                            return Ok(EnqueueOutcome::Existing(existing));
-                        }
-                        return Err(QueueError::OwnerMismatch);
+                if let Some(key) = new.dedupe_key.as_deref()
+                    && let Some(existing) = job::find_active_by_dedupe_key(&self.pool, key).await?
+                {
+                    if existing.owner_user_id == new.owner_user_id {
+                        return Ok(EnqueueOutcome::Existing(existing));
                     }
+                    return Err(QueueError::OwnerMismatch);
                 }
                 return Err(error.into());
             }
@@ -93,12 +94,19 @@ impl QueueService {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .contains_key(job.kind.as_str());
+        let mut event = notify::from_row(&job);
         if is_parked {
-            let _ = job::set_waiting_reason(wa, &job.id, Some(WaitingReason::PlaybackActive), now)
-                .await;
+            let reason = WaitingReason::PlaybackActive;
+            if job::set_waiting_reason(wa, &job.id, Some(reason), now)
+                .await
+                .unwrap_or(false)
+            {
+                event.waiting_reason = Some(reason);
+            }
         }
         self.refresh_signal().await;
         self.notify.notify_one();
+        self.emit_job_updated(event).await;
         Ok(EnqueueOutcome::Created(job))
     }
 
@@ -167,10 +175,11 @@ impl QueueService {
     ) -> Result<JobRow, QueueError> {
         // Read first: a missing job is a 404 even on a misconfigured writer.
         let current = self.get(id).await?;
-        if let Some(viewer) = viewer {
-            if !is_admin && current.owner_user_id.as_ref() != Some(viewer) {
-                return Err(QueueError::NotFound(id.to_string()));
-            }
+        if let Some(viewer) = viewer
+            && !is_admin
+            && current.owner_user_id.as_ref() != Some(viewer)
+        {
+            return Err(QueueError::NotFound(id.to_string()));
         }
         let wa = self.wa()?;
         let now = Self::now();
@@ -190,6 +199,11 @@ impl QueueService {
         }
         let updated = self.get(id).await?;
         self.refresh_signal().await;
+        // A terminal job is left unchanged; a meaningful cancel request (and
+        // the resulting status transition) is announced either way.
+        if current.status.is_active() {
+            self.emit_job_updated(notify::from_row(&updated)).await;
+        }
         Ok(updated)
     }
 
@@ -202,10 +216,11 @@ impl QueueService {
         is_admin: bool,
     ) -> Result<JobRow, QueueError> {
         let current = self.get(id).await?;
-        if let Some(viewer) = viewer {
-            if !is_admin && current.owner_user_id.as_ref() != Some(viewer) {
-                return Err(QueueError::NotFound(id.to_string()));
-            }
+        if let Some(viewer) = viewer
+            && !is_admin
+            && current.owner_user_id.as_ref() != Some(viewer)
+        {
+            return Err(QueueError::NotFound(id.to_string()));
         }
         let queueable = self
             .registry
@@ -225,6 +240,7 @@ impl QueueService {
         let updated = self.get(id).await?;
         self.refresh_signal().await;
         self.notify.notify_one();
+        self.emit_job_updated(notify::from_row(&updated)).await;
         Ok(updated)
     }
 

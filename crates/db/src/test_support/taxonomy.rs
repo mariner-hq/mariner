@@ -1,0 +1,89 @@
+use super::*;
+
+/// Seed a genre with sensible defaults.
+pub async fn seed_genre(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Genre {
+    let now = now_secs();
+    let id = GenreId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::Genres,
+            vec!["id", "name", "created_at", "updated_at"],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(name),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+        )
+        .await
+        .expect("seed_genre: insert must succeed");
+    Genre {
+        id,
+        name: name.to_owned(),
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// Seed a company with sensible defaults.
+pub async fn seed_company(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Company {
+    let now = now_secs();
+    let id = CompanyId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::Companies,
+            vec![
+                "id",
+                "name",
+                "provider_id",
+                "slug",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(name),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+        )
+        .await
+        .expect("seed_company: insert must succeed");
+    Company {
+        id,
+        name: name.to_owned(),
+        provider_id: None,
+        slug: None,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// Seed a media-item/company join row with sensible defaults.
+pub async fn seed_media_item_company(
+    handle: &crate::write_actor::WriteActorHandle,
+    media_item_id: &ItemId,
+    company_id: &CompanyId,
+) -> MediaItemCompanyId {
+    let now = now_secs();
+    let id = MediaItemCompanyId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::MediaItemCompanies,
+            vec!["id", "media_item_id", "company_id", "created_at"],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(media_item_id.to_string()),
+                SqlValue::text(company_id.to_string()),
+                SqlValue::integer(now),
+            ],
+        )
+        .await
+        .expect("seed_media_item_company: insert must succeed");
+    id
+}

@@ -164,7 +164,7 @@ impl SubtitleService {
             SubtitleFormat::Unsupported => {
                 return Err(SubtitleServiceError::DownloadFailed(
                     "unrecognized subtitle format".into(),
-                ))
+                ));
             }
         };
 

@@ -4,7 +4,10 @@
 
 pub mod auth;
 pub mod forwarded;
+pub mod metrics;
 pub mod rate_limit;
+#[cfg(feature = "telemetry")]
+pub mod telemetry;
 
 pub use auth::{AuthUser, OptionalAuthUser};
 pub use forwarded::{ClientHost, ClientIp, ClientScheme, ForwardedHeadersLayer};

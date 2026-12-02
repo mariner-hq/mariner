@@ -2,10 +2,10 @@
 //! dispatches due tasks to their [`super::JobExecutor`]. Owns the single-flight
 //! guard and run-history retention; never owns domain logic.
 
+use crate::services::ServiceError;
 use crate::services::ops::jobs::{
     CancelToken, ExecutorRegistry, JobContext, JobKindInfo, JobOrigin, ProgressReporter,
 };
-use crate::services::ServiceError;
 use crate::util;
 use crate::{LibraryId, ScheduledTaskId, TaskRunId};
 use mariner_db::models::scheduled_task::{
@@ -179,13 +179,13 @@ impl SchedulerService {
             task_id: task.id.to_string(),
         })
         .await;
-        if task.kind == crate::services::schedule::SCAN_KIND {
-            if let Some(library_id) = &task.subject {
-                bus.publish(&crate::events::ScanScheduleUpdated {
-                    library_id: library_id.clone(),
-                })
-                .await;
-            }
+        if task.kind == crate::services::schedule::SCAN_KIND
+            && let Some(library_id) = &task.subject
+        {
+            bus.publish(&crate::events::ScanScheduleUpdated {
+                library_id: library_id.clone(),
+            })
+            .await;
         }
     }
 
@@ -268,32 +268,31 @@ impl SchedulerService {
             })?;
         // A queueable kind must run through the queue; otherwise
         // an operator-triggered run bypasses timeout/cancel/politeness.
-        if let Some(queue) = self.queue.as_ref().and_then(|cell| cell.get()).cloned() {
-            if self
+        if let Some(queue) = self.queue.as_ref().and_then(|cell| cell.get()).cloned()
+            && self
                 .registry
                 .get(&task.kind)
                 .is_some_and(|executor| executor.queue_policy().is_some())
-            {
-                let config =
-                    serde_json::from_str(&task.config).unwrap_or_else(|_| serde_json::json!({}));
-                queue
-                    .enqueue(
-                        super::super::queue::EnqueueRequest::new(task.kind.clone())
-                            .subject(task.subject.clone())
-                            .config(config)
-                            .dedupe_key(Some(format!("run-now:{}", task.id))),
-                    )
-                    .await
-                    .map_err(|e| match e {
-                        crate::services::QueueError::Full => {
-                            ServiceError::Unavailable("the job queue is full".to_owned())
-                        }
-                        other => ServiceError::Repository(
-                            mariner_db::models::ModelError::DatabaseError(other.to_string()),
-                        ),
-                    })?;
-                return Ok(());
-            }
+        {
+            let config =
+                serde_json::from_str(&task.config).unwrap_or_else(|_| serde_json::json!({}));
+            queue
+                .enqueue(
+                    super::super::queue::EnqueueRequest::new(task.kind.clone())
+                        .subject(task.subject.clone())
+                        .config(config)
+                        .dedupe_key(Some(format!("run-now:{}", task.id))),
+                )
+                .await
+                .map_err(|e| match e {
+                    crate::services::QueueError::Full => {
+                        ServiceError::Unavailable("the job queue is full".to_owned())
+                    }
+                    other => ServiceError::Repository(
+                        mariner_db::models::ModelError::DatabaseError(other.to_string()),
+                    ),
+                })?;
+            return Ok(());
         }
         let this = self.clone();
         let slots = Arc::clone(&self.dispatch_slots);
@@ -338,12 +337,11 @@ impl SchedulerService {
                 "task kind '{kind}' requires a subject"
             )));
         }
-        if executor.requires_subject() {
-            if let Some(subject) = subject.as_deref() {
-                LibraryId::parse_str(subject).map_err(|e| {
-                    ServiceError::InvalidInput(format!("invalid task subject: {e}"))
-                })?;
-            }
+        if executor.requires_subject()
+            && let Some(subject) = subject.as_deref()
+        {
+            LibraryId::parse_str(subject)
+                .map_err(|e| ServiceError::InvalidInput(format!("invalid task subject: {e}")))?;
         }
         // A queue-only kind (no default schedule) has no meaningful config
         // outside its caller's payload — scheduling it would enqueue a

@@ -10,7 +10,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-000](000-toolchain-convention.md) | Toolchain convention | process | accepted | `adr-000.sh` |
 | [ADR-001](001-workspace-structure.md) | Workspace structure | backend | amended | `adr-001.sh` |
 | [ADR-002](002-web-framework-axum.md) | Web framework -- Axum | backend | accepted | `adr-002.sh` |
-| [ADR-003](003-database-sqlite-via-sqlx.md) | Database -- SQLite via sqlx | backend | accepted | `adr-003.sh` |
+| [ADR-003](003-database-sqlite-via-sqlx.md) | Database -- SQLite via sqlx | backend | amended | `adr-003.sh`, `sqlx-offline.sh` |
 | [ADR-004](004-direct-play-first-scope.md) | Direct-play-first scope | backend | policy | policy (not machine-enforced) |
 | [ADR-005](005-metadata-providers-as-a-pluggable-interface.md) | Metadata providers as a pluggable interface | backend | amended | `adr-005.sh` |
 | [ADR-006](006-error-handling.md) | Error handling | backend | amended | `adr-006.sh` |
@@ -36,7 +36,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-026](026-constructors-represent-invariants.md) | Constructors represent invariants | backend | policy | policy (not machine-enforced) |
 | [ADR-027](027-services-own-one-business-capability.md) | Services own one business capability | backend | policy | policy (not machine-enforced) |
 | [ADR-028](028-api-documentation-integrity.md) | API documentation integrity | docs | accepted | `openapi-drift.sh`, `adr-028.sh` |
-| [ADR-029](029-release-packaging-two-deliberate-distribution-paths.md) | Release & packaging -- two deliberate distribution paths | release | accepted | `adr-029.sh` |
+| [ADR-029](029-release-packaging-two-deliberate-distribution-paths.md) | Release & packaging -- two deliberate distribution paths | release | amended | `adr-029.sh` |
 | [ADR-030](030-uuid-identifiers-everywhere.md) | UUID identifiers everywhere | backend | amended | `adr-030.sh` |
 | [ADR-031](031-web-ui-react-spa-with-generated-api-types.md) | Web UI --- React SPA with generated API types | frontend | accepted | `openapi-drift.sh`, `adr-031.sh` |
 | [ADR-032](032-monorepo-verification-is-change-scoped.md) | Monorepo verification is change-scoped | process | amended | `adr-032.sh` |
@@ -96,3 +96,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-086](086-share-invite-qr-uses-a-client-side-encoder.md) | The share invite QR uses a client-side encoder | frontend | accepted | `ShareQr.test.tsx` |
 | [ADR-088](088-on-demand-jobs-are-a-persisted-queue.md) | On-demand work is a persisted queue; scheduled tasks are recurrence only | backend | accepted | `tests.rs` |
 | [ADR-089](089-themes-are-declarative-packages.md) | Themes are declarative token-and-layout packages | frontend | accepted | `adr-089.sh`, `theme-package.test.ts` |
+| [ADR-103](103-write-actor-lanes-are-bounded.md) | Write-actor lanes are bounded and producers await | backend | accepted | `tests.rs` |
+| [ADR-104](104-supply-chain-controls-on-release-artifacts.md) | Supply-chain controls on release artifacts | release | accepted | `adr-104.sh` |
+| [ADR-105](105-library-roots-are-read-only-by-default.md) | Library roots are read-only by default | backend | accepted | `adr-105.sh` |
+| [ADR-106](106-sse-is-the-viewer-scoped-event-transport.md) | SSE is the viewer-scoped event transport | backend | accepted | `mod.rs`, `serialization.rs`, `events.rs` |

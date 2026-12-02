@@ -158,7 +158,7 @@ pub struct Party {
     /// end the old session and mint over each other.
     pub(super) session_op: Arc<Mutex<()>>,
     pub created_at: Instant,
-    pub(super) tx: broadcast::Sender<(String, String)>,
+    pub(super) tx: broadcast::Sender<EventEnvelope>,
 }
 
 // ---------------------------------------------------------------------------

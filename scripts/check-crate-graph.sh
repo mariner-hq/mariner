@@ -31,6 +31,7 @@ ALLOWED = {
     "mariner-bench":     {"mariner-core", "mariner-db", "mariner-types",
                           "mariner-providers", "mariner-media", "mariner-markers",
                           "mariner-naming"},
+    "mariner-chaos":     {"mariner-core", "mariner-db"},
 }
 
 meta = json.loads(subprocess.run(

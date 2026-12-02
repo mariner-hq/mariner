@@ -16,8 +16,8 @@ use crate::events::{DomainEvent, EventSubscriber};
 use crate::services::ActivityFeedService;
 use async_trait::async_trait;
 use serde_json::Value;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Bounded decoupling channel between `handle` and the DB worker — a
 /// stalled worker drops the newest entries instead of letting memory grow
@@ -100,8 +100,12 @@ impl Clone for ActivityFeedSubscriber {
 
 #[async_trait]
 impl EventSubscriber for ActivityFeedSubscriber {
-    fn interested_in(&self, _event: &dyn DomainEvent) -> bool {
-        true
+    fn interested_in(&self, event: &dyn DomainEvent) -> bool {
+        // Per-second live hints are not audit facts. Persisting them would
+        // flood the admin-visible feed (a 30-minute preparation alone is
+        // ~1 800 rows) and evict real audit history from the 10k cap. The
+        // terminal event for the same job/download is still recorded.
+        !crate::events::is_transient(event)
     }
 
     async fn handle(&self, event: &dyn DomainEvent) {

@@ -1,26 +1,27 @@
-//! Admin aggregate endpoints — duplicates, media health, and the manual
-//! metadata-resolve flow (health page's needs-review / missing-metadata fix).
+//! Admin aggregate endpoints — duplicates, media health, the manual
+//! metadata-resolve flow (health page's needs-review / missing-metadata fix),
+//! and the active-playback-session inspector.
 //!
 //! Everything here is computed from real state on demand; nothing is stored
 //! or fabricated.
 
 use crate::error::ApiError;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{
-    ApplyShowMetadataResponse, BucketSplitResponse, DuplicateGroupResponse,
+    ActiveSessionsResponse, ApplyShowMetadataResponse, BucketSplitResponse, DuplicateGroupResponse,
     DuplicateResolutionAction, DuplicateResolutionResponse, HealthGroupResponse,
-    HealthItemResponse, HealthReason, HealthReportResponse, LibraryPipelineStatusResponse,
-    MetadataCandidateResponse, MetadataHealthGroupResponse, MetadataHealthItemResponse,
-    MetadataProviderDefaults, MetadataProvidersResponse, MissingMetadataResponse,
-    NeedsReviewPageResponse, ProviderApplyRequest, ProviderSearchRequest, ResolveDuplicatesRequest,
-    TrickplayGenerateResponse, UndoDuplicateResolutionRequest,
+    HealthItemResponse, HealthReason, HealthReportResponse, LibraryMountsResponse,
+    LibraryPipelineStatusResponse, MetadataCandidateResponse, MetadataHealthGroupResponse,
+    MetadataHealthItemResponse, MetadataProviderDefaults, MetadataProvidersResponse,
+    MissingMetadataResponse, NeedsReviewPageResponse, ProviderApplyRequest, ProviderSearchRequest,
+    ResolveDuplicatesRequest, TrickplayGenerateResponse, UndoDuplicateResolutionRequest,
 };
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use mariner_core::services::{
     DuplicateService, EnrichmentService, NeedsReviewKind, ResolveDuplicates, ServiceError,
-    TrickplayService,
+    SessionDiagnosticsService, TrickplayService,
 };
 use mariner_core::{DuplicateAction, ItemId, LibraryId, ShowId};
 use serde::Deserialize;
@@ -33,6 +34,7 @@ use crate::error::ErrorBody;
 /// Routes for `/api/v1/admin/*`.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
+        .route("/api/v1/admin/sessions", get(list_active_sessions))
         .route("/api/v1/admin/duplicates", get(get_duplicates))
         .route("/api/v1/admin/duplicates/resolve", post(resolve_duplicates))
         .route(
@@ -44,6 +46,7 @@ pub fn router() -> Router<crate::AppState> {
             post(undo_duplicate_resolution),
         )
         .route("/api/v1/admin/health", get(get_health))
+        .route("/api/v1/admin/library-mounts", get(get_library_mounts))
         .route("/api/v1/admin/needs-review", get(get_needs_review))
         .route(
             "/api/v1/admin/metadata/providers",
@@ -85,6 +88,39 @@ const TRICKPLAY_PASS_BATCH: i64 = 500;
 /// Upper bound on members resolved in one request — matches the group-member
 /// cap so a single admin action can never drive an unbounded delete loop.
 const MAX_RESOLVE_IDS: usize = 1_000;
+
+/// Active playback sessions — the admin's "what is this session doing, and
+/// why?" view.
+///
+/// Read-only: every field is copied from state the serving services already
+/// own (the HLS session registry and the remux in-flight map), enriched with
+/// the item/show/library names. The list is bounded (50 sessions, most recent
+/// activity first) and never carries a share token, a raw filesystem path, or
+/// credential material.
+///
+/// Covered: live HLS transcode sessions and in-flight remux jobs. Not
+/// covered: direct play and HTTP transcode `/stream` requests (stateless
+/// request/response streams with no server-side session) and offline downloads
+/// (persisted rows served by `GET /api/v1/admin/downloads`). The response's
+/// `coverage` block states this explicitly.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/sessions",
+    tag = "admin",
+    responses(
+        (status = 200, description = "Bounded list of active playback sessions", body = ActiveSessionsResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+    )
+)]
+async fn list_active_sessions(
+    State(service): State<SessionDiagnosticsService>,
+    auth: AuthUser,
+) -> Result<Json<ActiveSessionsResponse>, ApiError> {
+    require_admin(&auth)?;
+    let listing = service.active_sessions().await?;
+    Ok(Json(ActiveSessionsResponse::from_listing(&listing)))
+}
 
 /// Manually enqueue every probed item missing a fresh sprite — the admin's
 /// "generate thumbnails now". Non-blocking: a saturated pool drops the
@@ -268,6 +304,30 @@ async fn undo_duplicate_resolution(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
+/// Per-library mount circuit-breaker state — state, last error, last probe,
+/// and next scheduled retry. Admin only; read-only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/library-mounts",
+    tag = "admin",
+    responses(
+        (status = 200, description = "Mount-health snapshot", body = LibraryMountsResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+    )
+)]
+async fn get_library_mounts(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+) -> Result<Json<LibraryMountsResponse>, ApiError> {
+    require_admin(&auth)?;
+    let response = match &state.mount_health {
+        Some(health) => LibraryMountsResponse::new(true, &health.snapshot()),
+        None => LibraryMountsResponse::new(false, &[]),
+    };
+    Ok(Json(response))
+}
+
 /// Aggregate media health: missing items, needs-review items, per-library
 /// pipeline status. Admin only.
 #[utoipa::path(
@@ -421,7 +481,7 @@ async fn get_needs_review(
         other => {
             return Err(ApiError::UnprocessableEntity(format!(
                 "needs-review type must be 'movie' or 'tv', got '{other}'"
-            )))
+            )));
         }
     };
     let page = q.page.unwrap_or(1);
@@ -959,12 +1019,14 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(body_json(res)
-            .await
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|group| group["group_key"] != "identity:tmdb:603"));
+        assert!(
+            body_json(res)
+                .await
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|group| group["group_key"] != "identity:tmdb:603")
+        );
 
         // A removal cannot be undone server-side.
         let res = app
@@ -1126,10 +1188,10 @@ mod tests {
 
     #[tokio::test]
     async fn health_needs_review_and_fallback_shows_roll_up_episodes_into_one_show() {
-        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
         use mariner_core::LibraryType;
         use mariner_core::NewTvSeason;
         use mariner_core::NewTvShow;
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
 
         let db = mariner_core::test_support::test_db().await;
         let handle = db.handle.clone();
@@ -1270,8 +1332,8 @@ mod tests {
 
     #[tokio::test]
     async fn health_reports_fallback_bucket_for_filename_title_items() {
-        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
         use mariner_core::LibraryType;
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
         let db = mariner_core::test_support::test_db().await;
         let lib = mariner_core::test_support::seed_library(
             &db.handle,
@@ -1393,10 +1455,10 @@ mod tests {
 
     #[tokio::test]
     async fn metadata_providers_reports_defaults_for_movie_and_tv() {
-        use mariner_core::services::EnrichmentService;
         use mariner_core::Gateway;
         use mariner_core::LibraryType;
         use mariner_core::StubProvider;
+        use mariner_core::services::EnrichmentService;
         use std::sync::Arc;
 
         let db = mariner_core::test_support::test_db().await;
@@ -1464,11 +1526,11 @@ mod tests {
 
     #[tokio::test]
     async fn show_metadata_search_and_apply_handlers_work() {
-        use mariner_core::services::EnrichmentService;
         use mariner_core::Gateway;
         use mariner_core::LibraryType;
         use mariner_core::NewTvShow;
         use mariner_core::StubProvider;
+        use mariner_core::services::EnrichmentService;
         use std::sync::Arc;
 
         let db = mariner_core::test_support::test_db().await;
@@ -1673,10 +1735,13 @@ mod tests {
             1,
             mariner_core::events::EventBus::new(),
         );
-        let pool = svc.clone().spawn_pool();
-        let svc = svc.with_pool(pool.clone());
         let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
-        let state = state.with_trickplay(svc).with_trickplay_pool(pool);
+        let queue = mariner_core::test_support::start_test_queue_with_kinds(
+            &db,
+            &[mariner_core::services::TRICKPLAY_JOB_KIND],
+        )
+        .await;
+        let state = state.with_trickplay(svc.with_queue(queue));
         let app = router().with_state(state);
 
         let res = app
@@ -1700,9 +1765,9 @@ mod tests {
 
     #[tokio::test]
     async fn needs_review_pages_split_by_type_with_extras_rollup_and_pagination() {
-        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
         use mariner_core::LibraryType;
         use mariner_core::NewTvShow;
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
 
         let db = mariner_core::test_support::test_db().await;
         let handle = db.handle.clone();

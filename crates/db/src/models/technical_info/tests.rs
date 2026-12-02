@@ -285,6 +285,70 @@ async fn find_optional_returns_none_for_unprobed_item() {
 }
 
 #[tokio::test]
+async fn find_for_items_batch_matches_per_item_reads_and_omits_absent_items() {
+    let db = test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let probed_a = insert_test_item(&db.handle, lib.id.clone(), "/media/a.mkv").await;
+    let probed_b = insert_test_item(&db.handle, lib.id.clone(), "/media/b.mkv").await;
+    let unprobed = insert_test_item(&db.handle, lib.id, "/media/c.mkv").await;
+    for item_id in [&probed_a, &probed_b] {
+        store_probe_result(&pool, &db.handle, item_id.clone(), &movie_probe())
+            .await
+            .expect("store probe result");
+    }
+
+    // Include probed items, an item that exists but was never probed, and an
+    // id that does not exist at all. Both absences simply drop out of the map.
+    let missing = ItemId::new();
+    let ids = vec![
+        probed_a.clone(),
+        probed_b.clone(),
+        unprobed.clone(),
+        missing.clone(),
+    ];
+    let batch = find_for_items_batch(&pool, &ids).await.expect("batch read");
+
+    assert_eq!(batch.len(), 2, "only probed items have summary rows");
+    for item_id in [&probed_a, &probed_b] {
+        let per_item = find_optional_by_media_item_id(&pool, item_id.clone())
+            .await
+            .expect("find summary")
+            .expect("probed item has a summary row");
+        assert_eq!(
+            batch.get(item_id),
+            Some(&per_item),
+            "batch row must match the per-item read"
+        );
+    }
+    assert!(!batch.contains_key(&unprobed));
+    assert!(!batch.contains_key(&missing));
+
+    // Empty input issues no query and yields an empty map.
+    assert!(
+        find_for_items_batch(&pool, &[])
+            .await
+            .expect("empty batch")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn find_for_items_batch_chunks_ids_below_the_sqlite_parameter_limit() {
+    let db = test_db().await;
+    let pool = db.pool.clone();
+
+    // More ids than one chunk (500). None of these exist, so the result is
+    // empty — the point is that the read does not fail with "too many SQL
+    // variables" at the 999-parameter ceiling.
+    let ids: Vec<ItemId> = (0..1_001).map(|_| ItemId::new()).collect();
+    let batch = find_for_items_batch(&pool, &ids)
+        .await
+        .expect("chunked batch read");
+    assert!(batch.is_empty());
+}
+
+#[tokio::test]
 async fn empty_probe_stores_summary_with_no_tracks() {
     let db = test_db().await;
     let pool = db.pool.clone();

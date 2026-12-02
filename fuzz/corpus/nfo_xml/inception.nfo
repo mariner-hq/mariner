@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<movie>
+    <title>Example Title</title>
+    <year>2010</year>
+    <plot>A thief who steals corporate secrets through dream-sharing technology.</plot>
+    <runtime>148</runtime>
+    <premiered>2010-07-16</premiered>
+    <rating>8.8</rating>
+    <votes>2433000</votes>
+    <poster>https://example.com/example_title_poster.jpg</poster>
+    <mpaa>PG-13</mpaa>
+</movie>

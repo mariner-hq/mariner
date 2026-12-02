@@ -5,6 +5,7 @@
 //! See `docs/plans/archive/write-actor.md` for the full design rationale.
 
 use crate::models::{
+    LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker, UpsertPlaybackState,
     album::{self, NewAlbum},
     artist::{self, Artist},
     duplicate_resolution::DuplicateAction,
@@ -14,7 +15,6 @@ use crate::models::{
     tv_season::{self, TvSeason},
     tv_show::{self, TvShow},
     user::NewUser,
-    LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker, UpsertPlaybackState,
 };
 use crate::util::normalize_genre_name;
 use crate::{
@@ -24,19 +24,20 @@ use crate::{
     PlaybackStateId, ProfileId, ProviderIdRowId, SeasonId, ShowId, SubtitleId, TrailerId, UserId,
 };
 use futures_util::FutureExt;
+use mariner_types::ParsedFilename;
+use mariner_types::ProbedTechnicalInfo;
+use mariner_types::ProfileKind;
 use mariner_types::probe::classify_chapter;
 use mariner_types::providers::{
     ProviderCastMember, ProviderCompany, ProviderCrewMember, ProviderEpisode, ProviderGenre,
     ProviderImage, ProviderMetadata, ProviderRemoteId, ProviderTrailer,
 };
-use mariner_types::ParsedFilename;
-use mariner_types::ProbedTechnicalInfo;
-use mariner_types::ProfileKind;
-use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::ConnectOptions;
 use sqlx::SqliteConnection;
+use sqlx::sqlite::SqliteConnectOptions;
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
 
 /// A person descriptor distilled for id-reconciliation in the write path:
 /// `(name, provider_id, image_url, remote_ids)`.
@@ -57,6 +58,7 @@ type CompanyMember<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
 
 /// Errors from the WriteActor.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum WriteError {
     /// A repository/domain-model error.
     #[error(transparent)]
@@ -115,23 +117,45 @@ pub enum WritePriority {
 
 /// A handle to the WriteActor — used by callers to send write commands.
 ///
-/// `UnboundedSender` is `Clone + Send + Sync` — cloning creates cheap
-/// independent handles to the same channel, with no lock contention.
+/// Both lanes are **bounded**; producers await the send, so a scan/enrichment
+/// burst applies backpressure instead of growing memory without bound. The
+/// high lane is for user-initiated work (a request is waiting), the low lane
+/// for background work.
 #[derive(Clone, Debug)]
 pub struct WriteActorHandle {
-    high_prio: mpsc::UnboundedSender<WriteCommand>,
-    low_prio: mpsc::UnboundedSender<WriteCommand>,
+    high_prio: mpsc::Sender<WriteCommand>,
+    low_prio: mpsc::Sender<WriteCommand>,
+    shutdown: CancellationToken,
 }
+
+/// High-priority (interactive) lane capacity.
+const HIGH_PRIORITY_CAPACITY: usize = 1_024;
+/// Low-priority (background) lane capacity.
+const LOW_PRIORITY_CAPACITY: usize = 8_192;
 
 impl WriteActorHandle {
     /// Send a command through the high-priority channel (user actions).
-    pub fn send_high(&self, cmd: WriteCommand) -> Result<(), WriteError> {
-        self.high_prio.send(cmd).map_err(|_| WriteError::NotRunning)
+    pub async fn send_high(&self, cmd: WriteCommand) -> Result<(), WriteError> {
+        tokio::select! {
+            biased;
+            _ = self.shutdown.cancelled() => Err(WriteError::NotRunning),
+            result = self.high_prio.send(cmd) => result.map_err(|_| WriteError::NotRunning),
+        }
     }
 
     /// Send a command through the low-priority channel (background work).
-    pub fn send_low(&self, cmd: WriteCommand) -> Result<(), WriteError> {
-        self.low_prio.send(cmd).map_err(|_| WriteError::NotRunning)
+    pub async fn send_low(&self, cmd: WriteCommand) -> Result<(), WriteError> {
+        tokio::select! {
+            biased;
+            _ = self.shutdown.cancelled() => Err(WriteError::NotRunning),
+            result = self.low_prio.send(cmd) => result.map_err(|_| WriteError::NotRunning),
+        }
+    }
+
+    /// Stop accepting new writes. The actor drains the already-queued batch and
+    /// exits; callers awaiting a send see [`WriteError::NotRunning`].
+    pub fn shutdown(&self) {
+        self.shutdown.cancel();
     }
 
     // ── Convenience async senders (for service methods) ────────────────────
@@ -152,8 +176,8 @@ impl WriteActorHandle {
             reply: tx,
         };
         match priority {
-            WritePriority::High => self.send_high(cmd)?,
-            WritePriority::Low => self.send_low(cmd)?,
+            WritePriority::High => self.send_high(cmd).await?,
+            WritePriority::Low => self.send_low(cmd).await?,
         }
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
@@ -178,8 +202,8 @@ impl WriteActorHandle {
             reply: tx,
         };
         match priority {
-            WritePriority::High => self.send_high(cmd)?,
-            WritePriority::Low => self.send_low(cmd)?,
+            WritePriority::High => self.send_high(cmd).await?,
+            WritePriority::Low => self.send_low(cmd).await?,
         }
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
@@ -200,8 +224,8 @@ impl WriteActorHandle {
             reply: tx,
         };
         match priority {
-            WritePriority::High => self.send_high(cmd)?,
-            WritePriority::Low => self.send_low(cmd)?,
+            WritePriority::High => self.send_high(cmd).await?,
+            WritePriority::Low => self.send_low(cmd).await?,
         }
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
@@ -226,8 +250,8 @@ impl WriteActorHandle {
             reply: tx,
         };
         match priority {
-            WritePriority::High => self.send_high(cmd)?,
-            WritePriority::Low => self.send_low(cmd)?,
+            WritePriority::High => self.send_high(cmd).await?,
+            WritePriority::Low => self.send_low(cmd).await?,
         }
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
@@ -235,7 +259,8 @@ impl WriteActorHandle {
     /// Send a `DeleteItem` command and await the result.
     pub async fn delete_item(&self, item_id: ItemId) -> Result<(), WriteError> {
         let (tx, rx) = oneshot::channel();
-        self.send_high(WriteCommand::DeleteItem { item_id, reply: tx })?;
+        self.send_high(WriteCommand::DeleteItem { item_id, reply: tx })
+            .await?;
         rx.await.map_err(|_| WriteError::NotRunning)??;
         Ok(())
     }
@@ -247,7 +272,8 @@ impl WriteActorHandle {
         request: ResolveDuplicatesWrite,
     ) -> Result<(), WriteError> {
         let (tx, rx) = oneshot::channel();
-        self.send_high(WriteCommand::ResolveDuplicates { request, reply: tx })?;
+        self.send_high(WriteCommand::ResolveDuplicates { request, reply: tx })
+            .await?;
         rx.await.map_err(|_| WriteError::NotRunning)??;
         Ok(())
     }
@@ -260,7 +286,8 @@ impl WriteActorHandle {
             task_id,
             keep,
             reply: tx,
-        })?;
+        })
+        .await?;
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
@@ -271,7 +298,8 @@ impl WriteActorHandle {
             kind,
             now,
             reply: tx,
-        })?;
+        })
+        .await?;
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
@@ -282,7 +310,8 @@ impl WriteActorHandle {
             before,
             limit,
             reply: tx,
-        })?;
+        })
+        .await?;
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
@@ -293,7 +322,8 @@ impl WriteActorHandle {
             job_id,
             keep,
             reply: tx,
-        })?;
+        })
+        .await?;
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
@@ -309,7 +339,8 @@ impl WriteActorHandle {
             library_id,
             entries,
             reply: tx,
-        })?;
+        })
+        .await?;
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 }
@@ -795,11 +826,7 @@ enum ReplyChannel {
 /// an empty `provider_id`/`provider`, and an empty string must never be stored
 /// (or seeded into the `provider_ids` registry) as if it were a real id.
 fn non_empty(value: &str) -> Option<&str> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 /// Total-ish ordering for optional `f64` values (f64 has no `Ord` — NaN-safe
@@ -816,9 +843,16 @@ fn cmp_optional_f64(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
 
 /// The single-writer actor.
 pub struct WriteActor {
-    high_prio: mpsc::UnboundedReceiver<WriteCommand>,
-    low_prio: mpsc::UnboundedReceiver<WriteCommand>,
+    high_prio: mpsc::Receiver<WriteCommand>,
+    low_prio: mpsc::Receiver<WriteCommand>,
+    shutdown: CancellationToken,
     conn: SqliteConnection,
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+#[allow(clippy::panic)] // deliberate test-only fault injection
+fn intentional_test_panic() -> ! {
+    panic!("intentional test panic in WriteActor");
 }
 
 impl WriteActor {
@@ -834,17 +868,20 @@ impl WriteActor {
             .connect()
             .await?;
 
-        let (high_tx, high_rx) = mpsc::unbounded_channel();
-        let (low_tx, low_rx) = mpsc::unbounded_channel();
+        let (high_tx, high_rx) = mpsc::channel(HIGH_PRIORITY_CAPACITY);
+        let (low_tx, low_rx) = mpsc::channel(LOW_PRIORITY_CAPACITY);
+        let shutdown = CancellationToken::new();
 
         let handle = WriteActorHandle {
             high_prio: high_tx,
             low_prio: low_tx,
+            shutdown: shutdown.clone(),
         };
 
         let actor = Self {
             high_prio: high_rx,
             low_prio: low_rx,
+            shutdown,
             conn,
         };
 
@@ -868,6 +905,7 @@ impl WriteActor {
 
             if batch.is_empty() {
                 match tokio::select! {
+                    _ = self.shutdown.cancelled() => break,
                     cmd = self.high_prio.recv() => cmd,
                     cmd = self.low_prio.recv() => cmd,
                 } {
@@ -883,10 +921,7 @@ impl WriteActor {
         }
     }
     /// Drain all available commands from a channel into the batch (up to 64).
-    fn drain_channel(
-        batch: &mut Vec<WriteCommand>,
-        rx: &mut mpsc::UnboundedReceiver<WriteCommand>,
-    ) {
+    fn drain_channel(batch: &mut Vec<WriteCommand>, rx: &mut mpsc::Receiver<WriteCommand>) {
         while batch.len() < 64 {
             match rx.try_recv() {
                 Ok(cmd) => batch.push(cmd),
@@ -1286,9 +1321,7 @@ impl WriteActor {
                 .await
                 .map(CommandOutcome::Rows),
             #[cfg(any(test, feature = "test-utils"))]
-            WriteCommand::TestPanic { .. } => {
-                panic!("intentional test panic in WriteActor");
-            }
+            WriteCommand::TestPanic { .. } => intentional_test_panic(),
         }
     }
 

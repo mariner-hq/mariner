@@ -4,6 +4,7 @@ use mariner_types::subtitle::SubtitleFormat;
 
 /// Errors from native conversion.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum ConvertError {
     /// The format has no native converter (bitmap subtitles, unknown codecs).
     #[error("unsupported subtitle format for native conversion: {0:?}")]

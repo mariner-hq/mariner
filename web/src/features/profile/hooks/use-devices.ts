@@ -1,6 +1,8 @@
+import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
+import { useSseEvents } from "@/hooks/use-event-source";
 import { deviceKeys } from "@/lib/query-keys";
 
 /** The caller's own devices — `/api/v1/me/devices`. */
@@ -53,8 +55,19 @@ export function useMergeDevice() {
   });
 }
 
-/** Every device with its owner — the admin Devices page. */
+/** Every device with its owner — the admin Devices page.
+ *
+ * Live-updates on the server's `session.revoked` event (device session counts
+ * shrink with it) and on every SSE (re)connect. That event is `Admin`-
+ * audience, so this admin view is the only one that receives it; a standard
+ * user's own device list (`useOwnDevices`) still relies on its normal
+ * refetch. */
 export function useAdminDevices() {
+  const queryClient = useQueryClient();
+  const invalidate = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: deviceKeys.all });
+  }, [queryClient]);
+  useSseEvents(["session.revoked"], invalidate, invalidate);
   return useQuery({
     queryKey: deviceKeys.all,
     queryFn: async () => assertOk(await client.devices.list.get()),

@@ -62,6 +62,7 @@ pub async fn insert_or_ignore(
             ],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     match rx.await {
@@ -90,6 +91,7 @@ pub async fn delete(
             ],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     let rows = rx
         .await
@@ -232,6 +234,7 @@ pub async fn mark_extracted(
             filter_values: vec![SqlValue::text(track_id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -260,6 +263,7 @@ pub async fn mark_converted(
             filter_values: vec![SqlValue::text(track_id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

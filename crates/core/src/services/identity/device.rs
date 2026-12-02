@@ -116,33 +116,32 @@ impl DeviceService {
         token: Option<&str>,
         user_agent: Option<&str>,
     ) -> Result<Device, ServiceError> {
-        if let Some(token) = token {
-            if let Some(existing) =
+        if let Some(token) = token
+            && let Some(existing) =
                 device::find_by_token_for_user(&self.pool, &user_id, token).await?
-            {
-                // Walk the merge chain to its terminal target so a device
-                // merged more than once still resolves to the live entry. The
-                // hop cap guards against a cycle.
-                let mut target = existing;
-                let mut hops = 0u8;
-                while let Some(next_id) = target.merged_into_id.clone() {
-                    hops += 1;
-                    if hops > 8 {
-                        break;
-                    }
-                    match device::find_by_id(&self.pool, &next_id).await? {
-                        Some(next) => target = next,
-                        None => break,
-                    }
+        {
+            // Walk the merge chain to its terminal target so a device
+            // merged more than once still resolves to the live entry. The
+            // hop cap guards against a cycle.
+            let mut target = existing;
+            let mut hops = 0u8;
+            while let Some(next_id) = target.merged_into_id.clone() {
+                hops += 1;
+                if hops > 8 {
+                    break;
                 }
-                // A login is real activity: stamp the terminal device *now* so
-                // the profile/admin lists reflect it immediately, rather than
-                // waiting for the next throttled request-path touch.
-                let now = util::now_secs()?;
-                device::touch(self.wa()?, &target.id, now).await?;
-                target.last_seen_at = now;
-                return Ok(target);
+                match device::find_by_id(&self.pool, &next_id).await? {
+                    Some(next) => target = next,
+                    None => break,
+                }
             }
+            // A login is real activity: stamp the terminal device *now* so
+            // the profile/admin lists reflect it immediately, rather than
+            // waiting for the next throttled request-path touch.
+            let now = util::now_secs()?;
+            device::touch(self.wa()?, &target.id, now).await?;
+            target.last_seen_at = now;
+            return Ok(target);
         }
 
         let now = util::now_secs()?;
@@ -206,12 +205,12 @@ impl DeviceService {
     ) -> Result<(), ServiceError> {
         self.get_owned(id, owner, is_admin).await?;
         let name = name.map(str::trim).filter(|name| !name.is_empty());
-        if let Some(name) = name {
-            if name.chars().count() > 100 {
-                return Err(ServiceError::InvalidInput(
-                    "device name must be at most 100 characters".to_owned(),
-                ));
-            }
+        if let Some(name) = name
+            && name.chars().count() > 100
+        {
+            return Err(ServiceError::InvalidInput(
+                "device name must be at most 100 characters".to_owned(),
+            ));
         }
         let now = util::now_secs()?;
         Ok(device::rename(self.wa()?, id, name, now).await?)

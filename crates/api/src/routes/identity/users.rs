@@ -7,14 +7,14 @@
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto;
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::services::{CreateUserParams, ServiceError, UpdateUserParams};
 use mariner_core::ModelError;
 use mariner_core::ProfileKind;
+use mariner_core::services::{CreateUserParams, ServiceError, UpdateUserParams};
 use mariner_core::{LibraryId, UserId};
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -397,8 +397,8 @@ mod stats_tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
-    use mariner_core::test_support::{now_secs, seed_library};
     use mariner_core::LibraryType;
+    use mariner_core::test_support::{now_secs, seed_library};
     use mariner_core::{self, NewMediaItem};
     use tower::util::ServiceExt;
 

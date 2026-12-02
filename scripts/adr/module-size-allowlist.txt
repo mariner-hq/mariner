@@ -1,12 +1,10 @@
 # ADR-075 module-size ratchet: files already over the ~1,000 non-test-line
 # trigger, captured 2026-10-24. New offenders fail the guard; each entry is a
 # refactor target and must be removed when the file drops below the trigger.
-crates/api/src/routes/dto/catalog.rs: pre-existing God module (1771 non-test lines)
 crates/api/src/routes/dto/ops.rs: pre-existing God module (1178 non-test lines)
 crates/core/src/services/catalog/enrichment/service.rs: pre-existing God module (1416 non-test lines)
 crates/core/src/services/media/hls.rs: pre-existing God module (2014 non-test lines)
 crates/core/src/services/media/markers.rs: pre-existing God module (1583 non-test lines)
-crates/core/src/services/media/trickplay.rs: pre-existing God module (1114 non-test lines)
 crates/core/src/services/social/party/service.rs: pre-existing God module (1701 non-test lines)
 crates/db/src/write_actor/mod.rs: pre-existing God module (1346 non-test lines)
 crates/mariner/src/main.rs: pre-existing God module (1599 non-test lines)

@@ -1,7 +1,7 @@
 ---
 id: 029
 title: "Release & packaging -- two deliberate distribution paths"
-status: accepted
+status: amended
 area: release
 date: 2026-10-04
 enforced_by:
@@ -41,8 +41,10 @@ supplies the external binaries** (ffmpeg/ffprobe):
    notes from git history, and host smoke tests that actually run the
    binary (serve `/api/v1/health` + scan). Artifacts are gitignored
    (`dist/`) and excluded from the Docker build context (`.dockerignore`).
-5. **Artifact signing**: SHA-256 checksums now; GPG signing only after a
-   release-key decision exists. No keys exist yet.
+5. **Artifact signing**: SHA-256 checksums are the baseline. Published images
+   and the SBOM/release files are signed with Sigstore cosign **keyless**
+   (GitHub OIDC) — no long-lived key to create or rotate; GPG signing would
+   only follow a release-key decision, and none exists. See ADR-104.
 
 ### Implications for future tasks
 

@@ -622,7 +622,7 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 "downloads.max_bytes_per_user" => (0, u64::MAX),
                 "downloads.min_free_bytes" => (0, u64::MAX),
                 "downloads.max_cache_bytes" => (0, u64::MAX),
-                "jobs.max_concurrent" => (1, 8),
+                "jobs.max_concurrent" => (1, 16),
                 "trickplay.jpeg_quality" => (2, 31),
                 "trickplay.max_concurrent" => (1, 16),
                 "trickplay.interval_seconds" => (1, 3600),

@@ -6,26 +6,49 @@ command -v cargo-llvm-cov >/dev/null 2>&1 || {
   exit 1
 }
 
-# The gate measures testable library code. Binary wiring (crates/mariner) and the
-# bench harness have no unit-test target, are ~0% covered by design, and would
-# otherwise make the global percentage environment-dependent. Excluded paths are
-# still reported in the per-file table; only the gate ignores them.
+# The gate measures testable library code. Binary wiring (crates/mariner), the
+# bench harness, and the R5 chaos harness have no unit-test target (the chaos
+# scenarios are #[ignore]d because they are a manual/scheduled tool), are ~0%
+# covered by design, and would otherwise make the global percentage
+# environment-dependent. Excluded paths are still reported in the per-file
+# table; only the gate ignores them.
 #
 # Anchor on the crate path, never on the workspace directory: CI checks out under
 # /home/runner/work/mariner/mariner, so a bare `/mariner/` pattern would exclude
 # every file and report a zero-total table.
-IGNORE='(^|/)crates/mariner(-bench)?/'
+IGNORE='(^|/)crates/(mariner|mariner-bench|mariner-chaos)/'
 MIN_REGIONS=84
 MIN_FUNCTIONS=77
 MIN_LINES=85
 
+# Run the suite under the same runner the plain test gate uses: nextest when it
+# is installed (CI installs it pinned for the rust-nextest job), cargo test
+# otherwise. `cargo llvm-cov nextest` instruments and runs the suite once, so
+# CI never pays for a nextest run *and* a coverage run of the same tests.
+if command -v cargo-nextest >/dev/null 2>&1; then
+  RUNNER=(cargo llvm-cov nextest --no-fail-fast)
+  HAVE_NEXTEST=1
+else
+  RUNNER=(cargo llvm-cov)
+  HAVE_NEXTEST=0
+fi
+
 REPORT="$LOGS/rust-coverage.txt"
 set +e
-cargo llvm-cov --workspace --ignore-filename-regex "$IGNORE" \
+"${RUNNER[@]}" --workspace --ignore-filename-regex "$IGNORE" \
   --fail-under-regions 84 \
   --fail-under-functions 77 \
   --fail-under-lines 85 | tee "$REPORT"
 run_status=${PIPESTATUS[0]}
+
+# nextest cannot run doc-tests (nextest-rs/nextest#16). They still execute, just
+# outside the instrumented run, so the gate does not silently drop them. The
+# plain `cargo llvm-cov` path already includes doc-tests, so this is nextest-only.
+if [ "$HAVE_NEXTEST" = "1" ]; then
+  cargo test --workspace --doc 2>&1 | tee -a "$REPORT"
+  doc_status=${PIPESTATUS[0]}
+  [ "$doc_status" -ne 0 ] && run_status=$doc_status
+fi
 set -e
 
 total="$(grep -E '^TOTAL' "$REPORT" | tail -1)"

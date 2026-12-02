@@ -9,8 +9,8 @@
 
 use super::*;
 use crate::models::provider_score::{
-    aggregate, scores_from_provider_metadata, validate_score, NewProviderScore, ScoreEntity,
-    ScoreMetric, ScoreSample,
+    NewProviderScore, ScoreEntity, ScoreMetric, ScoreSample, aggregate,
+    scores_from_provider_metadata, validate_score,
 };
 
 impl WriteActor {

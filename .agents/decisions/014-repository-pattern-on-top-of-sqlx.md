@@ -40,10 +40,17 @@ outside `models/`" wording above for the **write path only**; reads remain
 unchanged on `SqlitePool`. See `docs/plans/archive/write-actor.md`.
 
 **Amendment (2026-10-03):** the "each built on `sqlx::query_as!`" wording
-is stale -- the code uses runtime `sqlx::query`/`query_as`/`query_scalar`
-with no compile-time query macros, no `.sqlx` directory, and no
-`DATABASE_URL`. Separately, pool init, migrations, and `DbError` move from
+was stale at the time -- the code used runtime `sqlx::query`/`query_as`/
+`query_scalar` with no compile-time query macros, no `.sqlx` directory, and no
+`DATABASE_URL`. Separately, pool init, migrations, and `DbError` moved from
 `crates/mariner/src/db.rs` into `mariner-db` (ADR-073).
+
+**Amendment (2026-11-29):** the macro-checking wording above is active again.
+ADR-003 now requires static repository SQL to use `sqlx::query!` /
+`query_as!` / `query_scalar!` against the checked-in `.sqlx` offline metadata
+(conversion is incremental). Dynamic SQL -- the browse compiler, `IN (...)`
+list builders, and the write-actor templates -- stays on runtime
+`QueryBuilder`/`query*` calls and is audited, as ADR-003 states.
 
 **Amendment (2026-10-04):** the repository layer now lives in `mariner-db`
 (`crates/db/src/models/`) and the write templates in

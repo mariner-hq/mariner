@@ -27,6 +27,16 @@ pub struct User {
     pub updated_at: i64,
 }
 
+/// A user account's public identity — id, username, display name — with no
+/// credential material. Read-only admin surfaces that only need "who" load
+/// this projection instead of the full [`User`].
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct UserIdentity {
+    pub id: UserId,
+    pub username: String,
+    pub display_name: Option<String>,
+}
+
 /// Fields needed to create a new user row.
 ///
 /// The parental-control fields (`pin_hash`) are deliberately absent here —

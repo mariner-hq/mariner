@@ -5,11 +5,13 @@
 //! `sqlx` feature adds the SQLite conversions the database crate needs; it is
 //! off everywhere else.
 
+#![cfg_attr(test, allow(clippy::panic))]
 use thiserror::Error;
 
 pub mod content_restriction;
 mod domain;
 mod enums;
+pub mod event_names;
 pub mod helpers;
 pub mod jobs;
 pub mod markers;
@@ -26,19 +28,21 @@ pub use domain::*;
 pub use enums::{
     DetectionMethod, LibraryType, MarkerKind, MarkerSource, ProfileError, ProfileKind,
 };
+pub use event_names::{DomainEventName, PartyEventName, PresenceEventName};
 pub use helpers::{iso_date_to_epoch, truncate_chars};
 pub use jobs::{JobStatus, ProgressUnit, WaitingReason};
-pub use markers::{refine_run_start, BlackRun, START_REFINE_BACK, START_REFINE_GAP};
+pub use markers::{BlackRun, START_REFINE_BACK, START_REFINE_GAP, refine_run_start};
 pub use naming::ParsedFilename;
 pub use normalize::normalize_name;
 pub use probe::{
-    classify_chapter, ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo,
+    ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo, classify_chapter,
 };
 pub use theme::*;
-pub use theme_contract::{contract, default_theme_id, ThemeContract, ThemeLimits};
+pub use theme_contract::{ThemeContract, ThemeLimits, contract, default_theme_id};
 
 /// Errors raised while parsing or validating shared data types.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum TypeError {
     /// The provided string is not a valid UUID identifier.
     ///
@@ -50,4 +54,21 @@ pub enum TypeError {
     /// The provided library type string is invalid.
     #[error("invalid library type: {0}")]
     InvalidLibraryType(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn type_error_display_is_stable() {
+        assert_eq!(
+            TypeError::InvalidId("abc".into()).to_string(),
+            "not a valid UUID identifier: abc"
+        );
+        assert_eq!(
+            TypeError::InvalidLibraryType("bad".into()).to_string(),
+            "invalid library type: bad"
+        );
+    }
 }

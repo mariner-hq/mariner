@@ -12,6 +12,7 @@ use thiserror::Error;
 
 /// Errors that can be produced while executing a service use case.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum ServiceError {
     /// A repository/domain-model error surfaced by the underlying query.
     #[error(transparent)]
@@ -75,13 +76,60 @@ pub enum ServiceError {
     #[error("item service is not configured")]
     ItemServiceNotConfigured,
 
-    /// The trickplay worker pool was not attached before a background
-    /// generation pass was requested. Indicates a wiring gap — the binary
-    /// attaches the pool via `TrickplayService::with_pool`.
-    #[error("trickplay worker pool is not configured")]
+    /// The on-demand queue was not attached before a background generation
+    /// pass was requested. Indicates a wiring gap — the binary attaches it via
+    /// `TrickplayService::with_queue`.
+    #[error("trickplay job queue is not configured")]
     TrickplayPoolNotConfigured,
 
     /// A caller-supplied value failed a service-level validation. Maps to 422.
     #[error("{0}")]
     InvalidInput(String),
+}
+
+impl From<crate::services::ops::jobs::QueueError> for ServiceError {
+    /// Queue admission failures are transient server-side conditions: a full
+    /// queue is 503, never a malformed request.
+    fn from(error: crate::services::ops::jobs::QueueError) -> Self {
+        ServiceError::Unavailable(error.to_string())
+    }
+}
+
+impl From<crate::services::mount_health::MountError> for ServiceError {
+    /// An offline library mount is a transient server-side condition — the
+    /// cached circuit state, never a fresh syscall — so it maps to 503.
+    fn from(error: crate::services::mount_health::MountError) -> Self {
+        ServiceError::Unavailable(error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_error_display_is_stable() {
+        assert_eq!(ServiceError::Unavailable("busy".into()).to_string(), "busy");
+        assert_eq!(
+            ServiceError::OidcDiscovery("idp down".into()).to_string(),
+            "OIDC discovery failed: idp down"
+        );
+        assert_eq!(
+            ServiceError::LibraryPathInvalid {
+                path: "/media".into(),
+                reason: "does not exist".into(),
+            }
+            .to_string(),
+            "invalid library path \"/media\": does not exist"
+        );
+        assert_eq!(
+            ServiceError::WriteActorNotConfigured.to_string(),
+            "write actor is not configured"
+        );
+        // Transparent variants keep the wrapped error's message.
+        assert_eq!(
+            ServiceError::Repository(ModelError::LibraryNotFound("movies".into())).to_string(),
+            "library not found: movies"
+        );
+    }
 }

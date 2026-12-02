@@ -10,11 +10,12 @@
 //! dimensions); richer film-metadata and viewer-state dimensions layer on
 //! without changing the wire shape.
 
+use super::cursor::BrowseCursor;
 use crate::{CollectionId, GenreId, LibraryId, PersonId};
 use serde::{Deserialize, Serialize};
 
-use crate::models::provider_score::ScoreMetric;
 use crate::models::ModelError;
+use crate::models::provider_score::ScoreMetric;
 
 pub fn expect_text_list(
     operator: FilterOperator,
@@ -112,6 +113,62 @@ pub enum SortField {
     SeasonCount,
     /// Next air date (shows only).
     NextAirDate,
+}
+
+impl SortField {
+    /// True when a single-key sort on this field can be served by keyset
+    /// pagination.
+    ///
+    /// Every field maps to a row-local expression (a column or a `COALESCE`
+    /// over one) except the per-show aggregate sorts — `size` (a `SUM`
+    /// subquery), `episode_count` and `season_count` — where a keyset
+    /// predicate would re-evaluate the correlated subquery for every candidate
+    /// row. Those sorts page with `OFFSET` instead.
+    pub fn supports_keyset(self) -> bool {
+        !matches!(
+            self,
+            SortField::Size | SortField::EpisodeCount | SortField::SeasonCount
+        )
+    }
+
+    /// True when the field's sort expression can never be SQL NULL on either
+    /// branch.
+    ///
+    /// Used to skip the trailing-NULL machinery: `sort_0 IS NULL` is always
+    /// false for these fields, and leaving the term out keeps a keyset branch
+    /// index-ordered instead of forcing a sorter. `Updated` is deliberately not
+    /// in this set: an item rescued by a title override can be visible without
+    /// a `media_metadata` row, so `mm.updated_at` is NULL for it.
+    pub fn is_non_nullable(self) -> bool {
+        matches!(self, SortField::Title | SortField::Added)
+    }
+
+    /// True when the sort expression yields a numeric SQLite value
+    /// (`INTEGER` or `REAL`) rather than `TEXT`.
+    ///
+    /// Drives cursor value-type validation: a cursor minted for a numeric sort
+    /// must carry a number, never a string.
+    pub fn is_numeric(self) -> bool {
+        // Exhaustive on purpose: a new sort field must choose its cursor value
+        // type explicitly rather than inheriting "numeric" by accident. The
+        // matching SQL expression lives in `repo::sort_expr`; every branch
+        // there is numeric except the two Title branches.
+        match self {
+            SortField::Title => false,
+            SortField::Added
+            | SortField::Updated
+            | SortField::Year
+            | SortField::ReleaseDate
+            | SortField::Rating
+            | SortField::MarinerPopularity
+            | SortField::MarinerScore
+            | SortField::Runtime
+            | SortField::Size
+            | SortField::EpisodeCount
+            | SortField::SeasonCount
+            | SortField::NextAirDate => true,
+        }
+    }
 }
 
 /// One ordered sort key.
@@ -248,8 +305,14 @@ pub struct BrowseQuery {
     pub filter: Option<FilterNode>,
     /// Ordered sort keys — primary first. An empty list means title ascending.
     pub sorts: Vec<SortKey>,
+    /// Rows to skip. Used only when [`Self::cursor`] is `None` (cursor
+    /// pagination takes precedence).
     pub offset: i64,
     pub limit: i64,
+    /// Opaque keyset position from a previous page's `next_cursor`. When set,
+    /// the repository seeks past that row instead of offsetting, and `offset`
+    /// is ignored.
+    pub cursor: Option<BrowseCursor>,
 }
 
 impl BrowseQuery {
@@ -261,7 +324,14 @@ impl BrowseQuery {
             sorts: Vec::new(),
             offset,
             limit,
+            cursor: None,
         }
+    }
+
+    /// Attach (or clear) the keyset position for this page.
+    pub fn with_cursor(mut self, cursor: Option<BrowseCursor>) -> Self {
+        self.cursor = cursor;
+        self
     }
 }
 
@@ -285,6 +355,105 @@ pub fn parse_sort_keys(value: &str) -> Option<Vec<SortKey>> {
         keys.push(parse_sort_key(token)?);
     }
     Some(keys)
+}
+
+/// An ordered sort-key list, as persisted — a newtype over the parsed keys.
+///
+/// Stored smart playlists keep their sorts in one TEXT column in the canonical
+/// token form ([`serialize_sort_keys`]). The newtype decodes that column once,
+/// at the database boundary (see the `sqlx` impls below), so readers receive
+/// the typed list instead of re-parsing a string on every evaluation. An empty
+/// list means "engine default" (title ascending).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SortKeys(Vec<SortKey>);
+
+impl SortKeys {
+    /// Wrap an already-parsed sort list.
+    pub fn new(keys: Vec<SortKey>) -> Self {
+        Self(keys)
+    }
+
+    /// The keys in order.
+    pub fn as_slice(&self) -> &[SortKey] {
+        &self.0
+    }
+
+    /// Consume the newtype, yielding the ordered keys.
+    pub fn into_inner(self) -> Vec<SortKey> {
+        self.0
+    }
+
+    /// True when the list is empty (the engine's title-ascending default).
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Parse the canonical token form; `None` when any token is unknown.
+    pub fn parse(value: &str) -> Option<Self> {
+        parse_sort_keys(value).map(Self)
+    }
+}
+
+impl From<Vec<SortKey>> for SortKeys {
+    fn from(keys: Vec<SortKey>) -> Self {
+        Self(keys)
+    }
+}
+
+impl From<&[SortKey]> for SortKeys {
+    fn from(keys: &[SortKey]) -> Self {
+        Self(keys.to_vec())
+    }
+}
+
+impl AsRef<[SortKey]> for SortKeys {
+    fn as_ref(&self) -> &[SortKey] {
+        self.as_slice()
+    }
+}
+
+impl std::fmt::Display for SortKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&serialize_sort_keys(&self.0))
+    }
+}
+
+// SQLite TEXT <-> newtype delegation: the column holds the canonical token
+// list, so decoding is where an unknown token becomes a clean row error.
+impl sqlx::Type<sqlx::Sqlite> for SortKeys {
+    fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
+        <String as sqlx::Type<sqlx::Sqlite>>::type_info()
+    }
+
+    fn compatible(ty: &<sqlx::Sqlite as sqlx::Database>::TypeInfo) -> bool {
+        <String as sqlx::Type<sqlx::Sqlite>>::compatible(ty)
+    }
+}
+
+impl<'q> sqlx::Encode<'q, sqlx::Sqlite> for SortKeys {
+    fn encode(
+        self,
+        buf: &mut <sqlx::Sqlite as sqlx::Database>::ArgumentBuffer,
+    ) -> Result<sqlx::encode::IsNull, Box<dyn std::error::Error + Send + Sync>> {
+        <String as sqlx::Encode<'q, sqlx::Sqlite>>::encode(self.to_string(), buf)
+    }
+
+    fn encode_by_ref(
+        &self,
+        buf: &mut <sqlx::Sqlite as sqlx::Database>::ArgumentBuffer,
+    ) -> Result<sqlx::encode::IsNull, Box<dyn std::error::Error + Send + Sync>> {
+        <String as sqlx::Encode<'q, sqlx::Sqlite>>::encode_by_ref(&self.to_string(), buf)
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for SortKeys {
+    fn decode(
+        value: <sqlx::Sqlite as sqlx::Database>::ValueRef<'r>,
+    ) -> Result<Self, Box<dyn std::error::Error + 'static + Send + Sync>> {
+        let raw = <String as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?;
+        Self::parse(&raw)
+            .ok_or_else(|| format!("stored smart playlist sort keys are invalid: {raw}").into())
+    }
 }
 
 /// The serialized token for one sort key (`rating_desc`).
@@ -354,6 +523,11 @@ pub fn validate_clause(
     operator: FilterOperator,
     value: &FilterValue,
 ) -> Result<(), ModelError> {
+    if let FilterValue::TextList(values) = value
+        && values.len() > MAX_FILTER_LIST_VALUES
+    {
+        return Err(ModelError::InvalidModel("filter list has too many values"));
+    }
     match field {
         FilterField::Genre | FilterField::Person => {
             if !matches!(operator, FilterOperator::In | FilterOperator::NotIn) {
@@ -459,7 +633,7 @@ pub fn validate_clause(
                 _ => {
                     return Err(ModelError::InvalidModel(
                         "this filter expects a numeric value",
-                    ))
+                    ));
                 }
             }
         }
@@ -483,7 +657,7 @@ pub fn validate_clause(
                 _ => {
                     return Err(ModelError::InvalidModel(
                         "mariner_score expects a finite number between 0 and 100",
-                    ))
+                    ));
                 }
             }
         }
@@ -520,7 +694,7 @@ pub fn validate_clause(
                 _ => {
                     return Err(ModelError::InvalidModel(
                         "provider_score expects a provider-score value",
-                    ))
+                    ));
                 }
             }
         }
@@ -536,6 +710,10 @@ pub const MAX_FILTER_DEPTH: usize = 8;
 /// The most children one group may hold — bounds the emitted SQL's size (and
 /// its bound-parameter count) for a hand-written body.
 pub const MAX_FILTER_CHILDREN: usize = 256;
+
+/// Maximum values in one `in`/`not_in` list. Mirrors the generic `IN` chunking
+/// ceiling so a hand-written filter cannot build an unbounded bind list.
+pub const MAX_FILTER_LIST_VALUES: usize = 500;
 
 /// Validate a whole filter tree (see [`validate_clause`]).
 pub fn validate_filter_node(node: &FilterNode) -> Result<(), ModelError> {
@@ -620,5 +798,207 @@ mod tests {
         let json = serde_json::to_value(&node).expect("serialize");
         let parsed: FilterNode = serde_json::from_value(json).expect("deserialize");
         assert_eq!(parsed, node);
+    }
+
+    // ---- Property tests: untrusted filter trees ----
+
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+
+    /// Run one property with a fixed seed and a CI-sized case count.
+    fn assert_property<S: Strategy>(
+        strategy: S,
+        check: impl Fn(S::Value) -> Result<(), TestCaseError>,
+    ) {
+        let config = Config {
+            cases: 128,
+            ..Config::default()
+        };
+        let rng = TestRng::deterministic_rng(RngAlgorithm::ChaCha);
+        let mut runner = TestRunner::new_with_rng(config, rng);
+        runner
+            .run(&strategy, check)
+            .expect("property must hold for every generated filter tree");
+    }
+
+    fn arb_filter_field() -> impl Strategy<Value = FilterField> {
+        prop::sample::select(vec![
+            FilterField::Title,
+            FilterField::Kind,
+            FilterField::Genre,
+            FilterField::Year,
+            FilterField::Rating,
+            FilterField::Runtime,
+            FilterField::Added,
+            FilterField::AddedWithinDays,
+            FilterField::ReleaseDate,
+            FilterField::ContentRating,
+            FilterField::Library,
+            FilterField::Person,
+            FilterField::Watched,
+            FilterField::Company,
+            FilterField::Network,
+            FilterField::OriginalLanguage,
+            FilterField::Country,
+            FilterField::MarinerScore,
+            FilterField::ProviderScore,
+        ])
+    }
+
+    fn arb_filter_operator() -> impl Strategy<Value = FilterOperator> {
+        prop::sample::select(vec![
+            FilterOperator::Eq,
+            FilterOperator::NotEq,
+            FilterOperator::Gt,
+            FilterOperator::Gte,
+            FilterOperator::Lt,
+            FilterOperator::Lte,
+            FilterOperator::In,
+            FilterOperator::NotIn,
+            FilterOperator::Contains,
+        ])
+    }
+
+    fn arb_score_metric() -> impl Strategy<Value = ScoreMetric> {
+        prop::sample::select(vec![
+            ScoreMetric::UserRating,
+            ScoreMetric::CriticRating,
+            ScoreMetric::Popularity,
+        ])
+    }
+
+    fn arb_filter_value() -> impl Strategy<Value = FilterValue> {
+        prop_oneof![
+            any::<String>().prop_map(FilterValue::Text),
+            any::<i64>().prop_map(FilterValue::Number),
+            // Finite only: JSON has no NaN/Infinity representation.
+            (-1.0e9f64..1.0e9).prop_map(FilterValue::Float),
+            any::<bool>().prop_map(FilterValue::Bool),
+            proptest::collection::vec(any::<String>(), 0..=MAX_FILTER_LIST_VALUES + 1)
+                .prop_map(FilterValue::TextList),
+            (any::<String>(), arb_score_metric(), -1.0e9f64..1.0e9).prop_map(
+                |(provider, metric, threshold)| FilterValue::ProviderScore {
+                    provider,
+                    metric,
+                    threshold,
+                }
+            ),
+        ]
+    }
+
+    fn arb_filter_node() -> impl Strategy<Value = FilterNode> {
+        let leaf = (
+            arb_filter_field(),
+            arb_filter_operator(),
+            arb_filter_value(),
+        )
+            .prop_map(|(field, operator, value)| FilterNode::clause(field, operator, value));
+        leaf.prop_recursive(4, 32, 4, |inner| {
+            (
+                prop::sample::select(vec![Conjunction::And, Conjunction::Or]),
+                proptest::collection::vec(inner, 0..5),
+            )
+                .prop_map(|(conjunction, children)| FilterNode::Group {
+                    conjunction,
+                    children,
+                })
+        })
+    }
+
+    /// Any tree that serialized must deserialize back to the identical value —
+    /// saved smart playlists are stored and reloaded as JSON.
+    #[test]
+    fn arbitrary_filter_nodes_round_trip_through_json() {
+        assert_property(arb_filter_node(), |node| {
+            let json = serde_json::to_value(&node).expect("serialize");
+            let parsed: FilterNode = serde_json::from_value(json).expect("deserialize");
+            prop_assert_eq!(parsed, node);
+            Ok(())
+        });
+    }
+
+    /// Validation is a total function over arbitrary client-supplied trees: it
+    /// may reject, never panic. Validation is monotonic — a validated tree's
+    /// children (and their children) must validate too, so a caller can never
+    /// accept a parent while one subtree is invalid.
+    #[test]
+    fn validation_never_panics_and_is_monotonic() {
+        assert_property(arb_filter_node(), |node| {
+            if validate_filter_node(&node).is_ok()
+                && let FilterNode::Group { children, .. } = &node
+            {
+                for child in children {
+                    prop_assert!(
+                        validate_filter_node(child).is_ok(),
+                        "a validated group's child must validate: {child:?}"
+                    );
+                }
+            }
+            Ok(())
+        });
+    }
+
+    /// Depth and width limits reject at the exact boundary instead of
+    /// recursing unboundedly or panicking.
+    #[test]
+    fn depth_and_width_limits_reject_at_the_boundary() {
+        fn wrap(depth: usize) -> FilterNode {
+            let mut node = FilterNode::clause(
+                FilterField::Year,
+                FilterOperator::Gte,
+                FilterValue::Number(1990),
+            );
+            for _ in 0..depth {
+                node = FilterNode::Group {
+                    conjunction: Conjunction::And,
+                    children: vec![node],
+                };
+            }
+            node
+        }
+
+        // A chain of N groups puts the clause at depth N; MAX is the deepest
+        // accepted depth, one more is rejected.
+        assert!(validate_filter_node(&wrap(MAX_FILTER_DEPTH)).is_ok());
+        assert!(validate_filter_node(&wrap(MAX_FILTER_DEPTH + 1)).is_err());
+
+        let wide = FilterNode::Group {
+            conjunction: Conjunction::And,
+            children: vec![wrap(0); MAX_FILTER_CHILDREN],
+        };
+        assert!(validate_filter_node(&wide).is_ok());
+
+        let too_wide = FilterNode::Group {
+            conjunction: Conjunction::And,
+            children: vec![wrap(0); MAX_FILTER_CHILDREN + 1],
+        };
+        assert!(validate_filter_node(&too_wide).is_err());
+
+        let empty = FilterNode::Group {
+            conjunction: Conjunction::Or,
+            children: Vec::new(),
+        };
+        assert!(validate_filter_node(&empty).is_err());
+    }
+
+    #[test]
+    fn text_list_length_is_capped_at_the_in_chunk_ceiling() {
+        let list = |len| FilterValue::TextList((0..len).map(|i| format!("v{i}")).collect());
+        assert!(
+            validate_clause(
+                FilterField::Genre,
+                FilterOperator::In,
+                &list(MAX_FILTER_LIST_VALUES)
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_clause(
+                FilterField::Genre,
+                FilterOperator::In,
+                &list(MAX_FILTER_LIST_VALUES + 1)
+            )
+            .is_err()
+        );
     }
 }

@@ -8,9 +8,13 @@
 
 use super::super::{
     CancelToken, ExecutorRegistry, JobContext, JobError, JobKindInfo, JobOrigin, ProgressReporter,
-    RecoverPolicy,
+    QueuePolicy, RecoverPolicy,
 };
+use crate::events::{EventBus, JobUpdated};
 use crate::{JobId, JobStatus, UserId, WaitingReason};
+
+use super::notify;
+use super::signal::QueueSignal;
 use mariner_db::models::error::ModelError;
 use mariner_db::models::job::{self, Job as JobRow, NewJobRun};
 use mariner_db::write_actor::WriteActorHandle;
@@ -18,7 +22,7 @@ use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::future::pending;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -26,7 +30,7 @@ use tokio::sync::Notify;
 
 use futures_util::FutureExt;
 
-use super::run_support::{retry_backoff_seconds, QueueProgressSink, Verdict};
+use super::run_support::{QueueProgressSink, Verdict, retry_backoff_seconds};
 
 /// Hard ceiling on queued+running jobs, so a runaway caller cannot grow the
 /// table without bound. Per-owner quotas are the calling feature's business.
@@ -35,8 +39,35 @@ pub(super) const MAX_QUEUED_JOBS: i64 = 1_000;
 /// Bounded wait for running handlers to unwind during shutdown.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
+/// Bounded wait for a cancelled handler to observe its token and unwind.
+///
+/// Cancellation is cooperative: a handler that owns a media child needs time
+/// to stop it (`SIGTERM`, then a bounded `SIGKILL`/reap). Dropping the handler
+/// future immediately would fall back to `kill_on_drop` and leave the child
+/// unreaped. Four seconds covers the media stop policy (2 s + 1 s) with
+/// margin; a handler that ignores the token is still bounded.
+const CANCEL_UNWIND_GRACE: Duration = Duration::from_secs(4);
+
+/// What boot recovery did to rows a previous process left `running`.
+///
+/// Returned by [`QueueService::start`] so the startup reconciliation report
+/// can state how much interrupted work was re-queued instead of leaving it
+/// silent. A crash cannot have a live handler, so every `running` row is a
+/// crash leftover: it is re-queued (bounded by its interruption policy),
+/// failed, or honoured as cancelled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct QueueRecoveryReport {
+    /// Rows returned to `queued` for another attempt.
+    pub requeued: u64,
+    /// Rows whose interruption budget was exhausted (terminal failure).
+    pub failed: u64,
+    /// Rows that had a cancellation requested before the crash.
+    pub cancelled: u64,
+}
+
 /// Errors from the queue. Mapped to HTTP statuses by the API layer.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum QueueError {
     #[error("job not found: {0}")]
     NotFound(String),
@@ -160,36 +191,18 @@ impl EnqueueOutcome {
     }
 }
 
-/// Bumped by the dispatcher to decide when to wake.
-#[derive(Debug, Default)]
-pub(super) struct QueueSignal {
-    queued: AtomicU64,
-    next_available_at: AtomicI64,
-}
-
-impl QueueSignal {
-    fn set(&self, queued: u64, next_available_at: Option<i64>) {
-        self.queued.store(queued, Ordering::Relaxed);
-        self.next_available_at
-            .store(next_available_at.unwrap_or(i64::MAX), Ordering::Relaxed);
-    }
-
-    fn queued(&self) -> u64 {
-        self.queued.load(Ordering::Relaxed)
-    }
-
-    fn next_available_at(&self) -> i64 {
-        self.next_available_at.load(Ordering::Relaxed)
-    }
-}
-
 pub(super) struct RunningEntry {
     kind: &'static str,
     pub(super) cancel: CancelToken,
 }
 
-/// The politeness predicate: `true` means "defer queue work right now".
-type PolitenessGate = Arc<dyn Fn() -> bool + Send + Sync>;
+/// The politeness predicate: `true` means "defer this job right now".
+///
+/// The gate receives the candidate row so item-aware kinds (trickplay, marker
+/// analysis) can keep generating for the item being watched while deferring
+/// everything else. It is evaluated against the next claimable row of each
+/// polite kind, so it never holds a worker slot and never scans the queue.
+type PolitenessGate = Arc<dyn Fn(&JobRow) -> bool + Send + Sync>;
 
 /// On-demand job engine. Cheap to clone (all state is shared).
 #[derive(Clone)]
@@ -198,6 +211,9 @@ pub struct QueueService {
     pub(super) write_actor: Option<WriteActorHandle>,
     pub(super) registry: ExecutorRegistry,
     pub(super) config: QueueConfig,
+    /// Optional domain-event bus. Publishing is best-effort and never feeds
+    /// back into queue state; a subscriber cannot change a transition.
+    pub(super) events: Option<EventBus>,
     pub(super) signal: Arc<QueueSignal>,
     pub(super) notify: Arc<Notify>,
     stopping: CancelToken,
@@ -216,6 +232,7 @@ impl QueueService {
             write_actor: None,
             registry,
             config: QueueConfig::default(),
+            events: None,
             signal: Arc::new(QueueSignal::default()),
             notify: Arc::new(Notify::new()),
             stopping: CancelToken::new(),
@@ -237,13 +254,32 @@ impl QueueService {
         self
     }
 
+    /// Attach the domain-event bus for admin `job.updated` notifications.
+    pub fn with_events(mut self, events: EventBus) -> Self {
+        self.events = Some(events);
+        self
+    }
+
+    /// Publish `job.updated` when a bus is attached. Never awaited under a
+    /// queue lock, and the return value is deliberately `()`: a subscriber's
+    /// failure cannot roll back or block a queue transition.
+    pub(super) async fn emit_job_updated(&self, event: JobUpdated) {
+        if let Some(events) = &self.events {
+            events.publish(&event).await;
+        }
+    }
+
     /// Attach the "defer while playback is live" predicate. Only consulted by
-    /// kinds whose policy opts into politeness.
+    /// kinds whose policy opts into politeness; it receives the next claimable
+    /// row so a kind can exempt specific subjects (the item being watched).
     pub fn set_politeness(&self, gate: PolitenessGate) {
         *self
             .politeness
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(gate);
+        // A gate change is an admission signal: re-evaluate now instead of
+        // waiting for the parked kind's recheck interval.
+        self.notify.notify_one();
     }
 
     pub(super) fn wa(&self) -> Result<&WriteActorHandle, QueueError> {
@@ -271,13 +307,17 @@ impl QueueService {
     // ------------------------------------------------------------------
 
     /// Recover interrupted work, then start dispatching. Idempotent.
-    pub async fn start(&self) -> Result<(), QueueError> {
+    ///
+    /// Returns what the boot recovery pass did (empty on a second call) so the
+    /// binary's startup reconciliation report can account for interrupted
+    /// jobs instead of leaving the recovery invisible.
+    pub async fn start(&self) -> Result<QueueRecoveryReport, QueueError> {
         if self.started.load(Ordering::SeqCst) {
-            return Ok(());
+            return Ok(QueueRecoveryReport::default());
         }
         // Recover before publishing "started": a failed recovery must leave the
         // queue retryable, not silently dead.
-        self.recover().await?;
+        let recovery = self.recover().await?;
         let _ = self.prune_history().await;
         self.started.store(true, Ordering::SeqCst);
         let this = self.clone();
@@ -291,7 +331,7 @@ impl QueueService {
                 }
             }
         });
-        Ok(())
+        Ok(recovery)
     }
 
     /// Retention: terminal jobs older than a week (runs cascade with the job).
@@ -334,9 +374,10 @@ impl QueueService {
     /// Boot reconciliation: a `running` row with no live handler was interrupted
     /// by process death. Cancelled rows stay cancelled; the rest requeue or fail
     /// per policy — `attempts` is undone because no verdict was produced.
-    async fn recover(&self) -> Result<(), QueueError> {
+    async fn recover(&self) -> Result<QueueRecoveryReport, QueueError> {
         let wa = self.wa()?;
         let now = Self::now();
+        let mut report = QueueRecoveryReport::default();
         for row in job::find_running(&self.pool).await? {
             let policy = self
                 .registry
@@ -354,8 +395,13 @@ impl QueueService {
                     now,
                 )
                 .await?;
+                let mut event = notify::from_row(&row);
+                event.status = JobStatus::Cancelled;
+                event.attempts = row.attempts.saturating_sub(1);
+                self.emit_job_updated(event).await;
                 self.record_run(&row, "cancelled", Some("cancelled before restart"), None)
                     .await;
+                report.cancelled += 1;
                 continue;
             }
             let can_requeue = matches!(recover, Some(RecoverPolicy::Requeue))
@@ -369,8 +415,14 @@ impl QueueService {
                     now,
                 )
                 .await?;
+                let mut event = notify::from_row(&row);
+                event.status = JobStatus::Queued;
+                event.attempts = row.attempts.saturating_sub(1);
+                event.interruptions = row.interruptions + 1;
+                self.emit_job_updated(event).await;
                 self.record_run(&row, "interrupted", Some("interrupted by restart"), None)
                     .await;
+                report.requeued += 1;
             } else {
                 let error = "interrupted by restart";
                 job::finish_interrupted(
@@ -383,12 +435,18 @@ impl QueueService {
                     now,
                 )
                 .await?;
+                let mut event = notify::from_row(&row);
+                event.status = JobStatus::Failed;
+                event.attempts = row.attempts.saturating_sub(1);
+                event.interruptions = row.interruptions + 1;
+                self.emit_job_updated(event).await;
                 self.record_run(&row, "interrupted", Some(error), None)
                     .await;
+                report.failed += 1;
             }
         }
         self.refresh_signal().await;
-        Ok(())
+        Ok(report)
     }
 
     async fn run_loop(self) {
@@ -439,9 +497,40 @@ impl QueueService {
             }
             let now = Self::now();
             let counts = self.running_by_kind();
-            // Probe the gate lazily: most kinds never opt into politeness.
-            let mut gate_blocks: Option<bool> = None;
+            // Phase 1: decide eligibility per kind. Only polite kinds consult
+            // the gate, and only against their next claimable row — so the
+            // check never scans the table and never holds a worker slot.
             let mut eligible: Vec<&'static str> = Vec::new();
+            let mut deferred: Vec<(&'static str, QueuePolicy)> = Vec::new();
+            for executor in self.registry.iter() {
+                let Some(policy) = executor.queue_policy() else {
+                    continue;
+                };
+                let kind = executor.kind();
+                if counts.get(kind).copied().unwrap_or(0) >= policy.concurrency {
+                    continue;
+                }
+                if policy.politeness {
+                    let candidate = match job::next_candidate(&self.pool, &[kind], now).await {
+                        Ok(candidate) => candidate,
+                        Err(error) => {
+                            tracing::warn!(error = %error, kind, "queue: politeness probe failed");
+                            None
+                        }
+                    };
+                    let Some(row) = candidate else {
+                        continue;
+                    };
+                    if self.gate_defers(&row) {
+                        deferred.push((kind, policy));
+                        continue;
+                    }
+                }
+                eligible.push(kind);
+            }
+
+            // Phase 2: reconcile the parked map (grace expiry can release a
+            // deferred kind even while the gate still reports "defer").
             let mut newly_parked: Vec<&'static str> = Vec::new();
             let mut unparked: Vec<String> = Vec::new();
             let mut recheck = 0_u64;
@@ -450,61 +539,71 @@ impl QueueService {
                     .parked
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                for executor in self.registry.iter() {
-                    let Some(policy) = executor.queue_policy() else {
-                        continue;
+                for (kind, policy) in deferred {
+                    let grace = Duration::from_secs(policy.politeness_grace_seconds);
+                    let started = match parked_kinds.get(kind) {
+                        Some(started) => *started,
+                        None => {
+                            let started = Instant::now();
+                            parked_kinds.insert(kind.to_owned(), started);
+                            newly_parked.push(kind);
+                            started
+                        }
                     };
-                    let kind = executor.kind();
-                    if counts.get(kind).copied().unwrap_or(0) >= policy.concurrency {
-                        continue;
+                    let grace_expired = !grace.is_zero() && started.elapsed() >= grace;
+                    if grace_expired {
+                        parked_kinds.remove(kind);
+                        unparked.push(kind.to_owned());
+                        eligible.push(kind);
+                    } else {
+                        let interval = policy.politeness_recheck_seconds();
+                        recheck = if recheck == 0 {
+                            interval
+                        } else {
+                            recheck.min(interval)
+                        };
                     }
-                    if policy.politeness {
-                        let blocks = *gate_blocks.get_or_insert_with(|| self.gate_blocks());
-                        if blocks {
-                            let grace = Duration::from_secs(policy.politeness_grace_seconds);
-                            let started = match parked_kinds.get(kind) {
-                                Some(started) => *started,
-                                None => {
-                                    let started = Instant::now();
-                                    parked_kinds.insert(kind.to_owned(), started);
-                                    newly_parked.push(kind);
-                                    started
-                                }
-                            };
-                            let grace_expired = !grace.is_zero() && started.elapsed() >= grace;
-                            if !grace_expired {
-                                let interval = policy.politeness_recheck_seconds();
-                                recheck = if recheck == 0 {
-                                    interval
-                                } else {
-                                    recheck.min(interval)
-                                };
-                                continue;
-                            }
-                        }
-                        if parked_kinds.remove(kind).is_some() {
-                            unparked.push(kind.to_owned());
-                        }
+                }
+                for kind in &eligible {
+                    if parked_kinds.remove(*kind).is_some() {
+                        unparked.push((*kind).to_owned());
                     }
-                    eligible.push(kind);
                 }
             }
 
             for kind in newly_parked {
                 if let Ok(ids) = job::queued_ids_for_kind(&self.pool, kind, 100).await {
-                    for id in ids {
-                        let _ = job::set_waiting_reason(
+                    // One read for the whole kind, then one guarded write per
+                    // row. The publish happens after the write and outside the
+                    // parked lock.
+                    let rows = job::find_by_ids(&self.pool, &ids).await.unwrap_or_default();
+                    for mut row in rows {
+                        if job::set_waiting_reason(
                             wa,
-                            &id,
+                            &row.id,
                             Some(WaitingReason::PlaybackActive),
                             now,
                         )
-                        .await;
+                        .await
+                        .unwrap_or(false)
+                        {
+                            row.waiting_reason = Some(WaitingReason::PlaybackActive);
+                            self.emit_job_updated(notify::from_row(&row)).await;
+                        }
                     }
                 }
             }
             for kind in unparked {
+                let parked_rows = match job::queued_ids_for_kind(&self.pool, &kind, 100).await {
+                    Ok(ids) => job::find_by_ids(&self.pool, &ids).await.unwrap_or_default(),
+                    Err(_) => Vec::new(),
+                };
                 let _ = job::clear_waiting_reason(wa, &kind, now).await;
+                for mut row in parked_rows {
+                    if row.waiting_reason.take().is_some() {
+                        self.emit_job_updated(notify::from_row(&row)).await;
+                    }
+                }
             }
             if recheck > 0 {
                 parked_wake = Some(now + recheck as i64);
@@ -525,14 +624,20 @@ impl QueueService {
             };
 
             let Some(executor) = self.registry.get(&claimed.kind) else {
-                let _ = job::finish(
+                let finished = job::finish(
                     wa,
                     &claimed.id,
                     JobStatus::Failed,
                     Some("no executor registered for kind"),
                     now,
                 )
-                .await;
+                .await
+                .unwrap_or(false);
+                if finished {
+                    let mut event = notify::from_row(&claimed);
+                    event.status = JobStatus::Failed;
+                    self.emit_job_updated(event).await;
+                }
                 continue;
             };
 
@@ -549,6 +654,9 @@ impl QueueService {
                         cancel: cancel.clone(),
                     },
                 );
+            // Claimed row is already `running`; publish before spawning so the
+            // "started" hint cannot be overtaken by the job's own progress.
+            self.emit_job_updated(notify::from_row(&claimed)).await;
             let this = self.clone();
             tokio::spawn(async move {
                 this.run_job(claimed, executor, cancel).await;
@@ -579,7 +687,14 @@ impl QueueService {
                 };
                 let now = Self::now();
                 let error = "invalid job payload";
-                let _ = job::finish(wa, &row.id, JobStatus::Failed, Some(error), now).await;
+                let finished = job::finish(wa, &row.id, JobStatus::Failed, Some(error), now)
+                    .await
+                    .unwrap_or(false);
+                if finished {
+                    let mut event = notify::from_row(&row);
+                    event.status = JobStatus::Failed;
+                    self.emit_job_updated(event).await;
+                }
                 self.record_run(&row, "failed", Some(error), None).await;
                 self.finish_local(&row.id);
                 self.refresh_signal().await;
@@ -593,7 +708,7 @@ impl QueueService {
             now: started_at,
             progress: ProgressReporter::new(
                 row.id.clone(),
-                Arc::new(QueueProgressSink::new(self.clone())),
+                Arc::new(QueueProgressSink::new(self.clone(), &row)),
             ),
             cancel: cancel.clone(),
         };
@@ -611,10 +726,18 @@ impl QueueService {
             }
         };
 
+        tokio::pin!(timed_run);
         let verdict = tokio::select! {
             biased;
-            _ = cancel.cancelled() => Verdict::Cancelled,
-            result = timed_run => Verdict::from_run(result),
+            _ = cancel.cancelled() => {
+                // Give the handler a bounded chance to observe the token and
+                // stop its child cleanly (the media layer reaps inside the
+                // stop policy). The verdict is still Cancelled; only the
+                // cleanup quality changes.
+                let _ = tokio::time::timeout(CANCEL_UNWIND_GRACE, &mut timed_run).await;
+                Verdict::Cancelled
+            }
+            result = &mut timed_run => Verdict::from_run(result),
         };
 
         let wa = match self.wa() {
@@ -645,9 +768,14 @@ impl QueueService {
                 if requeued {
                     self.record_run(&row, "interrupted", Some("interrupted by shutdown"), None)
                         .await;
+                    let mut event = notify::from_row(&row);
+                    event.status = JobStatus::Queued;
+                    event.attempts = row.attempts.saturating_sub(1);
+                    event.interruptions = row.interruptions + 1;
+                    self.emit_job_updated(event).await;
                 } else {
                     let error = "interrupted by shutdown";
-                    let _ = job::finish_interrupted(
+                    let finished = job::finish_interrupted(
                         wa,
                         &row.id,
                         JobStatus::Failed,
@@ -656,11 +784,26 @@ impl QueueService {
                         row.interruptions + 1,
                         finished_at,
                     )
-                    .await;
+                    .await
+                    .unwrap_or(false);
+                    if finished {
+                        let mut event = notify::from_row(&row);
+                        event.status = JobStatus::Failed;
+                        event.attempts = row.attempts.saturating_sub(1);
+                        event.interruptions = row.interruptions + 1;
+                        self.emit_job_updated(event).await;
+                    }
                     self.record_run(&row, "failed", Some(error), None).await;
                 }
             } else {
-                let _ = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at).await;
+                let finished = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at)
+                    .await
+                    .unwrap_or(false);
+                if finished {
+                    let mut event = notify::from_row(&row);
+                    event.status = JobStatus::Cancelled;
+                    self.emit_job_updated(event).await;
+                }
                 self.record_run(&row, "cancelled", None, None).await;
             }
             self.finish_local(&row.id);
@@ -674,7 +817,14 @@ impl QueueService {
             .as_ref()
             .is_some_and(|current| current.cancel_requested || current.status != JobStatus::Running)
         {
-            let _ = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at).await;
+            let finished = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at)
+                .await
+                .unwrap_or(false);
+            if finished {
+                let mut event = notify::from_row(&row);
+                event.status = JobStatus::Cancelled;
+                self.emit_job_updated(event).await;
+            }
             self.record_run(&row, "cancelled", None, None).await;
             self.finish_local(&row.id);
             self.refresh_signal().await;
@@ -700,16 +850,29 @@ impl QueueService {
         if retry {
             let available_at =
                 finished_at + retry_backoff_seconds(self.config.retry_base_seconds, row.attempts);
-            let _ =
+            let requeued =
                 job::requeue_for_retry(wa, &row.id, available_at, error.as_deref(), finished_at)
-                    .await;
-        } else if !job::finish(wa, &row.id, status, error.as_deref(), finished_at)
-            .await
-            .unwrap_or(false)
-        {
-            // The row moved under us (e.g. cancelled); the run is still recorded
-            // for the attempt history.
-            tracing::debug!(job_id = %row.id, "queue: verdict lost the guard");
+                    .await
+                    .unwrap_or(false);
+            if requeued {
+                let mut event = notify::from_row(&row);
+                event.status = JobStatus::Queued;
+                event.waiting_reason = None;
+                self.emit_job_updated(event).await;
+            }
+        } else {
+            let finished = job::finish(wa, &row.id, status, error.as_deref(), finished_at)
+                .await
+                .unwrap_or(false);
+            if finished {
+                let mut event = notify::from_row(&row);
+                event.status = status;
+                self.emit_job_updated(event).await;
+            } else {
+                // The row moved under us (e.g. cancelled); the run is still
+                // recorded for the attempt history.
+                tracing::debug!(job_id = %row.id, "queue: verdict lost the guard");
+            }
         }
 
         let run_status = match status {
@@ -756,12 +919,13 @@ impl QueueService {
         counts
     }
 
-    fn gate_blocks(&self) -> bool {
+    /// Whether the gate defers `row`. No gate configured = never defer.
+    fn gate_defers(&self, row: &JobRow) -> bool {
         self.politeness
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
-            .is_some_and(|gate| gate())
+            .is_some_and(|gate| gate(row))
     }
 
     pub(super) async fn refresh_signal(&self) {

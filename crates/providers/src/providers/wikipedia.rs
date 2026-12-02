@@ -35,7 +35,7 @@ use serde::Deserialize;
 use std::time::Duration;
 
 use crate::error::ProviderError;
-use crate::http_client::{build_http_client, HttpClient};
+use crate::http_client::{HttpClient, build_http_client};
 use crate::traits::{FieldEnricher, RateLimit};
 use crate::types::ProviderMetadata;
 use mariner_types::LibraryType;
