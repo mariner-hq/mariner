@@ -120,8 +120,10 @@ WORKDIR /build
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 # pnpm global store cache mount: downloaded tarballs persist across builds,
 # so a lockfile change doesn't re-download the whole dependency set.
+# Node 26 no longer bundles Corepack (`corepack: not found`), so install the
+# exact pnpm version from `packageManager` directly.
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
-    corepack enable && pnpm install --frozen-lockfile
+    npm install -g pnpm@11.7.0 && pnpm install --frozen-lockfile
 
 COPY web/ ./
 COPY themes/ /themes/
