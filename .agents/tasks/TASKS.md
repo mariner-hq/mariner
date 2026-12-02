@@ -26,6 +26,7 @@ N/A
 - MAR-174 — Start us on Github / Support us in Mariner.
 - MAR-175 — Investigate fast party mode vs. slow solo sessions.
 - MAR-176 — Load more revolution.
+- MAR-177 — Mark watched.
 
 ## Lane 2 — Trust & Transparency
 
