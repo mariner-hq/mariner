@@ -8,8 +8,8 @@
 //! same-origin `<img>` tags send the cookie automatically.
 
 use axum::extract::{Path, State};
-use axum::http::header;
 use axum::http::StatusCode;
+use axum::http::header;
 use axum::response::Response;
 use axum::routing::{get, put};
 use axum::{Json, Router};
@@ -17,10 +17,10 @@ use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{CachedImage, ImageResolution, ImageService, OverrideService};
 use mariner_core::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 
+use crate::AppState;
 use crate::error::{ApiError, ErrorBody};
 use crate::middleware::AuthUser;
 use crate::routes::dto::ImageVariantResponse;
-use crate::AppState;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -228,6 +228,19 @@ async fn get_season_image(
         season_id.clone(),
         auth.is_admin(),
         &auth.id(),
+    )
+    .await?;
+    // The grant check above is library-level; the parental ceiling must also
+    // apply to season artwork (N2) — the show carries the rating.
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.profile.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    mariner_core::services::parental::assert_season_viewable(
+        service.pool(),
+        restriction.as_ref(),
+        season_id.clone(),
     )
     .await?;
     match service.resolve_season(&season_id, &kind).await {
@@ -440,7 +453,7 @@ async fn select_item_image(
         other => {
             return Err(ApiError::UnprocessableEntity(format!(
                 "kind '{other}' cannot be promoted — pick a poster or backdrop"
-            )))
+            )));
         }
     };
     let restriction = ContentRestriction::for_session(
@@ -459,13 +472,13 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::test_support::{
-        insert_media_metadata, now_secs, seed_item_image, seed_item_image_scored, seed_library,
-        seed_media_item, seed_media_metadata, seed_person, seed_person_image,
-        seed_person_with_headshot, test_db, TestDb,
-    };
     use mariner_core::LibraryType;
     use mariner_core::NewMediaMetadata;
+    use mariner_core::test_support::{
+        TestDb, insert_media_metadata, now_secs, seed_item_image, seed_item_image_scored,
+        seed_library, seed_media_item, seed_media_metadata, seed_person, seed_person_image,
+        seed_person_with_headshot, test_db,
+    };
     use tower::util::ServiceExt;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};

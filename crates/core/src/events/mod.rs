@@ -12,7 +12,9 @@
 //! break the scan that published the event.
 
 use crate::scanner::ScanReport;
-use crate::{ItemId, LibraryId, UserId};
+use crate::{
+    DownloadId, ItemId, JobId, JobStatus, LibraryId, PartyId, ProgressUnit, UserId, WaitingReason,
+};
 use async_trait::async_trait;
 use std::any::Any;
 use std::fmt::Debug;
@@ -21,10 +23,73 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
 
+/// Who may receive an event on a viewer-scoped stream.
+///
+/// This is the server-side authorization boundary for realtime delivery: a
+/// transport must filter every event against the connection's viewer before
+/// sending it. The default is deliberately the narrowest audience, so a new
+/// event cannot become visible to non-admins by accident.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventAudience {
+    /// Admin-only (the default for every new domain event).
+    Admin,
+    /// Any authenticated user.
+    Authenticated,
+    /// Exactly one user.
+    User(UserId),
+    /// A party room channel. Never valid on the global viewer stream; the
+    /// party route owns its own membership gate.
+    Party(PartyId),
+}
+
+/// One serialized event ready for a realtime transport.
+///
+/// The name rides alongside the already-serialized payload so a transport
+/// never has to re-parse the JSON to route it. The audience is the delivery
+/// contract: transports filter on it and never trust the client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventEnvelope {
+    pub name: String,
+    pub audience: EventAudience,
+    pub payload: String,
+}
+
+impl EventEnvelope {
+    pub fn new(
+        name: impl Into<String>,
+        audience: EventAudience,
+        payload: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            audience,
+            payload: payload.into(),
+        }
+    }
+
+    /// Whether this envelope may be delivered on a viewer-scoped connection.
+    pub fn visible_to(&self, user_id: &UserId, is_admin: bool) -> bool {
+        match &self.audience {
+            EventAudience::Admin => is_admin,
+            EventAudience::Authenticated => true,
+            EventAudience::User(recipient) => recipient == user_id,
+            // Party events travel only on their per-room channel.
+            EventAudience::Party(_) => false,
+        }
+    }
+}
+
 /// A domain event — something that already happened, not a command.
 pub trait DomainEvent: Any + Debug + Send + Sync + 'static {
     /// Stable name for the event type. Subscribers use it in `interested_in`.
     fn event_name(&self) -> &'static str;
+
+    /// Who may receive this event on a viewer-scoped realtime stream.
+    ///
+    /// Defaults to [`EventAudience::Admin`] (deny by default).
+    fn audience(&self) -> EventAudience {
+        EventAudience::Admin
+    }
 
     /// Downcast support for subscribers that need the concrete event type.
     fn as_any(&self) -> &dyn Any;
@@ -235,6 +300,160 @@ impl DomainEvent for ScheduledTaskUpdated {
     fn as_any(&self) -> &dyn Any {
         self
     }
+}
+
+/// Emitted when a download's state or numeric progress changes.
+///
+/// Delivered to exactly one viewer ([`EventAudience::User`] of the row's
+/// owner) — a download belongs to one account, so it must never ride the
+/// admin or authenticated-wide audience. The payload describes only that
+/// account's row: no media path, title, or other account's identity.
+///
+/// A row removed by retention, expiry, eviction or an explicit delete
+/// publishes `cancelled` (the terminal vocabulary has no `removed`); the
+/// client refetches the authoritative list to confirm the row is gone.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct DownloadUpdated {
+    /// The delivery recipient. Never serialized: the payload must not carry
+    /// an account identity, and the transport routes on the envelope audience.
+    #[serde(skip)]
+    pub owner: UserId,
+    /// The download row that changed.
+    pub download_id: DownloadId,
+    /// The download status vocabulary: `queued` | `waiting` | `preparing` |
+    /// `ready` | `failed` | `cancelled`.
+    pub status: String,
+    /// Last persisted progress snapshot, when the preparation has reported any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<DownloadProgress>,
+    /// `playback_active` while the preparation is parked behind live playback.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_reason: Option<String>,
+    /// Size of the finished artifact, once it exists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<i64>,
+    /// The preparation's owner-visible failure reason, when it failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl DownloadUpdated {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "download.updated";
+}
+
+impl DomainEvent for DownloadUpdated {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn audience(&self) -> EventAudience {
+        EventAudience::User(self.owner.clone())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted whenever an on-demand job changes state: enqueued, claimed,
+/// progress reported, parked/waiting, cancel requested, retried, or terminal.
+///
+/// Admin-audience and payload-minimal: no subject path/title and no owner
+/// identity. The payload is a live-update hint — the job row remains the
+/// source of truth, and the admin panel still polls it as a fallback.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct JobUpdated {
+    pub job_id: JobId,
+    /// Stable catalog token (e.g. `download_transcode`). Never a user title.
+    pub kind: String,
+    pub status: JobStatus,
+    pub attempts: i64,
+    pub interruptions: i64,
+    /// Last persisted progress snapshot, when the job has reported any.
+    pub progress: Option<JobProgressSnapshot>,
+    /// Set while a `queued` job is deliberately parked.
+    pub waiting_reason: Option<WaitingReason>,
+}
+
+/// Numeric progress carried by [`JobUpdated`].
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct JobProgressSnapshot {
+    pub done: i64,
+    pub total: Option<i64>,
+    pub unit: ProgressUnit,
+    pub rate: Option<f64>,
+}
+
+impl JobUpdated {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "job.updated";
+}
+
+impl DomainEvent for JobUpdated {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Numeric progress carried by [`DownloadUpdated`].
+///
+/// Mirrors the API's `DownloadProgressResponse` so a client parses one shape
+/// whether it reads the REST snapshot or the live event.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct DownloadProgress {
+    /// Work completed, in `unit` units.
+    pub done: i64,
+    /// Total work when known (e.g. the probed duration in microseconds).
+    pub total: Option<i64>,
+    /// `us` | `bytes` | `items` | `percent`.
+    pub unit: &'static str,
+    /// Throughput in `unit` units per second, when the encoder reports it.
+    pub rate: Option<f64>,
+    /// `done / total` as a percentage, clamped to `0..=100`.
+    pub percent: Option<f64>,
+}
+
+impl DownloadProgress {
+    /// Build the snapshot from the job's persisted numeric fields.
+    pub fn new(done: i64, total: Option<i64>, unit: &'static str, rate: Option<f64>) -> Self {
+        Self {
+            done,
+            total,
+            unit,
+            rate,
+            percent: progress_percent(done, total),
+        }
+    }
+}
+
+fn progress_percent(done: i64, total: Option<i64>) -> Option<f64> {
+    match total {
+        Some(total) if total > 0 => Some((done as f64 / total as f64 * 100.0).clamp(0.0, 100.0)),
+        _ => None,
+    }
+}
+
+/// Whether an event is a high-frequency live-state hint rather than an audit
+/// fact.
+///
+/// Subscribers that persist or forward history (activity feed, webhooks) skip
+/// transient events; the terminal transition of the same job/download still
+/// lands. This keeps a 1/s progress tick from flooding the 10k-row activity
+/// feed or an admin-configured webhook while preserving "it finished" audit
+/// facts.
+pub fn is_transient(event: &dyn DomainEvent) -> bool {
+    if let Some(e) = event.as_any().downcast_ref::<JobUpdated>() {
+        return e.status.is_active();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<DownloadUpdated>() {
+        return matches!(e.status.as_str(), "queued" | "waiting" | "preparing");
+    }
+    false
 }
 
 /// Emitted after a media item's metadata is (re)written by a provider.
@@ -550,8 +769,8 @@ impl DomainEvent for TrickplayBatchProgress {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scanner::ScanReport;
     use crate::ItemId;
+    use crate::scanner::ScanReport;
 
     /// Test subscriber that records the names of events it was interested in.
     #[derive(Clone)]
@@ -625,12 +844,14 @@ mod tests {
         assert_eq!(ScanStarted::EVENT_NAME, "scan.started");
         assert_eq!(ScanWalkProgress::EVENT_NAME, "scan.walk_progress");
         assert_eq!(ScanCompleted::EVENT_NAME, "scan.completed");
+        assert_eq!(DownloadUpdated::EVENT_NAME, "download.updated");
         assert_eq!(TrickplayGenerated::EVENT_NAME, "trickplay.generated");
         assert_eq!(TrickplayFailed::EVENT_NAME, "trickplay.failed");
         assert_eq!(
             TrickplayBatchProgress::EVENT_NAME,
             "trickplay.batch_progress"
         );
+        assert_eq!(JobUpdated::EVENT_NAME, "job.updated");
         assert_eq!(scanned_event().event_name(), "library.scanned");
         assert_eq!(
             ItemMetadataUpdated {
@@ -691,6 +912,110 @@ mod tests {
             let concrete = event.as_any().downcast_ref::<LibraryScanned>().unwrap();
             *self.captured.lock().unwrap() = Some(concrete.clone());
         }
+    }
+
+    #[test]
+    fn download_updated_is_scoped_to_its_owner() {
+        let owner = UserId::new();
+        let other = UserId::new();
+        let event = DownloadUpdated {
+            owner: owner.clone(),
+            download_id: DownloadId::new(),
+            status: "preparing".to_owned(),
+            progress: Some(DownloadProgress::new(
+                60_000_000,
+                Some(120_000_000),
+                "us",
+                Some(2.0),
+            )),
+            waiting_reason: None,
+            file_size: None,
+            error: None,
+        };
+
+        // Exactly one recipient: the row's owner, never admin/authenticated-wide.
+        assert_eq!(event.audience(), EventAudience::User(owner.clone()));
+        let envelope = EventEnvelope::new(
+            event.event_name(),
+            event.audience(),
+            serde_json::to_string(&event).expect("serialize"),
+        );
+        assert!(envelope.visible_to(&owner, false));
+        assert!(!envelope.visible_to(&other, true));
+    }
+
+    #[test]
+    fn download_progress_mirrors_the_api_percentage() {
+        let half = DownloadProgress::new(50, Some(200), "us", None);
+        assert_eq!(half.percent, Some(25.0));
+
+        let unknown_total = DownloadProgress::new(50, None, "us", None);
+        assert_eq!(unknown_total.percent, None, "no total means no percentage");
+
+        let over = DownloadProgress::new(300, Some(200), "us", None);
+        assert_eq!(over.percent, Some(100.0), "clamped, never above 100");
+    }
+
+    #[test]
+    fn event_envelope_audience_matches_the_viewer() {
+        let viewer = UserId::new();
+        let other = UserId::new();
+        let party = PartyId::new();
+
+        let admin = EventEnvelope::new("a", EventAudience::Admin, "{}");
+        assert!(admin.visible_to(&viewer, true));
+        assert!(!admin.visible_to(&viewer, false));
+
+        let public = EventEnvelope::new("b", EventAudience::Authenticated, "{}");
+        assert!(public.visible_to(&viewer, false));
+        assert!(public.visible_to(&other, true));
+
+        let personal = EventEnvelope::new("c", EventAudience::User(viewer.clone()), "{}");
+        assert!(personal.visible_to(&viewer, false));
+        assert!(!personal.visible_to(&other, true));
+
+        let room = EventEnvelope::new("d", EventAudience::Party(party), "{}");
+        assert!(!room.visible_to(&viewer, true));
+        assert!(!room.visible_to(&viewer, false));
+    }
+
+    #[test]
+    fn transient_events_are_progress_but_terminal_events_are_audit_facts() {
+        let job = |status| JobUpdated {
+            job_id: JobId::new(),
+            kind: "download_transcode".to_owned(),
+            status,
+            attempts: 0,
+            interruptions: 0,
+            progress: Some(JobProgressSnapshot {
+                done: 1,
+                total: Some(2),
+                unit: ProgressUnit::Percent,
+                rate: None,
+            }),
+            waiting_reason: None,
+        };
+        assert!(is_transient(&job(JobStatus::Queued)));
+        assert!(is_transient(&job(JobStatus::Running)));
+        assert!(!is_transient(&job(JobStatus::Succeeded)));
+        assert!(!is_transient(&job(JobStatus::Failed)));
+        assert!(!is_transient(&job(JobStatus::Cancelled)));
+
+        let download = |status: &str| DownloadUpdated {
+            owner: UserId::new(),
+            download_id: DownloadId::new(),
+            status: status.to_owned(),
+            progress: None,
+            waiting_reason: None,
+            file_size: None,
+            error: None,
+        };
+        assert!(is_transient(&download("queued")));
+        assert!(is_transient(&download("waiting")));
+        assert!(is_transient(&download("preparing")));
+        assert!(!is_transient(&download("ready")));
+        assert!(!is_transient(&download("failed")));
+        assert!(!is_transient(&download("cancelled")));
     }
 }
 

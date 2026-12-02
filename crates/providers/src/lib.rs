@@ -22,9 +22,11 @@
 //! Test doubles (`StubSubtitleProvider` / `NotFoundSubtitleProvider` /
 //! `RecordingSubtitleProvider`) are gated behind the `test-utils` feature.
 
+#![cfg_attr(test, allow(clippy::panic))]
 pub mod error;
 pub mod gateway;
 pub mod http_client;
+pub mod net_safety;
 mod nfo;
 mod pacing;
 pub mod providers;
@@ -34,8 +36,8 @@ pub mod types;
 
 pub use error::{GatewayError, ProviderError};
 pub use gateway::Gateway;
-pub use http_client::{build_http_client, HttpClient};
-pub use nfo::{export, import, nfo_path_for, NfoError};
+pub use http_client::{HttpClient, build_http_client};
+pub use nfo::{NfoError, export, import, nfo_path_for};
 pub use pacing::RateLimiter;
 pub use providers::{
     ItunesProvider, MusicBrainzProvider, NotFoundProvider, StubProvider, TmdbProvider,

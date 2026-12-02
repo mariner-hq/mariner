@@ -1,4 +1,5 @@
 import { strings } from "@/lib/strings";
+import type { components } from "@/types/api";
 
 /**
  * Human-readable labels for domain event names (the admin overview's recent
@@ -7,7 +8,9 @@ import { strings } from "@/lib/strings";
  * of truth so the activity list and the webhook chips can never drift.
  */
 
-/** Every event name the backend can publish (see `crates/core/src/events.rs`). */
+/** Every event name the backend can publish (see `crates/core/src/events.rs`).
+ *  The generated union is authoritative; the array is the runtime iteration
+ *  order for the webhook picker. */
 export const EVENT_NAMES = [
   "library.scanned",
   "settings.updated",
@@ -16,7 +19,9 @@ export const EVENT_NAMES = [
   "backup.restored",
   "scan_schedule.updated",
   "scheduled_task.updated",
+  "job.updated",
   "item.metadata_updated",
+  "download.updated",
   "enrichment.progress",
   "probe.batch_progress",
   "stream.started",
@@ -26,9 +31,9 @@ export const EVENT_NAMES = [
   "trickplay.generated",
   "trickplay.failed",
   "trickplay.batch_progress",
-] as const;
+] as const satisfies readonly components["schemas"]["DomainEventName"][];
 
-export type EventName = (typeof EVENT_NAMES)[number];
+export type EventName = components["schemas"]["DomainEventName"];
 
 /** Human-readable labels keyed by the stable event name (i18n-ready). */
 export const EVENT_LABELS: Record<EventName, string> = {
@@ -39,7 +44,9 @@ export const EVENT_LABELS: Record<EventName, string> = {
   "backup.restored": strings.admin.events.backupRestored,
   "scan_schedule.updated": strings.admin.events.scanScheduleUpdated,
   "scheduled_task.updated": strings.admin.events.scheduledTaskUpdated,
+  "job.updated": strings.admin.events.jobUpdated,
   "item.metadata_updated": strings.admin.events.itemMetadataUpdated,
+  "download.updated": strings.admin.events.downloadUpdated,
   "enrichment.progress": strings.admin.events.enrichmentProgress,
   "probe.batch_progress": strings.admin.events.probeBatchProgress,
   "stream.started": strings.admin.events.streamStarted,

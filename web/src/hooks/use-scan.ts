@@ -74,6 +74,11 @@ export function useScanProgress(libraryId: string): ScanProgressState | undefine
         queryKey: browseKeys.scope("library", libraryId),
       });
     }
+  }, () => {
+    // A reconnect is a recovery point: events missed while the stream was
+    // down are healed by re-reading the persisted library snapshot.
+    void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+    void queryClient.invalidateQueries({ queryKey: browseKeys.scope("library", libraryId) });
   });
 
   return state;
@@ -174,6 +179,14 @@ export function useScansProgress(
       void queryClient.invalidateQueries({
         queryKey: browseKeys.scope("library", libraryId),
       });
+    }
+  }, () => {
+    // Reconnect recovery: re-read every library snapshot and the grids the
+    // wizard may be showing. The persisted status is authoritative.
+    void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+    void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
+    for (const id of libraryIds) {
+      void queryClient.invalidateQueries({ queryKey: browseKeys.scope("library", id) });
     }
   });
 

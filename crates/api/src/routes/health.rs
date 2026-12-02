@@ -1,6 +1,8 @@
 //! Health-check endpoint — proves the HTTP server is wired and responding.
 
+use crate::error::ApiError;
 use crate::routes::dto::HealthResponse;
+use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
 
@@ -10,7 +12,10 @@ use crate::error::ErrorBody;
 
 /// Routes for the system resource.
 pub fn router() -> Router<crate::AppState> {
-    Router::new().route("/api/v1/health", get(health_check))
+    Router::new()
+        .route("/api/v1/health", get(health_check))
+        .route("/api/v1/health/live", get(health_live))
+        .route("/api/v1/health/ready", get(health_ready))
 }
 
 /// Returns a simple health-check response.
@@ -30,18 +35,94 @@ pub async fn health_check() -> Json<HealthResponse> {
     Json(HealthResponse::healthy())
 }
 
+/// Liveness: the process is up and serving. No dependency checks.
+#[utoipa::path(
+    get,
+    path = "/api/v1/health/live",
+    responses(
+        (status = 200, description = "Process is alive", body = HealthResponse),
+    ),
+    tag = "system"
+)]
+pub async fn health_live() -> Json<HealthResponse> {
+    Json(HealthResponse::healthy())
+}
+
+/// Readiness: the server can serve traffic. Checks the database and the
+/// required external tools; a dependency failure is a 503 so orchestrators
+/// stop routing here without killing the process.
+#[utoipa::path(
+    get,
+    path = "/api/v1/health/ready",
+    responses(
+        (status = 200, description = "Service is ready", body = HealthResponse),
+        (status = 503, description = "A required dependency is not ready", body = ErrorBody),
+    ),
+    tag = "system"
+)]
+pub async fn health_ready(
+    State(state): State<crate::AppState>,
+) -> Result<Json<HealthResponse>, ApiError> {
+    mariner_core::ping(&state.pool)
+        .await
+        .map_err(|e| ApiError::ServiceUnavailable(format!("database not ready: {e}")))?;
+    // The binary checks `PATH` once at startup and fails fast with a
+    // plain-language message. Readiness reports that cached verdict; a probe
+    // must not rescan `PATH` on every scrape (and tests must not depend on the
+    // runner having ffmpeg installed).
+    if let Err(detail) = &state.external_tools {
+        return Err(ApiError::ServiceUnavailable(detail.clone()));
+    }
+    Ok(Json(HealthResponse::healthy()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::Router;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use axum::routing::get;
-    use axum::Router;
     use http_body_util::BodyExt;
     use tower::util::ServiceExt;
 
     fn router() -> Router {
         Router::new().route("/health", get(health_check))
+    }
+
+    #[tokio::test]
+    async fn live_and_ready_endpoints_report_ok() {
+        let (state, _token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = super::router().with_state(state);
+
+        for path in ["/api/v1/health/live", "/api/v1/health/ready"] {
+            let res = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn readiness_reports_missing_external_tools() {
+        let (state, _token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let state = state.with_external_tools(Err(
+            "missing required external tool(s) on PATH: ffmpeg".to_owned(),
+        ));
+        let app = super::router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]

@@ -10,7 +10,7 @@ use crate::routes::dto::{
     AlbumDetailResponse, AlbumResponse, ArtistDetailResponse, ArtistResponse,
     PaginatedItemsResponse,
 };
-use crate::routes::pagination::{clamp_pagination, PaginationParams};
+use crate::routes::pagination::{PaginationParams, clamp_pagination};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -297,12 +297,12 @@ mod tests {
     use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::test_support::now_secs;
-    use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::ItemId;
     use mariner_core::LibraryType;
     use mariner_core::NewAlbum;
     use mariner_core::NewArtist;
+    use mariner_core::test_support::now_secs;
+    use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 

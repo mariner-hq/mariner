@@ -1,5 +1,5 @@
 use crate::models::browse_query::{
-    browse_matches, count_browse_matches, BrowseParams, BrowseQuery, BrowseScope,
+    BrowseParams, BrowseQuery, BrowseScope, browse_matches, count_browse_matches,
 };
 use crate::models::error::ModelError;
 use crate::models::media_item::ResultKind;
@@ -507,9 +507,11 @@ async fn show_membership_round_trips_and_collapses_episodes() {
     remove_show(&ctx.handle, col.id.clone(), show.id.clone())
         .await
         .expect("remove show");
-    assert!(!is_show_in_collection(&ctx.pool, col.id, show.id)
-        .await
-        .expect("show no longer a direct member"));
+    assert!(
+        !is_show_in_collection(&ctx.pool, col.id, show.id)
+            .await
+            .expect("show no longer a direct member")
+    );
 }
 
 #[tokio::test]

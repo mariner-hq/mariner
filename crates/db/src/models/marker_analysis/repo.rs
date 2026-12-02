@@ -1,7 +1,7 @@
 use super::model::{AttemptCountOp, MarkerAnalysis};
+use crate::SeasonId;
 use crate::models::error::ModelError;
 use crate::write_actor::WriteActorHandle;
-use crate::SeasonId;
 use sqlx::SqlitePool;
 
 /// One (show, season) row for the 2B status route: failed analyses with the
@@ -93,6 +93,7 @@ pub async fn mark_pending(
             now,
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -131,6 +132,7 @@ pub async fn mark_failed(
             now,
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

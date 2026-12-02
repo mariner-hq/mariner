@@ -1,21 +1,31 @@
 //! Catalog resource routes: libraries, browsing, items, shows, genres, people,
 //! collections, music, search, artwork, overrides, scanning, and enrichment.
+//!
+//! Modules are grouped into bounded-context directories; each child is
+//! re-exported under its historical flat name, so `routes::catalog::<name>` call
+//! sites and the router composition stay unchanged.
 
-pub mod browse;
-pub mod collections;
-pub mod enrichment;
-pub mod favorites;
+mod collection;
+mod item;
+mod library;
+mod metadata;
+
 pub mod genres;
 pub mod home;
 pub mod images;
-pub mod items;
-pub mod libraries;
-pub mod markers;
 pub mod music;
-pub mod overrides;
 pub mod people;
-pub mod scan;
-pub mod search;
 pub mod shows;
-pub mod smart_playlists;
-pub mod technical_info;
+
+pub use collection::collections;
+pub use collection::favorites;
+pub use collection::smart_playlists;
+pub use item::browse;
+pub use item::items;
+pub use item::markers;
+pub use item::search;
+pub use item::technical_info;
+pub use library::libraries;
+pub use library::scan;
+pub use metadata::enrichment;
+pub use metadata::overrides;

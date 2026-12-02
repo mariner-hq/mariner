@@ -36,6 +36,7 @@ pub async fn insert(
             ],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -116,6 +117,7 @@ pub async fn delete_by_id(
             filter_values: vec![SqlValue::text(id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     let rows = rx
         .await

@@ -179,6 +179,27 @@ impl HlsTranscodeHandle {
         status
     }
 
+    /// Stop the transcode on session teardown: `SIGTERM`, then a bounded
+    /// `SIGKILL`, and reap the child. Returns the stop outcome so shutdown can
+    /// log an unkillable (`D`-state) child instead of pretending it was
+    /// reaped.
+    ///
+    /// Idempotent with [`Drop`]: a reaped child is not signalled again, and a
+    /// child already stopped here is flagged so `Drop` is a no-op.
+    pub async fn terminate(
+        &mut self,
+        policy: crate::process::StopPolicy,
+    ) -> crate::process::ChildStop {
+        let outcome = crate::process::stop_child(&mut self.child, policy).await;
+        // `stop_child` reaps on every non-`Unreaped` path. Mark the handle so
+        // `Drop` does not `start_kill` a pid that is already gone (which would
+        // log a spurious warning on every teardown).
+        if outcome.is_reaped() {
+            self.reaped = true;
+        }
+        outcome
+    }
+
     /// Non-blocking exit check — `Some(status)` once the process has exited.
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         let status = self.child.try_wait();
@@ -246,6 +267,7 @@ impl Drop for HlsTranscodeHandle {
 
 /// Errors from the HLS transcoding layer.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HlsError {
     /// ffmpeg was not found on `PATH`.
     #[error("ffmpeg not found on PATH")]
@@ -747,7 +769,13 @@ fn build_hls_command(
     cmd.arg("-f").arg("hls");
     cmd.arg("-hls_time").arg("6");
     cmd.arg("-hls_list_size").arg("0"); // keep all segments in playlist
-    cmd.arg("-hls_flags").arg("independent_segments");
+    // `temp_file` (R3e): ffmpeg writes each segment (and playlist) to a
+    // temporary name and renames only once it is closed, so the final `.ts`
+    // name never refers to a partially-written segment — a guessed/early URL
+    // cannot observe a half-flushed file. The serving route additionally
+    // requires the segment to be referenced by its playlist.
+    // Verified against the ffmpeg 8 muxer docs / `ffmpeg -h muxer=hls`.
+    cmd.arg("-hls_flags").arg("independent_segments+temp_file");
     cmd.arg("-hls_segment_type").arg("mpegts"); //  ts segments
 
     // var_stream_map: one variant per (video, audio) pair, each NAMED after
@@ -886,6 +914,87 @@ pub fn is_valid_session_id(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok()
 }
 
+/// Lexically resolve an HLS file path inside a session directory.
+///
+/// `file_path` is the wildcard tail of `GET /api/v1/hls/:session_id/*path`,
+/// so it arrives with a leading `/`; one leading slash is stripped. The path
+/// is accepted only when:
+///
+/// - it contains no `..` (parent-dir) component,
+/// - it contains no NUL byte (never a valid filesystem path), and
+/// - after joining, the result still starts with `session_dir` (this rejects
+///   absolute paths that would replace the base via [`Path::join`]).
+///
+/// `None` means the path is hostile and must be rejected. A caller must still
+/// canonicalize before opening to catch symlink escapes; this function is the
+/// lexical guard that runs first.
+pub fn resolve_session_file_path(session_dir: &Path, file_path: &str) -> Option<PathBuf> {
+    if file_path.contains('\0') {
+        return None;
+    }
+    let relative = file_path.strip_prefix('/').unwrap_or(file_path);
+    if Path::new(relative)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    let resolved = session_dir.join(relative);
+    resolved.starts_with(session_dir).then_some(resolved)
+}
+
+/// Whether an HLS media playlist references `segment_file` as one of its
+/// segment entries.
+///
+/// ffmpeg's HLS muxer appends a segment's `#EXTINF` + filename only after the
+/// segment file is closed, so membership in the playlist is the completion
+/// manifest (R3e) — combined with the muxer's `temp_file` flag, the final
+/// `.ts` name never holds a partial segment.
+pub fn playlist_references_segment(playlist: &str, segment_file: &str) -> bool {
+    playlist.lines().any(|line| {
+        let line = line.trim();
+        !line.is_empty() && !line.starts_with('#') && line == segment_file
+    })
+}
+
+/// Whether `file_path` names a COMPLETE segment inside `session_dir` (R3e).
+///
+/// A `.ts` is servable only when:
+/// - the path resolves inside the session dir (the lexical guard), and
+/// - its tier playlist references it (the completion marker), and
+/// - the file is non-empty.
+///
+/// A guessed/future segment name (`segment_999.ts`), a segment still being
+/// written, and a `.ts` outside a tier dir all report `false` → 404, so a
+/// client can never receive a truncated segment.
+pub async fn segment_is_complete(session_dir: &Path, file_path: &str) -> bool {
+    let Some(resolved) = resolve_session_file_path(session_dir, file_path) else {
+        return false;
+    };
+    let Some(file_name) = resolved.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if !file_name.ends_with(".ts") {
+        return false;
+    }
+    let Some(tier_dir) = resolved.parent().filter(|p| *p != session_dir) else {
+        // A `.ts` at the session root is never a produced segment (ffmpeg
+        // writes them under a tier dir).
+        return false;
+    };
+    let playlist = match tokio::fs::read_to_string(tier_dir.join("playlist.m3u8")).await {
+        Ok(playlist) => playlist,
+        Err(_) => return false,
+    };
+    if !playlist_references_segment(&playlist, file_name) {
+        return false;
+    }
+    tokio::fs::metadata(&resolved)
+        .await
+        .map(|meta| meta.len() > 0)
+        .unwrap_or(false)
+}
+
 /// Clean up session directories whose last access time is older than `ttl`.
 ///
 /// Returns the number of directories removed.
@@ -957,14 +1066,12 @@ pub async fn cleanup_expired(cache_dir: &Path, ttl: Duration) -> Result<u64, Hls
 /// between refreshes.
 pub async fn touch_session_dir(session_dir: &Path) -> Result<(), HlsError> {
     const TOUCH_INTERVAL: Duration = Duration::from_secs(15);
-    if let Ok(meta) = tokio::fs::metadata(session_dir).await {
-        if let Ok(modified) = meta.modified() {
-            if let Ok(age) = modified.elapsed() {
-                if age < TOUCH_INTERVAL {
-                    return Ok(());
-                }
-            }
-        }
+    if let Ok(meta) = tokio::fs::metadata(session_dir).await
+        && let Ok(modified) = meta.modified()
+        && let Ok(age) = modified.elapsed()
+        && age < TOUCH_INTERVAL
+    {
+        return Ok(());
     }
     // Update the directory's mtime in place — one open + utimensat, no
     // content write (the old marker-file write never changed the dir mtime
@@ -1129,6 +1236,205 @@ mod tests {
         assert_eq!(RENDITION_LADDER.len(), 3);
     }
 
+    // ---- Property tests: untrusted HLS paths and session ids ----
+
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+
+    /// Run one property with a fixed seed and a CI-sized case count.
+    fn assert_property<S: Strategy>(
+        strategy: S,
+        check: impl Fn(S::Value) -> Result<(), TestCaseError>,
+    ) {
+        let config = Config {
+            cases: 128,
+            ..Config::default()
+        };
+        let rng = TestRng::deterministic_rng(RngAlgorithm::ChaCha);
+        let mut runner = TestRunner::new_with_rng(config, rng);
+        runner
+            .run(&strategy, check)
+            .expect("property must hold for every generated HLS path");
+    }
+
+    fn arbitrary_file_path() -> impl Strategy<Value = String> {
+        prop_oneof![
+            4 => proptest::collection::vec(any::<char>(), 0..80).prop_map(String::from_iter),
+            1 => proptest::sample::select(vec![
+                String::new(),
+                "master.m3u8".to_owned(),
+                "1080p/segment_000.ts".to_owned(),
+                "..".to_owned(),
+                "../other/file.m3u8".to_owned(),
+                "a/../../b.ts".to_owned(),
+                "/etc/passwd".to_owned(),
+                "//etc/passwd".to_owned(),
+                "/../outside.ts".to_owned(),
+                "./..".to_owned(),
+                "..\\windows\\system32".to_owned(),
+                "foo..bar.ts".to_owned(),
+                "a\u{0}b.ts".to_owned(),
+                "\u{0}".to_owned(),
+            ]),
+        ]
+    }
+
+    /// The lexical guard never panics and can never return a path outside the
+    /// session dir. A NUL-containing path is rejected outright; any `..`
+    /// component is rejected; an absolute tail (`//etc/passwd`) that would
+    /// replace the base via `Path::join` is rejected.
+    #[test]
+    fn session_file_paths_can_never_escape_the_session_dir() {
+        let session_dir = Path::new("/cache/hls/6f1c9a3e-0000-4000-8000-000000000000");
+        assert_property(arbitrary_file_path(), |file_path| {
+            let resolved = resolve_session_file_path(session_dir, &file_path);
+            if file_path.contains('\0') {
+                prop_assert_eq!(resolved, None);
+                return Ok(());
+            }
+            if let Some(resolved) = resolved {
+                prop_assert!(
+                    resolved.starts_with(session_dir),
+                    "resolved path escaped the session dir: {file_path:?} -> {resolved:?}"
+                );
+                let relative = file_path.strip_prefix('/').unwrap_or(&file_path);
+                prop_assert!(
+                    !Path::new(relative)
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir)),
+                    "a `..` component must be rejected: {file_path:?}"
+                );
+            }
+            Ok(())
+        });
+    }
+
+    fn arbitrary_session_id() -> impl Strategy<Value = String> {
+        prop_oneof![
+            4 => proptest::collection::vec(any::<char>(), 0..64).prop_map(String::from_iter),
+            1 => proptest::sample::select(vec![
+                String::new(),
+                "..".to_owned(),
+                "../6f1c9a3e-0000-4000-8000-000000000000".to_owned(),
+                "/etc/passwd".to_owned(),
+                "6f1c9a3e-0000-4000-8000-000000000000".to_owned(),
+                "6f1c9a3e000040008000000000000000".to_owned(),
+                "{6f1c9a3e-0000-4000-8000-000000000000}".to_owned(),
+                "a\u{0}b".to_owned(),
+            ]),
+        ]
+    }
+
+    /// An accepted session id is always a single normal path component, so
+    /// joining it under the cache dir stays there — no `..`, separator or NUL
+    /// can ever be a valid id.
+    #[test]
+    fn accepted_session_ids_are_a_single_safe_component() {
+        let cache_dir = Path::new("/cache/hls");
+        assert_property(arbitrary_session_id(), |session_id| {
+            if is_valid_session_id(&session_id) {
+                let components: Vec<_> = Path::new(&session_id).components().collect();
+                prop_assert_eq!(components.len(), 1, "session id {:?}", session_id);
+                prop_assert!(matches!(components[0], std::path::Component::Normal(_)));
+                prop_assert!(!session_id.contains('\0'));
+                let joined = cache_dir.join(&session_id);
+                prop_assert!(joined.starts_with(cache_dir));
+            }
+            Ok(())
+        });
+    }
+
+    #[tokio::test]
+    async fn segment_completeness_requires_a_playlist_reference_and_bytes() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let session = tmp.path().join("session");
+        let tier = session.join("720p");
+        tokio::fs::create_dir_all(&tier).await.unwrap();
+
+        // A referenced, non-empty segment is complete.
+        tokio::fs::write(tier.join("segment_000.ts"), b"full segment")
+            .await
+            .unwrap();
+        tokio::fs::write(
+            tier.join("playlist.m3u8"),
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6.000000,\nsegment_000.ts\n",
+        )
+        .await
+        .unwrap();
+        assert!(segment_is_complete(&session, "720p/segment_000.ts").await);
+
+        // A guessed/future segment (on disk, not yet in the playlist) is not
+        // served — the R3e partial-segment guard.
+        tokio::fs::write(tier.join("segment_001.ts"), b"partial")
+            .await
+            .unwrap();
+        assert!(!segment_is_complete(&session, "720p/segment_001.ts").await);
+
+        // A referenced but empty segment is incomplete too.
+        tokio::fs::write(tier.join("segment_002.ts"), b"")
+            .await
+            .unwrap();
+        tokio::fs::write(
+            tier.join("playlist.m3u8"),
+            "#EXTM3U\n#EXTINF:6.0,\nsegment_000.ts\n#EXTINF:6.0,\nsegment_002.ts\n",
+        )
+        .await
+        .unwrap();
+        assert!(!segment_is_complete(&session, "720p/segment_002.ts").await);
+
+        // `.ts` at the session root / unknown tier / traversal: never complete.
+        assert!(!segment_is_complete(&session, "segment_000.ts").await);
+        assert!(!segment_is_complete(&session, "360p/segment_000.ts").await);
+        assert!(!segment_is_complete(&session, "../720p/segment_000.ts").await);
+    }
+
+    #[test]
+    fn playlist_reference_parser_ignores_tags_comments_and_blank_lines() {
+        let playlist = "#EXTM3U\n#EXTINF:6.0,\nsegment_000.ts\n\n#EXT-X-ENDLIST\n";
+        assert!(playlist_references_segment(playlist, "segment_000.ts"));
+        assert!(!playlist_references_segment(playlist, "#EXTINF:6.0,"));
+        assert!(!playlist_references_segment(playlist, "segment_001.ts"));
+    }
+
+    #[test]
+    fn build_hls_command_marks_segments_temporary_until_closed() {
+        // R3e: the muxer renames a segment only after it is complete, so a
+        // guessed URL never observes a partial `.ts`.
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..1],
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::Reencode("aac"),
+            0.0,
+            None,
+            "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+        let flags = args
+            .iter()
+            .position(|a| a == "-hls_flags")
+            .map(|i| args[i + 1].clone())
+            .expect("-hls_flags must be emitted");
+        assert!(
+            flags.split('+').any(|flag| flag == "temp_file"),
+            "segments must be renamed only when complete, got {flags}"
+        );
+        assert!(
+            flags.split('+').any(|flag| flag == "independent_segments"),
+            "independent segments stay enabled, got {flags}"
+        );
+        assert_eq!(
+            args.iter()
+                .position(|a| a == "-hls_list_size")
+                .map(|i| args[i + 1].as_str()),
+            Some("0"),
+            "the playlist must keep every referenced segment"
+        );
+    }
+
     #[test]
     fn encoder_preset_args_sets_fast_preset_for_software_encoders() {
         // WI-7: libx264 and libx265 share the `-preset` vocabulary; libaom-av1
@@ -1257,11 +1563,13 @@ mod tests {
         let old_dir = cache.join("old-session");
         tokio::fs::create_dir_all(&old_dir).await.unwrap();
 
-        // Set mtime to the past via filetime.
+        // Set mtime to the past.
         let past = SystemTime::now()
             .checked_sub(Duration::from_secs(7200))
             .unwrap();
-        filetime::set_file_mtime(&old_dir, past.into()).ok();
+        let file = std::fs::File::open(&old_dir).expect("open old session dir");
+        file.set_times(std::fs::FileTimes::new().set_modified(past))
+            .expect("set old session mtime");
 
         // Create a fresh session dir (just created = now).
         let fresh_dir = cache.join("fresh-session");
@@ -1335,7 +1643,9 @@ mod tests {
             .expect("failed to spawn ffmpeg for test input");
 
         if !gen_status.success() {
-            eprintln!("skipping hls_transcode_produces_segments_and_master_playlist: failed to generate test input");
+            eprintln!(
+                "skipping hls_transcode_produces_segments_and_master_playlist: failed to generate test input"
+            );
             return;
         }
 
@@ -1475,7 +1785,9 @@ mod tests {
             .await
             .expect("failed to spawn ffmpeg for test input");
         if !gen_status.success() {
-            eprintln!("skipping hls_transcode_passthrough_preserves_ac3_in_the_ladder: failed to generate test input");
+            eprintln!(
+                "skipping hls_transcode_passthrough_preserves_ac3_in_the_ladder: failed to generate test input"
+            );
             return;
         }
 
@@ -2537,6 +2849,40 @@ mod tests {
             stderr.to_lowercase().contains("no-such-encoder"),
             "stderr tail should name the failing encoder, got: {stderr}"
         );
+    }
+
+    /// R1: session teardown stops the producer with a bounded SIGTERM →
+    /// SIGKILL and reaps it, instead of leaving the child to `kill_on_drop`.
+    #[tokio::test]
+    async fn terminate_stops_and_reaps_the_hls_producer() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let child = tokio::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("trap 'exit 0' TERM; while :; do sleep 0.05; done")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn fake ffmpeg");
+        let pid = child.id().expect("child pid");
+        let mut handle = HlsTranscodeHandle {
+            child,
+            session_dir: tmp.path().to_path_buf(),
+            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            reaped: false,
+        };
+        // Give the shell time to install its SIGTERM trap before the stop.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let stopped = handle.terminate(crate::process::DEFAULT_STOP_POLICY).await;
+        assert!(
+            matches!(stopped, crate::process::ChildStop::Terminated(_)),
+            "a cooperative producer exits on SIGTERM: {stopped:?}"
+        );
+        // SAFETY: signal 0 probes a pid we spawned; no signal is delivered.
+        let rc = unsafe { libc::kill(pid as i32, 0) };
+        assert_ne!(rc, 0, "the producer must be reaped, not left as a zombie");
     }
 
     /// The fast path: once the master playlist exists, a still-running

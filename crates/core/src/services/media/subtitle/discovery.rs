@@ -62,14 +62,13 @@ impl SubtitleService {
         // probed and no embedded rows exist yet (tests / probe disabled).
         let mut embedded = Vec::new();
         if !probed && !has_embedded {
-            if let Some(probe_pool) = &self.probe_pool {
-                probe_pool
-                    .enqueue(vec![crate::services::probe::ProbeTask {
+            if let Some(probe) = &self.probe {
+                probe
+                    .enqueue_probes(vec![crate::services::ProbeInput {
                         library_id: item.library_id.clone(),
                         item_id: item_id.clone(),
                         path: item.path.clone(),
                         mtime: item.mtime,
-                        generation: 0,
                     }])
                     .await;
             } else {

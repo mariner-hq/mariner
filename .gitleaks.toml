@@ -1,0 +1,27 @@
+# gitleaks configuration for Mariner.
+#
+# The CI job `.github/workflows/ci.yml` → `secret-scan` runs
+# `gitleaks git` over the full history with this file. Default rules stay
+# enabled; this file only adds narrow, reason-documented allowlists for
+# findings that already existed before the secret scan was introduced.
+#
+# Rules for adding an entry here:
+#   1. The finding is a false positive (fixture/synthetic value) or lives in a
+#      file that must never be committed again — never add a path because a
+#      real credential was committed; rotate it instead (SECURITY.md).
+#   2. Every entry carries a reason. Do not allowlist by regex when a path
+#      allowlist expresses the same intent — a regex hides future leaks.
+#   3. Allowlists are reviewed with the same rigour as code. See
+#      docs/deployment.md §"Secret scan posture".
+
+[extend]
+# Keep the upstream rule set; the entries below are additive.
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic provider key in a unit-test fixture (moved out of the tree in a later commit). It is not a credential: the value is a made-up string asserted by the provider-ID validation tests."
+paths = ['''crates/core/src/models/provider_id/tests\.rs''']
+
+[[allowlists]]
+description = "Gitignored agent-local scratch file (.agents/context.md) committed once by mistake in an early commit and not present in the current tree; never re-added (.agents/context.md is in .gitignore)."
+paths = ['''\.agents/context\.md''']

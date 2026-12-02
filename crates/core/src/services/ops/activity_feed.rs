@@ -10,8 +10,8 @@ use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
 use crate::util;
 use crate::{ActivityFeedId, UserId};
-use mariner_db::models::activity_feed::{ActivityFeedEntry, NewActivityFeedEntry};
 use mariner_db::models::ModelError;
+use mariner_db::models::activity_feed::{ActivityFeedEntry, NewActivityFeedEntry};
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use thiserror::Error;
@@ -25,6 +25,7 @@ pub const ACTIVITY_FEED_MAX_ROWS: i64 = 10_000;
 
 /// Errors from the activity-feed service.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum ActivityFeedError {
     /// A repository error surfaced by the underlying query.
     #[error(transparent)]

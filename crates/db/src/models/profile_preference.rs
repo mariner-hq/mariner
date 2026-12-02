@@ -4,9 +4,9 @@
 //! generic commands (upsert conflicts on `(profile_id, key)`); reads are plain
 //! pool queries.
 
+use crate::ProfileId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
-use crate::ProfileId;
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
@@ -76,6 +76,7 @@ pub async fn upsert(
             update_columns: vec!["value", "updated_at"],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -97,6 +98,7 @@ pub async fn delete(
             filter_values: vec![SqlValue::text(profile_id.to_string()), SqlValue::text(key)],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

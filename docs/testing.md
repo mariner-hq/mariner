@@ -1,0 +1,151 @@
+# Testing & test-depth tooling
+
+Mariner has one test entry point — `scripts/verify.sh` (ADR-032) — and three
+layers of extra depth behind it: **nextest** for the fast, complete test run,
+**Miri** for undefined-behaviour detection on the pure-Rust crates, and
+**criterion** for report-only micro-benchmarks. This page is the map: what runs,
+where it runs, and what is deliberately *not* a gate.
+
+Everything here is additive to the ADR-013 "testing is mandatory" rule. None of
+it replaces a test, and none of it changes production code.
+
+## What runs where
+
+| Layer | Entry point | PR / push | Scheduled | Blocking? |
+|---|---|---|---|---|
+| Workspace tests + coverage floors | `scripts/verify/rust-coverage.sh` (CI job `rust-nextest`) | yes | — | **yes** |
+| Nextest runner (local / scoped) | `scripts/verify/rust-nextest.sh` | via `verify.sh` when installed | — | yes, when selected |
+| `cargo test` fallback | `scripts/verify/rust-test.sh` | when nextest is absent | — | yes, when selected |
+| Miri (UB in pure-Rust crates) | `.github/workflows/miri.yml` | **no** | Mondays 04:17 UTC | **no** (non-gating) |
+| Criterion micro-benchmarks | `.github/workflows/benchmarks.yml`, `crates/mariner-bench/benches/` | **no** | Mondays 03:43 UTC | **no** (report-only) |
+
+A PR runs the suite exactly once. `rust-coverage.sh` selects `cargo-nextest`
+when it is installed (CI installs it pinned) and plain `cargo test` otherwise;
+`verify.sh --all` runs the coverage gate *instead of* the plain test gate, so
+the tests are never executed twice in one run (ADR-032).
+
+## Nextest
+
+`cargo-nextest` runs every test in its own process, reports every failure in a
+single pass (`--no-fail-fast`), and is noticeably faster than `cargo test` on
+this workspace (2,217 tests in ~29 s on a dev box, 2026-11-29).
+
+```bash
+cargo install cargo-nextest --locked   # or https://get.nexte.st/
+bash scripts/verify/rust-nextest.sh    # nextest + doc-tests
+bash scripts/verify/rust-test.sh       # the documented fallback (cargo test)
+```
+
+- **Doc-tests.** nextest cannot run doc-tests
+  ([nextest-rs/nextest#16](https://github.com/nextest-rs/nextest/issues/16)),
+  so `rust-nextest.sh` and the nextest path in `rust-coverage.sh` run
+  `cargo test --workspace --doc` as a second step. Keep that step: the
+  workspace has 3 executed doc-tests plus 7 `ignore`d ones (2026-11-29).
+- **Fallback.** `rust-test.sh` stays `cargo test --workspace`. It needs no
+  extra toolchain, and `verify.sh` picks it automatically when `cargo-nextest`
+  is not on `PATH`. A green `rust-test` run and a green `rust-nextest` run
+  cover the same tests.
+- **CI pin.** The CI job installs `cargo-nextest@0.9.152` through the pinned
+  `taiki-e/install-action@v2`. Bump the pin in the same PR that changes
+  `.config/nextest.toml` (if one is ever added) or relies on a newer runner
+  feature.
+
+## Miri
+
+Miri interprets the test binaries and catches undefined behaviour that native
+runs hide (out-of-bounds reads behind a pointer, uninitialised memory, invalid
+aliasing). It is ~10–100× slower, so it runs **scheduled and non-gating**
+(`.github/workflows/miri.yml`) on a pinned nightly — never on a PR.
+
+| Crate | Scope | Status (nightly-2026-11-28) |
+|---|---|---|
+| `mariner-types` | ids, enums, serde/theme contracts | **green** — 45 tests, ~6 s |
+| `mariner-naming` | filename parser | **green** — 64 tests, ~11 min with `PROPTEST_CASES=8` |
+| `mariner-markers` | intro/credits detection | **excluded** — see below |
+
+**Why `mariner-markers` is excluded.** Two costs, both documented so the
+exclusion can be revisited:
+
+1. *Non-deterministic floats.* Its
+   `fingerprint_is_deterministic_and_discriminates` test hashes the same PCM
+   twice and expects identical hashes; under Miri's default float model the two
+   calls disagree (`same PCM must produce identical hashes`,
+   `crates/markers/src/lib.rs`). By default Miri adds random rounding error to
+   float operations that have no guaranteed precision (see Miri's
+   `-Zmiri-deterministic-floats`), and the fingerprint path is FFT + `ln` +
+   threshold comparisons. With `MIRIFLAGS=-Zmiri-deterministic-floats` the test
+   passes (verified 2026-11-29, 83 s for that one test); the test is green under
+   `cargo test`/`cargo-nextest`, so this is a Miri float model issue, not a
+   product bug.
+2. *Runtime.* The rest of the detection suite exceeds 25 minutes under the
+   interpreter (measured with the fingerprint test skipped). A weekly matrix job
+   that long is noise for the value it adds.
+
+To re-enable the crate, add it back to the matrix with
+`MIRIFLAGS: -Zmiri-deterministic-floats` and a timeout above the measured
+runtime — ideally after the fingerprint moves to integer-only arithmetic.
+
+**Why `mariner-naming` is not bit-for-bit fast.** Its property tests default to
+256 cases; the workflow sets `PROPTEST_CASES=8` because Miri is the slow axis
+here. The exhaustive property run stays on `rust-nextest`.
+
+Crates that spawn processes, use async runtimes, or touch FFI (`media`, `db`,
+`core`, `api`, `providers`, `mariner`, `mariner-bench`, `mariner-chaos`,
+`mariner-chaos`) are out of scope for now: Miri cannot execute subprocesses,
+and the external-FFI calls are unsupported.
+
+**Bumping the nightly.** Change `MIRI_NIGHTLY` in
+`.github/workflows/miri.yml`, then locally:
+
+```bash
+rustup toolchain install nightly-YYYY-MM-DD --profile minimal --component miri,rust-src
+PROPTEST_CASES=8 cargo +nightly-YYYY-MM-DD miri test -p mariner-types --lib
+PROPTEST_CASES=8 cargo +nightly-YYYY-MM-DD miri test -p mariner-naming --lib
+```
+
+If a crate starts failing because of a genuine UB report, file it and fix it —
+the scheduled job being red is the whole point of it being non-gating.
+
+## Criterion micro-benchmarks
+
+The harness is `crates/mariner-bench/benches/filename_parse.rs`; the parser
+runs once per scanned file and is the pure, allocation-heavy string work that
+represents the hot path. It is **report-only**: no wall-clock assertion, no
+threshold, no CI gate. Timing on shared runners is too noisy to block a PR on,
+and ADR-009 already defines the process — record before/after numbers in
+[`docs/benchmarks.md`](benchmarks.md).
+
+```bash
+cargo bench -p mariner-bench --bench filename_parse
+# save a named baseline, then compare a later run against it:
+cargo bench -p mariner-bench --bench filename_parse -- --save-baseline main
+cargo bench -p mariner-bench --bench filename_parse -- --baseline main
+```
+
+### Baseline format
+
+Criterion writes one directory per benchmark under
+
+```
+target/criterion/<group>_<function>/<baseline>/
+  estimates.json   # median, mean, slope, MAD, R² — the machine-readable summary
+  sample.json      # per-iteration timings
+  benchmark.json   # group/function/throughput metadata
+  tukey.json       # per-sample outlier classification
+```
+
+With criterion 0.8 the group id and function id are flattened into one
+directory name (`naming/parse_filename` × `movie/scene-release` →
+`naming_parse_filename/movie_scene-release/`), and `<baseline>` defaults to
+`base` or whatever `--save-baseline` named. **Baselines are not committed** —
+they are large, machine-specific, and noisy. The committed record is the
+results table in [`docs/benchmarks.md`](benchmarks.md): date, commit, machine,
+and the criterion median for each case. The scheduled workflow (Mondays 03:43
+UTC) runs the same bench with `--save-baseline scheduled` and uploads
+`target/criterion` as a 90-day artifact, so a trend exists even when nobody
+runs it locally.
+
+Adding a benchmark: put it in `crates/mariner-bench/benches/`, register a
+`[[bench]]` block with `harness = false` in `crates/mariner-bench/Cargo.toml`,
+and keep it out of the timing-gate conversation — it is evidence, not an
+assertion.

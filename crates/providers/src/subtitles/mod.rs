@@ -22,4 +22,4 @@ pub use gateway::SubtitleGateway;
 pub use providers::{NotFoundSubtitleProvider, RecordingSubtitleProvider, StubSubtitleProvider};
 pub use providers::{OpenSubtitlesProvider, PodnapisiProvider, SubdlProvider};
 pub use traits::SubtitleProvider;
-pub use types::{opensubtitles_hash, SubtitleCandidate, SubtitleQuery};
+pub use types::{SubtitleCandidate, SubtitleQuery, opensubtitles_hash};

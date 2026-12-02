@@ -29,11 +29,12 @@
 //! job's `.done` marker appears.
 
 use crate::routes::content_disposition;
+use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::Response;
-use axum::Router;
+use mariner_core::ItemId;
 use mariner_core::events::{EventBus, StreamStarted};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
@@ -41,7 +42,6 @@ use mariner_core::services::{
     RemuxService, ServingRequest, StreamMetadata, StreamService, TranscodeProfile,
     TranscodeService,
 };
-use mariner_core::ItemId;
 use serde::Deserialize;
 use std::path::Path as StdPath;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -257,7 +257,7 @@ pub(crate) async fn serve_media(
         Some(_) if profile.is_some() => {
             return Err(ApiError::UnprocessableEntity(
                 "start_seconds must be a non-negative number".into(),
-            ))
+            ));
         }
         _ => 0.0,
     };
@@ -591,11 +591,11 @@ fn not_found_response(message: &str) -> Result<Response, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::header::RANGE;
     use axum::http::Request;
-    use mariner_core::test_support;
+    use axum::http::header::RANGE;
     use mariner_core::LibraryType;
     use mariner_core::NewMediaItem;
+    use mariner_core::test_support;
     use tower::ServiceExt;
 
     async fn test_app() -> (

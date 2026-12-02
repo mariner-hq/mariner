@@ -53,9 +53,11 @@ async fn find_by_id_for_user_hides_foreign_profiles() {
     let profile = find_by_user_id(&db.pool, owner.id.clone())
         .await
         .expect("profile");
-    assert!(find_by_id_for_user(&db.pool, profile.id.clone(), owner.id)
-        .await
-        .is_ok());
+    assert!(
+        find_by_id_for_user(&db.pool, profile.id.clone(), owner.id)
+            .await
+            .is_ok()
+    );
 
     // Another account gets the same not-found error as a nonexistent id.
     let err = find_by_id_for_user(&db.pool, profile.id, other.id)

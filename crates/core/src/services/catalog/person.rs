@@ -1,11 +1,11 @@
 //! Person service — person list/detail with credit counts.
 
-use crate::services::viewer::Viewer;
-use crate::services::ServiceError;
 use crate::PersonId;
+use crate::services::ServiceError;
+use crate::services::viewer::Viewer;
+use mariner_db::models::Person;
 use mariner_db::models::error::ModelError;
 use mariner_db::models::person::{self, PersonSort};
-use mariner_db::models::Person;
 use sqlx::SqlitePool;
 
 /// A person paired with their visible credit count — distinct titles, not

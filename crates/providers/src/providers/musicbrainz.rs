@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 use crate::error::ProviderError;
-use crate::http_client::{build_http_client, HttpClient};
+use crate::http_client::{HttpClient, build_http_client};
 use crate::traits::{MatchProvider, RateLimit};
 use crate::types::{
     ProviderArtistCredit, ProviderGenre, ProviderMediaType, ProviderMetadata, ProviderSearchResult,

@@ -27,8 +27,8 @@ use mariner_db::models::media_item;
 use mariner_db::models::subtitle::{self, NewSubtitle, Subtitle, SubtitleSource};
 use mariner_db::write_actor::WriteActorHandle;
 use mariner_media::subtitles::{
-    format_from_codec, format_from_extension, format_from_string, format_label, match_sidecar_stem,
-    native_extension, SubtitleError, SubtitleFormat, SubtitleRunner,
+    SubtitleError, SubtitleFormat, SubtitleRunner, format_from_codec, format_from_extension,
+    format_from_string, format_label, match_sidecar_stem, native_extension,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -126,6 +126,7 @@ fn sanitize_download_id(id: &str) -> String {
 
 /// Errors from the subtitle service layer.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum SubtitleServiceError {
     /// The media item does not exist in the database.
     #[error("media item not found: {0}")]
@@ -217,9 +218,9 @@ pub struct SubtitleService {
     pre_extract: bool,
     /// Preferred languages for provider search.
     download_languages: Vec<String>,
-    /// Probe worker pool — used to request an on-demand probe for an item whose
+    /// Probe service — used to request an on-demand probe job for an item whose
     /// embedded subtitle rows have not been written yet.
-    probe_pool: Option<crate::services::probe::ProbeWorkerPool>,
+    probe: Option<crate::services::probe::ProbeService>,
 }
 
 impl SubtitleService {
@@ -270,13 +271,13 @@ impl SubtitleService {
             gateway: None,
             pre_extract: true,
             download_languages: Vec::new(),
-            probe_pool: None,
+            probe: None,
         }
     }
 
-    /// Attach a probe worker pool for on-demand probing of unprobed items.
-    pub fn with_probe_pool(mut self, probe_pool: crate::services::probe::ProbeWorkerPool) -> Self {
-        self.probe_pool = Some(probe_pool);
+    /// Attach the probe service for on-demand probing of unprobed items.
+    pub fn with_probe_service(mut self, probe: crate::services::probe::ProbeService) -> Self {
+        self.probe = Some(probe);
         self
     }
 
@@ -331,13 +332,12 @@ impl SubtitleService {
     ) -> Result<media_item::MediaItem, SubtitleServiceError> {
         assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
         let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        if let Some((user_id, is_admin)) = viewer {
-            if !access::can_access_library(&self.pool, is_admin, user_id, &item.library_id)
+        if let Some((user_id, is_admin)) = viewer
+            && !access::can_access_library(&self.pool, is_admin, user_id, &item.library_id)
                 .await
                 .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
-            {
-                return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
-            }
+        {
+            return Err(SubtitleServiceError::ItemNotFound(item_id.to_string()));
         }
         Ok(item)
     }

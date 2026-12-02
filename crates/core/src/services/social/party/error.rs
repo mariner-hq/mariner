@@ -3,6 +3,7 @@
 use super::*;
 
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum PartyError {
     #[error("party not found: {0}")]
     PartyNotFound(String),

@@ -41,6 +41,12 @@ WORKDIR /build
 # builds (BuildKit cache, exported via `type=gha` in the publish workflow),
 # so a lockfile-unchanged rebuild skips the download entirely.
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
+# ADR-003: sqlx macros compile against the checked-in offline metadata, and
+# `.cargo/config.toml` sets SQLX_OFFLINE=true for every build. Both live at the
+# workspace root, outside `COPY crates/`, and must be present before the
+# release build (otherwise the macros try to reach a live DATABASE_URL).
+COPY .cargo/config.toml .cargo/config.toml
+COPY .sqlx ./.sqlx
 COPY crates/types/Cargo.toml crates/types/Cargo.toml
 COPY crates/naming/Cargo.toml crates/naming/Cargo.toml
 COPY crates/providers/Cargo.toml crates/providers/Cargo.toml
@@ -52,18 +58,24 @@ COPY crates/core/Cargo.toml crates/core/Cargo.toml
 COPY crates/api/Cargo.toml crates/api/Cargo.toml
 COPY crates/mariner/Cargo.toml crates/mariner/Cargo.toml
 COPY crates/mariner-bench/Cargo.toml crates/mariner-bench/Cargo.toml
+COPY crates/mariner-chaos/Cargo.toml crates/mariner-chaos/Cargo.toml
 
 # Dummy sources so `cargo fetch` can resolve the workspace (cargo requires
 # at least one target per package); overwritten by the real COPY below.
-# Library crates get a lib.rs, the two binary crates a main.rs.
+# Library crates get a lib.rs, the two binary crates a main.rs. Keep this list
+# in sync with `[workspace].members`; a missing member manifest makes
+# `cargo fetch` fail before the real sources are copied.
 RUN mkdir -p crates/types/src crates/naming/src crates/providers/src crates/media/src \
              crates/subtitles/src crates/markers/src crates/db/src crates/core/src crates/api/src \
-             crates/mariner/src crates/mariner-bench/src \
+             crates/mariner/src crates/mariner-bench/src crates/mariner-bench/benches \
+             crates/mariner-chaos/src \
     && touch crates/types/src/lib.rs crates/naming/src/lib.rs \
              crates/providers/src/lib.rs crates/media/src/lib.rs \
              crates/subtitles/src/lib.rs crates/markers/src/lib.rs crates/db/src/lib.rs \
              crates/core/src/lib.rs crates/api/src/lib.rs \
-             crates/mariner/src/main.rs crates/mariner-bench/src/main.rs
+             crates/mariner/src/main.rs crates/mariner-bench/src/main.rs \
+             crates/mariner-bench/benches/filename_parse.rs \
+             crates/mariner-chaos/src/lib.rs
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo fetch --locked
@@ -193,8 +205,12 @@ USER mariner
 
 EXPOSE 7797
 
+# The server drains the job queue on SIGTERM; make sure Docker sends it to the
+# process directly (PID 1) and does not rely on the default SIGTERM-to-shell.
+STOPSIGNAL SIGTERM
+
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:7797/api/v1/health
+    CMD curl -fsS http://127.0.0.1:7797/api/v1/health/ready
 
 # `docker run mariner [config-path]` — an optional mariner.toml path can be
 # appended (Config::load's explicit-path branch, MAR-002). Without it, the

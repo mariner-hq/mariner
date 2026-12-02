@@ -25,6 +25,10 @@ export const client = {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/admin/health", { ...init }),
     },
+    library_mounts: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/admin/library-mounts", { ...init }),
+    },
     markers: {
       analyze: {
         post: (body: components["schemas"]["AnalyzeMarkersRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
@@ -48,6 +52,10 @@ export const client = {
     needs_review: {
       get: (query: paths["/api/v1/admin/needs-review"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/admin/needs-review", { params: { query }, ...init }),
+    },
+    sessions: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/admin/sessions", { ...init }),
     },
     shows: {
       metadata: {
@@ -639,8 +647,8 @@ export const client = {
     },
     hls: {
       deleteById: {
-        delete: (token: string, session_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.DELETE("/api/v1/share/{token}/hls/{session_id}", { params: { path: { token, session_id } }, ...init }),
+        delete: (token: string, session_id: string, query: paths["/api/v1/share/{token}/hls/{session_id}"]["delete"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.DELETE("/api/v1/share/{token}/hls/{session_id}", { params: { path: { token, session_id }, query }, ...init }),
       },
       path: {
         get: (token: string, session_id: string, path: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
@@ -791,8 +799,8 @@ export const client = {
   streaming: {
     hls: {
       deleteById: {
-        delete: (session_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
-          api.DELETE("/api/v1/hls/{session_id}", { params: { path: { session_id } }, ...init }),
+        delete: (session_id: string, query: paths["/api/v1/hls/{session_id}"]["delete"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.DELETE("/api/v1/hls/{session_id}", { params: { path: { session_id }, query }, ...init }),
       },
       path: {
         get: (session_id: string, path: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
@@ -842,10 +850,22 @@ export const client = {
     health: {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/health", { ...init }),
+      live: {
+        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/health/live", { ...init }),
+      },
+      ready: {
+        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/health/ready", { ...init }),
+      },
     },
     info: {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/system/info", { ...init }),
+    },
+    metrics: {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/metrics", { ...init }),
     },
     storage: {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

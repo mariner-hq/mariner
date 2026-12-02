@@ -38,6 +38,7 @@ use std::sync::{Arc, Mutex};
 
 /// Errors from the scanner engine.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ScanError {
     /// The library's root path does not exist or is not a directory.
     #[error("invalid path for library '{library_name}': {path} is {reason}")]
@@ -184,12 +185,12 @@ impl ScannerService {
         let mut seen: HashSet<(String, i64)> = HashSet::new();
         let mut entries: Vec<(String, i64, String)> = Vec::new();
         for sf in scanned_files {
-            if let Some(parsed) = parse_filename(Path::new(&sf.db_path), &LibraryType::Tv) {
-                if let Some(season_num) = parsed.season {
-                    let key = (normalize_name(&parsed.title), season_num);
-                    if seen.insert(key.clone()) {
-                        entries.push((key.0, season_num, parsed.title.clone()));
-                    }
+            if let Some(parsed) = parse_filename(Path::new(&sf.db_path), &LibraryType::Tv)
+                && let Some(season_num) = parsed.season
+            {
+                let key = (normalize_name(&parsed.title), season_num);
+                if seen.insert(key.clone()) {
+                    entries.push((key.0, season_num, parsed.title.clone()));
                 }
             }
         }
@@ -443,11 +444,32 @@ impl ScannerService {
 mod tests {
     use super::*;
     use crate::test_support;
-    use mariner_db::models::{media_metadata, NewMediaMetadata};
+    use mariner_db::models::{NewMediaMetadata, media_metadata};
     use std::fs;
-    use std::os::unix::fs::symlink;
     use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::symlink;
     use tempfile::TempDir;
+
+    #[test]
+    fn scan_error_display_is_stable() {
+        assert_eq!(
+            ScanError::InvalidLibraryPath {
+                library_name: "Movies".into(),
+                path: "/nope".into(),
+                reason: "does not exist".into(),
+            }
+            .to_string(),
+            "invalid path for library 'Movies': /nope is does not exist"
+        );
+        assert_eq!(
+            ScanError::DatabaseError("disk full".into()).to_string(),
+            "database error: disk full"
+        );
+        assert_eq!(
+            ScanError::FsError("permission denied".into()).to_string(),
+            "filesystem error: permission denied"
+        );
+    }
 
     /// Helper: create a library in the DB and return it.
     async fn create_library(

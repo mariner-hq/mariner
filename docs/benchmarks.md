@@ -5,6 +5,36 @@
 perf-sensitive changes are checked against recorded numbers before and after, never
 guessed.
 
+Micro-benchmarks for a single hot path — the filename parser — live in
+`crates/mariner-bench/benches/` (criterion, report-only, never a merge gate).
+Run them with `cargo bench -p mariner-bench --bench filename_parse`; the
+baseline format and the scheduled workflow are described in
+[testing.md](testing.md#criterion-micro-benchmarks). Numbers from a run belong
+in this document, as above.
+
+### Filename parser micro-benchmarks
+
+Criterion medians, report-only. **Recorded 2026-11-29** on the dev sandbox
+(AMD Ryzen 9 7900X, 24 threads, rustc 1.99.0) with
+`cargo bench -p mariner-bench --bench filename_parse -- --save-baseline initial`;
+median of 100 samples. Read same-machine before/after deltas only — the absolute
+numbers say nothing about the production host.
+
+| Case (`naming/parse_filename`) | Median |
+|---|---|
+| `movie/scene-release` (`Inception.2010.1080p.BluRay.x264-GROUP.mkv`) | 1.449 µs |
+| `movie/year-in-parent` (`The Matrix (1999)/The Matrix.mkv`) | 1.250 µs |
+| `tv/nested-season` (`The Bear/Season 3/The.Bear.S03E07…mkv`) | 2.732 µs |
+| `tv/flat-sxxeyy` (`Andor/S01E04.2160p.WEB-DL.mkv`) | 1.701 µs |
+| `music/track-number` (`In Rainbows/01 - 15 Step.flac`) | 0.217 µs |
+
+The raw baseline (`target/criterion/naming_parse_filename/*/initial/estimates.json`)
+is not committed; it is machine-specific and regenerated on demand.
+
+**Re-run 2026-12-02** on the post-review worktree (same machine): medians were
+1.500 µs, 1.265 µs, 2.739 µs, 1.680 µs, and 0.223 µs in the table's order —
+within run-to-run noise of the recorded baseline.
+
 ---
 
 ## Setup & constraints
@@ -41,6 +71,154 @@ VAAPI device.
 | Enrichment stub (pipeline overhead) | < 5 ms/item | ⏳ not yet measured |
 | Enrichment live (per-item, TMDb) | < 2 s/item | ⏳ not yet measured cleanly (production runs dominated by early matching bugs — see Real data) |
 | Idle RAM | ~20 MB anon | ✅ measured: ~43 MiB anon post-teardown; ~500 MiB docker-stats = reclaimable page cache |
+
+The rows above are the scan/enrichment north-star numbers. The viewer/operator
+bars — HLS segments, seeking, idle RSS, the job queue, playback writes, and
+the scan/enrichment error budget — are in
+[Performance targets (O4)](#performance-targets-o4).
+
+---
+
+## Performance targets (O4)
+
+The north-star table is about how fast a scan is. This section is the review
+bar for what a **viewer** and an **operator** feel: playback latency, seek
+latency, idle memory, the job queue, playback writes, and the error budget —
+each with the exact measurement that produces its number.
+
+**No cell in this section is a result presented as a target.** A `Current`
+cell either points at a value recorded elsewhere in this doc (with the
+section it came from) or says `not-yet-measured`. A target with no run behind
+it says so instead of borrowing a number from another metric.
+
+The measurement engine is the T8 load harness in
+[`load/`](../load/README.md): it drives a **running** instance over HTTP and
+writes one JSON + CSV artifact per run
+(`load/results/<run-id>.csv`, columns
+`scenario,op,requests,ok,expected,errors,errorRate,saturated,p50Ms,p95Ms,p99Ms,…`;
+latency is time-to-first-byte). The harness is deliberately **not a CI gate**
+— a reviewer runs it by hand against an instance they own and records the
+artifact. Bars below are review gates, not assertions the code enforces.
+
+Two distinct things live in the artifact: the config's `thresholds` block
+gates the **run totals** (that is what `passed` and the exit code reflect),
+while a per-op bar such as O4.1 is read from that op's own row in the CSV.
+Check the op row, not the totals row, for a per-op target.
+
+### Targets
+
+| # | Target | Bar | How it is measured | Current value | Status |
+|---|---|---|---|---|---|
+| O4.1 | HLS segment latency | p99 < 500 ms for **successful** (200) segment requests | `node load/run.mjs hls --config load/config.json --duration 120` → CSV row `hls,segment`. The bar applies only when that row's `errors` is `0`, so every latency sample is a 200. Cross-check: `/api/v1/metrics`, `mariner_http_request_duration_seconds_bucket{method="GET",route="/api/v1/hls/:session_id/*path",le="0.5"}` | none recorded | **not-yet-measured** |
+| O4.2 | Seek-to-first-frame, server side | p95 < 2 s | `node load/run.mjs seek --config load/config.json --workers 8 --duration 90` → conservatively check **Σ p99** of `seek/hls.start` + `seek/hls.master` + `seek/hls.playlist` + `seek/hls.segment` < 2 s. Rigorous: a union bound over the four ops puts ≤ 4% of seeks above that sum, so the sum bounds the p95. It is the **server-side floor** of a seek (session start → first segment byte); client poll waits (`playlistPollMs`, `hlsSeekGapMs`) and decoder presentation are outside the harness. Direct-play seeks are the `seek/seek.range` row (Range TTFB) | none recorded | **not-yet-measured** |
+| O4.3 | Scan / enrichment error rate | < 1% per run, per the [definition below](#error-rate-definition) | terminal structured log lines: `library scanned` (`issues`/`files_found`), `probe batch finished` (`failed`/`done`), `bulk enrichment finished` (`failed`/`done`; `shows_failed`/`shows_done`+`shows_failed` for show-first TV runs) | scan: 0 issues over ~6,200 files (§1, synthetic; production walk issues are not in §2) · probe: 5 of ~6,200 (§3) and 5 of ~7,000 (§2) · enrichment: ~40 failed of ~1,100 movies and 2 failed of 70+ shows on the first production run (§2) | scan + probe: **measured, inside the bar** (≈0.07–0.08%) · enrichment: **not-yet-measured** — the only enrichment run predates the matching fixes and the extras walk filter, so its failure counts are not values for the current code |
+| O4.4 | Idle RSS | ≤ 80 MiB `mariner_process_resident_memory_bytes` (RSS — the north-star row's ~20 MB is *anon*, a smaller quantity), sampled ≥ 60 s after a scan finishes, with no playback and no requests in flight | `curl -sS -b jar http://127.0.0.1:7797/api/v1/metrics \| grep mariner_process_resident_memory_bytes` (admin session; the gauge is bytes, so 83886080) | highest recorded **live** RSS is 76 MiB mid-scan (§2); anon is ~43 MiB post-teardown (§2) | **partially measured** — the 76 MiB peak sits under the 80 MiB ceiling, but no idle reading has been recorded, so the idle cell stays `not-yet-measured` |
+| O4.5 | Job queue latency under a scan burst | p99 < 5 s, admission (`POST …/download` → `202`) to first run started | start a real scan (`POST /api/v1/libraries/{id}/scan`), then burst: `node load/run.mjs jobs --config load/config.json --allow-writes --requests 20 --cleanup`. Queue latency = `started_at − created_at` per job from `GET /api/v1/admin/jobs?limit=200` (unix **seconds** — whole-second resolution). Exclude jobs with `waiting_reason = "playback_active"`: the politeness gate parks them on purpose, which is not queue contention | none recorded | **not-yet-measured** |
+| O4.6 | Playback-write latency under the same scan burst | p99 < 250 ms | timed `PUT /api/v1/items/{id}/playback-state` loop (one upsert per call) while the scan and job burst are live; the per-call timings give the p99. Cross-check **for free** from `/api/v1/metrics`: scrape before and after the burst and difference `mariner_http_request_duration_seconds_bucket{method="PUT",route="/api/v1/items/:id/playback-state",le="0.25"}` against that route's `_count` — ≥ 99% in the bucket is the bar | none recorded | **not-yet-measured** |
+| O4.7 | arm64 / low-power (P13) | the profile's own thresholds, on the run totals: p50 ≤ 1.5 s · p95 ≤ 6 s · p99 ≤ 12 s · error rate < 2%, at ≥ 30 requests | `cp load/config.arm64.example.json load/config.arm64.json` then `node load/run.mjs mixed --config load/config.arm64.json` ([load/README §5](../load/README.md#5-arm64--low-power-profile)) | none recorded | **not-yet-measured** — no arm64 hardware has run the harness. Those numbers are the profile's thresholds, not results; on a software-transcode Pi, HLS is a capacity signal rather than a latency target |
+
+**Where the bars come from.** They are review bars chosen at or above what has
+already been measured, never below it: 80 MiB RSS is above the documented
+76 MiB live peak; 500 ms keeps one slow segment inside a player's next poll;
+250 ms is an existing histogram bucket, so the playback-write bar costs no
+extra tooling; 5 s is five polls of a 1 s progress poll, past which "queued"
+stops being distinguishable from "stuck"; 1% of a ~7,000-item run is ~70
+items, which is a pipeline bug rather than a catalog gap.
+
+**One caveat O4.5 must survive.** Claims are ordered `priority DESC`
+(`crates/db/src/models/job/repo.rs`, `claim_next`), probes run at priority 100
+(`crates/core/src/services/ops/jobs/scheduler/builtins.rs`) and download
+preparation uses the policy default of 0. While a full scan's probe backlog is
+still queued, an admitted download therefore waits behind it, so the latency
+O4.5 measures is expected to be minutes on today's priorities. The bar stays
+at 5 s because it is what a user experiences; a breach means the interactive
+kind needs priority over background probes — not that the bar should be
+relaxed.
+
+### Error-rate definition
+
+Read from the `info`-level terminal events the server already logs
+([`crates/api/src/events.rs`](../crates/api/src/events.rs)):
+
+| Rate | Numerator / denominator | Log line |
+|---|---|---|
+| Scan (walk) | `issues` / `files_found` | `library scanned` |
+| Probe | `failed` / `done` | `probe batch finished` |
+| Enrichment, item libraries | `failed` / `done` | `bulk enrichment finished` |
+| Enrichment, show-first TV libraries | `shows_failed` / (`shows_done` + `shows_failed`) | `bulk enrichment finished` |
+
+`skipped` (already enriched) and `already_fresh` (probe-if-missing) are not
+errors and stay out of the numerator. Extras subtrees under a show are no
+longer walked at all (`tv_scan_ignores_extras_subtrees_under_a_show` in
+`crates/core/src/scanner/service.rs`), so the ~250 "unparseable by design"
+failures in the first production run are not part of this bar. A rate over a
+handful of items is noise; the recorded runs are in the thousands.
+
+### How to run the measurements
+
+```sh
+# once: config + target discovery
+cp load/config.example.json load/config.json
+$EDITOR load/config.json                     # baseUrl, credentials, thresholds
+node load/run.mjs discover --config load/config.json
+
+# O4.1 + O4.2, read-only
+node load/run.mjs hls  --config load/config.json --duration 120
+node load/run.mjs seek --config load/config.json --workers 8 --duration 90
+
+# O4.5 + O4.6: real scan in flight, then the queue burst + timed writes
+curl -sS -b jar -X POST http://127.0.0.1:7797/api/v1/libraries/<id>/scan
+node load/run.mjs jobs --config load/config.json --allow-writes --requests 20 --cleanup
+```
+
+O4.5 from the admin API (whole-second timestamps, `waiting_reason` excluded):
+
+```sh
+curl -sS -b jar 'http://127.0.0.1:7797/api/v1/admin/jobs?limit=200' \
+  | jq -r '.jobs[] | select(.started_at != null and .waiting_reason == null)
+             | (.started_at - .created_at)' \
+  | sort -n | awk '{a[NR]=$1} END {print "p99", a[int(0.99*NR)], "s"}'
+```
+
+O4.6 as a timed write loop against one probed item, with the scan still
+running (sequential here, which is the cheapest client to reason about; run
+two or three loops in parallel if you want deliberate write contention):
+
+```sh
+for i in $(seq 200); do
+  curl -sS -o /dev/null -b jar -w '%{time_total}\n' \
+    -X PUT http://127.0.0.1:7797/api/v1/items/<id>/playback-state \
+    -H 'content-type: application/json' \
+    -d '{"position_seconds":12.5,"duration_seconds":7200}' \
+    >> /tmp/mariner-playback-writes.txt
+done
+sort -n /tmp/mariner-playback-writes.txt \
+  | awk '{a[NR]=$1} END {printf "p99 %.0f ms\n", a[int(0.99*NR)]*1000}'
+```
+
+Each run writes `load/results/<run-id>.json` and `.csv` and records the
+command line, config hash, seed, CPU model, cores, and memory — keep the
+artifact with the reading. The `jobs` burst creates real prepared downloads on
+the target instance; run it only against an instance you own
+(`--cleanup` deletes what it made). Compare runs only at the same seed, same
+config hash, same library contents, and comparable hardware.
+
+### What Mariner ships / what it does not
+
+**Ships.** Two things, no extra infrastructure: the T8 harness in
+[`load/`](../load/README.md), which turns a run into a JSON/CSV artifact of
+per-op latency and error numbers; and `GET /api/v1/metrics`, which is part of
+the server binary (always on, admin session) and serves a Prometheus text
+exposition with request counters and duration histograms keyed by method and
+matched route template, process RSS/uptime/open fds, DB pool states, live HLS
+sessions, and job-queue depth by status.
+
+**Does not ship.** No alert rules, no error-budget burn rates, no recording
+rules, no dashboards, no bundled Prometheus/Grafana stack, and no paging
+contract. The O4 bars are gates a human applies to an artifact or a scrape;
+an operator who wants alerts points their own Prometheus at
+`/api/v1/metrics` and owns the rules. (Optional OTLP traces are a separate,
+off-by-default compile feature — see [telemetry.md](telemetry.md).)
 
 ---
 
@@ -265,6 +443,105 @@ drops episodes (never returned) and person rows (no reader), so the 150-item dev
 snapshot indexes 25 rows (19 movies + 6 shows) instead of 998.
 
 
+
+---
+
+## 5. Browse pagination — keyset vs offset (2026-11-29)
+
+Synthetic, in-process (SQLite 3.46, the 0.1.0 per-entity migrations),
+**20,000 movie items** (each with a metadata row) + **2,000 TV shows**, one
+movie and one TV library, `ANALYZE` run, page size 24, warm cache, 50 iterations
+per shape. This measures the SQL shape only — not the hydration round-trips.
+
+| Query | Offset (`OFFSET 4800`) | Keyset (cursor at the same row) | Speed-up |
+|---|---|---|---|
+| `added DESC` (recently added), library scope | **27.35 ms** | **0.05 ms** | ~550× |
+| `title ASC` (effective title), library scope | **29.45 ms** | **18.39 ms** | ~1.6× |
+
+`added` is the index-backed case: the keyset predicate seeks
+`idx_media_items_browse (library_id, created_at)` (and the new
+`idx_tv_shows_browse (library_id, created_at)` for the show branch), so page N
+reads at most a page per branch. Effective title is `COALESCE(override,
+mm.title)` — an expression no index can serve — so the keyset predicate can only
+halve the scanned rows; the honest number is 1.6×, not a headline.
+
+`EXPLAIN QUERY PLAN`, `added DESC`, page 200 — before (OFFSET):
+
+```
+|--CO-ROUTINE (subquery-4)
+|  `--COMPOUND QUERY
+|     |--LEFT-MOST SUBQUERY
+|     |  |--SEARCH l USING COVERING INDEX sqlite_autoindex_libraries_1 (id=?)
+|     |  |--SCAN mi
+|     |  `--CORRELATED SCALAR SUBQUERY 1/2 (presentability EXISTS)
+|     `--UNION ALL
+|        |--SEARCH l USING COVERING INDEX sqlite_autoindex_libraries_1 (id=?)
+|        `--SCAN ts
+|--SCAN (subquery-4)
+`--USE TEMP B-TREE FOR ORDER BY
+```
+
+after (keyset):
+
+```
+|  |--CO-ROUTINE (subquery-3)
+|  |  |--SEARCH l USING COVERING INDEX sqlite_autoindex_libraries_1 (id=?)
+|  |  |--SEARCH mi USING INDEX idx_media_items_browse (library_id=? AND created_at<?)
+|  |  |--CORRELATED SCALAR SUBQUERY 1/2 (presentability EXISTS)
+|  |  `--USE TEMP B-TREE FOR LAST TERM OF ORDER BY
+|  `--UNION ALL
+|     |--CO-ROUTINE (subquery-5)
+|     |  |--SEARCH l USING COVERING INDEX sqlite_autoindex_libraries_1 (id=?)
+|     |  |--SEARCH ts USING INDEX idx_tv_shows_browse (library_id=? AND created_at<?)
+|     |  `--USE TEMP B-TREE FOR LAST TERM OF ORDER BY
+`--USE TEMP B-TREE FOR ORDER BY
+```
+
+The remaining temp b-tree is the `(result_kind, result_id)` tiebreak inside an
+equal `created_at`, and the outer merge sorts at most two branch pages (≤48
+rows) instead of the whole union. **Page consistency:** the cursor walk tests
+(`keyset_walk_across_a_tie_boundary_is_gap_free`,
+`keyset_walk_descending_rating_ties_is_gap_free`,
+`keyset_walk_over_null_sort_values_is_gap_free`) reproduce the full listing
+exactly — no gaps, no duplicates — across a title tie that spans the item/show
+branch boundary, a DESC sort where every row shares one rating, and the
+non-NULL → NULL boundary.
+
+---
+
+## 6. Theme boot hot path (2026-11-29, P14)
+
+`GET /api/v1/theme/boot.js` is render-blocking, so its cost lands in front of
+every cold page load. Before this change the route re-resolved the package's
+`extends` chain (cloning the token map once per level) and re-serialized the
+whole manifest on every request. Resolution now runs at registry-build time and
+the rendered script is cached per `(resolved theme id, ProfileKind, engine
+state)`; the read path is a map lookup plus an `Arc::clone`.
+
+Measured on the HDD dev box, `--release`, in-process (real router through
+`tower`'s `oneshot`, anonymous viewer, warm catalog), 2,000 `boot.js` requests
+and 20,000–200,000 micro-iterations. Allocation counts come from a counting
+global allocator in the temporary harness (removed after capture). Before =
+`feat/production-excellence` @ `e7fdab7d`.
+
+| Path | Before | After | Change |
+|---|---|---|---|
+| `ThemeRegistry::resolve()` (one package) | 18.2 µs · 479 allocs | **0.013 µs · 0 allocs** | ~1,400× faster; token-map clone gone |
+| Resolve + serialize + render a script (cold) | 22.5 µs · 491 allocs | **2.8 µs · 12 allocs** | ~8× faster |
+| `GET /api/v1/theme/boot.js` end to end | 73.7 µs · 673 allocs | **~40 µs · 347 allocs** (39.9–46.9 µs across runs) | ~1.9× faster; remaining cost is middleware + one engine-state read |
+
+The end-to-end row still includes the auth middleware, the engine kill-switch
+read, and the response body copy; the render itself no longer allocates a token
+map or a JSON payload per request.
+
+**Cache bound:** the rendered-script cache holds at most
+`packages × 3 personas` entries — 30 with the 10 built-ins, plus 3 per upload —
+cleared by every import/activate/delete/kill-switch write. The engine state is
+part of the key, but the kill switch invalidates the cache, so at most one state
+is live per generation. At ~5.2 KB per script that is ~156 KB for the built-in
+catalog, a hard ceiling rather than a hint. `invalidate()` bumps a generation
+that is part of every key, so a script rendered from a pre-mutation registry can
+never be served.
 
 ---
 

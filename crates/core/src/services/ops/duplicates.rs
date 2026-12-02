@@ -5,13 +5,13 @@
 //! lives in the repository; removal reuses the item-teardown path (DB rows +
 //! server caches only — the file on disk is never touched).
 
-use crate::services::{ItemService, ServiceError};
 use crate::ItemId;
+use crate::services::{ItemService, ServiceError};
+use mariner_db::DuplicateResolutionId;
 use mariner_db::models::duplicate_resolution::{self, DuplicateAction, DuplicateResolution};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::media_item::{self, DuplicateGroup, DuplicateItem};
 use mariner_db::write_actor::{ResolveDuplicatesWrite, WriteActorHandle};
-use mariner_db::DuplicateResolutionId;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 
@@ -166,10 +166,9 @@ impl DuplicateService {
     pub async fn undo(&self, group_key: &str) -> Result<(), ServiceError> {
         if let Some(existing) =
             duplicate_resolution::find_by_group_key(&self.pool, group_key).await?
+            && existing.action == DuplicateAction::Remove.as_str()
         {
-            if existing.action == DuplicateAction::Remove.as_str() {
-                return Err(ModelError::InvalidModel("a removal cannot be undone").into());
-            }
+            return Err(ModelError::InvalidModel("a removal cannot be undone").into());
         }
         duplicate_resolution::delete_by_group_key(self.wa()?, group_key).await?;
         Ok(())

@@ -10,6 +10,19 @@ pub struct PartyRegistry {
 }
 
 impl PartyRegistry {
+    /// Drop every in-memory room (R2 startup reconciliation).
+    ///
+    /// Rooms are ephemeral: they live only in this process and are gone after
+    /// a restart. Clearing at boot is the explicit "no stale room survives"
+    /// step (a room's HLS session and transport state died with the previous
+    /// process too). Returns the number of rooms dropped; boot-only.
+    pub async fn clear(&self) -> usize {
+        let mut rooms = self.rooms.write().await;
+        let dropped = rooms.len();
+        rooms.clear();
+        dropped
+    }
+
     /// Whether the room currently exists — the HLS session task's idle-arm
     /// liveness probe: a party-owned session is reaped only once its
     /// room is gone, because presence supersedes the idle watchdog for the

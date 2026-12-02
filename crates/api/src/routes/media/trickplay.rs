@@ -6,17 +6,17 @@
 //! background generation for the next request.
 
 use crate::error::ApiError;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{TrickplayManifestResponse, TrickplayStatusResponse};
 use axum::extract::{Path, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::parental::ContentRestriction;
-use mariner_core::services::{TrickplayService, TrickplayWorkerPool};
 use mariner_core::ItemId;
 use mariner_core::TrickplayServiceError;
+use mariner_core::parental::ContentRestriction;
+use mariner_core::services::TrickplayService;
 
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
@@ -183,7 +183,7 @@ async fn get_trickplay_sprite(
 
 /// `GET /api/v1/libraries/{id}/trickplay-status`
 ///
-/// Returns the current state of the trickplay background worker pool:
+/// Returns the current state of the trickplay generation pipeline:
 /// queue depth, total processed, generated, already-fresh, and failed counts
 /// (the recent-failure ring carries per-item paths + errors). Admin-only —
 /// the failure detail is diagnostic for the admin investigating it (H4,
@@ -207,20 +207,20 @@ async fn get_trickplay_sprite(
 )]
 async fn get_trickplay_status(
     State(state): State<crate::AppState>,
-    State(pool): State<Option<TrickplayWorkerPool>>,
+    State(service): State<Option<TrickplayService>>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<TrickplayStatusResponse>, ApiError> {
     require_admin(&auth)?;
     let library_id = mariner_core::LibraryId::parse_str(&id)?;
     state.library_service.find_by_id(library_id).await?;
-    let pool = pool.ok_or_else(|| {
+    let service = service.ok_or_else(|| {
         ApiError::ServiceUnavailable(
             "trickplay thumbnail generation is not configured on this server".into(),
         )
     })?;
     Ok(Json(TrickplayStatusResponse::from_pool_status(
-        &pool.status(),
+        &service.status(),
     )))
 }
 
@@ -230,8 +230,8 @@ mod tests {
     use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use mariner_core::test_support::seed_library;
     use mariner_core::LibraryType;
+    use mariner_core::test_support::seed_library;
     use tower::util::ServiceExt;
 
     const LIB_ID: &str = "11111111-1111-4111-8111-111111111111";

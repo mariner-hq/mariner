@@ -22,7 +22,7 @@ fn is_artifact_name(name: &str) -> bool {
 }
 
 /// `{download-id}.part.{ext}` — the only temp-file shape this service writes.
-fn is_partial_name(name: &str) -> bool {
+pub(crate) fn is_partial_name(name: &str) -> bool {
     let mut parts = name.split('.');
     let (Some(stem), Some(marker), Some(ext), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())

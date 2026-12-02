@@ -5,6 +5,7 @@ use thiserror::Error;
 
 /// Theme loading/resolution failures.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum ThemeError {
     #[error("unsupported theme schema {found} (expected {expected})")]
     UnsupportedSchema { found: u32, expected: u32 },

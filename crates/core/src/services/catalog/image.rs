@@ -18,8 +18,15 @@ use std::sync::Arc;
 use thiserror::Error;
 use tokio::sync::Semaphore;
 
+/// Hard cap on an origin image body. Artwork is displayed at card/hero sizes;
+/// 10 MiB is already far above any legitimate poster/backdrop and prevents an
+/// origin (or a redirect to one) from streaming an unbounded body into memory
+/// or the cache.
+const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+
 /// Errors resolving artwork through the image cache.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum ImageServiceError {
     /// No artwork row and no origin fallback for this subject/kind.
     #[error("no artwork of kind '{kind}' for {subject_type} '{subject_id}'")]
@@ -176,10 +183,10 @@ impl ImageService {
             "backdrop" => override_backdrop.as_deref(),
             _ => None,
         };
-        if let (Some(row), Some(url)) = (row.as_ref(), effective_url) {
-            if row.url != url {
-                return Ok(ImageResolution::Redirect(url.to_owned()));
-            }
+        if let (Some(row), Some(url)) = (row.as_ref(), effective_url)
+            && row.url != url
+        {
+            return Ok(ImageResolution::Redirect(url.to_owned()));
         }
         // No row: fall back to the stored (override-aware) poster/backdrop
         // columns (items whose artwork predates provider artwork rows).
@@ -463,7 +470,7 @@ impl ImageService {
                         subject_type,
                         subject_id: subject_id.to_owned(),
                         kind: kind.to_owned(),
-                    })
+                    });
                 }
             };
             if !self.enabled {
@@ -592,7 +599,7 @@ impl ImageService {
         if self.ssrf_guard {
             match reqwest::Url::parse(url) {
                 Ok(parsed)
-                    if crate::services::webhook::check_ssrf_safe(&parsed)
+                    if mariner_providers::net_safety::check_ssrf_safe(&parsed)
                         .await
                         .is_ok() => {}
                 // Blocked or unparseable origin: refuse rather than 302 the
@@ -601,18 +608,24 @@ impl ImageService {
                 _ => return Ok(ImageResolution::NotFound),
             }
         }
-        let response = match self.client.get(url).send().await {
+        let mut response = match self.client.get(url).send().await {
             Ok(response) => response,
             Err(_e) if degrade_to_redirect => return Ok(ImageResolution::Redirect(url.to_owned())),
             Err(e) => {
                 return Err(ImageServiceError::FetchFailed {
                     url: url.to_owned(),
                     detail: e.to_string(),
-                })
+                });
             }
         };
         if !response.status().is_success() {
             return Ok(ImageResolution::Redirect(url.to_owned()));
+        }
+        if response
+            .content_length()
+            .is_some_and(|len| len > MAX_IMAGE_BYTES)
+        {
+            return Ok(ImageResolution::NotFound);
         }
         let content_type = response
             .headers()
@@ -626,13 +639,23 @@ impl ImageService {
                 content_type,
             });
         }
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| ImageServiceError::FetchFailed {
-                url: url.to_owned(),
-                detail: e.to_string(),
-            })?;
+        let mut bytes = Vec::with_capacity(
+            response.content_length().unwrap_or(0).min(MAX_IMAGE_BYTES) as usize,
+        );
+        while let Some(chunk) =
+            response
+                .chunk()
+                .await
+                .map_err(|e| ImageServiceError::FetchFailed {
+                    url: url.to_owned(),
+                    detail: e.to_string(),
+                })?
+        {
+            if bytes.len() as u64 + chunk.len() as u64 > MAX_IMAGE_BYTES {
+                return Ok(ImageResolution::NotFound);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
 
         // Write the file (tmp + rename so a concurrent reader never sees a
         // half-written image), then mark the row cached through the WriteActor.
@@ -706,15 +729,17 @@ fn origin_for_kind(urls: Option<(Option<&str>, Option<&str>)>, kind: &str) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ImageId;
     use crate::test_support::{
-        insert_media_metadata, now_secs, seed_item_image, seed_item_image_scored,
+        TestDb, insert_media_metadata, now_secs, seed_item_image, seed_item_image_scored,
         seed_item_with_stored_poster, seed_library, seed_media_item, seed_media_metadata,
         seed_metadata_override, seed_person, seed_person_image, seed_person_with_headshot,
-        seed_tv_show, test_db, TestDb,
+        seed_tv_show, test_db,
     };
-    use crate::ImageId;
     use mariner_db::models::library::LibraryType;
     use mariner_db::models::media_metadata::NewMediaMetadata;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -771,9 +796,11 @@ mod tests {
         };
         assert_eq!(cached.content_type, "image/png");
         // Per-row cache path: {cache_dir}/{item_id}/{kind}/{row_id}.
-        assert!(cached
-            .path
-            .starts_with(cache_dir.path().join(item_id.to_string()).join("poster")));
+        assert!(
+            cached
+                .path
+                .starts_with(cache_dir.path().join(item_id.to_string()).join("poster"))
+        );
         assert_eq!(
             tokio::fs::read(&cached.path)
                 .await
@@ -1112,15 +1139,97 @@ mod tests {
         assert_eq!(cached.content_type, "image/png");
         // The still row is served through the poster cache slot — per-row
         // path under {cache_dir}/{item_id}/poster/.
-        assert!(cached
-            .path
-            .starts_with(cache_dir.path().join(item_id.to_string()).join("poster")));
+        assert!(
+            cached
+                .path
+                .starts_with(cache_dir.path().join(item_id.to_string()).join("poster"))
+        );
         assert_eq!(
             tokio::fs::read(&cached.path)
                 .await
                 .expect("read cached file"),
             PNG_BYTES
         );
+    }
+
+    #[tokio::test]
+    async fn oversized_origin_is_not_cached() {
+        let server = MockServer::start().await;
+        let oversized = vec![0u8; (MAX_IMAGE_BYTES + 1) as usize];
+        Mock::given(method("GET"))
+            .and(path(ORIGIN_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(oversized, "image/png"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let origin = format!("{}{}", server.uri(), ORIGIN_PATH);
+
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true)
+                .with_write_actor(db.handle.clone());
+
+        let item_id = seed_item(&db).await;
+        seed_item_image(&db.handle, &item_id, "poster", &origin).await;
+
+        let resolution = service
+            .resolve_item(&item_id, "poster")
+            .await
+            .expect("resolve");
+        assert!(
+            matches!(resolution, ImageResolution::NotFound),
+            "an over-cap origin body must not be cached or served: {resolution:?}"
+        );
+    }
+
+    /// The streaming cap must be exercised without a Content-Length header:
+    /// `set_body_raw` lets the header check return NotFound first, so a
+    /// chunked origin is the only fixture that proves the body loop's bound.
+    #[tokio::test]
+    async fn oversized_chunked_origin_without_content_length_is_not_cached() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let origin = format!("http://{addr}{ORIGIN_PATH}");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            let body = vec![b'x'; (MAX_IMAGE_BYTES + 1) as usize];
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .expect("headers");
+            // One chunk larger than the cap, then the terminator. No
+            // Content-Length header exists, so the pre-read check cannot
+            // reject it; the streaming loop must.
+            socket
+                .write_all(format!("{:x}\r\n", body.len()).as_bytes())
+                .await
+                .expect("chunk size");
+            let _ = socket.write_all(&body).await;
+            let _ = socket.write_all(b"\r\n0\r\n\r\n").await;
+        });
+
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let service =
+            ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true)
+                .with_write_actor(db.handle.clone());
+        let item_id = seed_item(&db).await;
+        seed_item_image(&db.handle, &item_id, "poster", &origin).await;
+
+        let resolution = service
+            .resolve_item(&item_id, "poster")
+            .await
+            .expect("resolve");
+        assert!(
+            matches!(resolution, ImageResolution::NotFound),
+            "an over-cap chunked origin body must not be cached or served: {resolution:?}"
+        );
+        let _ = server.await;
     }
 
     #[tokio::test]
@@ -1234,12 +1343,14 @@ mod tests {
             other => panic!("expected Cached, got {other:?}"),
         };
         assert_eq!(cached.content_type, "image/png");
-        assert!(cached.path.starts_with(
-            cache_dir
-                .path()
-                .join(person.id.to_string())
-                .join("headshot")
-        ));
+        assert!(
+            cached.path.starts_with(
+                cache_dir
+                    .path()
+                    .join(person.id.to_string())
+                    .join("headshot")
+            )
+        );
         assert_eq!(
             tokio::fs::read(&cached.path)
                 .await

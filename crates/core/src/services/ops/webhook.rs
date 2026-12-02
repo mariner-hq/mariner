@@ -8,13 +8,14 @@
 
 use crate::util;
 use crate::{UserId, WebhookConfigId};
-use mariner_db::models::webhook_config::{self, NewWebhookConfig, WebhookConfig};
 use mariner_db::models::ModelError;
+use mariner_db::models::webhook_config::{self, NewWebhookConfig, WebhookConfig};
 use mariner_db::write_actor::WriteActorHandle;
+use mariner_providers::net_safety::check_ssrf_safe;
 use reqwest::Url;
 use sqlx::SqlitePool;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 
 /// Maximum delivery attempts per event (initial + up to 3 retries).
@@ -24,6 +25,7 @@ pub const WEBHOOK_RETRY_BASE_DELAY_SECS: u64 = 1;
 
 /// Errors from the webhook service.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum WebhookError {
     /// A repository error surfaced by the underlying query.
     #[error(transparent)]
@@ -344,111 +346,11 @@ impl WebhookService {
     }
 }
 
-/// True when `ip` is a private / loopback / link-local / reserved address
-/// that an outbound webhook must never reach (SSRF guard).
-fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => {
-            let o = v4.octets();
-            v4.is_private()
-                || v4.is_loopback()
-                || v4.is_link_local()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.is_unspecified()
-                || o[0] == 0 // 0.0.0.0/8 "this network"
-                || (o[0] == 100 && (64..=127).contains(&o[1])) // 100.64.0.0/10 CGNAT
-                || (o[0] == 192 && o[1] == 0 && o[2] == 0) // 192.0.0.0/24
-                || (o[0] == 198 && (18..=19).contains(&o[1])) // 198.18.0.0/15
-                || o[0] >= 240 // 240.0.0.0/4 reserved
-        }
-        std::net::IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_unique_local()
-                || (v6.segments()[0] & 0xffc0) == 0xfe80 // fe80::/10
-                || (v6.segments()[0] == 0x2001 && v6.segments()[1] == 0x0db8) // 2001:db8::/32
-                // v4-mapped / -compatible, 6to4 (2002::/16) and NAT64
-                // (64:ff9b::/96) all embed a v4 address; decode and re-check
-                // so an internal target cannot slip through as v6.
-                || embedded_ipv4(v6)
-                    .is_some_and(|v4| is_blocked_ip(std::net::IpAddr::V4(v4)))
-        }
-    }
-}
-
-/// The IPv4 address embedded in a v6 address, if any: IPv4-mapped /
-/// IPv4-compatible (delegated to the std method), 6to4 (`2002::/16`), and
-/// NAT64 (`64:ff9b::/96`).
-fn embedded_ipv4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
-    let seg = v6.segments();
-    if seg[0] == 0x2002 {
-        // 6to4: the v4 address is the two 16-bit words after the prefix.
-        return Some(std::net::Ipv4Addr::new(
-            (seg[1] >> 8) as u8,
-            (seg[1] & 0xff) as u8,
-            (seg[2] >> 8) as u8,
-            (seg[2] & 0xff) as u8,
-        ));
-    }
-    if seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2..6].iter().all(|w| *w == 0) {
-        // NAT64: the v4 address is the last 32 bits.
-        return Some(std::net::Ipv4Addr::new(
-            (seg[6] >> 8) as u8,
-            (seg[6] & 0xff) as u8,
-            (seg[7] >> 8) as u8,
-            (seg[7] & 0xff) as u8,
-        ));
-    }
-    v6.to_ipv4()
-}
-
-/// Resolve the URL's host and reject it when any resolved address is
-/// blocked. Literal-IP URLs resolve to themselves; hostnames resolve via
-/// the system resolver. `Err` when the host cannot be resolved or is blocked.
-pub(crate) async fn check_ssrf_safe(url: &reqwest::Url) -> Result<(), String> {
-    let host = url
-        .host_str()
-        .ok_or_else(|| "webhook URL has no host".to_owned())?;
-
-    // Literal IP: parse directly (no resolver round-trip). `host_str`
-    // keeps the brackets for IPv6, so strip them before parsing.
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
-        return if is_blocked_ip(ip) {
-            Err(format!(
-                "webhook target {host} is a private/loopback address"
-            ))
-        } else {
-            Ok(())
-        };
-    }
-
-    // Hostname: resolve and check every address — a host that resolves to
-    // any private address (e.g. split-horizon DNS) is refused.
-    let addresses = tokio::net::lookup_host((host, url.port_or_known_default().unwrap_or(80)))
-        .await
-        .map_err(|e| format!("webhook host {host} could not be resolved: {e}"))?;
-    let mut any_public = false;
-    for addr in addresses {
-        if is_blocked_ip(addr.ip()) {
-            return Err(format!(
-                "webhook target {host} resolves to a private/loopback address"
-            ));
-        }
-        any_public = true;
-    }
-    if any_public {
-        Ok(())
-    } else {
-        Err(format!("webhook host {host} resolved to no addresses"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support;
+    use mariner_providers::net_safety::is_blocked_ip;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -482,6 +384,7 @@ mod tests {
             IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),        // CGNAT 100.64/10
             IpAddr::V4(Ipv4Addr::new(192, 0, 0, 1)),         // 192.0.0.0/24
             IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)),        // 198.18.0.0/15
+            IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)),         // multicast 224.0.0.0/4
             IpAddr::V4(Ipv4Addr::new(240, 0, 0, 1)),         // 240.0.0.0/4
             IpAddr::V6("fe80::1".parse().unwrap()),          // link-local
             IpAddr::V6("2001:db8::1".parse().unwrap()),      // documentation

@@ -4,7 +4,7 @@
 //! blocking, so they run inside `spawn_blocking`.
 
 use crate::error::ApiError;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{
     CacheUsageResponse, DiskUsageResponse, LibraryStorageResponse, OidcStatusResponse,
     StorageResponse, SystemCountsResponse, SystemInfoResponse,

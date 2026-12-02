@@ -177,14 +177,16 @@ async fn claim_increments_attempts_once_and_clears_waiting() {
     let job = insert(&db.handle, &new_job("download", 0, now, now, None))
         .await
         .expect("insert");
-    assert!(set_waiting_reason(
-        &db.handle,
-        &job.id,
-        Some(WaitingReason::PlaybackActive),
-        now
-    )
-    .await
-    .expect("park"));
+    assert!(
+        set_waiting_reason(
+            &db.handle,
+            &job.id,
+            Some(WaitingReason::PlaybackActive),
+            now
+        )
+        .await
+        .expect("park")
+    );
     let parked = find_by_id(&db.pool, &job.id).await.unwrap().unwrap();
     assert_eq!(parked.waiting_reason, Some(WaitingReason::PlaybackActive));
 
@@ -248,16 +250,20 @@ async fn cancel_transitions_queued_and_requests_running_stop() {
     let queued = insert(&db.handle, &new_job("download", 0, now, now, None))
         .await
         .expect("queued");
-    assert!(cancel_queued(&db.handle, &queued.id, now)
-        .await
-        .expect("cancel"));
+    assert!(
+        cancel_queued(&db.handle, &queued.id, now)
+            .await
+            .expect("cancel")
+    );
     let cancelled = find_by_id(&db.pool, &queued.id).await.unwrap().unwrap();
     assert_eq!(cancelled.status, JobStatus::Cancelled);
     assert_eq!(cancelled.finished_at, Some(now));
     // Idempotent-ish: a second cancel finds nothing to transition.
-    assert!(!cancel_queued(&db.handle, &queued.id, now)
-        .await
-        .expect("cancel"));
+    assert!(
+        !cancel_queued(&db.handle, &queued.id, now)
+            .await
+            .expect("cancel")
+    );
 
     let running = insert(&db.handle, &new_job("download", 0, now, now, None))
         .await
@@ -266,9 +272,11 @@ async fn cancel_transitions_queued_and_requests_running_stop() {
         .await
         .expect("claim")
         .expect("claimable");
-    assert!(!cancel_queued(&db.handle, &running.id, now)
-        .await
-        .expect("cancel"));
+    assert!(
+        !cancel_queued(&db.handle, &running.id, now)
+            .await
+            .expect("cancel")
+    );
     assert!(
         request_cancel(&db.handle, &running.id, now)
             .await
@@ -308,9 +316,11 @@ async fn progress_is_written_only_while_running() {
         .await
         .expect("claim")
         .expect("claimable");
-    assert!(set_progress(&db.handle, &job.id, &progress, now + 1)
-        .await
-        .expect("progress"));
+    assert!(
+        set_progress(&db.handle, &job.id, &progress, now + 1)
+            .await
+            .expect("progress")
+    );
     let running = find_by_id(&db.pool, &job.id).await.unwrap().unwrap();
     assert_eq!(running.progress_done, Some(42));
     assert_eq!(running.progress_total, Some(100));
@@ -329,15 +339,17 @@ async fn retry_resets_the_same_row_with_fresh_budgets() {
         .await
         .expect("claim")
         .expect("claimable");
-    assert!(finish(
-        &db.handle,
-        &job.id,
-        JobStatus::Failed,
-        Some("ffmpeg exited 1"),
-        now
-    )
-    .await
-    .expect("finish"));
+    assert!(
+        finish(
+            &db.handle,
+            &job.id,
+            JobStatus::Failed,
+            Some("ffmpeg exited 1"),
+            now
+        )
+        .await
+        .expect("finish")
+    );
 
     assert!(
         reset_for_retry(&db.pool, &db.handle, &job.id, now + 5)

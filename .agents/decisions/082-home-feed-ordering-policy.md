@@ -5,7 +5,7 @@ area: backend
 date: 2026-10-04
 status: accepted
 enforced_by:
-  - crates/core/src/services/catalog/home.rs
+  - crates/core/src/services/catalog/home_feed/home.rs
 ---
 
 # ADR-082: Home feed ordering policy (deterministic cold start, permanent fallback)
@@ -13,7 +13,7 @@ enforced_by:
 ## Rule
 
 The home feed composes its rails in `HomeService::compose`
-(`crates/core/src/services/catalog/home.rs:144-281`), but the ordering is
+(`crates/core/src/services/catalog/home_feed/home.rs:144-281`), but the ordering is
 hardcoded recency: featured is sorted by `updated_at` and each row by
 `created_at`. On a fresh server — the "unconfigured" case — recency is the one
 signal that carries no meaning, so the hero and rows show whatever was scanned
@@ -58,4 +58,4 @@ gives the AI lane a clean interface to implement instead of a rewrite.
 
 ## Enforcement
 
-- `crates/core/src/services/catalog/home.rs` — the tests that prove this decision.
+- `crates/core/src/services/catalog/home_feed/home.rs` — the tests that prove this decision.

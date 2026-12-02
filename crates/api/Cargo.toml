@@ -1,23 +1,39 @@
 [package]
 name = "api"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+
+[features]
+# W3C trace-context extraction + OpenTelemetry span enrichment on the request
+# span. Off by default; `mariner` turns it on together with its own
+# `telemetry` feature.
+telemetry = [
+    "mariner-core/telemetry",
+    "dep:opentelemetry",
+    "dep:opentelemetry_sdk",
+    "dep:tracing-opentelemetry",
+]
 
 [dependencies]
 mariner-core = { path = "../core" }
 async-trait = { workspace = true }
 axum = { workspace = true }
 openidconnect = { workspace = true }
+opentelemetry = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+tracing-opentelemetry = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["full"] }
 tokio-util = { workspace = true, features = ["io"] }
 futures = "0.3"
 bytes = "1"
 tower = "0.5"
-tower-http = { workspace = true, features = ["cors", "trace", "request-id", "util", "fs", "set-header"] }
+tower-http = { workspace = true, features = ["cors", "trace", "request-id", "util", "fs", "set-header", "timeout"] }
 tracing = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+subtle = { workspace = true }
 utoipa = { version = "5", features = ["axum_extras"] }
 utoipa-scalar = { version = "0.2", features = ["axum"] }
 thiserror = { workspace = true }

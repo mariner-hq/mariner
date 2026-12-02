@@ -37,7 +37,7 @@ use serde::Deserialize;
 use std::sync::Mutex;
 
 use crate::error::ProviderError;
-use crate::http_client::{build_http_client, HttpClient};
+use crate::http_client::{HttpClient, build_http_client};
 use crate::traits::{MatchProvider, RateLimit};
 use crate::types::{
     ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderEpisode, ProviderGenre,
@@ -948,7 +948,7 @@ impl MatchProvider for TvdbProvider {
             other => {
                 return Err(ProviderError::ProviderFailure(format!(
                     "TVDb search does not support media type: {other:?}"
-                )))
+                )));
             }
         };
 
@@ -1563,7 +1563,7 @@ mod tests {
     async fn tvdb_canonical_provider_id_scopes_bare_ids_and_passes_through_scoped() {
         let (server, provider) = mock_setup_unauthenticated().await;
         println!("{server:?}"); // keep the server bound for the provider's lifetime
-                                // Bare id is prefixed per library type.
+        // Bare id is prefixed per library type.
         assert_eq!(
             provider.canonical_provider_id("12345", &LibraryType::Movie),
             "tvdb-movie-12345"

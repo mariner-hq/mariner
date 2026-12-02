@@ -12,9 +12,10 @@
 //! converts through its own error type's `From<ModelError>` impl.
 
 use crate::parental::ContentRestriction;
-use crate::{ItemId, ShowId};
+use crate::{ItemId, SeasonId, ShowId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::media_item;
+use mariner_db::models::tv_season;
 use mariner_db::models::tv_show;
 use sqlx::SqlitePool;
 
@@ -40,6 +41,21 @@ pub async fn assert_show_viewable(
         return Err(ModelError::TvShowNotFound(show_id.to_string()));
     }
     Ok(())
+}
+
+/// Reject access to a season whose show rating exceeds the restriction with
+/// `ModelError::TvSeasonNotFound` (404) — the season twin of
+/// [`assert_show_viewable`]. The caller still owns the library-grant check.
+pub async fn assert_season_viewable(
+    pool: &SqlitePool,
+    restriction: Option<&ContentRestriction>,
+    season_id: SeasonId,
+) -> Result<(), ModelError> {
+    let Some(restriction) = restriction else {
+        return Ok(());
+    };
+    let season = tv_season::find_by_id(pool, season_id.clone()).await?;
+    assert_show_viewable(pool, Some(restriction), season.show_id).await
 }
 
 /// Whether the item is viewable under `restriction`, checking both ratings that
@@ -142,9 +158,11 @@ mod tests {
         let pool = test_support::test_pool().await;
         // A nonexistent item id still passes when there is no restriction —
         // the caller's own item lookup reports the 404.
-        assert!(item_is_viewable(&pool, None, ItemId::new())
-            .await
-            .expect("no restriction"));
+        assert!(
+            item_is_viewable(&pool, None, ItemId::new())
+                .await
+                .expect("no restriction")
+        );
     }
 
     #[tokio::test]
@@ -157,15 +175,21 @@ mod tests {
         let unrated = seed_item_with_rating(&db.handle, &pool, "/movies/unrated.mkv", None).await;
 
         let restriction = ContentRestriction::from_max_rating("PG-13");
-        assert!(item_is_viewable(&pool, Some(&restriction), allowed)
-            .await
-            .expect("query"));
-        assert!(!item_is_viewable(&pool, Some(&restriction), restricted)
-            .await
-            .expect("query"));
-        assert!(item_is_viewable(&pool, Some(&restriction), unrated)
-            .await
-            .expect("query"));
+        assert!(
+            item_is_viewable(&pool, Some(&restriction), allowed)
+                .await
+                .expect("query")
+        );
+        assert!(
+            !item_is_viewable(&pool, Some(&restriction), restricted)
+                .await
+                .expect("query")
+        );
+        assert!(
+            item_is_viewable(&pool, Some(&restriction), unrated)
+                .await
+                .expect("query")
+        );
     }
 
     #[tokio::test]
@@ -208,22 +232,28 @@ mod tests {
 
         // Series are rated at the show level, so the episode itself carries no
         // rating — an item-only check would let it through every surface.
-        assert!(!item_is_viewable(
-            &db.pool,
-            Some(&ContentRestriction::from_max_rating("TV-14")),
-            episode.id.clone()
-        )
-        .await
-        .expect("query"));
-        assert!(item_is_viewable(
-            &db.pool,
-            Some(&ContentRestriction::from_max_rating("TV-MA")),
-            episode.id.clone()
-        )
-        .await
-        .expect("query"));
-        assert!(item_is_viewable(&db.pool, None, episode.id)
+        assert!(
+            !item_is_viewable(
+                &db.pool,
+                Some(&ContentRestriction::from_max_rating("TV-14")),
+                episode.id.clone()
+            )
             .await
-            .expect("query"));
+            .expect("query")
+        );
+        assert!(
+            item_is_viewable(
+                &db.pool,
+                Some(&ContentRestriction::from_max_rating("TV-MA")),
+                episode.id.clone()
+            )
+            .await
+            .expect("query")
+        );
+        assert!(
+            item_is_viewable(&db.pool, None, episode.id)
+                .await
+                .expect("query")
+        );
     }
 }

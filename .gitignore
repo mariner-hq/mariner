@@ -1,6 +1,9 @@
 # Rust
 target/
 dist/
+# cargo-cyclonedx writes a BOM beside every crate's Cargo.toml; SBOMs are
+# release artifacts (dist/sbom), never source (ADR-104).
+*.cdx.json
 
 # Environment
 .env
@@ -33,6 +36,14 @@ __pycache__/
 
 # Agent state (local only)
 .agents/context.md
+
+# Load harness (T8): local config holds credentials; results are run artifacts
+load/config.json
+load/config.*.json
+!load/config.example.json
+!load/config.arm64.example.json
+load/results/
+load/results-arm64/
 
 # Designs
 designs/screens/

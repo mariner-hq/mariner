@@ -112,13 +112,12 @@ impl ImageMaintenance {
             let path = entry.path();
             if path.is_dir() {
                 self.remove_orphan_dir(&path, expected, report).await;
-            } else if !expected.contains(&path) {
-                if let Ok(meta) = tokio::fs::metadata(&path).await {
-                    if tokio::fs::remove_file(&path).await.is_ok() {
-                        report.files_deleted += 1;
-                        report.bytes_freed += meta.len();
-                    }
-                }
+            } else if !expected.contains(&path)
+                && let Ok(meta) = tokio::fs::metadata(&path).await
+                && tokio::fs::remove_file(&path).await.is_ok()
+            {
+                report.files_deleted += 1;
+                report.bytes_freed += meta.len();
             }
         }
     }
@@ -142,11 +141,11 @@ impl ImageMaintenance {
                 // A stray file directly in the subject dir (should not happen
                 // with the per-row layout — clean it anyway).
                 if !expected.contains(&kind_path) {
-                    if let Ok(meta) = tokio::fs::metadata(&kind_path).await {
-                        if tokio::fs::remove_file(&kind_path).await.is_ok() {
-                            report.files_deleted += 1;
-                            report.bytes_freed += meta.len();
-                        }
+                    if let Ok(meta) = tokio::fs::metadata(&kind_path).await
+                        && tokio::fs::remove_file(&kind_path).await.is_ok()
+                    {
+                        report.files_deleted += 1;
+                        report.bytes_freed += meta.len();
                     }
                 } else {
                     any_kind_kept = true;
@@ -167,11 +166,11 @@ impl ImageMaintenance {
                     kept_any = true;
                     continue;
                 }
-                if let Ok(meta) = tokio::fs::metadata(&file_path).await {
-                    if tokio::fs::remove_file(&file_path).await.is_ok() {
-                        report.files_deleted += 1;
-                        report.bytes_freed += meta.len();
-                    }
+                if let Ok(meta) = tokio::fs::metadata(&file_path).await
+                    && tokio::fs::remove_file(&file_path).await.is_ok()
+                {
+                    report.files_deleted += 1;
+                    report.bytes_freed += meta.len();
                 }
             }
             if kept_any {
@@ -294,9 +293,9 @@ pub async fn run_all(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{now_secs, seed_library, seed_media_item, test_db, TestDb};
     use crate::ImageId;
     use crate::ItemId;
+    use crate::test_support::{TestDb, now_secs, seed_library, seed_media_item, test_db};
     use mariner_db::models::library::LibraryType;
     use mariner_db::write_actor::{SqlValue, TableName, WritePriority};
 

@@ -1,0 +1,79 @@
+# Miri — the undefined-behaviour interpreter for Rust.
+#
+# NON-GATING. This workflow is scheduled and manual-dispatch only; it is not
+# part of `ci.yml` and never blocks a pull request. Miri runs the suite with an
+# interpreter (roughly 10-100x slower than native), so it is an investigation
+# signal and a slow drift detector for the crates that are pure Rust, not a
+# merge gate. A red run means "read the log", not "revert the PR".
+#
+# Scope: the crates with no FFI, no async runtime, and no subprocess spawning —
+# `mariner-types` (ids, enums, serde contracts) and `mariner-naming` (the
+# filename parser). See docs/testing.md for the exclusions and the evidence
+# behind them.
+#
+# The nightly is pinned: Miri is a nightly-only component and its accepted
+# programs move between nightlies, so an unpinned nightly would turn this job
+# into a source of unrelated failures. Bump the pin deliberately.
+name: Miri (scheduled, non-gating)
+
+on:
+  schedule:
+    # Mondays 04:17 UTC.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: miri-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Verified locally on this date: the miri/rust-src components install for
+  # this nightly, and `cargo miri test` passes for every crate in the matrix.
+  MIRI_NIGHTLY: nightly-2026-11-28
+  # proptest's default is 256 cases per property. Miri is ~100x slower, so the
+  # property tests in mariner-naming use a small corpus; the exhaustive run
+  # stays on the normal test gate (rust-nextest).
+  PROPTEST_CASES: "8"
+  # Highest-precedence rustup selector, so `cargo miri` resolves against the
+  # pinned nightly regardless of rust-toolchain.toml (which stays stable).
+  RUSTUP_TOOLCHAIN: nightly-2026-11-28
+
+jobs:
+  miri:
+    name: Miri — ${{ matrix.crate }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # `mariner-markers` is excluded: its fingerprint test hashes floats,
+          # and Miri's default random-rounding model makes two identical
+          # computations disagree (`same PCM must produce identical hashes`).
+          # `-Zmiri-deterministic-floats` fixes that, but the remaining
+          # detection tests still take > 25 min under the interpreter.
+          # Evidence and the re-enable recipe are in docs/testing.md §"Miri".
+          - crate: mariner-types
+          - crate: mariner-naming
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned nightly + Miri
+        run: |
+          set -euo pipefail
+          rustup toolchain install "${MIRI_NIGHTLY}" \
+            --profile minimal --component miri,rust-src
+
+      - name: Miri (non-gating)
+        run: cargo miri test -p "${{ matrix.crate }}" --lib
+
+      - name: Summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          CRATE: ${{ matrix.crate }}
+        run: |
+          echo "Miri (non-gating): ${CRATE} on ${MIRI_NIGHTLY} — ${JOB_STATUS}" >> "$GITHUB_STEP_SUMMARY"

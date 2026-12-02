@@ -1,8 +1,9 @@
 [package]
 name = "mariner-bench"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 # Dev infrastructure (not shipped). Repositories are `pub` in `mariner-db`, so
@@ -25,6 +26,14 @@ tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "fs",
 # Seed factories / in-memory migrated pool, from db's test-utils.
 mariner-db = { path = "../db", features = ["test-utils"] }
 tempfile = { workspace = true }
+# Report-only micro-benchmarks; see benches/filename_parse.rs and docs/testing.md.
+criterion = { workspace = true }
+
+# criterion owns the bench harness (main), so cargo must not wrap it in the
+# default libtest main.
+[[bench]]
+name = "filename_parse"
+harness = false
 
 [lints]
 workspace = true

@@ -6,19 +6,21 @@
 //! - `GET /api/v1/hls/:session_id/*path` — serve `.m3u8` playlists and
 //!   `.ts` segment files from the HLS cache.
 
+use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::Response;
-use axum::Router;
+use mariner_core::ItemId;
 use mariner_core::events::EventBus;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
     HlsService, HlsSessionOptions, PlaybackRequest, PlaybackService, StreamService,
 };
-use mariner_core::ItemId;
 use serde::Deserialize;
 use std::path::PathBuf;
+use tokio::io::AsyncReadExt;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio_util::io::ReaderStream;
 
 use crate::error::ApiError;
@@ -55,6 +57,18 @@ pub(crate) struct HlsStartQuery {
     /// SAME client replaces that client's previous session — quick back/forward
     /// navigation re-opens the same tab — while sessions from other tabs or
     /// devices are left running (they hold their own transcode slots).
+    #[serde(default)]
+    pub(crate) client_session_id: Option<String>,
+}
+
+/// Query parameters for ending an HLS session. `client_session_id` is the
+/// same per-tab/device identity the start request sent: it lets the server
+/// detach EXACTLY this tab's reader from a shared producer instead of every
+/// reader the user holds (R3a/R3c). Omitted by legacy clients → detach the
+/// user's readers.
+#[derive(Debug, Deserialize)]
+pub(crate) struct HlsEndQuery {
+    /// The client's per-tab/device identity, if it sent one at start.
     #[serde(default)]
     pub(crate) client_session_id: Option<String>,
 }
@@ -99,7 +113,7 @@ async fn start_hls_session(
         Some(_) => {
             return Err(ApiError::UnprocessableEntity(
                 "start_seconds must be a non-negative number".into(),
-            ))
+            ));
         }
         None => 0.0,
     };
@@ -180,33 +194,52 @@ async fn start_hls_session(
     delete,
     path = "/api/v1/hls/{session_id}",
     params(
-        ("session_id" = String, Path, description = "HLS session ID")
+        ("session_id" = String, Path, description = "HLS session ID"),
+        ("client_session_id" = Option<String>, Query, description = "The client's per-tab/device identity as sent on start; detaches this tab's reader from a shared session. Omit to detach all of the caller's readers.")
     ),
     responses(
         (status = 204, description = "Session ended"),
         (status = 401, description = "Authentication required"),
         (status = 404, description = "Session not found or not owned by the caller", body = crate::error::ErrorBody),
+        (status = 429, description = "Too many concurrent segment readers for this session", body = crate::error::ErrorBody),
         (status = 500, description = "Internal server error", body = crate::error::ErrorBody)
     ),
     tag = "streaming"
 )]
-pub async fn end_hls_session(
+pub(crate) async fn end_hls_session(
     State(hls): State<HlsService>,
     auth: AuthUser,
     Path(session_id): Path<String>,
+    Query(query): Query<HlsEndQuery>,
 ) -> Result<StatusCode, ApiError> {
+    // The client identity is opaque, but it is compared against in-memory
+    // reader keys — cap it at the trust boundary like the start route.
+    if query
+        .client_session_id
+        .as_ref()
+        .is_some_and(|id| id.len() > 128)
+    {
+        return Err(ApiError::UnprocessableEntity(
+            "client_session_id must be at most 128 characters".into(),
+        ));
+    }
     // Party-owned sessions are the room's, not the starter's: ending one
     // requires CURRENT membership (gauntlet M2) — a member who left must
     // not be able to kill the shared session out from under the watchers.
-    // Solo sessions fall through to `end_session`'s owner-only rule.
+    // Solo sessions fall through to `end_session`'s owner/reader rule.
     if !hls
         .can_end_session(&session_id, &auth.id(), auth.is_admin())
         .await
     {
         return Err(ApiError::NotFound("session not found".into()));
     }
-    hls.end_session(&session_id, &auth.id(), auth.is_admin())
-        .await?;
+    hls.end_session_with_client(
+        &session_id,
+        &auth.id(),
+        auth.is_admin(),
+        query.client_session_id.as_deref(),
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -277,6 +310,33 @@ pub(crate) async fn serve_hls_session_file(
     // Prevent path traversal: the resolved path must stay within the session dir.
     let resolved = normalize_hls_path(&session_dir, file_path).await?;
 
+    let is_segment = file_path.ends_with(".ts");
+
+    // R3e: a `.ts` is served only once ffmpeg has closed it and advertised it
+    // in its tier playlist. A guessed/future URL, or a segment still being
+    // written, is a 404 — never a truncated body.
+    if is_segment
+        && !mariner_core::services::hls::segment_is_complete(&session_dir, file_path).await
+    {
+        return Err(hls_file_not_found());
+    }
+
+    // R3b: bound the number of concurrent segment bodies per session. A
+    // session already streaming its budget answers 429 so a stuck/looping
+    // client cannot open unbounded readers.
+    let reader_permit: Option<OwnedSemaphorePermit> = if is_segment {
+        match hls.try_acquire_segment_reader(session_id).await {
+            Some(permit) => Some(permit),
+            None => {
+                return Err(ApiError::TooManyRequests(
+                    "too many concurrent segment readers for this HLS session".into(),
+                ));
+            }
+        }
+    } else {
+        None
+    };
+
     // Touch the session directory to update its mtime (keeps the session alive).
     if let Err(e) = mariner_core::touch_session_dir(&session_dir).await {
         tracing::warn!(
@@ -289,7 +349,7 @@ pub(crate) async fn serve_hls_session_file(
     // Fix A (pause watchdog): only `.ts` segment requests advance the pause
     // clock and resume a suspended transcode — playlist polls don't count (a
     // paused hls.js client polls the playlist, and must not defeat the pause).
-    if file_path.ends_with(".ts") {
+    if is_segment {
         hls.note_segment_request(session_id).await;
     }
 
@@ -303,10 +363,19 @@ pub(crate) async fn serve_hls_session_file(
             let content_type = mime_for_path(file_path);
             let file_size = metadata.len();
 
-            // 64 KiB chunks — the same buffer size serve.rs uses for
-            // direct-play. The tokio-util default (8 KiB) means a 2-4 MB
-            // segment costs 250-500 read syscalls.
-            let body = Body::from_stream(ReaderStream::with_capacity(file, 64 * 1024));
+            // Segments stream through the stall guard (R3b) — a client that
+            // stops draining bytes within the timeout has its body aborted and
+            // its reader permit released, without wedging a task. Playlists
+            // are small and keep the plain reader.
+            let body = match reader_permit {
+                Some(permit) => stalled_reader_body(file, hls.segment_stall_timeout(), permit),
+                None => {
+                    // 64 KiB chunks — the same buffer size serve.rs uses for
+                    // direct-play. The tokio-util default (8 KiB) means a
+                    // 2-4 MB segment costs 250-500 read syscalls.
+                    Body::from_stream(ReaderStream::with_capacity(file, 64 * 1024))
+                }
+            };
 
             let mut response = Response::builder()
                 .status(StatusCode::OK)
@@ -328,6 +397,80 @@ pub(crate) async fn serve_hls_session_file(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(hls_file_not_found()),
         Err(e) => Err(ApiError::Internal(format!("failed to open HLS file: {e}"))),
     }
+}
+
+/// Chunk size for a segment response body (R3b). Matches the direct-play
+/// serving path's 64 KiB buffer.
+const SEGMENT_CHUNK_BYTES: usize = 64 * 1024;
+
+/// How many chunks the response pump may buffer ahead of the client. Small on
+/// purpose: the bounded channel is what propagates backpressure, so a stalled
+/// reader blocks the pump (and trips the stall timeout) instead of growing an
+/// unbounded in-memory segment.
+const SEGMENT_CHANNEL_DEPTH: usize = 2;
+
+/// Stream a segment body with a stalled-reader guard (R3b).
+///
+/// A background pump reads the file and offers each chunk to a bounded
+/// channel. `tx.send` only completes when the consumer drains a slot, so
+/// `tokio::time::timeout` on it measures real client progress: a client that
+/// stops draining bytes trips the timeout, the pump exits (dropping the
+/// channel and its reader permit), and the response ends — no task is left
+/// wedged on a dead socket. The pump also exits when the body is dropped
+/// (`tx.closed()`), so a client disconnect releases everything immediately.
+fn stalled_reader_body(
+    mut file: tokio::fs::File,
+    stall: std::time::Duration,
+    permit: OwnedSemaphorePermit,
+) -> Body {
+    let (tx, rx) =
+        tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(SEGMENT_CHANNEL_DEPTH);
+    tokio::spawn(async move {
+        // The permit lives until the pump exits — a stalled reader therefore
+        // holds its slot only for the timeout window.
+        let _permit = permit;
+        let mut buf = vec![0u8; SEGMENT_CHUNK_BYTES];
+        loop {
+            let read = tokio::select! {
+                _ = tx.closed() => break,
+                read = file.read(&mut buf) => read,
+            };
+            let read = match read {
+                Ok(0) => break, // EOF: the segment is fully sent.
+                Ok(n) => n,
+                Err(e) => {
+                    let _ = tx.try_send(Err(e));
+                    break;
+                }
+            };
+            let chunk = Ok(bytes::Bytes::copy_from_slice(&buf[..read]));
+            let sent = tokio::select! {
+                _ = tx.closed() => break,
+                sent = tokio::time::timeout(stall, tx.send(chunk)) => sent,
+            };
+            match sent {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => break, // receiver dropped
+                Err(_) => {
+                    tracing::warn!(
+                        stall_s = stall.as_secs(),
+                        "HLS segment reader stalled; dropping the response"
+                    );
+                    // Best-effort: surface a timeout to the consumer if it is
+                    // still polling; the dropped channel otherwise ends it.
+                    let _ = tx.try_send(Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "HLS segment reader stalled",
+                    )));
+                    break;
+                }
+            }
+        }
+    });
+    let stream = futures::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    });
+    Body::from_stream(stream)
 }
 
 /// Resolve an MIME type for an HLS file path.
@@ -355,20 +498,11 @@ async fn normalize_hls_path(
     session_dir: &std::path::Path,
     file_path: &str,
 ) -> Result<PathBuf, ApiError> {
-    // Strip leading '/' if present (axum's wildcard captures it).
-    let relative = file_path.strip_prefix('/').unwrap_or(file_path);
-
-    // Reject only actual parent-dir traversal — a `..` path component — not
-    // every segment name that happens to contain the substring (e.g. a
-    // legitimate `foo..bar.ts`).
-    if std::path::Path::new(relative)
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err(ApiError::BadRequest("invalid HLS file path".into()));
-    }
-
-    let resolved = session_dir.join(relative);
+    // The lexical guard lives with the HLS session code (the media crate owns
+    // the session-dir rules). It strips the wildcard's leading slash, rejects
+    // `..` / NUL, and guarantees the joined path stays under the session dir.
+    let resolved = mariner_core::services::hls::resolve_session_file_path(session_dir, file_path)
+        .ok_or_else(|| ApiError::BadRequest("invalid HLS file path".into()))?;
 
     // One canonicalize on the resolved path suffices: `HlsService` canonical-
     // izes the cache dir at construction, so the session base is already
@@ -384,11 +518,8 @@ async fn normalize_hls_path(
         }
         Err(_) => {
             // Cannot canonicalize (e.g. directory doesn't exist yet for a
-            // still-running transcode). Fall back to a simple prefix check
-            // on the non-canonicalized path.
-            if !resolved.starts_with(session_dir) {
-                return Err(ApiError::BadRequest("path traversal detected".into()));
-            }
+            // still-running transcode). The lexical check above already
+            // proved containment.
             Ok(resolved)
         }
     }
@@ -529,27 +660,131 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
+    /// Everything an HLS route test needs, kept alive for the test's
+    /// duration (the tempdir holds the input file and the cache).
+    struct HlsTestEnv {
+        state: crate::AppState,
+        app: axum::Router<()>,
+        token: String,
+        item_id: String,
+        library_id: mariner_core::LibraryId,
+        input: std::path::PathBuf,
+        cache_dir: std::path::PathBuf,
+        _tmp: tempfile::TempDir,
+        db: mariner_core::test_support::TestDb,
+    }
+
+    impl HlsTestEnv {
+        fn cookie(&self) -> String {
+            format!("mariner_session={}", self.token)
+        }
+
+        /// Start an HLS session through the route; returns `(status, body)`.
+        async fn start(
+            &self,
+            token: &str,
+            client_session_id: Option<&str>,
+        ) -> (StatusCode, serde_json::Value) {
+            use axum::body::Body;
+            use axum::http::Request;
+            use http_body_util::BodyExt;
+            use tower::util::ServiceExt;
+
+            let mut uri = format!("/api/v1/items/{}/hls", self.item_id);
+            if let Some(client) = client_session_id {
+                uri.push_str(&format!("?client_session_id={client}"));
+            }
+            let res = self
+                .app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = res.status();
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            let body = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            (status, body)
+        }
+
+        /// GET an HLS URL as `token`.
+        async fn get(&self, token: &str, uri: &str) -> axum::response::Response {
+            use axum::body::Body;
+            use axum::http::Request;
+            use tower::util::ServiceExt;
+            self.app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+        }
+
+        /// Poll `master.m3u8` until it is served (or fail after 20 s).
+        async fn wait_for_master(&self, token: &str, session_id: &str) {
+            use axum::http::StatusCode;
+            let master = format!("/api/v1/hls/{session_id}/master.m3u8");
+            let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(20);
+            loop {
+                let res = self.get(token, &master).await;
+                if res.status() == StatusCode::OK {
+                    return;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "master.m3u8 never appeared — the session did not become live"
+                );
+                tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+            }
+        }
+
+        /// Poll until the cache dir has no session dirs (or fail after 15 s).
+        async fn wait_for_cache_empty(&self) {
+            let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(15);
+            loop {
+                if std::fs::read_dir(&self.cache_dir)
+                    .map(|entries| entries.count() == 0)
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "session dir not removed in time"
+                );
+                tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+            }
+        }
+    }
+
     /// Seed a probe-able media item plus an HLS service with its own cache
-    /// dir, returning the router, the session cookie, the item id, the cache
-    /// dir (for asserting dir removal), and the tempdir guard that keeps both
-    /// the input file and the cache alive for the test's duration. Returns
-    /// `None` (skip) when ffmpeg is unavailable.
-    async fn hls_test_env(
+    /// dir. Returns `None` (skip) when ffmpeg is unavailable.
+    async fn hls_test_env(nvenc: bool, input_seconds: u64) -> Option<HlsTestEnv> {
+        hls_test_env_with_guards(nvenc, input_seconds, None).await
+    }
+
+    /// [`hls_test_env`] with optional R3 lifecycle bounds
+    /// `(last_reader_grace, source_check_interval)` shortened for fast tests.
+    async fn hls_test_env_with_guards(
         nvenc: bool,
         input_seconds: u64,
-    ) -> Option<(
-        axum::Router<()>,
-        String,
-        String,
-        std::path::PathBuf,
-        tempfile::TempDir,
-        mariner_core::test_support::TestDb,
-    )> {
+        lifecycle_guards: Option<(tokio::time::Duration, tokio::time::Duration)>,
+    ) -> Option<HlsTestEnv> {
+        use mariner_core::LibraryType;
+        use mariner_core::ProbedTechnicalInfo;
         use mariner_core::models::technical_info::store_probe_result;
         use mariner_core::services::HlsService;
         use mariner_core::test_support;
-        use mariner_core::LibraryType;
-        use mariner_core::ProbedTechnicalInfo;
 
         let has_ffmpeg = tokio::process::Command::new("ffmpeg")
             .arg("-version")
@@ -572,7 +807,7 @@ mod tests {
         // light under parallel load. Ultrafast keeps the input generation
         // itself fast (source quality is irrelevant here).
         let input = tmp.path().join("input.mp4");
-        let gen = tokio::process::Command::new("ffmpeg")
+        let generated = tokio::process::Command::new("ffmpeg")
             .args([
                 "-y",
                 "-f",
@@ -596,7 +831,7 @@ mod tests {
             .status()
             .await
             .expect("failed to spawn ffmpeg for test input");
-        if !gen.success() {
+        if !generated.success() {
             eprintln!("skipping hls test: failed to generate test input");
             return None;
         }
@@ -630,12 +865,13 @@ mod tests {
             .expect("store probe");
 
         let cache = tmp.path().join("hls-cache");
-        let hls_service = HlsService::new(cache.clone(), 3600, 1, 1);
-        let hls_service = if nvenc {
-            hls_service.with_nvenc()
-        } else {
-            hls_service
-        };
+        let mut hls_service = HlsService::new(cache.clone(), 3600, 1, 1);
+        if nvenc {
+            hls_service = hls_service.with_nvenc();
+        }
+        if let Some((last_reader_grace, source_check)) = lifecycle_guards {
+            hls_service = hls_service.with_lifecycle_guards(last_reader_grace, source_check);
+        }
         let state = crate::AppState::new(db.pool.clone(), None)
             .with_hls(hls_service)
             .with_write_actor_all(&db.handle);
@@ -649,8 +885,18 @@ mod tests {
             .create_session(user.id)
             .await
             .expect("create session");
-        let app = crate::create_router(state, Vec::new());
-        Some((app, token, item.id.to_string(), cache, tmp, db))
+        let app = crate::create_router(state.clone(), Vec::new());
+        Some(HlsTestEnv {
+            state,
+            app,
+            token,
+            item_id: item.id.to_string(),
+            library_id: lib.id,
+            input,
+            cache_dir: cache,
+            _tmp: tmp,
+            db,
+        })
     }
 
     /// The full playback path: a session whose hardware encoder fails at
@@ -660,120 +906,57 @@ mod tests {
     /// anything, and the session must self-heal instead of 404ing forever.
     #[tokio::test]
     async fn hls_falls_back_to_software_when_hardware_encoder_fails_at_startup() {
-        use axum::body::Body;
-        use axum::http::{Request, StatusCode};
-        use http_body_util::BodyExt;
-        use tower::util::ServiceExt;
+        use axum::http::StatusCode;
 
-        let Some((app, token, item_id, _cache, _tmp, _db)) = hls_test_env(true, 2).await else {
+        let Some(env) = hls_test_env(true, 2).await else {
             return;
         };
 
-        let res = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/api/v1/items/{item_id}/hls"))
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK, "session must be created");
-        let body: serde_json::Value =
-            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
-        let session_id = body["session_id"].as_str().expect("session id");
-        let master_url = format!("/api/v1/hls/{session_id}/master.m3u8");
-        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(20);
-        loop {
-            let poll = app
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .uri(&master_url)
-                        .header("cookie", format!("mariner_session={token}"))
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            if poll.status() == StatusCode::OK {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "master.m3u8 never appeared — the session did not recover"
-            );
-            tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
-        }
+        let (status, body) = env.start(&env.token.clone(), None).await;
+        assert_eq!(status, StatusCode::OK, "session must be created");
+        let session_id = body["session_id"].as_str().expect("session id").to_string();
+        env.wait_for_master(&env.token.clone(), &session_id).await;
     }
 
     /// Leaving a stream must not leave a zombie transcode behind: ending the
-    /// session kills the ffmpeg process, removes the session dir, and frees
-    /// the single transcode slot so the next playback attempt starts
-    /// immediately instead of 503ing with `Busy`.
+    /// session (the last reader detaching) kills the ffmpeg process, removes
+    /// the session dir, and frees the single transcode slot so the next
+    /// playback attempt starts immediately instead of 503ing with `Busy`.
     #[tokio::test]
     async fn ending_a_session_frees_the_transcode_slot() {
         use axum::body::Body;
         use axum::http::{Request, StatusCode};
-        use http_body_util::BodyExt;
         use tower::util::ServiceExt;
 
-        let Some((app, token, item_id, cache_dir, _tmp, _db)) = hls_test_env(false, 60).await
+        let Some(env) = hls_test_env_with_guards(
+            false,
+            60,
+            Some((
+                tokio::time::Duration::from_millis(200),
+                tokio::time::Duration::from_secs(1),
+            )),
+        )
+        .await
         else {
             return;
         };
 
         // 1. Start a session and wait for it to be live.
-        let res = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/api/v1/items/{item_id}/hls"))
-                    .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK, "session must be created");
-        let body: serde_json::Value =
-            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        let (status, body) = env.start(&env.token.clone(), None).await;
+        assert_eq!(status, StatusCode::OK, "session must be created");
         let session_id = body["session_id"].as_str().expect("session id").to_string();
+        env.wait_for_master(&env.token.clone(), &session_id).await;
         let master_url = format!("/api/v1/hls/{session_id}/master.m3u8");
 
-        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(20);
-        loop {
-            let poll = app
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .uri(&master_url)
-                        .header("cookie", format!("mariner_session={token}"))
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            if poll.status() == StatusCode::OK {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "session never became live"
-            );
-            tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
-        }
-
         // 2. End the session: 204, then the master is gone and so is the dir.
-        let res = app
+        let res = env
+            .app
             .clone()
             .oneshot(
                 Request::builder()
                     .method("DELETE")
                     .uri(format!("/api/v1/hls/{session_id}"))
-                    .header("cookie", format!("mariner_session={token}"))
+                    .header("cookie", env.cookie())
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -783,17 +966,7 @@ mod tests {
 
         let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(10);
         loop {
-            let poll = app
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .uri(&master_url)
-                        .header("cookie", format!("mariner_session={token}"))
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
+            let poll = env.get(&env.token.clone(), &master_url).await;
             if poll.status() == StatusCode::NOT_FOUND {
                 break;
             }
@@ -806,26 +979,17 @@ mod tests {
 
         // The transcode is killed and the dir removed asynchronously — wait
         // for the removal to land instead of racing it.
-        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(10);
-        loop {
-            if std::fs::read_dir(&cache_dir).unwrap().count() == 0 {
-                break;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "session dir not removed after the session was ended"
-            );
-            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-        }
+        env.wait_for_cache_empty().await;
 
         // A second DELETE for the same session is a 404 — already ended.
-        let res = app
+        let res = env
+            .app
             .clone()
             .oneshot(
                 Request::builder()
                     .method("DELETE")
                     .uri(format!("/api/v1/hls/{session_id}"))
-                    .header("cookie", format!("mariner_session={token}"))
+                    .header("cookie", env.cookie())
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -835,18 +999,326 @@ mod tests {
 
         // 3. The slot is free: a new session starts immediately (the zombie
         // would otherwise hold it and make this request 503 after 15s).
-        let res = app
+        let (status, _) = env.start(&env.token.clone(), Some("tab-reopen")).await;
+        assert_eq!(status, StatusCode::OK, "transcode slot must be freed");
+    }
+
+    /// R3a acceptance: when the last reader of a session disconnects (DELETE,
+    /// the player's unmount signal), the producer is cancelled within the
+    /// short last-reader grace — not 180 s later via the idle watchdog.
+    #[tokio::test]
+    async fn reader_disconnect_cancels_the_producer_within_grace() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::util::ServiceExt;
+
+        let grace = tokio::time::Duration::from_millis(300);
+        let Some(env) = hls_test_env_with_guards(
+            false,
+            60,
+            Some((grace, tokio::time::Duration::from_secs(5))),
+        )
+        .await
+        else {
+            return;
+        };
+
+        let (status, body) = env.start(&env.token.clone(), Some("tab-close")).await;
+        assert_eq!(status, StatusCode::OK);
+        let session_id = body["session_id"].as_str().expect("session id").to_string();
+        env.wait_for_master(&env.token.clone(), &session_id).await;
+
+        assert_eq!(env.state.hls_service.active_sessions(), 1);
+        let started = tokio::time::Instant::now();
+        let res = env
+            .app
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/items/{item_id}/hls"))
-                    .header("cookie", format!("mariner_session={token}"))
+                    .method("DELETE")
+                    .uri(format!(
+                        "/api/v1/hls/{session_id}?client_session_id=tab-close"
+                    ))
+                    .header("cookie", env.cookie())
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        let status = res.status();
-        assert_eq!(status, StatusCode::OK, "transcode slot must be freed");
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        // The producer is NOT killed synchronously: the grace protects a
+        // reload that reclaims the same producer.
+        assert_eq!(
+            env.state.hls_service.active_sessions(),
+            1,
+            "a live producer is cancelled after the last-reader grace"
+        );
+
+        env.wait_for_cache_empty().await;
+        assert!(
+            started.elapsed() < tokio::time::Duration::from_secs(10),
+            "the producer must be reaped within the grace, not the 180 s idle watchdog"
+        );
+        assert_eq!(env.state.hls_service.active_sessions(), 0);
+    }
+
+    /// R3c acceptance: two clients on the same item share ONE producer, and
+    /// that producer stops only when the refcount hits zero.
+    #[tokio::test]
+    async fn two_clients_on_the_same_item_share_one_producer() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::util::ServiceExt;
+
+        let Some(env) = hls_test_env(false, 60).await else {
+            return;
+        };
+        // A second granted viewer (the share is per producer, not per user).
+        let bob = mariner_core::test_support::seed_user(&env.db.handle, "bob", false).await;
+        mariner_core::models::user_library::grant(
+            &env.db.handle,
+            bob.id.clone(),
+            env.library_id.clone(),
+        )
+        .await
+        .expect("grant bob");
+        let bob_token = mariner_core::test_support::seed_session(&env.db.handle, &bob.id)
+            .await
+            .token;
+
+        let (status_a, body_a) = env.start(&env.token.clone(), Some("tab-a")).await;
+        assert_eq!(status_a, StatusCode::OK);
+        let session_a = body_a["session_id"]
+            .as_str()
+            .expect("session id")
+            .to_string();
+        env.wait_for_master(&env.token.clone(), &session_a).await;
+
+        let (status_b, body_b) = env.start(&bob_token, Some("tab-b")).await;
+        assert_eq!(status_b, StatusCode::OK);
+        let session_b = body_b["session_id"]
+            .as_str()
+            .expect("session id")
+            .to_string();
+        assert_eq!(
+            session_a, session_b,
+            "the same (item, source, anchor, ladder) key attaches to one producer"
+        );
+        assert_eq!(
+            std::fs::read_dir(&env.cache_dir).unwrap().count(),
+            1,
+            "one producer dir, not one per client"
+        );
+        assert_eq!(
+            env.state.hls_service.session_reader_count(&session_a).await,
+            2
+        );
+
+        let delete = |cookie: String, client: &'static str| {
+            let app = env.app.clone();
+            let session_id = session_a.clone();
+            async move {
+                app.oneshot(
+                    Request::builder()
+                        .method("DELETE")
+                        .uri(format!(
+                            "/api/v1/hls/{session_id}?client_session_id={client}"
+                        ))
+                        .header("cookie", cookie)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+            }
+        };
+
+        // Alice leaves: the producer keeps running for Bob.
+        assert_eq!(
+            delete(env.cookie(), "tab-a").await.status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(env.state.hls_service.active_sessions(), 1);
+        assert!(
+            std::fs::read_dir(&env.cache_dir).unwrap().count() == 1,
+            "the producer survives while a reader remains"
+        );
+
+        // Bob (the last reader) leaves: the producer is torn down.
+        assert_eq!(
+            delete(format!("mariner_session={bob_token}"), "tab-b")
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        env.wait_for_cache_empty().await;
+        assert_eq!(env.state.hls_service.active_sessions(), 0);
+    }
+
+    /// R3d acceptance: removing the source fails the session cleanly and the
+    /// session dir is torn down (the client can then fall back down the
+    /// playback ladder instead of hanging on a dead session).
+    #[tokio::test]
+    async fn source_removal_fails_the_session_cleanly() {
+        use axum::http::StatusCode;
+
+        let Some(env) = hls_test_env_with_guards(
+            false,
+            60,
+            Some((
+                tokio::time::Duration::from_secs(3),
+                tokio::time::Duration::from_millis(100),
+            )),
+        )
+        .await
+        else {
+            return;
+        };
+
+        let (status, body) = env.start(&env.token.clone(), Some("tab-src")).await;
+        assert_eq!(status, StatusCode::OK);
+        let session_id = body["session_id"].as_str().expect("session id").to_string();
+        env.wait_for_master(&env.token.clone(), &session_id).await;
+
+        // The mount disappears / the file is replaced while the transcode
+        // runs: the next source fingerprint must fail the session.
+        std::fs::remove_file(&env.input).expect("remove source");
+        let master = format!("/api/v1/hls/{session_id}/master.m3u8");
+        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(15);
+        loop {
+            let res = env.get(&env.token.clone(), &master).await;
+            if res.status() == StatusCode::NOT_FOUND {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "a source-loss session must fail instead of serving stale bytes"
+            );
+            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+        }
+        env.wait_for_cache_empty().await;
+        assert_eq!(env.state.hls_service.active_sessions(), 0);
+    }
+
+    /// R3e acceptance: a `.ts` is served only once ffmpeg has closed it and
+    /// its tier playlist references it; a guessed/future segment URL 404s.
+    #[tokio::test]
+    async fn incomplete_segment_is_not_served() {
+        use axum::http::StatusCode;
+        use http_body_util::BodyExt;
+
+        let Some(env) = hls_test_env(false, 60).await else {
+            return;
+        };
+        let (status, body) = env.start(&env.token.clone(), Some("tab-seg")).await;
+        assert_eq!(status, StatusCode::OK);
+        let session_id = body["session_id"].as_str().expect("session id").to_string();
+        env.wait_for_master(&env.token.clone(), &session_id).await;
+
+        // Read the first tier playlist and fetch its first referenced segment:
+        // complete, served 200.
+        let (tier, segment) = {
+            let session_dir = env.cache_dir.join(&session_id);
+            let mut found = None;
+            for entry in std::fs::read_dir(&session_dir).expect("session dir") {
+                let entry = entry.expect("entry");
+                if !entry.file_type().expect("type").is_dir() {
+                    continue;
+                }
+                let playlist =
+                    std::fs::read_to_string(entry.path().join("playlist.m3u8")).unwrap_or_default();
+                if let Some(segment) = playlist.lines().map(str::trim).find(|line| {
+                    !line.is_empty() && !line.starts_with('#') && line.ends_with(".ts")
+                }) {
+                    found = Some((
+                        entry.file_name().to_string_lossy().to_string(),
+                        segment.to_string(),
+                    ));
+                    break;
+                }
+            }
+            found.expect("a produced tier playlist with a referenced segment")
+        };
+        let served = env
+            .get(
+                &env.token.clone(),
+                &format!("/api/v1/hls/{session_id}/{tier}/{segment}"),
+            )
+            .await;
+        assert_eq!(served.status(), StatusCode::OK);
+        let bytes = served.into_body().collect().await.unwrap().to_bytes();
+        assert!(!bytes.is_empty(), "a complete segment has bytes");
+
+        // A guessed future segment (not referenced — still being written or
+        // never produced) must 404, never a partial body.
+        let guessed = env
+            .get(
+                &env.token.clone(),
+                &format!("/api/v1/hls/{session_id}/{tier}/segment_999.ts"),
+            )
+            .await;
+        assert_eq!(guessed.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// R3b: the segment-reader budget bounds one session's in-flight bodies,
+    /// and a stalled body releases its permit without affecting a healthy one.
+    #[tokio::test]
+    async fn stalled_segment_reader_is_dropped_without_affecting_another() {
+        use http_body_util::BodyExt;
+        use std::sync::Arc;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("segment.ts");
+        // Several chunks, more than the bounded channel can buffer: a reader
+        // that never drains must block the pump and trip the stall timeout.
+        tokio::fs::write(&path, vec![7u8; 4 * SEGMENT_CHUNK_BYTES])
+            .await
+            .unwrap();
+
+        let stall = tokio::time::Duration::from_millis(150);
+
+        // Healthy reader: the full body arrives.
+        let healthy_sem = Arc::new(tokio::sync::Semaphore::new(1));
+        let healthy_permit = healthy_sem.clone().acquire_owned().await.expect("permit");
+        let healthy_file = tokio::fs::File::open(&path).await.expect("open");
+        let healthy = stalled_reader_body(healthy_file, stall, healthy_permit);
+        let healthy_bytes = healthy.collect().await.unwrap().to_bytes();
+        assert_eq!(healthy_bytes.len(), 4 * SEGMENT_CHUNK_BYTES);
+
+        // Stalled reader: never poll the body. The pump trips the timeout and
+        // releases its permit.
+        let stalled_sem = Arc::new(tokio::sync::Semaphore::new(1));
+        let stalled_permit = stalled_sem.clone().acquire_owned().await.expect("permit");
+        let stalled_file = tokio::fs::File::open(&path).await.expect("open");
+        let stalled = stalled_reader_body(stalled_file, stall, stalled_permit);
+        tokio::time::sleep(tokio::time::Duration::from_millis(600)).await;
+        assert!(
+            stalled_sem.clone().try_acquire_owned().is_ok(),
+            "a stalled reader must release its permit after the timeout"
+        );
+        drop(stalled);
+
+        // The per-session budget: the service admits 4, then refuses a 5th.
+        let cache_tmp = tempfile::tempdir().expect("cache");
+        let service =
+            mariner_core::services::HlsService::new(cache_tmp.path().join("hls"), 3600, 1, 1);
+        let mut permits = Vec::new();
+        for _ in 0..4 {
+            permits.push(
+                service
+                    .try_acquire_segment_reader("sess")
+                    .await
+                    .expect("under the budget"),
+            );
+        }
+        assert!(
+            service.try_acquire_segment_reader("sess").await.is_none(),
+            "the fifth concurrent segment reader is refused"
+        );
+        drop(permits.pop());
+        assert!(
+            service.try_acquire_segment_reader("sess").await.is_some(),
+            "a released reader frees a slot"
+        );
     }
 }

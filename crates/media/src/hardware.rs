@@ -820,10 +820,10 @@ fn scan_render_nodes(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
             for entry in entries.flatten() {
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
-                if let Some(idx) = name.strip_prefix("renderD") {
-                    if idx.chars().all(|c| c.is_ascii_digit()) {
-                        nodes.push(entry.path());
-                    }
+                if let Some(idx) = name.strip_prefix("renderD")
+                    && idx.chars().all(|c| c.is_ascii_digit())
+                {
+                    nodes.push(entry.path());
                 }
             }
         }

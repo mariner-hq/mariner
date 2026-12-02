@@ -1,5 +1,5 @@
-use crate::models::error::ModelError;
 use crate::UserId;
+use crate::models::error::ModelError;
 
 use super::*;
 use crate::test_support;

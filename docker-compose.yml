@@ -16,6 +16,8 @@ services:
     # …or pull a prebuilt image once one is published (then drop `build:`).
 
     container_name: mariner
+    # Reap orphaned children and forward SIGTERM to the server.
+    init: true
     restart: unless-stopped
 
     ports:

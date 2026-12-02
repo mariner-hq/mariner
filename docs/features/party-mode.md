@@ -267,8 +267,8 @@ a room the server considers empty of them, everyone else seeing them as away).
   (last-member teardown or the re-mint ceiling) drops the lobby's stale
   cache (the lobby treats a definitive gone 404/403 on the detail fetch as
   the ended state), and non-members hear about creation/removal
-  near-instantly through presence events on the global feed (below) with
-  the 5 s/30 s visible-party poll as backstop.
+  near-instantly through presence events on the viewer-scoped feed (below)
+  with the 5 s/30 s visible-party poll as backstop.
 - Pause watchdog: kept as-is — nobody consumes output while a room is paused,
   freeing the transcode slot is correct, and resume restarts the process. A
   member JOINING a paused room does not wake the suspended transcode: the
@@ -344,19 +344,21 @@ a room the server considers empty of them, everyone else seeing them as away).
   create for an item that already has a room returns that room (atomic under
   the registry write lock — no duplicate room can race the first). And the
   server publishes `party.created` / `party.ended` presence events (party
-  id / item / state only — never transport) on the global `/api/v1/events`
-  feed at every create/removal, so the nav indicator and the item-page
-  "Join" affordance react near-instantly on OTHER users' screens; the
-  5 s/30 s visible-party poll remains as a backstop (event gaps, reconnect
-  windows).
+  id / state only — never item id or transport) on the viewer-scoped
+  `/api/v1/events` feed at every create/removal, so the nav indicator and
+  the item-page "Join" affordance react near-instantly on OTHER users'
+  screens; the 5 s/30 s visible-party poll remains as a backstop (event
+  gaps, reconnect windows). The grant-filtered list stays the only source
+  of item identity.
 
 ## Out of scope (deferred)
 
 Party-driven next-episode/queue, guest participation, host powers, device
 handoff, and general presence (full presence is MAR-058). No config fields,
 no migrations, no typed EventBus domain events (party presence rides the
-`(name, payload)` broadcast channel directly — deliberately not the typed
-bus, so it cannot leak into the activity feed or webhooks).
+`EventEnvelope` broadcast channel directly — deliberately not the typed bus,
+so it cannot leak into the activity feed or webhooks; its audience is
+`Authenticated`, and the payload carries no item id).
 
 ## Known limits & documented decisions
 
@@ -476,12 +478,12 @@ bus, so it cannot leak into the activity feed or webhooks).
   must not be able to fill the registry or multiply every room's broadcast
   fan-out. Real usage (one or two simultaneous watch-parties) never
   approaches these.
-- **Presence events are intentionally cross-grant (gauntlet M4).**
-  `party.created`/`party.ended` ride the global `/api/v1/events` feed with
-  party id / item id / state, visible to every authenticated SSE client
-  regardless of library grant — filtering per recipient would need a
-  per-user grant pass on a global broadcast. Accepted for a home server:
-  item ids are UUIDs and every REST read (`list`/`get`/`join`/…) stays
-  grant-filtered. The 404 bodies are uniform (`"party not found"`) across
-  "no such room" and "room exists on an item you cannot see", so the REST
-  surface never doubles as an existence oracle.
+- **Presence events are cross-grant but identity-minimal (gauntlet M4/S5).**
+  `party.created`/`party.ended` ride the viewer-scoped `/api/v1/events`
+  feed with party id / state only — never the item id — visible to every
+  authenticated client regardless of library grant. The grant-filtered REST
+  list (`list`/`get`/`join`/…) remains the only source of item identity, so
+  the event cannot become a hidden-item oracle. The 404 bodies are uniform
+  (`"party not found"`) across "no such room" and "room exists on an item
+  you cannot see", so the REST surface never doubles as an existence oracle
+  either.

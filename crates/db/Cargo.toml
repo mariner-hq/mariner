@@ -1,8 +1,9 @@
 [package]
 name = "mariner-db"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [features]
 # Seed factories + an in-memory migrated pool for dependent crates' tests.
@@ -17,11 +18,13 @@ sqlx = { workspace = true, features = ["migrate", "macros", "json"] }
 tempfile = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "sync", "time", "macros"] }
+tokio-util = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
 mariner-media = { path = "../media", features = ["test-utils"] }
+proptest = { workspace = true }
 # Available to the crate's own tests regardless of the `test-utils` feature.
 tempfile = { workspace = true }
 

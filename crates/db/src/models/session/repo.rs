@@ -36,6 +36,7 @@ pub async fn insert(
             ],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -190,6 +191,7 @@ pub async fn delete_by_id(write_actor: &WriteActorHandle, id: SessionId) -> Resu
             filter_values: vec![SqlValue::text(id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -224,6 +226,7 @@ pub async fn activate_pin_override(
             token: token.to_owned(),
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     let rows = rx
         .await
@@ -255,6 +258,7 @@ pub async fn delete(write_actor: &WriteActorHandle, token: &str) -> Result<(), M
             filter_values: vec![SqlValue::text(token)],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -267,6 +271,7 @@ pub async fn delete_expired(write_actor: &WriteActorHandle) -> Result<u64, Model
     let (tx, rx) = oneshot::channel();
     write_actor
         .send_low(WriteCommand::DeleteExpiredSessions { reply: tx })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -285,6 +290,7 @@ pub async fn delete_all_except(
             keep_token: keep_token.to_owned(),
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -305,6 +311,7 @@ pub async fn delete_for_user_except(
             keep_token: keep_token.to_owned(),
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -325,6 +332,7 @@ pub async fn delete_by_user(
             filter_values: vec![SqlValue::text(user_id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

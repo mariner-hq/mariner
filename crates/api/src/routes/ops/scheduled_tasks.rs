@@ -6,14 +6,14 @@
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
-use crate::middleware::{require_admin, AuthUser};
+use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use mariner_core::services::SchedulerService;
 use mariner_core::ScheduledTaskId;
+use mariner_core::services::SchedulerService;
 
 /// Routes for `/api/v1/admin/scheduled-tasks` and `/api/v1/admin/job-kinds`.
 pub fn router() -> Router<crate::AppState> {
@@ -218,7 +218,7 @@ mod tests {
     use mariner_core::events::EventBus;
     use mariner_core::scanner::{ScanOrchestratorService, ScannerService};
     use mariner_core::services::{ExecutorRegistry, ScanLibraryExecutor, SchedulerService};
-    use mariner_core::test_support::{seed_user, TestDb};
+    use mariner_core::test_support::{TestDb, seed_user};
     use tower::util::ServiceExt;
 
     /// The `TestDb` must stay alive for the whole test — dropping it deletes the
@@ -272,11 +272,13 @@ mod tests {
 
         let (status, kinds) = call(&app, "GET", "/api/v1/admin/job-kinds", &token, None).await;
         assert_eq!(status, StatusCode::OK);
-        assert!(kinds
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|k| k["kind"] == "scan"));
+        assert!(
+            kinds
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|k| k["kind"] == "scan")
+        );
 
         let (status, created) = call(
             &app,

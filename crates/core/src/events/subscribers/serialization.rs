@@ -6,10 +6,10 @@
 //! the same linear-chain pattern `LoggingSubscriber` uses for logging.
 
 use crate::events::{
-    BackupCreated, BackupRestored, BulkEnrichmentProgress, DomainEvent, ItemMetadataUpdated,
-    LibraryScanned, ProbeBatchProgress, ScanCompleted, ScanScheduleUpdated, ScanStarted,
-    ScanWalkProgress, SessionRevoked, SettingsUpdated, StreamStarted, TrickplayBatchProgress,
-    TrickplayFailed, TrickplayGenerated,
+    BackupCreated, BackupRestored, BulkEnrichmentProgress, DomainEvent, DownloadUpdated,
+    ItemMetadataUpdated, JobUpdated, LibraryScanned, ProbeBatchProgress, ScanCompleted,
+    ScanScheduleUpdated, ScanStarted, ScanWalkProgress, ScheduledTaskUpdated, SessionRevoked,
+    SettingsUpdated, StreamStarted, TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
 };
 
 /// Serialize any known event to a JSON object.
@@ -35,6 +35,9 @@ fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
         return serde_json::to_value(e).ok();
     }
     if let Some(e) = event.as_any().downcast_ref::<ItemMetadataUpdated>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<DownloadUpdated>() {
         return serde_json::to_value(e).ok();
     }
     if let Some(e) = event.as_any().downcast_ref::<BulkEnrichmentProgress>() {
@@ -79,6 +82,12 @@ fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
     if let Some(e) = event.as_any().downcast_ref::<ScanScheduleUpdated>() {
         return serde_json::to_value(e).ok();
     }
+    if let Some(e) = event.as_any().downcast_ref::<ScheduledTaskUpdated>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<JobUpdated>() {
+        return serde_json::to_value(e).ok();
+    }
     None
 }
 
@@ -118,7 +127,40 @@ mod tests {
     }
 
     #[test]
-    fn serialize_all_sixteen_known_events() {
+    fn download_updated_serializes_the_state_without_the_owner() {
+        let owner = UserId::new();
+        let download_id = crate::DownloadId::new();
+        let event = DownloadUpdated {
+            owner: owner.clone(),
+            download_id: download_id.clone(),
+            status: "failed".to_owned(),
+            progress: None,
+            waiting_reason: Some("playback_active".to_owned()),
+            file_size: None,
+            error: Some("the copy could not be prepared".to_owned()),
+        };
+
+        let value = serialize_event(&event).expect("known event serializes");
+        assert_eq!(value["event"], "download.updated");
+        assert_eq!(value["download_id"], download_id.to_string());
+        assert_eq!(value["status"], "failed");
+        assert_eq!(value["waiting_reason"], "playback_active");
+        assert_eq!(value["error"], "the copy could not be prepared");
+        assert!(
+            value.get("progress").is_none(),
+            "absent progress is omitted"
+        );
+        assert!(value.get("file_size").is_none(), "absent size is omitted");
+        assert!(
+            value.get("owner").is_none() && !value.to_string().contains(owner.as_str()),
+            "the recipient's identity never rides the payload"
+        );
+        // Delivery stays scoped to the owner.
+        assert_eq!(event.audience(), crate::events::EventAudience::User(owner));
+    }
+
+    #[test]
+    fn serialize_all_known_events() {
         let events: Vec<Box<dyn DomainEvent>> = vec![
             Box::new(LibraryScanned {
                 library_id: LibraryId::new(),
@@ -127,6 +169,20 @@ mod tests {
             Box::new(ItemMetadataUpdated {
                 item_id: ItemId::new(),
                 provider: "tmdb".to_owned(),
+            }),
+            Box::new(DownloadUpdated {
+                owner: UserId::new(),
+                download_id: crate::DownloadId::new(),
+                status: "ready".to_owned(),
+                progress: Some(crate::events::DownloadProgress::new(
+                    10,
+                    Some(10),
+                    "us",
+                    None,
+                )),
+                waiting_reason: None,
+                file_size: Some(1024),
+                error: None,
             }),
             Box::new(BulkEnrichmentProgress {
                 library_id: LibraryId::new(),
@@ -202,6 +258,23 @@ mod tests {
             Box::new(crate::events::ScanScheduleUpdated {
                 library_id: LibraryId::new().to_string(),
             }),
+            Box::new(crate::events::ScheduledTaskUpdated {
+                task_id: "task-1".to_owned(),
+            }),
+            Box::new(crate::events::JobUpdated {
+                job_id: crate::JobId::new(),
+                kind: "trickplay".to_owned(),
+                status: crate::JobStatus::Running,
+                attempts: 1,
+                interruptions: 0,
+                progress: Some(crate::events::JobProgressSnapshot {
+                    done: 5,
+                    total: Some(10),
+                    unit: crate::ProgressUnit::Items,
+                    rate: Some(2.0),
+                }),
+                waiting_reason: None,
+            }),
         ];
 
         for event in &events {
@@ -210,6 +283,13 @@ mod tests {
                 value["event"],
                 event.event_name(),
                 "payload must be self-describing"
+            );
+            assert!(
+                crate::DomainEventName::ALL
+                    .iter()
+                    .any(|name| name.as_str() == event.event_name()),
+                "{} is missing from DomainEventName",
+                event.event_name()
             );
         }
     }

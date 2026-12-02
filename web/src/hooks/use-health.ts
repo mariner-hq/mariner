@@ -1,14 +1,40 @@
+import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
+import { useSseEvents } from "@/hooks/use-event-source";
 import { healthKeys } from "@/lib/query-keys";
 import { useRemoveItem } from "@/hooks/use-remove-item";
 import type { components } from "@/types/api";
 
+/** Events that change the health report: a scan completing (missing items
+ *  reappear/vanish) and a *terminal* enrichment tick (the run flipped each
+ *  library to done). The per-tick `enrichment.progress` stream is filtered in
+ *  the handler below — invalidating on every tick would turn the health report
+ *  into a request storm. */
+export const HEALTH_INVALIDATION_EVENT_NAMES = ["scan.completed", "enrichment.progress"] as const;
+
 /** The aggregate media health report (missing items, needs-review items,
  *  missing-metadata buckets, per-library pipeline status) — the admin Health
- *  page's data surface. */
+ *  page's data surface.
+ *
+ * Live-updates on scan completion, on the terminal `enrichment.progress`
+ * tick (`run_complete === true` only), and on every SSE (re)connect. */
 export function useHealth() {
+  const queryClient = useQueryClient();
+  const invalidate = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: healthKeys.all });
+  }, [queryClient]);
+  useSseEvents(
+    HEALTH_INVALIDATION_EVENT_NAMES,
+    (payload) => {
+      // Intermediate enrichment ticks (run_complete = false) are progress,
+      // not state changes — only the run's final tick flips the report.
+      if (payload.event === "enrichment.progress" && payload.run_complete !== true) return;
+      invalidate();
+    },
+    invalidate,
+  );
   return useQuery({
     queryKey: healthKeys.all,
     queryFn: async () => assertOk(await client.admin.health.get()),

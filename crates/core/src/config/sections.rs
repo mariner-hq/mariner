@@ -889,9 +889,11 @@ const fn default_scheduler_max_concurrent_jobs() -> usize {
 pub struct JobsConfig {
     /// Maximum one-off jobs running at once across every kind. Per-kind limits
     /// come from each job's queue policy; this is the global guardrail that
-    /// bounds combined CPU and read-pool pressure.
+    /// bounds combined CPU and read-pool pressure. Probe concurrency defaults
+    /// to 8 (`enrichment.probe_max_concurrent`), so the default leaves room
+    /// for a full scan-time probe pass.
     ///
-    /// Default: 4
+    /// Default: 8
     /// Environment variable: `MARINER_JOBS__MAX_CONCURRENT`
     #[serde(default = "default_jobs_max_concurrent")]
     pub max_concurrent: usize,
@@ -906,5 +908,5 @@ impl Default for JobsConfig {
 }
 
 const fn default_jobs_max_concurrent() -> usize {
-    4
+    8
 }

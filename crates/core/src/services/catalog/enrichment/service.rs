@@ -541,27 +541,31 @@ impl EnrichmentService {
     /// `enrichment_total` is the item count (progress-event-consistent).
     async fn write_enrichment_running(&self, library_id: &LibraryId, item_total: i64) {
         let (tx, rx) = oneshot::channel();
-        let Ok(_) = self.write_actor.send_low(WriteCommand::GenericUpdate {
-            table: TableName::Libraries,
-            set_columns: vec![
-                "enrichment_status",
-                "enrichment_done",
-                "enrichment_total",
-                "enrichment_failed",
-                "enrichment_episodes_written",
-            ],
-            set_values: vec![
-                SqlValue::text("running"),
-                SqlValue::integer(0),
-                SqlValue::integer(item_total),
-                SqlValue::integer(0),
-                // Fresh run: clear the previous run's episodes-written too.
-                SqlValue::integer(0),
-            ],
-            filter_columns: vec!["id"],
-            filter_values: vec![SqlValue::text(library_id.as_str())],
-            reply: tx,
-        }) else {
+        let Ok(_) = self
+            .write_actor
+            .send_low(WriteCommand::GenericUpdate {
+                table: TableName::Libraries,
+                set_columns: vec![
+                    "enrichment_status",
+                    "enrichment_done",
+                    "enrichment_total",
+                    "enrichment_failed",
+                    "enrichment_episodes_written",
+                ],
+                set_values: vec![
+                    SqlValue::text("running"),
+                    SqlValue::integer(0),
+                    SqlValue::integer(item_total),
+                    SqlValue::integer(0),
+                    // Fresh run: clear the previous run's episodes-written too.
+                    SqlValue::integer(0),
+                ],
+                filter_columns: vec!["id"],
+                filter_values: vec![SqlValue::text(library_id.as_str())],
+                reply: tx,
+            })
+            .await
+        else {
             tracing::error!(%library_id, "failed to stamp enrichment running (show flow)");
             return;
         };
@@ -573,14 +577,18 @@ impl EnrichmentService {
     /// the boot-time reconciliation would also clear a leftover `running` row.
     async fn write_enrichment_idle(&self, library_id: &LibraryId) {
         let (tx, rx) = oneshot::channel();
-        let Ok(_) = self.write_actor.send_low(WriteCommand::GenericUpdate {
-            table: TableName::Libraries,
-            set_columns: vec!["enrichment_status", "enrichment_total"],
-            set_values: vec![SqlValue::text("idle"), SqlValue::integer(0)],
-            filter_columns: vec!["id"],
-            filter_values: vec![SqlValue::text(library_id.as_str())],
-            reply: tx,
-        }) else {
+        let Ok(_) = self
+            .write_actor
+            .send_low(WriteCommand::GenericUpdate {
+                table: TableName::Libraries,
+                set_columns: vec!["enrichment_status", "enrichment_total"],
+                set_values: vec![SqlValue::text("idle"), SqlValue::integer(0)],
+                filter_columns: vec!["id"],
+                filter_values: vec![SqlValue::text(library_id.as_str())],
+                reply: tx,
+            })
+            .await
+        else {
             tracing::error!(%library_id, "failed to revert enrichment to idle (show flow)");
             return;
         };
@@ -672,6 +680,7 @@ impl EnrichmentService {
                 needs_review: false,
                 reply: tx,
             })
+            .await
             .map_err(|e| {
                 EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
                     "write actor not available: {e}"
@@ -886,27 +895,33 @@ impl EnrichmentService {
         let outcome: Result<(), EnrichmentError> = match library_type {
             LibraryType::Movie => {
                 let (tx, rx) = oneshot::channel();
-                let send = self.write_actor.send_low(WriteCommand::EnrichItemFull {
-                    item_id: item_id.clone(),
-                    library_id: item.library_id,
-                    metadata: metadata.clone(),
-                    library_type: LibraryType::Movie,
-                    needs_review: false,
-                    reply: tx,
-                });
+                let send = self
+                    .write_actor
+                    .send_low(WriteCommand::EnrichItemFull {
+                        item_id: item_id.clone(),
+                        library_id: item.library_id,
+                        metadata: metadata.clone(),
+                        library_type: LibraryType::Movie,
+                        needs_review: false,
+                        reply: tx,
+                    })
+                    .await;
                 Self::await_enrich_reply(send, rx).await
             }
             _ => {
                 let (tx, rx) = oneshot::channel();
-                let send = self.write_actor.send_low(WriteCommand::EnrichItem {
-                    item_id: item_id.clone(),
-                    library_id: item.library_id,
-                    metadata: metadata.clone(),
-                    parsed,
-                    library_type,
-                    needs_review: false,
-                    reply: tx,
-                });
+                let send = self
+                    .write_actor
+                    .send_low(WriteCommand::EnrichItem {
+                        item_id: item_id.clone(),
+                        library_id: item.library_id,
+                        metadata: metadata.clone(),
+                        parsed,
+                        library_type,
+                        needs_review: false,
+                        reply: tx,
+                    })
+                    .await;
                 Self::await_enrich_reply(send, rx).await
             }
         };
@@ -961,6 +976,7 @@ impl EnrichmentService {
                 metadata,
                 reply: tx,
             })
+            .await
             .map_err(|e| {
                 EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
                     "write actor not available: {e}"
@@ -1029,6 +1045,7 @@ impl EnrichmentService {
                 metadata,
                 reply: tx,
             })
+            .await
             .map_err(|e| {
                 EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
                     "write actor not available: {e}"
@@ -1080,12 +1097,11 @@ impl EnrichmentService {
                 artist_hint: None,
                 track_number: None,
             };
-            let metadata = self
-                .gateway
+
+            self.gateway
                 .resolve(&parsed, &LibraryType::Tv)
                 .await
-                .map_err(EnrichmentError::Gateway)?;
-            metadata
+                .map_err(EnrichmentError::Gateway)?
         };
 
         // Send write command to the WriteActor — all writes atomic.
@@ -1097,6 +1113,7 @@ impl EnrichmentService {
                 metadata,
                 reply: tx,
             })
+            .await
             .map_err(|e| {
                 EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
                     "write actor not available: {e}"
@@ -1190,6 +1207,7 @@ impl EnrichmentService {
                 needs_review: false,
                 reply: tx,
             })
+            .await
             .map_err(|e| {
                 EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
                     "write actor not available: {e}"
@@ -1255,11 +1273,11 @@ impl EnrichmentService {
 
             // Pre-check: skip items that were enriched between the
             // pre-filter and now (rare race, but cheap to catch).
-            if let Some(existing) = by_item.get(&item.id) {
-                if !existing.needs_review {
-                    report.items_skipped += 1;
-                    continue;
-                }
+            if let Some(existing) = by_item.get(&item.id)
+                && !existing.needs_review
+            {
+                report.items_skipped += 1;
+                continue;
             }
 
             // enrich_item acquires its own semaphore permit for network I/O.

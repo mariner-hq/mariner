@@ -1,7 +1,7 @@
 use super::model::MediaMetadata;
+use crate::ItemId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
-use crate::ItemId;
 use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 

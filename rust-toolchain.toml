@@ -1,4 +1,5 @@
-# Pin to a specific stable version once one is confirmed to work.
+# ADR-000 requires the stable channel; the MSRV is declared in Cargo.toml and
+# checked by the MSRV CI job. Pin the version there, not here.
 # See https://rust-lang.github.io/rustup/overrides.html#toolchain-documentation
 [toolchain]
 channel = "stable"

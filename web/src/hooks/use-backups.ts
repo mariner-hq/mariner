@@ -1,14 +1,25 @@
+import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
+import { useSseEvents } from "@/hooks/use-event-source";
 import { backupKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
 
 type BackupResponse = components["schemas"]["BackupResponse"];
 type RestoreAcceptedResponse = components["schemas"]["RestoreAcceptedResponse"];
 
-/** Every backup row, newest first (admin Backups page). */
+/** Every backup row, newest first (admin Backups page).
+ *
+ * Live-updates on the server's `backup.created` / `backup.restored` events
+ * (admin audience) and on every SSE (re)connect, so a backup taken from
+ * another tab or by a scheduled task appears without a manual refresh. */
 export function useBackups() {
+  const queryClient = useQueryClient();
+  const invalidate = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: backupKeys.all });
+  }, [queryClient]);
+  useSseEvents(["backup.created", "backup.restored"], invalidate, invalidate);
   return useQuery({
     queryKey: backupKeys.all,
     queryFn: async () => assertOk(await client.backups.list.get()),

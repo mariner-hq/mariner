@@ -242,6 +242,7 @@ pub fn validate_preference(def: &PreferenceDef, value: &Value) -> Result<(), Pre
 
 /// Errors from preference registry lookup and validation.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PreferenceError {
     /// The key is not in [`PROFILE_PREFERENCES`].
     #[error("unknown preference key: {0}")]
@@ -295,10 +296,12 @@ mod tests {
             "the tour preference must not render as a setting"
         );
         assert_eq!(default_value(def), json!(false));
-        assert!(PROFILE_PREFERENCES
-            .iter()
-            .filter(|d| !d.hidden)
-            .all(|d| d.key != "onboarding.tour_completed"));
+        assert!(
+            PROFILE_PREFERENCES
+                .iter()
+                .filter(|d| !d.hidden)
+                .all(|d| d.key != "onboarding.tour_completed")
+        );
     }
 
     #[test]

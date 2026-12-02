@@ -4,7 +4,7 @@
 use super::*;
 use crate::models::collection::NewCollection;
 use crate::models::collection::{
-    add_item as add_collection_item, insert as insert_collection, NewCollectionItem,
+    NewCollectionItem, add_item as add_collection_item, insert as insert_collection,
 };
 use crate::models::library::LibraryType;
 use crate::models::media_item::ResultKind;
@@ -118,6 +118,7 @@ async fn multi_key_sort_orders_by_primary_then_tiebreak() {
         ],
         offset: 0,
         limit: 20,
+        cursor: None,
     };
     let params = BrowseParams {
         query: &query,
@@ -148,6 +149,7 @@ async fn year_filter_excludes_out_of_range_items() {
         sorts: Vec::new(),
         offset: 0,
         limit: 20,
+        cursor: None,
     };
     let params = BrowseParams {
         query: &query,
@@ -201,6 +203,7 @@ async fn group_filter_combines_and_or() {
         sorts: Vec::new(),
         offset: 0,
         limit: 20,
+        cursor: None,
     };
     let params = BrowseParams {
         query: &query,
@@ -276,6 +279,7 @@ async fn genre_filter_matches_tagged_items_and_rolls_shows_up() {
         sorts: Vec::new(),
         offset: 0,
         limit: 20,
+        cursor: None,
     };
     let params = BrowseParams {
         query: &query,
@@ -428,6 +432,7 @@ async fn effective_override_flips_year_filter_and_sort() {
         sorts: Vec::new(),
         offset: 0,
         limit: 20,
+        cursor: None,
     };
     let params = BrowseParams {
         query: &query,
@@ -458,6 +463,7 @@ async fn count_matches_the_page_predicate() {
         sorts: Vec::new(),
         offset: 0,
         limit: 1,
+        cursor: None,
     };
     let params = BrowseParams {
         query: &query,
@@ -491,6 +497,7 @@ async fn invalid_genre_operator_is_rejected() {
         sorts: Vec::new(),
         offset: 0,
         limit: 20,
+        cursor: None,
     };
     let params = BrowseParams {
         query: &query,
@@ -516,6 +523,7 @@ async fn empty_group_is_rejected() {
         sorts: Vec::new(),
         offset: 0,
         limit: 20,
+        cursor: None,
     };
     let params = BrowseParams {
         query: &query,
@@ -694,6 +702,7 @@ async fn company_and_network_filters_match_their_sources() {
             sorts: Vec::new(),
             offset: 0,
             limit: 20,
+            cursor: None,
         };
         let params = BrowseParams {
             query: &query,
@@ -853,6 +862,7 @@ async fn numeric_fields_reject_non_numeric_values() {
         sorts: Vec::new(),
         offset: 0,
         limit: 20,
+        cursor: None,
     };
     let params = BrowseParams {
         query: &query,
@@ -868,24 +878,30 @@ async fn numeric_fields_reject_non_numeric_values() {
 
     // A rating keeps its fraction; every other numeric field takes whole
     // numbers only.
-    assert!(validate_clause(
-        FilterField::Rating,
-        FilterOperator::Gte,
-        &FilterValue::Float(7.5)
-    )
-    .is_ok());
-    assert!(validate_clause(
-        FilterField::Year,
-        FilterOperator::Gte,
-        &FilterValue::Float(2000.5)
-    )
-    .is_err());
-    assert!(validate_clause(
-        FilterField::Year,
-        FilterOperator::Gte,
-        &FilterValue::Number(2000)
-    )
-    .is_ok());
+    assert!(
+        validate_clause(
+            FilterField::Rating,
+            FilterOperator::Gte,
+            &FilterValue::Float(7.5)
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_clause(
+            FilterField::Year,
+            FilterOperator::Gte,
+            &FilterValue::Float(2000.5)
+        )
+        .is_err()
+    );
+    assert!(
+        validate_clause(
+            FilterField::Year,
+            FilterOperator::Gte,
+            &FilterValue::Number(2000)
+        )
+        .is_ok()
+    );
 }
 
 /// The tree's depth and width are bounded: a hand-written body cannot ask the
@@ -950,37 +966,43 @@ fn mariner_score_sort_tokens_parse() {
 fn provider_score_clause_requires_a_valid_threshold() {
     use crate::models::provider_score::ScoreMetric;
     // A valid threshold passes.
-    assert!(validate_clause(
-        FilterField::ProviderScore,
-        FilterOperator::Gte,
-        &FilterValue::ProviderScore {
-            provider: "rottentomatoes".to_owned(),
-            metric: ScoreMetric::CriticRating,
-            threshold: 80.0,
-        },
-    )
-    .is_ok());
+    assert!(
+        validate_clause(
+            FilterField::ProviderScore,
+            FilterOperator::Gte,
+            &FilterValue::ProviderScore {
+                provider: "rottentomatoes".to_owned(),
+                metric: ScoreMetric::CriticRating,
+                threshold: 80.0,
+            },
+        )
+        .is_ok()
+    );
     // Out-of-range threshold and non-matching operator are rejected.
-    assert!(validate_clause(
-        FilterField::ProviderScore,
-        FilterOperator::Gte,
-        &FilterValue::ProviderScore {
-            provider: "rottentomatoes".to_owned(),
-            metric: ScoreMetric::CriticRating,
-            threshold: 120.0,
-        },
-    )
-    .is_err());
-    assert!(validate_clause(
-        FilterField::ProviderScore,
-        FilterOperator::Eq,
-        &FilterValue::ProviderScore {
-            provider: "rottentomatoes".to_owned(),
-            metric: ScoreMetric::CriticRating,
-            threshold: 80.0,
-        },
-    )
-    .is_err());
+    assert!(
+        validate_clause(
+            FilterField::ProviderScore,
+            FilterOperator::Gte,
+            &FilterValue::ProviderScore {
+                provider: "rottentomatoes".to_owned(),
+                metric: ScoreMetric::CriticRating,
+                threshold: 120.0,
+            },
+        )
+        .is_err()
+    );
+    assert!(
+        validate_clause(
+            FilterField::ProviderScore,
+            FilterOperator::Eq,
+            &FilterValue::ProviderScore {
+                provider: "rottentomatoes".to_owned(),
+                metric: ScoreMetric::CriticRating,
+                threshold: 80.0,
+            },
+        )
+        .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1023,6 +1045,7 @@ async fn provider_score_filter_reads_the_normalized_registry() {
         sorts: Vec::new(),
         offset: 0,
         limit: 20,
+        cursor: None,
     };
     let params = BrowseParams {
         query: &query,
@@ -1035,4 +1058,467 @@ async fn provider_score_filter_reads_the_normalized_registry() {
     assert_eq!(hits.len(), 1, "only the 92-score movie clears the 80 bound");
     assert_eq!(hits[0].id(), high.to_string());
     let _ = low;
+}
+
+// ---------------------------------------------------------------------------
+// Keyset (cursor) pagination
+// ---------------------------------------------------------------------------
+
+/// Viewer-free params for one query — the keyset tests never vary visibility.
+fn keyset_params<'a>(query: &'a BrowseQuery) -> BrowseParams<'a> {
+    BrowseParams {
+        query,
+        restriction: None,
+        allowed: None,
+        viewer: None,
+        now: 0,
+    }
+}
+
+fn sort_key(field: SortField, direction: SortDirection) -> SortKey {
+    SortKey { field, direction }
+}
+
+/// Walk every page of a query with `page_size` using the response cursor,
+/// asserting each full page minted one and collecting `(kind, id)` in order.
+async fn walk_keyset(
+    db: &TestDb,
+    scope: BrowseScope,
+    sorts: Vec<SortKey>,
+    page_size: i64,
+) -> Vec<(ResultKind, String)> {
+    let mut collected = Vec::new();
+    let mut cursor: Option<BrowseCursor> = None;
+    for _ in 0..100 {
+        let query = BrowseQuery {
+            scope: scope.clone(),
+            filter: None,
+            sorts: sorts.clone(),
+            offset: 0,
+            limit: page_size,
+            cursor,
+        };
+        let page = browse_page(&db.pool, &keyset_params(&query))
+            .await
+            .expect("browse page");
+        if page.matches.is_empty() {
+            break;
+        }
+        assert!(page.matches.len() as i64 <= page_size);
+        collected.extend(page.matches.iter().map(|m| (m.kind(), m.id().to_owned())));
+        match page.next_cursor {
+            Some(token) => {
+                assert_eq!(
+                    page.matches.len() as i64,
+                    page_size,
+                    "only a full page may carry a continuation cursor"
+                );
+                cursor = Some(BrowseCursor::decode(&token).expect("decode next cursor"));
+            }
+            None => break,
+        }
+    }
+    collected
+}
+
+/// The whole result set in one unfiltered request — the ground truth a cursor
+/// walk must reproduce exactly.
+async fn full_listing(
+    db: &TestDb,
+    scope: BrowseScope,
+    sorts: Vec<SortKey>,
+) -> Vec<(ResultKind, String)> {
+    let query = BrowseQuery {
+        scope,
+        filter: None,
+        sorts,
+        offset: 0,
+        limit: 10_000,
+        cursor: None,
+    };
+    browse_matches(&db.pool, &keyset_params(&query))
+        .await
+        .expect("full listing")
+        .iter()
+        .map(|m| (m.kind(), m.id().to_owned()))
+        .collect()
+}
+
+/// A cursor walk across a tie boundary — two movie ids and a show sharing one
+/// sort value — has no gaps and no duplicates, and matches the full order.
+#[tokio::test]
+async fn keyset_walk_across_a_tie_boundary_is_gap_free() {
+    let db = test_support::test_db().await;
+    let movie_lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let tv_lib = test_support::seed_library(&db.handle, "Shows", LibraryType::Tv, "").await;
+
+    // All three rows share the title "Twin": the tie spans the item/show
+    // boundary, exactly where the `(result_kind, result_id)` tiebreak decides.
+    let first = seed_movie(&db, &movie_lib.id, "/movies/twin-a.mkv", "Twin", None, None).await;
+    let second = seed_movie(&db, &movie_lib.id, "/movies/twin-b.mkv", "Twin", None, None).await;
+    let show = test_support::seed_enriched_tv_show(&db.handle, &tv_lib.id, "Twin", None).await;
+
+    let sorts = vec![sort_key(SortField::Title, SortDirection::Asc)];
+    let expected = full_listing(&db, BrowseScope::All, sorts.clone()).await;
+    assert_eq!(expected.len(), 3, "two movies and one show match");
+    assert!(
+        expected
+            .iter()
+            .any(|(kind, id)| *kind == ResultKind::Show && id == &show.id.to_string()),
+        "the show participates in the tie"
+    );
+    let expected_ids: Vec<String> = expected.iter().map(|(_, id)| id.clone()).collect();
+    assert!(
+        expected_ids.contains(&first.to_string()) && expected_ids.contains(&second.to_string())
+    );
+
+    // Page size 1 forces every step of the walk to land on the tie boundary.
+    let walked = walk_keyset(&db, BrowseScope::All, sorts, 1).await;
+    assert_eq!(walked, expected, "cursor paging reproduces the full order");
+    let mut ids: Vec<&String> = walked.iter().map(|(_, id)| id).collect();
+    let before = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), before, "no duplicate rows across pages");
+}
+
+/// A DESC sort where every row shares one sort value (a rating tie) still
+/// pages gap-free: the id tiebreak carries the position.
+#[tokio::test]
+async fn keyset_walk_descending_rating_ties_is_gap_free() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    for (i, name) in ["Alpha", "Beta", "Gamma", "Delta"].iter().enumerate() {
+        seed_movie(
+            &db,
+            &lib.id,
+            &format!("/movies/{i}.mkv"),
+            name,
+            Some(2000),
+            Some(7.5),
+        )
+        .await;
+    }
+
+    let sorts = vec![sort_key(SortField::Rating, SortDirection::Desc)];
+    let expected = full_listing(&db, BrowseScope::Library(lib.id.clone()), sorts.clone()).await;
+    assert_eq!(expected.len(), 4);
+
+    let walked = walk_keyset(&db, BrowseScope::Library(lib.id.clone()), sorts, 2).await;
+    assert_eq!(
+        walked, expected,
+        "ties on every row must not shift the pages"
+    );
+}
+
+/// NULL sort values sort last; the cursor that names one still continues
+/// correctly (the last page boundary lands inside the NULL group).
+#[tokio::test]
+async fn keyset_walk_over_null_sort_values_is_gap_free() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    seed_movie(&db, &lib.id, "/movies/a.mkv", "A", Some(2000), None).await;
+    seed_movie(&db, &lib.id, "/movies/b.mkv", "B", Some(2000), None).await;
+    seed_movie(&db, &lib.id, "/movies/c.mkv", "C", None, None).await;
+    seed_movie(&db, &lib.id, "/movies/d.mkv", "D", None, None).await;
+
+    let sorts = vec![sort_key(SortField::Year, SortDirection::Asc)];
+    let expected = full_listing(&db, BrowseScope::Library(lib.id.clone()), sorts.clone()).await;
+    assert_eq!(expected.len(), 4);
+
+    // Page size 1 crosses the non-NULL → NULL boundary and then pages inside
+    // the NULL group, exercising the NULL-cursor predicate.
+    let walked = walk_keyset(&db, BrowseScope::Library(lib.id.clone()), sorts, 1).await;
+    assert_eq!(walked, expected);
+}
+
+/// A cursor takes precedence over `offset`, and offset-only paging still
+/// returns the legacy window.
+#[tokio::test]
+async fn cursor_takes_precedence_over_offset_and_offset_still_works() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    for i in 0..4 {
+        seed_movie(
+            &db,
+            &lib.id,
+            &format!("/movies/{i}.mkv"),
+            &format!("Movie {i}"),
+            Some(2000),
+            Some(5.0),
+        )
+        .await;
+    }
+    let scope = BrowseScope::Library(lib.id.clone());
+    let sorts = vec![sort_key(SortField::Title, SortDirection::Asc)];
+
+    // Offset client: page 2 is rows 2..3 of the full listing.
+    let offset_query = BrowseQuery {
+        scope: scope.clone(),
+        filter: None,
+        sorts: sorts.clone(),
+        offset: 2,
+        limit: 2,
+        cursor: None,
+    };
+    let offset_page = browse_page(&db.pool, &keyset_params(&offset_query))
+        .await
+        .expect("offset page");
+    let full = full_listing(&db, scope.clone(), sorts.clone()).await;
+    let offset_ids: Vec<String> = offset_page
+        .matches
+        .iter()
+        .map(|m| m.id().to_owned())
+        .collect();
+    assert_eq!(
+        offset_ids,
+        full[2..]
+            .iter()
+            .map(|(_, id)| id.clone())
+            .collect::<Vec<_>>()
+    );
+
+    // The first page mints a cursor; replaying it with a bogus offset must
+    // still return the page after the cursor, not skip further.
+    let first_query = BrowseQuery {
+        scope,
+        filter: None,
+        sorts,
+        offset: 0,
+        limit: 2,
+        cursor: None,
+    };
+    let first = browse_page(&db.pool, &keyset_params(&first_query))
+        .await
+        .expect("first page");
+    let token = first.next_cursor.expect("full first page mints a cursor");
+
+    let second_query = BrowseQuery {
+        scope: first_query.scope.clone(),
+        filter: None,
+        sorts: first_query.sorts.clone(),
+        offset: 999,
+        limit: 2,
+        cursor: Some(BrowseCursor::decode(&token).expect("decode")),
+    };
+    let second = browse_page(&db.pool, &keyset_params(&second_query))
+        .await
+        .expect("cursor page");
+    assert_eq!(
+        second
+            .matches
+            .iter()
+            .map(|m| m.id().to_owned())
+            .collect::<Vec<_>>(),
+        full[2..]
+            .iter()
+            .map(|(_, id)| id.clone())
+            .collect::<Vec<_>>(),
+        "cursor wins over the offset"
+    );
+}
+
+/// Multi-key and per-show aggregate sorts fall back to OFFSET: no cursor is
+/// minted, and replaying one is rejected instead of returning a wrong page.
+#[tokio::test]
+async fn fallback_sorts_mint_no_cursor_and_reject_one() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    seed_movie(&db, &lib.id, "/movies/a.mkv", "A", Some(2000), None).await;
+    seed_movie(&db, &lib.id, "/movies/b.mkv", "B", Some(2001), None).await;
+
+    let multi = vec![
+        sort_key(SortField::Year, SortDirection::Desc),
+        sort_key(SortField::Title, SortDirection::Asc),
+    ];
+    let query = BrowseQuery {
+        scope: BrowseScope::Library(lib.id.clone()),
+        filter: None,
+        sorts: multi,
+        offset: 0,
+        limit: 1,
+        cursor: None,
+    };
+    let page = browse_page(&db.pool, &keyset_params(&query))
+        .await
+        .expect("multi-key page");
+    assert_eq!(page.matches.len(), 1);
+    assert!(
+        page.next_cursor.is_none(),
+        "a multi-key sort must not pretend to be keyset"
+    );
+
+    let stray = BrowseCursor::new(
+        serialize_sort_keys(&[sort_key(SortField::Year, SortDirection::Asc)]),
+        Some(CursorValue::Integer(2000)),
+        ResultKind::Item,
+        ItemId::new().to_string(),
+    );
+    let stray_query = BrowseQuery {
+        scope: BrowseScope::Library(lib.id),
+        filter: None,
+        sorts: query.sorts.clone(),
+        offset: 0,
+        limit: 1,
+        cursor: Some(stray),
+    };
+    let err = browse_page(&db.pool, &keyset_params(&stray_query))
+        .await
+        .expect_err("a cursor on a fallback sort is rejected");
+    assert!(matches!(err, crate::models::ModelError::InvalidModel(_)));
+}
+
+/// A cursor minted for one sort order cannot be replayed against another.
+#[tokio::test]
+async fn cursor_from_another_sort_is_rejected() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    seed_movie(&db, &lib.id, "/movies/a.mkv", "A", Some(2000), None).await;
+    seed_movie(&db, &lib.id, "/movies/b.mkv", "B", Some(2001), None).await;
+
+    let added = vec![sort_key(SortField::Added, SortDirection::Asc)];
+    let query = BrowseQuery {
+        scope: BrowseScope::Library(lib.id.clone()),
+        filter: None,
+        sorts: added,
+        offset: 0,
+        limit: 1,
+        cursor: None,
+    };
+    let page = browse_page(&db.pool, &keyset_params(&query))
+        .await
+        .expect("first page");
+    let cursor = BrowseCursor::decode(&page.next_cursor.expect("cursor")).expect("decode");
+
+    let mismatched = BrowseQuery {
+        scope: BrowseScope::Library(lib.id),
+        filter: None,
+        sorts: vec![sort_key(SortField::Title, SortDirection::Asc)],
+        offset: 0,
+        limit: 1,
+        cursor: Some(cursor),
+    };
+    let err = browse_page(&db.pool, &keyset_params(&mismatched))
+        .await
+        .expect_err("replayed cursor must be rejected");
+    assert!(matches!(err, crate::models::ModelError::InvalidModel(_)));
+}
+
+/// The flat favorites path mints and honours the same cursor shape.
+#[tokio::test]
+async fn favorites_keyset_walk_is_gap_free() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let user = test_support::seed_user(&db.handle, "keyset-viewer", false).await;
+    for i in 0..3 {
+        let item = seed_movie(
+            &db,
+            &lib.id,
+            &format!("/movies/fav-{i}.mkv"),
+            &format!("Fav {i}"),
+            Some(2000),
+            Some(8.0),
+        )
+        .await;
+        test_support::seed_user_favorite(&db.handle, &db.pool, &user.id, &item).await;
+    }
+
+    let sorts = vec![sort_key(SortField::Title, SortDirection::Asc)];
+    let query = BrowseQuery {
+        scope: BrowseScope::Favorites,
+        filter: None,
+        sorts: sorts.clone(),
+        offset: 0,
+        limit: 10,
+        cursor: None,
+    };
+    let full = browse_favorite_matches(&db.pool, &keyset_params(&query), &user.id)
+        .await
+        .expect("favorites listing");
+    let expected: Vec<String> = full.iter().map(|m| m.id().to_owned()).collect();
+    assert_eq!(expected.len(), 3);
+
+    let mut cursor: Option<BrowseCursor> = None;
+    let mut walked = Vec::new();
+    for _ in 0..10 {
+        let query = BrowseQuery {
+            scope: BrowseScope::Favorites,
+            filter: None,
+            sorts: sorts.clone(),
+            offset: 0,
+            limit: 2,
+            cursor,
+        };
+        let page = browse_favorite_page(&db.pool, &keyset_params(&query), &user.id)
+            .await
+            .expect("favorites page");
+        if page.matches.is_empty() {
+            break;
+        }
+        walked.extend(page.matches.iter().map(|m| m.id().to_owned()));
+        match page.next_cursor {
+            Some(token) => cursor = Some(BrowseCursor::decode(&token).expect("decode")),
+            None => break,
+        }
+    }
+    assert_eq!(walked, expected);
+}
+
+/// A bigger walk over many repeated sort values: every page boundary lands
+/// inside a tie, and the total stays the full count regardless of the cursor.
+#[tokio::test]
+async fn keyset_walk_large_tied_dataset_is_gap_free() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let titles = ["Dune", "Alien", "Heat", "Up", "Her"];
+    for i in 0..25 {
+        seed_movie(
+            &db,
+            &lib.id,
+            &format!("/movies/{i}.mkv"),
+            titles[i % titles.len()],
+            Some(2000),
+            Some(8.0),
+        )
+        .await;
+    }
+
+    let scope = BrowseScope::Library(lib.id.clone());
+    let sorts = vec![sort_key(SortField::Title, SortDirection::Asc)];
+    let expected = full_listing(&db, scope.clone(), sorts.clone()).await;
+    assert_eq!(expected.len(), 25);
+
+    let walked = walk_keyset(&db, scope, sorts, 3).await;
+    assert_eq!(walked, expected, "five-way title ties must page exactly");
+
+    // The total is the listing's total, not the remainder after the cursor.
+    let mut cursor = None;
+    let mut seen = 0;
+    for _ in 0..20 {
+        let query = BrowseQuery {
+            scope: BrowseScope::Library(lib.id.clone()),
+            filter: None,
+            sorts: vec![sort_key(SortField::Title, SortDirection::Asc)],
+            offset: 0,
+            limit: 3,
+            cursor,
+        };
+        let params = keyset_params(&query);
+        let page = browse_page(&db.pool, &params).await.expect("page");
+        let total = count_browse_matches(&db.pool, &params)
+            .await
+            .expect("count");
+        assert_eq!(total, 25, "the count ignores the cursor position");
+        if page.matches.is_empty() {
+            break;
+        }
+        seen += page.matches.len();
+        cursor = page
+            .next_cursor
+            .map(|token| BrowseCursor::decode(&token).expect("decode"));
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(seen, 25, "the walk visits every row");
 }

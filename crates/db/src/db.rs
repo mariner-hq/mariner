@@ -3,15 +3,15 @@
 //! On startup the binary calls `init_pool` with the path from `Config`,
 //! which opens/creates the SQLite file and applies pending migrations.
 
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::path::Path;
 use std::time::Duration;
 use thiserror::Error;
 use tracing::warn;
 
 #[cfg(test)]
-use crate::{models, ArtistId, LibraryId};
+use crate::{ArtistId, LibraryId, models};
 
 /// Migrations embedded at compile time. The path is relative to the crate
 /// root (`crates/mariner/`), so `../../migrations` reaches the workspace-root
@@ -20,6 +20,7 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations"
 
 /// Errors that can occur during database initialization.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum DbError {
     /// The pool could not be created (filesystem issue, bad path, etc.).
     #[error("failed to create database pool: {0}")]

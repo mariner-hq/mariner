@@ -6,6 +6,7 @@
 //! pipeline — before any network call, the filename is parsed to build the
 //! provider search query.
 
+#![cfg_attr(test, allow(clippy::panic))]
 use mariner_types::LibraryType;
 use std::path::Path;
 
@@ -88,10 +89,10 @@ const QUALITY_TOKENS: &[&str] = &[
 /// Removes `[...]` brackets and anything before a `]` at the start.
 fn strip_group_tags(stem: &str) -> String {
     let s = stem.trim();
-    if s.starts_with('[') {
-        if let Some(end) = s.find(']') {
-            return s[end + 1..].trim().to_string();
-        }
+    if s.starts_with('[')
+        && let Some(end) = s.find(']')
+    {
+        return s[end + 1..].trim().to_string();
     }
     s.to_string()
 }
@@ -150,34 +151,28 @@ fn extract_year(input: &str) -> (String, Option<i64>) {
     // Try parenthesized year: " (2010)"
     if let Some(start) = input.find(" (19") {
         let rest = &input[start..];
-        if rest.len() >= 7 {
-            let candidate = &rest[2..6];
-            if let Ok(year) = candidate.parse::<i64>() {
-                if (1900..=2099).contains(&year)
-                    && rest.len() >= 6
-                    && rest.as_bytes().get(6) == Some(&b')')
-                {
-                    let before = &input[..start];
-                    let after = &input[start + 7..];
-                    return (format!("{}{}", before.trim_end(), after), Some(year));
-                }
-            }
+        // `get` (not indexing): the 4-byte window after the prefix can cut a
+        // multi-byte code point, and untrusted filenames are arbitrary UTF-8.
+        if let Some(candidate) = rest.get(2..6)
+            && let Ok(year) = candidate.parse::<i64>()
+            && (1900..=2099).contains(&year)
+            && rest.as_bytes().get(6) == Some(&b')')
+        {
+            let before = &input[..start];
+            let after = &input[start + 7..];
+            return (format!("{}{}", before.trim_end(), after), Some(year));
         }
     }
     if let Some(start) = input.find(" (20") {
         let rest = &input[start..];
-        if rest.len() >= 7 {
-            let candidate = &rest[2..6];
-            if let Ok(year) = candidate.parse::<i64>() {
-                if (1900..=2099).contains(&year)
-                    && rest.len() >= 6
-                    && rest.as_bytes().get(6) == Some(&b')')
-                {
-                    let before = &input[..start];
-                    let after = &input[start + 7..];
-                    return (format!("{}{}", before.trim_end(), after), Some(year));
-                }
-            }
+        if let Some(candidate) = rest.get(2..6)
+            && let Ok(year) = candidate.parse::<i64>()
+            && (1900..=2099).contains(&year)
+            && rest.as_bytes().get(6) == Some(&b')')
+        {
+            let before = &input[..start];
+            let after = &input[start + 7..];
+            return (format!("{}{}", before.trim_end(), after), Some(year));
         }
     }
 
@@ -185,14 +180,14 @@ fn extract_year(input: &str) -> (String, Option<i64>) {
     // Find a 4-digit number (19xx or 20xx) that appears as a token
     let tokens: Vec<&str> = input.split(&['.', ' ', '-', '_'][..]).collect();
     for (i, token) in tokens.iter().enumerate() {
-        if let Ok(year) = token.parse::<i64>() {
-            if (1900..=2099).contains(&year) {
-                // Only accept if it's surrounded by separators (not embedded in a title)
-                if i > 0 || i < tokens.len() - 1 {
-                    let mut remaining = tokens.clone();
-                    remaining.remove(i);
-                    return (remaining.join(" "), Some(year));
-                }
+        if let Ok(year) = token.parse::<i64>()
+            && (1900..=2099).contains(&year)
+        {
+            // Only accept if it's surrounded by separators (not embedded in a title)
+            if i > 0 || i < tokens.len() - 1 {
+                let mut remaining = tokens.clone();
+                remaining.remove(i);
+                return (remaining.join(" "), Some(year));
             }
         }
     }
@@ -288,14 +283,13 @@ fn parse_movie(path: &Path) -> Option<ParsedFilename> {
     // if the directory name overlaps with the file stem. This prevents a
     // generic container dir like "My Movies (2000)" from assigning its
     // year to unrelated files.
-    if year.is_none() {
-        if let Some(parent_name) = path
+    if year.is_none()
+        && let Some(parent_name) = path
             .parent()
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str())
-        {
-            year = extract_year_from_parent_dir(parent_name, stem);
-        }
+    {
+        year = extract_year_from_parent_dir(parent_name, stem);
     }
 
     let title = title.trim().to_string();
@@ -398,47 +392,46 @@ fn parse_tv(path: &Path) -> Option<ParsedFilename> {
         .parent()
         .and_then(|p| p.file_name())
         .and_then(|n| n.to_str())
+        && let Some(season) = parse_season_from_dir(parent)
     {
-        if let Some(season) = parse_season_from_dir(parent) {
-            // The show name comes from the grandparent directory.
-            let show_name_raw = path
-                .parent()
-                .and_then(|p| p.parent())
-                .and_then(|p| p.file_name())
-                .and_then(|n| n.to_str())
-                .filter(|s| !s.is_empty())?;
+        // The show name comes from the grandparent directory.
+        let show_name_raw = path
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())?;
 
-            // Year from the raw directory name (before stripping).
-            let dir_year = extract_year_from_dir(show_name_raw);
-            let show_name = strip_dir_year_suffix(show_name_raw);
-            if show_name.is_empty() {
-                return None;
-            }
+        // Year from the raw directory name (before stripping).
+        let dir_year = extract_year_from_dir(show_name_raw);
+        let show_name = strip_dir_year_suffix(show_name_raw);
+        if show_name.is_empty() {
+            return None;
+        }
 
-            // Try to extract episode number from the stem.
-            if let Some(ep) = extract_episode_from_stem(&cleaned) {
-                return Some(ParsedFilename {
-                    title: show_name.clone(),
-                    year: dir_year,
-                    season: Some(season),
-                    episodes: vec![ep],
-                    album_hint: None,
-                    artist_hint: None,
-                    track_number: None,
-                });
-            }
-            // Stem has no recognizable episode number — still return the show
-            // and season, just without an episode link.
+        // Try to extract episode number from the stem.
+        if let Some(ep) = extract_episode_from_stem(&cleaned) {
             return Some(ParsedFilename {
-                title: show_name,
+                title: show_name.clone(),
                 year: dir_year,
                 season: Some(season),
-                episodes: vec![],
+                episodes: vec![ep],
                 album_hint: None,
                 artist_hint: None,
                 track_number: None,
             });
         }
+        // Stem has no recognizable episode number — still return the show
+        // and season, just without an episode link.
+        return Some(ParsedFilename {
+            title: show_name,
+            year: dir_year,
+            season: Some(season),
+            episodes: vec![],
+            album_hint: None,
+            artist_hint: None,
+            track_number: None,
+        });
     }
 
     // Flat layout with an episode-prefixed stem and no season marker:
@@ -556,7 +549,14 @@ fn try_sxxeyy(input: &str) -> Option<(&str, i64, Vec<i64>)> {
     // Find "S" followed by digits then "E" followed by digits
     let re_pattern = regex_find_se(&upper);
     if let Some((start, s_num, eps)) = re_pattern {
-        let title = &input[..start].trim();
+        // `start` indexes the uppercased copy, whose byte length can exceed
+        // the original's (e.g. `ß` → `SS`). Callers slice the original, so
+        // clamp to a real char boundary rather than panicking mid-code-point.
+        let mut title_end = start.min(input.len());
+        while title_end > 0 && !input.is_char_boundary(title_end) {
+            title_end -= 1;
+        }
+        let title = input[..title_end].trim();
         return Some((title, s_num, eps));
     }
     None
@@ -678,18 +678,18 @@ pub fn parse_season_from_dir(dir_name: &str) -> Option<i64> {
     // Try word prefixes first ("season", "series") — longer prefixes
     // before "s" to avoid false-matching on random s-words.
     for prefix in &["season", "series"] {
-        if let Some(rest) = lower.strip_prefix(prefix) {
-            if let Some(num) = extract_digits_after_optional_separators(rest) {
-                return Some(num);
-            }
+        if let Some(rest) = lower.strip_prefix(prefix)
+            && let Some(num) = extract_digits_after_optional_separators(rest)
+        {
+            return Some(num);
         }
     }
 
     // "s" / "S" prefix — same logic, checked last.
-    if let Some(rest) = lower.strip_prefix('s') {
-        if let Some(num) = extract_digits_after_optional_separators(rest) {
-            return Some(num);
-        }
+    if let Some(rest) = lower.strip_prefix('s')
+        && let Some(num) = extract_digits_after_optional_separators(rest)
+    {
+        return Some(num);
     }
 
     None
@@ -779,19 +779,20 @@ fn extract_year_from_dir(dir_name: &str) -> Option<i64> {
         let after = &dir_name[start + 1..];
         if let Some(end) = after.find(')') {
             let candidate = after[..end].trim();
-            if let Ok(year) = candidate.parse::<i64>() {
-                if (1900..=2099).contains(&year) {
-                    return Some(year);
-                }
+            if let Ok(year) = candidate.parse::<i64>()
+                && (1900..=2099).contains(&year)
+            {
+                return Some(year);
             }
         }
     }
     // Fall back to any bare 4-digit number in a plausible year range.
     for word in dir_name.split(&[' ', '.', '_', '-', '(', ')'][..]) {
-        if let Ok(year) = word.parse::<i64>() {
-            if (1900..=2099).contains(&year) && word.len() == 4 {
-                return Some(year);
-            }
+        if let Ok(year) = word.parse::<i64>()
+            && (1900..=2099).contains(&year)
+            && word.len() == 4
+        {
+            return Some(year);
         }
     }
     None
@@ -908,13 +909,13 @@ fn extract_track_number(stem: &str) -> (String, Option<i64>) {
 
 fn try_track_prefix(input: &str) -> Option<(String, Option<i64>)> {
     let digits_end = input.chars().take_while(|c| c.is_ascii_digit()).count();
-    if (1..=3).contains(&digits_end) {
-        if let Ok(num) = input[..digits_end].parse::<i64>() {
-            let after = input[digits_end..].trim();
-            // Check for separator: space, dot, dash
-            let after = after.trim_start_matches(&[' ', '.', '-', '_'][..]);
-            return Some((after.to_string(), Some(num)));
-        }
+    if (1..=3).contains(&digits_end)
+        && let Ok(num) = input[..digits_end].parse::<i64>()
+    {
+        let after = input[digits_end..].trim();
+        // Check for separator: space, dot, dash
+        let after = after.trim_start_matches(&[' ', '.', '-', '_'][..]);
+        return Some((after.to_string(), Some(num)));
     }
     None
 }
@@ -1704,5 +1705,122 @@ mod tests {
         assert!(!result.title.is_empty(), "should have a title");
         assert_eq!(result.season, Some(1));
         assert_eq!(result.episodes, vec![1]);
+    }
+
+    // ---- Property tests: arbitrary (untrusted) filenames ----
+
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+
+    /// Run one property with a fixed seed and a CI-sized case count. A fixed
+    /// seed makes a green run reproducible instead of "passed on my machine".
+    fn assert_property<S: Strategy>(
+        strategy: S,
+        check: impl Fn(S::Value) -> Result<(), TestCaseError>,
+    ) {
+        let config = Config {
+            cases: 128,
+            ..Config::default()
+        };
+        let rng = TestRng::deterministic_rng(RngAlgorithm::ChaCha);
+        let mut runner = TestRunner::new_with_rng(config, rng);
+        runner
+            .run(&strategy, check)
+            .expect("property must hold for every generated filename");
+    }
+
+    fn arbitrary_filename() -> impl Strategy<Value = String> {
+        // Mostly random UTF-8, plus the pathological shapes that actually
+        // reach the parser in production (scene markers, brackets, emoji,
+        // separators) so a 128-case run covers the interesting edges.
+        prop_oneof![
+            4 => proptest::collection::vec(any::<char>(), 0..64).prop_map(String::from_iter),
+            1 => proptest::sample::select(vec![
+                String::new(),
+                ".".to_owned(),
+                "..".to_owned(),
+                " - .mkv".to_owned(),
+                "[YTS.MX]Movie.2010.1080p.mkv".to_owned(),
+                "Bad.Boys.1995.1080p.BluRay.x264.AAC5.1-[YTS.MX].mp4".to_owned(),
+                "Show.S01E02E03.1080p.mkv".to_owned(),
+                "Show.S01.E02.mkv".to_owned(),
+                "1x02 - Pilot.mkv".to_owned(),
+                "Movie (19aé.mkv".to_owned(),
+                "ß1E2.mkv".to_owned(),
+                "😀.S01E01.🎬.mkv".to_owned(),
+                "\u{0}\u{301}.mkv".to_owned(),
+            ]),
+        ]
+    }
+
+    /// Every library type on arbitrary UTF-8 text: parsing must never panic.
+    /// The result's title is the canonical search input, so it must already
+    /// be trimmed and non-empty — the enrichment pipeline sends it straight
+    /// to providers.
+    #[test]
+    fn arbitrary_filenames_never_panic_and_yield_canonical_titles() {
+        assert_property(arbitrary_filename(), |name| {
+            for library_type in [
+                LibraryType::Movie,
+                LibraryType::Tv,
+                LibraryType::Music,
+                LibraryType::Other,
+            ] {
+                let parsed = parse_filename(Path::new(&name), &library_type);
+                if let Some(parsed) = parsed {
+                    prop_assert!(
+                        !parsed.title.is_empty(),
+                        "parsed title must not be empty for {name:?} ({library_type:?})"
+                    );
+                    prop_assert_eq!(
+                        parsed.title.as_str(),
+                        parsed.title.trim(),
+                        "parsed title must be canonical (trimmed) for {:?} ({:?})",
+                        name,
+                        library_type
+                    );
+                }
+            }
+            Ok(())
+        });
+    }
+
+    /// Parsing is a pure function of exactly two inputs: the same path and
+    /// library type always produce the same result. This is the strongest
+    /// round-trip available for [`ParsedFilename`]: it deliberately implements
+    /// neither `Display` nor serde (it is an in-memory enrichment hint, never
+    /// a wire/persisted shape), so it is explicitly not round-trippable
+    /// through a serialization form.
+    #[test]
+    fn parsing_is_deterministic_for_arbitrary_paths() {
+        assert_property(arbitrary_filename(), |name| {
+            let path = Path::new(&name);
+            for library_type in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
+                let first = parse_filename(path, &library_type);
+                let second = parse_filename(path, &library_type);
+                prop_assert_eq!(first, second);
+            }
+            Ok(())
+        });
+    }
+
+    /// Regression (found by the property above): a `(19` prefix followed by a
+    /// multi-byte character made `extract_year` byte-slice through a UTF-8
+    /// code point (`rest[2..6]`).
+    #[test]
+    fn movie_year_probe_with_non_ascii_digit_slot_does_not_panic() {
+        let parsed = parse_filename(Path::new("/movies/Movie (19aé.mkv"), &LibraryType::Movie);
+        // No valid year — but parsing must survive and keep the title.
+        assert!(parsed.is_none() || parsed.as_ref().is_some_and(|p| p.year.is_none()));
+    }
+
+    /// Regression (found by the property above): `try_sxxeyy` scans an
+    /// uppercased copy of the stem, then slices the *original* stem at that
+    /// byte offset. `ß` uppercases to two ASCII bytes, so the offset could
+    /// land inside the `ß` code point.
+    #[test]
+    fn tv_marker_after_expanding_uppercase_does_not_panic() {
+        let parsed = parse_filename(Path::new("/tv/ß1E2.mkv"), &LibraryType::Tv);
+        assert!(parsed.is_none() || parsed.as_ref().is_some_and(|p| !p.title.is_empty()));
     }
 }

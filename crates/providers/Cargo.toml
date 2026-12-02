@@ -1,8 +1,9 @@
 [package]
 name = "mariner-providers"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [features]
 # Re-exports test-only helpers (e.g. `build_test_http_client`) to dependent
@@ -18,7 +19,7 @@ reqwest = { workspace = true, features = ["json", "rustls-tls"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["time", "sync", "macros", "rt"] }
+tokio = { workspace = true, features = ["time", "sync", "macros", "rt", "net"] }
 tracing = { workspace = true }
 zip = { workspace = true }
 

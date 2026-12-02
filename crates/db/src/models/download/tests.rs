@@ -1,6 +1,6 @@
 use super::*;
 use crate::models::job::{self as job_repo, NewJob};
-use crate::test_support::{now_secs, seed_library, seed_media_item, seed_user, test_db, TestDb};
+use crate::test_support::{TestDb, now_secs, seed_library, seed_media_item, seed_user, test_db};
 use crate::{DownloadId, JobId, LibraryType, UserId};
 
 async fn seeded_item(db: &TestDb) -> (crate::ItemId, UserId) {
@@ -94,10 +94,12 @@ async fn ready_reuse_only_matches_a_live_ready_artifact() {
         .expect("insert");
 
     // Unprepared rows never satisfy a reuse lookup.
-    assert!(find_ready_for_rendition(&db.pool, &user, &item, "h1", now)
-        .await
-        .expect("lookup")
-        .is_none());
+    assert!(
+        find_ready_for_rendition(&db.pool, &user, &item, "h1", now)
+            .await
+            .expect("lookup")
+            .is_none()
+    );
 
     mark_ready(
         &db.handle,
@@ -239,9 +241,11 @@ async fn delete_and_orphan_lookup() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].id, orphan.id);
 
-    assert!(delete_by_id(&db.handle, normal.id.clone())
-        .await
-        .expect("delete"));
+    assert!(
+        delete_by_id(&db.handle, normal.id.clone())
+            .await
+            .expect("delete")
+    );
     assert!(find_by_id(&db.pool, normal.id).await.is_err());
 }
 
@@ -360,10 +364,12 @@ async fn a_live_download_keeps_its_terminal_job_from_being_pruned() {
         .await
         .expect("prune");
     assert_eq!(pruned, 0, "referenced job must survive retention");
-    assert!(job_repo::find_by_id(&db.pool, &job.id)
-        .await
-        .expect("find")
-        .is_some());
+    assert!(
+        job_repo::find_by_id(&db.pool, &job.id)
+            .await
+            .expect("find")
+            .is_some()
+    );
 
     // Once the artifact is gone the job is collectable.
     delete_by_id(&db.handle, download.id).await.expect("delete");

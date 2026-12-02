@@ -3,24 +3,45 @@
 //! Wires core + api into one executable: parses config, opens the database,
 //! runs migrations, builds the Axum router, and starts the server.
 
+#![cfg_attr(test, allow(clippy::panic))]
 use api::events::LoggingSubscriber;
-use api::{create_router, AppState};
+use api::{AppState, create_router};
+use mariner_core::WriteActorHandle;
 use mariner_core::boot::WriteActor;
 use mariner_core::config::Config;
 use mariner_core::event_subscribers::{
-    ActivityFeedSubscriber, SseSubscriber, WebhookSubscriber, SSE_CHANNEL_CAPACITY,
+    ActivityFeedSubscriber, SSE_CHANNEL_CAPACITY, SseSubscriber, WebhookSubscriber,
 };
 use mariner_core::events::EventBus;
 use mariner_core::services::{
     ActivityFeedService, DownloadService, EnrichmentService, HlsService, OidcService, RemuxService,
-    ServiceError, TrickplayService, TrickplayWorkerPool, WebhookService,
+    ServiceError, TrickplayService, WebhookService,
 };
-use mariner_core::WriteActorHandle;
 use mariner_core::{LadderEncoder, Mechanism};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
+
+/// Whether a queued job's opaque config snapshots any item that is being
+/// watched right now (marker analysis carries its season's episode ids).
+fn job_config_mentions_active_item(
+    config: &str,
+    is_active: impl Fn(&mariner_core::ItemId) -> bool,
+) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(config) else {
+        return false;
+    };
+    value
+        .get("item_ids")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|ids| {
+            ids.iter()
+                .filter_map(serde_json::Value::as_str)
+                .filter_map(|value| mariner_core::ItemId::parse_str(value).ok())
+                .any(|item_id| is_active(&item_id))
+        })
+}
 
 // ── Main ────────────────────────────────────────────────────────────────────
 
@@ -130,7 +151,12 @@ async fn run() {
             std::process::exit(1);
         });
 
-    let reload_handle = init_tracing(&config);
+    let (reload_handle, telemetry_guard) = init_tracing(&config);
+
+    // R1: the root cancellation path for long-lived media work. Every child
+    // owner (HLS producer, remux, direct transcode, download, probe) observes
+    // this token and is awaited by the graceful-shutdown sequence below.
+    let media_shutdown = mariner_core::shutdown::ShutdownCoordinator::new();
 
     // Warn (not fail) when the built SPA is missing — a dev workflow runs the
     // Vite dev server instead and never builds web/dist.
@@ -176,6 +202,15 @@ async fn run() {
             tracing::error!("database error: {e}");
             std::process::exit(1);
         });
+    // R2 boot gate: quick_check still gates the boot, and the WAL left by a
+    // crashed process is checkpointed before anything else opens the file.
+    let database_report = match mariner_core::services::reconcile_database(&pool).await {
+        Ok(report) => report,
+        Err(e) => {
+            tracing::error!("database integrity check failed: {e}");
+            std::process::exit(1);
+        }
+    };
 
     // Open the events DB (activity_feed on separate file — write-actor plan §7).
     let events_pool_config = mariner_core::boot::PoolConfig {
@@ -190,6 +225,11 @@ async fn run() {
                 tracing::error!("events database error: {e}");
                 std::process::exit(1);
             });
+    // Same startup checkpoint for the events sidecar: it is not critical enough
+    // to fail the boot, but a crashed process must not leave its WAL behind.
+    if let Err(e) = mariner_core::boot::checkpoint_wal(&events_pool).await {
+        tracing::warn!(error = %e, "events WAL startup checkpoint failed");
+    }
 
     // Create and spawn the WriteActor — single serial writer for SQLite.
     let (write_actor, write_actor_handle) = WriteActor::new(&config.database.path)
@@ -198,7 +238,7 @@ async fn run() {
             tracing::error!("write actor creation failed: {e}");
             std::process::exit(1);
         });
-    write_actor.spawn();
+    let write_actor_task = write_actor.spawn();
     tracing::info!("write actor started");
 
     // Runtime config management: load the DB overrides and build the store.
@@ -232,11 +272,11 @@ async fn run() {
         use mariner_core::config::SettingDef;
         let reload = reload_handle.clone();
         let hook = std::sync::Arc::new(move |def: &SettingDef, value: &serde_json::Value| {
-            if def.key == "log_level" {
-                if let Some(level) = value.as_str() {
-                    tracing::info!(level, "reloading log level");
-                    let _ = reload.reload(EnvFilter::new(level));
-                }
+            if def.key == "log_level"
+                && let Some(level) = value.as_str()
+            {
+                tracing::info!(level, "reloading log level");
+                let _ = reload.reload(EnvFilter::new(level));
             }
         });
         config_store.set_on_apply(hook);
@@ -247,13 +287,17 @@ async fn run() {
     // leftover. Reset both pipeline statuses so the next scan takes the
     // catch-up full enrichment pass. Routed through the WriteActor (generic
     // update) so no raw write SQL lives outside the actor.
-    if let Err(e) = mariner_core::services::LibraryService::new(pool.clone())
+    let pipeline_rows_reset = match mariner_core::services::LibraryService::new(pool.clone())
         .with_write_actor(write_actor_handle.clone())
         .reset_crash_leftover_pipeline_statuses()
         .await
     {
-        tracing::warn!(error = %e, "pipeline-status startup reconciliation failed");
-    }
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!(error = %e, "pipeline-status startup reconciliation failed");
+            0
+        }
+    };
 
     // Build the event bus and register every subscriber. The bus must be fully
     // populated BEFORE the enrichment service is constructed — enrichment
@@ -563,10 +607,9 @@ async fn run() {
     };
     tracing::info!(av1_hw_decode, "HLS AV1 hardware decode");
 
-    // Build trickplay service and background worker pool. The pool lives for
-    // the lifetime of the server — workers pull from a bounded channel and
-    // exit when the pool is dropped.
-    let (trickplay_svc, trickplay_pool) = match build_trickplay_service(
+    // Build the trickplay service. Generation runs as `trickplay` jobs on the
+    // shared on-demand queue (registered below with the rest of the catalog).
+    let trickplay_svc = build_trickplay_service(
         pool.clone(),
         &config,
         &events,
@@ -575,11 +618,7 @@ async fn run() {
         decode_hwaccel,
         decode_device,
     )
-    .await
-    {
-        Some((svc, pool)) => (Some(svc), Some(pool)),
-        None => (None, None),
-    };
+    .await;
 
     let mut state = AppState::new(
         pool.clone(),
@@ -587,6 +626,16 @@ async fn run() {
     )
     .with_config_management(config_store.clone(), settings_service)
     .with_hardware_if(direct_transcode_mech, encode_device);
+    // R1: a direct transcode's child must stop even when its HTTP response is
+    // no longer being polled during the drain.
+    state.transcode_service = state
+        .transcode_service
+        .with_shutdown(media_shutdown.clone());
+    // Per-library mount circuit breaker: fail fast on a hung/dead mount and
+    // bound probes. Shared by browse (503 when offline) and the scanner
+    // (probe before a walk).
+    let mount_health = mariner_core::services::MountHealth::new(pool.clone());
+    state = state.with_mount_health(mount_health.clone());
     // Inject the WriteActor handle into all migrated services.
     state = state.with_write_actor_all(&write_actor_handle);
     // Attach the runtime config store to the hot-read services.
@@ -602,19 +651,12 @@ async fn run() {
         tracing::info!("markers disabled by config");
     }
 
-    // Phase 2B: per-season analysis service + worker pool. Built
-    // only when markers are enabled — the pool lives for the server's
-    // lifetime (workers exit when it drops). Fed exactly like trickplay:
-    // on-demand (the GET-markers read-side self-heal) + the manual admin
-    // sweep — never by scans.
-    let (marker_analysis_svc, marker_pool) =
-        match build_marker_analysis_service(pool.clone(), &config, write_actor_handle.clone()) {
-            Some((svc, pool)) => (Some(svc), Some(pool)),
-            None => (None, None),
-        };
-    if let Some(ref pool) = marker_pool {
-        state = state.with_markers_pool(pool.clone());
-    }
+    // Phase 2B: per-season analysis service. Built only when markers are
+    // enabled; fed like trickplay — on-demand (the GET-markers read-side
+    // self-heal) + the manual admin sweep — never by scans. Work runs as
+    // `marker_analysis` jobs on the shared queue.
+    let marker_analysis_svc =
+        build_marker_analysis_service(pool.clone(), &config, write_actor_handle.clone());
     if let Some(svc) = marker_analysis_svc.clone() {
         state = state.with_marker_analysis(svc);
     }
@@ -651,14 +693,7 @@ async fn run() {
         )
         .with_config_store(config_store.clone());
         state = state.with_system_service(system_svc);
-        let item_svc = ItemService::new(
-            pool.clone(),
-            config.subtitles.cache_dir.clone(),
-            config.trickplay.cache_dir.clone(),
-            config.images.cache_dir.clone(),
-            config.remux.cache_dir.clone(),
-        )
-        .with_write_actor(write_actor_handle.clone());
+        let item_svc = ItemService::new(pool.clone()).with_write_actor(write_actor_handle.clone());
         state = state.with_item_service(item_svc);
         // Both the item and library services clean the same per-item caches;
         // applied once from config so there is no stale delegation between them.
@@ -685,6 +720,7 @@ async fn run() {
             write_actor_handle.clone(),
         )
         .with_events(events.clone())
+        .with_shutdown(media_shutdown.clone())
         .with_per_probe_timeout(std::time::Duration::from_secs(
             config.enrichment.probe_timeout_seconds,
         ));
@@ -747,8 +783,8 @@ async fn run() {
             );
             subtitle_service = subtitle_service.with_gateway(gateway);
         }
-        if let Some(probe_pool) = state.probe_pool.clone() {
-            subtitle_service = subtitle_service.with_probe_pool(probe_pool);
+        if let Some(probe) = state.probe_service.clone() {
+            subtitle_service = subtitle_service.with_probe_service(probe);
         }
         // Subtitle pre-extraction is a scheduled task (`warm_subtitles`),
         // registered below when `[subtitles] pre_extract` is on.
@@ -766,6 +802,7 @@ async fn run() {
             config_store.clone(),
             write_actor_handle.clone(),
             download_encoders,
+            &events,
         )
         .with_subtitle_service(subtitle_service),
     );
@@ -773,11 +810,13 @@ async fn run() {
     // Wire the HLS service with the configured cache dir + TTL and the
     // resolved `[hardware]` encoder (the AppState default is./data/hls,
     // software-only).
-    state = state.with_hls(wire_hls_service(&config, hls_encoder, av1_hw_decode));
+    state = state.with_hls(
+        wire_hls_service(&config, hls_encoder, av1_hw_decode).with_shutdown(media_shutdown.clone()),
+    );
 
     // Wire the remux (Direct Stream) service from `[remux]` — the AppState
     // default is./data/remux with the stock concurrency/TTL.
-    state = state.with_remux(wire_remux_service(&config));
+    state = state.with_remux(wire_remux_service(&config).with_shutdown(media_shutdown.clone()));
 
     // Wire the local artwork cache — the fetch-through proxy routes
     // and the enrichment prefetch hook. A client-build failure here means the
@@ -837,34 +876,6 @@ async fn run() {
         }
     }
 
-    // Polite, item-aware: background trickplay generation yields while a
-    // transcode session is live — EXCEPT for the item being watched, whose
-    // preview is wanted right now (one bounded decode alongside the encode is
-    // fine — on-demand generation provably runs during playback without
-    // stalling segments). Anything else parks until playback ends; generation
-    // is fed by on-demand (serve-404) and the manual admin pass, never by
-    // scans, so this never delays scan or probe work.
-    if let Some(ref tp) = trickplay_pool {
-        let hls = state.hls_service.clone();
-        tp.set_politeness(Arc::new(move |item_id| {
-            hls.active_sessions() > 0 && !hls.is_item_active(&item_id)
-        }));
-    }
-
-    // Marker analysis politeness — item-aware like trickplay: park while any
-    // transcode session is live, EXCEPT for the season containing the item
-    // being watched, whose analysis is wanted right now (the on-demand
-    // self-heal: first play triggers analysis and the pill appears during
-    // that watch). Everything else parks until playback ends. Analysis is
-    // fed by on-demand (GET-markers self-heal) and the manual admin pass,
-    // never by scans, so this never delays scan or probe work.
-    if let Some(ref mp) = marker_pool {
-        let hls = state.hls_service.clone();
-        mp.set_politeness(Arc::new(move |item_ids: &[mariner_core::ItemId]| {
-            hls.active_sessions() > 0 && !item_ids.iter().any(|id| hls.is_item_active(id))
-        }));
-    }
-
     // Wire the shared webhook + activity-feed services into app state so the
     // route handlers and the subscribers operate on the same instances.
     state.webhook_service = webhook_service;
@@ -872,10 +883,10 @@ async fn run() {
 
     state.events = events;
     state.event_broadcast = event_tx;
-    // Party presence events (`party.created`/`party.ended`) ride the global
-    // SSE fan-out: re-point the party service at the LIVE broadcast channel
-    // (with_hls ran before this replacement and captured the AppState
-    // default sender, which no client ever reads —).
+    // Party presence events (`party.created`/`party.ended`) ride the
+    // viewer-scoped SSE stream: re-point the party service at the LIVE
+    // broadcast channel (with_hls ran before this replacement and captured the
+    // AppState default sender, which no client ever reads —).
     state.party_service = state
         .party_service
         .with_presence_events(state.event_broadcast.clone());
@@ -887,13 +898,6 @@ async fn run() {
             .events
             .publish(&mariner_core::events::BackupRestored { backup_id })
             .await;
-    }
-
-    // Wire the trickplay worker pool into the API state so the status
-    // endpoint can report it.
-    let trickplay_pool_for_state = trickplay_pool.clone();
-    if let Some(pool) = trickplay_pool_for_state {
-        state = state.with_trickplay_pool(pool);
     }
 
     // Build the scan orchestrator on the fully-populated bus (all subscribers
@@ -910,7 +914,8 @@ async fn run() {
             .with_write_actor(write_actor_handle.clone()),
         state.events.clone(),
         Some(write_actor_handle.clone()),
-    );
+    )
+    .with_mount_health(mount_health.clone());
 
     // Enrichment pool: metadata (provider search + fetch + DB write).
     if let Some(ref svc) = state.enrichment_service {
@@ -922,32 +927,47 @@ async fn run() {
         orch = orch.with_enrichment_pool(pool);
     }
 
-    // Probe pool: ffprobe technical info. Gated by probe_enabled config.
-    // The pool is shared between the scan orchestrator (batch enqueue)
-    // and AppState (on-demand probe from the API). Probing never feeds
-    // trickplay — sprite generation is on-demand / manual only, so scans
-    // stay independent of trickplay's speed.
+    // Probe: ffprobe technical info. Gated by probe_enabled config. The same
+    // service is shared between the scan orchestrator (batch enqueue) and
+    // AppState (on-demand probe from the API); work runs as `probe` jobs on
+    // the shared queue. Probing never feeds trickplay — sprite generation is
+    // on-demand / manual only, so scans stay independent of trickplay's speed.
     if config.enrichment.probe_enabled {
         if let Some(ref svc) = state.probe_service {
-            let pool = svc.clone().spawn_pool();
-            tracing::info!("probe worker pool spawned");
-            state = state.with_probe_pool(pool.clone());
-            orch = orch.with_probe_pool(pool);
+            tracing::info!("probe jobs registered on the shared queue");
+            orch = orch.with_probe(svc.clone());
         }
     } else {
-        tracing::info!("probe disabled by config — pool not spawned");
+        tracing::info!("probe disabled by config — kind not registered");
     }
 
     state.scan_orchestrator = orch.clone();
+
+    // Mount-health retry tick: re-probe libraries whose circuit is open and
+    // whose backoff elapsed. Each spawn is bounded by the registry's
+    // semaphores (one per library, two global), so the tick can never flood
+    // the blocking pool; probe_due is a no-op when every mount is healthy.
+    {
+        let mount_health = mount_health.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(15));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticker.tick().await;
+                mount_health.probe_due();
+            }
+        });
+    }
 
     // Scan-schedule CRUD service + the generic scheduler engine that ticks it
     // and every global maintenance task. One 60 s tick replaces the ad-hoc
     // background loops; the first tick fires immediately so a window that fell
     // due while the server was down runs within seconds.
+    let queue_recovery: mariner_core::services::QueueRecoveryReport;
     {
         use mariner_core::services::{
-            builtin_jobs, DbMaintenance, ExecutorRegistry, ImageMaintenance, JobDeps, QueueConfig,
-            QueueService, ScheduleService, SchedulerService,
+            DbMaintenance, ExecutorRegistry, ImageMaintenance, JobDeps, QueueConfig, QueueService,
+            ScheduleService, SchedulerService, builtin_jobs,
         };
 
         let schedule_service = ScheduleService::new(pool.clone())
@@ -957,54 +977,125 @@ async fn run() {
 
         // Every built-in job is registered from the catalog — see
         // `core::services::ops::scheduler::builtins`. Adding a job touches only
-        // that module.
-        let registry = ExecutorRegistry::from_jobs(builtin_jobs(JobDeps {
-            scanner: orch,
-            auth: state.auth_service.clone(),
-            activity_feed: state.activity_feed_service.clone(),
-            downloads: state.download_service.clone(),
-            hls: state.hls_service.clone(),
-            remux: state.remux_service.clone(),
-            images: ImageMaintenance::new(
-                pool.clone(),
-                config.images.cache_dir.clone(),
-                config.images.max_cache_mb,
-            )
-            .with_write_actor(write_actor_handle.clone()),
-            db: DbMaintenance::new(write_actor_handle.clone()),
-            subtitles: config
-                .subtitles
-                .pre_extract
-                .then(|| state.subtitle_service.clone()),
-        }));
+        // that module. The queue's global cap is passed to the catalog so
+        // background kinds (notably probe) cannot fill every slot and starve
+        // an interactive download.
+        let queue_max_concurrent = config.jobs.max_concurrent.clamp(1, 16);
+        let registry = ExecutorRegistry::from_jobs(builtin_jobs(
+            JobDeps {
+                scanner: orch,
+                auth: state.auth_service.clone(),
+                activity_feed: state.activity_feed_service.clone(),
+                downloads: state.download_service.clone(),
+                hls: state.hls_service.clone(),
+                remux: state.remux_service.clone(),
+                images: ImageMaintenance::new(
+                    pool.clone(),
+                    config.images.cache_dir.clone(),
+                    config.images.max_cache_mb,
+                )
+                .with_write_actor(write_actor_handle.clone()),
+                db: DbMaintenance::new(write_actor_handle.clone()),
+                subtitles: config
+                    .subtitles
+                    .pre_extract
+                    .then(|| state.subtitle_service.clone()),
+                trickplay: state.trickplay_service.clone(),
+                markers: state.marker_analysis.clone(),
+                probe: config
+                    .enrichment
+                    .probe_enabled
+                    .then(|| state.probe_service.clone())
+                    .flatten(),
+            },
+            queue_max_concurrent,
+        ));
 
         // The on-demand queue resolves the same catalog through the same
         // registry: a job is defined once and can be scheduled, queued, or
-        // both. Nothing is queueable yet; `start()` only recovers stale rows
-        // and prepares the dispatcher until a feature enqueues work.
+        // both. Every background pool (trickplay, marker analysis, probe,
+        // download) is now admitted here.
         let queue = QueueService::new(pool.clone(), registry.clone())
             .with_write_actor(write_actor_handle.clone())
+            .with_events(state.events.clone())
             .with_config(QueueConfig {
-                max_concurrent: config.jobs.max_concurrent.clamp(1, 8),
+                max_concurrent: queue_max_concurrent,
                 retry_base_seconds: 30,
             });
         {
             // Only kinds whose policy opts into politeness consult this gate;
-            // it counts live HLS transcode sessions, not direct play.
+            // it counts live HLS transcode sessions, not direct play. The
+            // gate receives the candidate row so the watched item's own
+            // generation/analysis runs during playback.
             let hls = state.hls_service.clone();
-            queue.set_politeness(std::sync::Arc::new(move || hls.active_sessions() > 0));
+            queue.set_politeness(std::sync::Arc::new(move |job| {
+                if hls.active_sessions() == 0 {
+                    return false;
+                }
+                match job.kind.as_str() {
+                    mariner_core::services::TRICKPLAY_JOB_KIND => {
+                        let watched = job
+                            .subject
+                            .as_deref()
+                            .and_then(|value| mariner_core::ItemId::parse_str(value).ok())
+                            .is_some_and(|item_id| hls.is_item_active(&item_id));
+                        !watched
+                    }
+                    mariner_core::services::MARKER_ANALYSIS_JOB_KIND => {
+                        !job_config_mentions_active_item(&job.config, |item_id| {
+                            hls.is_item_active(item_id)
+                        })
+                    }
+                    // Every other polite kind defers wholesale.
+                    _ => true,
+                }
+            }));
         }
-        if let Err(e) = queue.start().await {
-            // A queue that cannot recover is not a degraded mode: every queued
-            // feature would silently stall, so fail the boot instead.
-            tracing::error!(error = %e, "job queue failed to start");
-            std::process::exit(1);
+        match queue.start().await {
+            Ok(recovery) => queue_recovery = recovery,
+            Err(e) => {
+                // A queue that cannot recover is not a degraded mode: every
+                // queued feature would silently stall, so fail the boot.
+                tracing::error!(error = %e, "job queue failed to start");
+                std::process::exit(1);
+            }
         }
         let queue_cell = std::sync::Arc::new(tokio::sync::OnceCell::new());
         let _ = queue_cell.set(queue.clone());
         // The API-facing service enqueues; the handler copy captured by the
         // registry does not need the queue (it only runs the transcode).
         state.download_service = state.download_service.clone().with_queue(queue.clone());
+        // Trickplay, marker analysis and probe share the same pattern: the
+        // service captured by the registry gets the queue through a shared
+        // `OnceLock`, so producers and handlers observe one admission point.
+        if let Some(service) = state.trickplay_service.clone() {
+            state.trickplay_service = Some(service.with_queue(queue.clone()));
+        }
+        if let Some(service) = state.marker_analysis.clone() {
+            state.marker_analysis = Some(service.with_queue(queue.clone()));
+        }
+        if let Some(service) = state.probe_service.clone() {
+            state.probe_service = Some(service.with_queue(queue.clone()));
+        }
+        {
+            // Item-aware politeness: the watched item's own sprite/analysis is
+            // enqueued at `WATCHED_PRIORITY`, so the queue gate can run it while
+            // playback is live and defer everything else.
+            let hls = state.hls_service.clone();
+            if let Some(service) = state.trickplay_service.clone() {
+                let hls = hls.clone();
+                state.trickplay_service =
+                    Some(service.with_watch_gate(std::sync::Arc::new(move |item_id| {
+                        hls.is_item_active(item_id)
+                    })));
+            }
+            if let Some(service) = state.marker_analysis.clone() {
+                state.marker_analysis =
+                    Some(service.with_watch_gate(std::sync::Arc::new(move |item_id| {
+                        hls.is_item_active(item_id)
+                    })));
+            }
+        }
         state = state.with_queue_service(queue);
 
         let scheduler = SchedulerService::new(pool.clone(), registry)
@@ -1100,9 +1191,44 @@ async fn run() {
         }
     }
 
+    // R2 crash-only startup reconciliation: everything a hard kill left behind
+    // (stale HLS dirs, interrupted remux partials/tombstones, app temp files,
+    // orphan ffmpeg, ephemeral registries) is reclaimed here, before the
+    // listener is bound. The report is one structured log event, not an
+    // artifact; the database/queue/pipeline outcomes were captured at their
+    // boot points above.
+    {
+        use mariner_core::services::{DEFAULT_STALE_PARTIAL_GRACE, StartupReconciler};
+        let reconciler = StartupReconciler::new()
+            .with_hls_cache(
+                config.hls.cache_dir.clone(),
+                Duration::from_secs(config.hls.teardown_grace_seconds),
+            )
+            .with_remux_cache(
+                config.remux.cache_dir.clone(),
+                Duration::from_secs(config.remux.ttl_seconds),
+                state.remux_service.retry_after(),
+                DEFAULT_STALE_PARTIAL_GRACE,
+            )
+            .with_download_cache(
+                config.downloads.cache_dir.clone(),
+                DEFAULT_STALE_PARTIAL_GRACE,
+            )
+            .with_image_cache(config.images.cache_dir.clone(), DEFAULT_STALE_PARTIAL_GRACE)
+            .with_hls_service(state.hls_service.clone())
+            .with_remux_service(state.remux_service.clone())
+            .with_party_registry(state.party_service.registry())
+            .with_database(database_report)
+            .with_pipeline_rows_reset(pipeline_rows_reset)
+            .with_queue_recovery(queue_recovery);
+        let report = reconciler.run().await;
+        report.log();
+    }
+
     // Captured before `state` moves into the router: a shutdown signal drains
     // the queue (running jobs are requeued as interruptions, not failed).
     let queue_for_shutdown = state.queue_service.clone();
+    let pool_for_shutdown = pool.clone();
     let router = create_router(state, config.server.trusted_proxies.clone());
 
     // Direct TLS is not implemented yet — the config fields exist and are
@@ -1133,7 +1259,7 @@ async fn run() {
             std::process::exit(1);
         }
     };
-    if let Err(e) = axum::serve(
+    let serve_result = axum::serve(
         listener,
         // ConnectInfo: the auth rate limiter keys on the client IP; without
         // this the ForwardedHeadersLayer never sees a peer address and every
@@ -1143,10 +1269,49 @@ async fn run() {
     .with_graceful_shutdown(async move {
         shutdown_signal().await;
         tracing::info!("shutdown signal received — draining the job queue");
+        // A second SIGTERM/SIGINT skips the bounded teardown and exits now.
+        // Docker sends SIGKILL after its stop grace; this gives an operator an
+        // explicit escape hatch on a slow or hung teardown.
+        tokio::spawn(async {
+            shutdown_signal().await;
+            tracing::warn!("second shutdown signal — exiting immediately");
+            std::process::exit(1);
+        });
+        // Sequence: stop the queue (which cancels running jobs), cancel and
+        // cull media children with a bounded grace, then stop the single
+        // SQLite writer and checkpoint the WAL. Children never write the
+        // database, but keeping them ahead of the writer means no worker can
+        // enqueue new write work while the actor is draining.
         queue_for_shutdown.shutdown().await;
+        let report = media_shutdown
+            .shutdown(mariner_core::shutdown::DEFAULT_SHUTDOWN_GRACE)
+            .await;
+        tracing::info!(
+            finished = report.finished,
+            aborted = report.aborted,
+            abandoned = report.abandoned,
+            "media children stopped"
+        );
+        // Stop accepting writes, let the actor drain its queued batch, then
+        // checkpoint. A hung write must not block shutdown forever.
+        write_actor_handle.shutdown();
+        if tokio::time::timeout(std::time::Duration::from_secs(10), write_actor_task)
+            .await
+            .is_err()
+        {
+            tracing::warn!("write actor did not drain within 10s; proceeding");
+        }
+        if let Err(e) = mariner_core::boot::checkpoint_wal(&pool_for_shutdown).await {
+            tracing::warn!(error = %e, "shutdown WAL checkpoint failed");
+        }
     })
-    .await
-    {
+    .await;
+
+    // Flush queued telemetry spans before the process exits (dropping the
+    // provider shuts the batch processor down with a timeout).
+    telemetry_guard.shutdown();
+
+    if let Err(e) = serve_result {
         tracing::error!("server error: {e}");
         std::process::exit(1);
     }
@@ -1186,10 +1351,13 @@ async fn shutdown_signal() {
 
 fn init_tracing(
     config: &Config,
-) -> tracing_subscriber::reload::Handle<
-    tracing_subscriber::filter::EnvFilter,
-    tracing_subscriber::Registry,
-> {
+) -> (
+    tracing_subscriber::reload::Handle<
+        tracing_subscriber::filter::EnvFilter,
+        tracing_subscriber::Registry,
+    >,
+    TelemetryGuard,
+) {
     let env_filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new(config.log_level.as_str()));
 
@@ -1199,12 +1367,72 @@ fn init_tracing(
         .with_target(false)
         .with_writer(std::io::stderr);
 
-    tracing_subscriber::registry()
-        .with(filter_layer)
-        .with(fmt_layer)
-        .init();
+    // Build the OTLP pipeline before the subscriber: the layer needs the
+    // tracer, and a configuration/export failure must degrade to "logs only",
+    // never to a failed boot.
+    #[cfg(feature = "telemetry")]
+    let telemetry = match mariner_core::telemetry::Telemetry::init(&config.telemetry) {
+        Ok(telemetry) => telemetry,
+        Err(error) => {
+            // tracing is not initialized yet — report on stderr.
+            eprintln!("warning: telemetry export disabled: {error}");
+            None
+        }
+    };
 
-    reload_handle
+    #[cfg(feature = "telemetry")]
+    match &telemetry {
+        Some(telemetry) => {
+            tracing_subscriber::registry()
+                .with(filter_layer)
+                .with(fmt_layer)
+                .with(tracing_opentelemetry::layer().with_tracer(telemetry.tracer()))
+                .init();
+        }
+        None => {
+            tracing_subscriber::registry()
+                .with(filter_layer)
+                .with(fmt_layer)
+                .init();
+        }
+    }
+
+    #[cfg(not(feature = "telemetry"))]
+    {
+        tracing_subscriber::registry()
+            .with(filter_layer)
+            .with(fmt_layer)
+            .init();
+    }
+
+    #[cfg(feature = "telemetry")]
+    let guard = TelemetryGuard {
+        _telemetry: telemetry,
+    };
+    #[cfg(not(feature = "telemetry"))]
+    let guard = TelemetryGuard;
+
+    (reload_handle, guard)
+}
+
+/// Keeps the OTLP provider alive for the process lifetime when the feature is
+/// compiled in; shutting it down flushes the batch processor.
+#[cfg(feature = "telemetry")]
+struct TelemetryGuard {
+    // Held for the process lifetime: dropping it flushes the batch processor.
+    _telemetry: Option<mariner_core::telemetry::Telemetry>,
+}
+
+/// No-op guard for the default build.
+#[cfg(not(feature = "telemetry"))]
+struct TelemetryGuard;
+
+impl TelemetryGuard {
+    /// Flush queued telemetry spans at shutdown.
+    ///
+    /// Consuming the guard drops the provider (which shuts the batch processor
+    /// down with a timeout); the default build has nothing to flush.
+    fn shutdown(self) {}
 }
 
 // ── Missing external tools ───────────────────────────────────────────────────
@@ -1264,10 +1492,10 @@ async fn build_enrichment_service(
         for lt in &[LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
             let cfg = config.providers.effective(lt);
             for entry in cfg.match_providers.iter().chain(cfg.field_enrichers.iter()) {
-                if entry.name == provider_name {
-                    if let Some(ref key) = entry.key {
-                        return Some(key.clone());
-                    }
+                if entry.name == provider_name
+                    && let Some(ref key) = entry.key
+                {
+                    return Some(key.clone());
                 }
             }
         }
@@ -1414,7 +1642,7 @@ async fn build_trickplay_service(
     config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
     hwaccel: mariner_core::HwAccel,
     hwaccel_device: u32,
-) -> Option<(TrickplayService, TrickplayWorkerPool)> {
+) -> Option<TrickplayService> {
     use mariner_core::FfmpegTrickplayRunner;
 
     if !config.trickplay.enabled {
@@ -1519,13 +1747,9 @@ async fn build_trickplay_service(
     )
     .with_write_actor(write_actor.clone())
     .with_config_store(config_store);
-    // TrickplayService is designed for cheap cloning: all heavy state (pool,
-    // runner, semaphore, events) lives behind Arc. `spawn_pool` consumes one
-    // clone; `with_pool` attaches the pool to the clone we keep for API handlers
-    // so `generate_on_demand` routes through the shared worker pool.
-    let worker_pool = service.clone().spawn_pool();
-    let service = service.with_pool(worker_pool.clone());
-    Some((service, worker_pool))
+    // The queue is attached after it exists (boot order); the service shares
+    // its `OnceLock` with the executor captured by the registry.
+    Some(service)
 }
 
 // ── Marker analysis service builder ────────────────────
@@ -1538,10 +1762,7 @@ fn build_marker_analysis_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     write_actor: WriteActorHandle,
-) -> Option<(
-    mariner_core::services::MarkerAnalysisService,
-    mariner_core::services::MarkerWorkerPool,
-)> {
+) -> Option<mariner_core::services::MarkerAnalysisService> {
     use mariner_core::services::MarkerAnalysisService;
 
     if !config.markers.enabled || !config.markers.auto_detect {
@@ -1582,7 +1803,8 @@ fn build_marker_analysis_service(
             blackdetect_refine_pic_th: config.markers.blackdetect_refine_pic_th,
             blackdetect_pix_th: config.markers.blackdetect_pix_th,
         },
-    );
+    )
+    .with_max_concurrent(config.markers.max_concurrent);
 
     tracing::info!(
         "marker analysis configured: intro_window={}s, credits_window={}s, min_episodes={}, consensus_ratio={}, min_season_coverage={}, max_concurrent={}, max_attempts={}, backoff_base={}s",
@@ -1596,15 +1818,9 @@ fn build_marker_analysis_service(
         config.markers.analysis_backoff_base_seconds,
     );
 
-    // Workers pull from the bounded channel; `with_worker_pool` attaches the
-    // pool to the clone kept for the orchestrator so scan-completion enqueue
-    // routes through the same pool (trickplay pattern).
-    let worker_pool = mariner_core::services::MarkerWorkerPool::spawn(
-        config.markers.max_concurrent,
-        service.clone(),
-    );
-    let service = service.with_worker_pool(worker_pool.clone());
-    Some((service, worker_pool))
+    // The queue is attached after it exists (boot order); the service shares
+    // its `OnceLock` with the executor captured by the registry.
+    Some(service)
 }
 
 // ── Download service builder ────────────────────────────────────────────────
@@ -1615,6 +1831,7 @@ fn wire_download_service(
     config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
     write_actor: mariner_core::WriteActorHandle,
     encoders: mariner_core::services::DownloadEncoders,
+    events: &mariner_core::events::EventBus,
 ) -> DownloadService {
     if let Err(e) = std::fs::create_dir_all(&config.downloads.cache_dir) {
         tracing::warn!(
@@ -1634,8 +1851,11 @@ fn wire_download_service(
 
     // Attach the write actor here — with_write_actor_all ran on the AppState
     // default, which this replacement discards; a fresh DownloadService starts
-    // with write_actor: None and request_download would 500 without it.
+    // with write_actor: None and request_download would 500 without it. The
+    // event bus is the fully-populated one, so `download.updated` reaches SSE,
+    // webhooks and the owner's other devices.
     DownloadService::new(pool, cache_dir, config.downloads.ttl_seconds)
+        .with_events(events.clone())
         .with_config_store(config_store)
         .with_limits(mariner_core::services::DownloadLimits {
             max_concurrent: config.downloads.max_concurrent.clamp(1, 16),

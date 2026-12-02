@@ -1,8 +1,8 @@
 //! Backup model — one row per database backup file.
 
+use crate::BackupId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
-use crate::BackupId;
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
@@ -57,6 +57,7 @@ pub async fn insert(write_actor: &WriteActorHandle, backup: &Backup) -> Result<(
             ],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
@@ -74,6 +75,7 @@ pub async fn delete(write_actor: &WriteActorHandle, id: BackupId) -> Result<(), 
             filter_values: vec![SqlValue::text(id.to_string())],
             reply: tx,
         })
+        .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?

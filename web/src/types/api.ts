@@ -269,6 +269,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/library-mounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-library mount circuit-breaker state — state, last error, last probe,
+         *     and next scheduled retry. Admin only; read-only.
+         */
+        get: operations["get_library_mounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/markers/analyze": {
         parameters: {
             query?: never;
@@ -436,6 +456,37 @@ export interface paths {
         };
         /** The most recent runs of a task. */
         get: operations["list_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Active playback sessions — the admin's "what is this session doing, and
+         *     why?" view.
+         * @description Read-only: every field is copied from state the serving services already
+         *     own (the HLS session registry and the remux in-flight map), enriched with
+         *     the item/show/library names. The list is bounded (50 sessions, most recent
+         *     activity first) and never carries a share token, a raw filesystem path, or
+         *     credential material.
+         *
+         *     Covered: live HLS transcode sessions and in-flight remux jobs. Not
+         *     covered: direct play and HTTP transcode `/stream` requests (stateless
+         *     request/response streams with no server-side session) and offline downloads
+         *     (persisted rows served by `GET /api/v1/admin/downloads`). The response's
+         *     `coverage` block states this explicitly.
+         */
+        get: operations["list_active_sessions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1153,11 +1204,19 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Stream every domain event as a server-sent event.
+         * Stream the events visible to the authenticated viewer.
          * @description Each SSE message carries the event name in the `event:` field and the
-         *     serialized event (including its `event` field) in `data:`. A client that
-         *     falls behind the broadcast buffer receives one `error` event and the
-         *     stream closes — reconnect to resume.
+         *     serialized event (including its `event` field) in `data:`. The server
+         *     filters every envelope against the viewer: admin-only events never reach a
+         *     non-admin, and a user-scoped event only reaches its recipient.
+         *
+         *     Events are invalidation HINTS, not a durable log: a client that falls
+         *     behind the broadcast buffer receives one `error` event and the stream
+         *     closes; on reconnect it must refetch the authoritative REST snapshots.
+         *
+         *     Concurrency is bounded: each stream holds one of the server's 64
+         *     subscriber slots until it ends, and a request arriving at the cap is
+         *     refused with `503` + `Retry-After` rather than opening another stream.
          */
         get: operations["events"];
         put?: never;
@@ -1285,6 +1344,44 @@ export interface paths {
          *     running. No authentication required.
          */
         get: operations["health_check"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/health/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Liveness: the process is up and serving. No dependency checks. */
+        get: operations["health_live"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/health/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Readiness: the server can serve traffic. Checks the database and the
+         *     required external tools; a dependency failure is a 503 so orchestrators
+         *     stop routing here without killing the process.
+         */
+        get: operations["health_ready"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2035,7 +2132,7 @@ export interface paths {
         };
         /**
          * `GET /api/v1/libraries/{id}/trickplay-status`
-         * @description Returns the current state of the trickplay background worker pool:
+         * @description Returns the current state of the trickplay generation pipeline:
          *     queue depth, total processed, generated, already-fresh, and failed counts
          *     (the recent-failure ring carries per-item paths + errors). Admin-only —
          *     the failure detail is diagnostic for the admin investigating it (H4,
@@ -2271,6 +2368,23 @@ export interface paths {
         get?: never;
         /** Set the caller's per-user theme override. */
         put: operations["set_theme"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Prometheus text exposition (`text/plain; version=0.0.4`). Admin only. */
+        get: operations["get_metrics"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3487,6 +3601,162 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description The item a session is serving, with the catalogue names an operator needs
+         *     to recognise it — never a filesystem path.
+         */
+        ActiveSessionItemResponse: {
+            /** @description The media item id. */
+            id: string;
+            /** @description The item's library id, when the item still exists. */
+            library_id?: string | null;
+            /** @description The library's display name, when the library still exists. */
+            library_name?: string | null;
+            /** @description The owning show's title for an episode, when known. */
+            show_title?: string | null;
+            /** @description The item's title, when metadata exists. */
+            title?: string | null;
+        };
+        /** @description The concurrency permits a session currently holds. */
+        ActiveSessionPermitsResponse: {
+            /**
+             * @description The session holds its kind's concurrency slot: for HLS the global
+             *     transcode permit (the per-user permit is acquired and released with
+             *     it, and a paused/suspended producer releases both), for remux the
+             *     remux concurrency permit.
+             */
+            concurrency_slot: boolean;
+            /**
+             * Format: int32
+             * @description HLS only: segment-reader permits currently held (0 for remux).
+             */
+            segment_readers: number;
+        };
+        /** @description One active playback session. */
+        ActiveSessionResponse: {
+            /** @description The ladder's audio handling; `null` when unknown (remux). */
+            audio_passthrough?: boolean | null;
+            /** @description The item being served, with catalogue names. */
+            item: components["schemas"]["ActiveSessionItemResponse"];
+            /** @description `hls` or `remux`. */
+            kind: string;
+            /**
+             * Format: int64
+             * @description The most recent serving activity (Unix seconds).
+             */
+            last_activity_at: number;
+            /** @description The ladder's output video codec; `null` when unknown (remux). */
+            output_codec?: string | null;
+            /** @description Whether the transcode is suspended by the pause watchdog. */
+            paused: boolean;
+            /** @description The permits the session currently holds. */
+            permits: components["schemas"]["ActiveSessionPermitsResponse"];
+            /**
+             * Format: int32
+             * @description The child process pid, when one is running (HLS only — remux jobs do
+             *     not expose their ffmpeg pid).
+             */
+            pid?: number | null;
+            /**
+             * @description The serving plan: `direct`, `remux`, `hls`, or `transcode`. Only
+             *     server-owned sessions appear, so today it is always `hls` or `remux`
+             *     (the coverage block documents the rest).
+             */
+            plan: string;
+            /** @description Attached readers; `null` when the kind does not track readers (remux). */
+            reader_count?: number | null;
+            /**
+             * @description Why the server serves the session this way —
+             *     `player_requested_adaptive_hls`, `party_room_adaptive_hls`, or
+             *     `container_not_directly_playable`.
+             */
+            reason: string;
+            /** @description Who the session serves. */
+            scope: components["schemas"]["ActiveSessionScopeResponse"];
+            /**
+             * Format: int64
+             * @description `.ts` segments served; `null` when not applicable (remux).
+             */
+            segments_served?: number | null;
+            /**
+             * @description The stable row key: the HLS session UUID, or
+             *     `remux:<item_id>:<anchor_seconds>` for a remux job.
+             */
+            session_id: string;
+            source?: null | components["schemas"]["ActiveSessionSourceResponse"];
+            /**
+             * Format: double
+             * @description The playback anchor the session starts at (seconds).
+             */
+            start_seconds: number;
+            /**
+             * Format: int64
+             * @description When the session started (Unix seconds).
+             */
+            started_at: number;
+            /** @description The active rendition tier names (empty for remux). */
+            tiers: string[];
+        };
+        /** @description Who a session serves. */
+        ActiveSessionScopeResponse: {
+            /** @description The owning account's display name, when set. */
+            display_name?: string | null;
+            /**
+             * @description `user`, `party`, `guest`, or `untracked` (the kind records no
+             *     requester — remux jobs keep no requester identity). A guest is
+             *     reported as a guest only; the share token never appears in a response.
+             */
+            kind: string;
+            /** @description The party room id, for a `party` scope. */
+            party_id?: string | null;
+            /** @description The owning account id, for a `user` scope. */
+            user_id?: string | null;
+            /** @description The owning account's username, when the account still exists. */
+            username?: string | null;
+        };
+        /** @description The source revision a session was minted against. */
+        ActiveSessionSourceResponse: {
+            /**
+             * Format: int64
+             * @description Source modification time in Unix seconds.
+             */
+            mtime_unix_secs: number;
+            /**
+             * Format: int64
+             * @description Source length in bytes.
+             */
+            size_bytes: number;
+        };
+        /** @description Which session kinds this view covers, and which it deliberately does not. */
+        ActiveSessionsCoverageResponse: {
+            /** @description Direct-play requests are stateless; no session exists to inspect. */
+            direct_play_sessions: boolean;
+            /** @description HTTP transcode streams are request-scoped; none is tracked. */
+            http_transcode_sessions: boolean;
+            /**
+             * @description Offline downloads are persisted rows with their own admin surface
+             *     (`GET /api/v1/admin/downloads`), not playback sessions.
+             */
+            offline_downloads: boolean;
+        };
+        /** @description The bounded active-session list. */
+        ActiveSessionsResponse: {
+            /** @description The covered set — always present so a client can say what it sees. */
+            coverage: components["schemas"]["ActiveSessionsCoverageResponse"];
+            /**
+             * Format: int64
+             * @description When the list was produced (Unix seconds).
+             */
+            generated_at: number;
+            /** @description The cap applied to `sessions` (currently 50). */
+            limit: number;
+            /** @description The sessions, most recent activity first. */
+            sessions: components["schemas"]["ActiveSessionResponse"][];
+            /** @description The full number of covered sessions before the cap. */
+            total: number;
+            /** @description Whether the cap dropped any session. */
+            truncated: boolean;
+        };
         /** @description One activity-feed entry as exposed over the API. */
         ActivityFeedEntryDto: {
             /** Format: int64 */
@@ -3666,6 +3936,13 @@ export interface components {
         };
         /** @description Compound browse request body. */
         BrowseRequest: {
+            /**
+             * @description Opaque keyset cursor from a previous page's `next_cursor`. When set it
+             *     takes precedence over `offset`; a malformed or mismatched cursor is a
+             *     422. Only single-key sorts mint one — multi-key and per-show aggregate
+             *     sorts page with `offset`.
+             */
+            cursor?: string | null;
             /**
              * @description Recursive filter tree (`{kind: "clause"|"group", …}`); omitted means no
              *     filtering.
@@ -3913,6 +4190,11 @@ export interface components {
             /** Format: int64 */
             used_bytes: number;
         };
+        /**
+         * @description Names of events published on the viewer-scoped `/api/v1/events` stream.
+         * @enum {string}
+         */
+        DomainEventName: "library.scanned" | "settings.updated" | "session.revoked" | "backup.created" | "backup.restored" | "scan_schedule.updated" | "scheduled_task.updated" | "job.updated" | "item.metadata_updated" | "download.updated" | "enrichment.progress" | "probe.batch_progress" | "stream.started" | "scan.started" | "scan.walk_progress" | "scan.completed" | "trickplay.generated" | "trickplay.failed" | "trickplay.batch_progress";
         /** @description One encodable video codec. */
         DownloadCodecResponse: {
             container: string;
@@ -4565,6 +4847,42 @@ export interface components {
             seasons: components["schemas"]["TvSeasonEntryResponse"][];
             show: components["schemas"]["ShowResponse"];
         };
+        /**
+         * @description One library's mount circuit-breaker state, for the admin diagnostics page.
+         *
+         *     `last_probe_at` / `next_probe_at` are Unix milliseconds; `None` means the
+         *     library has never been probed (or no retry is scheduled).
+         */
+        LibraryMountResponse: {
+            /**
+             * Format: int32
+             * @description Consecutive failed probes (drives the backoff).
+             */
+            consecutive_failures: number;
+            /** @description The cached probe failure (or slow-probe note) while not healthy. */
+            last_error?: string | null;
+            /**
+             * Format: int64
+             * @description Unix ms of the last completed probe.
+             */
+            last_probe_at?: number | null;
+            /** @description The library this state belongs to. */
+            library_id: string;
+            /**
+             * Format: int64
+             * @description Unix ms of the next scheduled retry.
+             */
+            next_probe_at?: number | null;
+            /** @description `healthy`, `degraded`, or `offline`. */
+            state: string;
+        };
+        /** @description Mount-health registry snapshot for the admin dashboard. */
+        LibraryMountsResponse: {
+            /** @description False when the registry is not wired into this server instance. */
+            enabled: boolean;
+            /** @description One entry per probed library, sorted by id. */
+            mounts: components["schemas"]["LibraryMountResponse"][];
+        };
         /** @description Per-library pipeline status for the health page. */
         LibraryPipelineStatusResponse: {
             /** Format: int64 */
@@ -4944,6 +5262,11 @@ export interface components {
             items: components["schemas"]["ItemResponse"][];
             /** Format: int64 */
             limit: number;
+            /**
+             * @description Opaque keyset cursor for the next page; `null` on the last page and on
+             *     lists that page by offset only. Pass it back as `cursor`.
+             */
+            next_cursor?: string | null;
             /** Format: int64 */
             offset: number;
             /** Format: int64 */
@@ -4958,6 +5281,11 @@ export interface components {
              * @description Maximum entries on this page.
              */
             limit: number;
+            /**
+             * @description Opaque keyset cursor for the next page; `null` on the last page and on
+             *     sorts that page by offset only (multi-key, per-show aggregates).
+             */
+            next_cursor?: string | null;
             /**
              * Format: int64
              * @description Number of entries skipped.
@@ -5036,6 +5364,11 @@ export interface components {
             state: string;
             transport?: null | components["schemas"]["PartyTransportDto"];
         };
+        /**
+         * @description Names of events on the membership-scoped party room channel.
+         * @enum {string}
+         */
+        PartyEventName: "party.updated" | "party.transport" | "party.live" | "party.chat" | "party.ended";
         /** @description A party participant as shown in seat lists and transport events. */
         PartyMemberDto: {
             avatar_key?: string | null;
@@ -5165,6 +5498,14 @@ export interface components {
         PreferencesResponse: {
             preferences: components["schemas"]["PreferenceValueResponse"][];
         };
+        /**
+         * @description Names of presence hints delivered on the viewer stream.
+         *
+         *     `party.ended` is also a room-channel event; this union is for the
+         *     viewer-scoped discovery hints (the generated names the web hook uses).
+         * @enum {string}
+         */
+        PresenceEventName: "party.created" | "party.ended";
         /** @description A viewer profile as exposed via the API. */
         ProfileResponse: {
             /** @description Built-in avatar key; null renders initials. */
@@ -5646,7 +5987,7 @@ export interface components {
         /**
          * @description A smart playlist as exposed over the API.
          *
-         *     `rules` is the stored JSON verbatim — the same recursive `FilterNode`
+         *     `rules` is the saved typed filter tree — the same recursive `FilterNode`
          *     shape sent in the request — so the API is a faithful pass-through of the
          *     saved-query contract.
          */
@@ -6789,6 +7130,40 @@ export interface operations {
             };
         };
     };
+    get_library_mounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mount-health snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryMountsResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     analyze_markers: {
         parameters: {
             query?: never;
@@ -7320,6 +7695,40 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    list_active_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded list of active playback sessions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveSessionsResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -9392,7 +9801,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Server-sent event stream */
+            /** @description Viewer-scoped server-sent event stream */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9403,6 +9812,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many concurrent event streams; retry after the `Retry-After` delay (seconds) */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9695,9 +10113,61 @@ export interface operations {
             };
         };
     };
-    end_hls_session: {
+    health_live: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Process is alive */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    health_ready: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Service is ready */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+            /** @description A required dependency is not ready */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    end_hls_session: {
+        parameters: {
+            query?: {
+                /** @description The client's per-tab/device identity as sent on start; detaches this tab's reader from a shared session. Omit to detach all of the caller's readers. */
+                client_session_id?: string;
+            };
             header?: never;
             path: {
                 /** @description HLS session ID */
@@ -9723,6 +10193,15 @@ export interface operations {
             };
             /** @description Session not found or not owned by the caller */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many concurrent segment readers for this session */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12673,6 +13152,40 @@ export interface operations {
             };
         };
     };
+    get_metrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Prometheus text exposition */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain; version=0.0.4": string;
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_parties: {
         parameters: {
             query?: never;
@@ -14086,7 +14599,10 @@ export interface operations {
     };
     guest_end_hls_session: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The guest tab's client identity as sent on start; detaches this tab's reader from a shared session. Omit to detach all of the token's readers. */
+                client_session_id?: string;
+            };
             header?: never;
             path: {
                 /** @description The share token from the share link */

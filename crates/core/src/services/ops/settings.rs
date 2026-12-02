@@ -4,7 +4,7 @@
 //! through the [`ConfigStore`], with persistence in `app_settings`, the
 //! provenance answer (`source`), and the `settings.updated` event.
 
-use crate::config::{validate_setting, SettingDef, SettingKind, SettingSection};
+use crate::config::{SettingDef, SettingKind, SettingSection, validate_setting};
 use crate::config_store::{ConfigStore, Source};
 use mariner_db::models::app_setting;
 use mariner_db::models::error::ModelError;
@@ -15,6 +15,7 @@ use thiserror::Error;
 
 /// Errors from the settings service.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum SettingsError {
     /// A repository error surfaced by the underlying query.
     #[error(transparent)]

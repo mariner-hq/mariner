@@ -676,6 +676,33 @@
         }
       }
     },
+    "/api/v1/admin/library-mounts": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Per-library mount circuit-breaker state — state, last error, last probe,\nand next scheduled retry. Admin only; read-only.",
+        "operationId": "get_library_mounts",
+        "responses": {
+          "200": {
+            "description": "Mount-health snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryMountsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          }
+        }
+      }
+    },
     "/api/v1/admin/markers/analyze": {
       "post": {
         "tags": [
@@ -1214,6 +1241,34 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/sessions": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Active playback sessions — the admin's \"what is this session doing, and\nwhy?\" view.",
+        "description": "Read-only: every field is copied from state the serving services already\nown (the HLS session registry and the remux in-flight map), enriched with\nthe item/show/library names. The list is bounded (50 sessions, most recent\nactivity first) and never carries a share token, a raw filesystem path, or\ncredential material.\n\nCovered: live HLS transcode sessions and in-flight remux jobs. Not\ncovered: direct play and HTTP transcode `/stream` requests (stateless\nrequest/response streams with no server-side session) and offline downloads\n(persisted rows served by `GET /api/v1/admin/downloads`). The response's\n`coverage` block states this explicitly.",
+        "operationId": "list_active_sessions",
+        "responses": {
+          "200": {
+            "description": "Bounded list of active playback sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveSessionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
           }
         }
       }
@@ -3409,18 +3464,28 @@
         "tags": [
           "events"
         ],
-        "summary": "Stream every domain event as a server-sent event.",
-        "description": "Each SSE message carries the event name in the `event:` field and the\nserialized event (including its `event` field) in `data:`. A client that\nfalls behind the broadcast buffer receives one `error` event and the\nstream closes — reconnect to resume.",
+        "summary": "Stream the events visible to the authenticated viewer.",
+        "description": "Each SSE message carries the event name in the `event:` field and the\nserialized event (including its `event` field) in `data:`. The server\nfilters every envelope against the viewer: admin-only events never reach a\nnon-admin, and a user-scoped event only reaches its recipient.\n\nEvents are invalidation HINTS, not a durable log: a client that falls\nbehind the broadcast buffer receives one `error` event and the stream\ncloses; on reconnect it must refetch the authoritative REST snapshots.\n\nConcurrency is bounded: each stream holds one of the server's 64\nsubscriber slots until it ends, and a request arriving at the cap is\nrefused with `503` + `Retry-After` rather than opening another stream.",
         "operationId": "events",
         "responses": {
           "200": {
-            "description": "Server-sent event stream",
+            "description": "Viewer-scoped server-sent event stream",
             "content": {
               "text/event-stream": {}
             }
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Too many concurrent event streams; retry after the `Retry-After` delay (seconds)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3795,6 +3860,58 @@
         }
       }
     },
+    "/api/v1/health/live": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Liveness: the process is up and serving. No dependency checks.",
+        "operationId": "health_live",
+        "responses": {
+          "200": {
+            "description": "Process is alive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health/ready": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Readiness: the server can serve traffic. Checks the database and the\nrequired external tools; a dependency failure is a 503 so orchestrators\nstop routing here without killing the process.",
+        "operationId": "health_ready",
+        "responses": {
+          "200": {
+            "description": "Service is ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A required dependency is not ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/hls/{session_id}": {
       "delete": {
         "tags": [
@@ -3811,6 +3928,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "client_session_id",
+            "in": "query",
+            "description": "The client's per-tab/device identity as sent on start; detaches this tab's reader from a shared session. Omit to detach all of the caller's readers.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3822,6 +3948,16 @@
           },
           "404": {
             "description": "Session not found or not owned by the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many concurrent segment readers for this session",
             "content": {
               "application/json": {
                 "schema": {
@@ -6750,7 +6886,7 @@
           "libraries"
         ],
         "summary": "`GET /api/v1/libraries/{id}/trickplay-status`",
-        "description": "Returns the current state of the trickplay background worker pool:\nqueue depth, total processed, generated, already-fresh, and failed counts\n(the recent-failure ring carries per-item paths + errors). Admin-only —\nthe failure detail is diagnostic for the admin investigating it (H4,\nmirror of the markers-status gate). The library id is resolved so an\nunknown library is a 404.",
+        "description": "Returns the current state of the trickplay generation pipeline:\nqueue depth, total processed, generated, already-fresh, and failed counts\n(the recent-failure ring carries per-item paths + errors). Admin-only —\nthe failure detail is diagnostic for the admin investigating it (H4,\nmirror of the markers-status gate). The library id is resolved so an\nunknown library is a 404.",
         "operationId": "get_trickplay_status",
         "parameters": [
           {
@@ -7319,6 +7455,33 @@
           },
           "500": {
             "description": "Database failure"
+          }
+        }
+      }
+    },
+    "/api/v1/metrics": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Prometheus text exposition (`text/plain; version=0.0.4`). Admin only.",
+        "operationId": "get_metrics",
+        "responses": {
+          "200": {
+            "description": "Prometheus text exposition",
+            "content": {
+              "text/plain; version=0.0.4": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
           }
         }
       }
@@ -8990,6 +9153,15 @@
             "in": "path",
             "description": "HLS session id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "client_session_id",
+            "in": "query",
+            "description": "The guest tab's client identity as sent on start; detaches this tab's reader from a shared session. Omit to detach all of the token's readers.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -11288,6 +11460,321 @@
   },
   "components": {
     "schemas": {
+      "ActiveSessionItemResponse": {
+        "type": "object",
+        "description": "The item a session is serving, with the catalogue names an operator needs\nto recognise it — never a filesystem path.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The media item id."
+          },
+          "library_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The item's library id, when the item still exists."
+          },
+          "library_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The library's display name, when the library still exists."
+          },
+          "show_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owning show's title for an episode, when known."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The item's title, when metadata exists."
+          }
+        }
+      },
+      "ActiveSessionPermitsResponse": {
+        "type": "object",
+        "description": "The concurrency permits a session currently holds.",
+        "required": [
+          "concurrency_slot",
+          "segment_readers"
+        ],
+        "properties": {
+          "concurrency_slot": {
+            "type": "boolean",
+            "description": "The session holds its kind's concurrency slot: for HLS the global\ntranscode permit (the per-user permit is acquired and released with\nit, and a paused/suspended producer releases both), for remux the\nremux concurrency permit."
+          },
+          "segment_readers": {
+            "type": "integer",
+            "format": "int32",
+            "description": "HLS only: segment-reader permits currently held (0 for remux).",
+            "minimum": 0
+          }
+        }
+      },
+      "ActiveSessionResponse": {
+        "type": "object",
+        "description": "One active playback session.",
+        "required": [
+          "session_id",
+          "kind",
+          "plan",
+          "reason",
+          "item",
+          "scope",
+          "paused",
+          "permits",
+          "start_seconds",
+          "tiers",
+          "started_at",
+          "last_activity_at"
+        ],
+        "properties": {
+          "audio_passthrough": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The ladder's audio handling; `null` when unknown (remux)."
+          },
+          "item": {
+            "$ref": "#/components/schemas/ActiveSessionItemResponse",
+            "description": "The item being served, with catalogue names."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`hls` or `remux`."
+          },
+          "last_activity_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The most recent serving activity (Unix seconds)."
+          },
+          "output_codec": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ladder's output video codec; `null` when unknown (remux)."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Whether the transcode is suspended by the pause watchdog."
+          },
+          "permits": {
+            "$ref": "#/components/schemas/ActiveSessionPermitsResponse",
+            "description": "The permits the session currently holds."
+          },
+          "pid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The child process pid, when one is running (HLS only — remux jobs do\nnot expose their ffmpeg pid).",
+            "minimum": 0
+          },
+          "plan": {
+            "type": "string",
+            "description": "The serving plan: `direct`, `remux`, `hls`, or `transcode`. Only\nserver-owned sessions appear, so today it is always `hls` or `remux`\n(the coverage block documents the rest)."
+          },
+          "reader_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Attached readers; `null` when the kind does not track readers (remux).",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the server serves the session this way —\n`player_requested_adaptive_hls`, `party_room_adaptive_hls`, or\n`container_not_directly_playable`."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ActiveSessionScopeResponse",
+            "description": "Who the session serves."
+          },
+          "segments_served": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`.ts` segments served; `null` when not applicable (remux).",
+            "minimum": 0
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The stable row key: the HLS session UUID, or\n`remux:<item_id>:<anchor_seconds>` for a remux job."
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ActiveSessionSourceResponse",
+                "description": "The source revision the session encodes."
+              }
+            ]
+          },
+          "start_seconds": {
+            "type": "number",
+            "format": "double",
+            "description": "The playback anchor the session starts at (seconds)."
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the session started (Unix seconds)."
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The active rendition tier names (empty for remux)."
+          }
+        }
+      },
+      "ActiveSessionScopeResponse": {
+        "type": "object",
+        "description": "Who a session serves.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owning account's display name, when set."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`user`, `party`, `guest`, or `untracked` (the kind records no\nrequester — remux jobs keep no requester identity). A guest is\nreported as a guest only; the share token never appears in a response."
+          },
+          "party_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The party room id, for a `party` scope."
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owning account id, for a `user` scope."
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owning account's username, when the account still exists."
+          }
+        }
+      },
+      "ActiveSessionSourceResponse": {
+        "type": "object",
+        "description": "The source revision a session was minted against.",
+        "required": [
+          "size_bytes",
+          "mtime_unix_secs"
+        ],
+        "properties": {
+          "mtime_unix_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Source modification time in Unix seconds."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Source length in bytes.",
+            "minimum": 0
+          }
+        }
+      },
+      "ActiveSessionsCoverageResponse": {
+        "type": "object",
+        "description": "Which session kinds this view covers, and which it deliberately does not.",
+        "required": [
+          "direct_play_sessions",
+          "http_transcode_sessions",
+          "offline_downloads"
+        ],
+        "properties": {
+          "direct_play_sessions": {
+            "type": "boolean",
+            "description": "Direct-play requests are stateless; no session exists to inspect."
+          },
+          "http_transcode_sessions": {
+            "type": "boolean",
+            "description": "HTTP transcode streams are request-scoped; none is tracked."
+          },
+          "offline_downloads": {
+            "type": "boolean",
+            "description": "Offline downloads are persisted rows with their own admin surface\n(`GET /api/v1/admin/downloads`), not playback sessions."
+          }
+        }
+      },
+      "ActiveSessionsResponse": {
+        "type": "object",
+        "description": "The bounded active-session list.",
+        "required": [
+          "generated_at",
+          "total",
+          "limit",
+          "truncated",
+          "coverage",
+          "sessions"
+        ],
+        "properties": {
+          "coverage": {
+            "$ref": "#/components/schemas/ActiveSessionsCoverageResponse",
+            "description": "The covered set — always present so a client can say what it sees."
+          },
+          "generated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the list was produced (Unix seconds)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "The cap applied to `sessions` (currently 50).",
+            "minimum": 0
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActiveSessionResponse"
+            },
+            "description": "The sessions, most recent activity first."
+          },
+          "total": {
+            "type": "integer",
+            "description": "The full number of covered sessions before the cap.",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether the cap dropped any session."
+          }
+        }
+      },
       "ActivityFeedEntryDto": {
         "type": "object",
         "description": "One activity-feed entry as exposed over the API.",
@@ -11811,6 +12298,13 @@
           "scope"
         ],
         "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque keyset cursor from a previous page's `next_cursor`. When set it\ntakes precedence over `offset`; a malformed or mismatched cursor is a\n422. Only single-key sorts mint one — multi-key and per-show aggregate\nsorts page with `offset`."
+          },
           "filter": {
             "description": "Recursive filter tree (`{kind: \"clause\"|\"group\", …}`); omitted means no\nfiltering."
           },
@@ -12477,6 +12971,31 @@
             "minimum": 0
           }
         }
+      },
+      "DomainEventName": {
+        "type": "string",
+        "description": "Names of events published on the viewer-scoped `/api/v1/events` stream.",
+        "enum": [
+          "library.scanned",
+          "settings.updated",
+          "session.revoked",
+          "backup.created",
+          "backup.restored",
+          "scan_schedule.updated",
+          "scheduled_task.updated",
+          "job.updated",
+          "item.metadata_updated",
+          "download.updated",
+          "enrichment.progress",
+          "probe.batch_progress",
+          "stream.started",
+          "scan.started",
+          "scan.walk_progress",
+          "scan.completed",
+          "trickplay.generated",
+          "trickplay.failed",
+          "trickplay.batch_progress"
+        ]
       },
       "DownloadCodecResponse": {
         "type": "object",
@@ -14127,6 +14646,75 @@
         ],
         "description": "A structured, type-tagged library entry — the only shape browse/listing\nsurfaces return. A TV entry carries its full show → seasons → episodes\nsubtree, so a show's episodes never spill into a flat item list."
       },
+      "LibraryMountResponse": {
+        "type": "object",
+        "description": "One library's mount circuit-breaker state, for the admin diagnostics page.\n\n`last_probe_at` / `next_probe_at` are Unix milliseconds; `None` means the\nlibrary has never been probed (or no retry is scheduled).",
+        "required": [
+          "library_id",
+          "state",
+          "consecutive_failures"
+        ],
+        "properties": {
+          "consecutive_failures": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Consecutive failed probes (drives the backoff).",
+            "minimum": 0
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cached probe failure (or slow-probe note) while not healthy."
+          },
+          "last_probe_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix ms of the last completed probe."
+          },
+          "library_id": {
+            "type": "string",
+            "description": "The library this state belongs to."
+          },
+          "next_probe_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix ms of the next scheduled retry."
+          },
+          "state": {
+            "type": "string",
+            "description": "`healthy`, `degraded`, or `offline`."
+          }
+        }
+      },
+      "LibraryMountsResponse": {
+        "type": "object",
+        "description": "Mount-health registry snapshot for the admin dashboard.",
+        "required": [
+          "enabled",
+          "mounts"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False when the registry is not wired into this server instance."
+          },
+          "mounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryMountResponse"
+            },
+            "description": "One entry per probed library, sorted by id."
+          }
+        }
+      },
       "LibraryPipelineStatusResponse": {
         "type": "object",
         "description": "Per-library pipeline status for the health page.",
@@ -14889,6 +15477,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque keyset cursor for the next page; `null` on the last page and on\nlists that page by offset only. Pass it back as `cursor`."
+          },
           "offset": {
             "type": "integer",
             "format": "int64"
@@ -14920,6 +15515,13 @@
             "type": "integer",
             "format": "int64",
             "description": "Maximum entries on this page."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque keyset cursor for the next page; `null` on the last page and on\nsorts that page by offset only (multi-key, per-show aggregates)."
           },
           "offset": {
             "type": "integer",
@@ -15097,6 +15699,17 @@
             ]
           }
         }
+      },
+      "PartyEventName": {
+        "type": "string",
+        "description": "Names of events on the membership-scoped party room channel.",
+        "enum": [
+          "party.updated",
+          "party.transport",
+          "party.live",
+          "party.chat",
+          "party.ended"
+        ]
       },
       "PartyMemberDto": {
         "type": "object",
@@ -15457,6 +16070,14 @@
             }
           }
         }
+      },
+      "PresenceEventName": {
+        "type": "string",
+        "description": "Names of presence hints delivered on the viewer stream.\n\n`party.ended` is also a room-channel event; this union is for the\nviewer-scoped discovery hints (the generated names the web hook uses).",
+        "enum": [
+          "party.created",
+          "party.ended"
+        ]
       },
       "ProfileResponse": {
         "type": "object",
@@ -16748,7 +17369,7 @@
       },
       "SmartPlaylistResponse": {
         "type": "object",
-        "description": "A smart playlist as exposed over the API.\n\n`rules` is the stored JSON verbatim — the same recursive `FilterNode`\nshape sent in the request — so the API is a faithful pass-through of the\nsaved-query contract.",
+        "description": "A smart playlist as exposed over the API.\n\n`rules` is the saved typed filter tree — the same recursive `FilterNode`\nshape sent in the request — so the API is a faithful pass-through of the\nsaved-query contract.",
         "required": [
           "id",
           "name",
@@ -18296,7 +18917,7 @@
     },
     {
       "name": "admin",
-      "description": "Admin diagnostics — duplicates and media health"
+      "description": "Admin diagnostics — duplicates, media health, and the active playback-session inspector"
     },
     {
       "name": "backups",

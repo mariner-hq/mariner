@@ -14,10 +14,12 @@ async fn seed_and_find_by_kind_subject() {
         .expect("found");
     assert_eq!(found.id, task.id);
     // A global lookup does not match a scoped task.
-    assert!(find_by_kind_subject(&db.pool, "scan", None)
-        .await
-        .expect("query")
-        .is_none());
+    assert!(
+        find_by_kind_subject(&db.pool, "scan", None)
+            .await
+            .expect("query")
+            .is_none()
+    );
 }
 
 #[tokio::test]

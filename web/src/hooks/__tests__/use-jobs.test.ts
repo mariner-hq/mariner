@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, waitFor } from "@testing-library/react";
 import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
+import { FakeEventSource } from "@/test/mocks/event-source";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import {
   useCancelJob,
@@ -82,5 +84,65 @@ describe("use-jobs hooks", () => {
     const { result } = renderHookWithProvider(() => useJobRuns(null));
     expect(result.current.fetchStatus).toBe("idle");
     expect(runsMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("use-jobs live updates", () => {
+  const summary = {
+    queued: 2,
+    waiting: 1,
+    running: 1,
+    succeeded: 4,
+    failed: 0,
+    cancelled: 0,
+    total: 7,
+    kinds: [],
+  };
+
+  beforeEach(() => {
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    listMock.mockResolvedValue(apiOk({ jobs: [], total: 0 }));
+    summaryMock.mockResolvedValue(apiOk(summary));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function renderQueue() {
+    return renderHookWithProvider(() => ({
+      jobs: useJobs({ status: "running" }),
+      summary: useJobSummary(true),
+    }));
+  }
+
+  it("invalidates the current list filter and the summary on job.updated", async () => {
+    renderQueue();
+    await waitFor(() => expect(listMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(summaryMock).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      FakeEventSource.instances[0].emit("job.updated", {
+        job_id: "job-1",
+        status: "running",
+      });
+    });
+
+    await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(summaryMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("refetches both snapshots after a reconnect", async () => {
+    renderQueue();
+    await waitFor(() => expect(listMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(summaryMock).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      FakeEventSource.instances[0].reconnect();
+    });
+
+    await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(summaryMock).toHaveBeenCalledTimes(2));
   });
 });

@@ -17,20 +17,21 @@
 //! If no --movies/--tv/--music flags are given, the tool falls back to
 //! `config.libraries` (plain paths, treated as Movie type).
 
+#![cfg_attr(test, allow(clippy::panic))]
 use mariner_core::config::Config;
 use mariner_core::events::{
     BulkEnrichmentProgress, DomainEvent, EventBus, EventSubscriber, ProbeBatchProgress,
 };
 use mariner_core::scanner::{ScanError, ScanReport, ScannerService};
 use mariner_core::services::{EnrichmentReport, EnrichmentService};
-use mariner_db::models::{library, media_item, Library, NewLibrary};
+use mariner_db::models::{Library, NewLibrary, library, media_item};
 use mariner_db::write_actor::{WriteActor, WriteActorHandle};
 use mariner_providers::{MatchProvider, StubProvider};
 use mariner_types::{LibraryId, LibraryType};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 // ---------------------------------------------------------------------------
@@ -660,10 +661,10 @@ fn build_live_enrichment_service(
         for lt in &[LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
             let cfg = config.providers.effective(lt);
             for entry in cfg.match_providers.iter().chain(cfg.field_enrichers.iter()) {
-                if entry.name == name {
-                    if let Some(ref key) = entry.key {
-                        return Some(key.clone());
-                    }
+                if entry.name == name
+                    && let Some(ref key) = entry.key
+                {
+                    return Some(key.clone());
                 }
             }
         }
@@ -859,7 +860,9 @@ async fn main() {
             };
             if !has_any_key {
                 eprintln!("  WARN  --live selected but NO provider credentials found in config.");
-                eprintln!("        Set MARINER_PROVIDERS__TMDB__KEY or add keys to [providers] in mariner.toml.");
+                eprintln!(
+                    "        Set MARINER_PROVIDERS__TMDB__KEY or add keys to [providers] in mariner.toml."
+                );
                 eprintln!("        Movie/TV items will all fail.");
             }
         } else {
@@ -928,7 +931,10 @@ async fn main() {
         "    sqlite3 {} \"SELECT COUNT(*) FROM media_items;\"",
         db_path.display()
     );
-    eprintln!("    sqlite3 {} \"SELECT l.name, COUNT(mi.id) FROM media_items mi JOIN libraries l ON l.id = mi.library_id GROUP BY mi.library_id;\"", db_path.display());
+    eprintln!(
+        "    sqlite3 {} \"SELECT l.name, COUNT(mi.id) FROM media_items mi JOIN libraries l ON l.id = mi.library_id GROUP BY mi.library_id;\"",
+        db_path.display()
+    );
     eprintln!(
         "    sqlite3 {} \"SELECT COUNT(*) FROM media_items WHERE missing_since IS NOT NULL;\"",
         db_path.display()

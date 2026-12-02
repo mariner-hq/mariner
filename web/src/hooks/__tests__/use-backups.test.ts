@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { renderHookWithProvider } from "@/test/render-page";
+import { FakeEventSource } from "@/test/mocks/event-source";
 import { apiOk } from "@/test/api";
 import { useBackups, useCreateBackup, useDeleteBackup, useRestoreBackup } from "@/hooks/use-backups";
 import { backupKeys } from "@/lib/query-keys";
@@ -51,6 +52,14 @@ beforeEach(() => {
   listPostMock.mockReset();
   deleteMock.mockReset();
   restoreMock.mockReset();
+  // `useBackups` subscribes to the SSE feed for live refresh; jsdom has no
+  // EventSource.
+  FakeEventSource.instances = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("use-backups hooks", () => {
@@ -120,6 +129,21 @@ describe("use-backups hooks", () => {
 
     expect(restoreMock).toHaveBeenCalledWith("backup-1");
     expect(accepted).toEqual(RESTORE_ACCEPTED);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: backupKeys.all });
+  });
+
+  it("useBackups invalidates the list on a backup event and on reconnect", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    renderHook(() => useBackups(), { wrapper: createWrapper(queryClient) });
+    invalidateSpy.mockClear();
+
+    FakeEventSource.instances[0].emit("backup.created", { backup_id: "backup-2" });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: backupKeys.all });
+
+    invalidateSpy.mockClear();
+    FakeEventSource.instances[0].reconnect();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: backupKeys.all });
   });
 });

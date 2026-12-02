@@ -37,9 +37,9 @@ use async_trait::async_trait;
 pub use mariner_media::remux::{FfmpegRemuxRunner, RemuxRunError, RemuxRunner};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
 use tokio::sync::{Mutex, Notify, Semaphore};
@@ -51,6 +51,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Errors from the remux service layer (wraps runner + fs errors).
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum RemuxError {
     /// A filesystem operation failed (create dir, read dir, remove file).
     #[error("remux io error: {0}")]
@@ -59,6 +60,10 @@ pub enum RemuxError {
     /// The ffmpeg remux subprocess failed.
     #[error(transparent)]
     Runner(#[from] RemuxRunError),
+
+    /// The process is shutting down and must not start another remux.
+    #[error("the server is shutting down")]
+    ShuttingDown,
 }
 
 // ---------------------------------------------------------------------------
@@ -97,6 +102,10 @@ pub struct RemuxService {
     /// starting a second ffmpeg. The handle also carries the cancellation
     /// token a re-anchor fires.
     in_flight: Arc<Mutex<HashMap<PathBuf, Arc<InFlightRemux>>>>,
+    /// Root shutdown signal + task registry (R1). Each job's token is a child
+    /// of the root token, so shutdown cancels every in-flight remux and the
+    /// coordinator awaits their run tasks.
+    shutdown: Option<crate::shutdown::ShutdownCoordinator>,
 }
 
 /// The state of an in-flight remux run: the completion signal (notify fires
@@ -108,6 +117,67 @@ struct InFlightRemux {
     exited: Arc<AtomicBool>,
     success: Arc<AtomicBool>,
     cancel: CancellationToken,
+    /// When the job was claimed — the admin diagnostics view's "started"
+    /// stamp (a remux has no finer activity signal). Nothing in the lifecycle
+    /// reads it.
+    started_at: Instant,
+}
+
+impl InFlightRemux {
+    fn new(cancel: CancellationToken) -> Self {
+        Self {
+            notify: Arc::new(Notify::new()),
+            exited: Arc::new(AtomicBool::new(false)),
+            success: Arc::new(AtomicBool::new(false)),
+            cancel,
+            started_at: Instant::now(),
+        }
+    }
+
+    /// A token that fires when this job is cancelled directly (a re-anchor)
+    /// or when the root shutdown signal fires.
+    fn job_cancel_token(
+        shutdown: Option<&crate::shutdown::ShutdownCoordinator>,
+    ) -> CancellationToken {
+        match shutdown {
+            Some(coordinator) => coordinator.token().child_token(),
+            None => CancellationToken::new(),
+        }
+    }
+}
+
+/// The identity components decoded back out of a remux cache path —
+/// `<cache_dir>/<item_id>/<mtime_secs>-<size>-<start_seconds>.mp4`.
+#[derive(Debug, Clone, PartialEq)]
+struct RemuxKey {
+    item_id: ItemId,
+    mtime_secs: i64,
+    size: u64,
+    start_seconds: f64,
+}
+
+/// A read-only snapshot of one in-flight remux job — the admin diagnostics
+/// view's remux input. Carries the cache key's identity (item, source
+/// revision, anchor) instead of the on-disk path.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemuxJobSnapshot {
+    /// The item being remuxed (the cache key's item component).
+    pub item_id: ItemId,
+    /// The source length in bytes (the cache key's identity component).
+    pub source_size: u64,
+    /// The source modification time in seconds since the Unix epoch (the
+    /// cache key's identity component — the key is second-resolution).
+    pub source_mtime_unix_secs: i64,
+    /// The playback anchor the job fast-seeks to (seconds).
+    pub start_seconds: f64,
+    /// Whether the job has exited (success or failure). An exited job is
+    /// normally removed from the map in the same step; this covers the
+    /// settling window.
+    pub exited: bool,
+    /// Whether the job exited successfully (a `.done` marker was written).
+    pub succeeded: bool,
+    /// When the job was claimed.
+    pub started_at: Instant,
 }
 
 /// What a request for a remux target resolved to.
@@ -266,7 +336,15 @@ impl RemuxService {
                 ttl_seconds
             }),
             in_flight: Arc::new(Mutex::new(HashMap::new())),
+            shutdown: None,
         }
+    }
+
+    /// Attach the root shutdown coordinator (R1): in-flight remuxes are
+    /// cancelled and their run tasks awaited at shutdown.
+    pub fn with_shutdown(mut self, coordinator: crate::shutdown::ShutdownCoordinator) -> Self {
+        self.shutdown = Some(coordinator);
+        self
     }
 
     /// Access the cache directory (for the storage page / cleanup task).
@@ -277,6 +355,13 @@ impl RemuxService {
     /// Access the TTL (for the background cleanup task).
     pub fn ttl(&self) -> Duration {
         self.ttl
+    }
+
+    /// How long a `.failed` tombstone lives before the item retries — the
+    /// same cadence [`Self::cleanup_expired`] applies at runtime, exposed so
+    /// startup reconciliation cannot drift from it.
+    pub fn retry_after(&self) -> Duration {
+        RETRY_FAILED_AFTER
     }
 
     /// The cached fMP4 path for an item+source+anchor identity — pure path
@@ -293,6 +378,33 @@ impl RemuxService {
         self.cache_dir
             .join(item_id.to_string())
             .join(format!("{mtime_secs}-{size}-{start_seconds:.3}.mp4"))
+    }
+
+    /// Decode a remux cache path back into its identity components.
+    ///
+    /// The inverse of [`Self::remux_path`] for the diagnostics view: the
+    /// in-flight map is keyed by target path, so reporting an item and
+    /// source revision means reading the key back. `None` for anything that
+    /// is not a path this service minted (defensive — never fabricate an id).
+    fn remux_key_from_path(cache_dir: &Path, target: &Path) -> Option<RemuxKey> {
+        let relative = target.strip_prefix(cache_dir).ok()?;
+        let mut components = relative.components();
+        let item = components.next()?.as_os_str().to_str()?;
+        let file = components.next()?.as_os_str().to_str()?;
+        if components.next().is_some() {
+            return None;
+        }
+        let stem = file.strip_suffix(".mp4")?;
+        let mut fields = stem.splitn(3, '-');
+        let mtime_secs = fields.next()?.parse().ok()?;
+        let size = fields.next()?.parse().ok()?;
+        let start_seconds = fields.next()?.parse().ok()?;
+        Some(RemuxKey {
+            item_id: ItemId::parse_str(item).ok()?,
+            mtime_secs,
+            size,
+            start_seconds,
+        })
     }
 
     /// The `.done` marker path for a cache file (its existence flips the
@@ -338,6 +450,56 @@ impl RemuxService {
         Some(growing_handle(target.to_path_buf(), &entry))
     }
 
+    /// Read-only snapshots of every in-flight remux job — the admin
+    /// active-session diagnostics view's remux input.
+    ///
+    /// One map lock pass copies the handles, then each cache-key path is
+    /// decoded back into `(item, source revision, anchor)`. The on-disk path
+    /// never escapes the service, and nothing here allocates on a serving
+    /// path. Malformed keys (impossible from [`Self::remux_path`]) are
+    /// skipped rather than reported with a fabricated id.
+    pub async fn in_flight_snapshots(&self) -> Vec<RemuxJobSnapshot> {
+        let entries: Vec<(PathBuf, Arc<InFlightRemux>)> = {
+            let map = self.in_flight.lock().await;
+            map.iter()
+                .map(|(path, entry)| (path.clone(), entry.clone()))
+                .collect()
+        };
+        entries
+            .into_iter()
+            .filter_map(|(path, entry)| {
+                let key = Self::remux_key_from_path(&self.cache_dir, &path)?;
+                Some(RemuxJobSnapshot {
+                    item_id: key.item_id,
+                    source_size: key.size,
+                    source_mtime_unix_secs: key.mtime_secs,
+                    start_seconds: key.start_seconds,
+                    exited: entry.exited.load(Ordering::Acquire),
+                    succeeded: entry.success.load(Ordering::Acquire),
+                    started_at: entry.started_at,
+                })
+            })
+            .collect()
+    }
+
+    /// Test-only seam: register an in-flight remux job so the admin
+    /// diagnostics tests can exercise the view without ffmpeg. Never present
+    /// in a production build.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn register_test_in_flight(
+        &self,
+        item_id: ItemId,
+        size: u64,
+        mtime_secs: i64,
+        start_seconds: f64,
+    ) {
+        let target = self.remux_path(&item_id, size, mtime_secs, start_seconds);
+        self.in_flight.lock().await.insert(
+            target,
+            Arc::new(InFlightRemux::new(CancellationToken::new())),
+        );
+    }
+
     /// Ensure a remux exists for `source` anchored at `start_seconds`.
     ///
     /// Returns [`RemuxTarget::Complete`] when the file is already on disk
@@ -358,6 +520,15 @@ impl RemuxService {
         mtime_secs: i64,
         start_seconds: f64,
     ) -> Result<RemuxTarget, RemuxError> {
+        // Refuse new work once the root shutdown has begun — the run task
+        // would be rejected by the coordinator after its entry was claimed.
+        if self
+            .shutdown
+            .as_ref()
+            .is_some_and(crate::shutdown::ShutdownCoordinator::is_shutting_down)
+        {
+            return Err(RemuxError::ShuttingDown);
+        }
         let target = self.remux_path(item_id, size, mtime_secs, start_seconds);
 
         // Complete on disk — the common path.
@@ -405,12 +576,9 @@ impl RemuxService {
                     });
                 }
                 None => {
-                    let entry = Arc::new(InFlightRemux {
-                        notify: Arc::new(Notify::new()),
-                        exited: Arc::new(AtomicBool::new(false)),
-                        success: Arc::new(AtomicBool::new(false)),
-                        cancel: CancellationToken::new(),
-                    });
+                    let entry = Arc::new(InFlightRemux::new(InFlightRemux::job_cancel_token(
+                        self.shutdown.as_ref(),
+                    )));
                     map.insert(target.clone(), entry.clone());
                     entry
                 }
@@ -441,11 +609,17 @@ impl RemuxService {
         let handle = growing_handle(target.clone(), &entry);
         let service = self.clone();
         let source = source.to_path_buf();
-        tokio::spawn(async move {
+        let task = async move {
             service
                 .run_remux(source, target, start_seconds, entry, permit)
                 .await;
-        });
+        };
+        match &self.shutdown {
+            Some(coordinator) => coordinator.spawn("remux", task),
+            None => {
+                tokio::spawn(task);
+            }
+        }
 
         Ok(RemuxTarget::Growing { handle })
     }
@@ -479,25 +653,25 @@ impl RemuxService {
         entry: Arc<InFlightRemux>,
         permit: tokio::sync::OwnedSemaphorePermit,
     ) {
-        if let Some(parent) = target.parent() {
-            if let Err(e) = tokio::fs::create_dir_all(parent).await {
-                tracing::error!(
-                    path = %parent.display(),
-                    error = %e,
-                    "failed to create remux dir"
-                );
-                self.settle_remux_run(
-                    &target,
-                    &entry,
-                    Err(RemuxError::Io(format!(
-                        "failed to create remux dir {}: {e}",
-                        parent.display()
-                    ))),
-                )
-                .await;
-                drop(permit);
-                return;
-            }
+        if let Some(parent) = target.parent()
+            && let Err(e) = tokio::fs::create_dir_all(parent).await
+        {
+            tracing::error!(
+                path = %parent.display(),
+                error = %e,
+                "failed to create remux dir"
+            );
+            self.settle_remux_run(
+                &target,
+                &entry,
+                Err(RemuxError::Io(format!(
+                    "failed to create remux dir {}: {e}",
+                    parent.display()
+                ))),
+            )
+            .await;
+            drop(permit);
+            return;
         }
         let result = self
             .runner
@@ -564,6 +738,20 @@ impl RemuxService {
             map.remove(target);
         }
         entry.notify.notify_waiters();
+    }
+
+    /// Drop the in-flight map (R2 startup reconciliation).
+    ///
+    /// A restarted process cannot have a live remux: the old map died with the
+    /// old process, so every on-disk partial without a `.done` marker is a
+    /// crash leftover. Clearing the map before serving makes that explicit and
+    /// guarantees no stale entry survives. Boot-only — clearing it while jobs
+    /// run would orphan their handles. Returns the number of entries dropped.
+    pub async fn reset_ephemeral_registry(&self) -> usize {
+        let mut in_flight = self.in_flight.lock().await;
+        let dropped = in_flight.len();
+        in_flight.clear();
+        dropped
     }
 
     /// Remove cached remux files older than the TTL, then prune the item dirs
@@ -1142,7 +1330,8 @@ mod tests {
     }
 
     async fn set_mtime(path: &Path, time: SystemTime) {
-        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(time))
+        let file = std::fs::File::open(path).expect("open for mtime");
+        file.set_times(std::fs::FileTimes::new().set_modified(time))
             .expect("set mtime");
     }
 
@@ -1229,5 +1418,26 @@ mod tests {
         assert_eq!(removed, 1, "only the aged tombstone expires");
         assert!(!file_exists(&old_marker).await, "aged tombstone is gone");
         assert!(file_exists(&fresh_marker).await, "fresh tombstone stays");
+    }
+
+    /// R1: once shutdown starts, a new remux is refused before a run task (or
+    /// ffmpeg) is created.
+    #[tokio::test]
+    async fn remux_refuses_new_work_once_shutdown_began() {
+        let cache = tempfile::tempdir().expect("cache tempdir");
+        let runner = Arc::new(CopyRemuxRunner::default());
+        let coordinator = crate::shutdown::ShutdownCoordinator::new();
+        coordinator.shutdown(Duration::from_millis(10)).await;
+        let (service, source, _source_dir) = service_with(runner.clone(), cache.path()).await;
+        let service = service.with_shutdown(coordinator);
+
+        let result = service
+            .ensure_remuxed(&item_id(), &source, 12, 1, 0.0)
+            .await;
+        assert!(
+            matches!(result, Err(RemuxError::ShuttingDown)),
+            "shutdown must refuse the remux"
+        );
+        assert_eq!(runner.call_count(), 0, "no run may be spawned");
     }
 }

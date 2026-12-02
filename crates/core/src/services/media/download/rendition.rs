@@ -6,7 +6,7 @@ use crate::UserId;
 use mariner_db::models::download as download_repo;
 use mariner_db::models::media_item::MediaItem;
 use mariner_db::models::technical_info;
-use mariner_media::hls::{resolve_tiers, RenditionTier, RENDITION_LADDER};
+use mariner_media::hls::{RENDITION_LADDER, RenditionTier, resolve_tiers};
 
 /// A codec/container pair this build can actually encode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -76,6 +76,10 @@ graph TD
         BENCH[Scan + marker corpus tools]
     end
 
+    subgraph "crates/mariner-chaos -- dev harness (R5)"
+        CHAOS[Deterministic fault injection]
+    end
+
     subgraph "leaf crates"
         DB[mariner-db<br/>models, repos, write actor, pool init]
         PROVIDERS[mariner-providers<br/>external content providers]
@@ -124,6 +128,8 @@ graph TD
     BENCH --> MEDIA
     BENCH --> MARKERS
     BENCH --> NAMING
+    CHAOS --> SERVICES
+    CHAOS --> DB
     ROUTER --> SPA
     SPEC --> APICLIENT
 
@@ -146,6 +152,7 @@ graph TD
 | `api` | `mariner-core` only | other leaves, core's `boot` |
 | `mariner` | `api`, `mariner-core` | other leaves |
 | `mariner-bench` | core + leaves it needs | — |
+| `mariner-chaos` | `mariner-core`, `mariner-db` | production use (manual/scheduled dev harness) |
 
 `api` reaches the database only through services; `mariner-core` re-exports
 model **types** at its root by name, and exposes repository functions only
@@ -154,6 +161,14 @@ under its `test-utils` feature (the ADR-018 facade).
 ---
 
 ## 3. Entity Relationship Diagram
+
+**Migration provenance:** migration filenames cited in this section (for example
+`20260824000001`) record *when* a schema object entered the history. As of 0.1.0
+(MAR-131) that history is consolidated into eighteen per-entity migrations
+(`migrations/20260725000001_libraries.sql` … `20260725000018_search.sql`, one
+entity each); quoted filenames are provenance, not files to open. See
+`migrations/README.md` for the entity map and order, the dev-DB reset and the
+schema-drift check.
 
 ```mermaid
 erDiagram
@@ -791,8 +806,14 @@ erDiagram
   file-level favorites exception. `Viewer { user_id, is_admin, restriction,
   allowed_libraries }` is the service-layer shape every read takes, and the
   grant + parental filters are part of the compiler, so a hidden row never
-  reaches a count, an ordering, or a card.
-- **Smart playlists (MAR-026, rebuilt on the browse engine):** `smart_playlists` is a saved `BrowseQuery`, not a snapshot -- `rules` is a recursive `FilterNode` tree (AND/OR groups of typed clauses) and `sorts` is the ordered `field_direction` token list; both are validated on every write and evaluated against the current DB state on every read, so playlists always reflect live library state (no materialization). `owner_user_id` uses `ON DELETE RESTRICT` -- same rationale as MAR-016's collections: a playlist has identity (a name, a saved query) worth preserving; contrast favorites/playback_state which CASCADE as pure (user, item) markers. Playlists are **owner-private**: a non-owner gets the same 404 as a missing playlist, admins may manage any. Evaluation runs in `SmartPlaylistService::evaluate` → `BrowseService::query_entries`, i.e. the same predicate, ordering, and viewer gating every live listing uses, so a playlist's count can never drift from its page. The engine's `AddedWithinDays` (sliding window against a caller-supplied clock) and `Watched` (viewer-scoped completed playback) exist for exactly this. No materialization is a deliberate v1 decision; rule sharing is deferred. The engine itself does not run FTS5 — global search is its own ranked path (ADR-081).
+  reaches a count, an ordering, or a card. Pages are **keyset-first**: a
+  single-key sort mints an opaque `next_cursor` carrying the last row's
+  `(sort value, result_kind, result_id)` position, and the next request seeks
+  past it (each union branch capped at one page) instead of sorting the whole
+  union with `OFFSET`. Multi-key and per-show aggregate sorts (`size`,
+  `episode_count`, `season_count`) keep `OFFSET` and never mint a cursor. A
+  malformed or sort-mismatched cursor is a 422.
+- **Smart playlists (MAR-026, rebuilt on the browse engine):** `smart_playlists` is a saved `BrowseQuery`, not a snapshot -- `rules` is a recursive `FilterNode` tree (AND/OR groups of typed clauses) and `sorts` is the ordered `field_direction` token list; both are validated on every write and evaluated against the current DB state on every read, so playlists always reflect live library state (no materialization). Rows decode to typed `FilterNode`/`SortKeys` at the DB boundary — the same newtype the browse vocabulary uses — so evaluation never re-parses stored text; a corrupt stored value is a clean read error, not a panic. `owner_user_id` uses `ON DELETE RESTRICT` -- same rationale as MAR-016's collections: a playlist has identity (a name, a saved query) worth preserving; contrast favorites/playback_state which CASCADE as pure (user, item) markers. Playlists are **owner-private**: a non-owner gets the same 404 as a missing playlist, admins may manage any. Evaluation runs in `SmartPlaylistService::evaluate` → `BrowseService::query_entries`, i.e. the same predicate, ordering, and viewer gating every live listing uses, so a playlist's count can never drift from its page. The engine's `AddedWithinDays` (sliding window against a caller-supplied clock) and `Watched` (viewer-scoped completed playback) exist for exactly this. No materialization is a deliberate v1 decision; rule sharing is deferred. The engine itself does not run FTS5 — global search is its own ranked path (ADR-081).
 - **Full-text search (ADR-081):** `search_index` is a standalone SQLite FTS5 table (`unicode61 remove_diacritics 2`) over **effective** (override-aware) item titles/overviews and show titles/overviews, with `entity_type`/`entity_id`/`library_id` stored `UNINDEXED`. Triggers on `media_metadata`, `tv_shows`, and `metadata_overrides` keep it exact across every write (including cascade deletes); each FTS row is addressed by its integer `rowid` via a `search_index_rows` map, so sync is a rowid seek rather than a full-index scan. Episodes and people are not indexed (episodes never surface; people search remains the credit-gated `LIKE` path). `GET /api/v1/search` runs one `MATCH` per branch (items ∪ shows) with `bm25` ranking (relevance, then title), the last query token treated as a prefix, and the same viewer gating as the counts so a page and its total cannot drift. Cast/crew name matching remains a `LIKE` subquery. When a query matches nothing, a bounded fuzzy "did you mean" fallback (`fts5vocab` vocabulary + a bigram/length prefilter + Damerau-Levenshtein rerank) corrects the single best token-level typo in place — preserving the rest of the phrase, so `can't copkmlain` becomes `can't complain` — and returns the corrected results with a `suggestion`; a token that is itself a vocabulary term is never rewritten, and the suggestion is only surfaced when the corrected query matches content the viewer may see, so a typo cannot reveal a restricted title.
 - **Home feed ordering (ADR-082):** the featured union is ordered by a pure, deterministic cold-start ranker (normalized Mariner quality + popularity + recency + a library-diversity penalty) so a fresh server looks intentional while an unscored library still falls back to recency. A per-profile `home.ordering` preference (`smart` | `recent`, default `smart`) is the explicit opt-out; continue-watching, up-next and favorites are ownership lists and are never re-ranked.
 - **Known simplification:** No disc-number support in v1. Multi-disc albums with colliding track numbers (two discs each with "track 1") are unhandled. No `UNIQUE(album_id, track_number)` constraint -- would incorrectly reject multi-disc albums.
@@ -805,7 +826,7 @@ erDiagram
 - **Cast & crew (MAR-020):** `people`, `media_item_cast`, and `media_item_crew` tables. CASCADE on both FK sides in join tables -- same deliberate exception pattern as MAR-016/MAR-019. No UNIQUE on `people.name` -- different actors can share names (dedup via provider_id). Same person can play multiple characters (different character_name rows) and hold multiple crew roles (different job rows) on the same item. Cast/crew attach at the `media_item_id` level uniformly, same convention as genres.
 - **Technical probing (MAR-021):** `media_technical_info` (1:1 with `media_items`) plus `media_audio_tracks` hold ffprobe probe results -- file-level summary fields (container, primary video/audio codec, resolution, fractional duration, primary video frame rate) and one row per audio stream, stored relationally so track queries don't require JSON deserialization. Embedded subtitle streams are stored in the unified `subtitles` table (see the Subtitles bullet). CASCADE on both FKs -- probe data is derived from the file and meaningless without it (same exception pattern as MAR-016/019/020). Re-probing upserts the summary row and replaces track rows -- never duplicates. Summary/track columns are nullable (music has no video stream; ffprobe may omit fields). **Probing is not inline with scanning** -- it runs as a step of MAR-024's enrichment pipeline, keeping the fast local scan (MAR-004/005) untouched. **Probing is decoupled from metadata success (2026-08-01):** `enrich_library` probes every processed item regardless of whether provider metadata succeeded -- ffprobe is local and a metadata miss must not leave an item unprobed. The probe runner is injectable (`ProbeRunner` trait, default `FfprobeRunner`); probe outcomes are counted in `EnrichmentReport` (`items_probed` / `probe_failed`). A probe-if-missing guard skips unchanged files (stored probe `updated_at` ≥ file `mtime`), so bulk re-runs do not re-spawn ffprobe per item.
 - **Subtitles (MAR-030 / MAR-139 / MAR-111):** `subtitles` is the single table for every track — embedded streams (written by the probe write path, with `forced`/`is_default`/`hearing_impaired`/`title` from the stream), co-located sidecar files (`.srt`/`.ass`/`.vtt` matching the media stem, optional language suffix like `Movie.en.srt`), and provider-`downloaded` files (`provider` + `provider_file_id`; a partial unique index dedupes them). CASCADE on the FK. For a probed item, `list` reads embedded rows from the DB and **never spawns ffprobe**; an unprobed item requests a probe. **Native text conversion** (`mariner-subtitles::to_webvtt`) converts sidecar SRT/ASS without ffmpeg; embedded tracks use a single-pass ffmpeg `extract_to_vtt` (no intermediate file), cached under `subtitles.cache_dir` (default `./data/subtitles`). A background pass pre-extracts embedded text tracks (`[subtitles] pre_extract`), and serve/warm serialize per track so they cannot race the same cache file. Native-VTT sources pass through. `format` is the normalized name (`srt`/`ass`/`vtt`) or the raw codec for non-convertible formats (`hdmv_pgs_subtitle` bitmap subs — listed with `servable=false`, rejected at serve time with 422). Optional provider download (OpenSubtitles, SubDL, Podnapisi — per-provider `[subtitles.download.<name>]` config) searches by the top-level IMDb/TMDb id (the **show's** id for an episode, plus `season`/`episode`; falling back to title/year), orders by download count, and exposes `fps`/`downloads`/SDH/forced; the download link is SSRF-guarded and fetched with a redirect-disabled client, and provider ZIPs are unpacked. Secrets (provider API keys) are write-only settings — never echoed. Sidecar language parsing is best-effort (full ISO 639-1 + curated common three-letter codes). **ASS styling is lossy-converted** — a documented v1 limitation.
-- **Trickplay thumbnails (MAR-044):** `trickplay_data` holds one row per media item (1:1) -- the sprite sheet JPEG path (relative to the configured `[trickplay] cache_dir`) and an inline JSON manifest mapping frame timestamp to grid position. CASCADE on the FK -- sprite data is derived from the file and meaningless without it. **Scans never feed trickplay (2026-08-25):** sprite generation is fed by **on-demand** (first `GET /items/:id/trickplay` 404s and kicks off background generation for the next request — the player polls every 5 s, 12 attempts, so the preview appears DURING the first watch) and the **manual admin pass** (`POST /api/v1/admin/trickplay/generate`, the "generate thumbnails now" action) — the DB is the durable queue (`trickplay_data` + probe freshness reconstruct the pending set), so a first scan stays probe/enrich-fast and never produces the old valueless partial generation. The freshness guard compares `source_mtime` against the source file's mtime, same pattern as probing. Generation reads `duration_seconds` from `media_technical_info` (must be probed first), computes frame count and grid layout, then spawns ffmpeg with the `fps` + `scale` + `tile` filter. The manifest is built mathematically from the generation parameters -- no separate manifest file. Generation is **polite and item-aware (2026-08-27)**: while a transcode session is live the worker pool parks its workers (250 ms poll) and defers queued sprites — EXCEPT for the item being watched, whose preview generates right away (one bounded decode alongside the encode is fine; on-demand generation provably runs during playback) — and an item with a task already queued or in flight is never enqueued again (repeated 404s must not pile up duplicate full-file decodes). Configurable via `[trickplay]`: `cache_dir`, `interval_seconds` (default 10), `thumb_width`/`thumb_height` (320×180), `tile_columns` (10). Served via `GET /items/:id/trickplay` (manifest JSON) and `GET /items/:id/trickplay/sprite.jpg` (JPEG sprite with 24h cache). 404 when not generated, 503 when the service is not configured.
+- **Trickplay thumbnails (MAR-044):** `trickplay_data` holds one row per media item (1:1) -- the sprite sheet JPEG path (relative to the configured `[trickplay] cache_dir`) and an inline JSON manifest mapping frame timestamp to grid position. CASCADE on the FK -- sprite data is derived from the file and meaningless without it. **Scans never feed trickplay (2026-08-25):** sprite generation is fed by **on-demand** (first `GET /items/:id/trickplay` 404s and kicks off background generation for the next request — the player polls every 5 s, 12 attempts, so the preview appears DURING the first watch) and the **manual admin pass** (`POST /api/v1/admin/trickplay/generate`, the "generate thumbnails now" action) — the DB is the durable queue (`trickplay_data` + probe freshness reconstruct the pending set), so a first scan stays probe/enrich-fast and never produces the old valueless partial generation. The freshness guard compares `source_mtime` against the source file's mtime, same pattern as probing. Generation reads `duration_seconds` from `media_technical_info` (must be probed first), computes frame count and grid layout, then spawns ffmpeg with the `fps` + `scale` + `tile` filter. The manifest is built mathematically from the generation parameters -- no separate manifest file. Generation is **polite and item-aware (2026-08-27, rebuilt on the shared queue 2026-11-29)**: while a transcode session is live the queue parks `trickplay` jobs without holding a slot, and defers queued sprites — EXCEPT for the item being watched, enqueued at `WATCHED_PRIORITY`, whose preview generates right away (one bounded decode alongside the encode is fine; on-demand generation provably runs during playback). An item with an active job is never enqueued again (active-scoped dedupe key), so repeated 404s never pile up duplicate full-file decodes. Configurable via `[trickplay]`: `cache_dir`, `interval_seconds` (default 10), `thumb_width`/`thumb_height` (320×180), `tile_columns` (10). Served via `GET /items/:id/trickplay` (manifest JSON) and `GET /items/:id/trickplay/sprite.jpg` (JPEG sprite with 24h cache). 404 when not generated, 503 when the service is not configured.
 - **Skip intro/credits markers (MAR-045):** `media_markers` holds one row per
   (item, kind, source) — `kind` is `intro` | `credits` | `chapter` (generic on
   purpose: `chapter` rows also feed MAR-070), `source` is `embedded` |
@@ -832,9 +853,10 @@ erDiagram
   (D-6: tolerant cross-episode fingerprint matching, ≥ 3 episodes, strict
   majority) fused per episode with the structural credits scan (D-11..D-17: a
   per-episode `blackdetect` run gated by length ≥ 25 s and end ≤ 120 s from
-  EOF — overlapping/contiguous intervals merge, else the longer wins). Runs in
-  `MarkerWorkerPool` (`markers.max_concurrent`), fed by one enqueue predicate
-  (D-10); pool status at `GET /api/v1/libraries/{id}/markers-status`, manual
+  EOF — overlapping/contiguous intervals merge, else the longer wins). Each
+  season is a `marker_analysis` job on the shared on-demand queue (ADR-088,
+  per-kind concurrency `markers.max_concurrent`) fed by one enqueue predicate
+  (D-10); status at `GET /api/v1/libraries/{id}/markers-status`, manual
   sweep at `POST /api/v1/admin/markers/analyze`. Feed model — exactly trickplay
   (2026-08-31): on-demand read-side self-heal (the first `GET /markers`
   enqueues the season; `analysis_status` drives the player's poll) + the
@@ -847,8 +869,8 @@ erDiagram
 - **Metadata visibility + duplicate resolution (ADR-083 / ADR-084, 2026-10-09):** `duplicate_resolutions` (schema above) persists a durable, undoable resolution per detected group. Listing presentability and duplicate-review behaviour are documented in `docs/features/admin-panel.md`.
 - **Review hardening (2026-08-15):** `sessions` gained an opaque `id` (TEXT PK, UUID) so the admin device list revokes by id -- the raw bearer token stays the UNIQUE token column, never serialized. `media_metadata` gained `idx_media_metadata_needs_review(needs_review, updated_at)` for the health page (the column alone was a full scan).
 - **Scheduled tasks (MAR-067, 2026-10-10, ADR-079):** `scheduled_tasks` holds every background task (stable `kind`, nullable `subject` scope ref, typed `ScheduleSpec` JSON, `enabled`, run stamps, persisted `consecutive_failures`; partial-unique per `(kind, subject)`), and `task_runs` is bounded run history. `SchedulerService` (in `services/ops/jobs/scheduler/engine.rs`) only schedules/dispatches to `JobExecutor`s in an `ExecutorRegistry`; a job is a declarative `Job` value (metadata + handler) and every built-in lives in `services/ops/jobs/scheduler/builtins.rs` — the single registration point (add a factory + one line in `builtin_jobs`). One 60 s `main.rs` tick replaced the ad-hoc loops (scan tick, image maintenance, download/HLS/remux cleanup, activity prune, subtitle warm, expired-session cleanup, database maintenance). Scans are `kind="scan"` (subject = library id) and the per-library schedule API is a view over them; the scan-only `scan_schedules` table is gone (no backfill). Admin CRUD lives at `/admin/scheduled-tasks` + `/admin/job-kinds`. Daily/Weekly evaluate in UTC.
-- **On-demand job queue (MAR-160, 2026-10-28, ADR-088):** one-off work is a persisted `jobs` row — status, priority/availability, verdict-`attempts` vs `interruptions`, active-scoped `dedupe_key`, numeric progress (`done`/`total`/`unit`/`rate`), `waiting_reason`, `cancel_requested` — with per-attempt history in `job_runs`. Both engines resolve the same `Job` catalog through one `ExecutorRegistry`: `JobContext` carries the run origin plus a `ProgressReporter`/`CancelToken` (scheduled runs receive inert values). `QueueService` (in `services/ops/jobs/queue/`) is event-driven — it wakes on enqueue/cancel/capacity or a computed next-availability instant and performs **no database work while the queue is empty** — and enforces the global `[jobs] max_concurrent` cap plus each kind's `QueuePolicy` (concurrency, priority, retries, timeout, politeness with grace, boot-recovery policy). Claims and terminal verdicts are guarded transitions, so a cancellation can never be overwritten; progress writes are throttled to 1/s on the low-priority lane. Ctrl-C/SIGTERM drains the queue (running work is requeued as an interruption); a hard kill is reconciled at boot (`attempts` undone, `interruptions` incremented, bounded by `max_interruptions`). Retry resets the same row and keeps `job_runs`. Admin surface: `/admin/jobs` (with a `/summary` counts endpoint) + the `/admin/queue` panel (live totals, status/kind filters, pagination, attempt history; item subjects resolve to their title); the queue emits no public events — progress and state live on the job row, and the admin panel polls the list (2 s while active), so job activity never reaches non-admin accounts. `[jobs] max_concurrent` (default 4) is the global guardrail; keeping an idle server free of queue I/O is a deliberate power-budget constraint.
-- **Downloads (MAR-161, 2026-10-28, ADR-088's first consumer):** two paths. `GET /items/{id}/download/original` serves the source file as an attachment through `serve_file` (Range-capable, no job, no cache, playability ignored) — authorization is the same item grant + parental ceiling as every read. A **prepared copy** is a `downloads` row created up front (rendition + provenance + an `estimated_bytes` reservation) plus a `download_transcode` job on the queue; the handler transcodes to `{id}.part.{ext}` (`ffmpeg -progress` → numeric progress, the resolved hardware encoder with a software fallback, `-threads` cap on software, optional burn-in) and renames on success, so a partial file is never servable. Admission (`duration × bitrate × 1.15`, floor 200 MiB) enforces a free-space floor, a global `max_cache_bytes` budget, a per-user cap over ready + reserved bytes, and re-checks the actual size at completion; `expires_at` is creation + TTL until ready, then `ready_at` + TTL. The row derives its user-facing state from the job (`queued`/`waiting`/`preparing`/`ready`/`failed`/`cancelled`; politeness parks the job without a worker). Dedupe is `user + item + rendition_hash`: an active job coalesces, a live ready artifact is reused. Delete cancels the job then removes artifact + row; retention sweeps expired rows (cancelling their jobs), crash orphans, stale `*.part.*` files and finished artifacts no row references, then evicts the oldest ready copies when `max_cache_bytes` is exceeded. `device_id`/`device_label`/`requested_session_id` are provenance snapshots, never gates. Admin: `/admin/downloads` + the Storage page; the queue panel shows live progress.
+- **On-demand job queue (MAR-160, 2026-10-28, ADR-088):** one-off work is a persisted `jobs` row — status, priority/availability, verdict-`attempts` vs `interruptions`, active-scoped `dedupe_key`, numeric progress (`done`/`total`/`unit`/`rate`), `waiting_reason`, `cancel_requested` — with per-attempt history in `job_runs`. Both engines resolve the same `Job` catalog through one `ExecutorRegistry`: `JobContext` carries the run origin plus a `ProgressReporter`/`CancelToken` (scheduled runs receive inert values). `QueueService` (in `services/ops/jobs/queue/`) is event-driven — it wakes on enqueue/cancel/capacity or a computed next-availability instant and performs **no database work while the queue is empty** — and enforces the global `[jobs] max_concurrent` cap plus each kind's `QueuePolicy` (concurrency, priority, retries, timeout, politeness with grace, boot-recovery policy). Claims and terminal verdicts are guarded transitions, so a cancellation can never be overwritten; progress writes are throttled to 1/s on the low-priority lane. Ctrl-C/SIGTERM drains the queue (running work is requeued as an interruption); a hard kill is reconciled at boot (`attempts` undone, `interruptions` incremented, bounded by `max_interruptions`). Retry resets the same row and keeps `job_runs`. Admin surface: `/admin/jobs` (with a `/summary` counts endpoint) + the `/admin/queue` panel (live totals, status/kind filters, pagination, attempt history; item subjects resolve to their title); the queue emits an admin-audience `job.updated` event (enqueue, claim, throttled ≤1/s progress, waiting/retry, cancel request, terminal verdict) that drives live invalidation, so job activity never reaches non-admin accounts while the admin panel keeps its 2 s/5 s poll only as an SSE fallback. The payload is payload-minimal — `job_id`, `kind`, `status`, `attempts`, `interruptions`, numeric `progress`, and `waiting_reason`, with no subject title/path or owner identity; job state itself still lives on the row. `[jobs] max_concurrent` (default 8) is the global guardrail. Four kinds are registered: `download_transcode`, `trickplay`, `marker_analysis` and `probe`; the three former bespoke pools are gone (2026-11-29). The politeness gate is evaluated against each kind's next claimable row, so item-aware kinds (trickplay, marker analysis) run the watched item during playback while deferring everything else. Keeping an idle server free of queue I/O is a deliberate power-budget constraint.
+- **Downloads (MAR-161, 2026-10-28, ADR-088's first consumer):** two paths. `GET /items/{id}/download/original` serves the source file as an attachment through `serve_file` (Range-capable, no job, no cache, playability ignored) — authorization is the same item grant + parental ceiling as every read. A **prepared copy** is a `downloads` row created up front (rendition + provenance + an `estimated_bytes` reservation) plus a `download_transcode` job on the queue; the handler transcodes to `{id}.part.{ext}` (`ffmpeg -progress` → numeric progress, the resolved hardware encoder with a software fallback, `-threads` cap on software, optional burn-in) and renames on success, so a partial file is never servable. Admission (`duration × bitrate × 1.15`, floor 200 MiB) enforces a free-space floor, a global `max_cache_bytes` budget, a per-user cap over ready + reserved bytes, and re-checks the actual size at completion; `expires_at` is creation + TTL until ready, then `ready_at` + TTL. The row derives its user-facing state from the job (`queued`/`waiting`/`preparing`/`ready`/`failed`/`cancelled`; politeness parks the job without a worker). Dedupe is `user + item + rendition_hash`: an active job coalesces, a live ready artifact is reused. Delete cancels the job then removes artifact + row; retention sweeps expired rows (cancelling their jobs), crash orphans, stale `*.part.*` files and finished artifacts no row references, then evicts the oldest ready copies when `max_cache_bytes` is exceeded. `device_id`/`device_label`/`requested_session_id` are provenance snapshots, never gates. Admin: `/admin/downloads` + the Storage page; the queue panel shows live progress. **Live user updates (2026-11-30):** `DownloadService` owns an `EventBus` and publishes `download.updated` to `EventAudience::User(owner)` — admission (`queued`/`waiting`), `preparing` (the same `ffmpeg -progress` ticks that feed the queue's 1/s persisted cursor are coalesced to one event per second, so there is no second high-frequency source), `ready` at the rename, `failed`/`cancelled` when the handler exits, and `cancelled` when retention/expiry/eviction/delete removes or invalidates the row. The payload is `download_id` + `status` + an optional API-shaped `progress` (`done`/`total`/`unit`/`rate`/`percent`) and optional `waiting_reason`/`file_size`/`error` — no media path and no account identity, so the per-viewer SSE filter alone decides delivery. The manager page invalidates `downloadKeys.all` on the hint (and on every reconnect) and keeps its 2 s/5 s refetch as a backstop only, not the primary update path; the admin downloads list is unchanged (30 s poll).
 - **Client devices (MAR-096, 2026-10-10):** `devices` groups the sessions from one browser/app installation so the device list shows one entry per device, not one per login. `sessions` gained `device_id` (nullable FK, `ON DELETE SET NULL`) and `last_seen_at`. A device is identified by a **server-issued opaque token** (`mariner_device` cookie / `X-Mariner-Device` header) minted on first login and reused thereafter; it is **not** an auth credential -- the session token still authenticates. The token is labelled from the User-Agent (a dependency-free internal parser) and may be renamed, merged into another device, or revoked (all scoped to the owning account). A login that reuses a device stamps its `last_seen_at` immediately; the request middleware otherwise touches it at most once per session per minute, off the request path (low-priority write lane), and rolls the stamp up to the device. A merge re-points the source's sessions at the target and flattens any device already merged into the source, so the target is always the terminal device; revoking a device deletes its sessions and the device row together with anything merged into it, so an emptied device never lingers. The web cannot identify a physical machine across browsers without fingerprinting, so per-browser identity + explicit merge is the deliberate design (ADR-077).
 - **Round-1 refinement (2026-08-16):** `SystemCounts` gained `movies` (present items in movie-type libraries) and `missing_metadata` (present items with no provider-metadata row); `LibraryStorage` gained `library_type` for the overview's per-type storage lines. The health report gained a `missing_metadata` bucket (media items / seasons / shows -- items with no `media_metadata` row, seasons with no name, shows with no poster). New admin-only metadata-resolve endpoints (`GET /admin/metadata/providers`, `POST /admin/metadata/{id}/search`, `POST /admin/metadata/{id}/apply`) drive the health page's manual re-match modal. `GET /libraries/detect-folders` takes an optional `?path=` that lists that folder's subdirectories. Share tokens gained a hard-delete route (`DELETE /share-tokens/{token}/purge`); revoke (`DELETE /share-tokens/{token}`) keeps the row, purge removes it.
 - **Hardware guardrail + fallback reporting (2026-08-23):** `HwAccel::validate` decodes a real H.264 clip (software libx264 encode → hwaccel decode with runtime flags) so stable GPU/driver decode failures fail the trickplay pipeline closed to software at boot (Part 1). `FfmpegTrickplayRunner` carries a shared `Arc<AtomicU8>` circuit-breaker: the first hwaccel failure — or a successful job exceeding `[trickplay] hwaccel_time_budget_secs` (default 60 s) — degrades trickplay to software for the rest of the run; a device-set change (via `hardware::device_fingerprint`) re-arms + re-validates (Part 2, incl. 2.2). The probe temp file lives in a private 0700 per-process dir with cleanup on all paths. The admin health check now also surfaces ignored filename-title fallback items (`media_metadata.provider = 'fallback'`) via `find_fallback_metadata` / `count_fallback_metadata`, a new `fallback` bucket in `MediaHealth`/`HealthReportResponse` (`HealthItemResponse.reason` is a typed `HealthReason` enum), and `SystemCounts.fallback_items` (Part 4). Web scan status already splits
@@ -941,6 +963,7 @@ sequenceDiagram
     Client->>Tower: HTTP request
     Tower->>Tower: CORS headers (permissive)
     Tower->>Tower: Trace (log method, path, status, duration)
+    Tower->>Tower: RED metrics (method, MatchedPath template, status, duration)
     Tower->>Router: Routed to /api/v1/*
 
     Router->>Handler: Extract State(Service) + Path/Query params
@@ -967,13 +990,71 @@ sequenceDiagram
 
 **Error propagation** is automatic -- handlers never construct HTTP responses manually. `ApiError` implements `From<ModelError>`, `From<ProviderError>`, `From<ScanError>`, `From<ConfigError>`, and `From<ServiceError>` (the latter decomposes to the wrapped `ModelError` mapping), so the `?` operator converts any internal error to the correct HTTP status code and JSON body. Adding a new error variant to any mapped type produces a **compile-time exhaustiveness error** in `ApiError::into_response()` -- missing mappings are caught before they reach production.
 
+**Inbound limits (R8):** the router pins three explicit bounds instead of relying on framework defaults. Request bodies are capped at 2 MiB by `DefaultBodyLimit` -- JSON/config payloads only, since media bytes always travel in responses, so Range/stream/HLS routes are unaffected and an oversized body is rejected with 413 while it is still arriving. The non-streaming sub-router carries a 30 s per-request timeout (tower-http; timed-out requests get 408). `GET /api/v1/events` admits at most 64 concurrent SSE subscribers: each stream holds a permit for its lifetime, and the next caller gets 503 with `Retry-After: 5`. The timeout wraps only the buffered sub-router; streaming, HLS, download, subtitle, backup and SSE modules are merged outside it, so no long-lived response can be cut off. Connection/header/rate limits stay the reverse proxy's job (see `docs/remote-access.md` §2.4).
+
+**Graceful shutdown (R1, 2026-11-29):** SIGTERM/Ctrl-C runs one ordered
+sequence, each stage bounded. (1) `QueueService::shutdown` stops claiming and
+cancels running handlers; a cancelled handler gets a bounded unwind window so
+it can stop its child instead of being dropped mid-run. (2) The root
+`ShutdownCoordinator` (`crates/core/src/shutdown.rs`) cancels a single
+`CancellationToken` observed by every long-lived media owner — HLS session
+tasks, remux runs, direct-transcode watchers — and awaits their registered
+tasks for `DEFAULT_SHUTDOWN_GRACE` (5 s); stragglers are aborted (dropping a
+`kill_on_drop` child). Every owner stops its ffmpeg/ffprobe child through
+`mariner_media::process::stop_child`: `SIGTERM`, a 2 s grace, then `SIGKILL`
+and a 1 s reap bound. A child stuck in uninterruptible `D` state on a hung
+mount is reported (`ChildStop::Unreaped`) and never awaited forever. (3) The
+`WriteActor` stops and drains, then (4) the WAL is checkpointed. Children do
+not write the database, but they run before the writer stops so no worker can
+enqueue new writes while the actor drains. New HLS/remux/direct-transcode work
+is refused (503 `the server is shutting down`) once the token fires, and HLS
+teardown skips its cache-dir unlink on the shutdown path (a hung mount must not
+eat the shutdown budget; TTL cleanup reclaims it). A second SIGTERM/SIGINT
+exits immediately. `docker-compose.yml`'s `init: true` reaps any orphaned
+descendant; the normal path leaves no child.
+
+**Crash-only startup reconciliation (R2, 2026-11-29):**
+`services/ops/reconciliation/` runs one pass before the listener is bound and
+emits a single structured `mariner::startup` report (counts + a capped error
+list, never an artifact). The database gate keeps `PRAGMA quick_check` and now
+also runs `PRAGMA wal_checkpoint(TRUNCATE)` on the main and events pools; the
+existing scan-pipeline `running → idle` reset and the queue's boot recovery are
+carried into the same report. Filesystem reconciliation is path-contained and
+bounded (`MAX_SWEEP_ENTRIES`): HLS session dirs are removed only when they are
+direct `UUID` children of the canonical `hls.cache_dir`, are past
+`hls.teardown_grace_seconds`, and are not held by a process; remux cache files
+follow the runtime policy — partials without `.done` past a 5-minute startup
+grace, completed files and `.done` markers past `remux.ttl_seconds`, `.failed`
+tombstones (plus their unusable partial) past the same 1-hour retry cadence
+`cleanup_expired` uses. Download `.part.{ext}` and image `*.tmp{pid}` temp
+files are swept with the same grace, symlinks are never followed, foreign names
+are never deleted, and an emptied remux item dir is removed with `remove_dir`
+(not recursively) so any survivor pins it. The HLS session map, remux in-flight
+map and party-room registry are explicitly cleared (all are process-local, so
+no entry may survive a restart). Orphan ffmpeg is attributed from `/proc` only
+when argv[0] is `ffmpeg` **and** an argument resolves inside an app-minted
+session/remux path as its **last** argument (the output path every spawn site
+builds); it is stopped with `SIGTERM`, then a bounded `SIGKILL`, and only then
+is its directory removed. An `ffmpeg` that merely reads a cached file (the path
+is an input), a system ffmpeg, another app's encoder, or an unreadable process
+holding a path is never signalled, and its path is protected from deletion.
+Known gap: children carry no app-owned
+pid/session marker, so attribution depends on the cache path appearing in argv;
+a second instance sharing cache roots is unsupported, and non-Linux platforms
+report `supported = false` (no `/proc`) while still applying the filesystem
+grace. Docker's `init: true` covers the container path.
+
 **OIDC SSO routes:**
 - `GET /api/v1/auth/oidc/login` -- Redirects to the OIDC provider's authorization endpoint; returns 503 if OIDC is not configured.
 - `GET /api/v1/auth/oidc/callback` -- Handles the callback: verifies the ID token, looks up or auto-provisions a user, creates a Mariner session, and redirects to `/`.
 
 **Services:** Application services in `crates/core/src/services/` each own one business capability per ADR-027, including `OidcService` which manages the OIDC Authorization Code flow (provider discovery, auth URL construction, callback verification, and user auto-provisioning).
 
-**Domain-event fan-out (MAR-048):** every publisher (scanner, enrichment, stream routes) emits events onto the shared `EventBus`. Four subscribers run in registration order: `LoggingSubscriber` (structured logs), `SseSubscriber` (serializes the event and pushes it onto a `tokio::sync::broadcast` channel, capacity 1024), `WebhookSubscriber` (queries enabled webhook configs for the event name and spawns one fire-and-forget delivery task per URL -- bounded retry: 3 retries, 1s → 4s → 16s backoff, then dropped), and `ActivityFeedSubscriber` (persists the serialized event into `activity_feed`; failures are logged, never propagated to the publisher). Subscribers are registered in `main.rs` **before** the enrichment service is constructed, because enrichment clones the bus and an earlier clone would miss later registrations. The SSE endpoint (`GET /api/v1/events`) subscribes one receiver per connected client to the broadcast channel; a client that lags beyond the buffer receives an `error` event and the stream closes (reconnect to resume). The broadcast channel is the shared real-time bridge that MAR-049 (party mode), MAR-058 (presence), and MAR-075 (Chromecast) build on. Watch-together rooms (MAR-049) use a **per-party channel instead** (`GET /api/v1/parties/{id}/events`, one `broadcast::Sender` per room) — membership-scoped at the server, so a room's control/sync events never reach non-members the way the global fan-out would; see [`docs/features/party-mode.md`](features/party-mode.md).
+**Domain-event fan-out (MAR-048):** every publisher (scanner, enrichment, stream routes) emits events onto the shared `EventBus`. Four subscribers run in registration order: `LoggingSubscriber` (structured logs), `SseSubscriber` (serializes the event into an `EventEnvelope` and pushes it onto a `tokio::sync::broadcast` channel, capacity 1024), `WebhookSubscriber` (queries enabled webhook configs for the event name and spawns one fire-and-forget delivery task per URL -- bounded retry: 3 retries, 1s → 4s → 16s backoff, then dropped), and `ActivityFeedSubscriber` (persists the serialized event into `activity_feed`; failures are logged, never propagated to the publisher). Subscribers are registered in `main.rs` **before** the enrichment service is constructed, because enrichment clones the bus and an earlier clone would miss later registrations.
+
+`GET /api/v1/events` is a **viewer-scoped** stream, not a raw fan-out: every `EventEnvelope` carries an `EventAudience` (`Admin`, `Authenticated`, `User(id)`, or `Party(id)`), and the route filters each event against the authenticated viewer. The default for a new event is `Admin`, so a new event cannot leak by accident; non-admins receive only `Authenticated` and their own `User(id)` events. A client that lags beyond the buffer receives an `error` event and the stream closes (reconnect and refetch the authoritative REST snapshot), and the stream admits at most 64 concurrent subscribers (8 per signed-in account) — each holds a permit until it ends, and the next caller gets 503 + `Retry-After: 5`. Events are invalidation hints, not durable history; the client refetches on every (re)connect.
+
+Watch-together rooms (MAR-049) use a **per-party channel instead** (`GET /api/v1/parties/{id}/events`, one `broadcast::Sender<EventEnvelope>` per room) — membership-scoped at the server, so a room's control/sync events never reach non-members. The party SSE connection is also the seat's liveness signal (connect arms the seat, close starts the 30 s grace). Presence hints (`party.created` / `party.ended`) ride the viewer stream with an `Authenticated` audience and deliberately omit the item id; the grant-filtered party list remains the source of item identity. See [`docs/api/events.md`](api/events.md), [`docs/features/party-mode.md`](features/party-mode.md), and ADR-106.
 
 **SPA static serving (MAR-074 / ADR-031):** the router serves the built web
 UI (`web/dist/`) at `/` with an index.html fallback so client-side routes
@@ -986,8 +1067,13 @@ workflow runs the Vite dev server instead, which proxies `/api` to the binary.
 **Appearance theme boot (MAR-149 / ADR-089):** appearance is one declarative
 package in `themes/*.json` (embedded in the binary with `include_str!`), not
 per-persona components. `ThemeRegistry` in
-`crates/core/src/services/theme/` resolves the `extends` chain and exposes the
-catalog plus the default package. `GET /api/v1/theme/boot.js` is a public,
+`crates/core/src/services/theme/` resolves every `extends` chain once at build
+time and stores each package as a precomputed `Arc<ResolvedTheme>`; built-in
+manifests are shared (`Vec<Arc<ThemeManifest>>`) rather than re-parsed on
+rebuild, and `resolve()` is a map lookup plus `Arc::clone`. `ThemeService`
+builds the catalog single-flight (concurrent cold misses share one rebuild) and
+caches the rendered boot script per `(resolved theme id, ProfileKind, engine
+state)`, bounded at packages × 3 personas and cleared by any mutation. `GET /api/v1/theme/boot.js` is a public,
 render-blocking, same-origin script linked before the SPA module in
 `web/index.html`; it sets every `--theme-*` custom property and the layout
 `data-*` roles on `<html>` before first paint, then exposes the manifest on
@@ -996,7 +1082,10 @@ render-blocking, same-origin script linked before the SPA module in
 a component. `GET /api/v1/themes` is the authenticated catalog. Uploaded
 packages live in `themes` and the single active selection plus kill switch in
 `theme_state`; admins import/activate/delete and toggle the engine through
-`/api/v1/admin/themes/*`, all writes through the WriteActor. Boot resolves
+`/api/v1/admin/themes/*`, all writes through the WriteActor. Deleting an upload
+also clears every `profiles.theme_id` that named it (WriteActor update), so the
+stale-selection fallback is never reached for a package that no longer exists.
+Boot resolves
 `profile.theme_id` first, then `profile.kind` to the `kid`/`grandparent`
 package, then the active package; a 1.5 s timeout falls back to the embedded
 default. Disabling the engine pins every viewer to that default. The optional
@@ -1008,6 +1097,79 @@ utoipa constant. `bin/gen-openapi.sh` runs `mariner --dump-openapi` to write
 `openapi/spec.json` (checked in); `web`'s `pnpm run codegen` regenerates
 `web/src/types/api.ts` from it. Both files are committed and regenerated on
 any API surface change.
+
+**Prometheus metrics (O1):** `GET /api/v1/metrics` serves the Prometheus text
+exposition (`text/plain; version=0.0.4`) from a single registry in
+`AppState` (`mariner_core::metrics::Metrics`). It is **admin-gated**
+(`require_admin`, so 401 anonymous / 403 non-admin): the exposition reveals
+deployment shape, and a container behind a reverse proxy cannot rely on a
+loopback-only check. The endpoint is always on — there is no `[metrics]`
+config section. Metric set:
+
+| Metric | Type | Labels / source |
+|---|---|---|
+| `mariner_http_requests_total` | counter | `method`, `route` (Axum `MatchedPath` template, **never** the raw path), `status` |
+| `mariner_http_request_duration_seconds` | histogram | `method`, `route` |
+| `mariner_process_uptime_seconds` | gauge | process start (`SystemService`) |
+| `mariner_process_resident_memory_bytes` | gauge | `/proc/self/statm` (Linux) |
+| `mariner_process_open_fds` | gauge | `/proc/self/fd` (Linux) |
+| `mariner_db_pool_connections` | gauge | `state` = `size` / `idle` / `acquired` |
+| `mariner_hls_active_sessions` | gauge | `HlsService::active_sessions` |
+| `mariner_job_queue_depth` | gauge | `status` = `queued` / `waiting` / `running` |
+| `mariner_build_info` | gauge | `version`; value is always 1 |
+
+Labels are bounded by construction: extension HTTP methods collapse to
+`OTHER`, routes are matched templates, and no token, session id, item id, or
+share token can become a label. Runtime gauges are sampled on each scrape
+(the accessors own the truth, so there is no second copy to drift).
+Deliberately **not** reported yet because no cheap accessor exists: write-actor
+lane high-water, provider latency, cache hit/miss, SSE subscriber count, party
+room count, and mount health — report the gap rather than invent a counter.
+
+**OpenTelemetry traces (optional `telemetry` feature):** a feature build can
+export one server span per HTTP request over OTLP/HTTP, with the route
+template, method, status code, and trace/span ids (also attached to the
+structured request log lines). An inbound W3C `traceparent` becomes the span's
+remote parent. The feature is **off by default**: the OTel crates are optional
+dependencies, so the default build neither compiles nor links them, and CI
+asserts the default dependency tree is OTel-free. Configuration is the
+startup-only `[telemetry]` section (`enabled`, `otlp_endpoint`,
+`service_name`, `sample_ratio`); batch buffering is bounded. Database and
+ffmpeg child work are not spanned yet, and exemplars/OpenMetrics are out of
+scope. Full contract: [`docs/telemetry.md`](telemetry.md).
+
+**Active playback-session diagnostics (O5):** `GET /api/v1/admin/sessions` is
+the admin's "what is this session doing, and why?" read-only surface
+(`require_admin`: 401 anonymous / 403 non-admin). It reports the sessions the
+process actually owns, most recent activity first, capped at 50 rows
+(`total`/`truncated` report the full covered count). Per session: the item id
+plus catalogue names (title, episode's show title, library display name —
+never a filesystem path), the requesting scope (`user` with account name,
+`party` with room id, `guest`, or `untracked`), the serving `plan`/`reason`
+(`hls` + `player_requested_adaptive_hls` or `party_room_adaptive_hls`;
+`remux` + `container_not_directly_playable`), the transcode pid, paused state,
+attached reader count, permits held (concurrency slot + segment-reader
+permits), `.ts` segments served, the source mtime/size revision, the playback
+anchor, the ladder tier names, and absolute start/last-activity stamps.
+Guest sessions report only that they are guest sessions — the share token
+never reaches the response, and no credential material is loaded (usernames
+come from a password-free identity projection).
+
+The covered set is honest rather than aspirational, and the response's
+`coverage` block states it: live HLS sessions (read from the session registry
+via `HlsService::session_snapshots`) and in-flight remux jobs (read from the
+remux in-flight map via `RemuxService::in_flight_snapshots`, keyed back to
+item/source/anchor). Direct play and HTTP `/stream` transcodes are stateless
+request/response streams with no server-side session registry, so they are
+**not** listed; offline downloads are persisted rows with their own admin
+surface (`GET /api/v1/admin/downloads`) and are excluded rather than
+duplicated. The diagnostics service
+(`services/ops/session_diagnostics.rs`) copies registry facts, batches its
+catalogue lookups (items, metadata, seasons, shows, libraries, identities —
+one query per dimension, never per session), writes nothing, and starts no
+background task. The one added hot-path cost is the `segments_served`
+counter: an in-memory `saturating_add` inside the registry lock that
+`note_segment_request` already takes for a `.ts` request.
 
 ---
 
@@ -1119,8 +1281,8 @@ Key architectural decisions:
 - **Trickplay sprite generation (MAR-044, pool architecture):** trickplay is
   **not part of the enrichment pipeline at all** (2026-08-25 — the old
   enrichment-phase generation and its `EnrichmentReport` counters are gone).
-  A `TrickplayService` + `TrickplayWorkerPool` runs independently: scans never
-  feed it; generation is fed by **on-demand** (a 404 on
+  A `TrickplayService` submits `trickplay` jobs to the shared queue (ADR-088);
+  scans never feed it; generation is fed by **on-demand** (a 404 on
   `GET /items/:id/trickplay` kicks off background generation for the next
   request) and the **manual admin pass** (`POST /api/v1/admin/trickplay/generate`).
   Generation reads `duration_seconds` from `media_technical_info` (must be
@@ -1128,11 +1290,12 @@ Key architectural decisions:
   produce a JPEG sprite sheet, and stores the result in `trickplay_data` with
   an inline JSON manifest. A freshness guard compares source mtime against the
   stored `source_mtime` — unchanged files skip generation on re-runs. The pool
-  is bounded (`4× max_concurrent` channel, semaphore-gated jobs), never blocks
-  its producers (`try_enqueue` drops on a full channel), and is **polite and
-  item-aware (2026-08-27)**: while a transcode session is live, workers park
-  (250 ms poll) and defer queued sprites — except for the item being watched,
-  whose preview generates right away — so background thumbnails never
+  is bounded by the per-kind concurrency and the global `[jobs]` cap, never
+  blocks its producers (a full queue drops the sweep's overflow), and is
+  **polite and item-aware (2026-08-27, rebuilt on the queue 2026-11-29)**:
+  while a transcode session is live the queue parks the kind — except for the
+  item being watched, enqueued at `WATCHED_PRIORITY`, whose preview generates
+  right away — so background thumbnails never
   compete with playback for the GPU. When configured, the service is injected
   into `AppState` (for the API serve endpoints + the admin generate route).
 - **Batch write optimisation (2026-08-01):** Genre, cast, and crew write helpers
@@ -1216,10 +1379,10 @@ flowchart TD
 **Scan orchestration (MAR-101):** the scan pipeline is started through
 `ScanOrchestratorService` (core) — it validates the library, sets
 `scan_status = scanning`, then runs the filesystem walk. After the walk,
-items are enqueued into independent background worker pools —
-`EnrichmentWorkerPool` (metacore), `ProbeWorkerPool` (ffprobe), and
-`TrickplayWorkerPool` (ffmpeg sprites) — and the scan completes immediately.
-Each pool has its own concurrency and publishes SSE progress events.
+items are enqueued into the enrichment worker pool (metacore) and the shared
+on-demand queue (ffprobe `probe` jobs); trickplay is never scan-fed. The scan
+completes immediately, and each stage keeps its own concurrency and publishes
+SSE progress events.
 Cancellation is
 cooperative (`Arc<AtomicBool>` checked at phase boundaries and inside the
 enrichment loop; a cancelled pipeline still emits `scan.completed` with the
@@ -1237,6 +1400,45 @@ rejected with 409 while any pool (enrichment, probe) is still
 active, and scan-driven enrichment is change-aware (new/changed items only,
 after the first completed run) so permanent provider failures are never
 replayed on unchanged re-scans (see `docs/plans/scan-pipeline-status.md`).
+
+**Library mount health (R9):** a hung NAS/SMB mount is bounded by a
+per-library circuit breaker (`MountHealth`, `services::catalog::mount_health`)
+rather than a larger blocking pool. `spawn_blocking` stops a synchronous
+`stat`/`getdents` from stalling the async worker, but `timeout()` cannot
+cancel the syscall, so a dead mount would still pin one blocking-pool thread
+per request. The registry holds `Healthy | Degraded | Offline` per library with
+the cached error, last probe, and next probe; probes are capped at one per
+library and two globally (semaphores) with a 2 s timeout, and a timed-out
+probe keeps its slot until the underlying syscall really ends. Library
+listings (`BrowseService::list_library_entries*`) call `ensure_available` and
+return `503 service_unavailable` when the circuit is open — they never serve a
+silent empty page — and a scan trigger probes once before walking (also 503).
+`ensure_available` is cache-only: it never probes per request. A failed probe
+opens the circuit and schedules a background retry with exponential backoff
+(5 s → 5 min); a successful retry closes it and logs the recovery. A 15 s
+binary-level tick re-probes due libraries, bounded by the same semaphores. The
+admin diagnostics route `GET /api/v1/admin/library-mounts` exposes
+state/last error/next probe. The R5 acceptance gate is still a FUSE-based hung
+mount (a kernel-blocked directory operation with every other library staying
+responsive); the shipped tests use an injected fake probe and do not fake that
+chaos run. The first deterministic chaos slice — shutdown reaping, fake-ffmpeg
+SIGKILL tombstoning, source unlink, stalled-reader isolation, write-burst
+backpressure, and a 20-disconnect fd/task check — lives in
+`crates/mariner-chaos` and is documented in `docs/chaos.md`; it is a
+manual/scheduled tool, not a blocking PR gate, and the FUSE run remains the R5
+acceptance gate.
+
+**Library write safety (ADR-105):** with default config, scan, probe, and
+enrichment never create, modify, delete, or chmod anything under a library
+root — all state goes to the database or a server-owned cache directory
+resolved from config. Any future library write (NFO export is the first
+candidate) is opt-in, canonicalized, root-contained, and restricted to the
+item's own directory; `mariner_providers::export` stays a public API with no
+production caller until that contract has tests. The property is checked by
+`crates/core/src/library_write_safety_tests.rs`, which runs the default
+scan → probe → NFO-enrichment pipeline against a `0o555` root and asserts a
+full tree snapshot is unchanged, and by
+`scripts/adr/guards/adr-105.sh`.
 
 ---
 
@@ -1303,7 +1505,7 @@ Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the li
 | `thumb_height` | `u32` | `180` | Thumbnail height; env `MARINER_TRICKPLAY__THUMB_HEIGHT` |
 | `tile_columns` | `u32` | `10` | Thumbnails per row in the sprite grid; env `MARINER_TRICKPLAY__TILE_COLUMNS` |
 | `jpeg_quality` | `u32` | `3` | ffmpeg `-q:v` value (2–31, lower = better); env `MARINER_TRICKPLAY__JPEG_QUALITY` |
-| `max_concurrent` | `usize` | `2` | Parallel ffmpeg jobs in the worker pool; env `MARINER_TRICKPLAY__MAX_CONCURRENT` |
+| `max_concurrent` | `usize` | `2` | Per-kind concurrency for `trickplay` queue jobs; env `MARINER_TRICKPLAY__MAX_CONCURRENT` |
 | `ffmpeg_threads` | `u32` | `0` | ffmpeg `-threads` per job; 0 = auto = cores ÷ max_concurrent capped at 4, so a wide pool can't oversubscribe the CPU; env `MARINER_TRICKPLAY__FFMPEG_THREADS` |
 | `filter_threads` | `u32` | `0` | ffmpeg `-filter_threads` per job; 0 = auto (same division); env `MARINER_TRICKPLAY__FILTER_THREADS` |
 | `enabled` | `bool` | `true` | Global trickplay on/off; env `MARINER_TRICKPLAY__ENABLED` |
@@ -1490,6 +1692,7 @@ graph TD
 | `HlsServiceError::UnsupportedEncoder` | 422 | `unprocessable_entity` |
 | `HlsServiceError::Busy` (another HLS session holds the single transcode slot) | 503 | `service_unavailable` |
 | `HlsServiceError::SessionNotFound` (unknown session, or one owned by another user) | 404 | `not_found` |
+| `HlsServiceError::SourceUnavailable` (the source vanished between metadata resolution and the session start) | 404 | `not_found` |
 | `HlsServiceError::Stream` (item/file resolution — same mapping as the direct-stream route: not found/grant/restriction → 404, DB → 500) | 404/500 | `not_found` / `internal` |
 | `HlsServiceError::Playback` (playback-row write after the transcode started; the session is ended before this surfaces) | 404/500 | `not_found` / `internal` |
 | `ScanOrchestratorError::Busy` (background enrichment/probe/trickplay still active) | 409 | `conflict` |
@@ -1619,6 +1822,30 @@ submodule tree; plus the
 `activity_feed` append-only table). Callers never write SQL themselves and
 never reach into another table's module.
 
+**Compile-time checked SQL (ADR-003):** static repository SQL is macro-checked
+with `sqlx::query!` / `query_as!` / `query_scalar!`; the macros compile against
+the checked-in `.sqlx/` offline metadata (`SQLX_OFFLINE=true` is the default via
+`.cargo/config.toml`, so no live database is needed to build, lint or test).
+`migrations/` is the reference schema: the cache is generated from a database
+built only from it, and the `sqlx-offline` gate
+(`scripts/verify/sqlx-offline.sh`) fails when the cache is stale. Regenerate
+after changing a macro's SQL text or a migration:
+
+```sh
+cargo sqlx database setup --database-url sqlite:///tmp/mariner-sqlx-prepare.db
+cargo sqlx prepare --workspace --database-url sqlite:///tmp/mariner-sqlx-prepare.db \
+  -- --all-targets
+```
+
+The conversion is incremental: the first slice covers the library
+`find_by_id`/`find_all`/`count` queries plus `media_item::find_by_id` and
+`user::find_by_id`; other static queries keep running as raw `query*` calls and
+move over as they are touched. **Dynamic SQL stays raw and audited permanently**
+— the browse compiler (`browse_query/`), filter/sort builders, `IN (...)`
+expansion, and the write-actor templates compose SQL at runtime, which macros
+cannot express. Those are the only sanctioned runtime-SQL sites; do not add new
+ones for queries whose shape is known at compile time.
+
 **MAR-024 additions:** New repository functions for the enrichment pipeline:
 - `tv_show::find_by_title_and_library(pool, title, library_id)` -- upsert-or-insert pattern
 - `tv_season::find_by_show_id_and_season_number(pool, show_id, season_number)` -- dedup check
@@ -1714,11 +1941,12 @@ build order.
 | Gap | Deferred to | Why |
 |-----|-------------|-----|
 | Multi-root libraries (one library spanning several paths) | MAR-101 follow-up | Libraries have a single `path`; the detect-folders probe suggests one root per library |
+| Library mount circuit breaker validation | R5 | R9 ships the state machine, bounded probes, backoff retry, and 503 wiring, unit-tested with an injected fake probe; a FUSE-based hung mount — a kernel-blocked directory op while every other library keeps serving — is still the R5 acceptance gate |
 | Library path migration / move | MAR-072 | P11.9; paths lock once a library has content (409, MAR-101) |
 | Path scrubbing for scan events | Not yet assigned | SSE walk-progress carries raw filesystem paths — no PII scrubbing yet |
 | FTS5 full-text search | MAR-114 (shipped) | Ranked `search_index` FTS5 search over effective titles/overviews shipped with bm25 ordering, prefix tokens, diacritic folding, and a bounded fuzzy "did you mean" fallback (ADR-081) |
 | Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer -- direct play when compatible, transcode when not; the unified `[hardware.encoding]` config selects the driver (by detected-device id), an init probe verifies it at startup (fail-closed to software), and the ladder tries hardware-then-software per session (wired 2026-08-17, unified `[hardware]` section 2026-08-22, encode/decode split 2026-08-27). **Direct Stream (2026-08-29, WI-5/MAR-119):** the `/stream` decision is now three-way — direct play → mkv→fMP4 remux (`-c copy`, no re-encode; the `[remux]` cache) → transcode — so h264/hevc-in-mkv sources stop transcoding purely because of the container |
-| HLS adaptive-bitrate | MAR-031 (shipped) | Fixed 1080p/720p/480p ladder, TTL-based segment cleanup, single-ffmpeg multi-rendition transcode. Software x264 encodes at the `veryfast` preset so the first segment lands in seconds; the client polls the master playlist until it appears (hls.js never retries 4xx), shows a warm-up state meanwhile, and sends a 30s keepalive. Sessions are reaped when idle (180s) and the single transcode slot is held for the session's life; the client explicitly ends its session on leave (`DELETE /api/v1/hls/{session_id}`, sent on unmount and pagehide with `keepalive`) so an abandoned transcode can't block the next playback attempt — the slot frees instantly instead of waiting out the idle window. **Position-aware transcoding (2026-08-18):** `GET /items/{id}/hls?start_seconds=N` starts the lazy transcode at N (ffmpeg `-ss` input seek), so resume and far seeks begin at the right part of the file instead of clamping to the live edge; the session response carries the probed `duration_seconds` (the UI's real seek-bar/timer total, never the growing window) and `start_seconds`. The player treats the growing playlist as VOD (`startPosition: 0`), re-mints the session at the target when a seek lands beyond the transcoded window, and keeps playback alive in a mini-player while the rest of the app is browsed. Subtitle track selection + "Off" persist without re-selecting the default. **Direct play by default + concurrency (2026-08-18):** the player probes the browser's `canPlayType` against the probed container/codecs and streams the file natively via `/api/v1/items/{id}/stream` (Range) when supported — HLS only when the browser can't play the source, decided entirely under the hood (one play path, no user choice). HLS sessions are capped by `[hls] max_concurrent_sessions` (default 1, admin-settable) **and** per user by `[hls] max_sessions_per_user` (default 1) — a single user's tabs/devices can't hold every global transcode slot (each client sends a `client_session_id` per-tab/device identity): starting a session cancels only that client's previous session before waiting for the slot (quick back/forward navigation can't stall on its own teardown; other tabs/devices keep theirs under the cap), and the client retries a 503 `service_unavailable` with backoff instead of failing outright |
+| HLS adaptive-bitrate | MAR-031 (shipped) | Fixed 1080p/720p/480p ladder, TTL-based segment cleanup, single-ffmpeg multi-rendition transcode. Software x264 encodes at the `veryfast` preset so the first segment lands in seconds; the client polls the master playlist until it appears (hls.js never retries 4xx), shows a warm-up state meanwhile, and sends a 30s keepalive. Sessions are reaped when idle (180s) and the single transcode slot is held for the session's life; the client explicitly ends its session on leave (`DELETE /api/v1/hls/{session_id}`, sent on unmount and pagehide with `keepalive`) so an abandoned transcode can't block the next playback attempt — the slot frees instantly instead of waiting out the idle window. **Session-lifecycle hardening (R3):** a producer is shared by a refcount keyed on `(item, source mtime+size, start, ladder, audio mode, output codec)` — a second client on the same key attaches and replays the current playlist instead of spawning a second ffmpeg, and the producer stops when the last reader detaches (3 s grace) rather than at the 180 s idle timeout; the session task re-fingerprints the source every 5 s and fails the session on a replaced/removed file; `.ts` files are served only once closed (muxer `temp_file` + tier-playlist reference), at most 4 segment bodies stream concurrently per session, and a body the client stops draining is aborted after 10 s. Reader leases are bounded per producer (32) and per account (8); at either cap the table replaces only that account’s oldest lease, and a full table of other accounts refuses the attach rather than evicting another viewer. **Position-aware transcoding (2026-08-18):** `GET /items/{id}/hls?start_seconds=N` starts the lazy transcode at N (ffmpeg `-ss` input seek), so resume and far seeks begin at the right part of the file instead of clamping to the live edge; the session response carries the probed `duration_seconds` (the UI's real seek-bar/timer total, never the growing window) and `start_seconds`. The player treats the growing playlist as VOD (`startPosition: 0`), re-mints the session at the target when a seek lands beyond the transcoded window, and keeps playback alive in a mini-player while the rest of the app is browsed. Subtitle track selection + "Off" persist without re-selecting the default. **Direct play by default + concurrency (2026-08-18):** the player probes the browser's `canPlayType` against the probed container/codecs and streams the file natively via `/api/v1/items/{id}/stream` (Range) when supported — HLS only when the browser can't play the source, decided entirely under the hood (one play path, no user choice). HLS sessions are capped by `[hls] max_concurrent_sessions` (default 1, admin-settable) **and** per user by `[hls] max_sessions_per_user` (default 1) — a single user's tabs/devices can't hold every global transcode slot (each client sends a `client_session_id` per-tab/device identity): starting a session cancels only that client's previous session before waiting for the slot (quick back/forward navigation can't stall on its own teardown; other tabs/devices keep theirs under the cap), and the client retries a 503 `service_unavailable` with backoff instead of failing outright |
 | Subtitle extraction | MAR-030 (shipped) / MAR-031 | Discovery + on-demand extraction + WebVTT conversion shipped (MAR-030); HLS track-selection UI shipped with the player (M10, 2026-08-17) |
 | Idle RAM measurement | MAR-043 (descoped) | Scanner throughput measured; RSS deferred. Benchmark-suite task descoped -- revisit when a production workload exists |
 | Remote access | MAR-035 (shipped) | TLS, trusted proxies, forwarded headers, reverse proxy docs shipped |
@@ -1744,7 +1972,7 @@ in their own docs:
 | Remote access / TLS / proxies | [`docs/remote-access.md`](remote-access.md) -- decision tree, TLS config, reverse-proxy + Cloudflare Tunnel walkthroughs |
 | Parental controls (MAR-034) | [`docs/features/parental-controls.md`](features/parental-controls.md) -- rating ordering, enforcement surfaces, PIN override |
 | Guest sharing (MAR-036) | [`docs/features/guest-sharing.md`](features/guest-sharing.md) -- token model, scope resolution, lifecycle |
-| Trickplay thumbnails (MAR-044) | [`docs/features/trickplay.md`](features/trickplay.md) -- worker pool, hwaccel, domain events, status endpoint |
+| Trickplay thumbnails (MAR-044) | [`docs/features/trickplay.md`](features/trickplay.md) -- queue jobs, hwaccel, domain events, status endpoint |
 | Skip intro/credits markers (MAR-045) | [`docs/features/markers.md`](features/markers.md) -- three marker sources, audio consensus fused with per-episode structural credits, player pill, config; full design in `docs/plans/mar-045-skip-intro-credits.md` |
 | Watch-together party mode (MAR-049) | [`docs/features/party-mode.md`](features/party-mode.md) -- the in-memory room model, the server-authoritative sync protocol, the HLS ownership change, join/leave/grace semantics |
 | Deployment (Docker / single binary) | [`docs/deployment.md`](deployment.md) -- the two distribution paths and the ffmpeg decision |

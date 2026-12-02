@@ -351,7 +351,7 @@ pub async fn find_by_names(
     }
     use sqlx::QueryBuilder;
     let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT id, name, provider_id, headshot_url, created_at, updated_at FROM people WHERE name IN ("
+        "SELECT id, name, provider_id, headshot_url, created_at, updated_at FROM people WHERE name IN (",
     );
     let mut separated = qb.separated(",");
     for name in names {

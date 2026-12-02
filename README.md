@@ -151,7 +151,8 @@ Two distribution paths, one server:
 - **Single binary** -- static tarball, ffmpeg is your install.
 
 Full guide (config reference, volumes, hardware transcoding, release
-builds, checksums, the ffmpeg licensing decision):
+builds, checksums, SBOMs + keyless signatures, the ffmpeg licensing
+decision):
 → **[docs/deployment.md](docs/deployment.md)**
 
 Need it reachable outside your network? Reverse proxy (Caddy/nginx/
@@ -165,6 +166,7 @@ Once the server is running:
 | Endpoint | Description |
 |---|---|
 | `GET /api/v1/health` | Health check -- returns `{"status": "ok"}` |
+| `GET /api/v1/metrics` | Prometheus exposition (admin session required) |
 | `GET /api/v1/openapi.json` | OpenAPI 3.1.0 spec (auto-generated from route annotations) |
 | `GET /api/v1/docs` | Interactive API browser (Scalar UI) |
 

@@ -209,7 +209,7 @@ impl WriteActor {
 
 #[cfg(test)]
 mod tests {
-    use super::{capped_chapter_title, MAX_CHAPTER_TITLE_CHARS};
+    use super::{MAX_CHAPTER_TITLE_CHARS, capped_chapter_title};
 
     #[test]
     fn chapter_title_is_capped_at_the_character_limit() {

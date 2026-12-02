@@ -23,10 +23,12 @@
 //! when called from async contexts.
 
 use std::path::Path;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Deserialize;
 use thiserror::Error;
+use tokio_util::sync::CancellationToken;
 
 /// The ffprobe binary name resolved from `PATH` by default.
 pub const FFPROBE: &str = "ffprobe";
@@ -44,6 +46,23 @@ pub const FFPROBE: &str = "ffprobe";
 pub trait ProbeRunner: Send + Sync {
     /// Probe `path` and return the parsed technical info.
     async fn probe(&self, path: &Path) -> Result<ProbedTechnicalInfo, ProbeError>;
+
+    /// Time-bounded, cancellable probe used by the probe service.
+    ///
+    /// The default implementation ignores both hints and delegates to
+    /// [`probe`](Self::probe) — correct for injected test doubles, which
+    /// return immediately. The real runner overrides it so a shutdown or a
+    /// timeout stops its `ffprobe` child with a bounded `SIGTERM`→`SIGKILL`
+    /// and reaps it, instead of relying on `kill_on_drop` when the future is
+    /// dropped.
+    async fn probe_managed(
+        &self,
+        path: &Path,
+        _cancel: &CancellationToken,
+        _timeout: Duration,
+    ) -> Result<ProbedTechnicalInfo, ProbeError> {
+        self.probe(path).await
+    }
 }
 
 /// Default [`ProbeRunner`]: resolves `ffprobe` from `PATH`.
@@ -54,6 +73,15 @@ pub struct FfprobeRunner;
 impl ProbeRunner for FfprobeRunner {
     async fn probe(&self, path: &Path) -> Result<ProbedTechnicalInfo, ProbeError> {
         probe_file(path).await
+    }
+
+    async fn probe_managed(
+        &self,
+        path: &Path,
+        cancel: &CancellationToken,
+        timeout: Duration,
+    ) -> Result<ProbedTechnicalInfo, ProbeError> {
+        probe_file_managed(Path::new(FFPROBE), path, cancel, timeout).await
     }
 }
 
@@ -86,6 +114,7 @@ impl ProbedChapterExt for ProbedChapter {
 
 /// Errors that can occur when probing a media file with ffprobe.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ProbeError {
     /// The ffprobe executable could not be spawned (missing, not on PATH, …).
     #[error("ffprobe executable not found: {0}")]
@@ -104,6 +133,14 @@ pub enum ProbeError {
     /// ffprobe succeeded but its output is not valid JSON.
     #[error("ffprobe output is not valid JSON: {0}")]
     InvalidJson(String),
+
+    /// The probe exceeded its time budget (a hung mount or a corrupt file).
+    #[error("ffprobe timed out after {0:?}")]
+    TimedOut(Duration),
+
+    /// The probe was cancelled by shutdown.
+    #[error("ffprobe probe cancelled")]
+    Cancelled,
 }
 
 // ---------------------------------------------------------------------------
@@ -113,6 +150,118 @@ pub enum ProbeError {
 /// Probe a media file with `ffprobe` resolved from `PATH`.
 pub async fn probe_file(path: &Path) -> Result<ProbedTechnicalInfo, ProbeError> {
     probe_file_with_ffprobe(Path::new(FFPROBE), path).await
+}
+
+/// Probe with a bounded run and a cancellation signal (R1).
+///
+/// The child is spawned explicitly (instead of `Command::output`) so the
+/// shutdown path can stop it with `SIGTERM` → bounded `SIGKILL` and reap it;
+/// the two pipes are drained concurrently so a verbose stderr can never
+/// deadlock ffprobe.
+pub async fn probe_file_managed(
+    ffprobe_path: &Path,
+    path: &Path,
+    cancel: &CancellationToken,
+    timeout_budget: Duration,
+) -> Result<ProbedTechnicalInfo, ProbeError> {
+    let mut cmd = tokio::process::Command::new(ffprobe_path);
+    cmd.args([
+        "-v",
+        "error",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+        "-show_chapters",
+    ])
+    .arg(path)
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .kill_on_drop(true);
+
+    let mut child = cmd.spawn().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            ProbeError::FfprobeNotFound(ffprobe_path.display().to_string())
+        }
+        _ => ProbeError::FfprobeFailed {
+            status: "spawn error".to_string(),
+            stderr: e.to_string(),
+        },
+    })?;
+
+    let stdout_task = tokio::spawn(read_pipe(child.stdout.take()));
+    let stderr_task = tokio::spawn(read_pipe(child.stderr.take()));
+
+    enum Outcome {
+        Exited(std::io::Result<std::process::ExitStatus>),
+        Cancelled,
+        TimedOut,
+    }
+    let outcome = tokio::select! {
+        status = child.wait() => Outcome::Exited(status),
+        _ = cancel.cancelled() => Outcome::Cancelled,
+        _ = tokio::time::sleep(timeout_budget) => Outcome::TimedOut,
+    };
+
+    let status = match outcome {
+        Outcome::Exited(Ok(status)) => status,
+        Outcome::Exited(Err(error)) => {
+            return Err(ProbeError::FfprobeFailed {
+                status: "wait error".to_string(),
+                stderr: error.to_string(),
+            });
+        }
+        Outcome::Cancelled => {
+            stop_and_drain(&mut child, stdout_task, stderr_task).await;
+            return Err(ProbeError::Cancelled);
+        }
+        Outcome::TimedOut => {
+            stop_and_drain(&mut child, stdout_task, stderr_task).await;
+            return Err(ProbeError::TimedOut(timeout_budget));
+        }
+    };
+
+    let stdout = stdout_task.await.unwrap_or_default();
+    let stderr = stderr_task.await.unwrap_or_default();
+
+    if !status.success() {
+        return Err(ProbeError::FfprobeFailed {
+            status: status.to_string(),
+            stderr: String::from_utf8_lossy(&stderr).trim().to_string(),
+        });
+    }
+
+    parse_ffprobe_json(&String::from_utf8_lossy(&stdout))
+}
+
+/// Stop an interrupted probe child and wait for its pipe-drain tasks.
+async fn stop_and_drain(
+    child: &mut tokio::process::Child,
+    stdout_task: tokio::task::JoinHandle<Vec<u8>>,
+    stderr_task: tokio::task::JoinHandle<Vec<u8>>,
+) {
+    let stopped = crate::process::stop_child(child, crate::process::DEFAULT_STOP_POLICY).await;
+    let _ = stdout_task.await;
+    let _ = stderr_task.await;
+    if !stopped.is_reaped() {
+        tracing::warn!(
+            outcome = ?stopped,
+            "ffprobe child could not be reaped during cancellation"
+        );
+    }
+}
+
+/// Drain one child pipe to EOF (off the caller's task).
+async fn read_pipe<R>(pipe: Option<R>) -> Vec<u8>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let mut bytes = Vec::new();
+    if let Some(mut pipe) = pipe {
+        let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut bytes).await;
+    }
+    bytes
 }
 
 /// Measure the duration of the file's FIRST video stream (seconds) — the
@@ -148,6 +297,9 @@ pub async fn video_stream_duration_with_ffprobe(ffprobe_path: &Path, path: &Path
                 "v:0",
             ])
             .arg(path)
+            // If the timeout fires, the output future is dropped: make the
+            // child die with it instead of surviving the session start.
+            .kill_on_drop(true)
             .output(),
     )
     .await
@@ -743,5 +895,98 @@ mod tests {
             chapter(0.0, Some(90.0), Some("MAIN TITLE")).classify(),
             Some(MarkerKind::Intro)
         );
+    }
+
+    /// R1: a probe interrupted by shutdown stops its ffprobe child with a
+    /// bounded SIGTERM→SIGKILL and reaps it.
+    #[tokio::test]
+    async fn managed_probe_stops_and_reaps_the_child_on_cancel() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pid_file = dir.path().join("pid");
+        let script = write_fake_ffprobe(
+            dir.path(),
+            &format!(
+                "echo $$ > {}\ntrap '' TERM\nwhile :; do sleep 0.05; done",
+                pid_file.display()
+            ),
+        );
+        let source = dir.path().join("movie.mkv");
+        tokio::fs::write(&source, b"x").await.expect("fixture");
+
+        let cancel = CancellationToken::new();
+        let probe_cancel = cancel.clone();
+        let task = tokio::spawn(async move {
+            probe_file_managed(&script, &source, &probe_cancel, Duration::from_secs(30)).await
+        });
+        // Wait for the script to install its trap and publish its pid.
+        let mut pid = None;
+        for _ in 0..500 {
+            if let Ok(text) = tokio::fs::read_to_string(&pid_file).await {
+                pid = text.trim().parse::<u32>().ok();
+                if pid.is_some() {
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let pid = pid.expect("fake ffprobe published its pid");
+
+        cancel.cancel();
+        let result = tokio::time::timeout(Duration::from_secs(8), task)
+            .await
+            .expect("the probe must stop within the bounded grace")
+            .expect("join");
+        assert!(
+            matches!(result, Err(ProbeError::Cancelled)),
+            "cancel maps to ProbeError::Cancelled: {result:?}"
+        );
+        // SAFETY: signal 0 probes a pid we spawned; no signal is delivered.
+        let rc = unsafe { libc::kill(pid as i32, 0) };
+        assert_ne!(rc, 0, "the ffprobe child must be reaped, not orphaned");
+    }
+
+    /// R1: the probe's own timeout stops and reaps the child too (the outer
+    /// service-level bound is a safety net, not the primary mechanism).
+    #[tokio::test]
+    async fn managed_probe_times_out_and_reaps_the_child() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pid_file = dir.path().join("pid");
+        let script = write_fake_ffprobe(
+            dir.path(),
+            &format!(
+                "echo $$ > {}\ntrap '' TERM\nwhile :; do sleep 0.05; done",
+                pid_file.display()
+            ),
+        );
+        let source = dir.path().join("movie.mkv");
+        tokio::fs::write(&source, b"x").await.expect("fixture");
+
+        let task = tokio::spawn(async move {
+            let cancel = CancellationToken::new();
+            probe_file_managed(&script, &source, &cancel, Duration::from_millis(150)).await
+        });
+        let mut pid = None;
+        for _ in 0..500 {
+            if let Ok(text) = tokio::fs::read_to_string(&pid_file).await {
+                pid = text.trim().parse::<u32>().ok();
+                if pid.is_some() {
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let pid = pid.expect("fake ffprobe published its pid");
+
+        let result = tokio::time::timeout(Duration::from_secs(8), task)
+            .await
+            .expect("the timeout must resolve within the bounded stop")
+            .expect("join");
+        assert!(
+            matches!(result, Err(ProbeError::TimedOut(_))),
+            "timeout maps to ProbeError::TimedOut: {result:?}"
+        );
+        // SAFETY: signal 0 probes a pid we spawned; no signal is delivered.
+        let rc = unsafe { libc::kill(pid as i32, 0) };
+        assert_ne!(rc, 0, "the timed-out ffprobe child must be reaped");
     }
 }
