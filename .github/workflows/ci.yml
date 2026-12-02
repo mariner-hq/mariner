@@ -2,8 +2,10 @@
 #
 # Mirrors `scripts/verify.sh --all` (ADR-032) but runs each independent gate as
 # its own job so the wall-clock cost is a single build, not a sequence. Every
-# job calls the same `scripts/verify/*.sh` entry point a contributor runs
-# locally, so CI and local verification cannot drift.
+# source gate calls the same `scripts/verify/*.sh` entry point a contributor
+# runs locally, so CI and local verification cannot drift. `container-deps` is
+# the exception: it builds the image's OS layer because the CVE scan needs
+# Docker + Trivy, which are not part of the local verify gate.
 #
 # Compilation is duplicated across the Rust jobs by design: wall-clock and
 # cache clarity are worth more than runner minutes. Runner policy depends on
@@ -34,11 +36,46 @@ env:
   NO_PROXY: 127.0.0.1,localhost
 
 jobs:
+  # Cheap path filter for the feed-dependent security scans. Those scans are
+  # advisory on PRs; the scheduled security-baseline workflow is the required
+  # signal. Running them only when the relevant inputs change keeps an
+  # unrelated PR from going red on an upstream advisory.
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-latest
+    outputs:
+      docker: ${{ steps.diff.outputs.docker }}
+      web_deps: ${{ steps.diff.outputs.web_deps }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$base" ] || ! git rev-parse --verify "$base^{commit}" >/dev/null 2>&1; then
+            echo "docker=true" >> "$GITHUB_OUTPUT"
+            echo "web_deps=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "$base"...HEAD)"
+          if printf '%s\n' "$changed" | grep -qE '^(Dockerfile|Cargo\.toml|Cargo\.lock)$'; then
+            echo "docker=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docker=false" >> "$GITHUB_OUTPUT"
+          fi
+          if printf '%s\n' "$changed" | grep -qE '^web/(package\.json|pnpm-lock\.yaml)$'; then
+            echo "web_deps=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "web_deps=false" >> "$GITHUB_OUTPUT"
+          fi
+
   adr-guards:
     name: ADR — format, index, guards
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: ADR registry + guards
         run: bash scripts/verify/guards.sh
@@ -47,7 +84,7 @@ jobs:
     name: Rust — fmt
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -58,7 +95,7 @@ jobs:
     name: Rust — clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -72,7 +109,7 @@ jobs:
     name: Supply chain — advisories, bans, licenses, sources
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
@@ -83,7 +120,7 @@ jobs:
     name: Supply chain — RustSec audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
@@ -106,7 +143,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # gitleaks scans the full history, not just the diff: a credential
           # removed by a later commit is still leaked.
@@ -148,7 +185,7 @@ jobs:
     env:
       SEMGREP_SEND_METRICS: "off"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install semgrep (pinned)
         run: |
@@ -190,7 +227,7 @@ jobs:
     name: Rust — MSRV
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.99.0
       - uses: Swatinem/rust-cache@v2
         with:
@@ -202,7 +239,7 @@ jobs:
     name: Rust — production-mode API check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -218,7 +255,7 @@ jobs:
     name: Rust — SQLx offline metadata is current
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -237,7 +274,7 @@ jobs:
     name: Rust — migration baseline matches 0.1.0 schema
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Applied migrations match the frozen schema
         run: bash scripts/verify/migration-schema.sh
 
@@ -245,7 +282,7 @@ jobs:
     name: Rust — telemetry feature matrix
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -257,13 +294,13 @@ jobs:
     name: Web — typecheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
         with:
           version: 11.7.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
@@ -275,13 +312,13 @@ jobs:
     name: Web — lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
         with:
           version: 11.7.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
@@ -293,13 +330,13 @@ jobs:
     name: Web — tests + coverage
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
         with:
           version: 11.7.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
@@ -311,13 +348,13 @@ jobs:
     name: Web — production build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
         with:
           version: 11.7.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
@@ -325,49 +362,178 @@ jobs:
       - name: Build
         run: bash scripts/verify/web-build.sh
 
-  # T5: the Rust test job. nextest is installed pinned and drives the coverage
-  # gate (`cargo llvm-cov nextest`), so the workspace suite is instrumented and
-  # executed exactly once per run -- not once for tests and again for coverage.
-  # nextest does not run doc-tests; rust-coverage.sh runs those separately. The
-  # `cargo test` fallback for contributors is scripts/verify/rust-test.sh.
-  rust-nextest:
-    name: Rust — tests (nextest) + coverage
+  web-audit:
+    name: Web — production dependency audit
+    needs: changes
+    if: needs.changes.outputs.web_deps == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - name: Audit production dependencies
+        run: bash scripts/verify/web-audit.sh
+
+  # ── Rust tests + coverage: build once, shard, merge ────────────────────────
+  # One instrumented archive is built here. The shards only execute it; the
+  # merge job downloads every shard's profraw, extracts the archived binaries,
+  # and enforces the unchanged thresholds. nextest cannot run doc-tests
+  # (nextest-rs/nextest#16), so they stay in a parallel job. The local
+  # equivalent remains scripts/verify/rust-coverage.sh (full suite, one
+  # process); CI-only helpers live in scripts/ci/.
+  rust-coverage-build:
+    name: Rust — coverage archive
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
       - uses: taiki-e/install-action@v2
         with:
-          # cargo-nextest is pinned: its runner semantics (leak detection,
-          # process-per-test, summary format) move between releases, and the
-          # gate should not change under the repo.
-          tool: cargo-llvm-cov,cargo-nextest@0.9.152
+          # Both are pinned: the shard/merge contract (partition syntax,
+          # binaries-metadata layout, `--nextest-archive-file`) is what this
+          # graph depends on, and it moves between releases.
+          tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.152
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rust-nextest
-      - name: Tests + coverage
-        run: bash scripts/verify/rust-coverage.sh
+          shared-key: rust-coverage
+      - name: Build the instrumented nextest archive
+        run: bash scripts/ci/rust-coverage-archive.sh target/coverage-archive.tar.zst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-archive
+          path: target/coverage-archive.tar.zst
+          retention-days: 1
+          if-no-files-found: error
+
+  rust-test-shard:
+    name: Rust — tests (shard ${{ matrix.shard }}/6)
+    needs: rust-coverage-build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.152
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage-archive
+          path: target
+      - name: Run test shard
+        run: bash scripts/ci/rust-coverage-shard.sh target/coverage-archive.tar.zst "${{ matrix.shard }}" 6
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-profraw-${{ matrix.shard }}
+          path: target/llvm-cov-target/*.profraw
+          retention-days: 1
+          if-no-files-found: error
+
+  rust-coverage-merge:
+    name: Rust — coverage gate (merged)
+    needs: [rust-coverage-build, rust-test-shard]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.152
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage-archive
+          path: target
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-profraw-*
+          merge-multiple: true
+          path: target/profraw-in
+      - name: Merge profraw and enforce the coverage gate
+        run: bash scripts/ci/rust-coverage-merge.sh target/coverage-archive.tar.zst target/profraw-in
+
+  rust-doc-tests:
+    name: Rust — doc tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-doc-tests
+      - name: Doc tests
+        run: cargo test --workspace --doc
 
   openapi-drift:
     name: API — generated artifacts are current
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: openapi-drift
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 11.7.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: web
       - name: Regenerate + diff
         run: bash scripts/verify/openapi-drift.sh
+
+  # The publish workflow scans the final image with Trivy, but only after the
+  # full build-and-push — so a newly published base-image CVE surfaced as a
+  # ~20-minute failed release instead of a PR check. `runtime-deps` is the
+  # exact apt layer the shipped image uses, and building it needs neither Rust
+  # nor the web UI. Same severity policy as publish: CRITICAL/HIGH, fixable
+  # only (`ignore-unfixed`), allowlist-only via `.trivyignore.yaml`.
+  container-deps:
+    name: Container — OS package CVE scan
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Build runtime dependency layer
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: runtime-deps
+          load: true
+          tags: mariner-runtime-deps:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Scan OS packages (gate)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          scan-type: image
+          image-ref: mariner-runtime-deps:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          format: table
+          exit-code: "1"
