@@ -19,7 +19,7 @@
 #
 # Gate names: rust-check, rust-fmt, rust-clippy, rust-test, rust-nextest,
 #             sqlx-offline, migration-schema, guards, crate-graph,
-#             web-typecheck, web-lint, web-test, web-build, openapi-drift,
+#             web-typecheck, web-lint, web-audit, web-test, web-build, openapi-drift,
 #             otel-feature-matrix
 set -euo pipefail
 
@@ -56,7 +56,7 @@ fi
 
 ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test rust-nextest sqlx-offline migration-schema crate-graph \
            deny audit openapi-drift rust-coverage otel-feature-matrix \
-           web-typecheck web-lint web-test web-build web-coverage)
+           web-typecheck web-lint web-audit web-test web-build web-coverage)
 
 # The plain Rust test gate: nextest when it is installed (fast, one process per
 # test, every failure in one pass), cargo test otherwise. `--all` and CI run the
@@ -133,6 +133,7 @@ else
   if [ "$HAS_WEB" = "1" ] || [ "$HAS_WEB_LITE" = "1" ]; then
     add_gate web-typecheck
     add_gate web-lint
+    add_gate web-audit
   fi
   if [ "$HAS_WEB" = "1" ]; then
     [ "$FULL" = "0" ] && add_gate web-test

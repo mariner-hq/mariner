@@ -666,6 +666,10 @@ mod tests {
         // them from the same channel the /api/v1/events route fans out).
         let registry = state.party_service.registry();
         state.party_service = PartyService::new(db.pool.clone(), registry)
+            .with_chat_cooldowns(
+                std::time::Duration::from_secs(60),
+                std::time::Duration::from_secs(60),
+            )
             .with_session_ops(FakeOps)
             .with_presence_events(state.event_broadcast.clone());
         Ctx {

@@ -15,6 +15,11 @@ pub struct PartyService {
     /// never item identity or transport. `None` (default: tests, embedded
     /// use) disables the events.
     pub(super) presence: Option<tokio::sync::broadcast::Sender<EventEnvelope>>,
+    /// Per-member chat cooldowns. Production uses the constants; the party
+    /// tests override them with a long value so the "too fast" throttle
+    /// assertion cannot race a slow or loaded runner.
+    pub(super) chat_text_cooldown: Duration,
+    pub(super) chat_reaction_cooldown: Duration,
 }
 
 impl PartyService {
@@ -28,7 +33,18 @@ impl PartyService {
             registry,
             ops: Arc::new(default_hls),
             presence: None,
+            chat_text_cooldown: PARTY_CHAT_TEXT_COOLDOWN,
+            chat_reaction_cooldown: PARTY_CHAT_REACTION_COOLDOWN,
         }
+    }
+
+    /// Override the per-member chat cooldowns. Tests pass a long value so the
+    /// `429` throttle assertion is deterministic instead of depending on how
+    /// fast the runner gets between two HTTP requests.
+    pub fn with_chat_cooldowns(mut self, text: Duration, reaction: Duration) -> Self {
+        self.chat_text_cooldown = text;
+        self.chat_reaction_cooldown = reaction;
+        self
     }
 
     pub fn with_session_ops(mut self, ops: impl PartySessionOps + 'static) -> Self {
@@ -1333,8 +1349,8 @@ impl PartyService {
         // kind-specific). Reactions are throttled harder — a burst is capped
         // visually client-side, and the channel stays quiet.
         let cooldown = match kind {
-            PartyChatKind::Text => PARTY_CHAT_TEXT_COOLDOWN,
-            PartyChatKind::Reaction => PARTY_CHAT_REACTION_COOLDOWN,
+            PartyChatKind::Text => self.chat_text_cooldown,
+            PartyChatKind::Reaction => self.chat_reaction_cooldown,
         };
         let now = Instant::now();
         if let Some(last) = party.chat_cooldowns.get(&actor.user_id)

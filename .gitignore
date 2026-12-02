@@ -20,10 +20,6 @@ Thumbs.db
 # Local testing
 data/
 docs/plans/
-# Shipped plans move to archive/ — tracked, so docs can cite them (a fresh
-# clone must not get dangling plan references). Working plans stay ignored.
-!docs/plans/archive/
-!docs/plans/archive/**
 
 # Web UI (MAR-074)
 web/node_modules/
@@ -47,3 +43,6 @@ load/results-arm64/
 
 # Designs
 designs/screens/
+
+# Coverage profiles (cargo-llvm-cov / instrumented test subprocesses)
+*.profraw

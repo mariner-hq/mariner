@@ -76,6 +76,12 @@ opentelemetry_sdk = { version = "0.33", default-features = false, features = ["t
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client", "reqwest-rustls"] }
 tracing-opentelemetry = { version = "0.34", default-features = false }
 
+# The test profile is also the coverage build. Line tables (`debug = 1`) are
+# what llvm-cov needs; the full variable/type debug info only bloats the
+# nextest archive CI uploads to the six coverage shards. Release is unaffected.
+[profile.test]
+debug = 1
+
 [workspace.lints.clippy]
 # ADR-006: no unwrap/expect in production code.
 unwrap_used = "deny"

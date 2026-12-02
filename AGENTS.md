@@ -207,7 +207,7 @@ is independently runnable from `scripts/verify/`. The gates are:
 
 - Rust changes (`crates/`, `migrations/`, …) → cargo check/fmt/clippy/test
   (`test` = nextest when installed, `cargo test` fallback)
-- Web changes (`web/`)                         → pnpm typecheck/lint/test/build
+- Web changes (`web/`)                         → pnpm typecheck/lint/audit/test/build
 - API-surface changes (`crates/api/`, `openapi/`) → cargo gates +
   `openapi-drift` + web typecheck/lint. Regenerate BEFORE verifying
   (`bash bin/gen-openapi.sh && cd web && pnpm run codegen`) — ADR-031

@@ -752,15 +752,18 @@ mod tests {
         async fn wait_for_cache_empty(&self) {
             let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(15);
             loop {
-                if std::fs::read_dir(&self.cache_dir)
+                let cache_empty = std::fs::read_dir(&self.cache_dir)
                     .map(|entries| entries.count() == 0)
-                    .unwrap_or(false)
-                {
+                    .unwrap_or(false);
+                // The session is removed from the registry just after the cache
+                // dir is torn down; wait for both or the `active_sessions()`
+                // assertion that follows races the teardown.
+                if cache_empty && self.state.hls_service.active_sessions() == 0 {
                     return;
                 }
                 assert!(
                     tokio::time::Instant::now() < deadline,
-                    "session dir not removed in time"
+                    "session dir or active session not cleared in time"
                 );
                 tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
             }
