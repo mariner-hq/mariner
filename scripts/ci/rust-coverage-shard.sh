@@ -10,7 +10,9 @@ total="${3:?usage: rust-coverage-shard.sh <archive> <index> <total>}"
 
 # Absolute: some tests change the working directory, and a relative
 # LLVM_PROFILE_FILE would scatter profraw outside the uploaded target dir.
+# nextest also requires the extraction destination to exist before it runs.
 export CARGO_LLVM_COV_TARGET_DIR="$PWD/target/llvm-cov-target"
+mkdir -p "$CARGO_LLVM_COV_TARGET_DIR"
 
 cargo llvm-cov nextest --archive-file "$archive" \
   --no-report \
