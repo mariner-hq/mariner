@@ -9,7 +9,8 @@
 # looks for the binaries under target/llvm-cov-target/target/<profile>/ (the
 # archive entries are rooted at `target/`), so extract them there first.
 set -euo pipefail
-archive="${1:?usage: rust-coverage-merge.sh <archive>}"
+archive="${1:?usage: rust-coverage-merge.sh <archive> [profraw-dir]}"
+profraw_dir="${2:-}"
 
 # Keep in sync with scripts/verify/rust-coverage.sh. Anchor on the crate path,
 # never the workspace directory (CI checks out under a different absolute path).
@@ -26,13 +27,48 @@ mkdir -p "$coverage_dir"
 
 cargo nextest run --archive-file "$archive" --no-run --extract-to "$coverage_dir" --extract-overwrite
 
+# The extraction can clear the coverage dir; copy the shard profiles in after
+# it, from the staging directory the CI downloads them into.
+if [ -n "$profraw_dir" ]; then
+  cp "$profraw_dir"/*.profraw "$coverage_dir"/
+fi
+
+# cargo-llvm-cov's object walker skips binaries under a build-script OUT_DIR,
+# and the nextest archive can place the `api`/`api_black_box` test binaries
+# there. Add exactly those as explicit --object entries so the merged report
+# measures every test binary in the archive.
+object_args=()
+metadata="$coverage_dir/target/nextest/binaries-metadata.json"
+if [ -f "$metadata" ]; then
+  while IFS= read -r path; do
+    [ -n "$path" ] && [ -f "$path" ] && object_args+=(--object "$path")
+  done < <(python3 - "$metadata" "$coverage_dir" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+metadata, coverage = sys.argv[1], sys.argv[2]
+data = json.loads(Path(metadata).read_text())
+target = data["rust-build-meta"].get("target-directory", "")
+for binary in data.get("rust-binaries", {}).values():
+    path = binary.get("binary-path")
+    if not path or not target or not path.startswith(target):
+        continue
+    relative = path[len(target):].lstrip("/")
+    if "/build/" in relative:
+        print(f"{coverage}/target/{relative}")
+PY
+  )
+fi
+
 REPORT="$coverage_dir/merged-report.txt"
 cargo llvm-cov report \
   --nextest-archive-file "$archive" \
   --ignore-filename-regex "$IGNORE" \
   --fail-under-regions "$MIN_REGIONS" \
   --fail-under-functions "$MIN_FUNCTIONS" \
-  --fail-under-lines "$MIN_LINES" | tee "$REPORT"
+  --fail-under-lines "$MIN_LINES" \
+  "${object_args[@]}" | tee "$REPORT"
 
 if ! grep -q '^TOTAL' "$REPORT"; then
   echo "ERROR: the merged coverage report produced no TOTAL line" >&2

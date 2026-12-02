@@ -464,9 +464,9 @@ jobs:
         with:
           pattern: coverage-profraw-*
           merge-multiple: true
-          path: target/llvm-cov-target
+          path: target/profraw-in
       - name: Merge profraw and enforce the coverage gate
-        run: bash scripts/ci/rust-coverage-merge.sh target/coverage-archive.tar.zst
+        run: bash scripts/ci/rust-coverage-merge.sh target/coverage-archive.tar.zst target/profraw-in
 
   rust-doc-tests:
     name: Rust — doc tests
