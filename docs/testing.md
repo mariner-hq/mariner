@@ -13,31 +13,33 @@ it replaces a test, and none of it changes production code.
 
 | Layer | Entry point | PR / push | Scheduled | Blocking? |
 |---|---|---|---|---|
-| Workspace tests + coverage floors | `scripts/verify/rust-coverage.sh` (CI job `rust-nextest`) | yes | — | **yes** |
-| Container OS-package CVE scan | `.github/workflows/ci.yml` (CI job `container-deps`) | yes | — | **yes** |
-| Web production dependency audit | `scripts/verify/web-audit.sh` (CI job `web-audit`) | yes | — | **yes** |
+| Workspace tests + coverage floors | CI: `rust-coverage-build` → `rust-test-shard` ×6 → `rust-coverage-merge`; local: `scripts/verify/rust-coverage.sh` | yes | — | **yes** |
+| Doc tests | CI job `rust-doc-tests` (`cargo test --workspace --doc`) | yes | — | **yes** |
+| Container OS-package CVE scan | `.github/workflows/ci.yml` (CI job `container-deps`) | on Docker/manifest changes | daily (`security-baseline.yml`) | advisory on PRs; **yes** for release |
+| Web production dependency audit | `scripts/verify/web-audit.sh` (CI job `web-audit`) | on lockfile changes | daily (`security-baseline.yml`) | advisory on PRs; **yes** for release |
 | Nextest runner (local / scoped) | `scripts/verify/rust-nextest.sh` | via `verify.sh` when installed | — | yes, when selected |
 | `cargo test` fallback | `scripts/verify/rust-test.sh` | when nextest is absent | — | yes, when selected |
 | Miri (UB in pure-Rust crates) | `.github/workflows/miri.yml` | **no** | Mondays 04:17 UTC | **no** (non-gating) |
 | Criterion micro-benchmarks | `.github/workflows/benchmarks.yml`, `crates/mariner-bench/benches/` | **no** | Mondays 03:43 UTC | **no** (report-only) |
 
-The container scan builds only the Dockerfile's `runtime-deps` stage — the
-same apt layer the shipped image uses — and runs the same Trivy policy as
-`.github/workflows/publish.yml` (`CRITICAL,HIGH`, fixable only). A base-image
-CVE therefore fails the PR in about a minute, instead of surfacing after the
-publish workflow's full build-and-push. Fixable findings are fixed by adding
-the package to the Dockerfile's apt list; `.trivyignore.yaml` is for accepted
-findings only, with a reason and an expiry.
+The Rust test gate is **build once, shard, merge**: `rust-coverage-build`
+produces one instrumented nextest archive, six `rust-test-shard` jobs execute
+disjoint partitions and upload their profraw, and `rust-coverage-merge`
+downloads the archive and profiles, extracts the archived binaries, and
+enforces the same thresholds (84 regions / 77 functions / 85 lines). A failing
+shard fails the workflow before the merge runs, so a green merge can never hide
+red shards. `rust-doc-tests` runs in parallel because nextest cannot run
+doc-tests. The CI-only helpers are `scripts/ci/rust-coverage-*.sh`; the local
+`scripts/verify/rust-coverage.sh` remains the full single-process equivalent
+used by `verify.sh`.
 
-The web audit gates **production** dependencies only. Dev/build-time advisories
-are a supply-chain concern but cannot reach a user, and gating on them would
-block every PR until the test toolchain moves; the Rust side has the equivalent
-gate in `scripts/verify/audit.sh`.
-
-A PR runs the suite exactly once. `rust-coverage.sh` selects `cargo-nextest`
-when it is installed (CI installs it pinned) and plain `cargo test` otherwise;
-`verify.sh --all` runs the coverage gate *instead of* the plain test gate, so
-the tests are never executed twice in one run (ADR-032).
+The container and web dependency scans are **advisory on PRs** and block only
+on the daily `security-baseline.yml` workflow and at publish. They depend on
+external feeds (Debian, Trivy, npm, RustSec), so making them required on every
+PR would turn an unrelated change red when an upstream advisory lands. On PRs
+they run only when their inputs change (`Dockerfile`/Cargo manifests, or the
+web manifest/lockfile); the scheduled run is the release signal, and a failure
+opens or updates one issue.
 
 ## Nextest
 
@@ -60,10 +62,10 @@ bash scripts/verify/rust-test.sh       # the documented fallback (cargo test)
   extra toolchain, and `verify.sh` picks it automatically when `cargo-nextest`
   is not on `PATH`. A green `rust-test` run and a green `rust-nextest` run
   cover the same tests.
-- **CI pin.** The CI job installs `cargo-nextest@0.9.152` through the pinned
-  `taiki-e/install-action@v2`. Bump the pin in the same PR that changes
-  `.config/nextest.toml` (if one is ever added) or relies on a newer runner
-  feature.
+- **CI pin.** The coverage jobs install `cargo-llvm-cov@0.9.1` and
+  `cargo-nextest@0.9.152` through the pinned `taiki-e/install-action@v2`.
+  Bump them in the same PR that changes the archive/shard contract, the
+  thresholds, or relies on a newer runner/archive feature.
 
 ## Miri
 

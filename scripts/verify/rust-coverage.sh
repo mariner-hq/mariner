@@ -22,9 +22,10 @@ MIN_FUNCTIONS=77
 MIN_LINES=85
 
 # Run the suite under the same runner the plain test gate uses: nextest when it
-# is installed (CI installs it pinned for the rust-nextest job), cargo test
-# otherwise. `cargo llvm-cov nextest` instruments and runs the suite once, so
-# CI never pays for a nextest run *and* a coverage run of the same tests.
+# is installed (the CI coverage jobs install it pinned), cargo test otherwise.
+# `cargo llvm-cov nextest` instruments and runs the suite once, so CI never pays
+# for a nextest run *and* a coverage run of the same tests. CI shards this same
+# gate via scripts/ci/rust-coverage-*.sh; this script is the local equivalent.
 if command -v cargo-nextest >/dev/null 2>&1; then
   RUNNER=(cargo llvm-cov nextest --no-fail-fast)
   HAVE_NEXTEST=1
