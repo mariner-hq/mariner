@@ -110,6 +110,14 @@ jobs:
           context: .
           push: true
           tags: ${{ steps.tags.outputs.tags }}
+          # BuildKit's default provenance attestation adds an OCI index entry
+          # whose config media type is `application/vnd.oci.empty.v1+json`.
+          # Docker/containerd versions in Dokploy and other older deploy
+          # targets reject that and fail the whole pull. Keep the pushed
+          # artifact a plain image manifest; the SBOM job and the Trivy scan
+          # (plus the cosign signature) still cover supply-chain evidence.
+          provenance: false
+          sbom: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
