@@ -53,6 +53,13 @@ export const PARTY_EVENT_NAMES = [
 ] as const satisfies readonly components["schemas"]["PartyEventName"][];
 export type PartyEventName = components["schemas"]["PartyEventName"];
 
+/** Viewer-stream presence hints (discovery/teardown), not room events. */
+export const PARTY_PRESENCE_EVENT_NAMES = [
+  "party.created",
+  "party.ended",
+] as const satisfies readonly components["schemas"]["PresenceEventName"][];
+export type PartyPresenceEventName = components["schemas"]["PresenceEventName"];
+
 /** Seats/state/transport change (join, leave, ready, away, live). */
 export interface PartyUpdatedEvent {
   event: "party.updated";

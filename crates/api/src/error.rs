@@ -346,6 +346,9 @@ impl From<HlsServiceError> for ApiError {
             HlsServiceError::Busy => ApiError::ServiceUnavailable(
                 "another HLS stream is currently being transcoded; try again shortly".into(),
             ),
+            HlsServiceError::ReaderLimitReached => ApiError::ServiceUnavailable(
+                "too many viewers are attached to this HLS session; try again shortly".into(),
+            ),
             // Unknown session, or one owned by another user — 404 either way
             // so the endpoint never confirms whether a session exists.
             HlsServiceError::ShuttingDown => {
@@ -804,6 +807,12 @@ mod tests {
     use axum::routing::get;
     use http_body_util::BodyExt;
     use tower::util::ServiceExt;
+
+    #[test]
+    fn hls_reader_limit_is_service_unavailable() {
+        let error: ApiError = HlsServiceError::ReaderLimitReached.into();
+        assert!(matches!(error, ApiError::ServiceUnavailable(_)));
+    }
 
     #[test]
     fn api_error_display_is_stable() {

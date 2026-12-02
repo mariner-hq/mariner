@@ -16071,6 +16071,14 @@
           }
         }
       },
+      "PresenceEventName": {
+        "type": "string",
+        "description": "Names of presence hints delivered on the viewer stream.\n\n`party.ended` is also a room-channel event; this union is for the\nviewer-scoped discovery hints (the generated names the web hook uses).",
+        "enum": [
+          "party.created",
+          "party.ended"
+        ]
+      },
       "ProfileResponse": {
         "type": "object",
         "description": "A viewer profile as exposed via the API.",

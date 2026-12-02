@@ -211,11 +211,21 @@ pub(crate) struct ReaderLease {
     pub(crate) attached_at: Instant,
 }
 
-/// Hard bound on readers attached to one producer. A producer is shared, so a
-/// client that reconnects with a fresh identity every time could otherwise
-/// grow the table without limit; at the cap the oldest lease is evicted (the
-/// cap is far above any real household's tabs, so eviction only hits abuse).
+/// Hard bound on readers attached to one producer.
 const MAX_READERS_PER_SESSION: usize = 32;
+
+/// Per-account reader bound. At either cap the table evicts only the same
+/// account's oldest lease; a newcomer cannot evict another viewer's lease.
+/// If the global table is full of other accounts, the attach is refused.
+const MAX_READERS_PER_USER: usize = 8;
+
+/// Result of an attach attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AttachOutcome {
+    Attached,
+    /// Global capacity is held by other accounts; the caller should retry.
+    Refused,
+}
 
 /// The readers currently attached to a session (R3a/R3c).
 ///
@@ -231,33 +241,65 @@ pub(crate) struct ReaderTable {
 
 impl ReaderTable {
     /// Attach `key` (idempotent: a re-attach refreshes the lease and cancels
-    /// any pending last-reader cancellation). Returns `true` when the reader
-    /// was not already present. At [`MAX_READERS_PER_SESSION`] the oldest
-    /// lease is evicted so the table stays bounded.
-    pub(crate) fn attach(&mut self, key: String, user_id: String, now: Instant) -> bool {
-        if !self.readers.contains_key(&key)
-            && self.readers.len() >= MAX_READERS_PER_SESSION
-            && let Some(oldest) = self
-                .readers
-                .iter()
-                .min_by_key(|(_, lease)| lease.attached_at)
-                .map(|(key, _)| key.clone())
-        {
-            self.readers.remove(&oldest);
-        }
-        let inserted = self
-            .readers
-            .insert(
-                key,
-                ReaderLease {
+    /// any pending last-reader cancellation).
+    ///
+    /// At [`MAX_READERS_PER_USER`] only that account's oldest lease is
+    /// evicted. At [`MAX_READERS_PER_SESSION`] the same rule applies; if the
+    /// table is full of other accounts, the attach is refused instead of
+    /// breaking another viewer's lease.
+    pub(crate) fn attach(&mut self, key: String, user_id: String, now: Instant) -> AttachOutcome {
+        let key = match self.readers.entry(key) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                entry.insert(ReaderLease {
                     user_id,
                     attached_at: now,
-                },
-            )
-            .is_none();
+                });
+                self.last_left_at = None;
+                return AttachOutcome::Attached;
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => entry.into_key(),
+        };
+
+        let user_count = self
+            .readers
+            .values()
+            .filter(|lease| lease.user_id == user_id)
+            .count();
+        if user_count >= MAX_READERS_PER_USER {
+            // Replace this account's own oldest lease.
+            if !self.evict_oldest_for_user(&user_id) {
+                return AttachOutcome::Refused;
+            }
+        } else if self.readers.len() >= MAX_READERS_PER_SESSION
+            && !self.evict_oldest_for_user(&user_id)
+        {
+            // The global table is full and this account owns no lease to
+            // replace; never evict another viewer's lease.
+            return AttachOutcome::Refused;
+        }
+
+        self.readers.insert(
+            key,
+            ReaderLease {
+                user_id,
+                attached_at: now,
+            },
+        );
         // Any attach is a live reader — a pending last-reader grace is void.
         self.last_left_at = None;
-        inserted
+        AttachOutcome::Attached
+    }
+
+    /// Evict the oldest lease owned by `user_id`. Returns `false` when the
+    /// account has no lease to replace.
+    fn evict_oldest_for_user(&mut self, user_id: &str) -> bool {
+        let oldest = self
+            .readers
+            .iter()
+            .filter(|(_, lease)| lease.user_id == user_id)
+            .min_by_key(|(_, lease)| lease.attached_at)
+            .map(|(key, _)| key.clone());
+        oldest.is_some_and(|key| self.readers.remove(&key).is_some())
     }
 
     /// Detach exactly `key`. Returns `true` if it was attached. Starts the
@@ -447,16 +489,23 @@ mod tests {
     fn readers_attach_idempotently_and_clear_the_last_left_clock() {
         let start = Instant::now();
         let mut table = ReaderTable::default();
-        assert!(table.attach("u:tab-1".into(), "u".into(), start));
-        assert!(
-            !table.attach("u:tab-1".into(), "u".into(), start + Duration::from_secs(1)),
-            "re-attaching the same client is idempotent"
+        assert_eq!(
+            table.attach("u:tab-1".into(), "u".into(), start),
+            AttachOutcome::Attached
+        );
+        assert_eq!(
+            table.attach("u:tab-1".into(), "u".into(), start + Duration::from_secs(1)),
+            AttachOutcome::Attached,
+            "re-attaching the same client refreshes the lease"
         );
         assert_eq!(table.len(), 1);
         assert!(table.last_left_at().is_none());
 
         // Second tab: a distinct reader for the same user.
-        assert!(table.attach("u:tab-2".into(), "u".into(), start));
+        assert_eq!(
+            table.attach("u:tab-2".into(), "u".into(), start),
+            AttachOutcome::Attached
+        );
         assert_eq!(table.len(), 2);
         assert!(table.has_user("u"));
         assert!(!table.has_user("other"));
@@ -507,28 +556,62 @@ mod tests {
     }
 
     #[test]
-    fn reader_table_is_bounded() {
+    fn per_user_reader_cap_evicts_only_that_users_oldest_lease() {
         // A client that reconnects with a fresh identity every time must not
-        // grow the table without limit.
+        // grow its own share without limit, and must never evict a different
+        // account's lease.
         let start = Instant::now();
         let mut table = ReaderTable::default();
-        for i in 0..(MAX_READERS_PER_SESSION + 8) {
-            table.attach(
-                format!("u:tab-{i}"),
-                "u".into(),
-                start + Duration::from_millis(i as u64),
+        for i in 0..(MAX_READERS_PER_USER + 4) {
+            assert_eq!(
+                table.attach(
+                    format!("u:tab-{i}"),
+                    "u".into(),
+                    start + Duration::from_millis(i as u64),
+                ),
+                AttachOutcome::Attached
+            );
+        }
+        assert_eq!(table.len(), MAX_READERS_PER_USER);
+        assert!(
+            !table.detach("u:tab-0", start),
+            "the oldest own reader was evicted at the per-user cap"
+        );
+        assert!(
+            table.detach(&format!("u:tab-{}", MAX_READERS_PER_USER + 3), start),
+            "the newest reader is retained"
+        );
+
+        // A second account is untouched by the first account's churn.
+        assert_eq!(
+            table.attach("v:tab-1".into(), "v".into(), start),
+            AttachOutcome::Attached
+        );
+        assert!(table.has_user("v"));
+    }
+
+    #[test]
+    fn global_reader_cap_refuses_a_new_account_instead_of_evicting() {
+        let start = Instant::now();
+        let mut table = ReaderTable::default();
+        for i in 0..MAX_READERS_PER_SESSION {
+            assert_eq!(
+                table.attach(
+                    format!("u{i}:tab-1"),
+                    format!("u{i}"),
+                    start + Duration::from_millis(i as u64),
+                ),
+                AttachOutcome::Attached
             );
         }
         assert_eq!(table.len(), MAX_READERS_PER_SESSION);
-        // The oldest lease is the one evicted.
-        assert!(
-            !table.detach("u:tab-0", start),
-            "the oldest reader was evicted at the cap"
+        assert_eq!(
+            table.attach("newcomer:tab-1".into(), "newcomer".into(), start),
+            AttachOutcome::Refused,
+            "a full table of other accounts must not be raided"
         );
-        assert!(
-            table.detach(&format!("u:tab-{}", MAX_READERS_PER_SESSION + 7), start),
-            "the newest reader is retained"
-        );
+        assert_eq!(table.len(), MAX_READERS_PER_SESSION);
+        assert!(table.has_user("u0"));
     }
 
     #[tokio::test]

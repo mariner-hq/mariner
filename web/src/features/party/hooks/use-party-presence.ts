@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useSseEvents } from "@/hooks/use-event-source";
+import { PARTY_PRESENCE_EVENT_NAMES } from "@/features/party/lib/party-types";
 import { partyKeys } from "@/lib/query-keys";
 
 /**
@@ -18,5 +19,5 @@ export function usePartyPresenceSync(): void {
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: partyKeys.lists });
   };
-  useSseEvents(["party.created", "party.ended"], invalidate, invalidate);
+  useSseEvents(PARTY_PRESENCE_EVENT_NAMES, invalidate, invalidate);
 }

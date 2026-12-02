@@ -138,9 +138,45 @@ impl PartyEventName {
     }
 }
 
+/// Names of presence hints delivered on the viewer stream.
+///
+/// `party.ended` is also a room-channel event; this union is for the
+/// viewer-scoped discovery hints (the generated names the web hook uses).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+pub enum PresenceEventName {
+    #[serde(rename = "party.created")]
+    PartyCreated,
+    #[serde(rename = "party.ended")]
+    PartyEnded,
+}
+
+impl PresenceEventName {
+    pub const ALL: &'static [PresenceEventName] = &[Self::PartyCreated, Self::PartyEnded];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PartyCreated => "party.created",
+            Self::PartyEnded => "party.ended",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presence_event_names_are_unique_and_serialize_to_their_strings() {
+        let mut seen = std::collections::HashSet::new();
+        for name in PresenceEventName::ALL {
+            assert!(
+                seen.insert(*name),
+                "duplicate presence event name: {name:?}"
+            );
+            let json = serde_json::to_string(name).expect("serialize");
+            assert_eq!(json, format!("\"{}\"", name.as_str()));
+        }
+    }
 
     #[test]
     fn domain_event_names_are_unique_and_serialize_to_their_strings() {

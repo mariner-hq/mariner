@@ -23,8 +23,9 @@ optimizations, never the source of truth.
   and refetch.
 - The server does not currently implement `Last-Event-ID` replay. Do not
   assume gap-free delivery.
-- The viewer stream admits at most 64 concurrent subscribers; at the cap it
-  answers `503` with `Retry-After: 5`.
+- The viewer stream admits at most 64 concurrent subscribers, and at most 8
+  per account. At either cap it answers `503` with `Retry-After: 5`, so one
+  signed-in account cannot deny events to every other viewer.
 - Party room connections are the seat's liveness signal: opening one arms the
   seat; closing it starts the 30 s disconnect grace. Never reconnect by
   POSTing join — reconnect the stream.
@@ -44,9 +45,11 @@ connection. The default for a new event is admin-only.
 Today all domain events are admin-only except the party presence hints
 (`party.created` / `party.ended`), which are authenticated, and
 `download.updated`, which is `User(owner)` — the signed-in account that owns
-the download row. The generated `DomainEventName` and `PartyEventName` unions
-in the OpenAPI spec are the authoritative name lists; `web/src/lib/events.ts`
-and the party types consume them.
+the download row. The generated `DomainEventName`, `PartyEventName`, and
+`PresenceEventName` unions in the OpenAPI spec are the authoritative name
+lists; `web/src/lib/events.ts` and the party types consume them. Presence hints
+(`party.created` / `party.ended`) have their own union because they are not
+room-channel events.
 
 Presence payloads deliberately omit the item id: a non-member may receive the
 hint without holding a grant for the item. The grant-filtered party list

@@ -28,9 +28,11 @@ enforced_by:
 4. Party presence hints (`party.created` / `party.ended`) are
    `Authenticated`-audience and omit the item id; the grant-filtered REST list
    is the only source of item identity.
-5. The generated `DomainEventName` / `PartyEventName` OpenAPI unions are the
-   authoritative event-name lists. Clients and the web labels map consume
-   them rather than maintaining parallel string arrays.
+5. The generated `DomainEventName` / `PartyEventName` / `PresenceEventName`
+   OpenAPI unions are the authoritative event-name lists. Clients and the web
+   labels map consume them rather than maintaining parallel string arrays.
+   Presence hints have their own union because they are not room-channel
+   events.
 6. tRPC and JSON-RPC are not event transports and are not adopted. WebSocket
    is not a replacement; a future additive gateway requires a new ADR and must
    reuse the envelope/audience contract.
@@ -59,3 +61,5 @@ enforced_by:
 
 - 2026-11-30 — initial decision: viewer-scoped SSE, audience filtering,
   generated event names, no tRPC/JSON-RPC, WebSocket additive-only.
+- 2026-12-02 — add per-account SSE quota and `PresenceEventName`; reconnect
+  observers fire after a gap, with a bounded give-up path.

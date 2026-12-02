@@ -142,7 +142,7 @@ describe("use-download hooks", () => {
 
     downloadsListMock.mockClear();
     act(() => {
-      FakeEventSource.instances[0].open();
+      FakeEventSource.instances[0].reconnect();
     });
 
     await vi.waitFor(() => expect(downloadsListMock).toHaveBeenCalledTimes(1));

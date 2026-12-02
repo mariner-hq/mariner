@@ -52,10 +52,12 @@ use mariner_core::services::{
     UserService, WebhookService,
 };
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tower::ServiceBuilder;
 use tower_http::ServiceBuilderExt;
 use tower_http::classify::ServerErrorsFailureClass;
@@ -85,9 +87,82 @@ pub const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
 /// bounded; this bounds the number of receivers).
 pub const MAX_SSE_SUBSCRIBERS: usize = 64;
 
+/// Per-account SSE quota, below the global cap. A single signed-in account
+/// may hold a handful of tabs/devices; it must not be able to occupy every
+/// global slot and 503 every other viewer.
+pub const MAX_SSE_SUBSCRIBERS_PER_USER: usize = 8;
+
 /// `Retry-After` value (seconds) advertised when the SSE subscriber cap is
 /// reached.
 pub const SSE_RETRY_AFTER_SECONDS: u64 = 5;
+
+/// Global + per-account SSE subscriber accounting.
+///
+/// The global cap bounds the process; the per-account cap ensures one signed-in
+/// user cannot occupy every slot and deny events to every other viewer. A
+/// permit holds both: dropping the stream releases both counters.
+#[derive(Clone)]
+pub struct SseLimits {
+    global: Arc<Semaphore>,
+    per_user: Arc<Mutex<HashMap<mariner_core::UserId, usize>>>,
+    max_per_user: usize,
+}
+
+/// One SSE subscriber's permits. Dropping it releases the global slot and the
+/// account's slot.
+pub struct SsePermit {
+    _global: OwnedSemaphorePermit,
+    user_id: mariner_core::UserId,
+    per_user: Arc<Mutex<HashMap<mariner_core::UserId, usize>>>,
+}
+
+impl SseLimits {
+    pub fn new(global_max: usize, max_per_user: usize) -> Self {
+        Self {
+            global: Arc::new(Semaphore::new(global_max)),
+            per_user: Arc::new(Mutex::new(HashMap::new())),
+            max_per_user: max_per_user.max(1),
+        }
+    }
+
+    pub fn try_acquire(&self, user_id: &mariner_core::UserId) -> Option<SsePermit> {
+        let global = self.global.clone().try_acquire_owned().ok()?;
+        {
+            let mut counts = self
+                .per_user
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let count = counts.get(user_id).copied().unwrap_or(0);
+            if count >= self.max_per_user {
+                return None;
+            }
+            counts.insert(user_id.clone(), count + 1);
+        }
+        Some(SsePermit {
+            _global: global,
+            user_id: user_id.clone(),
+            per_user: self.per_user.clone(),
+        })
+    }
+}
+
+impl Drop for SsePermit {
+    fn drop(&mut self) {
+        let mut counts = self
+            .per_user
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match counts.get(&self.user_id).copied() {
+            Some(n) if n > 1 => {
+                counts.insert(self.user_id.clone(), n - 1);
+            }
+            Some(_) => {
+                counts.remove(&self.user_id);
+            }
+            None => {}
+        }
+    }
+}
 
 /// The Scalar API-reference standalone bundle, vendored so the docs page
 /// works without any CDN dependency and the strict CSP (no remote scripts)
@@ -501,6 +576,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::SetThemeEngineRequest,
             mariner_core::DomainEventName,
             mariner_core::PartyEventName,
+            mariner_core::PresenceEventName,
             ErrorBody
         )
     ),
@@ -671,11 +747,11 @@ pub struct AppState {
     /// pushes domain events onto it; the party service pushes presence and
     /// room events; `GET /api/v1/events` fans out the viewer-visible subset.
     pub event_broadcast: tokio::sync::broadcast::Sender<mariner_core::events::EventEnvelope>,
-    /// Bounds concurrent `GET /api/v1/events` subscribers at
-    /// [`MAX_SSE_SUBSCRIBERS`]. Each stream acquires one permit for its
-    /// lifetime; at the cap the route returns `503` + `Retry-After` instead of
-    /// opening another unbounded stream.
-    pub sse_subscribers: Arc<tokio::sync::Semaphore>,
+    /// Bounds concurrent `GET /api/v1/events` subscribers globally and per
+    /// account. Each stream holds one permit for its lifetime; at either cap
+    /// the route returns `503` + `Retry-After` instead of opening another
+    /// unbounded stream.
+    pub sse_subscribers: Arc<SseLimits>,
     /// Externally-visible base URL of this server.
     ///
     /// When set, handlers should use this to construct absolute URLs
@@ -854,7 +930,10 @@ impl AppState {
             oidc_service: None,
             events,
             event_broadcast,
-            sse_subscribers: Arc::new(tokio::sync::Semaphore::new(MAX_SSE_SUBSCRIBERS)),
+            sse_subscribers: Arc::new(SseLimits::new(
+                MAX_SSE_SUBSCRIBERS,
+                MAX_SSE_SUBSCRIBERS_PER_USER,
+            )),
             public_url: None,
             system_service: SystemService::new(
                 pool.clone(),
@@ -2008,6 +2087,33 @@ mod tests {
             text.contains("endpoint not found"),
             "API 404 must carry a human-readable message, got: {text}"
         );
+    }
+
+    #[test]
+    fn sse_limits_enforce_global_and_per_user_caps() {
+        let limits = SseLimits::new(2, 1);
+        let alice = mariner_core::UserId::new();
+        let bob = mariner_core::UserId::new();
+
+        let alice_first = limits.try_acquire(&alice).expect("alice's first slot");
+        assert!(
+            limits.try_acquire(&alice).is_none(),
+            "the per-user cap must reject a second stream for the same account"
+        );
+
+        let bob_first = limits.try_acquire(&bob).expect("bob's slot");
+        let other = mariner_core::UserId::new();
+        assert!(
+            limits.try_acquire(&other).is_none(),
+            "the global cap must reject an unrelated account"
+        );
+
+        drop(alice_first);
+        assert!(
+            limits.try_acquire(&other).is_some(),
+            "releasing alice's slot must free global capacity"
+        );
+        drop(bob_first);
     }
 
     /// The SPA fallback serves index.html for client-side routes so deep links

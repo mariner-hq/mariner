@@ -285,6 +285,11 @@ pub enum HlsServiceError {
     #[error("another HLS stream is currently being transcoded")]
     Busy,
 
+    /// The shared producer's reader table is full of other accounts; retry
+    /// shortly rather than evicting another viewer's lease.
+    #[error("too many viewers are attached to this HLS session")]
+    ReaderLimitReached,
+
     /// The process is shutting down and must not start another producer.
     #[error("the server is shutting down")]
     ShuttingDown,
@@ -1114,7 +1119,7 @@ impl HlsService {
         // second ffmpeg (R3c).
         if let Some(info) = self
             .try_attach_session(&share_key, &reader, &owner_key)
-            .await
+            .await?
         {
             let readers = self.session_reader_count(&info.session_id).await;
             tracing::info!(
@@ -1439,9 +1444,13 @@ impl HlsService {
             };
             // The starting client is this producer's first reader; every
             // attach after this increments the refcount (R3c).
-            entry
-                .readers
-                .attach(reader, owner_key.clone(), lifecycle::now());
+            debug_assert_eq!(
+                entry
+                    .readers
+                    .attach(reader, owner_key.clone(), lifecycle::now()),
+                lifecycle::AttachOutcome::Attached,
+                "a fresh producer's reader table cannot be full"
+            );
             let mut sessions = lock_unpoisoned(&self.sessions);
             sessions.insert(bg_session_id.clone(), entry);
         }
@@ -1998,7 +2007,7 @@ impl HlsService {
         key: &SessionShareKey,
         reader: &str,
         reader_user: &str,
-    ) -> Option<HlsSessionInfo> {
+    ) -> Result<Option<HlsSessionInfo>, HlsServiceError> {
         let mut sessions = lock_unpoisoned(&self.sessions);
         for (session_id, entry) in sessions.iter_mut() {
             // Only a live producer is attachable: a completed dir is a
@@ -2006,19 +2015,22 @@ impl HlsService {
             if entry.completed || entry.share_key.as_ref() != Some(key) {
                 continue;
             }
-            entry.readers.attach(
+            if entry.readers.attach(
                 reader.to_string(),
                 reader_user.to_string(),
                 lifecycle::now(),
-            );
-            return Some(HlsSessionInfo {
+            ) == lifecycle::AttachOutcome::Refused
+            {
+                return Err(HlsServiceError::ReaderLimitReached);
+            }
+            return Ok(Some(HlsSessionInfo {
                 session_id: session_id.clone(),
                 session_dir: self.cache_dir.join(session_id),
                 master_playlist_path: self.cache_dir.join(session_id).join("master.m3u8"),
                 tiers: entry.tiers.clone(),
-            });
+            }));
         }
-        None
+        Ok(None)
     }
 
     /// Detach `reader` from every session that is NOT the producer this start
@@ -3895,6 +3907,7 @@ mod tests {
         let info = service
             .try_attach_session(&key, &reader_key(bob, Some("tab-b")), bob)
             .await
+            .expect("attach is not refused")
             .expect("a live producer with the same key is attachable");
         assert_eq!(info.session_id, "shared");
         assert_eq!(service.session_reader_count("shared").await, 2);
@@ -4019,7 +4032,8 @@ mod tests {
                 bob.id.as_str(),
             )
             .await
-            .expect("bob attaches");
+            .expect("attach is not refused")
+            .expect("bob attaches to the live producer");
         assert!(
             service
                 .session_owner(&db.pool, &session_id, &alice.id, false)

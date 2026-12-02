@@ -28,7 +28,7 @@ pub use domain::*;
 pub use enums::{
     DetectionMethod, LibraryType, MarkerKind, MarkerSource, ProfileError, ProfileKind,
 };
-pub use event_names::{DomainEventName, PartyEventName};
+pub use event_names::{DomainEventName, PartyEventName, PresenceEventName};
 pub use helpers::{iso_date_to_epoch, truncate_chars};
 pub use jobs::{JobStatus, ProgressUnit, WaitingReason};
 pub use markers::{BlackRun, START_REFINE_BACK, START_REFINE_GAP, refine_run_start};

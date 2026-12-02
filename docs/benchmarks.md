@@ -31,6 +31,10 @@ numbers say nothing about the production host.
 The raw baseline (`target/criterion/naming_parse_filename/*/initial/estimates.json`)
 is not committed; it is machine-specific and regenerated on demand.
 
+**Re-run 2026-12-02** on the post-review worktree (same machine): medians were
+1.500 µs, 1.265 µs, 2.739 µs, 1.680 µs, and 0.223 µs in the table's order —
+within run-to-run noise of the recorded baseline.
+
 ---
 
 ## Setup & constraints

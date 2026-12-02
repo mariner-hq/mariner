@@ -5498,6 +5498,14 @@ export interface components {
         PreferencesResponse: {
             preferences: components["schemas"]["PreferenceValueResponse"][];
         };
+        /**
+         * @description Names of presence hints delivered on the viewer stream.
+         *
+         *     `party.ended` is also a room-channel event; this union is for the
+         *     viewer-scoped discovery hints (the generated names the web hook uses).
+         * @enum {string}
+         */
+        PresenceEventName: "party.created" | "party.ended";
         /** @description A viewer profile as exposed via the API. */
         ProfileResponse: {
             /** @description Built-in avatar key; null renders initials. */

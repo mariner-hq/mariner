@@ -139,7 +139,7 @@ describe("use-jobs live updates", () => {
     await waitFor(() => expect(summaryMock).toHaveBeenCalledTimes(1));
 
     act(() => {
-      FakeEventSource.instances[0].open();
+      FakeEventSource.instances[0].reconnect();
     });
 
     await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2));

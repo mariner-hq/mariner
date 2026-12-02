@@ -53,6 +53,14 @@ export class FakeEventSource {
     this.onopen?.(new Event("open"));
   }
 
+  /** Simulate a reconnect notification. The wrapper suppresses the initial
+   *  open's observer callbacks, so fire the open event twice: the first is the
+   *  initial connect, the second is the reconnect hooks care about. */
+  reconnect(): void {
+    this.open();
+    this.onopen?.(new Event("open"));
+  }
+
   /** Simulate a fatal connection failure (the browser gives up). */
   fail(): void {
     this.readyState = FakeEventSource.CLOSED;

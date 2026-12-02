@@ -143,7 +143,7 @@ describe("use-backups hooks", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: backupKeys.all });
 
     invalidateSpy.mockClear();
-    FakeEventSource.instances[0].open();
+    FakeEventSource.instances[0].reconnect();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: backupKeys.all });
   });
 });

@@ -332,7 +332,7 @@ describe("use-health hooks", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });
 
     invalidateSpy.mockClear();
-    FakeEventSource.instances[0].open();
+    FakeEventSource.instances[0].reconnect();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });
   });
 });

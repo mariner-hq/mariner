@@ -32,6 +32,11 @@ most 20 concurrent fake producers, a fixed 9,000-command write burst, and
 per-step timeouts. Tempdirs (and the fake children in them) are cleaned up by
 the scenario itself.
 
+**Last recorded run (2026-12-02, post-review worktree):** `bash scripts/chaos.sh` —
+all six scenarios passed (`6 passed; 0 failed; finished in 2.25s`). The full
+log is a local run artifact; the scenario names and assertions above are the
+checked-in record.
+
 ## Implemented matrix (this slice)
 
 | ID | Scenario | Injected fault | Contract asserted |

@@ -134,29 +134,23 @@ impl ShutdownCoordinator {
     {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let label = label.into();
-        {
-            // Reserve the slot under the same lock `shutdown` drains with, so
-            // a spawn that races the start of shutdown is either drained with
-            // the rest (and awaited) or refused — never left untracked.
-            let mut tasks = self
-                .inner
-                .tasks
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if self.inner.shutting_down.load(Ordering::SeqCst) {
-                tracing::debug!(
-                    task = %label,
-                    "shutdown in progress; refusing to start long-lived media work"
-                );
-                return;
-            }
-            tasks.insert(
-                id,
-                TrackedTask {
-                    label: label.clone(),
-                    handle: None,
-                },
+        // Hold the same lock `shutdown` drains with for the whole
+        // reserve → spawn → attach sequence. A task that finishes immediately
+        // blocks on this lock in TaskSlot::drop; once we release it, the slot
+        // is already registered with its handle (or removed after completion).
+        // A shutdown that wins the lock first refuses the spawn; one that
+        // waits sees the attached handle and can await it.
+        let mut tasks = self
+            .inner
+            .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.inner.shutting_down.load(Ordering::SeqCst) {
+            tracing::debug!(
+                task = %label,
+                "shutdown in progress; refusing to start long-lived media work"
             );
+            return;
         }
 
         let slot = TaskSlot {
@@ -167,18 +161,13 @@ impl ShutdownCoordinator {
             let _slot = slot;
             future.await;
         });
-
-        let mut tasks = self
-            .inner
-            .tasks
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        // The task may have already completed and removed its slot; in that
-        // case there is nothing to register and the handle is dropped (the
-        // task is done, so no work is lost).
-        if let Some(task) = tasks.get_mut(&id) {
-            task.handle = Some(handle);
-        }
+        tasks.insert(
+            id,
+            TrackedTask {
+                label,
+                handle: Some(handle),
+            },
+        );
     }
 
     /// Cancel the root token and await every registered task with a hard

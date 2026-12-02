@@ -149,7 +149,25 @@ impl SortField {
     /// Drives cursor value-type validation: a cursor minted for a numeric sort
     /// must carry a number, never a string.
     pub fn is_numeric(self) -> bool {
-        !matches!(self, SortField::Title)
+        // Exhaustive on purpose: a new sort field must choose its cursor value
+        // type explicitly rather than inheriting "numeric" by accident. The
+        // matching SQL expression lives in `repo::sort_expr`; every branch
+        // there is numeric except the two Title branches.
+        match self {
+            SortField::Title => false,
+            SortField::Added
+            | SortField::Updated
+            | SortField::Year
+            | SortField::ReleaseDate
+            | SortField::Rating
+            | SortField::MarinerPopularity
+            | SortField::MarinerScore
+            | SortField::Runtime
+            | SortField::Size
+            | SortField::EpisodeCount
+            | SortField::SeasonCount
+            | SortField::NextAirDate => true,
+        }
     }
 }
 
@@ -505,6 +523,11 @@ pub fn validate_clause(
     operator: FilterOperator,
     value: &FilterValue,
 ) -> Result<(), ModelError> {
+    if let FilterValue::TextList(values) = value
+        && values.len() > MAX_FILTER_LIST_VALUES
+    {
+        return Err(ModelError::InvalidModel("filter list has too many values"));
+    }
     match field {
         FilterField::Genre | FilterField::Person => {
             if !matches!(operator, FilterOperator::In | FilterOperator::NotIn) {
@@ -688,6 +711,10 @@ pub const MAX_FILTER_DEPTH: usize = 8;
 /// its bound-parameter count) for a hand-written body.
 pub const MAX_FILTER_CHILDREN: usize = 256;
 
+/// Maximum values in one `in`/`not_in` list. Mirrors the generic `IN` chunking
+/// ceiling so a hand-written filter cannot build an unbounded bind list.
+pub const MAX_FILTER_LIST_VALUES: usize = 500;
+
 /// Validate a whole filter tree (see [`validate_clause`]).
 pub fn validate_filter_node(node: &FilterNode) -> Result<(), ModelError> {
     validate_filter_node_at(node, 0)
@@ -847,7 +874,8 @@ mod tests {
             // Finite only: JSON has no NaN/Infinity representation.
             (-1.0e9f64..1.0e9).prop_map(FilterValue::Float),
             any::<bool>().prop_map(FilterValue::Bool),
-            proptest::collection::vec(any::<String>(), 0..4).prop_map(FilterValue::TextList),
+            proptest::collection::vec(any::<String>(), 0..=MAX_FILTER_LIST_VALUES + 1)
+                .prop_map(FilterValue::TextList),
             (any::<String>(), arb_score_metric(), -1.0e9f64..1.0e9).prop_map(
                 |(provider, metric, threshold)| FilterValue::ProviderScore {
                     provider,
@@ -951,5 +979,26 @@ mod tests {
             children: Vec::new(),
         };
         assert!(validate_filter_node(&empty).is_err());
+    }
+
+    #[test]
+    fn text_list_length_is_capped_at_the_in_chunk_ceiling() {
+        let list = |len| FilterValue::TextList((0..len).map(|i| format!("v{i}")).collect());
+        assert!(
+            validate_clause(
+                FilterField::Genre,
+                FilterOperator::In,
+                &list(MAX_FILTER_LIST_VALUES)
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_clause(
+                FilterField::Genre,
+                FilterOperator::In,
+                &list(MAX_FILTER_LIST_VALUES + 1)
+            )
+            .is_err()
+        );
     }
 }

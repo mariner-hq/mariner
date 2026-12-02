@@ -61,9 +61,8 @@ pub async fn events(
     // ANY reason — lag-close, server shutdown, or client disconnect.
     let permit = state
         .sse_subscribers
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| {
+        .try_acquire(&viewer_id)
+        .ok_or_else(|| {
             ApiError::SubscriberLimitReached(format!(
                 "too many concurrent event streams; retry in {}s",
                 crate::SSE_RETRY_AFTER_SECONDS
@@ -125,8 +124,9 @@ struct SubscriberStream {
     rx: Option<tokio::sync::broadcast::Receiver<EventEnvelope>>,
     viewer_id: mariner_core::UserId,
     is_admin: bool,
-    /// Not read — held purely for its `Drop` (releases the subscriber slot).
-    _permit: tokio::sync::OwnedSemaphorePermit,
+    /// Not read — held purely for its `Drop` (releases the global and
+    /// per-account subscriber slots).
+    _permit: crate::SsePermit,
 }
 
 #[cfg(test)]
@@ -428,7 +428,7 @@ mod tests {
     async fn sse_subscriber_cap_returns_503_and_releases_permit() {
         let (mut state, token, _db) = test_state_with_subscriber().await;
         // One slot makes the cap trivial to hit in a test.
-        state.sse_subscribers = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        state.sse_subscribers = std::sync::Arc::new(crate::SseLimits::new(1, 1));
         let app = create_router(state, Vec::new());
 
         let request = || {
