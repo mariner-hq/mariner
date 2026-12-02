@@ -127,14 +127,11 @@ COPY web/ ./
 COPY themes/ /themes/
 RUN pnpm run build
 
-# ── Stage 3: runtime ─────────────────────────────────────────────────────────
-# The ffmpeg/ffprobe artifact — pulled via a pass-through stage (COPY --from
-# cannot expand ARGs; FROM at global scope can). VAAPI uses Debian's matched
-# libva + Mesa VA driver, installed directly here (same source as the
-# artifact's builder), so ffmpeg finds them at the standard /usr/lib path.
-FROM ${MARINER_FFMPEG_IMAGE} AS mariner-ffmpeg
-
-FROM debian:trixie-slim AS runtime
+# ── Stage 3: runtime dependencies ────────────────────────────────────────────
+# The OS package layer is its own stage so CI can build and CVE-scan exactly
+# this surface without compiling Rust or the web UI (`container-deps` in
+# `ci.yml`). `runtime` below is the shipped image; the layers are identical.
+FROM debian:trixie-slim AS runtime-deps
 
 # ca-certificates — HTTPS to metadata providers (TMDb/TVDb/MusicBrainz/…).
 # curl — HEALTHCHECK below + operator debugging.
@@ -142,6 +139,11 @@ FROM debian:trixie-slim AS runtime
 # (dynamically-linked) ffmpeg artifact: VAAPI stack, oneVPL (QSV) runtime,
 # x264/x265/lame/opus/…, plus libass/libaom for subtitle burn-in and software
 # AV1. fontconfig + DejaVu give libass a font to render.
+# libzstd1 — a transitive base-image dependency (via apt/curl). `apt-get
+# install` does not upgrade an already-installed package just because the repo
+# has a newer revision, so listing it explicitly is what picks up Debian
+# security updates. When Trivy flags a fixed CVE in another base package, add
+# that package here and rebuild — never allowlist a fixable CVE.
 # The Intel VAAPI/QSV packages are amd64-only; gate them so an arm64 app image
 # (V4L2-M2M targets) still builds.
 ARG TARGETARCH
@@ -152,11 +154,21 @@ RUN apt-get update \
         libva2 libva-drm2 mesa-va-drivers libdrm2 \
         libmp3lame0 libopus0 libvorbis0a libvorbisenc2 libx264-164 libx265-215 \
         libass9 libaom3 fontconfig fonts-dejavu-core \
+        libzstd1 \
     && if [ "$TARGETARCH" = "amd64" ]; then \
         apt-get install -y --no-install-recommends \
             libvpl2 intel-media-va-driver libmfx-gen1.2; \
     fi \
     && rm -rf /var/lib/apt/lists/*
+
+# ── Stage 4: runtime ─────────────────────────────────────────────────────────
+# The ffmpeg/ffprobe artifact — pulled via a pass-through stage (COPY --from
+# cannot expand ARGs; FROM at global scope can). VAAPI uses Debian's matched
+# libva + Mesa VA driver, installed directly here (same source as the
+# artifact's builder), so ffmpeg finds them at the standard /usr/lib path.
+FROM ${MARINER_FFMPEG_IMAGE} AS mariner-ffmpeg
+
+FROM runtime-deps AS runtime
 
 # The three COPY steps are separate layers on purpose: keeping every layer
 # small was what let the old Gitea registry accept the push (its Cloudflare

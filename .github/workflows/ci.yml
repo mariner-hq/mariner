@@ -2,8 +2,10 @@
 #
 # Mirrors `scripts/verify.sh --all` (ADR-032) but runs each independent gate as
 # its own job so the wall-clock cost is a single build, not a sequence. Every
-# job calls the same `scripts/verify/*.sh` entry point a contributor runs
-# locally, so CI and local verification cannot drift.
+# source gate calls the same `scripts/verify/*.sh` entry point a contributor
+# runs locally, so CI and local verification cannot drift. `container-deps` is
+# the exception: it builds the image's OS layer because the CVE scan needs
+# Docker + Trivy, which are not part of the local verify gate.
 #
 # Compilation is duplicated across the Rust jobs by design: wall-clock and
 # cache clarity are worth more than runner minutes. Runner policy depends on
@@ -371,3 +373,37 @@ jobs:
         working-directory: web
       - name: Regenerate + diff
         run: bash scripts/verify/openapi-drift.sh
+
+  # The publish workflow scans the final image with Trivy, but only after the
+  # full build-and-push — so a newly published base-image CVE surfaced as a
+  # ~20-minute failed release instead of a PR check. `runtime-deps` is the
+  # exact apt layer the shipped image uses, and building it needs neither Rust
+  # nor the web UI. Same severity policy as publish: CRITICAL/HIGH, fixable
+  # only (`ignore-unfixed`), allowlist-only via `.trivyignore.yaml`.
+  container-deps:
+    name: Container — OS package CVE scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build runtime dependency layer
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime-deps
+          load: true
+          tags: mariner-runtime-deps:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Scan OS packages (gate)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          scan-type: image
+          image-ref: mariner-runtime-deps:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          format: table
+          exit-code: "1"

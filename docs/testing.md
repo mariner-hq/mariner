@@ -14,10 +14,19 @@ it replaces a test, and none of it changes production code.
 | Layer | Entry point | PR / push | Scheduled | Blocking? |
 |---|---|---|---|---|
 | Workspace tests + coverage floors | `scripts/verify/rust-coverage.sh` (CI job `rust-nextest`) | yes | — | **yes** |
+| Container OS-package CVE scan | `.github/workflows/ci.yml` (CI job `container-deps`) | yes | — | **yes** |
 | Nextest runner (local / scoped) | `scripts/verify/rust-nextest.sh` | via `verify.sh` when installed | — | yes, when selected |
 | `cargo test` fallback | `scripts/verify/rust-test.sh` | when nextest is absent | — | yes, when selected |
 | Miri (UB in pure-Rust crates) | `.github/workflows/miri.yml` | **no** | Mondays 04:17 UTC | **no** (non-gating) |
 | Criterion micro-benchmarks | `.github/workflows/benchmarks.yml`, `crates/mariner-bench/benches/` | **no** | Mondays 03:43 UTC | **no** (report-only) |
+
+The container scan builds only the Dockerfile's `runtime-deps` stage — the
+same apt layer the shipped image uses — and runs the same Trivy policy as
+`.github/workflows/publish.yml` (`CRITICAL,HIGH`, fixable only). A base-image
+CVE therefore fails the PR in about a minute, instead of surfacing after the
+publish workflow's full build-and-push. Fixable findings are fixed by adding
+the package to the Dockerfile's apt list; `.trivyignore.yaml` is for accepted
+findings only, with a reason and an expiry.
 
 A PR runs the suite exactly once. `rust-coverage.sh` selects `cargo-nextest`
 when it is installed (CI installs it pinned) and plain `cargo test` otherwise;
