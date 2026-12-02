@@ -3,7 +3,7 @@
 #
 # Inputs, prepared by the CI job:
 #   - the nextest archive (binaries + binaries-metadata.json)
-#   - every shard's *.profraw already downloaded into target/llvm-cov-target/
+#   - every shard's *.profraw downloaded into a staging dir (arg 2)
 #
 # `cargo llvm-cov report --nextest-archive-file` reads the archive metadata and
 # looks for the binaries under target/llvm-cov-target/target/<profile>/ (the
@@ -35,13 +35,15 @@ fi
 
 # cargo-llvm-cov's object walker skips binaries under a build-script OUT_DIR,
 # and the nextest archive can place the `api`/`api_black_box` test binaries
-# there. Add exactly those as explicit --object entries so the merged report
-# measures every test binary in the archive.
-object_args=()
+# there. Copy them into deps/ so the walker finds them by package hash; the
+# build/ copies stay skipped. (--object is not available on `report` in the
+# pinned cargo-llvm-cov 0.9.1.)
 metadata="$coverage_dir/target/nextest/binaries-metadata.json"
 if [ -f "$metadata" ]; then
-  while IFS= read -r path; do
-    [ -n "$path" ] && [ -f "$path" ] && object_args+=(--object "$path")
+  deps_dir="$coverage_dir/target/debug/deps"
+  mkdir -p "$deps_dir"
+  while IFS=$'\t' read -r src name; do
+    [ -n "$src" ] && [ -f "$src" ] && cp -f "$src" "$deps_dir/$name"
   done < <(python3 - "$metadata" "$coverage_dir" <<'PY'
 import json
 import sys
@@ -56,7 +58,7 @@ for binary in data.get("rust-binaries", {}).values():
         continue
     relative = path[len(target):].lstrip("/")
     if "/build/" in relative:
-        print(f"{coverage}/target/{relative}")
+        print(f"{coverage}/target/{relative}\t{Path(relative).name}")
 PY
   )
 fi
@@ -67,8 +69,7 @@ cargo llvm-cov report \
   --ignore-filename-regex "$IGNORE" \
   --fail-under-regions "$MIN_REGIONS" \
   --fail-under-functions "$MIN_FUNCTIONS" \
-  --fail-under-lines "$MIN_LINES" \
-  "${object_args[@]}" | tee "$REPORT"
+  --fail-under-lines "$MIN_LINES" | tee "$REPORT"
 
 if ! grep -q '^TOTAL' "$REPORT"; then
   echo "ERROR: the merged coverage report produced no TOTAL line" >&2

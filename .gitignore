@@ -43,3 +43,6 @@ load/results-arm64/
 
 # Designs
 designs/screens/
+
+# Coverage profiles (cargo-llvm-cov / instrumented test subprocesses)
+*.profraw
