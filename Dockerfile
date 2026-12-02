@@ -113,7 +113,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # Node LTS builds the React SPA into static assets that the runtime stage
 # copies into /app/web/dist — the mariner binary serves them at `/` with an
 # index.html fallback. --frozen-lockfile mirrors cargo's --locked.
-FROM node:22-trixie-slim AS web-builder
+FROM node:26-trixie-slim AS web-builder
 
 WORKDIR /build
 
