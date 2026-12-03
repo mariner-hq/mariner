@@ -1,63 +1,29 @@
-//! Process-wide metric registry and the Prometheus text exposition.
-//!
-//! One [`Metrics`] instance lives in `AppState` for the life of the server.
-//! The HTTP layer records per-request RED metrics through
-//! [`Metrics::record_http_request`] (labels come from Axum's `MatchedPath`,
-//! never the raw request path — a raw path would make label cardinality
-//! unbounded); the `/api/v1/metrics` handler refreshes the runtime gauges
-//! (DB pool, HLS sessions, job queue) immediately before encoding.
-//!
-//! The registry is deliberately small and honest: every series comes from a
-//! value the process actually owns. There is no placeholder counter for
-//! subsystems that do not expose a cheap accessor yet.
-//!
-//! # Cardinality contract
-//!
-//! Label values are bounded by construction:
-//! - `method` is one of the nine standard HTTP methods, everything else
-//!   collapses to `OTHER`.
-//! - `route` is a matched route template (`/api/v1/items/:id`), never
-//!   a request path.
-//! - `status` is an HTTP status code.
-//! - `state` / `status` on the gauges are fixed enum-like sets.
-//! - `version` is the build version.
-//!
-//! No label ever carries a token, session id, share token, or path segment.
+//! Process-wide metric registry and the Prometheus text exposition, one
+//! instance in `AppState`. Labels are bounded by construction: `route` is an
+//! Axum `MatchedPath` template, never a raw request path.
 
 use prometheus::{
     HistogramOpts, HistogramVec, IntCounterVec, IntGauge, IntGaugeVec, Opts, Registry, TextEncoder,
 };
 use std::time::Duration;
 
-/// Content type of the Prometheus text exposition served by the metrics
-/// endpoint (`prometheus::TEXT_FORMAT`).
+/// Content type of the Prometheus text exposition.
 pub const TEXT_FORMAT: &str = prometheus::TEXT_FORMAT;
 
-/// Bucket layout for the request-duration histogram.
-///
-/// A media server's interesting latencies span three orders of magnitude:
-/// sub-10 ms JSON reads, ~100 ms image/cache hits, and multi-second transcode
-/// start-up. Buckets are dense where most requests live and coarse above 2.5 s
-/// so the histogram stays small without losing the tail.
+/// Request-duration buckets: dense below 2.5 s, where most requests live,
+/// and coarse above it so the tail stays cheap to record.
 const DURATION_BUCKETS: &[f64] = &[
     0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
 ];
 
-/// The server's metric registry plus every metric handle.
-///
-/// Construct once (see `AppState::new`), share via `Arc`. Cloning the
-/// individual handles (as this type stores them) is cheap because the
-/// underlying collectors live in the registry.
-///
-/// Construction is fallible only in theory (every name and label set is a
-/// compile-time constant); on the impossible error the registry is disabled
-/// and every method becomes a no-op, so a metric-definition bug can never
-/// panic the server at boot or fail a scrape.
+/// The server's metric registry plus every metric handle; construct once and
+/// share via `Arc`. A definition error disables the registry — every method
+/// no-ops — rather than panicking at boot or failing a scrape.
 pub struct Metrics {
     inner: Option<Inner>,
 }
 
-/// The registered collectors. Split out so [`Metrics::new`] can propagate the
+/// The registered collectors, split out so [`Metrics::new`] can propagate the
 /// prometheus error without `expect`/`unwrap`.
 struct Inner {
     registry: Registry,
@@ -176,12 +142,8 @@ impl Metrics {
         }
     }
 
-    /// Record one completed HTTP request.
-    ///
-    /// `route` MUST be the matched route template from Axum's `MatchedPath`
-    /// (`/api/v1/items/:id`), never the raw path. `method` is
-    /// normalised here so an extension method can never create a new label
-    /// value.
+    /// `route` MUST be the `MatchedPath` template (`/api/v1/items/:id`), never
+    /// the raw path; `method` is normalised so an extension method adds no label.
     pub fn record_http_request(&self, method: &str, route: &str, status: u16, elapsed: Duration) {
         let Some(inner) = &self.inner else {
             return;
@@ -207,8 +169,7 @@ impl Metrics {
         }
     }
 
-    /// Set resident memory and open-fd gauges. `None` leaves the gauge at its
-    /// last value; on non-Linux hosts it stays at zero for the process life.
+    /// `None` leaves the gauge at its last value; non-Linux hosts keep it at zero.
     pub fn set_process_stats(&self, stats: ProcessStats) {
         let Some(inner) = &self.inner else {
             return;
@@ -225,8 +186,8 @@ impl Metrics {
         }
     }
 
-    /// Set the pool gauges: `size` established connections of which `idle`
-    /// await work; `acquired` is the difference (never negative).
+    /// `acquired` is `size - idle`, clamped so a transient `idle > size` cannot
+    /// underflow.
     pub fn set_db_pool(&self, size: u32, idle: u32) {
         let Some(inner) = &self.inner else {
             return;
@@ -256,8 +217,7 @@ impl Metrics {
         }
     }
 
-    /// Set the queue-depth gauges. `waiting` is a subset of `queued` as the
-    /// service reports it; the three series are still distinct states.
+    /// `waiting` is a subset of `queued`; the three series are still distinct states.
     pub fn set_job_queue_depth(&self, queued: i64, waiting: i64, running: i64) {
         let Some(inner) = &self.inner else {
             return;
@@ -276,9 +236,8 @@ impl Metrics {
             .set(running);
     }
 
-    /// Encode every registered metric as Prometheus text exposition
-    /// (`text/plain; version=0.0.4`). An encoder failure yields an empty body
-    /// and is logged — the endpoint answers 200 rather than failing a scrape.
+    /// An encoder failure yields an empty body and is logged — a bad scrape
+    /// must not fail the endpoint.
     pub fn encode(&self) -> String {
         let Some(inner) = &self.inner else {
             return String::new();
@@ -292,8 +251,7 @@ impl Metrics {
         }
     }
 
-    /// Number of metric families registered — used by tests to prove the
-    /// registry is populated.
+    /// Metric families registered (test helper).
     #[cfg(test)]
     fn family_count(&self) -> usize {
         self.inner
@@ -317,8 +275,8 @@ impl Default for Metrics {
     }
 }
 
-/// Normalise a request method to a fixed label set so an arbitrary extension
-/// method cannot grow label cardinality.
+/// Collapse to a fixed label set so an arbitrary extension method cannot grow
+/// label cardinality.
 fn method_label(method: &str) -> &'static str {
     match method {
         "GET" => "GET",
@@ -337,14 +295,11 @@ fn method_label(method: &str) -> &'static str {
 /// Cheap process-level samples (Linux only; `None` fields elsewhere).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ProcessStats {
-    /// Resident set size in bytes.
     pub resident_memory_bytes: Option<u64>,
-    /// Count of open file descriptors.
     pub open_fds: Option<u64>,
 }
 
-/// Sample the current process from `/proc`. Blocking but tiny — callers on an
-/// async runtime should hop through `spawn_blocking`.
+/// Blocking but tiny — async callers should hop through `spawn_blocking`.
 pub fn sample_process_stats() -> ProcessStats {
     #[cfg(target_os = "linux")]
     {
@@ -373,8 +328,8 @@ fn resident_memory_bytes() -> Option<u64> {
     resident_pages.checked_mul(u64::try_from(page_size).ok()?)
 }
 
-/// Count entries under `/proc/self/fd` (the directory handle itself is
-/// included; one descriptor of error is immaterial at this granularity).
+/// The directory handle itself is counted; one descriptor of error is immaterial
+/// at this granularity.
 #[cfg(target_os = "linux")]
 fn open_fd_count() -> Option<u64> {
     let dir = std::fs::read_dir("/proc/self/fd").ok()?;
@@ -388,8 +343,8 @@ mod tests {
     #[test]
     fn registry_is_populated_with_every_metric_family() {
         let metrics = Metrics::new();
-        // Vector families only appear in `gather()` once they have a child,
-        // so touch every vector before counting.
+        // Vector families only appear in `gather()` once they have a child, so
+        // touch every vector before counting.
         metrics.record_http_request("GET", "/api/v1/health", 200, Duration::from_millis(1));
         metrics.set_db_pool(1, 1);
         metrics.set_job_queue_depth(0, 0, 0);
@@ -412,8 +367,7 @@ mod tests {
             text.contains("mariner_http_requests_total{method=\"GET\",route=\"/api/v1/items/:id\",status=\"200\"} 2"),
             "{text}"
         );
-        // Histogram: two observations land in the 0.05 bucket and the count
-        // series is 2.
+        // Two observations land in the 0.05 bucket; the count series is 2.
         assert!(
             text.contains("mariner_http_request_duration_seconds_count{method=\"GET\",route=\"/api/v1/items/:id\"} 2"),
             "{text}"
@@ -474,8 +428,8 @@ mod tests {
     #[test]
     fn idle_pool_reports_no_acquired_connections() {
         let metrics = Metrics::new();
-        // Defensive: an idle count larger than the size (transient pool
-        // bookkeeping) must clamp, not underflow.
+        // An idle count larger than the size (transient pool bookkeeping) must
+        // clamp, not underflow.
         metrics.set_db_pool(2, 9);
         let text = metrics.encode();
         assert!(
@@ -499,9 +453,8 @@ mod tests {
 
     #[test]
     fn route_labels_are_templates_not_raw_paths() {
-        // Route templates are the only path-shaped label. This test pins the
-        // contract: the string passed as the route is what is exposed, so the
-        // HTTP layer must pass `MatchedPath`, not `request.uri().path()`.
+        // Whatever string reaches the route label is exposed as-is, so the HTTP
+        // layer must pass `MatchedPath`, not `request.uri().path()`.
         let metrics = Metrics::new();
         metrics.record_http_request("GET", "/api/v1/items/:id", 200, Duration::from_millis(1));
         let text = metrics.encode();

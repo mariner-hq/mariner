@@ -1,11 +1,6 @@
-//! Metadata enrichment service — turns freshly-scanned media items into
-//! fully-populated ones by querying providers for metadata (genres, cast,
-//! crew, seasons, artist/album linkage).
-//!
-//! Technical probing is handled by the standalone [`super::probe::ProbeService`]
-//! (queued `probe` jobs) — independent of enrichment.
-//!
-//! This is wired as a distinct operation — not auto-chained to scanning.
+//! Metadata enrichment: fills freshly-scanned items from providers (genres,
+//! cast, crew, seasons, artist/album). It runs as its own operation — never
+//! auto-chained to scanning — and probing lives in [`super::probe::ProbeService`].
 
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
 use crate::parental::ContentRestriction;
@@ -38,9 +33,7 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 
-// ---------------------------------------------------------------------------
 // Per-library counters
-// ---------------------------------------------------------------------------
 
 struct EnrichmentCounters {
     total_processed: AtomicU64,
@@ -48,24 +41,19 @@ struct EnrichmentCounters {
     enriched: AtomicU64,
     failed: AtomicU64,
     generation: AtomicU64,
-    /// Show tasks still in flight for this library — the status must not flip
-    /// to 'done' while shows are running (show tasks are deliberately excluded
-    /// from the item-only progress counters).
+    /// Show tasks still in flight for this library: the status must not flip to 'done'
+    /// while shows run, since show tasks are excluded from the item-only progress counters.
     pending_shows: AtomicU64,
-    /// Episodes written by show-first runs (D7) — surfaced on the progress
-    /// event so a TV-only run reports meaningful episode progress.
+    /// Episodes written by show-first runs, so a TV-only run reports real episode progress.
     episodes_written: AtomicU64,
-    /// Shows successfully enriched (Issue 4 — show outcomes were previously
-    /// invisible in the item counters).
+    /// Shows successfully enriched (show outcomes do not feed the item counters).
     shows_done: AtomicU64,
-    /// Shows whose enrichment failed or timed out (Issue 4).
+    /// Shows whose enrichment failed or timed out.
     shows_failed: AtomicU64,
-    /// Whether the current run has been stamped 'running' (via
-    /// [`EnrichmentWorkerPool::note_run_started`]) and awaits finalization.
+    /// Whether the current run is stamped 'running' and awaits finalization.
     run_active: AtomicBool,
-    /// std::sync::Mutex — held for microseconds. `unwrap_or_else`
-    /// recovers the guard even if poisoned (panics in critical sections
-    /// don't happen and wouldn't corrupt the data if they did).
+    /// A std Mutex held for microseconds; `unwrap_or_else` recovers a poisoned guard,
+    /// which cannot matter because the data is a plain list.
     failed_paths: Mutex<Vec<String>>,
 }
 
@@ -114,94 +102,66 @@ fn enrichment_counters_for(
         .clone()
 }
 
-// ---------------------------------------------------------------------------
 // Error type
-// ---------------------------------------------------------------------------
 
-/// Errors specific to the enrichment pipeline.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum EnrichmentError {
-    /// A repository/domain-model error.
     #[error(transparent)]
     Repository(#[from] ModelError),
 
-    /// A provider-level error during search or fetch.
     #[error(transparent)]
     Provider(#[from] ProviderError),
 
-    /// A gateway-level error (no match provider configured, all exhausted).
     #[error(transparent)]
     Gateway(#[from] GatewayError),
 
-    /// NFO import failed.
     #[error(transparent)]
     Nfo(#[from] NfoError),
 
-    /// The filename could not be parsed into a searchable query.
     #[error("cannot parse filename: {0}")]
     UnparseableFilename(String),
 
-    /// No provider is configured for this library type.
     #[error("no provider configured for library type: {0:?}")]
     NoProviderConfigured(LibraryType),
 }
 
-// ---------------------------------------------------------------------------
 // Report types
-// ---------------------------------------------------------------------------
 
-/// Summary of a bulk enrichment run.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct EnrichmentReport {
-    /// Total items processed.
     pub items_processed: usize,
-    /// Items successfully enriched (metadata written).
     pub items_enriched: usize,
-    /// Items skipped (already enriched without needs_review).
     pub items_skipped: usize,
-    /// Items that failed enrichment.
     pub items_failed: usize,
-    /// Per-item failure details.
     pub failures: Vec<EnrichmentFailure>,
 }
 
-/// Details about a single enrichment failure.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct EnrichmentFailure {
-    /// The media item that failed.
     pub item_id: ItemId,
-    /// The item's filesystem path.
     pub path: String,
-    /// Human-readable reason for the failure.
     pub reason: String,
 }
 
-/// Cap on the incomplete-episode paths the show apply endpoint returns in one
-/// response (a show with hundreds of gaps reports the first page plus the
-/// true count).
+/// Cap on incomplete-episode paths returned by one apply response; the rest are
+/// counted, not listed.
 const APPLY_GAPS_PATH_LIMIT: i64 = 20;
 
-/// A task for the enrichment pool — either an item or a TV show.
 #[derive(Debug, Clone)]
 pub enum EnrichmentTask {
-    /// Enrich a single media item (movie, episode, track, …).
     Item {
         item_id: ItemId,
         library_id: LibraryId,
         path: String,
         mtime: i64,
-        /// Scan generation — set by [`EnrichmentWorkerPool::enqueue`].
-        /// Workers discard item tasks whose generation doesn't match the
-        /// pool's current generation, preventing duplicate processing when
-        /// a new scan starts while items from the previous scan are still
-        /// queued.
+        /// Scan generation, set at enqueue: workers discard tasks whose generation does not
+        /// match the pool's, so a new scan cannot double-process items still queued.
         generation: u64,
     },
-    /// Enrich a TV show (poster, overview, year) and its seasons (name).
-    /// Not subject to scan-generation gating — always processed once
-    /// enqueued (show enrichment has its own idempotency via the early-exit
-    /// in [`EnrichmentService::enrich_show`]).
+    /// Enrich a show, its seasons and its episodes. Not generation-gated like items: it
+    /// always runs once enqueued, since [`EnrichmentService::enrich_show`] early-exits when
+    /// the show is already complete.
     Show {
         show_id: ShowId,
         library_id: LibraryId,

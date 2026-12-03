@@ -1,100 +1,30 @@
 //! Configuration system for Mariner.
 //!
-//! Config is resolved from three layers, in increasing precedence order
-//! (later layers override earlier ones):
-//!
-//! 1. **Built-in defaults** — hardcoded in [`Config::default`] via
-//!    `Default` impls on each struct and field.
-//! 2. **TOML config file** — optional. If no explicit path is given,
-//!    `mariner.toml` in the current working directory is tried; if that
-//!    file does not exist, config falls through to defaults + env overrides
-//!    without error. An **explicit** path to a nonexistent file **is** an
-//!    error.
-//! 3. **Environment variables** — prefixed with `MARINER_`. Nested keys
-//!    use a **double underscore** (`__`) separator to disambiguate from
-//!    flat keys.
-//!
-//! ## Environment variable naming convention
-//!
-//! | Variable | Target field |
-//! |---|---|
-//! | `MARINER_SERVER__BIND_ADDRESS` | [`ServerConfig::bind_address`] |
-//! | `MARINER_SERVER__PORT` | [`ServerConfig::port`] |
-//! | `MARINER_SERVER__TLS_CERT_PATH` | [`ServerConfig::tls_cert_path`] |
-//! | `MARINER_SERVER__TLS_KEY_PATH` | [`ServerConfig::tls_key_path`] |
-//! | `MARINER_SERVER__TRUSTED_PROXIES` | [`ServerConfig::trusted_proxies`] (comma-separated IPs, e.g. `10.0.0.1,172.16.0.1`) |
-//! | `MARINER_SERVER__PUBLIC_URL` | [`ServerConfig::public_url`] |
-//! | `MARINER_LIBRARIES` | [`Config::libraries`] (semicolon-separated, e.g. `/media/movies;/media/tv`) |
-//! | `MARINER_DATABASE__PATH` | [`DatabaseConfig::path`] |
-//! | `MARINER_LOG_LEVEL` | [`Config::log_level`] (`trace`, `debug`, `info`, `warn`, `error`) |
-//! | `MARINER_LOGGING__FORMAT` | [`LoggingConfig::format`] (`text`, `json`) |
-//! | `MARINER_LOGGING__FILE` | [`LoggingConfig::file`] (path for daily-rotated log file; also written to stderr) |
-//! | `MARINER_TELEMETRY__ENABLED` | `telemetry.enabled` (`telemetry` feature only) |
-//! | `MARINER_TELEMETRY__OTLP_ENDPOINT` | `telemetry.otlp_endpoint` (full OTLP/HTTP traces path) |
-//! | `MARINER_TELEMETRY__SERVICE_NAME` | `telemetry.service_name` |
-//! | `MARINER_TELEMETRY__SAMPLE_RATIO` | `telemetry.sample_ratio` (`0.0`–`1.0`) |
-//! | `MARINER_PROVIDERS__TMDB__KEY` | TMDb API Read Access Token (sets key on all library types using `tmdb` provider) |
-//! | `MARINER_PROVIDERS__TVDB__KEY` | TVDb API key, v4 login credential (sets key on all library types using `tvdb` provider) |
-//! | `MARINER_HLS__CACHE_DIR` | [`HlsConfig::cache_dir`] |
-//! | `MARINER_HLS__SEGMENT_TTL_SECONDS` | [`HlsConfig::segment_ttl_seconds`] |
-//! | `MARINER_HLS__MAX_CONCURRENT_SESSIONS` | [`HlsConfig::max_concurrent_sessions`] |
-//! | `MARINER_HLS__MAX_SESSIONS_PER_USER` | [`HlsConfig::max_sessions_per_user`] |
-//! | `MARINER_TRICKPLAY__JPEG_QUALITY` | [`TrickplayConfig::jpeg_quality`] |
-//! | `MARINER_TRICKPLAY__MAX_CONCURRENT` | [`TrickplayConfig::max_concurrent`] |
-//! | `MARINER_TRICKPLAY__FFMPEG_THREADS` | [`TrickplayConfig::ffmpeg_threads`] |
-//! | `MARINER_TRICKPLAY__FILTER_THREADS` | [`TrickplayConfig::filter_threads`] |
-//! | `MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS` | [`TrickplayConfig::hwaccel_time_budget_secs`] |
-//! | `MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS` | [`TrickplayConfig::hwaccel_recovery_grace_secs`] |
-//! | `MARINER_TRICKPLAY__ENABLED` | [`TrickplayConfig::enabled`] |
-//! | `MARINER_IMAGES__CACHE_DIR` | [`ImagesConfig::cache_dir`] |
-//! | `MARINER_IMAGES__ENABLED` | [`ImagesConfig::enabled`] |
-//! | `MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS` | [`ImagesConfig::max_concurrent_downloads`] |
-//! | `MARINER_IMAGES__MAX_CACHE_MB` | [`ImagesConfig::max_cache_mb`] |
-//! | `MARINER_IMAGES__PREFETCH` | [`ImagesConfig::prefetch`] |
-//!
-//! # Example
-//!
-//! ```toml
-//! # mariner.toml
-//! [server]
-//! bind_address = "0.0.0.0"
-//! port = 7797
-//!
-//! [database]
-//! path = "./data/mariner.db"
-//!
-//! [logging]
-//! format = "text"
-//!
-//! libraries = ["/media/movies", "/media/tv"]
-//! log_level = "info"
-//! ```
+//! Layers are applied in increasing precedence: built-in defaults, an optional
+//! TOML file, then `MARINER_*` environment variables (nested keys use `__`).
+//! A missing default `mariner.toml` is skipped silently; an explicit path that
+//! does not exist is an error.
 
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-// The media leaf owns its config sections; re-exported here so
-// `crate::config::HlsConfig` and friends keep resolving inside core.
+// The media leaf owns these sections; re-exported so `crate::config::HlsConfig`
+// and friends keep resolving inside core.
 pub use mariner_media::config::default_hls_audio_passthrough_codecs;
 pub use mariner_media::config::{
     HardwareAccelSelection, HardwareConfig, HlsConfig, RemuxConfig, SubtitleDownloadConfig,
     SubtitleProviderConfig, SubtitlesConfig, TrickplayConfig,
 };
 
-/// Serialises access to environment variables so that parallel test threads
-/// don't race on `env::set_var` / `env::remove_var`, which is documented as
-/// unsafe in a multi-threaded context.
-///
-/// Shared by every module that mutates env vars in tests (config.rs and
-/// config_store.rs) — one lock, one mutator at a time.
+/// Serialises env-var mutation in tests: `set_var`/`remove_var` are unsafe in a
+/// multi-threaded context. Shared by every module that mutates env vars.
 #[cfg(test)]
 pub(crate) static ENV_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
 
-/// Environment-variable separator for list-valued config fields.
-/// `trusted_proxies` is comma-separated (`;` would conflict with the
-/// existing `MARINER_LIBRARIES` convention).
+/// `trusted_proxies` is comma-separated because `;` is already the
+/// `MARINER_LIBRARIES` delimiter.
 const LIST_SEPARATOR: char = ',';
 
 mod error;
@@ -114,16 +44,10 @@ pub use settings::*;
 #[cfg(feature = "telemetry")]
 pub use telemetry::TelemetryConfig;
 
-// ---------------------------------------------------------------------------
-// Top-level config
-// ---------------------------------------------------------------------------
-
-/// Authentication session configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AuthConfig {
-    /// Session lifetime in hours. Sessions expire this long after creation
-    /// (there's no sliding expiration in v1). Default: 72 (3 days).
-    /// Environment variable: MARINER_AUTH__SESSION_EXPIRY_HOURS
+    /// Session lifetime in hours; sessions expire this long after creation (no
+    /// sliding expiration). Default: 72.
     #[serde(default = "default_session_expiry_hours")]
     pub session_expiry_hours: u64,
 }
@@ -140,42 +64,30 @@ const fn default_session_expiry_hours() -> u64 {
     72
 }
 
-/// OIDC (OpenID Connect) configuration. When `issuer_url` is set, the OIDC
-/// login flow is enabled.
+/// Login flow is enabled when `issuer_url` is set.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct OidcConfig {
-    /// The OIDC provider's issuer URL (e.g. "https://accounts.google.com").
-    /// The `/.well-known/openid-configuration` discovery document is fetched
-    /// from this URL at startup. When not set, OIDC is disabled.
-    /// Environment variable: MARINER_OIDC__ISSUER_URL
+    /// The discovery document is fetched from this URL at startup; when unset,
+    /// OIDC is disabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issuer_url: Option<String>,
 
-    /// OAuth 2.0 client ID — obtained when registering Mariner with the IdP.
     /// Required when `issuer_url` is set.
-    /// Environment variable: MARINER_OIDC__CLIENT_ID
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
 
-    /// OAuth 2.0 client secret — keep this secret.
-    /// Environment variable: MARINER_OIDC__CLIENT_SECRET
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_secret: Option<String>,
 
-    /// The redirect URI registered with the IdP. Must match exactly.
-    /// Defaults to "http://localhost:7797/api/v1/auth/oidc/callback".
-    /// Environment variable: MARINER_OIDC__REDIRECT_URI
+    /// Must match the URI registered with the IdP exactly.
     #[serde(
         default = "default_oidc_redirect_uri",
         skip_serializing_if = "String::is_empty"
     )]
     pub redirect_uri: String,
 
-    /// When true, users who authenticate via OIDC for the first time are
-    /// automatically provisioned as standard users (no libraries, not admin).
-    /// When false, only users with an existing Mariner account linked to
-    /// their OIDC identity can log in.
-    /// Environment variable: MARINER_OIDC__AUTO_PROVISION
+    /// When true, first-time OIDC users are provisioned as standard users (no
+    /// libraries, not admin); when false only already-linked accounts log in.
     #[serde(default = "default_oidc_auto_provision")]
     pub auto_provision: bool,
 }
@@ -196,8 +108,7 @@ fn default_oidc_redirect_uri() -> String {
     "http://localhost:7797/api/v1/auth/oidc/callback".to_owned()
 }
 
-/// Parse a boolean environment-variable value (`1/true/yes/on` vs
-/// `0/false/no/off`, case-insensitive).
+/// Parses `1/true/yes/on` and `0/false/no/off`, case-insensitively.
 fn parse_env_bool(key: &str, val: &str) -> Result<bool, ConfigError> {
     match val.to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => Ok(true),
@@ -230,15 +141,12 @@ const fn default_oidc_auto_provision() -> bool {
     true
 }
 
-/// Activity-feed retention policy.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ActivityFeedConfig {
-    /// Retention window for feed entries (days). Runtime-editable (hot — next
-    /// prune run). Default: 30.
+    /// Runtime-editable; takes effect on the next prune run. Default: 30.
     #[serde(default = "default_activity_feed_retention_days")]
     pub retention_days: u32,
-    /// Hard cap on stored feed entries. Runtime-editable (hot — next prune
-    /// run). Default: 10 000.
+    /// Runtime-editable; takes effect on the next prune run. Default: 10 000.
     #[serde(default = "default_activity_feed_max_rows")]
     pub max_rows: u32,
 }
@@ -260,117 +168,79 @@ const fn default_activity_feed_max_rows() -> u32 {
     10_000
 }
 
-/// Call [`Config::load`] to resolve all three layers and produce a final
-/// [`Config`].
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 pub struct Config {
-    /// HTTP server binding.
     #[serde(default)]
     pub server: ServerConfig,
 
-    /// One or more library root paths on the filesystem.
-    ///
-    /// May be empty — that is valid at startup; the scanner will validate
-    /// that these paths exist on disk when it runs.
+    /// May be empty at startup; the scanner validates paths on disk when it runs.
     #[serde(default)]
     pub libraries: Vec<PathBuf>,
 
-    /// Database connection settings.
     #[serde(default)]
     pub database: DatabaseConfig,
 
-    /// Log verbosity level.
     #[serde(default)]
     pub log_level: LogLevel,
 
-    /// Log output configuration — format and optional file sink.
     #[serde(default)]
     pub logging: LoggingConfig,
 
-    /// OTLP trace export — compiled only with the `telemetry` feature.
+    /// Compiled only with the `telemetry` feature.
     #[cfg(feature = "telemetry")]
     #[serde(default)]
     pub telemetry: TelemetryConfig,
 
-    /// Offline download caching.
     #[serde(default)]
     pub downloads: DownloadsConfig,
 
-    /// Subtitle extraction/conversion caching.
     #[serde(default)]
     pub subtitles: SubtitlesConfig,
 
-    /// HLS adaptive-bitrate streaming configuration.
     #[serde(default)]
     pub hls: HlsConfig,
 
-    /// mkv→fMP4 remux (Direct Stream) caching configuration.
     #[serde(default)]
     pub remux: RemuxConfig,
 
-    /// Trickplay scrubbing thumbnails configuration.
     #[serde(default)]
     pub trickplay: TrickplayConfig,
 
-    /// Skip intro/credits markers configuration.
     #[serde(default)]
     pub markers: MarkersConfig,
 
-    /// Artwork image cache configuration.
     #[serde(default)]
     pub images: ImagesConfig,
 
-    /// Unified hardware acceleration (HLS encode + trickplay decode)
-    /// configuration.
+    /// One block owns both HLS encode and trickplay decode acceleration.
     #[serde(default)]
     pub hardware: HardwareConfig,
 
-    /// Authentication configuration: session policy.
     #[serde(default)]
     pub auth: AuthConfig,
 
-    /// OIDC (OpenID Connect) configuration. When `issuer_url` is set,
-    /// the OIDC login flow is enabled.
     #[serde(default)]
     pub oidc: OidcConfig,
 
-    /// Enrichment pipeline configuration.
     #[serde(default)]
     pub enrichment: EnrichmentConfig,
 
-    /// Activity-feed retention policy.
     #[serde(default)]
     pub activity_feed: ActivityFeedConfig,
 
-    /// Background-job scheduler configuration.
     #[serde(default)]
     pub scheduler: SchedulerConfig,
 
-    /// On-demand job queue configuration.
     #[serde(default)]
     pub jobs: JobsConfig,
 
-    /// Provider gateway configuration.
     #[serde(default)]
     pub providers: ProvidersConfig,
 }
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
 impl Config {
-    /// Resolve configuration from the three-layer precedence.
-    ///
-    /// - If `path` is `Some`, the file **must** exist — a missing file is
-    ///   an error.
-    /// - If `path` is `None`, the default `mariner.toml` in the current
-    ///   working directory is tried silently; if it is absent the config
-    ///   falls through to defaults + environment variables only.
-    ///
-    /// After any file values are loaded, environment variables prefixed
-    /// with `MARINER_` override the corresponding fields (see the
-    /// [module-level documentation](self) for the naming convention).
+    /// `Some(path)` must exist; without a path, `mariner.toml` is tried
+    /// silently. Environment variables override file values afterwards.
     pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
         let mut config = Config::default();
 
@@ -402,24 +272,14 @@ impl Config {
         Ok(config)
     }
 
-    /// Overwrite `self` fields with values from `other`.
-    ///
-    /// Because serde fills every field (using `Default` for anything
-    /// absent from the file), this is a straightforward copy — `*self = other`
-    /// is equivalent to a field-by-field assignment. Env-var overrides
-    /// applied *after* this call ensure the env layer always wins.
-    ///
-    /// We intentionally use whole-struct assignment rather than manual
-    /// field-by-field copies so that new fields added to [`Config`] are
-    /// automatically picked up without requiring a merge-site update.
+    /// Whole-struct assignment so new `Config` fields need no merge-site
+    /// update; env overrides run after this and still win.
     fn merge(&mut self, other: Config) {
         *self = other;
     }
 
-    /// Validate internal consistency after all layers are resolved.
-    ///
-    /// Catches contradictions that only make sense to check once the
-    /// final merged config is in hand (e.g. TLS cert without a key).
+    /// Catches contradictions only visible once the final config is assembled,
+    /// e.g. a TLS certificate without a key.
     fn validate(&self) -> Result<(), ConfigError> {
         match (&self.server.tls_cert_path, &self.server.tls_key_path) {
             (Some(_), None) => {
@@ -443,8 +303,6 @@ impl Config {
         Ok(())
     }
 
-    /// The current value of an editable setting as JSON.
-    ///
     /// Compile-time exhaustive: an unknown key is a match-miss, not a lookup.
     pub fn get_setting(&self, def: &SettingDef) -> serde_json::Value {
         match def.key {
@@ -555,10 +413,8 @@ impl Config {
         }
     }
 
-    /// Apply a validated JSON value to an editable setting.
-    ///
-    /// Validates first (single validation site — `validate_setting`), then
-    /// updates the matching field. Unknown keys are a compile-time miss.
+    /// Validates via `validate_setting` first, then writes the matching field —
+    /// one validation site for every caller.
     pub fn set_setting(
         &mut self,
         def: &SettingDef,
@@ -813,21 +669,16 @@ impl Config {
         Ok(())
     }
 
-    /// Apply persisted DB overrides on top of the resolved file/env config.
-    ///
-    /// Called at startup after `Config::load`; the DB layer wins over env
-    /// (the admin UI shows and controls the *effective* value, and provenance
-    /// explains why).
+    /// DB overrides win over file and env: the admin UI shows and controls the
+    /// effective value.
     pub fn apply_db_overrides(
         &mut self,
         overrides: &[mariner_db::models::app_setting::AppSetting],
     ) -> Result<(), ConfigError> {
         for setting in overrides {
             let Some(def) = find_setting_def(&setting.key) else {
-                // Stale row: the registry is the source of truth, and a key
-                // removed from it (e.g. the old `hardware.enabled`/`accel`/
-                // `device` trio before the unified `[hardware]` block) must
-                // not brick startup — warn and skip it.
+                // A key removed from the registry must not brick startup —
+                // the registry is the source of truth, so warn and skip.
                 tracing::warn!(
                     key = %setting.key,
                     "ignoring unknown setting key in app_settings — removed from the registry; \
@@ -843,10 +694,8 @@ impl Config {
         Ok(())
     }
 
-    /// Read `MARINER_`-prefixed environment variables and override the
-    /// corresponding fields.
+    /// Read `MARINER_`-prefixed vars and override the matching fields.
     fn apply_env_overrides(&mut self) -> Result<(), ConfigError> {
-        // ── server ──
         if let Ok(val) = std::env::var("MARINER_SERVER__BIND_ADDRESS") {
             self.server.bind_address = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_SERVER__BIND_ADDRESS".into(),
@@ -872,8 +721,7 @@ impl Config {
                 value: val,
                 detail: "expected a valid TCP port number (0–65535)".into(),
             })?;
-            // Reject port 0 as a binding convenience — 0 means
-            // OS-assigned ephemeral, which is confusing for a config
+            // 0 means OS-assigned ephemeral, which is confusing for a config
             // value meant to be stable.
             if port == 0 {
                 return Err(ConfigError::InvalidEnvVar {
@@ -885,7 +733,6 @@ impl Config {
             self.server.port = port;
         }
 
-        // ── server (remote access) ──
         if let Ok(val) = std::env::var("MARINER_SERVER__TLS_CERT_PATH") {
             self.server.tls_cert_path = Some(PathBuf::from(val));
         }
@@ -915,10 +762,8 @@ impl Config {
             self.server.public_url = Some(val);
         }
 
-        // ── libraries ──
         if let Ok(val) = std::env::var("MARINER_LIBRARIES") {
-            // Use `;` as the delimiter — `:` is part of Windows drive letters
-            // (e.g. `C:\Movies`) and would split incorrectly.
+            // `:` is part of Windows drive letters (e.g. `C:\Movies`).
             self.libraries = val
                 .split(';')
                 .filter(|s| !s.is_empty())
@@ -926,7 +771,6 @@ impl Config {
                 .collect();
         }
 
-        // ── database ──
         if let Ok(val) = std::env::var("MARINER_DATABASE__PATH") {
             self.database.path = PathBuf::from(val);
         }
@@ -955,12 +799,10 @@ impl Config {
                 parse_env_u64("MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS", &val)?;
         }
 
-        // ── log level ──
         if let Ok(val) = std::env::var("MARINER_LOG_LEVEL") {
             self.log_level = val.parse()?;
         }
 
-        // ── logging ──
         if let Ok(val) = std::env::var("MARINER_LOGGING__FORMAT") {
             self.logging.format = val.parse()?;
         }
@@ -969,7 +811,6 @@ impl Config {
             self.logging.file = Some(PathBuf::from(val));
         }
 
-        // ── telemetry (optional feature) ──
         #[cfg(feature = "telemetry")]
         {
             if let Ok(val) = std::env::var("MARINER_TELEMETRY__ENABLED") {
@@ -991,7 +832,6 @@ impl Config {
             }
         }
 
-        // ── downloads ──
         if let Ok(val) = std::env::var("MARINER_DOWNLOADS__CACHE_DIR") {
             self.downloads.cache_dir = PathBuf::from(val);
         }
@@ -1005,7 +845,6 @@ impl Config {
             self.downloads.ttl_seconds = ttl;
         }
 
-        // ── subtitles ──
         if let Ok(val) = std::env::var("MARINER_SUBTITLES__CACHE_DIR") {
             self.subtitles.cache_dir = PathBuf::from(val);
         }
@@ -1046,7 +885,6 @@ impl Config {
                 .collect();
         }
 
-        // ── hls ──
         if let Ok(val) = std::env::var("MARINER_HLS__CACHE_DIR") {
             self.hls.cache_dir = PathBuf::from(val);
         }
@@ -1066,9 +904,8 @@ impl Config {
                 value: val,
                 detail: "expected a non-negative integer (seconds)".into(),
             })?;
-            // Same 1–300 range the admin-settings path enforces
-            // (`validate_setting`): an out-of-range override would otherwise
-            // make sessions linger or reap too eagerly.
+            // Matches the 1–300 range `validate_setting` enforces; otherwise
+            // sessions linger or are reaped too eagerly.
             if !(1..=300).contains(&grace) {
                 return Err(ConfigError::InvalidEnvVar {
                     key: "MARINER_HLS__PAUSE_GRACE_SECONDS".into(),
@@ -1085,8 +922,8 @@ impl Config {
                 value: val,
                 detail: "expected a non-negative integer (seconds)".into(),
             })?;
-            // Same 30–3600 range the admin-settings path enforces
-            // (`validate_setting`): see the pause-grace arm above.
+            // Matches the 30–3600 range `validate_setting` enforces (see the
+            // pause-grace arm above).
             if !(30..=3600).contains(&grace) {
                 return Err(ConfigError::InvalidEnvVar {
                     key: "MARINER_HLS__TEARDOWN_GRACE_SECONDS".into(),
@@ -1112,12 +949,9 @@ impl Config {
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .collect();
-            // Issue 12: an empty value (the consumer compose's default
-            // `MARINER_HLS__AUDIO_PASSTHROUGH_CODECS=""`) is the legitimate
-            // "passthrough off" state — never a boot failure. A value that
-            // parses to nothing (whitespace, stray commas) is treated the
-            // same: bogus codec names are harmless (they never match a real
-            // codec), so a hard error here only risks bricking boot.
+            // Empty is the legitimate "passthrough off" state, never a boot
+            // failure; unparseable values are treated the same because bogus
+            // codec names never match and a hard error only risks bricking boot.
             self.hls.audio_passthrough_codecs = codecs;
         }
 
@@ -1138,10 +972,8 @@ impl Config {
                 value: val,
                 detail: "expected a positive integer".into(),
             })?;
-            // Same 1–64 range the admin-settings path enforces
-            // (`validate_setting`): the semaphore is built from this value, so
-            // an out-of-range override would otherwise create a degenerate
-            // permit pool.
+            // Matches the 1–64 range `validate_setting` enforces; the semaphore
+            // is built from this value, so a bad one degenerates the permit pool.
             if !(1..=64).contains(&n) {
                 return Err(ConfigError::InvalidEnvVar {
                     key: "MARINER_HLS__MAX_CONCURRENT_SESSIONS".into(),
@@ -1158,10 +990,9 @@ impl Config {
                 value: val,
                 detail: "expected a positive integer".into(),
             })?;
-            // Same 1–64 range the admin-settings path enforces
-            // (`validate_setting`): the per-user semaphore is built from this
-            // value, so an out-of-range override would otherwise create a
-            // degenerate permit pool.
+            // Matches the 1–64 range `validate_setting` enforces; the per-user
+            // semaphore is built from this value, so a bad one degenerates the
+            // permit pool.
             if !(1..=64).contains(&n) {
                 return Err(ConfigError::InvalidEnvVar {
                     key: "MARINER_HLS__MAX_SESSIONS_PER_USER".into(),
@@ -1172,7 +1003,6 @@ impl Config {
             self.hls.max_sessions_per_user = n;
         }
 
-        // ── remux ──
         if let Ok(val) = std::env::var("MARINER_REMUX__CACHE_DIR") {
             self.remux.cache_dir = PathBuf::from(val);
         }
@@ -1183,10 +1013,8 @@ impl Config {
                 value: val,
                 detail: "expected a positive integer".into(),
             })?;
-            // Same 1–64 range the admin-settings path enforces
-            // (`validate_setting`): the semaphore is built from this value, so
-            // an out-of-range override would otherwise create a degenerate
-            // permit pool.
+            // Matches the 1–64 range `validate_setting` enforces; the semaphore
+            // is built from this value, so a bad one degenerates the permit pool.
             if !(1..=64).contains(&n) {
                 return Err(ConfigError::InvalidEnvVar {
                     key: "MARINER_REMUX__MAX_CONCURRENT".into(),
@@ -1203,8 +1031,8 @@ impl Config {
                 value: val,
                 detail: "expected a non-negative integer (seconds)".into(),
             })?;
-            // Same >= 60s floor the admin-settings path enforces
-            // (`validate_setting`): a sub-minute TTL would thrash the cache.
+            // Matches `validate_setting`'s 60s floor; a sub-minute TTL would
+            // thrash the cache.
             if ttl < 60 {
                 return Err(ConfigError::InvalidEnvVar {
                     key: "MARINER_REMUX__TTL_SECONDS".into(),
@@ -1215,7 +1043,6 @@ impl Config {
             self.remux.ttl_seconds = ttl;
         }
 
-        // ── trickplay ──
         if let Ok(val) = std::env::var("MARINER_TRICKPLAY__CACHE_DIR") {
             self.trickplay.cache_dir = PathBuf::from(val);
         }
@@ -1270,7 +1097,6 @@ impl Config {
             self.trickplay.tile_columns = n;
         }
 
-        // ── trickplay v2 ──
         if let Ok(val) = std::env::var("MARINER_TRICKPLAY__JPEG_QUALITY") {
             let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_TRICKPLAY__JPEG_QUALITY".into(),
@@ -1341,7 +1167,6 @@ impl Config {
             self.trickplay.enabled = b;
         }
 
-        // ── markers ──
         if let Ok(val) = std::env::var("MARINER_MARKERS__ENABLED") {
             let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_MARKERS__ENABLED".into(),
@@ -1466,7 +1291,6 @@ impl Config {
             self.markers.analysis_backoff_base_seconds = n;
         }
 
-        // ── markers structural credits (addendum D-11..D-17) ──
         if let Ok(val) = std::env::var("MARINER_MARKERS__AUTO_DETECT_STRUCTURAL") {
             let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_MARKERS__AUTO_DETECT_STRUCTURAL".into(),
@@ -1539,7 +1363,6 @@ impl Config {
             self.markers.blackdetect_pix_th = f;
         }
 
-        // ── images ──
         if let Ok(val) = std::env::var("MARINER_IMAGES__CACHE_DIR") {
             self.images.cache_dir = PathBuf::from(val);
         }
@@ -1587,7 +1410,6 @@ impl Config {
             self.images.prefetch = b;
         }
 
-        // ── hardware (unified acceleration — one block owns encode + decode) ──
         if let Ok(val) = std::env::var("MARINER_HARDWARE__ENCODING__ENABLED") {
             let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_HARDWARE__ENCODING__ENABLED".into(),
@@ -1623,7 +1445,6 @@ impl Config {
             self.hardware.probe = b;
         }
 
-        // auth
         if let Ok(val) = std::env::var("MARINER_AUTH__SESSION_EXPIRY_HOURS") {
             let hours: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_AUTH__SESSION_EXPIRY_HOURS".into(),
@@ -1633,7 +1454,6 @@ impl Config {
             self.auth.session_expiry_hours = hours;
         }
 
-        // oidc
         if let Ok(val) = std::env::var("MARINER_OIDC__ISSUER_URL") {
             self.oidc.issuer_url = Some(val);
         }
@@ -1659,7 +1479,6 @@ impl Config {
             self.oidc.auto_provision = ap;
         }
 
-        // ── enrichment ──
         if let Ok(val) = std::env::var("MARINER_ENRICHMENT__MAX_CONCURRENT") {
             let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_ENRICHMENT__MAX_CONCURRENT".into(),
@@ -1737,7 +1556,6 @@ impl Config {
             self.enrichment.metadata_language = val;
         }
 
-        // ── activity_feed ──
         if let Ok(val) = std::env::var("MARINER_ACTIVITY_FEED__RETENTION_DAYS") {
             let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_ACTIVITY_FEED__RETENTION_DAYS".into(),

@@ -1,43 +1,32 @@
 use super::{ConfigError, LogFormat, LogLevel};
 
-// ---------------------------------------------------------------------------
-// Editable-setting registry (runtime config management)
-// ---------------------------------------------------------------------------
-
-/// The JSON value type an editable setting accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingKind {
     String,
-    /// A list of strings — the admin panel renders it as a comma-separated
-    /// text field; the env var and the JSON value are arrays/commas.
+    /// A list of strings; the admin panel edits it as comma-separated text.
     StringList,
-    /// A list of ISO 639-1 language codes. Values are normalized from codes or
-    /// common names (e.g. "Arabic" → "ar") before storage.
+    /// ISO 639-1 codes, normalized from codes or common names before storage.
     LanguageList,
     U64,
     U32,
     U8,
     Usize,
-    /// An unsigned byte count. The admin UI edits these in GiB; the wire
-    /// value stays bytes so services read one unit everywhere.
+    /// An unsigned byte count — the UI edits GiB, the wire value stays bytes.
     Bytes,
     Bool,
     LogLevel,
     LogFormat,
-    /// A write-only secret (API key). The settings API never echoes the
-    /// stored value back — it reports only whether one is set.
+    /// A write-only secret; the API reports only whether one is set.
     Secret,
 }
 
 impl SettingKind {
-    /// Secret kinds are write-only: their value must never be published on an
-    /// event or echoed back to a client. Single source of the redaction rule.
+    /// Single source of the redaction rule: secret values never leave the server.
     pub fn is_secret(self) -> bool {
         matches!(self, SettingKind::Secret)
     }
 }
 
-/// Which settings-card an editable setting belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingSection {
     General,
@@ -55,27 +44,21 @@ pub enum SettingSection {
     Queue,
 }
 
-/// One runtime-editable setting.
-///
-/// The registry is the single source of truth for what the admin panel can
-/// edit — no serde round-trip of the whole `Config`, no silently-accepted
-/// unknown keys. `key` is the dotted path used in the DB and the API.
+/// One runtime-editable setting. The registry is the single source of truth for
+/// what the admin panel can edit; `key` is the dotted path used in the DB and API.
 #[derive(Debug, Clone, Copy)]
 pub struct SettingDef {
     pub key: &'static str,
     pub kind: SettingKind,
-    /// The env var that can also set this value — used for provenance
-    /// (`source == Env`).
+    /// The env var that can also set this value; used for provenance.
     pub env_var: Option<&'static str>,
     /// True = the change applies immediately; false = restart required.
     pub hot: bool,
     pub section: SettingSection,
 }
 
-/// Every setting the admin panel can read/write/reset.
-///
-/// Order matters — the UI renders cards in this order (grouped by
-/// `SettingSection`) and entries in this order within each section.
+/// Every setting the admin panel can read/write/reset. Order matters — the UI
+/// renders cards and their entries in this order.
 pub static EDITABLE_SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "server.name",
@@ -527,10 +510,8 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
     },
 ];
 
-/// Validate a raw JSON value against a setting definition — type + range.
-///
-/// This is the single validation site: `ConfigStore::set` and the settings
-/// route both trust values that pass here.
+/// Validate a raw JSON value against a setting definition — type and range. The
+/// single validation site: `ConfigStore::set` and the settings route trust it.
 pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(), ConfigError> {
     let err = |detail: &str| ConfigError::InvalidConfig(format!("{}: {detail}", def.key));
     match def.kind {
@@ -596,9 +577,8 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
             .map(|_| ())
             .ok_or_else(|| err("expected one of: text, json")),
         SettingKind::Secret => {
-            // Any string; an empty string clears the secret (and disables the
-            // feature that needs it). Reject whitespace-only to avoid a key
-            // that looks set but can never authenticate.
+            // Any string; an empty string clears the secret. Reject whitespace-only
+            // so a key never looks set but fails to authenticate.
             let s = value.as_str().ok_or_else(|| err("expected a string"))?;
             if !s.is_empty() && s.chars().all(char::is_whitespace) {
                 return Err(err("must not be only whitespace"));
@@ -658,10 +638,8 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
     }
 }
 
-/// Whether a `hardware.*.device` string names a supported acceleration device:
-/// `"none"` (auto-detect) or `"<mechanism>:<index>"` where the mechanism is
-/// one of the active ones `hardware::Mechanism::from_config` accepts (so
-/// validation and runtime parsing can never drift apart).
+/// Whether a device id is `"none"` (auto-detect) or `"<mechanism>:<index>"` with a
+/// mechanism `hardware::Mechanism::from_config` accepts, so validation cannot drift.
 pub fn valid_device_id(value: &str) -> bool {
     if value.trim().is_empty() || value.eq_ignore_ascii_case("none") {
         return true;
@@ -675,19 +653,16 @@ pub fn valid_device_id(value: &str) -> bool {
     }
 }
 
-/// The editable registry keys that hold a hardware device id (`hardware.encoding.device`
-/// / `hardware.decoding.device`) — the ones validated by [`valid_device_id`].
+/// The registry keys holding a hardware device id; see [`valid_device_id`].
 pub fn is_hardware_device_key(key: &str) -> bool {
     matches!(key, "hardware.encoding.device" | "hardware.decoding.device")
 }
 
-/// Whether a registry key holds an HLS output video codec — its string value
-/// must parse through [`mariner_media::hardware::OutputCodec`] (h264/hevc/av1).
+/// Whether a registry key holds an HLS output codec (h264/hevc/av1).
 pub fn is_output_codec_key(key: &str) -> bool {
     key == "hls.output_video_codec"
 }
 
-/// Look up an editable setting definition by its dotted key.
 pub fn find_setting_def(key: &str) -> Option<&'static SettingDef> {
     EDITABLE_SETTINGS.iter().find(|d| d.key == key)
 }

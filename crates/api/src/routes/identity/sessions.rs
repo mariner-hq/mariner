@@ -1,8 +1,5 @@
-//! Session management endpoints — the admin device list.
-//!
-//! Sessions are AuthService's business capability (login/logout/validation
-//! already live there); these routes expose the admin-facing list + revoke
-//! surface on top of it.
+//! Session management endpoints — the admin device list and revoke surface,
+//! thin routes over `AuthService`.
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
@@ -77,8 +74,7 @@ async fn revoke_all_sessions(
         .revoke_all_sessions_except(&auth.session_token)
         .await?;
     tracing::info!(revoked, "revoked every other session");
-    // Payload-minimal on purpose — the public SSE stream must not leak who
-    // was revoked (admin-event visibility rule).
+    // Payload-minimal on purpose: the public SSE stream must not leak who was revoked.
     bus.publish(&mariner_core::events::SessionRevoked {}).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -112,8 +108,6 @@ async fn revoke_session(
     service
         .revoke_session_by_id(mariner_core::SessionId::parse_str(&id)?)
         .await?;
-    // Payload-minimal on purpose: no id, no user id — the public SSE
-    // stream must not leak who was revoked (admin-event visibility rule).
     bus.publish(&mariner_core::events::SessionRevoked {}).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -193,7 +187,6 @@ mod tests {
             .expect("session exists");
         let id = session.id.to_string();
 
-        // Revoke the admin's own session by its id.
         let res = app
             .clone()
             .oneshot(
@@ -208,7 +201,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // The revoked token is rejected on the next request.
         let res = app
             .oneshot(
                 Request::builder()
@@ -247,7 +239,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // The standard user's session is dead…
         let res = app
             .clone()
             .oneshot(

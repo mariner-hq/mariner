@@ -1,9 +1,7 @@
-//! Catalog resource routes: libraries, browsing, items, shows, genres, people,
-//! collections, music, search, artwork, overrides, scanning, and enrichment.
+//! Catalog resource routes.
 //!
-//! Modules are grouped into bounded-context directories; each child is
-//! re-exported under its historical flat name, so `routes::catalog::<name>` call
-//! sites and the router composition stay unchanged.
+//! Children live in bounded-context directories and are re-exported under their
+//! historical flat names so `routes::catalog::<name>` call sites stay unchanged.
 
 mod collection;
 mod item;

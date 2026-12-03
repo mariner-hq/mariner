@@ -1,15 +1,8 @@
 //! Route definitions for the Mariner API.
 //!
-//! All routes are mounted under `/api/v1` in the main router.
-//!
-//! # Sub-router convention
-//!
-//! Every resource module exposes its own `pub fn router -> Router<AppState>`
-//! registering its full paths (identical to the `#[utoipa::path]` annotations,
-//! so the served route and the documented route can never drift). This file
-//! only composes them via [`Router::merge`] — adding a resource means adding a
-//! module and one `.merge` line here, never a growing list of `.route`
-//! calls.
+//! Each resource module registers its own full paths (identical to the
+//! `#[utoipa::path]` annotations, so the served and documented route can never
+//! drift); this file only composes them via [`Router::merge`].
 
 pub mod catalog;
 pub mod identity;
@@ -18,9 +11,8 @@ pub mod ops;
 pub mod social;
 pub mod theme;
 
-// Flat module aliases: resources are grouped into context directories, but the
-// historical `routes::<name>::…` paths and the router composition below stay
-// valid, so no call site changes with the regrouping.
+// Flat re-exports keep the `routes::<name>::…` paths valid now that resources
+// live in context directories.
 pub use catalog::{
     browse, collections, enrichment, favorites, genres, home, images, items, libraries, markers,
     music, overrides, people, scan, search, shows, smart_playlists, technical_info,

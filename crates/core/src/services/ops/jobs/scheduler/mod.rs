@@ -1,15 +1,11 @@
-//! Generic scheduled-task engine (recurrence only).
+//! Generic scheduled-task engine (recurrence only): one persisted, admin-visible
+//! scheduler drives every periodic server task. The engine only schedules and
+//! dispatches — an [`ExecutorRegistry`](crate::services::ops::jobs::ExecutorRegistry)
+//! maps a task `kind` to the [`JobExecutor`](crate::services::ops::jobs::JobExecutor)
+//! that owns the work. Tasks are `scheduled_tasks` rows; `task_runs` is history.
 //!
-//! One persisted, admin-visible scheduler drives every periodic server task.
-//! The engine only schedules/dispatches: an
-//! [`ExecutorRegistry`](crate::services::ops::jobs::ExecutorRegistry) maps a
-//! task `kind` to a [`JobExecutor`](crate::services::ops::jobs::JobExecutor)
-//! that owns the actual work. Tasks are `scheduled_tasks` rows; `task_runs` is
-//! run history.
-//!
-//! **Adding a built-in job touches only [`builtins`]:** define it as a
-//! [`Job`](crate::services::ops::jobs::Job) (metadata + handler in one value)
-//! and add it to [`builtin_jobs`].
+//! Adding a built-in job touches only [`builtins`]: define a
+//! [`Job`](crate::services::ops::jobs::Job) and add it to [`builtin_jobs`].
 
 mod builtins;
 mod engine;

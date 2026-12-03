@@ -1,5 +1,4 @@
-//! Media resource routes: playback, streaming, HLS sessions, subtitles,
-//! trickplay, and downloads.
+//! Media resource routes: playback, streaming, HLS, subtitles, trickplay, downloads.
 
 pub mod downloads;
 pub mod hls;

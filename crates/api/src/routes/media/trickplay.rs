@@ -1,9 +1,8 @@
-//! Trickplay scrubbing thumbnails endpoints.
+//! Trickplay scrubbing-thumbnail endpoints: the per-frame manifest and sprite
+//! sheet JPEG for seek-bar previews.
 //!
-//! Serves the per-frame manifest and sprite sheet JPEG for seek-bar
-//! thumbnail previews. Generation is on-demand + the manual admin pass (the
-//! worker pool); items without generated data return 404 and kick off
-//! background generation for the next request.
+//! Generation is on-demand plus the manual admin pass; items without data
+//! return 404 and kick off background generation for the next request.
 
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
@@ -64,8 +63,8 @@ async fn get_trickplay_manifest(
     })?;
     let item_id = ItemId::parse_str(&item_id)?;
 
-    // Library-grant gate first (H3/iDOR): an ungranted caller must not reach
-    // the self-heal enqueue below (which would spawn whole-file ffmpeg work).
+    // Library-grant gate first (iDOR): an ungranted caller must not reach the
+    // self-heal enqueue below, which spawns whole-file ffmpeg work.
     mariner_core::services::access::assert_item_grant(
         service.pool(),
         item_id.clone(),
@@ -74,7 +73,6 @@ async fn get_trickplay_manifest(
     )
     .await?;
 
-    // Enforce content restrictions.
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -90,8 +88,8 @@ async fn get_trickplay_manifest(
     let data = match service.get_metadata(item_id.clone()).await {
         Ok(d) => d,
         Err(e) => {
-            // Self-healing: if data wasn't generated during enrichment,
-            // kick off background generation so the next request succeeds.
+            // Self-healing: data missing after enrichment kicks off background
+            // generation so the next request succeeds.
             if matches!(e, TrickplayServiceError::TrickplayNotFound(_)) {
                 service.generate_on_demand(item_id.clone()).await;
             }
@@ -130,8 +128,8 @@ async fn get_trickplay_sprite(
     })?;
     let item_id = ItemId::parse_str(&item_id)?;
 
-    // Library-grant gate first (H3/iDOR): an ungranted caller must not reach
-    // the self-heal enqueue below (which would spawn whole-file ffmpeg work).
+    // Library-grant gate first (iDOR): an ungranted caller must not reach the
+    // self-heal enqueue below, which spawns whole-file ffmpeg work.
     mariner_core::services::access::assert_item_grant(
         service.pool(),
         item_id.clone(),
@@ -140,7 +138,6 @@ async fn get_trickplay_sprite(
     )
     .await?;
 
-    // Enforce content restrictions.
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -156,9 +153,8 @@ async fn get_trickplay_sprite(
     let path = match service.get_sprite_path(item_id.clone()).await {
         Ok(p) => p,
         Err(e) => {
-            // Self-heal on both no-row (not generated) and file-missing
-            // (row present but the sprite was deleted/corrupted) — the
-            // on-demand pre-check treats a row without its file as absent.
+            // Self-heal on a missing row or a missing sprite: the on-demand
+            // pre-check treats a row without its file as absent.
             if matches!(
                 e,
                 TrickplayServiceError::TrickplayNotFound(_) | TrickplayServiceError::FileMissing(_)
@@ -241,8 +237,8 @@ mod tests {
         let (state, _token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
-        // No cookie — the AuthUser extractor rejects with 401, even though
-        // the status itself is not admin-only.
+        // No cookie: `AuthUser` rejects with 401 even though the status itself
+        // is not admin-only.
         let res = app
             .oneshot(
                 Request::builder()
@@ -261,7 +257,7 @@ mod tests {
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
         let app = router().with_state(state);
 
-        // Known library, no trickplay pool in this test state → 503.
+        // Known library with no trickplay pool in this test state → 503.
         let res = app
             .clone()
             .oneshot(

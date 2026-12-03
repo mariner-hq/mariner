@@ -1,10 +1,6 @@
-//! Override service — manual metadata overrides for a single media item.
-//!
-//! One business capability: reading, applying, and clearing the manual
-//! per-field overrides that layer on top of provider metadata. Field-name and
-//! value-shape validation lives in the repository (`apply_override` /
-//! `clear_override`); this service adds the item-existence check so a bad id
-//! is a 404 rather than a database error.
+//! Override service — manual per-field metadata overrides for one media item.
+//! Field-name/value validation lives in the repository; this service adds the
+//! item-existence check so a bad id is a 404 rather than a database error.
 
 use crate::ItemId;
 use crate::parental::ContentRestriction;
@@ -16,18 +12,13 @@ use mariner_db::models::metadata_override::{self, ApplyOverride, MetadataOverrid
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
-/// The full override view of one item: the raw provider row plus every manual
-/// override row, ready for DTO mapping.
 #[derive(Debug, Clone)]
 pub struct OverrideDetail {
-    /// The raw provider metadata row (`None` when the item has not been
-    /// enriched yet).
+    /// `None` when the item has not been enriched yet.
     pub provider: Option<MediaMetadata>,
-    /// Every manual override row for the item.
     pub overrides: Vec<MetadataOverride>,
 }
 
-/// Override capability: manual metadata editing on top of provider values.
 #[derive(Clone)]
 pub struct OverrideService {
     pool: SqlitePool,
@@ -35,7 +26,6 @@ pub struct OverrideService {
 }
 
 impl OverrideService {
-    /// Create an override service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -54,15 +44,12 @@ impl OverrideService {
         self
     }
 
-    /// The write-actor handle, panicking if it was never attached.
     fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// Read the provider row and all override rows for an item.
-    ///
     /// Returns `ModelError::MediaItemNotFound` for a nonexistent (or, with a
     /// `restriction`, restricted) item.
     pub async fn get(
@@ -87,11 +74,9 @@ impl OverrideService {
         })
     }
 
-    /// Apply (create or update) a manual override for one field.
-    ///
-    /// Returns `ModelError::MediaItemNotFound` for a nonexistent (or, with a
-    /// `restriction`, restricted) item, and `InvalidFieldName` /
-    /// `InvalidFieldValue` (422) for an unsupported field or a malformed value.
+    /// Returns `MediaItemNotFound` for a nonexistent or restricted item, and
+    /// `InvalidFieldName` / `InvalidFieldValue` (422) for an unsupported field
+    /// or a malformed value.
     pub async fn apply(
         &self,
         item_id: ItemId,
@@ -121,12 +106,8 @@ impl OverrideService {
         Ok(override_row)
     }
 
-    /// Clear (revert) a manual override for one field, falling back to the
-    /// provider value. Idempotent.
-    ///
-    /// Returns `ModelError::MediaItemNotFound` for a nonexistent (or, with a
-    /// `restriction`, restricted) item, and `InvalidFieldName` (422) for an
-    /// unsupported field.
+    /// Reverts to the provider value; idempotent. Same not-found error as
+    /// [`Self::apply`], plus `InvalidFieldName` (422) for an unsupported field.
     pub async fn clear(
         &self,
         item_id: ItemId,

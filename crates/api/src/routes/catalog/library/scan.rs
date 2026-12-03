@@ -1,11 +1,7 @@
 //! Scan orchestration endpoints.
 //!
-//! `POST /libraries/{id}/scan` starts a walk → enqueue pipeline in the
-//! background and returns 202 immediately. After the filesystem walk, items
-//! are enqueued into independent worker pools (enrichment, probe) and the
-//! scan completes. Live progress arrives over the SSE stream
-//! (`/events`) as `scan.started`, `scan.walk_progress`,
-//! `enrichment.progress`, `probe.batch_progress`, and `scan.completed`.
+//! `POST /libraries/{id}/scan` registers a walk → enqueue pipeline, returns
+//! 202, and streams progress over SSE. A second start while one runs is 409.
 
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
@@ -79,8 +75,7 @@ pub async fn cancel_scan(
 ) -> Result<StatusCode, ApiError> {
     require_admin(&auth)?;
     let library_id = LibraryId::parse_str(&id)?;
-    // 404 before "not running" — a scan can't be running for a library that
-    // does not exist.
+    // 404 before "not running": a scan cannot be running for a missing library.
     let _ = library_service.get_by_id(library_id.clone(), None).await?;
     orchestrator.cancel(&library_id)?;
     Ok(StatusCode::ACCEPTED)
@@ -205,7 +200,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["library_id"], lib_id.to_string());
 
-        // Wait for the background pipeline to insert the files.
         let mut count = 0i64;
         for _ in 0..100 {
             let preloads = media_item::find_scan_preload_by_library_id(&db.pool, lib_id.clone())
@@ -223,8 +217,7 @@ mod tests {
     #[tokio::test]
     async fn start_scan_while_running_returns_409() {
         let (state, token, db) = file_state().await;
-        // Enough files that the first walk cannot finish between two
-        // sequential in-process HTTP calls (registry entry still held).
+        // Enough files that the first walk cannot finish between two sequential calls.
         let (lib_id, _dir) = seed_scan_library(&db.pool, &db.handle, 3_000).await;
         let app = router().with_state(state.clone());
 

@@ -1,7 +1,5 @@
-//! Library browsing endpoints — list, detail, and paginated items.
-//!
-//! Every response uses DTOs distinct from internal domain structs so that
-//! future schema changes don't become API-breaking changes.
+//! Library browsing endpoints — list, detail, and paginated items. Responses use
+//! DTOs distinct from the domain structs so schema changes stay non-breaking.
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
@@ -24,9 +22,8 @@ use serde::Deserialize;
 use std::str::FromStr;
 use utoipa::ToSchema;
 
-// Re-exported for modules that imported pagination from here before the
-// shared `pagination` module existed (e.g. smart_playlists). New consumers
-// should import from `super::pagination` directly.
+// Re-exported so existing imports (e.g. smart_playlists) keep working; new
+// consumers should import from `super::pagination` directly.
 pub use crate::routes::pagination::PaginationParams;
 
 /// Routes for the libraries resource.
@@ -113,7 +110,7 @@ pub async fn list_libraries(
     State(service): State<LibraryService>,
     auth: AuthUser,
 ) -> Result<Json<Vec<LibraryResponse>>, ApiError> {
-    //  standard users only see their granted libraries.
+    // Standard users only see their granted libraries.
     let libraries = service.list_all(auth.is_admin(), &auth.id()).await?;
 
     let result = libraries
@@ -149,8 +146,8 @@ pub async fn get_library(
         auth.pin_override_active,
     );
     let lib_id = LibraryId::parse_str(&id)?;
-    //  an ungranted standard user gets the same 404 as a missing
-    // library — no existence leak.
+    // An ungranted standard user gets the same 404 as a missing library — no
+    // existence leak.
     if !service
         .can_access(auth.is_admin(), &auth.id(), &lib_id)
         .await?
@@ -743,7 +740,6 @@ mod tests {
         assert_eq!(body["limit"], 2);
         assert_eq!(body["items"].as_array().unwrap().len(), 2);
 
-        // Each item should have effective metadata merged in.
         for entry in body["items"].as_array().unwrap() {
             assert_eq!(entry["kind"], "movie");
             let item = &entry["item"];
@@ -801,10 +797,8 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        // Total is still 5, but only 2 items returned (items 3 and 4).
         assert_eq!(body["total"], 5);
         assert_eq!(body["items"].as_array().unwrap().len(), 2);
-        // We only requested offset=3, limit=2, so items at indexes 3 and 4.
         assert_eq!(body["items"][0]["item"]["title"], "Track 3");
         assert_eq!(body["items"][1]["item"]["title"], "Track 4");
     }
@@ -830,7 +824,6 @@ mod tests {
             .expect("create session");
         let app = router().with_state(state);
 
-        // offset=100 for a library with 1 item.
         let res = app
             .oneshot(
                 Request::builder()
@@ -903,7 +896,6 @@ mod tests {
             .expect("create session");
         let app = router().with_state(state);
 
-        // No pagination params — use defaults.
         let res = app
             .oneshot(
                 Request::builder()
@@ -965,7 +957,7 @@ mod tests {
         assert_eq!(item["year"], 2010);
         assert_eq!(item["runtime"], 120);
         assert_eq!(item["overview"], "Test overview");
-        // Artwork routes through the local image cache — presence is
+        // Artwork routes through the local image cache — presence of a route is
         // the contract, not the origin URL.
         assert!(
             item["poster_url"]
@@ -1379,15 +1371,14 @@ mod tests {
         let db = test_db().await;
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
-        // Temp cache dirs: per-item sprite/subtitle dirs live under them and
-        // must be removed when the library (and its items) are deleted.
+        // Per-item sprite/subtitle dirs live under these temp dirs and must be
+        // removed when the library (and its items) are deleted.
         let trickplay_dir = tempfile::tempdir().expect("trickplay tempdir");
         let subtitle_dir = tempfile::tempdir().expect("subtitle tempdir");
         let download_dir = tempfile::tempdir().expect("download tempdir");
         let images_dir = tempfile::tempdir().expect("images tempdir");
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        // Both the item and library services clean these temp cache dirs.
         let state = state.with_cleaners(CacheCleaner::new(
             subtitle_dir.path().to_path_buf(),
             trickplay_dir.path().to_path_buf(),
@@ -1410,10 +1401,9 @@ mod tests {
             .await
             .expect("create session");
 
-        // Two items in the library, each with a trickplay row + sprite file, a
-        // subtitle cache row + file, and a download row + file on disk. The
-        // rows are seeded directly (the repos are private to core); the IDs are
-        // opaque to this test.
+        // Two items, each with a trickplay sprite, a subtitle file, and a
+        // download row + file. The rows are seeded directly because the repos
+        // are private to core.
         let mut item_ids = Vec::new();
         for n in 0..2 {
             let item = seed_item(
@@ -1534,7 +1524,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // The library's media_items and their dependent rows are gone.
         for query in [
             "SELECT COUNT(*) FROM media_items",
             "SELECT COUNT(*) FROM trickplay_data",
@@ -1598,7 +1587,7 @@ mod tests {
         let app = router().with_state(state);
 
         // Must hit the static detect-folders handler (200 + array), never the
-        // `:id` param handler (which would 404/422 on "detect-folders").
+        // `:id` handler, which would 404/422 on "detect-folders".
         let res = app
             .oneshot(
                 Request::builder()
@@ -1702,7 +1691,6 @@ mod tests {
             .await
             .unwrap();
         let token = state.auth_service.create_session(admin.id).await.unwrap();
-        // Wire a schedule service with the write actor.
         state = state.with_schedule_service(
             mariner_core::services::ScheduleService::new(db.pool.clone())
                 .with_write_actor(db.handle.clone()),
@@ -1710,7 +1698,6 @@ mod tests {
         let app = router().with_state(state);
         let lib_id = created.id.to_string();
 
-        // Invalid interval → 422.
         let res = app
             .clone()
             .oneshot(
@@ -1726,7 +1713,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-        // Valid upsert → 200.
         let res = app
             .clone()
             .oneshot(
@@ -1745,7 +1731,6 @@ mod tests {
         assert_eq!(body["interval_minutes"], 60);
         assert_eq!(body["library_id"], lib_id);
 
-        // GET per-library + list.
         let res = app
             .clone()
             .oneshot(
@@ -1772,7 +1757,6 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_json(res).await.as_array().unwrap().len(), 1);
 
-        // DELETE → 204, then GET → 404.
         let res = app
             .clone()
             .oneshot(
@@ -1799,10 +1783,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
-    // ------------------------------------------------------------------
-    //  grant enforcement (default-deny library access)
-    // ------------------------------------------------------------------
-
+    // Grant enforcement (default-deny library access).
     #[tokio::test]
     async fn standard_user_library_listing_is_scoped_to_grants() {
         let db = test_db().await;
@@ -2058,7 +2039,7 @@ mod tests {
             .expect("kid session");
         let app = router().with_state(state);
 
-        // A PG-13 kid sees only the PG show — the R show must be invisible and
+        // A PG-13 kid sees only the PG show; the R show is invisible and
         // excluded from the total.
         let res = app
             .clone()

@@ -1,12 +1,4 @@
-//! Download endpoints.
-//!
-//! - `POST /api/v1/items/:id/download` — enqueue a prepared copy (202).
-//! - `GET  /api/v1/items/:id/download/options` — original file, tiers, codecs.
-//! - `GET  /api/v1/items/:id/download/original` — the source file as-is.
-//! - `GET  /api/v1/downloads` — the caller's downloads with live state.
-//! - `GET  /api/v1/downloads/:id/file` — a ready prepared copy.
-//! - `POST /api/v1/downloads/:id/cancel|retry` — operate the preparation.
-//! - `DELETE /api/v1/downloads/:id` — cancel and remove artifact + row.
+//! Download endpoints — enqueue, list, serve, cancel/retry, delete, plus admin views.
 
 use crate::error::{ApiError, ErrorBody};
 use crate::middleware::{AuthUser, require_admin};
@@ -349,8 +341,7 @@ async fn cancel_download(
         )
         .await?;
     let title = title_for(&service, &view.download.media_item_id).await?;
-    // Tell the owner's other devices the preparation stopped, without making
-    // them wait for the poll backstop.
+    // Announce the stop so the owner's other devices skip the poll backstop.
     service.announce_view(&view).await;
     Ok(Json(DownloadResponse::from_view(&view, &title)))
 }
@@ -404,8 +395,7 @@ async fn retry_download(
         )
         .await?;
     let title = title_for(&service, &view.download.media_item_id).await?;
-    // A retried preparation is queued again — announce it so the owner's
-    // other devices leave the failed state immediately.
+    // Announce the retry so the owner's other devices leave the failed state.
     service.announce_view(&view).await;
     Ok(Json(DownloadResponse::from_view(&view, &title)))
 }
@@ -439,8 +429,7 @@ async fn delete_download(
         .await
     {
         Ok(view) => view,
-        // Already removed by another client or the retention pass: DELETE is
-        // idempotent so a stale UI row converges instead of surfacing a 404.
+        // Already gone (another client or retention): DELETE is idempotent, return 204.
         Err(
             DownloadServiceError::DownloadNotFound(_) | DownloadServiceError::DownloadExpired(_),
         ) => {
@@ -453,9 +442,7 @@ async fn delete_download(
             .cancel(job_id, Some(&auth.user.id), auth.is_admin())
             .await;
     }
-    // The row can vanish between `get_owned` and this re-read (another
-    // client, or retention). DELETE is idempotent: no row already means the
-    // intended end state.
+    // The row can vanish after `get_owned`; DELETE is idempotent, no row means done.
     let deleted = if auth.is_admin() {
         service.delete_download_admin(download_id).await
     } else {
@@ -841,8 +828,7 @@ mod tests {
         let (download_id, _copy_dir) = seed_download(&db, user.id, item_id, true).await;
         let app = router().with_state(state);
 
-        // First delete removes the row; the second is a stale UI row and must
-        // still report success (204), not a 404.
+        // The second delete is a stale UI row and must still return 204, not 404.
         for attempt in 0..2 {
             let res = app
                 .clone()

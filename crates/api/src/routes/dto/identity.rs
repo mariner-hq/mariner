@@ -73,8 +73,6 @@ impl UserResponse {
     }
 }
 
-// ── Me: profile preferences ─────────────────────────────────────────────────
-
 /// One profile preference with its effective value and provenance.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PreferenceValueResponse {
@@ -396,8 +394,6 @@ impl DeviceResponse {
     }
 }
 
-// ── Admin: downloads ────────────────────────────────────────────────────────
-
 /// Per-user watch totals for the user-detail Stats tab.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct UserStatsResponse {
@@ -462,8 +458,8 @@ impl TopTitleResponse {
         TopTitleResponse {
             media_item_id: t.media_item_id.to_string(),
             title: t.title.clone(),
-            // Use the local image proxy (like every other poster surface) when
-            // the item has artwork; `None` keeps the web's text fallback.
+            // Only rewrite the poster when the item has artwork; `None` keeps
+            // the web's text fallback.
             poster_url: t
                 .poster_url
                 .as_ref()
@@ -513,5 +509,3 @@ impl AdminUserStatsResponse {
         }
     }
 }
-
-// ── Webhook test ────────────────────────────────────────────────────────────

@@ -1,9 +1,7 @@
 //! Built-in package embedding and the in-memory registry.
 //!
-//! Resolution is a pure function of the manifest graph, so every `extends`
-//! chain is resolved once when the registry is built. The read path is then a
-//! map lookup plus an `Arc::clone` — it never re-merges token maps or
-//! re-parses a manifest.
+//! Resolution is a pure function of the manifest graph, so each `extends` chain
+//! resolves once at build time; the read path is a map lookup plus `Arc::clone`.
 
 use super::{
     ResolvedTheme, ThemeCapabilities, ThemeError, ThemeLayout, ThemeManifest, contract,
@@ -12,8 +10,8 @@ use super::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-/// The checked-in default theme. `include_str!` keeps `themes/` the single
-/// source while still producing a self-contained binary.
+/// `include_str!` keeps `themes/` the single source while producing a
+/// self-contained binary.
 const MARINER_DARK: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../themes/mariner-dark.json"
@@ -55,9 +53,8 @@ const PAPER: &str = include_str!(concat!(
     "/../../themes/paper.json"
 ));
 
-/// Every built-in package, in catalog order. The first is the default; the
-/// persona packs (`kid`, `grandparent`) resolve from `profile.kind`; the
-/// accessibility and fun packs are selectable server-wide.
+/// Every built-in package in catalog order; the first is the default. Persona
+/// packs resolve from `profile.kind`; the rest are selectable server-wide.
 const BUILTIN_MANIFESTS: [&str; 10] = [
     MARINER_DARK,
     MARINER_LIGHT,
@@ -71,26 +68,22 @@ const BUILTIN_MANIFESTS: [&str; 10] = [
     PAPER,
 ];
 
-/// In-process registry of theme packages. Built-ins and uploads are held as
-/// shared manifests; each package's resolved form is precomputed at build
-/// time, so [`Self::resolve`] never touches the token maps.
+/// In-process registry of theme packages: shared manifests plus each package's
+/// resolved form, precomputed so [`Self::resolve`] never touches token maps.
 #[derive(Debug, Clone)]
 pub struct ThemeRegistry {
-    /// Packages in catalog order. An `Arc` keeps a rebuild from deep-cloning
-    /// the embedded built-ins.
+    /// Packages in catalog order; `Arc` keeps rebuilds from deep-cloning them.
     themes: Vec<Arc<ThemeManifest>>,
     /// `id -> index into themes`, so lookups never scan the catalog.
     index: BTreeMap<String, usize>,
-    /// One resolution per package id. `Err` preserves the exact failure the
-    /// old recursive resolver produced for that package, so a single broken
-    /// upload cannot poison the rest of the catalog.
+    /// One resolution per package id. `Err` keeps that package's own failure, so
+    /// a single broken upload cannot poison the rest of the catalog.
     resolved: BTreeMap<String, Result<Arc<ResolvedTheme>, ThemeError>>,
     default_id: String,
 }
 
 impl ThemeRegistry {
-    /// Parse and validate every embedded package, then verify each `extends`
-    /// chain. Used by tests and by [`Self::builtin`].
+    /// Parse and validate every embedded package and verify each `extends` chain.
     pub fn try_builtin() -> Result<Self, ThemeError> {
         let themes = BUILTIN_MANIFESTS
             .iter()
@@ -109,21 +102,17 @@ impl ThemeRegistry {
         Ok(registry)
     }
 
-    /// Startup constructor: a checked-in manifest that fails to parse is a
-    /// build invariant violation, so fail fast rather than serve a broken UI.
+    /// A checked-in manifest that fails to parse is a build defect, so fail fast.
     #[allow(clippy::panic)] // checked-in manifests; a parse failure is a build defect
     pub fn builtin() -> Self {
         Self::try_builtin().unwrap_or_else(|err| panic!("invalid built-in theme manifest: {err}"))
     }
 
-    /// Build a registry from already-parsed packages. `default_id` may name a
-    /// missing package; resolution falls back to the first entry.
-    ///
-    /// Every package is resolved here, once. Packages that cannot resolve are
-    /// kept in the catalog with their error; [`Self::resolve`] replays it.
+    /// Build a registry from parsed packages, resolving every chain once. A
+    /// missing `default_id` falls back to the first entry. Packages that cannot
+    /// resolve keep their error; [`Self::resolve`] replays it.
     pub fn from_manifests(themes: Vec<Arc<ThemeManifest>>, default_id: impl Into<String>) -> Self {
-        // First declaration wins; a duplicate id (built-in/upload collision or
-        // a hand-edited table) must never silently shadow or double-list.
+        // First declaration wins, so a duplicate id can never shadow or double-list.
         let mut seen = BTreeSet::new();
         let themes: Vec<Arc<ThemeManifest>> = themes
             .into_iter()
@@ -165,7 +154,6 @@ impl ThemeRegistry {
         &self.themes
     }
 
-    /// One package by id.
     pub fn get(&self, id: &str) -> Option<&ThemeManifest> {
         self.index
             .get(id)
@@ -173,14 +161,13 @@ impl ThemeRegistry {
             .map(Arc::as_ref)
     }
 
-    /// The default package, if the registry has one.
     pub fn default_theme(&self) -> Option<&ThemeManifest> {
         self.get(&self.default_id)
             .or_else(|| self.themes.first().map(Arc::as_ref))
     }
 
-    /// Resolve `id` (or the default) through its precomputed `extends` chain.
-    /// This is a map lookup plus an `Arc::clone`; no token map is cloned.
+    /// Resolve `id` (or the default) from the precomputed chain: a map lookup
+    /// plus `Arc::clone`, never a token-map clone.
     pub fn resolve(&self, id: Option<&str>) -> Result<Arc<ResolvedTheme>, ThemeError> {
         let id = match id {
             Some(id) => id,
@@ -197,8 +184,8 @@ impl ThemeRegistry {
         }
     }
 
-    /// Build-time chain walk. Returns an owned package because a child's token
-    /// map must be independent of its parent's.
+    /// Build-time chain walk; the child's token map must be independent of its
+    /// parent's.
     fn resolve_chain(
         &self,
         theme: &ThemeManifest,
@@ -241,9 +228,8 @@ impl ThemeRegistry {
 
         tokens.extend(theme.tokens.clone());
         if tokens.len() > contract().limits.token_count {
-            // A chain of legal packages must not resolve past the ceiling the
-            // client guard enforces, or the boot payload would be rejected and
-            // every consumer would render without a theme.
+            // Stay under the ceiling the client guard enforces, or the boot payload
+            // is rejected and every consumer renders without a theme.
             return Err(ThemeError::Invalid(format!(
                 "resolved theme declares more than {} tokens",
                 contract().limits.token_count

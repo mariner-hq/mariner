@@ -1,14 +1,8 @@
 //! In-memory sliding-window rate limiter for the auth endpoints.
 //!
-//! Online brute force of weak passwords was unbounded (audit finding M19):
-//! Argon2id makes *offline* cracking expensive, but a LAN-facing instance
-//! with a weak password would fall to a scripted dictionary attack. This
-//! limiter bounds login / register / PIN-override attempts per
-//! (client IP, account) key.
-//!
-//! v1 trade-off: single-process, in-memory state — correct for Mariner's
-//! single-instance deployment. A multi-instance deployment would need a
-//! shared store (deferred, documented).
+//! Bounds login / register / PIN-override attempts per (client IP, account).
+//! State is single-process and in-memory, which matches Mariner's
+//! single-instance deployment.
 
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -58,9 +52,8 @@ impl RateLimiter {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let cutoff = now - self.window;
 
-        // Evict keys with no live hits, at most once per window — so a
-        // key-flood (a fresh username/IP per request) cannot leak memory and
-        // the sweep is amortised O(1) per request, never O(keys).
+        // Evict at most once per window, so a key-flood cannot leak memory and
+        // the sweep stays amortised O(1) per request, never O(keys).
         if now.duration_since(state.last_evict) >= self.window {
             state.hits.retain(|_, queue| {
                 while queue.front().is_some_and(|t| *t < cutoff) {
@@ -73,8 +66,7 @@ impl RateLimiter {
 
         let State { hits, .. } = &mut *state;
         if !hits.contains_key(key) && hits.len() >= MAX_KEYS {
-            // Fail closed at the cap: deny the new key rather than clear the
-            // existing buckets (which would reset the attacker's own counter).
+            // Fail closed: clearing the buckets would reset the attacker's counter.
             return Err(self.window.as_secs().max(1));
         }
 
@@ -141,7 +133,6 @@ mod tests {
         assert!(limiter.check("a").is_ok());
         assert!(limiter.check("a").is_ok());
         assert!(limiter.check("a").is_err());
-        // A different key is independent.
         assert!(limiter.check("b").is_ok());
     }
 
@@ -175,7 +166,6 @@ mod tests {
 
     #[test]
     fn stale_keys_do_not_accumulate_forever() {
-        // A distinct key per request must not leak a permanent map entry.
         let limiter = RateLimiter::new(Duration::from_millis(30), 3);
         for i in 0..1_500 {
             assert!(limiter.check(&format!("k{i}")).is_ok());

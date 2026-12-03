@@ -1,8 +1,7 @@
-//! Artist & album endpoints — the music browse path:
-//! artists → albums → tracks.
+//! Artist & album endpoints — the music browse path: artists → albums → tracks.
 //!
-//! Tracks are ordinary `media_items` with `album_id` set; listings are
-//! paginated and fully enriched through the shared batch path.
+//! Tracks are ordinary `media_items` with `album_id` set; listings are paginated
+//! and fully enriched through the shared batch path.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -51,7 +50,6 @@ pub async fn list_artists(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    //  scope the artist listing to the viewer's granted libraries.
     let allowed = state
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
@@ -90,7 +88,6 @@ pub async fn get_artist(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    //  an artist with no track in a granted library is not found.
     let allowed = state
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
@@ -133,7 +130,6 @@ pub async fn get_artist_albums(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    //  an artist with no track in a granted library is not found.
     let allowed = state
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
@@ -180,7 +176,6 @@ pub async fn get_artist_items(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    //  scope the track listing to the viewer's granted libraries.
     let allowed = state
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
@@ -222,7 +217,6 @@ pub async fn get_album(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    //  an album with no track in a granted library is not found.
     let allowed = state
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
@@ -270,7 +264,6 @@ pub async fn get_album_items(
         auth.profile.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    //  scope the track listing to the viewer's granted libraries.
     let allowed = state
         .library_service
         .accessible_library_ids(auth.is_admin(), &auth.id())
@@ -486,8 +479,7 @@ mod tests {
         let db = mariner_core::test_support::test_db().await;
         let (artist_id, album_id, _track) = seed_artist(&db.handle, &db.pool).await;
 
-        // A standard account granted nothing: every artist/album read —
-        // metadata and track listings alike — looks missing.
+        // A standard account granted nothing: every artist/album read looks missing.
         let (state, token) = standard_user_state(&db, &[], None).await;
         let app = router().with_state(state);
 

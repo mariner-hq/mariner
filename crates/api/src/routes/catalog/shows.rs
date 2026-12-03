@@ -1,8 +1,7 @@
-//! Show & season endpoints — the show-centric TV browse path:
-//! shows → seasons → episodes.
+//! Show & season endpoints — the show-centric TV browse path.
 //!
-//! Episodes are ordinary `media_items` with `season_id` set; listings are
-//! paginated and fully enriched through the shared batch path.
+//! Episodes are ordinary `media_items` with `season_id` set, paginated and
+//! fully enriched through the shared batch path.
 
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
@@ -69,8 +68,8 @@ pub async fn list_shows(
         .as_deref()
         .map(LibraryId::parse_str)
         .transpose()?;
-    //  an explicit library_id is grant-checked here; the cross-library
-    // listing is scoped to the viewer's granted libraries (None = admin).
+    // An explicit library_id is grant-checked here; an unscoped listing is
+    // limited to the viewer's granted libraries (None = admin).
     if let Some(lib_id) = &library_id
         && !state
             .library_service

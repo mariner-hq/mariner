@@ -7,11 +7,8 @@ mod tests {
 
     #[tokio::test]
     async fn init_pool_resets_crash_leftover_running_pipeline_status() {
-        // A restart cannot have a live background run (pools are fresh), so any
-        // persisted 'running' is a crash leftover and must reset to 'idle' —
-        // otherwise the next scan would take the since-bound path instead of
-        // the catch-up full pass (routed through the WriteActor's generic
-        // update so no raw write SQL lives outside the actor).
+        // A restart has no live run, so 'running' is a crash leftover: reset it or
+        // the next scan skips the catch-up pass.
         let dir = tempfile::tempdir().expect("temp dir");
         let db_path = dir.path().join("test.db");
 

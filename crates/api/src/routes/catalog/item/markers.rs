@@ -1,9 +1,7 @@
 //! Media marker endpoints.
 //!
-//! `GET` returns an item's markers (chapters / intro / credits) in player
-//! precedence order (manual > detection > embedded). `PUT` lets an admin set
-//! or clear manual intro/credits overrides — non-destructive: clearing an
-//! override restores the automatic markers (D-2).
+//! `GET` returns markers in player precedence order (manual > detection >
+//! embedded); `PUT` sets or clears manual overrides non-destructively.
 
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
@@ -79,16 +77,13 @@ async fn get_markers(
     })?;
     let item_id = ItemId::parse_str(&item_id)?;
 
-    // Resolve the item and gate on LIBRARY ACCESS before anything else (H3):
-    // the read-side self-heal below must never run — spawning whole-season
-    // analysis — for an item whose library the caller cannot see. A denied
-    // user gets the same 404 as a missing item (no existence oracle).
+    // Gate on library access before the self-heal below, which must never
+    // spawn whole-season analysis for an unseen library; denied reads get 404.
     service
         .assert_item_accessible(item_id.clone(), auth.is_admin(), &auth.id())
         .await?;
 
-    // Parental gate: the item's own restriction applies to the caller's
-    // session (viewability is orthogonal to library membership).
+    // Parental gate applies to the caller's session, orthogonal to library access.
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -101,10 +96,9 @@ async fn get_markers(
     )
     .await?;
 
-    // Read-side self-heal (D-10): fire-and-forget enqueue through the single
-    // freshness predicate — the trickplay on-demand model. Reads stay pure;
-    // the predicate dedupes against the pool and never re-runs fresh seasons.
-    // No-op for movies (no season) and when detection is disabled.
+    // Fire-and-forget enqueue through the single freshness predicate — the
+    // trickplay on-demand model. Reads stay pure; no-op for movies and when
+    // detection is disabled.
     let analysis_configured = analysis.is_some();
     if let Some(analysis) = analysis {
         let item = item_id.clone();
@@ -114,9 +108,7 @@ async fn get_markers(
     }
 
     let markers = service.get_markers(item_id.clone()).await?;
-    // With detection disabled there is no analysis to wait for — report the
-    // terminal state so the player stops polling (embedded/manual markers
-    // still work).
+    // With detection disabled there is nothing to wait for; report terminal so the player stops polling.
     let state = if analysis_configured {
         service.analysis_status(&item_id).await
     } else {
@@ -158,15 +150,13 @@ async fn update_markers(
         )
     })?;
     let item_id = ItemId::parse_str(&item_id)?;
-    // A PUT to a phantom item would otherwise fail on the marker row's FK
-    // insert as a 500 — resolve it first for a clean 404.
+    // Resolve the phantom item first so the FK insert fails as a clean 404, not a 500.
     service
         .assert_item_accessible(item_id.clone(), auth.is_admin(), &auth.id())
         .await?;
 
-    // Tri-state per kind (H5): absent → leave untouched, explicit null →
-    // clear, times → set. A single-kind PUT (the editor's only path) must
-    // never delete the OTHER kind's manual markers.
+    // Tri-state per kind: absent leaves untouched, null clears, times sets; a
+    // single-kind PUT must never delete the other kind's manual markers.
     let intro = match req.intro {
         None => ManualUpdate::Leave,
         Some(None) => ManualUpdate::Clear,
@@ -221,7 +211,7 @@ async fn get_markers_status(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<MarkerStatusResponse>, ApiError> {
-    // Admin-only diagnostic surface (H4) — same gate as the analyze trigger.
+    // Admin-only diagnostic surface, same gate as the analyze trigger.
     require_admin(&auth)?;
     let library_id = LibraryId::parse_str(&id)?;
     state.library_service.find_by_id(library_id.clone()).await?;
@@ -403,8 +393,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         let markers = body["markers"].as_array().unwrap();
-        // 3 chapters + 2 classified (intro + credits). Intro/credits sort
-        // before chapters (kind priority), then by start time.
+        // 3 chapters + 2 classified; intro/credits sort before chapters, then by start.
         assert_eq!(markers.len(), 5);
         assert_eq!(markers[0]["kind"], "intro");
         assert_eq!(markers[0]["start_seconds"], 0.0);
@@ -430,8 +419,7 @@ mod tests {
         let (state, token, db) = authenticated_test_state().await;
         let item_id = seed_item(&db).await;
 
-        // Seed an embedded intro so we can assert the manual layer hides but
-        // does not delete it.
+        // Seed an embedded intro to assert the manual layer hides but does not delete it.
         let probed = ProbedTechnicalInfo {
             container: Some("matroska".to_owned()),
             duration_seconds: Some(1800.0),
@@ -453,7 +441,6 @@ mod tests {
 
         let app = router().with_state(state);
 
-        // Set manual intro.
         let res = app
             .clone()
             .oneshot(
@@ -471,8 +458,7 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // GET: the manual intro is first (precedence), the embedded intro is
-        // still present underneath.
+        // Manual intro takes precedence; the embedded one is still underneath.
         let res = app
             .clone()
             .oneshot(
@@ -557,9 +543,8 @@ mod tests {
 
     #[tokio::test]
     async fn put_single_kind_preserves_the_other_kind_manual_marker() {
-        // H5 regression: the editor PUTs one kind at a time. Before the
-        // tri-state fix, an absent `credits` key meant "clear credits" — a
-        // single-kind PUT silently deleted the OTHER kind's manual markers.
+        // Regression guard: the editor PUTs one kind at a time; before the
+        // tri-state fix that silently cleared the other kind.
         let (state, token, db) = authenticated_test_state().await;
         let item_id = seed_item(&db).await;
         let app = router().with_state(state);
@@ -576,7 +561,6 @@ mod tests {
             )
         };
 
-        // Set the manual intro first (single kind).
         let res = put(r#"{"intro": {"start_seconds": 5, "end_seconds": 95}}"#)
             .await
             .unwrap();
@@ -666,9 +650,8 @@ mod tests {
     #[tokio::test]
     async fn get_markers_404s_for_unknown_item_and_hidden_libraries() {
         let (state, _admin_token, db) = authenticated_test_state().await;
-        // A standard user with NO grant to the item's library must get the
-        // same 404 as a missing item (H3/iDOR — no existence oracle, and no
-        // read-side self-heal may spawn for an item the caller cannot see).
+        // An ungranted user gets the same 404 as a missing item, with no
+        // existence oracle and no self-heal for an unseen item.
         let standard = mariner_core::test_support::seed_user(&db.handle, "standard", false).await;
         let standard_token = state
             .auth_service
@@ -807,8 +790,7 @@ mod tests {
 
         let (mut state, token, db) = authenticated_test_state().await;
 
-        // A TV library with one show/season and 3 probed episodes — the
-        // eligibility floor for detection (D-6).
+        // A TV library with one show/season and 3 probed episodes — the detection floor.
         let lib = seed_library(&db.handle, "TV", LibraryType::Tv, "/media/tv").await;
         db.handle
             .scaffold_tv_hierarchy(
@@ -855,9 +837,8 @@ mod tests {
             .expect("probe episode");
         }
 
-        // Attach a real analysis service + worker pool (1 worker). The
-        // enqueued task will fail extraction in the background (no file at
-        // /media/tv/*) — the response itself is deterministic.
+        // Attach a real analysis service with 1 worker; the enqueued task fails
+        // extraction in the background, so the response stays deterministic.
         let svc = MarkerAnalysisService::new(
             db.pool.clone(),
             db.handle.clone(),
@@ -909,17 +890,14 @@ mod tests {
 
     #[tokio::test]
     async fn get_markers_self_heals_unanalyzed_seasons() {
-        // Trickplay parity (on-demand model): the first GET /markers for an
-        // unanalyzed season enqueues analysis through the single predicate
-        // (D-10) and reports a polling state so the player refetches; once
-        // the season resolves, subsequent reads are terminal.
+        // Trickplay parity: the first GET for an unanalyzed season enqueues
+        // analysis and reports a polling state; later reads are terminal.
         use mariner_core::ProbedTechnicalInfo;
         use mariner_core::services::MarkerAnalysisService;
         use mariner_core::{tv_season, tv_show};
 
         let (mut state, token, db) = authenticated_test_state().await;
 
-        // A TV library with one show/season and 3 probed episodes.
         let lib = seed_library(&db.handle, "TV", LibraryType::Tv, "/media/tv").await;
         db.handle
             .scaffold_tv_hierarchy(
@@ -972,10 +950,8 @@ mod tests {
             episode_ids.push(item.id);
         }
 
-        // Attach a real analysis service + worker pool (1 worker). The
-        // enqueued task fails extraction in the background (no file at
-        // /media/tv/*) but `analyze_season` still completes — extraction
-        // errors degrade per-episode (D-7 two-tier).
+        // Attach a real analysis service with 1 worker; extraction errors
+        // degrade per-episode, so `analyze_season` still completes.
         let svc = MarkerAnalysisService::new(
             db.pool.clone(),
             db.handle.clone(),
@@ -994,8 +970,7 @@ mod tests {
             },
             mariner_core::services::StructuralConfig::default(),
         );
-        // The real descriptor, so the background job actually analyzes the
-        // season and resolves the row to a terminal state.
+        // The real descriptor, so the background job resolves the row terminally.
         let queue = mariner_core::test_support::start_test_queue(
             &db,
             vec![mariner_core::services::marker_analysis_job(svc.clone())],
@@ -1007,8 +982,7 @@ mod tests {
         let app = router().with_state(state);
         let item_id = episode_ids[0].clone();
 
-        // First read: no analysis row yet — the read self-heals (spawns the
-        // enqueue, D-10) and reports a polling state so the player refetches.
+        // First read self-heals the missing analysis row and reports a polling state.
         let res = app
             .clone()
             .oneshot(
@@ -1029,8 +1003,7 @@ mod tests {
             "expected a polling state on first read, got {status}"
         );
 
-        // The background task resolves the season (completed, nothing found —
-        // the fake paths fail extraction). Wait for it with a bounded poll.
+        // Wait (bounded) for the background task to complete the season.
         let mut done = false;
         for _ in 0..50 {
             if let Ok(Some(row)) =

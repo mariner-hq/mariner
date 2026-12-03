@@ -1,9 +1,5 @@
-//! Unified browse endpoint — one compound query behind every listing surface.
-//!
-//! A request names a scope, an optional filter tree, and an ordered sort list;
-//! the response is a page of structured library entries (movies/music/TV with
-//! their subtrees) plus the matching total. Favorites keep their flat,
-//! file-level shape on the sibling endpoint.
+//! Unified browse endpoint — one compound query behind every listing surface: a scope, an
+//! optional filter tree and ordered sorts in, a structured page plus the total out.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -121,8 +117,7 @@ fn build_query(request: BrowseRequest) -> Result<BrowseQuery, ApiError> {
         offset: request.offset,
         limit: request.limit,
     });
-    // Decode at the trust boundary: the repository receives a typed position
-    // and every malformed token is a clean 422.
+    // Decode at the trust boundary: the repository gets a typed position and bad tokens are 422.
     let cursor = match request.cursor.as_deref() {
         Some(token) if !token.trim().is_empty() => Some(BrowseCursor::decode(token)?),
         _ => None,
@@ -501,7 +496,6 @@ mod tests {
         seed_movie(&db, &lib.id, "/movies/one.mkv", "One", 2001, 7.0).await;
         let two = seed_movie(&db, &lib.id, "/movies/two.mkv", "Two", 2002, 8.0).await;
 
-        // Full router so the favorites PUT is reachable alongside browse.
         let app = crate::create_router(state, vec![]);
         let res = app
             .clone()

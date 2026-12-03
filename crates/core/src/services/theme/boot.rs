@@ -1,23 +1,19 @@
 //! The render-blocking boot payload rendered to JavaScript.
-//!
-//! The script is a pure function of a resolved package plus the engine state,
-//! so the service can cache the rendered string and the API layer only has to
-//! attach headers. Keeping it here (next to resolution) means one owner for
-//! "what the client applies before first paint".
+//! The script is a pure function of the resolved package and engine state, so it can be
+//! cached; it owns what the client applies before first paint.
 
 use super::{ResolvedTheme, ThemeError};
 
-/// Render the dependency-free, idempotent boot script: set every token, stamp
-/// the layout roles, expose the manifest, nothing else. The `typeScale`
-/// dataset key maps to `data-type-scale`.
+/// Dependency-free and idempotent: set every token, stamp the layout roles, expose the
+/// manifest; `typeScale` maps to `data-type-scale`.
 pub(crate) fn render_boot_script(
     theme: &ResolvedTheme,
     engine_enabled: bool,
 ) -> Result<String, ThemeError> {
     let payload = serde_json::to_string(theme)
         .map_err(|err| ThemeError::Invalid(format!("serialize resolved theme: {err}")))?
-        // JSON is valid JS since ES2019, but escaping these two separators
-        // keeps the payload safe for older parsers too.
+        // JSON is valid JS since ES2019, but escaping these two line separators
+        // keeps the payload safe for older parsers.
         .replace('\u{2028}', "\\u2028")
         .replace('\u{2029}', "\\u2029");
 

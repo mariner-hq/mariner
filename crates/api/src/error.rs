@@ -1,9 +1,7 @@
 //! Centralized API error handling.
 //!
-//! Maps internal error types (`ModelError`, `ProviderError`, `ScanError`,
-//! `ConfigError`) to consistent HTTP status codes and a JSON error body.
-//! Every endpoint returns errors through [`ApiError`] so the response shape
-//! is uniform across the entire API.
+//! Maps internal error types to HTTP status codes and a JSON error body; every
+//! endpoint returns errors through [`ApiError`], so the shape is uniform.
 
 use axum::Json;
 use axum::http::StatusCode;
@@ -131,10 +129,8 @@ impl From<MarkerServiceError> for ApiError {
         match e {
             MarkerServiceError::Model(inner) => ApiError::Model(inner),
             MarkerServiceError::InvalidMarker(msg) => ApiError::UnprocessableEntity(msg),
-            // Analysis failures (ffmpeg extraction, write actor, worker pool)
-            // are server-side conditions, not client mistakes — 500.
+            // Analysis failures are server-side, not client mistakes — 500.
             MarkerServiceError::Analysis(msg) => ApiError::Internal(msg),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -145,17 +141,14 @@ impl From<ServiceError> for ApiError {
         match e {
             ServiceError::Repository(inner) => ApiError::Model(inner),
             ServiceError::Provider(inner) => ApiError::Provider(inner),
-            // Profile persona/avatar and preference validation are client
-            // mistakes — 422, matching the setting-validation precedent.
+            // Profile and preference validation are client mistakes — 422.
             ServiceError::Profile(inner) => ApiError::UnprocessableEntity(inner.to_string()),
             ServiceError::Preference(inner) => ApiError::UnprocessableEntity(inner.to_string()),
             ServiceError::LibraryPathInvalid { .. } => ApiError::UnprocessableEntity(e.to_string()),
             ServiceError::LibraryPathLocked { .. } => ApiError::Conflict(e.to_string()),
             ServiceError::Enrichment(inner) => map_enrichment_error(inner),
-            // Only reachable at startup (the service is built once, before the
-            // router) — map to 503 if it ever surfaces at runtime.
+            // Only reachable at startup; 503 if it ever surfaces at runtime.
             ServiceError::OidcDiscovery(msg) => ApiError::ServiceUnavailable(msg),
-            // A programming/wiring error — never a client mistake, so 500.
             ServiceError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
             ServiceError::ItemServiceNotConfigured => ApiError::Internal(e.to_string()),
             // The worker pool is attached by the binary; a miss is a wiring
@@ -163,7 +156,6 @@ impl From<ServiceError> for ApiError {
             ServiceError::TrickplayPoolNotConfigured => ApiError::Internal(e.to_string()),
             ServiceError::Unavailable(msg) => ApiError::ServiceUnavailable(msg),
             ServiceError::InvalidInput(msg) => ApiError::UnprocessableEntity(msg),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -179,34 +171,28 @@ fn map_enrichment_error(inner: EnrichmentError) -> ApiError {
         EnrichmentError::Gateway(e) => match e {
             GatewayError::NoMatchProvider(_) => ApiError::ServiceUnavailable(e.to_string()),
             GatewayError::Exhausted => ApiError::Internal(e.to_string()),
-            // Ambiguous matches are never auto-stored — surface 409 so a
-            // direct enrich trigger tells the client to resolve manually
-            // (mirrors `ProviderError::AmbiguousMatch`).
+            // Ambiguous matches are never auto-stored; 409 tells the client to
+            // resolve manually (mirrors `ProviderError::AmbiguousMatch`).
             GatewayError::Ambiguous => ApiError::Conflict(e.to_string()),
-            // The named provider isn't a match provider for this library type —
-            // a client mistake in the manual-resolve modal, so 422.
+            // Not a match provider for this library type — a client mistake, 422.
             GatewayError::ProviderNotConfigured(name) => {
                 ApiError::UnprocessableEntity(format!("provider not configured: {name}"))
             }
             GatewayError::Aborted(inner) => {
-                // Delegate to ProviderError mapping for proper status codes.
+                // Delegate for the proper status code.
                 ApiError::Provider(inner)
             }
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         },
-        // NFO import failures are client-actionable (a bad file on disk) — 422,
-        // matching the UnparseableFilename precedent.
+        // NFO import failures are client-actionable (a bad file on disk) — 422.
         EnrichmentError::Nfo(e) => ApiError::UnprocessableEntity(e.to_string()),
         EnrichmentError::UnparseableFilename(msg) => {
             ApiError::UnprocessableEntity(format!("cannot parse filename: {msg}"))
         }
-        // No provider for this library type is a configuration gap — 503,
-        // matching the no-providers-configured precedent.
+        // No provider for this library type is a configuration gap — 503.
         EnrichmentError::NoProviderConfigured(library_type) => ApiError::ServiceUnavailable(
             format!("no provider configured for library type: {library_type:?}"),
         ),
-        // Fallback for future `#[non_exhaustive]` variants.
         other => ApiError::Internal(other.to_string()),
     }
 }
@@ -220,11 +206,9 @@ impl From<ScanOrchestratorError> for ApiError {
             ScanOrchestratorError::PathUnset => ApiError::UnprocessableEntity(e.to_string()),
             ScanOrchestratorError::Model(inner) => ApiError::Model(inner),
             ScanOrchestratorError::Scan(inner) => ApiError::Scan(inner),
-            // A dead mount is a transient server condition, not a client
-            // mistake — 503 so clients retry after the circuit closes.
+            // A dead mount is transient — 503 so clients retry.
             ScanOrchestratorError::Mount(inner) => ApiError::ServiceUnavailable(inner.to_string()),
             ScanOrchestratorError::Enrichment(inner) => map_enrichment_error(inner),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -237,7 +221,6 @@ impl From<StreamError> for ApiError {
                 ApiError::Model(ModelError::MediaItemNotFound(e.to_string()))
             }
             StreamError::DatabaseError(_) => ApiError::Internal(e.to_string()),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -262,8 +245,7 @@ impl From<SubtitleServiceError> for ApiError {
             SubtitleServiceError::DownloadDisabled => {
                 ApiError::UnprocessableEntity("subtitle download is not enabled".into())
             }
-            // Empty results are an honest 404, not a server error — the UI
-            // shows "no subtitles found" rather than "search unavailable".
+            // Empty results are an honest 404, not "search unavailable".
             SubtitleServiceError::Gateway(
                 mariner_core::SubtitleGatewayError::Exhausted
                 | mariner_core::SubtitleGatewayError::NoProvider,
@@ -280,7 +262,6 @@ impl From<SubtitleServiceError> for ApiError {
             SubtitleServiceError::DownloadFailed(_)
             | SubtitleServiceError::Provider(_)
             | SubtitleServiceError::Gateway(_) => ApiError::Internal(e.to_string()),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -294,18 +275,15 @@ impl From<TranscodeServiceError> for ApiError {
                     ApiError::Internal(inner.to_string())
                 }
                 TranscodeError::TranscodeFailed { .. } => ApiError::Internal(inner.to_string()),
-                // Only reachable while the process is shutting down: the
-                // session's child was stopped before any bytes were streamed.
+                // Only reachable while shutting down, before any bytes streamed.
                 TranscodeError::Cancelled => {
                     ApiError::ServiceUnavailable("the server is shutting down".into())
                 }
-                // Fallback for future `#[non_exhaustive]` variants.
                 other => ApiError::Internal(other.to_string()),
             },
             TranscodeServiceError::UnsupportedTarget(msg) => {
                 ApiError::UnprocessableEntity(format!("unsupported transcode target: {msg}"))
             }
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -317,8 +295,7 @@ impl From<RemuxError> for ApiError {
             RemuxError::ShuttingDown => {
                 ApiError::ServiceUnavailable("the server is shutting down".into())
             }
-            // Every other remux failure is a server-side problem (ffmpeg
-            // missing/failed, fs error) — never a client mistake, so 500.
+            // Other remux failures are server-side (ffmpeg, fs) — 500.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -333,43 +310,35 @@ impl From<HlsServiceError> for ApiError {
             HlsServiceError::NoActiveTiers => ApiError::UnprocessableEntity(
                 "source resolution too low for any HLS rendition tier".into(),
             ),
-            // Every anchor retry produced no playable video — a start error
-            // beats a dead session (which would serve zero segments and stall
-            // the client at loading). The client's far-seek cap / retry
-            // handles it.
+            // Every anchor retry produced no playable video; a start error beats a
+            // dead session that would stall the client at loading.
             HlsServiceError::NoPlayableContent => ApiError::UnprocessableEntity(
                 "no playable video from the requested position".into(),
             ),
-            // The single transcode slot is held by another active session —
-            // 503 so the client can retry shortly instead of hanging on a
-            // request that would otherwise block until that session ends.
+            // The single transcode slot is held; 503 so the client retries instead
+            // of blocking until that session ends.
             HlsServiceError::Busy => ApiError::ServiceUnavailable(
                 "another HLS stream is currently being transcoded; try again shortly".into(),
             ),
             HlsServiceError::ReaderLimitReached => ApiError::ServiceUnavailable(
                 "too many viewers are attached to this HLS session; try again shortly".into(),
             ),
-            // Unknown session, or one owned by another user — 404 either way
-            // so the endpoint never confirms whether a session exists.
             HlsServiceError::ShuttingDown => {
                 ApiError::ServiceUnavailable("the server is shutting down".into())
             }
+            // Unknown session or one owned by another user — 404 either way, so the
+            // endpoint never confirms a session exists.
             HlsServiceError::SessionNotFound(id) => {
                 ApiError::NotFound(format!("HLS session not found: {id}"))
             }
-            // The source vanished/changed before the session could start —
-            // a 404 lets the client fall back down the playback ladder.
+            // Source vanished before start — 404 lets the client fall back.
             HlsServiceError::SourceUnavailable(msg) => ApiError::NotFound(msg),
             HlsServiceError::UnsupportedEncoder(msg) => {
                 ApiError::UnprocessableEntity(format!("unsupported encoder for HLS: {msg}"))
             }
-            // Item-metadata resolution (missing item/file, DB error) — same
-            // mapping as the direct-stream route.
             HlsServiceError::Stream(inner) => ApiError::from(inner),
-            // The playback-row write failed after the transcode started (the
-            // session is compensated/ended before this surfaces).
+            // The playback-row write failed; the session is ended before this surfaces.
             HlsServiceError::Playback(inner) => ApiError::from(inner),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -384,9 +353,8 @@ impl From<TrickplayServiceError> for ApiError {
             TrickplayServiceError::ItemNotFound(msg) => {
                 ApiError::Model(ModelError::MediaItemNotFound(msg))
             }
-            // The row exists but the sprite file on disk is gone (cache
-            // cleanup, partial write) — still a 404, but with an honest
-            // message instead of a misleading "media item not found".
+            // The row exists but the sprite file is gone — a 404 with an honest
+            // message instead of "media item not found".
             TrickplayServiceError::FileMissing(msg) => {
                 ApiError::NotFound(format!("trickplay sprite is missing: {msg}"))
             }
@@ -396,7 +364,6 @@ impl From<TrickplayServiceError> for ApiError {
             TrickplayServiceError::Runner(_)
             | TrickplayServiceError::Database(_)
             | TrickplayServiceError::Io(_) => ApiError::Internal(e.to_string()),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -443,7 +410,6 @@ impl From<DownloadServiceError> for ApiError {
             | DownloadServiceError::IoError(_)
             | DownloadServiceError::DatabaseError(_)
             | DownloadServiceError::Internal(_) => ApiError::Internal(e.to_string()),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -455,7 +421,6 @@ impl From<WebhookError> for ApiError {
             WebhookError::InvalidUrl(_) => ApiError::UnprocessableEntity(e.to_string()),
             WebhookError::InvalidEventTypes => ApiError::UnprocessableEntity(e.to_string()),
             WebhookError::Repository(inner) => ApiError::Model(inner),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -482,7 +447,6 @@ impl From<ThemeError> for ApiError {
             | ThemeError::Invalid(_)
             | ThemeError::Cycle(_)
             | ThemeError::UnknownParent { .. } => ApiError::UnprocessableEntity(e.to_string()),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -492,7 +456,6 @@ impl From<ActivityFeedError> for ApiError {
     fn from(e: ActivityFeedError) -> Self {
         match e {
             ActivityFeedError::Repository(inner) => ApiError::Model(inner),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -501,10 +464,8 @@ impl From<ActivityFeedError> for ApiError {
 impl From<PartyError> for ApiError {
     fn from(e: PartyError) -> Self {
         match e {
-            // A missing party and an inaccessible one are indistinguishable —
-            // the SAME 404 body either way (gauntlet M4): the message never
-            // echoes the id and never betrays that a room exists on an item
-            // the caller cannot see.
+            // A missing party and an inaccessible one get the same 404: the message
+            // never echoes the id or reveals that a room exists on an unseen item.
             PartyError::PartyNotFound(_) | PartyError::ItemUnavailable(_) => {
                 ApiError::NotFound("party not found".to_string())
             }
@@ -516,21 +477,18 @@ impl From<PartyError> for ApiError {
             | PartyError::TooManyActiveParties
             | PartyError::ParticipantLostAccess(_) => ApiError::Conflict(e.to_string()),
             PartyError::InvalidItemKind => ApiError::UnprocessableEntity(e.to_string()),
-            // Chat validation is a client mistake — 422. Sending faster than
-            // the per-member cooldown allows is a rate condition — 429.
+            // Chat validation is 422; exceeding the per-member cooldown is 429.
             PartyError::ChatEmpty | PartyError::ChatTooLong | PartyError::InvalidReaction => {
                 ApiError::UnprocessableEntity(e.to_string())
             }
             PartyError::ChatThrottled => ApiError::TooManyRequests(e.to_string()),
             PartyError::RegistryFull => ApiError::ServiceUnavailable(e.to_string()),
-            // The shared-HLS slot is held — same 503-with-retry as a solo
-            // HLS start that finds the slot busy.
+            // Shared-HLS slot held — same 503-with-retry as a solo start.
             PartyError::Busy => ApiError::ServiceUnavailable(
                 "another stream is currently being transcoded; try again shortly".into(),
             ),
             PartyError::Hls(inner) => ApiError::from(inner),
             PartyError::Database(_) | PartyError::Internal(_) => ApiError::Internal(e.to_string()),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -544,7 +502,6 @@ impl From<SettingsError> for ApiError {
                 ApiError::UnprocessableEntity(e.to_string())
             }
             SettingsError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -557,7 +514,6 @@ impl From<BackupError> for ApiError {
             BackupError::RestoreFailed(_) => ApiError::Internal(e.to_string()),
             BackupError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
             BackupError::InvalidPath(_) => ApiError::UnprocessableEntity(e.to_string()),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -572,7 +528,6 @@ impl From<ScheduleError> for ApiError {
                 ApiError::Model(ModelError::ScanScheduleNotFound(e.to_string()))
             }
             ScheduleError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -599,7 +554,6 @@ impl From<QueueError> for ApiError {
             QueueError::WriteActorNotConfigured => {
                 ApiError::Internal("write actor not configured".to_owned())
             }
-            // Fallback for future `#[non_exhaustive]` variants.
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -649,18 +603,13 @@ impl IntoResponse for ApiError {
                 ModelError::InvalidCredentials | ModelError::InvalidPin => {
                     (StatusCode::UNAUTHORIZED, "unauthorized")
                 }
-                // A library with the same name already exists.
                 ModelError::DuplicateLibrary(_) => (StatusCode::CONFLICT, "conflict"),
-                // A user with the same username already exists.
                 ModelError::DuplicateUser(_) => (StatusCode::CONFLICT, "conflict"),
-                // An account already has a profile.
                 ModelError::DuplicateProfile(_) => (StatusCode::CONFLICT, "conflict"),
                 // Demoting/deleting the last admin would brick the server.
                 ModelError::LastAdminLocked(_) => (StatusCode::CONFLICT, "conflict"),
-                // Invalid share tokens — unknown, expired, and revoked are all
-                // rejected as unauthorized. Distinct machine-readable codes let
-                // the guest UI branch without parsing messages; the unknown
-                // case stays generic so it never confirms a token ever existed.
+                // All invalid tokens are 401; distinct codes let the guest UI branch
+                // without parsing messages, and the unknown case stays generic.
                 ModelError::ShareTokenNotFound(_) => {
                     (StatusCode::UNAUTHORIZED, "share_token_invalid")
                 }
@@ -670,38 +619,33 @@ impl IntoResponse for ApiError {
                 ModelError::ShareTokenRevoked(_) => {
                     (StatusCode::UNAUTHORIZED, "share_token_revoked")
                 }
-                // A valid token used outside its scope (e.g. an item token
-                // browsing the containing library) is a permissions problem.
+                // A valid token used outside its scope is a permissions problem.
                 ModelError::ShareTokenScopeMismatch => (StatusCode::FORBIDDEN, "forbidden"),
                 ModelError::PinLocked { .. } => {
                     (StatusCode::TOO_MANY_REQUESTS, "too_many_requests")
                 }
                 ModelError::RegistrationClosed => (StatusCode::FORBIDDEN, "forbidden"),
                 ModelError::InsufficientPermissions => (StatusCode::FORBIDDEN, "forbidden"),
-                // Includes a saturated read pool (sqlx `PoolTimedOut`): a
-                // transient 5xx clients may retry. Repositories stringify
-                // `sqlx::Error`, so a typed 503 would require changing every
-                // error site; 500-after-5s is the documented contract.
+                // Includes a saturated pool (`PoolTimedOut`), a transient 5xx clients
+                // may retry: repositories stringify `sqlx::Error`, so 500 is the
+                // documented contract.
                 ModelError::DatabaseError(_) => {
                     (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error")
                 }
-                // Fallback for future `#[non_exhaustive]` variants.
                 _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error"),
             },
 
             ApiError::Provider(e) => match e {
                 ProviderError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ProviderError::AmbiguousMatch(_) => (StatusCode::CONFLICT, "conflict"),
-                // A provider rejecting our credentials is an UPSTREAM failure
-                // (bad gateway), not a session-auth failure — a 401 here made
-                // the client treat a dead TVDb/TMDb key as "logged out"
-                // (Issue 2). The detail is server-logged per the 5xx policy.
+                // A provider rejecting our credentials is upstream (502), not a session
+                // failure; a 401 here made clients treat a dead TVDb/TMDb key as
+                // logged out.
                 ProviderError::InvalidCredentials(_) => (StatusCode::BAD_GATEWAY, "bad_gateway"),
                 ProviderError::ProviderFailure(_) => (StatusCode::BAD_GATEWAY, "bad_gateway"),
                 ProviderError::RateLimited(_) => {
                     (StatusCode::TOO_MANY_REQUESTS, "too_many_requests")
                 }
-                // Fallback for future `#[non_exhaustive]` variants.
                 _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error"),
             },
 
@@ -712,7 +656,6 @@ impl IntoResponse for ApiError {
                 ScanError::DatabaseError(_) | ScanError::FsError(_) => {
                     (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error")
                 }
-                // Fallback for future `#[non_exhaustive]` variants.
                 _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error"),
             },
 
@@ -723,7 +666,6 @@ impl IntoResponse for ApiError {
                 | ConfigError::InvalidConfig(_) => {
                     (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
                 }
-                // Fallback for future `#[non_exhaustive]` variants.
                 _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error"),
             },
 
@@ -755,15 +697,10 @@ impl IntoResponse for ApiError {
             }
         };
 
-        // Split message policy at the 5xx boundary:
-        //   - 4xx (client errors): expose the full detail — it's actionable.
-        //   - 5xx (server errors): log the real detail server-side and return
-        //     a generic message to avoid leaking internals (SQL strings,
-        //     filesystem paths, schema details) over the wire.
-        //
-        // `SubscriberLimitReached` is the deliberate exception: it is a
-        // transient capacity signal with no internals to leak, and the client
-        // needs the reason to back off instead of treating the 503 as a bug.
+        // 4xx responses expose the full detail; 5xx log it server-side and return
+        // a generic message so SQL strings and filesystem paths never leak.
+        // `SubscriberLimitReached` is the exception: it has no internals to leak
+        // and the client needs the reason to back off instead of retrying blindly.
         let message = match &self {
             ApiError::SubscriberLimitReached(message) => message.clone(),
             _ if status.is_server_error() => {
@@ -779,8 +716,7 @@ impl IntoResponse for ApiError {
         };
 
         let mut response = (status, Json(body)).into_response();
-        // Capacity responses carry the retry hint (seconds), built from the
-        // shared constant so behaviour and documentation cannot drift.
+        // Capacity responses carry a retry hint (seconds) from the shared constant.
         if matches!(self, ApiError::SubscriberLimitReached(_)) {
             response.headers_mut().insert(
                 axum::http::header::RETRY_AFTER,
@@ -1035,8 +971,7 @@ mod tests {
 
     #[tokio::test]
     async fn party_chat_throttle_maps_to_429() {
-        // Faster than the per-member cooldown is a rate condition, not a
-        // client validation mistake.
+        // Exceeding the cooldown is a rate condition, not a validation mistake.
         let (status, _) = response_for(ApiError::from(PartyError::ChatThrottled)).await;
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     }
@@ -1050,8 +985,7 @@ mod tests {
 
     #[tokio::test]
     async fn scan_orchestrator_busy_returns_409() {
-        // A background pool (enrichment/probe/trickplay) still active rejects
-        // a re-scan with 409 — the server-side busy gate (Step 6).
+        // An active background pool rejects a re-scan with 409.
         let err = ApiError::from(ScanOrchestratorError::Busy);
         let (status, body) = response_for(err).await;
         assert_eq!(status, StatusCode::CONFLICT);

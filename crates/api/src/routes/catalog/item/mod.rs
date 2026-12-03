@@ -1,5 +1,4 @@
-//! Item-centric endpoints: item detail, the unified browse endpoint, search,
-//! technical info, and media markers.
+//! Item-centric endpoints: detail, browse, search, technical info, and markers.
 
 pub mod browse;
 pub mod items;

@@ -1,53 +1,11 @@
 //! Per-library mount health — a circuit breaker for filesystem mounts.
 //!
-//! Moving synchronous filesystem calls onto `spawn_blocking` (P12) stops them
-//! stalling the async worker, but it does **not** bound them: a hung NFS/SMB
-//! mount parks a blocking-pool thread per request, and `tokio::time::timeout`
-//! cannot cancel the syscall. Enough requests against a dead mount exhaust the
-//! blocking pool and the whole server degrades.
-//!
-//! This registry bounds the damage instead of growing the pool:
-//!
-//! - **Fail fast.** [`MountHealth::ensure_available`] answers from cached state
-//!   and never probes. Once a library is `Offline`, requests for it are
-//!   rejected immediately (the API maps that to `503 Service Unavailable`)
-//!   instead of each one parking another blocking-pool thread.
-//! - **Bounded probes.** At most one probe per library and two globally
-//!   ([`MountHealthConfig::max_global_probes`]) can be in flight, enforced by
-//!   semaphores. A probe has a timeout ([`MountHealthConfig::probe_timeout`]).
-//!   Because a timeout cannot cancel an underlying blocking syscall, the permit
-//!   is owned by the probe task itself and released only when the task really
-//!   finishes — so a hung syscall holds one slot, never a growing pile.
-//! - **No probe per request.** Probes are triggered by an explicit
-//!   [`MountHealth::probe_now`] (scan start) or by a bounded background retry
-//!   when a library's backoff has elapsed. A burst of requests cannot spawn a
-//!   burst of probes: the per-library permit admits exactly one.
-//! - **Backoff and recovery.** A failed probe opens the circuit (`Offline`) and
-//!   schedules the next probe with exponential backoff. A successful retry
-//!   closes it (`Healthy`) and logs the recovery.
-//!
-//! State transition summary:
-//!
-//! ```text
-//! (unknown) ──probe ok──▶ Healthy ──probe err/timeout──▶ Offline
-//!     │                     ▲                              │
-//!     └─────────────────────┴──── background retry ok ─────┘
-//!                           ▲
-//!                 slow probe ┴─▶ Degraded (still serving, re-probe later)
-//! ```
-//!
-//! [`Degraded`](MountState::Degraded) is the honest middle state: the probe
-//! completed but exceeded the soft-latency threshold, so reads still work and
-//! `ensure_available` keeps serving while a re-probe is scheduled. Only a
-//! failed/timed-out probe opens the circuit.
-//!
-//! # Remaining gap (R5)
-//!
-//! This is the in-process mitigation, not the chaos gate. The real acceptance
-//! test — a FUSE-based hung mount where a directory operation blocks in the
-//! kernel while the server keeps serving every other library — is still R5.
-//! The unit tests here use a fake probe; they prove the state machine and
-//! bounds, not kernel-level mount behaviour.
+//! A hung NFS/SMB mount parks a blocking-pool thread per request and a timeout
+//! cannot cancel the syscall, so enough requests against a dead mount exhaust the
+//! pool. This registry bounds the damage: `ensure_available` answers from cached
+//! state and never probes, probes are capped per library and globally, and a
+//! failed probe opens the circuit with exponential backoff. `Degraded` means the
+//! probe completed but was slow, so reads still serve while a re-probe is scheduled.
 
 use crate::LibraryId;
 use async_trait::async_trait;
@@ -60,42 +18,38 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-/// Default probe timeout. Two seconds is long enough for a healthy local or
-/// network mount to open a directory, short enough that a hung probe does not
-/// own one of the two global slots for a human-noticeable time.
+/// Two seconds: long enough for a healthy network mount to open a directory,
+/// short enough that a hung probe does not hog a global slot for long.
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// A probe that takes longer than this is reported `Degraded` (slow mount) but
-/// still counts as available.
+/// A successful probe slower than this is reported `Degraded` but still counts
+/// as available.
 pub const DEFAULT_DEGRADED_THRESHOLD: Duration = Duration::from_millis(750);
 
 /// First retry delay after a failed probe.
 pub const DEFAULT_INITIAL_BACKOFF: Duration = Duration::from_secs(5);
 
-/// Backoff ceiling — after this, a persistently offline library is probed at
-/// most once every five minutes.
+/// Ceiling: a persistently offline library is probed at most once every five
+/// minutes.
 pub const DEFAULT_MAX_BACKOFF: Duration = Duration::from_secs(300);
 
-/// Global probe limit. Two slots let two independent libraries be checked
-/// concurrently while a third waits for a later retry, and cap the number of
+/// Two slots let two libraries be checked concurrently and cap the
 /// blocking-pool threads a dead mount can pin at two.
 pub const DEFAULT_MAX_GLOBAL_PROBES: usize = 2;
 
 /// Health states a library mount can be in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MountState {
-    /// The last probe (or no probe yet) found the mount readable.
     Healthy,
-    /// The mount answered, but slower than the soft threshold. Reads still
-    /// proceed; a re-probe is scheduled.
+    /// Answered, but slower than the soft threshold; reads proceed and a re-probe
+    /// is scheduled.
     Degraded,
-    /// The last probe failed or timed out — the circuit is open and requests
-    /// for this library fail fast until a retry succeeds.
+    /// The circuit is open — requests for this library fail fast until a retry
+    /// succeeds.
     Offline,
 }
 
 impl MountState {
-    /// Stable string form for logs and the admin diagnostics payload.
     pub fn as_str(&self) -> &'static str {
         match self {
             MountState::Healthy => "healthy",
@@ -108,15 +62,11 @@ impl MountState {
 /// Probe tuning. Production uses [`Default`]; tests build short durations.
 #[derive(Debug, Clone)]
 pub struct MountHealthConfig {
-    /// Hard timeout for one probe attempt.
     pub probe_timeout: Duration,
     /// A probe slower than this (but successful) marks the library `Degraded`.
     pub degraded_threshold: Duration,
-    /// Delay before the first retry after a failure.
     pub initial_backoff: Duration,
-    /// Maximum retry delay.
     pub max_backoff: Duration,
-    /// Maximum probes in flight across all libraries.
     pub max_global_probes: usize,
 }
 
@@ -136,7 +86,6 @@ impl Default for MountHealthConfig {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MountProbeError {
-    /// The probe did not finish inside [`MountHealthConfig::probe_timeout`].
     #[error("probe timed out after {0:?}")]
     TimedOut(Duration),
     /// The probe ran and reported a failure (missing path, I/O error, ...).
@@ -147,15 +96,13 @@ pub enum MountProbeError {
     Panicked,
 }
 
-/// The error returned when a library's mount is not available.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MountError {
-    /// The circuit is open for this library. Carries the cached failure reason
-    /// (never a fresh syscall — the caller must fail fast).
+    /// The circuit is open; carries the cached failure reason, never a fresh
+    /// syscall — the caller must fail fast.
     #[error("library {library_id} is offline: {message}")]
     Offline {
-        /// The affected library.
         library_id: LibraryId,
         /// The last probe failure's message.
         message: String,
@@ -163,7 +110,6 @@ pub enum MountError {
 }
 
 impl MountError {
-    /// The library this error refers to.
     pub fn library_id(&self) -> &LibraryId {
         match self {
             MountError::Offline { library_id, .. } => library_id,
@@ -174,7 +120,6 @@ impl MountError {
 /// One point-in-time view of a library's mount health, for diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountStatus {
-    /// The latest state.
     pub state: MountState,
     /// The last probe failure (or slow-probe note), cleared on recovery.
     pub last_error: Option<String>,
@@ -198,36 +143,28 @@ impl Default for MountStatus {
     }
 }
 
-/// A snapshot of one library's health plus its id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountSnapshot {
-    /// The library.
     pub library_id: LibraryId,
-    /// Its current mount status.
     pub status: MountStatus,
 }
 
-/// The probe contract. Production uses [`FilesystemProbe`]; tests inject a
-/// fake that can block, fail, or count calls.
+/// Production uses [`FilesystemProbe`]; tests inject a fake that can block,
+/// fail, or count calls.
 #[async_trait]
 pub trait MountProbe: Send + Sync + 'static {
-    /// Check whether the library's root is readable. Returning `Err` (or
-    /// exceeding the timeout) opens the circuit.
+    /// Returning `Err` (or exceeding the timeout) opens the circuit.
     async fn probe(&self, library_id: &LibraryId) -> Result<(), MountProbeError>;
 }
 
-/// The default probe: resolve the library's root and touch the directory.
-///
-/// Opening a directory (and reading one entry) is the syscall that hangs on a
-/// dead network mount. It goes through `tokio::fs`, so even a hung syscall only
-/// parks a blocking-pool thread — and the registry's semaphores bound how many
-/// of those a single mount can create.
+/// Resolve the library's root and read one directory entry — that is the syscall
+/// that hangs on a dead network mount. `tokio::fs` means a hung syscall only
+/// parks a blocking-pool thread, and the registry bounds how many.
 pub struct FilesystemProbe {
     pool: SqlitePool,
 }
 
 impl FilesystemProbe {
-    /// Build a probe backed by the library repository.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
@@ -248,9 +185,8 @@ impl MountProbe for FilesystemProbe {
         let mut entries = tokio::fs::read_dir(&root)
             .await
             .map_err(|e| MountProbeError::Failed(format!("cannot open {root:?}: {e}")))?;
-        // Reading one entry forces an actual `getdents` on the mount rather
-        // than returning a cached `stat` of the root inode. `Ok(None)` (empty
-        // directory) is still a healthy answer.
+        // Reading one entry forces a real `getdents` on the mount rather than
+        // returning a cached `stat` of the root inode; an empty directory is healthy.
         entries
             .next_entry()
             .await
@@ -259,8 +195,7 @@ impl MountProbe for FilesystemProbe {
     }
 }
 
-/// Which library state a probe is being started for. Recorded so the state
-/// update can log a recovery only when the circuit was actually open.
+/// Recorded so a state update logs a recovery only when the circuit was open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PreviousState {
     Healthy,
@@ -278,38 +213,32 @@ impl From<MountState> for PreviousState {
     }
 }
 
-/// Shared registry internals behind one `Arc`.
 struct Inner {
     config: MountHealthConfig,
     probe: Arc<dyn MountProbe>,
-    /// Per-library health. `RwLock` because reads (every `ensure_available`)
-    /// are far more frequent than writes (one per probe).
+    /// `RwLock` because reads (every `ensure_available`) far outnumber writes
+    /// (one per probe).
     states: RwLock<HashMap<LibraryId, MountStatus>>,
     /// One permit per library — at most one probe at a time for a library.
     per_library: Mutex<HashMap<LibraryId, Arc<Semaphore>>>,
-    /// Bounds total concurrent probes across every library.
     global: Arc<Semaphore>,
 }
 
-/// Per-library mount health with bounded probing and a circuit breaker.
-///
-/// Cheap to clone (internally an `Arc`); one instance is shared by every
-/// service that touches library filesystems.
+/// Cheap to clone (internally an `Arc`); one instance is shared by every service
+/// that touches library filesystems.
 #[derive(Clone)]
 pub struct MountHealth {
     inner: Arc<Inner>,
 }
 
-/// The two semaphore permits a probe holds for its whole lifetime. Both are
-/// released only when the probe task ends — a timed-out future does not free
-/// the slot while the underlying syscall is still stuck.
+/// Both permits live until the probe task ends — a timed-out future does not free
+/// a slot while the underlying syscall is still stuck.
 struct ProbePermit {
     _library: OwnedSemaphorePermit,
     _global: OwnedSemaphorePermit,
 }
 
 impl MountHealth {
-    /// Build a registry with the default filesystem probe and default tuning.
     pub fn new(pool: SqlitePool) -> Self {
         Self::with_config(pool, MountHealthConfig::default())
     }
@@ -332,20 +261,15 @@ impl MountHealth {
         }
     }
 
-    /// Fail fast if the library's mount is known to be offline.
-    ///
-    /// Never probes synchronously: a cached `Offline` returns
-    /// [`MountError::Offline`] immediately. If the retry backoff has elapsed,
-    /// a single bounded background probe is scheduled — at most one per
-    /// library and two globally — so request bursts can never pile up probes.
-    /// An unknown library is treated as healthy (the first successful probe or
-    /// the scan-start probe establishes its state).
+    /// Never probes synchronously: a cached `Offline` returns immediately, and an
+    /// elapsed backoff schedules a single bounded background probe (one per library,
+    /// two globally). An unknown library is optimistically healthy.
     pub fn ensure_available(&self, library_id: &LibraryId) -> Result<(), MountError> {
         let (result, schedule) = {
             let states = self.states();
             match states.get(library_id) {
-                // Never probed: optimistically healthy. Probing on the first
-                // read would be exactly the per-request probe we must avoid.
+                // Never probed: optimistically healthy — probing here is exactly the
+                // per-request probe we must avoid.
                 None => (Ok(()), false),
                 Some(status) => match status.state {
                     MountState::Healthy => (Ok(()), false),
@@ -370,12 +294,9 @@ impl MountHealth {
         result
     }
 
-    /// Probe now, bounded by both semaphores and the probe timeout.
-    ///
-    /// Used at scan start (so a scan against a dead mount fails cleanly before
-    /// any work is spawned). When another probe for this library is already in
-    /// flight, the call returns the cached result instead of queueing — this is
-    /// the same fail-fast policy, not an unbounded wait.
+    /// Used at scan start, so a scan against a dead mount fails before any work is
+    /// spawned. When a probe is already in flight it returns the cached result
+    /// instead of queueing — the same fail-fast policy, not an unbounded wait.
     pub async fn probe_now(&self, library_id: &LibraryId) -> Result<(), MountError> {
         let Some(permit) = self.try_acquire(library_id) else {
             return self.cached_result(library_id);
@@ -387,9 +308,8 @@ impl MountHealth {
         self.cached_result(library_id)
     }
 
-    /// Probe every library whose retry backoff has elapsed. Intended for a
-    /// low-frequency maintenance tick; each spawn is still bounded by the two
-    /// semaphores, so extra ticks are harmless.
+    /// Low-frequency maintenance tick; extra ticks are harmless because each
+    /// spawn is still bounded by the two semaphores.
     pub fn probe_due(&self) {
         let due: Vec<LibraryId> = {
             let states = self.states();
@@ -424,8 +344,7 @@ impl MountHealth {
         snapshots
     }
 
-    /// Whether a background probe is currently scheduled/running for the
-    /// library. Diagnostic/test helper.
+    /// Diagnostic/test helper: whether a background probe is scheduled or running.
     pub fn is_probing(&self, library_id: &LibraryId) -> bool {
         self.library_semaphore(library_id).available_permits() == 0
     }
@@ -455,9 +374,8 @@ impl MountHealth {
             .clone()
     }
 
-    /// Acquire both probe slots without waiting. `None` means a probe is
-    /// already in flight (for this library or globally) — callers must fall
-    /// back to cached state rather than queue.
+    /// `None` means a probe is already in flight (for this library or globally) —
+    /// callers must fall back to cached state rather than queue.
     fn try_acquire(&self, library_id: &LibraryId) -> Option<ProbePermit> {
         let library = self
             .library_semaphore(library_id)
@@ -470,19 +388,15 @@ impl MountHealth {
         })
     }
 
-    /// Whether the library's `next_probe_at` has elapsed. A `None` next probe
-    /// on a non-healthy state is treated as due (defensive: never strand an
-    /// offline library without a retry).
+    /// A `None` next probe on a non-healthy state counts as due, so an offline
+    /// library is never stranded without a retry.
     fn retry_due(status: &MountStatus) -> bool {
         status.next_probe_at.is_none_or(|at| now_millis() >= at)
     }
 
-    /// Spawn exactly one bounded background probe, if a slot is free.
-    ///
-    /// The permit moves into the task so it is released only when the probe
-    /// really finishes. `next_probe_at` is pushed out before the spawn so a
-    /// burst of `ensure_available` calls cannot request the same retry again
-    /// while it is in flight.
+    /// The permit moves into the task so it is released only when the probe really
+    /// finishes. `next_probe_at` is pushed out before the spawn so a burst of
+    /// `ensure_available` calls cannot request the same retry twice.
     fn spawn_background_probe(&self, library_id: LibraryId) {
         let Some(permit) = self.try_acquire(&library_id) else {
             return;
@@ -504,8 +418,8 @@ impl MountHealth {
         });
     }
 
-    /// Run one probe with a timeout. The probe task owns the permits so a
-    /// timed-out (still-stuck) syscall keeps its slot instead of freeing it.
+    /// The probe task owns the permits so a timed-out (still-stuck) syscall keeps
+    /// its slot instead of freeing it.
     async fn execute_probe(
         &self,
         library_id: &LibraryId,
@@ -625,13 +539,9 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    /// Test probe: counts starts, tracks in-flight/max-in-flight, and blocks
-    /// on a gate until the test releases it. `succeeds` can be flipped so the
-    /// same fake serves both the failure and recovery phases.
-    ///
-    /// The gate starts closed (zero permits). [`release`](Self::release) opens
-    /// it permanently for the rest of the test, which keeps the "hung probe"
-    /// scenario deterministic without sleeps racing the scheduler.
+    /// Counts starts and in-flight probes and blocks on a gate until the test
+    /// releases it; `succeeds` flips so one fake serves both failure and recovery.
+    /// The gate starts closed, which keeps the hung-probe case deterministic.
     struct GatedProbe {
         started: AtomicUsize,
         finished: AtomicUsize,
@@ -738,9 +648,9 @@ mod tests {
         assert!(status.next_probe_at.is_some());
         assert_eq!(probe.started.load(Ordering::SeqCst), 1);
 
-        // The hung probe still owns both permits (the timeout cannot cancel
-        // the syscall). A follow-up request must answer from cache: no new
-        // probe and no blocking wait.
+        // The hung probe still owns both permits (the timeout cannot cancel the
+        // syscall), so a follow-up request must answer from cache — no new probe,
+        // no blocking wait.
         let started = Instant::now();
         let cached = health.ensure_available(&library);
         assert!(matches!(cached, Err(MountError::Offline { .. })));
@@ -786,8 +696,8 @@ mod tests {
         assert_eq!(health.status(&library).unwrap().state, MountState::Offline);
         probe.release().await;
 
-        // Next request after the backoff: still fails fast (cached), but
-        // schedules exactly one background retry.
+        // Next request after the backoff: still fails fast (cached) but schedules
+        // exactly one background retry.
         tokio::time::sleep(Duration::from_millis(30)).await;
         probe.set_succeeds(true);
         let result = health.ensure_available(&library);
@@ -812,8 +722,8 @@ mod tests {
         config.degraded_threshold = Duration::from_millis(150);
         let health = MountHealth::with_probe(config, probe.clone());
 
-        // Ten independent libraries race for the two global slots. The other
-        // eight must fail fast (cached), not queue behind a permit.
+        // Ten independent libraries race for the two global slots; the other eight
+        // must fail fast (cached), not queue behind a permit.
         let libraries: Vec<LibraryId> = (0..10).map(|_| LibraryId::new()).collect();
         let calls = libraries.iter().map(|library| {
             let health = health.clone();
@@ -863,9 +773,8 @@ mod tests {
             "one probe per library at a time"
         );
         assert_eq!(probe.max_in_flight.load(Ordering::SeqCst), 1);
-        // The one admitted probe timed out (the gate never opened) and opens
-        // the circuit; every other caller answered from cached state without
-        // a second probe.
+        // The one admitted probe timed out (the gate never opened) and opened the
+        // circuit; every other caller answered from cache, without a second probe.
         assert_eq!(results.iter().filter(|result| result.is_err()).count(), 1);
         assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 9);
 
@@ -880,9 +789,8 @@ mod tests {
         config.max_backoff = Duration::from_millis(1);
         let health = MountHealth::with_probe(config, probe.clone());
 
-        // The first two probes take the two global slots and time out; every
-        // later library gets the cached verdict (never queued), so only two
-        // circuits are open.
+        // The first two probes take the two global slots and time out; every later
+        // library gets the cached verdict (never queued), so only two circuits open.
         let libraries: Vec<LibraryId> = (0..8).map(|_| LibraryId::new()).collect();
         for library in &libraries {
             let _ = health.probe_now(library).await;
@@ -897,8 +805,8 @@ mod tests {
         );
         probe.release().await;
 
-        // Backoff (1ms) has elapsed: one sweep may retry at most the two
-        // admitted slots, never the whole offline set at once.
+        // Backoff (1ms) has elapsed: one sweep may retry at most the two admitted
+        // slots, never the whole offline set at once.
         tokio::time::sleep(Duration::from_millis(5)).await;
         probe.started.store(0, Ordering::SeqCst);
         probe.max_in_flight.store(0, Ordering::SeqCst);

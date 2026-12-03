@@ -222,8 +222,7 @@ async fn scheduler_tick_fires_due_and_seeds_once() {
         .unwrap();
     assert_eq!(service.tick(now).await.unwrap(), 1);
 
-    // `tick` dispatches asynchronously (a panicking job must not stop the
-    // engine), so poll until the spawned run records its outcome.
+    // `tick` dispatches asynchronously, so poll until the spawned run records.
     let mut after = task.clone();
     for _ in 0..100 {
         after = service.list().await.unwrap().pop().unwrap();
@@ -236,8 +235,7 @@ async fn scheduler_tick_fires_due_and_seeds_once() {
     assert!(after.next_run_at.unwrap() > now);
 }
 
-/// An executor that blocks until the test releases a gate permit, so the two
-/// dispatch slots can be held deterministically.
+/// An executor that blocks until released, so both dispatch slots can be held.
 struct BlockingExecutor {
     kind: &'static str,
     started: Arc<AtomicUsize>,
@@ -274,8 +272,7 @@ async fn wait_for_starts(started: &AtomicUsize, target: usize) {
     panic!("timed out waiting for {target} job starts");
 }
 
-/// Wait until every task has recorded its run, so the test never tears the
-/// pool down while a spawned dispatch is still writing run history.
+/// Wait until every task records its run, so teardown never races a spawn.
 async fn wait_for_all_statuses(service: &SchedulerService) {
     for _ in 0..200 {
         let tasks = service.list().await.expect("list tasks");
@@ -318,8 +315,7 @@ async fn saturated_tick_does_not_duplicate_due_tasks() {
     wait_for_starts(&started, 2).await;
     assert_eq!(started.load(Ordering::SeqCst), 2);
 
-    // Both slots are held: the remaining due task must be left for a later
-    // tick, not spawned as a waiter that a later tick could duplicate.
+    // Both slots are held: the third due task must wait for a later tick, not duplicate.
     assert_eq!(service.tick(now).await.unwrap(), 0);
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(
@@ -387,8 +383,7 @@ async fn running_task_is_not_recounted() {
     assert_eq!(service.tick(now).await.unwrap(), 1);
     wait_for_starts(&started, 1).await;
 
-    // Still due because next_run_at only advances after the run; the running
-    // guard must keep the second tick from counting (or spawning) it again.
+    // Still due because `next_run_at` advances after the run; the running guard blocks a re-run.
     assert_eq!(service.tick(now).await.unwrap(), 0);
 
     gate.add_permits(1);

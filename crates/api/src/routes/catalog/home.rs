@@ -1,15 +1,8 @@
-//! Home feed route — ONE request that carries everything the home page
-//! renders.
+//! Home feed route — ONE request that carries everything the home page renders.
 //!
-//! The SPA used to assemble home from several parallel calls (libraries,
-//! per-library recent items, continue-watching, favorites). This endpoint
-//! replaces those content calls with a single round trip. The composition and
-//! the "only presentable content" curation rules live in the core
-//! [`HomeService`](mariner_core::services::HomeService); this
-//! handler maps the composed domain feed onto DTOs and resolves the
-//! episode → season → show poster fallback for the flat item lists
-//! (continue-watching, up next, favorites — `art_chain_resolved`), so the
-//! client renders them without a single follow-up season/show request.
+//! Composition and the "only presentable content" curation live in
+//! [`HomeService`](mariner_core::services::HomeService); this handler maps the
+//! feed onto DTOs and resolves the episode → season → show poster fallback.
 
 use axum::extract::State;
 use axum::routing::get;
@@ -23,7 +16,6 @@ use crate::routes::dto::HomeResponse;
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
 
-/// The home feed route.
 pub fn router() -> Router<crate::AppState> {
     Router::new().route("/api/v1/home", get(get_home))
 }
@@ -42,8 +34,7 @@ pub async fn get_home(
     State(state): State<crate::AppState>,
     auth: AuthUser,
 ) -> Result<Json<HomeResponse>, ApiError> {
-    // One viewer for the whole feed: every rail is scoped exactly like the
-    // browse surface it mirrors.
+    // One viewer scopes every rail exactly like the browse surface it mirrors.
     let viewer = auth.viewer(&state.library_service).await?;
     let feed = state.home_service.compose(&viewer).await?;
 
@@ -76,7 +67,7 @@ mod tests {
 
     /// Seed a TV show whose season and episodes carry no art of their own,
     /// with the chain's single poster on the show or season row (`None` =
-    /// art-less everywhere) — the exact shape that used to cost the client a
+    /// art-less everywhere) — the shape that would otherwise cost the client a
     /// season + show fetch per episode.
     async fn seed_artless_episodes(
         handle: &WriteActorHandle,
@@ -282,17 +273,13 @@ mod tests {
 
         let body = get_home_body(state, &token).await;
 
-        // A finished episode leaves continue-watching and becomes the anchor
-        // for the show's up-next recommendation.
         assert!(body["continue_watching"].as_array().unwrap().is_empty());
         let row = &body["up_next"][0];
         assert_eq!(row["id"], episodes[1].to_string());
         assert_eq!(row["season_id"], season_id);
         assert_eq!(row["episode_number"], 2);
-        // The card's context line comes from the payload: show + season.
         assert_eq!(row["show_title"], "The Show");
         assert_eq!(row["season_number"], 1);
-        // Same single-request art contract as the other flat lists.
         assert_eq!(
             row["poster_url"],
             format!("/api/v1/shows/{show_id}/images/poster")
@@ -307,7 +294,6 @@ mod tests {
         let (state, token, db) = authenticated_test_state().await;
         let (_show_id, _season_id, episodes) =
             seed_artless_episodes(&db.handle, PosterScope::Show, &[1, 2]).await;
-        // Mid-episode, not finished: continue-watching owns the show.
         assert_eq!(
             start_watching(&state, &token, &episodes[0]).await,
             StatusCode::OK
@@ -315,8 +301,7 @@ mod tests {
 
         let body = get_home_body(state, &token).await;
         assert_eq!(body["continue_watching"].as_array().unwrap().len(), 1);
-        // Continue-watching episodes carry their show anchor so the card labels
-        // them with the show, not a bare episode title.
+        // Continue-watching rows carry the show anchor, so cards label the show.
         let row = &body["continue_watching"][0];
         assert_eq!(row["show_title"], "The Show");
         assert_eq!(row["season_number"], 1);
@@ -340,9 +325,8 @@ mod tests {
         let row = &body["continue_watching"][0];
         assert_eq!(row["id"], episode_id.to_string());
         assert_eq!(row["season_id"], season_id);
-        // The episode and its season carry no art — the response points the
-        // card at the show's poster (its artwork-cache route) and marks the
-        // chain resolved so the client never walks it again.
+        // The episode and season carry no art, so the card points at the show's
+        // poster and marks the chain resolved so the client never walks it again.
         assert_eq!(
             row["poster_url"],
             format!("/api/v1/shows/{show_id}/images/poster")
@@ -369,8 +353,7 @@ mod tests {
         let body = get_home_body(state, &token).await;
         let row = &body["continue_watching"][0];
         assert_eq!(row["id"], episode_id.to_string());
-        // The episode has no art but its season does — the season row is the
-        // resolved source, so the season image route is the poster.
+        // The season row carries the only art, so its image route is the poster.
         assert_eq!(
             row["poster_url"],
             format!("/api/v1/seasons/{season_id}/images/poster")
@@ -394,9 +377,8 @@ mod tests {
 
         let body = get_home_body(state, &token).await;
         let row = &body["continue_watching"][0];
-        // Nothing up the chain carries art — poster/backdrop stay null, but
-        // the marker still tells the client the chain is exhausted so it never
-        // opens the season/show requests that used to resolve to nothing.
+        // Nothing up the chain carries art: poster/backdrop stay null, but the
+        // marker says the chain is exhausted so the client walks it no further.
         assert!(row["poster_url"].is_null());
         assert!(row["backdrop_url"].is_null());
         assert_eq!(row["art_chain_resolved"], true);
@@ -409,8 +391,8 @@ mod tests {
         let (show_id, _season_id, episode_id) =
             seed_artless_episode(&db.handle, PosterScope::Show).await;
 
-        // Favorite the art-less episode (the rail is a user-action list — it
-        // must still surface, with its artwork resolved from the show).
+        // The rail is a user-action list, so the episode still surfaces with
+        // artwork resolved from the show.
         let admin = state
             .user_service
             .find_by_username("admin")

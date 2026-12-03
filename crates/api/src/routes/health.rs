@@ -66,10 +66,7 @@ pub async fn health_ready(
     mariner_core::ping(&state.pool)
         .await
         .map_err(|e| ApiError::ServiceUnavailable(format!("database not ready: {e}")))?;
-    // The binary checks `PATH` once at startup and fails fast with a
-    // plain-language message. Readiness reports that cached verdict; a probe
-    // must not rescan `PATH` on every scrape (and tests must not depend on the
-    // runner having ffmpeg installed).
+    // The binary checks `PATH` once at startup; readiness reports that cached verdict.
     if let Err(detail) = &state.external_tools {
         return Err(ApiError::ServiceUnavailable(detail.clone()));
     }

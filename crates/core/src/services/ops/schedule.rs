@@ -1,7 +1,6 @@
-//! Scan-schedule CRUD — per-library scans stored as generic `scheduled_tasks`
-//! (kind `"scan"`, subject = library id). The scheduler engine ticks
-//! and dispatches them; this module is the scan-shaped view the per-library
-//! API reads and writes.
+//! Scan-schedule CRUD — per-library scans stored as generic `scheduled_tasks` (kind
+//! "scan", subject = library id). The scheduler engine ticks and dispatches them; this
+//! module is the scan-shaped view the per-library API reads and writes.
 
 use crate::{LibraryId, ScheduledTaskId};
 use mariner_db::models::error::ModelError;
@@ -10,34 +9,26 @@ use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use thiserror::Error;
 
-/// Minimum scheduling interval.
 pub const MIN_INTERVAL_MINUTES: i64 = 15;
 
-/// The task kind scan schedules use.
 pub const SCAN_KIND: &str = "scan";
 
-/// Errors from the schedule service.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum ScheduleError {
-    /// A repository error surfaced by the underlying query.
     #[error(transparent)]
     Repository(#[from] ModelError),
 
-    /// The interval is below the 15-minute floor.
     #[error("scan schedule interval must be at least {MIN_INTERVAL_MINUTES} minutes")]
     InvalidInterval,
 
-    /// No schedule exists for this library.
     #[error("no scan schedule for library {0}")]
     NotFound(String),
 
-    /// The single-writer handle was not attached.
     #[error("write actor is not configured")]
     WriteActorNotConfigured,
 }
 
-/// A per-library scan schedule — the domain view of a `kind = "scan"` task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanSchedule {
     pub id: ScheduledTaskId,
@@ -71,7 +62,6 @@ impl ScanSchedule {
     }
 }
 
-/// Per-library scan-schedule CRUD over the generic scheduled-task store.
 #[derive(Clone)]
 pub struct ScheduleService {
     pool: SqlitePool,
@@ -88,7 +78,6 @@ impl ScheduleService {
         }
     }
 
-    /// Attach the write actor. Called from the binary crate.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
@@ -106,13 +95,11 @@ impl ScheduleService {
             .ok_or(ScheduleError::WriteActorNotConfigured)
     }
 
-    /// Every scan schedule.
     pub async fn list(&self) -> Result<Vec<ScanSchedule>, ScheduleError> {
         let tasks = scheduled_task::list_kind(&self.pool, SCAN_KIND).await?;
         Ok(tasks.iter().filter_map(ScanSchedule::from_task).collect())
     }
 
-    /// The schedule for one library, if any.
     pub async fn get(&self, library_id: LibraryId) -> Result<ScanSchedule, ScheduleError> {
         let task =
             scheduled_task::find_by_kind_subject(&self.pool, SCAN_KIND, Some(library_id.as_str()))
@@ -122,8 +109,8 @@ impl ScheduleService {
         Ok(task)
     }
 
-    /// Create or replace the schedule for a library. A new schedule never
-    /// fires instantly — its first window starts one interval out.
+    /// Create or replace the schedule. A new schedule never fires instantly — its first
+    /// window starts one interval out.
     pub async fn upsert(
         &self,
         library_id: LibraryId,

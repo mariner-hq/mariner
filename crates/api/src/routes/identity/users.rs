@@ -1,9 +1,6 @@
 //! User management endpoints — admin-invite flow, user listing, deletion,
-//! and per-user library access grants.
-//!
-//! All mutating endpoints require an admin session. Read endpoints are
-//! available to any authenticated user for their own data, and to admins
-//! for all users.
+//! and per-user library access grants. Mutations require an admin; reads are
+//! open to the user themselves and to admins.
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
@@ -135,8 +132,7 @@ async fn create_user(
 ) -> Result<(axum::http::StatusCode, Json<dto::UserResponse>), ApiError> {
     require_admin(&auth)?;
 
-    // Validate the persona kind before any write, so a bad token cannot leave
-    // a half-created account behind.
+    // Validate the persona kind before any write, so a bad token leaves no half-created account.
     let kind = match req.kind.as_deref() {
         Some(raw) => parse_kind(raw)?,
         None => ProfileKind::Standard,
@@ -180,7 +176,6 @@ async fn get_user(
 ) -> Result<Json<dto::UserResponse>, ApiError> {
     let target_id = UserId::parse_str(&id)?;
 
-    // Allow admins to see any user, and users to see themselves.
     if !auth.is_admin() && auth.id() != target_id {
         return Err(ApiError::Model(ModelError::InsufficientPermissions));
     }
@@ -221,7 +216,6 @@ async fn update_user(
     require_admin(&auth)?;
 
     let target_id = UserId::parse_str(&id)?;
-    // Validate the persona kind before the write.
     let kind = req.kind.as_deref().map(parse_kind).transpose()?;
     let (user, profile) = state
         .user_service
@@ -272,9 +266,8 @@ async fn delete_user(
 
     let target_id = UserId::parse_str(&id)?;
 
-    // Self-deletion is refused server-side (the frontend hides the button,
-    // but the frontend is not a security boundary —). The service
-    // additionally refuses deleting the last admin.
+    // Self-deletion is refused server-side even though the frontend hides the
+    // button; the service also refuses deleting the last admin.
     if target_id == auth.id() {
         return Err(ApiError::Conflict(
             "you cannot delete your own account — ask another admin".to_owned(),
@@ -412,7 +405,6 @@ mod stats_tests {
             .await
             .unwrap();
 
-        // Seed one completed + one in-progress row for the standard user.
         let lib = seed_library(&_db.handle, "Movies", LibraryType::Movie, "").await;
         let t = now_secs();
         let mut item_ids = Vec::new();
@@ -446,7 +438,6 @@ mod stats_tests {
             3600.0,
         )
         .await;
-        // Mark the first completed via a direct upsert.
         mariner_core::models::playback_state::upsert(
             &_db.pool,
             &_db.handle,
@@ -648,7 +639,6 @@ mod tests {
         let (state, token, db) = test_state_with_admin().await;
         let app = test_app(state);
 
-        // The seeded admin's id — resolve it via the session.
         let session = mariner_core::models::session::find_by_token(&db.pool, &token)
             .await
             .expect("find session")
@@ -886,7 +876,6 @@ mod tests {
         let target_id = target.id.to_string();
         let app = test_app(state);
 
-        // Set persona + avatar.
         let res = app
             .clone()
             .oneshot(

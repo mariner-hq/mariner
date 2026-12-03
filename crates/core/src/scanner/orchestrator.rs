@@ -1,13 +1,6 @@
-//! Scan orchestration — runs the full pipeline for one library.
-//!
-//! The [`ScannerService`] owns the single-library filesystem walk. After the
-//! walk, items are enqueued into independent background worker pools for
-//! enrichment and probing — the scan completes immediately.
-//! Each pool has its own concurrency and publishes SSE progress events.
-//!
-//! Pipeline: `ScanStarted` → walk (`ScanWalkProgress`) → enqueue into pools
-//! → `ScanCompleted`. Cancellation is cooperative via an [`Arc<AtomicBool>`]
-//! checked at the walk phase boundary.
+//! Scan orchestration: the single-library filesystem walk, then enqueue into
+//! independent enrichment/probe pools so the scan completes immediately. Publishes
+//! `ScanStarted` → `ScanWalkProgress` → `ScanCompleted`; cancellation is cooperative.
 
 use crate::LibraryId;
 use crate::events::{EventBus, ScanCompleted, ScanStarted, ScanWalkProgress};
@@ -31,31 +24,26 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 
-/// Errors from scan orchestration.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum ScanOrchestratorError {
-    /// A scan pipeline is already running for this library.
     #[error("a scan is already running for this library")]
     AlreadyScanning,
-    /// A background pool (enrichment/probe) is still active for this
-    /// library — the pipeline must not be re-triggered until it drains.
+    /// A background pool (enrichment/probe) is still draining for this library, so
+    /// the pipeline must not be re-triggered.
     #[error("a scan is already running for this library — enrichment/probing still in progress")]
     Busy,
-    /// No scan pipeline is running for this library.
     #[error("no scan is running for this library")]
     NotScanning,
     /// The library has no root path set (pre-1.0 row without a path).
     #[error("library path is not set — add a path before scanning")]
     PathUnset,
-    /// A repository/domain-model error.
     #[error(transparent)]
     Model(#[from] mariner_db::models::ModelError),
-    /// A scanner (walk) error.
     #[error(transparent)]
     Scan(#[from] ScanError),
-    /// An enrichment error (surfaced only when the pipeline itself must fail;
-    /// enrichment phase failures are normally recorded and swallowed).
+    /// An enrichment error that must fail the pipeline; enrichment *phase* failures
+    /// are normally recorded and swallowed.
     #[error(transparent)]
     Enrichment(#[from] crate::services::EnrichmentError),
     /// The library's mount circuit is open — the scan is refused before any
@@ -64,17 +52,14 @@ pub enum ScanOrchestratorError {
     Mount(#[from] crate::services::mount_health::MountError),
 }
 
-/// Registry of in-flight scans: one cancellation flag per library.
-///
-/// Single-process server, so an in-process map is sufficient. Entries are
-/// removed when the pipeline finishes (success or failure).
+/// Registry of in-flight scans: one cancellation flag per library. Single-process
+/// server, so an in-process map suffices; entries are removed when the pipeline ends.
 #[derive(Clone, Default)]
 pub struct ScanRegistry {
     running: Arc<std::sync::Mutex<HashMap<LibraryId, Arc<AtomicBool>>>>,
 }
 
 impl ScanRegistry {
-    /// Whether a scan is currently running for the library.
     pub fn is_running(&self, library_id: &LibraryId) -> bool {
         self.running
             .lock()
@@ -82,7 +67,6 @@ impl ScanRegistry {
             .contains_key(library_id)
     }
 
-    /// Request cancellation of the running scan for a library.
     pub fn request_cancel(&self, library_id: &LibraryId) -> Result<(), ScanOrchestratorError> {
         let mut running = self.running.lock().unwrap_or_else(|p| p.into_inner());
         match running.get_mut(library_id) {
@@ -111,7 +95,6 @@ impl ScanRegistry {
     }
 }
 
-/// Summary of a config-path import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConfigImportReport {
     /// Libraries created at first boot (and scanned once).
@@ -120,7 +103,6 @@ pub struct ConfigImportReport {
     pub skipped: usize,
 }
 
-/// Scan pipeline orchestration.
 #[derive(Clone)]
 pub struct ScanOrchestratorService {
     pool: SqlitePool,
@@ -152,15 +134,13 @@ impl ScanOrchestratorService {
         }
     }
 
-    /// Attach the shared mount-health registry. A scan trigger probes the
-    /// library root once (bounded) and refuses to start when the circuit is
-    /// open; the background pipeline re-checks the cached verdict.
+    /// Attach the mount-health registry: a trigger probes the root once (bounded) and
+    /// refuses to start when the circuit is open; the pipeline re-checks the cached verdict.
     pub fn with_mount_health(mut self, mount_health: crate::services::MountHealth) -> Self {
         self.mount_health = Some(mount_health);
         self
     }
 
-    /// Attach an enrichment worker pool (metacore).
     pub fn with_enrichment_pool(mut self, pool: EnrichmentWorkerPool) -> Self {
         self.enrichment_pool = Some(pool);
         self
@@ -172,23 +152,19 @@ impl ScanOrchestratorService {
         self
     }
 
-    /// Attach a WriteActor handle to both this orchestrator and its inner
-    /// scanner. Called from `main.rs` and test helpers.
+    /// Attach a WriteActor handle to this orchestrator and its inner scanner.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle.clone());
         self.scanner = self.scanner.with_write_actor(handle);
         self
     }
 
-    /// Whether a scan is currently running for the library.
     pub fn is_scanning(&self, library_id: &LibraryId) -> bool {
         self.registry.is_running(library_id)
     }
 
-    /// Start a scan pipeline in the background.
-    ///
-    /// Validates synchronously so the route can return 404 (unknown library),
-    /// 422 (path unset) and 409 (already running) before any work is spawned.
+    /// Start a scan pipeline in the background. Validates synchronously so the route
+    /// can return 404 (unknown), 422 (path unset) or 409 (already running) first.
     pub async fn start(&self, library_id: LibraryId) -> Result<(), ScanOrchestratorError> {
         let library = library::find_by_id(&self.pool, library_id.clone()).await?;
         if library.path.is_empty() {
@@ -197,10 +173,8 @@ impl ScanOrchestratorService {
         if self.registry.is_running(&library_id) {
             return Err(ScanOrchestratorError::AlreadyScanning);
         }
-        // Background pools (enrichment/probe) still active → the pipeline
-        // must not be re-triggered (Step 6). The walk registry covers
-        // only the walk, which finishes in ms — without this gate a re-scan
-        // would re-enqueue mid-run.
+        // Background pools still active → refuse: the walk registry covers only the walk,
+        // which finishes in ms, so without this gate a re-scan would re-enqueue mid-run.
         if self
             .enrichment_pool
             .as_ref()
@@ -210,9 +184,8 @@ impl ScanOrchestratorService {
             return Err(ScanOrchestratorError::Busy);
         }
 
-        // Probe the mount once, bounded, before claiming the library as
-        // scanning. A dead mount must fail the trigger cleanly (503) instead
-        // of parking a walk on a hung syscall.
+        // Probe the mount before claiming the library: a dead mount must fail the trigger
+        // cleanly (503) instead of parking a walk on a hung syscall.
         if let Some(mount_health) = &self.mount_health {
             mount_health.probe_now(&library_id).await?;
         }
@@ -221,9 +194,8 @@ impl ScanOrchestratorService {
         let this = self.clone();
         let cleanup_id = library_id.clone();
         tokio::spawn(async move {
-            // catch_unwind: a panic in run_pipeline must still clean up the
-            // registry entry, or the library would be stuck as "scanning"
-            // until the next server restart.
+            // catch_unwind: a panic in run_pipeline must still clean up the registry entry,
+            // or the library stays "scanning" until the next restart.
             let outcome = std::panic::AssertUnwindSafe(this.run_pipeline(library_id, cancel))
                 .catch_unwind()
                 .await;
@@ -244,8 +216,6 @@ impl ScanOrchestratorService {
                         panic = %msg,
                         "scan pipeline panicked — library scan_status reset to idle"
                     );
-                    // The scan_status may still be 'scanning' in the DB; reset
-                    // it so the library isn't permanently stuck.
                     if let Some(ref wa) = this.write_actor {
                         let (tx, rx) = tokio::sync::oneshot::channel();
                         let _ = wa
@@ -268,14 +238,13 @@ impl ScanOrchestratorService {
         Ok(())
     }
 
-    /// Request cancellation of the running scan for a library (cooperative —
-    /// takes effect at the next phase boundary or inside the enrichment loop).
+    /// Request cancellation — cooperative, honoured at the next phase boundary or in the
+    /// enrichment loop.
     pub fn cancel(&self, library_id: &LibraryId) -> Result<(), ScanOrchestratorError> {
         self.registry.request_cancel(library_id)
     }
 
-    /// Set the scan_status column on a library via the WriteActor.
-    /// Fire-and-forget: logs errors but does not propagate them.
+    /// Set `scan_status` on a library via the WriteActor; fire-and-forget, errors are logged.
     async fn write_scan_status(&self, library_id: &LibraryId, status: &str) {
         let wa = match &self.write_actor {
             Some(wa) => wa,
@@ -305,7 +274,6 @@ impl ScanOrchestratorService {
         }
     }
 
-    /// Record scan completion in the libraries row via the WriteActor.
     async fn write_scan_completed(&self, library_id: &LibraryId, now: i64) {
         let wa = match &self.write_actor {
             Some(wa) => wa,
@@ -339,10 +307,8 @@ impl ScanOrchestratorService {
         }
     }
 
-    /// Set a background-pipeline status column (enrichment_*/probe_*) plus the
-    /// enqueue-snapshot counters on a library via the WriteActor. Fire-and-
-    /// forget: logs errors but does not propagate them. Mirrors
-    /// [`write_scan_status`](Self::write_scan_status).
+    /// Persist a pool's status columns and enqueue-snapshot counters; fire-and-forget
+    /// like [`write_scan_status`](Self::write_scan_status).
     async fn write_pipeline_status(
         &self,
         library_id: &LibraryId,
@@ -421,13 +387,9 @@ impl ScanOrchestratorService {
         }
     }
 
-    /// Run the full pipeline synchronously — used by tests and internally by
-    /// [`start`](Self::start). Publishes `ScanStarted` / `ScanWalkProgress` /
-    /// `ScanCompleted`, persists `scan_status` and `last_scan_at`.
-    ///
-    /// An enrichment-phase failure is logged and swallowed (the scan itself
-    /// succeeded and `last_scan_at` still records); a walk failure resets the
-    /// status and propagates.
+    /// Run the full pipeline synchronously (also used by [`start`](Self::start)): publishes
+    /// the scan events and persists `scan_status`/`last_scan_at`. An enrichment-phase
+    /// failure is logged and swallowed; a walk failure resets the status and propagates.
     pub async fn run_pipeline(
         &self,
         library_id: LibraryId,
@@ -439,8 +401,7 @@ impl ScanOrchestratorService {
             return Err(ScanOrchestratorError::PathUnset);
         }
 
-        // Cache-only re-check: `start` probed synchronously; direct callers
-        // (tests, internal runs) still observe an already-open circuit.
+        // Cache-only re-check: `start` probed synchronously, but direct callers still need the verdict.
         if let Some(mount_health) = &self.mount_health {
             mount_health.ensure_available(&library_id)?;
         }
@@ -452,9 +413,8 @@ impl ScanOrchestratorService {
             })
             .await;
 
-        // Walk phase — forward progress from the sync scanner callback to the
-        // async event bus via a bounded channel (progress is a throttle: a
-        // stalled bus drops samples, never grows the queue without bound).
+        // Forward progress from the sync scanner callback to the async bus over a bounded
+        // channel: a stalled bus drops samples rather than growing the queue.
         let (tx, mut rx) = tokio::sync::mpsc::channel::<ScanWalkProgress>(1024);
         let events = self.events.clone();
         let forwarder = tokio::spawn(async move {
@@ -468,8 +428,7 @@ impl ScanOrchestratorService {
         let scan_result = self
             .scanner
             .scan_library_with_progress(&library, &root, move |progress| {
-                // try_send: when the bus is stalled, dropping a progress
-                // sample is correct — the next one supersedes it.
+                // Dropping a sample when the bus is stalled is correct — the next one supersedes it.
                 let _ = progress_tx.try_send(progress);
             })
             .await;
@@ -485,30 +444,18 @@ impl ScanOrchestratorService {
             }
         };
 
-        // Post-walk: enqueue items into configured background worker pools.
-        // The scan completes immediately after enqueuing. Each pool's run is
-        // stamped 'running' (with its enqueue-snapshot counters) BEFORE tasks
-        // are enqueued — both go through the serial WriteActor, so the
-        // 'running' write is guaranteed to land before any worker completion
-        // write. A 0-work pool leaves the previous run's summary untouched
-        // (it is the last completed run's final counters, like last_scan_at).
-        // Trickplay is deliberately NOT enqueued here — user decision
-        // (2026-08-30): the scan pipeline never feeds sprite generation
-        //
+        // Post-walk: each pool is stamped 'running' with its enqueue-snapshot counters
+        // BEFORE tasks are enqueued (both writes go through the serial WriteActor, so the
+        // stamp lands first); a 0-work pool leaves the previous run's summary untouched.
+        // Trickplay is deliberately not enqueued here: the scan never feeds sprite generation.
         if !cancel.load(Ordering::Relaxed) {
-            // Enrichment pool: only items that need metadata — and, after the
-            // first completed run, only items/shows new or changed this scan
-            // (Step 7: permanent failures are no longer replayed on unchanged
-            // re-scans). A never-completed status (idle, or a crash reset)
-            // takes the full catch-up pass.
+            // Enrichment: after a completed run only items/shows new or changed this scan
+            // are enqueued, so permanent failures are not replayed; a never-completed
+            // status (idle, or a crash reset) takes the full catch-up pass.
             if let Some(ref pool) = self.enrichment_pool {
-                // TV libraries enrich SHOW-first (one `EnrichShowFull` task per
-                // show yields the whole season→episode tree), so they do NOT
-                // enqueue per-episode `Item` tasks for linked episodes. The one
-                // exception is files that never parsed into a show (no
-                // `season_id`): they have no show task to ride on, so they keep
-                // a per-item task tail. Non-TV (movie/music) keeps the full
-                // per-item path.
+                // TV enriches SHOW-first: one `EnrichShowFull` task per show covers its whole
+                // season→episode tree, so linked episodes get no per-item task. Files that never
+                // parsed into a show (no `season_id`) have no show to ride on and keep one.
                 let item_tasks: Vec<EnrichmentTask> = {
                     let find = if library.enrichment_status == PipelineStatus::Done {
                         media_item::find_enrichable_by_library_id_since(
@@ -522,9 +469,7 @@ impl ScanOrchestratorService {
                             .await?
                     };
                     find.into_iter()
-                        // TV: only files that never parsed into a show (no
-                        // `season_id`) — linked episodes ride their Show task.
-                        // Non-TV (movie/music): everything enrichable.
+                        // TV: only unparsed files (no `season_id`) — linked episodes ride their Show task.
                         .filter(|item| {
                             library.r#type != LibraryType::Tv || item.season_id.is_none()
                         })
@@ -538,9 +483,7 @@ impl ScanOrchestratorService {
                         .collect()
                 };
 
-                // TV libraries: enqueue shows that need enrichment (missing
-                // poster or seasons with NULL name from re-scan), with the
-                // same change-aware split bound.
+                // Shows needing enrichment (missing poster, or seasons with a NULL name).
                 let mut show_tasks: Vec<EnrichmentTask> = Vec::new();
                 if library.r#type == LibraryType::Tv {
                     let shows = if library.enrichment_status == PipelineStatus::Done {
@@ -567,13 +510,9 @@ impl ScanOrchestratorService {
                 let show_count = show_tasks.len();
                 if item_count + show_count > 0 && pool.has_workers() {
                     pool.note_run_started(&library_id);
-                    // Write BEFORE enqueue: both go through the serial
-                    // WriteActor, so the 'running' stamp is guaranteed to
-                    // land before any worker completion write. The persisted
-                    // enrichment_total is the ITEM count (progress-event-
-                    // consistent); shows ride on pending_shows in-memory so
-                    // completion is gated on them without polluting the item
-                    // counters.
+                    // Write BEFORE enqueue: both go through the serial WriteActor, so the
+                    // 'running' stamp lands before any worker completion write. `enrichment_total`
+                    // is the ITEM count; shows gate completion via in-memory `pending_shows`.
                     self.write_pipeline_status(
                         &library_id,
                         "enrichment",
@@ -594,13 +533,10 @@ impl ScanOrchestratorService {
                         show_count
                     );
                 }
-                // work == 0 → no status change; the previous run's summary
-                // stays (it is the last completed run's final counters).
             }
 
-            // Probe pool: only items that need probing (no technical_info row,
-            // or their mtime changed since the last probe) — already
-            // freshness-aware, so an unchanged re-scan naturally enqueues 0.
+            // Probe: only items with no technical_info row or a changed mtime, so an
+            // unchanged re-scan enqueues 0 naturally.
             if let Some(ref probe) = self.probe {
                 let items_to_probe =
                     media_item::find_probe_needing_by_library_id(&self.pool, library_id.clone())
@@ -647,9 +583,8 @@ impl ScanOrchestratorService {
         Ok(())
     }
 
-    /// Register config-declared root paths as libraries at first boot and scan
-    /// each newly-created library once. Existing rows (matched by path) are
-    /// skipped, so a second boot does not re-scan or duplicate anything.
+    /// Register config-declared root paths as libraries at first boot (scanning each new
+    /// one once); paths that already have a row are skipped.
     pub async fn import_config_paths(
         &self,
         paths: &[std::path::PathBuf],
@@ -660,10 +595,8 @@ impl ScanOrchestratorService {
         };
 
         for path in paths {
-            // Normalize so `/media/movies` and `/media/movies/` match the same
-            // row — a trailing slash (tab-completion habit) would otherwise
-            // duplicate the library on the next boot and collide on the
-            // unique `libraries.name` below.
+            // Trim the trailing slash so `/media/movies` and `/media/movies/` match the same
+            // row instead of duplicating the library (and colliding on the unique name).
             let path_str = path.to_string_lossy().trim_end_matches('/').to_owned();
             if path_str.is_empty() {
                 tracing::warn!(
@@ -680,8 +613,7 @@ impl ScanOrchestratorService {
                         .map(|n| n.to_string_lossy().to_string())
                         .filter(|n| !n.is_empty())
                         .unwrap_or_else(|| "Media".to_owned());
-                    // Type heuristic from the folder name; "Other" libraries
-                    // scan nothing, so the admin is logged a reminder below.
+                    // Type guessed from the folder name; "other" libraries scan nothing, so warn below.
                     let r#type = crate::services::library::guess_library_type(&name);
                     let now = crate::util::now_secs()?;
                     let new_lib = NewLibrary {
@@ -814,13 +746,11 @@ mod tests {
             .await
             .expect("pipeline should succeed");
 
-        // The file was inserted.
         let items = media_item::find_scan_preload_by_library_id(&pool, lib.id.clone())
             .await
             .expect("preload");
         assert_eq!(items.len(), 1);
 
-        // Status is idle again and the scan is recorded.
         let stored = library::find_by_id(&pool, lib.id).await.expect("find");
         assert_eq!(stored.scan_status, ScanStatus::Idle);
         assert!(stored.last_scan_at.is_some(), "last_scan_at should be set");
@@ -878,8 +808,7 @@ mod tests {
         let (lib, _media_dir) = library_with_file(&pool, handle.clone()).await;
         let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
-        // Hold a registry entry to simulate an in-flight scan deterministically
-        // (a real background scan could finish before the second call).
+        // Simulate an in-flight scan deterministically (a real one could finish first).
         orchestrator.registry.insert(lib.id.clone());
 
         let err = orchestrator
@@ -930,8 +859,7 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
-        // The type heuristic reads the folder name — a random temp dir name
-        // would guess "other" and scan nothing, so use a hinting subfolder.
+        // The type heuristic reads the folder name, so use a hinting subfolder.
         let movies = dir.path().join("Movies");
         fs::create_dir(&movies).expect("create Movies");
         fs::write(movies.join("movie.mkv"), b"x").expect("write");
@@ -990,8 +918,7 @@ mod tests {
         assert_eq!(first.created, 1);
         assert_eq!(first.skipped, 0);
 
-        // Second boot WITHOUT the slash — the normalized path matches the row,
-        // so it is skipped rather than duplicated (and the name stays unique).
+        // Second boot without the slash: the normalized path matches, so it is skipped.
         let second = orchestrator
             .import_config_paths(std::slice::from_ref(&movies))
             .await
@@ -1018,8 +945,7 @@ mod tests {
             .expect("first import");
         assert_eq!(first.created, 1);
 
-        // A second path with the same basename must be skipped with a warning,
-        // not abort the import — the count stays at one library.
+        // Same basename must be skipped with a warning, not abort the import.
         let second = orchestrator
             .import_config_paths(&[movies_b])
             .await
@@ -1029,8 +955,7 @@ mod tests {
         assert_eq!(library::count(&pool).await.expect("count"), 1);
     }
 
-    /// Integration test: full production path — walk → enqueue into
-    /// enrichment pool → workers process items asynchronously.
+    /// Full production path: walk → enqueue → workers enrich asynchronously.
     #[tokio::test]
     async fn pipeline_with_enrichment_pool_enqueues_and_enriches() {
         use crate::services::EnrichmentService;
@@ -1045,7 +970,6 @@ mod tests {
         let handle = db.handle.clone();
         let (lib, _dir) = library_with_file(&pool, handle.clone()).await;
 
-        // Provider that succeeds immediately.
         struct QuickProvider;
         #[async_trait]
         impl MatchProvider for QuickProvider {
@@ -1138,9 +1062,8 @@ mod tests {
         assert!(stored.last_scan_at.is_some());
     }
 
-    /// The post-walk enqueue writes 'running' + the item total BEFORE tasks are
-    /// enqueued (Step 3), and the pool finalizes 'done' with the final counters
-    /// once workers drain (Step 4).
+    /// The post-walk enqueue writes 'running' + the item total before enqueuing, and the
+    /// pool finalizes 'done' with the final counters once workers drain.
     #[tokio::test]
     async fn pipeline_stamps_running_then_done_with_final_counters() {
         use crate::services::EnrichmentService;
@@ -1155,8 +1078,7 @@ mod tests {
         let handle = db.handle.clone();
         let (lib, _dir) = library_with_file(&pool, handle.clone()).await;
 
-        // A provider that blocks in search until we release it, keeping the
-        // single task in flight so 'running' is observable after run_pipeline.
+        // Blocks in `search` so the single task stays in flight and 'running' is observable.
         let gate = Arc::new(tokio::sync::Semaphore::new(0));
         struct GatedProvider {
             gate: Arc<tokio::sync::Semaphore>,
@@ -1235,8 +1157,7 @@ mod tests {
             .await
             .expect("pipeline should succeed");
 
-        // run_pipeline returns immediately after enqueuing — the 'running'
-        // stamp must already be visible (workers are blocked on the gate).
+        // run_pipeline returned after enqueuing, so 'running' must already be visible here.
         let running = library::find_by_id(&pool, lib.id.clone())
             .await
             .expect("find");
@@ -1267,9 +1188,8 @@ mod tests {
         }
     }
 
-    /// Step 6: start rejects with Busy while any scan-fed background pool is
-    /// active — enrichment (run_active) and probe (run_active). The walk
-    /// registry still yields AlreadyScanning.
+    /// Start rejects with Busy while any scan-fed pool is active; the walk registry
+    /// still yields AlreadyScanning.
     #[tokio::test]
     async fn start_rejects_busy_background_pools() {
         use crate::services::{EnrichmentService, ProbeService};
@@ -1280,7 +1200,6 @@ mod tests {
         let handle = db.handle.clone();
         let (lib, _dir) = library_with_file(&pool, handle.clone()).await;
 
-        // --- enrichment pool active (run_active, no tasks needed) ---
         let gateway = Gateway::new().with_match_providers(
             LibraryType::Movie,
             vec![Arc::new(mariner_providers::StubProvider::new())
@@ -1305,10 +1224,8 @@ mod tests {
             "expected Busy for active enrichment, got {err:?}"
         );
 
-        // --- probe run active ---
         let probe_svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone()).await;
-        // A started queue makes `has_workers` true; the run is marked active
-        // directly, mirroring the orchestrator's sequence.
+        // A started queue makes `has_workers` true; mark the run active directly.
         let queue = crate::services::ops::jobs::start_test_queue(
             vec![crate::services::ops::jobs::scheduler::probe_job(
                 probe_svc.clone(),
@@ -1330,16 +1247,14 @@ mod tests {
             "expected Busy for active probe, got {err:?}"
         );
 
-        // --- walk registry still wins with AlreadyScanning ---
         let orch = orchestrator(&pool, db.handle.clone(), EventBus::new()).await;
         orch.registry.insert(lib.id.clone());
         let err = orch.start(lib.id).await.expect_err("registry busy");
         assert!(matches!(err, ScanOrchestratorError::AlreadyScanning));
     }
 
-    /// Step 7: change-aware enrichment enqueue — a completed run's permanent
-    /// failures are NOT replayed on an unchanged re-scan, but an mtime change
-    /// re-enqueues the item. First scan (never done) takes the full pass.
+    /// Change-aware enqueue: a completed run's permanent failures are not replayed on an
+    /// unchanged re-scan, but an mtime change re-enqueues the item.
     #[tokio::test]
     async fn change_aware_rescan_does_not_replay_failures() {
         use crate::services::EnrichmentService;
@@ -1356,8 +1271,7 @@ mod tests {
         let handle = db.handle.clone();
         let (lib, dir) = library_with_file(&pool, handle.clone()).await;
 
-        // A provider that always fails (permanent TMDb no-match) and counts
-        // how many times it was asked — the replay signal.
+        // Always fails (permanent no-match) and counts calls — the replay signal.
         struct CountingFailingProvider {
             calls: Arc<AtomicUsize>,
         }
@@ -1420,8 +1334,7 @@ mod tests {
             }
         }
 
-        // Run 1 — status idle → full catch-up pass; the item is enqueued and
-        // fails permanently.
+        // Run 1 — an idle status takes the full catch-up pass; the item fails permanently.
         orchestrator
             .run_pipeline(lib.id.clone(), Arc::new(AtomicBool::new(false)))
             .await
@@ -1437,10 +1350,8 @@ mod tests {
             "run 1 asked the provider once"
         );
 
-        // Run 2 — unchanged re-scan after a completed run → since-bound finds
-        // nothing new → 0 work, no status write, no provider call (no replay).
-        // Sleep so `started` (seconds granularity) is strictly after run 1's
-        // walk-stamped updated_at.
+        // Run 2 — unchanged re-scan finds nothing new: 0 work, no status write, no provider
+        // call. Sleep so `started` (seconds) is strictly after run 1's updated_at.
         tokio::time::sleep(Duration::from_secs(2)).await;
         orchestrator
             .run_pipeline(lib.id.clone(), Arc::new(AtomicBool::new(false)))
@@ -1461,8 +1372,7 @@ mod tests {
             "unchanged re-scan must not replay"
         );
 
-        // Run 3 — the file changes (mtime) → the scanner stamps updated_at=now
-        // → the since-bound re-enqueues exactly that item.
+        // Run 3 — the mtime change makes the since-bound re-enqueue exactly that item.
         tokio::time::sleep(Duration::from_secs(2)).await;
         std::fs::write(dir.path().join("movie.mkv"), b"changed content").expect("touch");
         orchestrator
@@ -1477,9 +1387,8 @@ mod tests {
         );
     }
 
-    /// Phase 4: a TV library scan enqueues one `Show` task per show and ZERO
-    /// episode `Item` tasks — the item counters and persisted
-    /// `enrichment_total` stay at 0, and the run gates on `pending_shows` (D7).
+    /// A TV scan enqueues one `Show` task per show and zero episode `Item` tasks:
+    /// `enrichment_total` stays 0 and completion gates on `pending_shows`.
     #[tokio::test]
     async fn tv_scan_enqueues_show_tasks_only_not_episode_items() {
         use crate::services::EnrichmentService;
@@ -1494,8 +1403,7 @@ mod tests {
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
-        // Two shows, one episode each — the TV scan scaffolds 2 shows and must
-        // enqueue 2 Show tasks (never 2 episode Item tasks).
+        // Two shows, one episode each — two Show tasks, never episode Item tasks.
         let vikings = dir.path().join("Vikings").join("s01");
         let peaky = dir.path().join("Peaky Blinders").join("s01");
         fs::create_dir_all(&vikings).expect("create vikings dir");
@@ -1513,8 +1421,7 @@ mod tests {
             .await
             .expect("create library");
 
-        // Gate the provider's search so the show tasks stay in flight — the
-        // enqueued shape is observable before the pool drains.
+        // Gate search so the show tasks stay in flight and the enqueued shape is observable.
         let gate = Arc::new(tokio::sync::Semaphore::new(0));
         struct GatedTvProvider {
             gate: Arc<tokio::sync::Semaphore>,
@@ -1593,15 +1500,13 @@ mod tests {
             .await
             .expect("pipeline should succeed");
 
-        // Two shows were scaffolded from the two episode files.
         let shows = tv_show::find_by_library_id(&pool, created.library.id.clone())
             .await
             .expect("find shows");
         assert_eq!(shows.len(), 2, "two shows scaffolded");
 
-        // The flip: one Show task per show, ZERO episode Item tasks. The
-        // persisted enrichment_total is the ITEM count — it must be 0 — and
-        // the run is gated on pending_shows (both shows are blocked in search).
+        // One Show task per show, zero episode Item tasks: `enrichment_total` is the item
+        // count (0) and the run gates on `pending_shows`.
         let lib = library::find_by_id(&pool, created.library.id.clone())
             .await
             .expect("find library");
@@ -1614,8 +1519,7 @@ mod tests {
             "one Show task per scaffolded show"
         );
 
-        // Release both gated searches; the run must finalize with the item
-        // counters untouched (done(0,0,0)).
+        // Release both searches; the run must finalize with the item counters untouched.
         gate.add_permits(2);
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
@@ -1638,10 +1542,8 @@ mod tests {
         assert_eq!(stored.enrichment_failed, 0);
     }
 
-    /// Phase 4 end-to-end: a TV scan routes through Show tasks, and the
-    /// full show→season→episode tree lands metadata + provider ids on the
-    /// local episodes (the `enrich_show_full` write path) — with the item
-    /// counters untouched (D7).
+    /// End-to-end: a TV scan routes through Show tasks and the show→season→episode tree
+    /// lands metadata and provider ids on local episodes, item counters untouched.
     #[tokio::test]
     async fn tv_scan_show_tasks_write_episode_metadata_end_to_end() {
         use crate::services::EnrichmentService;
@@ -1674,8 +1576,7 @@ mod tests {
             .await
             .expect("create library");
 
-        // A provider that resolves the show and returns a full S1/E1 tree —
-        // the shape `enrich_show_full` needs to write episode metadata.
+        // Resolves the show and returns a full S1/E1 tree, the shape `enrich_show_full` needs.
         struct FullTvProvider;
         #[async_trait]
         impl MatchProvider for FullTvProvider {
@@ -1778,7 +1679,6 @@ mod tests {
         };
         assert_eq!(items.len(), 1, "one episode item");
 
-        // The show row itself was updated with the provider metadata.
         let shows = tv_show::find_by_library_id(&pool, created.library.id.clone())
             .await
             .expect("find shows");
@@ -1788,7 +1688,6 @@ mod tests {
             Some("https://example.invalid/vikings.jpg")
         );
 
-        // Provider ids were seeded for the show and the episode.
         let show_rows = provider_id::find_ids_for_entity(
             &pool,
             ProviderIdEntity::Show,
@@ -1810,7 +1709,6 @@ mod tests {
             "canonical episode id + IMDb remote seeded"
         );
 
-        // The run finalized with item counters untouched (D7).
         let stored = library::find_by_id(&pool, created.library.id)
             .await
             .expect("find");

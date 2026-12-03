@@ -1,17 +1,13 @@
 //! Filesystem inspection primitives for admin/health surfaces.
 //!
-//! Both functions are **blocking** by design — API handlers must call them
-//! inside `spawn_blocking`. They never follow symlinks: `dir_size`
-//! walks the real directory tree only, and `disk_usage` reads the mounted
-//! filesystem containing `path`.
+//! Both functions are **blocking** by design — call them inside `spawn_blocking`.
+//! Neither follows symlinks.
 
 use std::io;
 use std::path::Path;
 
 /// Disk usage of the filesystem containing `path` (via `statvfs`).
-///
-/// Returns `None` when the path does not exist or `statvfs` fails (e.g. a
-/// non-unix platform, or a path on an unmounted location).
+/// `None` when the path does not exist or `statvfs` fails (non-unix included).
 pub fn disk_usage(path: &Path) -> Option<DiskUsage> {
     #[cfg(unix)]
     {
@@ -44,9 +40,7 @@ pub fn disk_usage(path: &Path) -> Option<DiskUsage> {
 }
 
 /// Recursively sum the size of every regular file under `path` (bytes).
-///
-/// Follows no symlinks and ignores directories it cannot read (permission
-/// errors on a subtree are skipped, not fatal). The root itself may be a file.
+/// Follows no symlinks; an unreadable subtree is skipped, and the root may be a file.
 pub fn dir_size(path: &Path) -> io::Result<u64> {
     let mut total = 0u64;
     if path.is_file() {
@@ -74,7 +68,6 @@ pub fn dir_size(path: &Path) -> io::Result<u64> {
     Ok(total)
 }
 
-/// Snapshot of a mounted filesystem's capacity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiskUsage {
     pub total_bytes: u64,

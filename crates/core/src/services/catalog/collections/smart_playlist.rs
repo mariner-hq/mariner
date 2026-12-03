@@ -1,10 +1,5 @@
-//! Smart playlist service — saved browse queries evaluated at read time.
-//!
-//! One business capability: saved, rule-based playlists over the current
-//! library state. A playlist stores exactly what a live browse sends — a
-//! `FilterNode` tree and an ordered sort-key list — and is evaluated by the
-//! shared browse engine, so it can express everything live browsing can and
-//! can never drift from it.
+//! Smart playlist service — saved browse queries evaluated at read time through
+//! the shared browse engine, so a playlist can never drift from live browsing.
 
 use crate::SmartPlaylistId;
 use crate::services::ServiceError;
@@ -19,7 +14,6 @@ use mariner_db::models::smart_playlist::{self, NewSmartPlaylist, SmartPlaylist};
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
-/// Smart playlist capability.
 #[derive(Clone)]
 pub struct SmartPlaylistService {
     pool: SqlitePool,
@@ -28,7 +22,6 @@ pub struct SmartPlaylistService {
 }
 
 impl SmartPlaylistService {
-    /// Create a smart playlist service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             browse: BrowseService::new(pool.clone()),
@@ -37,14 +30,12 @@ impl SmartPlaylistService {
         }
     }
 
-    /// Attach the application's shared browse engine (the service is
-    /// constructed with a private one so tests can build it standalone).
+    /// Tests build the service standalone; the app swaps in its shared engine.
     pub fn with_browse(mut self, browse: BrowseService) -> Self {
         self.browse = browse;
         self
     }
 
-    /// Attach the handle. Called from main.rs after AppState construction.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
@@ -56,8 +47,8 @@ impl SmartPlaylistService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// Create a playlist for the authenticated user, validating its filter
-    /// tree before anything touches the DB.
+    /// Create a playlist for the authenticated user; the filter tree is
+    /// validated before anything touches the DB.
     pub async fn create(
         &self,
         viewer: &Viewer,
@@ -97,7 +88,7 @@ impl SmartPlaylistService {
         Ok(smart_playlist::find_by_owner_id(&self.pool, user_id).await?)
     }
 
-    /// Get one playlist by id, enforcing ownership (admins may read any).
+    /// Get one playlist by id; admins may read any.
     pub async fn get(
         &self,
         id: SmartPlaylistId,
@@ -108,8 +99,8 @@ impl SmartPlaylistService {
         Ok(playlist)
     }
 
-    /// Full replace of a playlist's definition (PUT semantics): name, filter
-    /// tree, and sort keys. Validated on every write.
+    /// Full replace of a playlist's definition (PUT semantics), validated on
+    /// every write.
     pub async fn update(
         &self,
         id: SmartPlaylistId,
@@ -141,7 +132,7 @@ impl SmartPlaylistService {
         Ok(playlist)
     }
 
-    /// Delete a playlist by id, enforcing ownership (admins may delete any).
+    /// Delete a playlist by id; admins may delete any.
     pub async fn delete(&self, id: SmartPlaylistId, viewer: &Viewer) -> Result<(), ServiceError> {
         let existing = smart_playlist::find_by_id(&self.pool, id.clone()).await?;
         assert_owned(&existing, viewer)?;
@@ -150,9 +141,9 @@ impl SmartPlaylistService {
         Ok(())
     }
 
-    /// Evaluate a playlist at read time through the shared browse engine —
-    /// the same predicate, ordering, and viewer gating every live listing
-    /// uses, so a page and its total can never drift. Never materialized.
+    /// Evaluated through the shared browse engine — the same predicate, ordering,
+    /// and viewer gating as a live listing, so a page and its total never drift.
+    /// Never materialized.
     pub async fn evaluate(
         &self,
         id: SmartPlaylistId,

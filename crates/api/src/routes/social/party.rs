@@ -1,16 +1,6 @@
-//! Watch-together party endpoints.
-//!
-//! Server-authoritative rooms: create/list/get/join/ready/start/control/leave
-//! and the player's room chat over plain JSON, plus a **per-party SSE stream**
-//! (`GET /parties/{id}/events`) that delivers only this room's events to
-//! current participants. The room channel is deliberately separate from the
-//! viewer-scoped domain-event stream — party transport state must reach
-//! participants only (server-side membership, not UI filtering).
-//!
-//! The SSE endpoint is also the seat's **liveness signal**: a new connection
-//! from a seated user reconnects their seat (clearing the disconnect grace),
-//! and a closed connection decrements the seat's connection counter (§7.6 of
-//! the plan). The client never POSTs join to recover from a blip.
+//! Watch-together party endpoints. Rooms are server-authoritative, and the
+//! per-party SSE stream delivers only this room's events to current
+//! participants and doubles as the seat's liveness signal.
 
 use std::convert::Infallible;
 use std::pin::Pin;
@@ -59,9 +49,8 @@ fn actor_for(auth: &AuthUser) -> PartyActor {
     PartyActor {
         user_id: auth.id(),
         is_admin: auth.is_admin(),
-        // The party's identity source is the viewer profile, not the account
-        // credential: a renamed profile or chosen avatar must show in the
-        // lobby/seat stack/chat.
+        // Party identity comes from the viewer profile, not the account
+        // credential, so a renamed profile or avatar shows in the lobby and chat.
         display_name: auth.profile.display_name.clone(),
         avatar_key: auth.profile.avatar_key.clone(),
         restriction: ContentRestriction::for_session(
@@ -396,9 +385,8 @@ pub async fn party_events(
 ) -> Result<Sse<PartyEventStream>, ApiError> {
     let party_id = PartyId::parse_str(&id)?;
     let user_id = auth.id();
-    // Membership gate + reconnect signal in one call: an away seat flips
-    // back to connected; `false` means no seat / no room → 404 (same
-    // no-existence-leak stance as the HLS serving gate).
+    // Membership gate and reconnect signal in one call: `false` means no seat
+    // or no room → 404, the same no-existence-leak stance as the HLS gate.
     if !party.note_connect(&party_id, &user_id).await {
         return Err(ApiError::NotFound("party not found".into()));
     }
@@ -442,13 +430,9 @@ impl PartyEventStream {
         party_id: PartyId,
         user_id: UserId,
     ) -> Self {
-        // The stream serves CURRENT participants only. Every eviction (seat
-        // grace, entitlement sweep, connect gate, leave) broadcasts a
-        // `party.updated`, so this check ends an evicted seat's connection at
-        // the next room event — the broadcast sender outlives the seat, and
-        // without the re-check a revoked member would keep receiving the
-        // room's telemetry (position heartbeats, pause state) until the room
-        // itself died.
+        // The broadcast sender outlives a seat, so every eviction is checked
+        // per event: without it a revoked member keeps receiving the room's
+        // telemetry (heartbeats, pause state) until the room itself dies.
         let registry = party.registry();
         let stream_party_id = party_id.clone();
         let stream_user_id = user_id.clone();
@@ -462,18 +446,10 @@ impl PartyEventStream {
                 };
                 match rx.recv().await {
                     Ok(envelope) => {
-                        // The stream serves CURRENT participants only, and the
-                        // broadcast sender outlives a seat — so an eviction
-                        // (leave, sweep) must end the stream at the next room
-                        // event instead of forwarding the room's telemetry to a
-                        // departed member. The terminal `party.ended` is the
-                        // exception: it is broadcast exactly as the room is
-                        // removed, membership is moot for everyone, and the
-                        // re-check would swallow it (the room is already gone
-                        // by the time the receiver pulls it) — leaving clients
-                        // to discover the removal via 404 and show the
-                        // eviction overlay instead of playing out the tail
-                        //
+                        // An eviction ends the stream at the next room event.
+                        // `party.ended` is the exception: it is broadcast as
+                        // the room is removed, so re-checking it would swallow
+                        // it and leave clients with the eviction overlay.
                         if envelope.name != "party.ended"
                             && !registry.contains_participant(&party_id, &user_id).await
                         {
@@ -511,10 +487,8 @@ impl Drop for PartyEventStream {
         if let Some(cleanup) = self.cleanup.take()
             && !cleanup.spawned
         {
-            // The seat's connection is gone — start its disconnect grace
-            // (no-op when the seat/room is already gone). Fire-and-forget:
-            // Drop cannot await, and the room state outlives this
-            // connection by design.
+            // Drop cannot await, so the disconnect grace is fire-and-forget
+            // (a no-op when the seat or room is already gone).
             tokio::spawn(async move {
                 cleanup
                     .party
@@ -552,8 +526,6 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use tower::util::ServiceExt;
-
-    // -- Fake session ops (no ffmpeg needed for the party surface) -------------
 
     struct FakeOps;
 
@@ -646,8 +618,6 @@ mod tests {
         }
     }
 
-    // -- Fixtures -----------------------------------------------------------------
-
     struct Ctx {
         _db: test_support::TestDb,
         handle: WriteActorHandle,
@@ -659,11 +629,9 @@ mod tests {
         let handle = db.handle.clone();
         let mut state =
             crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        // Route-level tests exercise the party surface; the shared-HLS ops are
-        // faked so no ffmpeg is needed. The registry stays state's own, so the
-        // HLS serving-gate wiring remains coherent. Presence events keep their
-        // AppState wiring (route tests that publish to the viewer feed read
-        // them from the same channel the /api/v1/events route fans out).
+        // Shared-HLS ops are faked so no ffmpeg is needed, and the registry
+        // stays state's own so the serving-gate wiring holds. Presence events
+        // keep their AppState wiring so the /api/v1/events tests read one channel.
         let registry = state.party_service.registry();
         state.party_service = PartyService::new(db.pool.clone(), registry)
             .with_chat_cooldowns(
@@ -730,8 +698,6 @@ mod tests {
         .unwrap()
     }
 
-    // -- Tests ----------------------------------------------------------------------
-
     #[tokio::test]
     async fn create_requires_auth_and_visibility() {
         let ctx = ctx().await;
@@ -739,7 +705,6 @@ mod tests {
         let (alice, alice_tok) = seed_user_token(&ctx, "alice", true).await;
         let (_kid, kid_tok) = seed_user_token(&ctx, "kid", false).await;
 
-        // Unauthenticated create → 401.
         let res = post(
             &ctx.state,
             "/api/v1/parties",
@@ -749,7 +714,6 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 
-        // A standard user without the library grant cannot create (404, no leak).
         let res = post(
             &ctx.state,
             "/api/v1/parties",
@@ -759,7 +723,6 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-        // Admin creates a lobby party with the creator seated.
         let res = post(
             &ctx.state,
             "/api/v1/parties",
@@ -777,7 +740,6 @@ mod tests {
             format!("/api/v1/items/{item}/images/poster")
         );
 
-        // The ungranted user's list is empty; the admin's list shows it.
         let res = get(&ctx.state, "/api/v1/parties", &kid_tok).await;
         assert!(body_json(res).await.as_array().unwrap().is_empty());
         let res = get(&ctx.state, "/api/v1/parties", &alice_tok).await;
@@ -792,8 +754,7 @@ mod tests {
         let item = seed_party_item(&ctx).await;
         let (alice, alice_tok) = seed_user_token(&ctx, "alice", true).await;
 
-        // Rename the profile and give it an avatar — the account credential
-        // row is deliberately left as-is.
+        // Rename the profile only; the account credential row stays as-is.
         let profile = ctx
             .state
             .profile_service
@@ -815,7 +776,6 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        // The seat stack and the creator label carry the PROFILE identity.
         assert_eq!(body["created_by"]["display_name"], "Noura");
         assert_eq!(body["created_by"]["avatar_key"], "7");
         assert_eq!(body["seats"][0]["display_name"], "Noura");
@@ -853,7 +813,6 @@ mod tests {
         )
         .await;
 
-        // A participant's text message is accepted (204, no body).
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/chat"),
@@ -862,7 +821,6 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
-        // A reaction from the whitelist is accepted too.
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/chat"),
@@ -871,7 +829,6 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
-        // A NON-whitelisted reaction is a client mistake — 422.
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/chat"),
@@ -880,7 +837,6 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        // Sending faster than the per-member cooldown — 429.
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/chat"),
@@ -889,7 +845,6 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
-        // A non-participant cannot chat (403, no membership leak).
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/chat"),
@@ -934,7 +889,6 @@ mod tests {
                 .any(|s| s["user_id"] == mom.to_string())
         );
 
-        // A second join from the same user is a 409 conflict (one seat per user).
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/join"),
@@ -944,7 +898,6 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::CONFLICT);
 
-        // Ready flips and is reflected.
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/ready"),
@@ -979,7 +932,6 @@ mod tests {
         .await;
         let party_id = body_json(res).await["id"].as_str().unwrap().to_string();
 
-        // Control before start → 409 (not playing).
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/control"),
@@ -989,7 +941,6 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::CONFLICT);
 
-        // Start → live with a transport + shared session.
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/start"),
@@ -1004,7 +955,6 @@ mod tests {
         assert_eq!(transport["playing"], true);
         assert_eq!(transport["session"]["session_id"], "party-session-1");
 
-        // A non-participant cannot control → 403.
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/control"),
@@ -1014,7 +964,6 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
-        // Leave; a stranger who never joined cannot leave → 403.
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/leave"),
@@ -1032,7 +981,6 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // The last leave removed the room.
         let res = get(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}"),
@@ -1073,7 +1021,6 @@ mod tests {
         )
         .await;
 
-        // A non-participant gets 404 (no stream, no existence leak).
         let app = create_router(ctx.state.clone(), Vec::new());
         let res = app
             .oneshot(
@@ -1088,7 +1035,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-        // A participant connects and receives the room's transport events.
         let app = create_router(ctx.state.clone(), Vec::new());
         let res = app
             .oneshot(
@@ -1105,7 +1051,6 @@ mod tests {
         assert_eq!(res.headers()["content-type"], "text/event-stream");
         let mut data = res.into_body().into_data_stream();
 
-        // Pause via Mom — broadcast to the room.
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/control"),
@@ -1131,10 +1076,8 @@ mod tests {
 
     #[tokio::test]
     async fn sse_stream_ends_when_the_caller_is_no_longer_a_participant() {
-        // The room channel serves CURRENT participants only: a seat that is
-        // gone (leave, sweep eviction) must not keep receiving the room's
-        // telemetry. The broadcast sender outlives the seat, so the stream
-        // re-checks membership per event and ends.
+        // The broadcast sender outlives the seat, so the stream re-checks
+        // membership per event and ends rather than serving a departed seat.
         let ctx = ctx().await;
         let item = seed_party_item(&ctx).await;
         let (_alice, alice_tok) = seed_user_token(&ctx, "alice", true).await;
@@ -1163,7 +1106,6 @@ mod tests {
         )
         .await;
 
-        // Alice connects and receives the room's events.
         let app = create_router(ctx.state.clone(), Vec::new());
         let res = app
             .oneshot(
@@ -1179,8 +1121,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let mut data = res.into_body().into_data_stream();
 
-        // Alice leaves — her own seat-drop broadcast reaches her stream, and
-        // the membership re-check ends it instead of forwarding the event.
+        // Her own leave broadcast reaches her stream; the re-check ends it.
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/leave"),
@@ -1198,7 +1139,6 @@ mod tests {
             "the departed member's stream must end, not keep receiving events"
         );
 
-        // The room survives for Mom (leave only tears down the LAST seat).
         let res = post(
             &ctx.state,
             &format!("/api/v1/parties/{party_id}/leave"),
@@ -1211,10 +1151,8 @@ mod tests {
 
     #[tokio::test]
     async fn sse_does_not_end_the_party_when_the_item_completes() {
-        //  1S: the party ends by presence, never by encoder exit. When
-        // the shared session's transcode finishes, the room stays alive — no
-        // `party.ended` is broadcast, the member's stream keeps running, and
-        // the room still resolves for everyone.
+        // The party ends by presence, not encoder exit: a finished transcode
+        // leaves the room alive and broadcasts no `party.ended`.
         let db = test_support::test_db().await;
         let handle = db.handle.clone();
         let mut state =
@@ -1256,7 +1194,6 @@ mod tests {
         )
         .await;
 
-        // Mom connects her room stream.
         let app = create_router(state.clone(), Vec::new());
         let res = app
             .oneshot(
@@ -1272,7 +1209,6 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let mut data = res.into_body().into_data_stream();
 
-        // The transcode finishes → the next sweep must leave the party alone.
         *completed.lock().unwrap() = true;
         let stream_svc = StreamService::new(db.pool.clone());
         let playback_svc = PlaybackService::new(db.pool.clone());
@@ -1287,7 +1223,6 @@ mod tests {
             )
             .await;
 
-        // The room still exists and is still live for the members.
         let detail = get(
             &state,
             &format!("/api/v1/parties/{party_id}"),
@@ -1295,7 +1230,6 @@ mod tests {
         )
         .await;
         assert_eq!(detail.status(), StatusCode::OK, "room survives completion");
-        // No party.ended arrives on the member's stream within a short window.
         let chunk = tokio::time::timeout(std::time::Duration::from_millis(300), data.next()).await;
         match chunk {
             Err(_) => {}
@@ -1313,13 +1247,9 @@ mod tests {
 
     #[tokio::test]
     async fn sse_delivers_party_ended_when_the_re_mint_ceiling_ends_the_party() {
-        // The per-event membership re-check must not swallow the terminal
-        // `party.ended`: it is broadcast as the room is removed (the stream
-        // failed past the re-mint ceiling), so by the time a connected
-        // member's receiver pulls it the registry may no longer contain the
-        // room. Dropping it would leave the client to discover the removal
-        // via 404 and show the blocking eviction overlay instead of the
-        // party-specific stream-failed surface.
+        // `party.ended` must not be swallowed by the re-check: it is broadcast
+        // as the room is removed, so the registry may already be empty when
+        // the receiver pulls it.
         struct CeilingOps {
             starts: Arc<Mutex<usize>>,
         }
@@ -1364,10 +1294,8 @@ mod tests {
                 &'a self,
                 _session_id: &'a str,
             ) -> BoxFuture<'a, Option<bool>> {
-                // The session is always "gone" — every sweep tries to re-mint
-                // and fails (a GENUINE encoder error past the initial start),
-                // driving the retry ceiling. (Busy — a held slot — is
-                // deferred, not ceiling-consuming; gauntlet M5.)
+                // Always gone, so every sweep re-mints and fails past the
+                // ceiling. A busy (held) slot is deferred, not ceiling-consuming.
                 Box::pin(async { None })
             }
 
@@ -1417,7 +1345,6 @@ mod tests {
         )
         .await;
 
-        // Mom connects her room stream.
         let app = create_router(state.clone(), Vec::new());
         let res = app
             .oneshot(
@@ -1433,8 +1360,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let mut data = res.into_body().into_data_stream();
 
-        // Each sweep re-mint fails; past the retry ceiling the party ends
-        // stream_failed (broadcast + room removal).
+        // Each re-mint fails; past the ceiling the party ends stream_failed.
         let stream_svc = StreamService::new(db.pool.clone());
         let playback_svc = PlaybackService::new(db.pool.clone());
         let events = EventBus::new();

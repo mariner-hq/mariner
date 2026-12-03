@@ -1,9 +1,7 @@
-//! Metadata override endpoints — read, apply, and clear the manual
-//! per-field overrides that layer on top of provider metadata.
+//! Metadata override endpoints — read, apply, and clear the manual per-field
+//! overrides that layer on top of provider metadata.
 //!
-//! Field-name and value-shape validation happens in the repository
-//! (`OVERRIDE_FIELDS`, integer checks for `year`/`runtime`) and surfaces as
-//! 422 via `InvalidFieldName` / `InvalidFieldValue`.
+//! Field-name and value validation lives in the repository and surfaces as 422.
 
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
@@ -316,7 +314,6 @@ mod tests {
         let (_, item_id) = seed_item_with_metadata(&_db.handle, &_db.pool).await;
         let app = router().with_state(state);
 
-        // Unknown field → 422.
         let res = app
             .clone()
             .oneshot(
@@ -332,7 +329,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-        // Non-integer year → 422.
         let res = app
             .oneshot(
                 Request::builder()

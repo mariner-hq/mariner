@@ -15,8 +15,7 @@ use std::sync::{Arc, OnceLock};
 use tokio::sync::Mutex;
 use tracing::warn;
 
-/// Persona presets: `profile.kind` maps to a built-in package when the viewer
-/// has no explicit selection.
+/// `profile.kind` maps to a built-in package when the viewer has no explicit selection.
 fn persona_preset(kind: Option<ProfileKind>) -> Option<&'static str> {
     match kind {
         Some(ProfileKind::Kid) => Some("kid"),
@@ -25,15 +24,13 @@ fn persona_preset(kind: Option<ProfileKind>) -> Option<&'static str> {
     }
 }
 
-/// Stable cache key for the persona variant of a package. An anonymous viewer
-/// gets the same policy as a standard profile, so both share a slot.
+/// Cache key for a persona variant; an anonymous viewer shares the standard slot.
 fn kind_key(kind: Option<ProfileKind>) -> &'static str {
     persona_preset(kind).unwrap_or("standard")
 }
 
-/// One cached boot script. `generation` is part of the key so a script
-/// rendered from a pre-invalidation registry can never be served after a
-/// mutation; the stale entry simply becomes unreachable.
+/// One cached boot script. `generation` keeps a pre-invalidation script from
+/// being served after a mutation; the stale entry just becomes unreachable.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct BootScriptKey {
     theme_id: String,
@@ -42,32 +39,26 @@ struct BootScriptKey {
     generation: u64,
 }
 
-/// Persona variants the boot payload can embed: standard (also anonymous),
-/// kid, grandparent.
+/// Persona slots: standard (also anonymous), kid, grandparent.
 const KIND_SLOTS: usize = 3;
 
-/// Bounded script cache: every package × every persona variant. The engine
-/// state is part of the key defensively, but the kill switch invalidates the
-/// cache, so at most one state is live per generation; the cap still holds if
-/// an out-of-band write introduces the other.
+/// Bounded cache: every package x persona variant. The engine flag is in the key
+/// defensively; a kill-switch toggle invalidates, so normally one state per generation.
 fn script_limit(packages: usize) -> usize {
     packages.max(1) * KIND_SLOTS
 }
 
-/// Shared, single-flight catalog + rendered-script cache.
 struct ThemeCache {
     /// Bumped by every mutation; part of every script cache key.
     generation: u64,
-    /// The last successfully built registry. Rebuilt lazily after
-    /// [`ThemeService::invalidate`].
+    /// Last built registry; rebuilt lazily after [`ThemeService::invalidate`].
     registry: Option<Arc<ThemeRegistry>>,
     scripts: BTreeMap<BootScriptKey, Arc<str>>,
     script_limit: usize,
 }
 
-/// DB-backed catalog: built-ins plus uploaded packages and the active
-/// selection. The manifest cache and the rendered boot scripts are
-/// invalidated by every mutation.
+/// DB-backed catalog: built-ins plus uploads and the active selection. Every
+/// mutation invalidates the registry cache and the rendered boot scripts.
 #[derive(Clone)]
 pub struct ThemeService {
     pool: SqlitePool,
@@ -77,14 +68,12 @@ pub struct ThemeService {
     /// The embedded default rendered with the engine on; the boot route's
     /// fail-open payload when resolution times out.
     fallback_script: Arc<OnceLock<Arc<str>>>,
-    /// Test-only counter: how many times the catalog was rebuilt.
     #[cfg(test)]
     rebuilds: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl ThemeService {
-    /// Build the service around the embedded built-ins. Call
-    /// [`Self::with_write_actor`] before any mutation.
+    /// Build around the embedded built-ins; attach a write actor before mutating.
     pub fn new(pool: SqlitePool, builtins: ThemeRegistry) -> Self {
         let builtins = Arc::new(builtins);
         let script_limit = script_limit(builtins.list().len());
@@ -140,15 +129,14 @@ impl ThemeService {
             .collect())
     }
 
-    /// The built-in default package, resolved without touching the database.
-    /// The boot route uses it as a fail-open-to-static fallback when resolution
-    /// times out or the catalog cannot be read.
+    /// The built-in default, resolved without touching the DB. The boot route's
+    /// fail-open fallback when resolution times out or the catalog cannot be read.
     pub fn builtin_default(&self) -> Result<Arc<ResolvedTheme>, ThemeError> {
         self.builtins.resolve(None)
     }
 
-    /// The pre-rendered built-in default with the engine treated as enabled.
-    /// Cached once, so the timeout fallback allocates nothing per failure.
+    /// The built-in default pre-rendered with the engine on, cached so the
+    /// timeout fallback allocates nothing per failure.
     pub fn fallback_boot_script(&self) -> Result<Arc<str>, ThemeError> {
         if let Some(script) = self.fallback_script.get() {
             return Ok(Arc::clone(script));
@@ -158,18 +146,15 @@ impl ThemeService {
         Ok(Arc::clone(self.fallback_script.get_or_init(|| script)))
     }
 
-    /// The resolved active package (the boot payload's source).
     pub async fn active_theme(&self) -> Result<Arc<ResolvedTheme>, ThemeError> {
         self.active_theme_for_profile(None).await
     }
 
-    /// Whether the engine is enabled. Admins use the kill switch to pin every
-    /// viewer to the built-in default without redeploying.
+    /// Whether the engine is on; admins use the kill switch to pin everyone to the built-in default.
     pub async fn engine_enabled(&self) -> Result<bool, ThemeError> {
         Ok(theme_model::engine_enabled(&self.pool).await?)
     }
 
-    /// Toggle the engine kill switch.
     pub async fn set_engine_enabled(&self, enabled: bool) -> Result<(), ThemeError> {
         let actor = self.write_actor.as_ref().ok_or(ThemeError::Unavailable)?;
         let now = crate::util::now_secs()?;
@@ -178,10 +163,9 @@ impl ThemeService {
         Ok(())
     }
 
-    /// The package for a viewer. Resolution order: user-selected `theme_id`
-    /// → persona preset → server default → any resolvable built-in. A stale
-    /// saved theme never fails the boot route. When the engine is disabled the
-    /// built-in default wins for everyone.
+    /// Resolve the package for a viewer: saved `theme_id`, then persona preset,
+    /// then server default, then any resolvable built-in. A stale saved theme
+    /// never fails boot, and a disabled engine pins everyone to the built-in.
     pub async fn active_theme_for_profile(
         &self,
         profile: Option<&Profile>,
@@ -213,12 +197,9 @@ impl ThemeService {
         Ok(self.apply_persona_policy(raw, kind))
     }
 
-    /// The render-blocking boot script for a viewer.
-    ///
-    /// Resolution is a registry map lookup, and the rendered script is cached
-    /// per `(resolved theme id, ProfileKind, engine state, generation)`, so a
-    /// repeated page load does not re-resolve or re-serialize the package. The
-    /// cache is bounded by [`script_limit`] and cleared on every mutation.
+    /// The render-blocking boot script for a viewer. Rendered scripts are cached
+    /// per (theme id, kind, engine state, generation) so a reload does not
+    /// re-resolve or re-serialize; the cache is bounded and cleared on mutation.
     pub async fn boot_script(&self, profile: Option<&Profile>) -> Result<Arc<str>, ThemeError> {
         let enabled = self.engine_enabled().await?;
         let kind = profile.map(|p| p.kind);
@@ -269,8 +250,7 @@ impl ThemeService {
         Ok(())
     }
 
-    /// Validate and persist a profile's theme choice in one application-service
-    /// call. Ownership is checked against the profile's owner before the write.
+    /// Validate and persist a profile's theme choice; ownership is checked first.
     pub async fn select_for_profile(
         &self,
         profile_id: ProfileId,
@@ -284,9 +264,8 @@ impl ThemeService {
         Ok(profile::update_theme(&self.pool, actor, profile_id, theme_id).await?)
     }
 
-    /// Resolve a selection without persona policy. Persona policy is applied
-    /// only when the payload is built, so the hot script-cache lookup can key
-    /// on the raw package id.
+    /// Resolve a selection without persona policy, which is applied only when the
+    /// payload is built so the script cache can key on the raw package id.
     fn resolve_raw(
         &self,
         registry: &ThemeRegistry,
@@ -334,9 +313,8 @@ impl ThemeService {
         kind: Option<ProfileKind>,
     ) -> Arc<ResolvedTheme> {
         // Content visibility is policy, not theme choice: a kid profile cannot
-        // re-enable rating text by selecting a different package. The clone is
-        // deliberate — it builds a policy variant once per cache miss; the
-        // shared catalog resolution stays untouched.
+        // re-enable rating text by picking another package. The clone builds a
+        // per-cache-miss variant and leaves the shared resolution untouched.
         if matches!(kind, Some(ProfileKind::Kid)) && theme.capabilities.show_rating_text {
             let mut adjusted = (*theme).clone();
             adjusted.capabilities.show_rating_text = false;
@@ -353,8 +331,8 @@ impl ThemeService {
         }
         let actor = self.write_actor.as_ref().ok_or(ThemeError::Unavailable)?;
 
-        // Validate the complete chain against the current uploads, replacing
-        // any previous row with this id so an update resolves the new package.
+        // Validate the full chain against current uploads, skipping any previous
+        // row with this id so an update resolves the new package.
         let rows = theme_model::find_all(&self.pool).await?;
         let mut themes = self.builtins.list().to_vec();
         for row in &rows {
@@ -392,14 +370,12 @@ impl ThemeService {
         })
     }
 
-    /// Select a package (built-in or uploaded).
     pub async fn activate(&self, id: &str) -> Result<(), ThemeError> {
         let registry = self.registry().await?;
         if registry.get(id).is_none() {
             return Err(ThemeError::Unknown(id.to_owned()));
         }
-        // Resolve the full chain before persisting: an orphaned/cyclic package
-        // must never become the active theme.
+        // Resolve the full chain first: an orphaned or cyclic package must never go active.
         registry.resolve(Some(id))?;
         let actor = self.write_actor.as_ref().ok_or(ThemeError::Unavailable)?;
         let now = crate::util::now_secs()?;
@@ -408,8 +384,7 @@ impl ThemeService {
         Ok(())
     }
 
-    /// Delete an uploaded package. Built-ins, the active package, and packages
-    /// that another upload extends are immutable.
+    /// Delete an upload; built-ins, the active package, and extended packages are immutable.
     pub async fn delete(&self, id: &str) -> Result<(), ThemeError> {
         if self.builtins.get(id).is_some() {
             return Err(ThemeError::Builtin(id.to_owned()));
@@ -434,15 +409,14 @@ impl ThemeService {
             return Err(ThemeError::Active(id.to_owned()));
         }
         let actor = self.write_actor.as_ref().ok_or(ThemeError::Unavailable)?;
-        // A deleted package must not linger in any profile. Clearing the saved
-        // selections before removing the row keeps boot on the normal
-        // persona/default path instead of the stale-selection fallback + warn.
+        // Clear saved selections before removing the row, so boot stays on the
+        // persona/default path instead of the stale-selection fallback.
         profile::clear_theme(actor, id).await?;
         if !theme_model::delete(actor, id).await? {
             return Err(ThemeError::Unknown(id.to_owned()));
         }
-        // Repair a concurrent activate/delete race: if the pointer still names
-        // the removed row, reset it to the default. Boot also falls back.
+        // Repair an activate/delete race: a pointer still naming the removed row
+        // is reset to the default. Boot also falls back.
         let active_after = theme_model::active_id(&self.pool).await?;
         if active_after == id {
             let now = crate::util::now_secs()?;
@@ -452,8 +426,8 @@ impl ThemeService {
         Ok(())
     }
 
-    /// Single-flight registry access: concurrent cold readers block on the
-    /// same lock, so exactly one rebuild runs and the rest observe its result.
+    /// Single-flight registry access: concurrent cold readers block on one lock,
+    /// so exactly one rebuild runs and the rest observe it.
     async fn registry(&self) -> Result<Arc<ThemeRegistry>, ThemeError> {
         self.registry_snapshot()
             .await
@@ -468,9 +442,8 @@ impl ThemeService {
         if let Some(registry) = &cache.registry {
             return Ok((Arc::clone(registry), generation));
         }
-        // Hold the lock across the rebuild. `invalidate` takes the same lock,
-        // so a concurrent mutation either happens before this rebuild (and is
-        // included) or after it (and drops the result again).
+        // Hold the lock across the rebuild: `invalidate` needs the same lock, so a
+        // mutation either lands before (and is included) or after (and drops this).
         let registry = Arc::new(self.load_registry().await?);
         cache.script_limit = script_limit(registry.list().len());
         cache.registry = Some(Arc::clone(&registry));
@@ -482,8 +455,7 @@ impl ThemeService {
         self.rebuilds
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let rows = theme_model::find_all(&self.pool).await?;
-        // Built-in manifests are shared, not re-parsed or deep-cloned on every
-        // rebuild; only uploads are parsed here, off the read path.
+        // Built-ins are shared, never re-parsed: only uploaded manifests are parsed here.
         let mut themes = self.builtins.list().to_vec();
         for row in &rows {
             match parse_manifest(&row.manifest_json) {
@@ -502,7 +474,6 @@ impl ThemeService {
         cache.scripts.clear();
     }
 
-    /// Number of catalog rebuilds this service has performed (tests only).
     #[cfg(test)]
     pub(crate) fn rebuild_count(&self) -> usize {
         self.rebuilds.load(std::sync::atomic::Ordering::SeqCst)

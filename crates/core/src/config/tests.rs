@@ -4,12 +4,8 @@ use std::env;
 use std::io::Write;
 use std::net::Ipv4Addr;
 
-/// All `MARINER_` env vars that the config system reads.
-///
-/// Kept in sync with `apply_env_overrides`. Every path in that function
-/// that calls `std::env::var("MARINER_...")` must have a corresponding
-/// entry here so that `with_clean_env` / `with_env_var` can save/restore
-/// it. If you add a new env var, add it here — see AGENTS.md.
+/// Every `MARINER_` var `apply_env_overrides` reads, so the helpers below can
+/// save and restore each; add new vars here (see AGENTS.md).
 const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_SERVER__BIND_ADDRESS",
     "MARINER_SERVER__PORT",
@@ -130,7 +126,6 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_MARKERS__BLACKDETECT_PIX_TH",
 ];
 
-/// Create a temporary directory for test artifacts.
 fn test_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("mariner_test_config_{}", name));
     // Clean up any leftovers from a previous failed run.
@@ -139,7 +134,6 @@ fn test_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// Write a string to a file and return its path.
 fn write_config(dir: &Path, filename: &str, contents: &str) -> PathBuf {
     let path = dir.join(filename);
     let mut f = std::fs::File::create(&path).unwrap();
@@ -147,10 +141,8 @@ fn write_config(dir: &Path, filename: &str, contents: &str) -> PathBuf {
     path
 }
 
-/// Set an env var on behalf of a test.
-///
-/// The caller must hold [`ENV_LOCK`]: mutating the process environment is
-/// `unsafe` in edition 2024 because another thread may read it concurrently.
+/// The caller must hold [`ENV_LOCK`]: mutating the environment is `unsafe` in
+/// edition 2024 while another thread may read it.
 fn set_env_var(key: &str, value: &str) {
     // SAFETY: the caller holds ENV_LOCK, which serializes every env mutation
     // and env read in this module (config::store's tests take the same lock),
@@ -158,8 +150,7 @@ fn set_env_var(key: &str, value: &str) {
     unsafe { env::set_var(key, value) }
 }
 
-/// Remove an env var on behalf of a test. The caller must hold [`ENV_LOCK`],
-/// for the same reason as [`set_env_var`].
+/// The caller must hold [`ENV_LOCK`], for the same reason as [`set_env_var`].
 fn remove_env_var(key: &str) {
     // SAFETY: the caller holds ENV_LOCK, which serializes every env mutation
     // and env read in this module (config::store's tests take the same lock),
@@ -167,8 +158,8 @@ fn remove_env_var(key: &str) {
     unsafe { env::remove_var(key) }
 }
 
-/// Save all `MARINER_` env vars, remove them, run `f`, then restore.
-/// This prevents parallel-test env-var pollution.
+/// Save and remove all `MARINER_` vars, run `f`, then restore them so parallel
+/// tests don't pollute each other.
 fn with_clean_env(f: impl FnOnce()) {
     let _lock = ENV_LOCK.lock().unwrap();
     let saved: Vec<(&str, Option<String>)> = MARINER_ENV_VARS
@@ -187,22 +178,19 @@ fn with_clean_env(f: impl FnOnce()) {
     }
 }
 
-/// Run a closure with a single temporary environment variable set
-/// and all other `MARINER_` vars cleared. Restores everything after.
+/// Run `f` with one temporary var set and every other `MARINER_` var cleared,
+/// restoring everything afterwards.
 fn with_env_var(key: &str, value: &str, f: impl FnOnce()) {
     let _lock = ENV_LOCK.lock().unwrap();
     let saved_all: Vec<(&str, Option<String>)> = MARINER_ENV_VARS
         .iter()
         .map(|k| (*k, env::var(k).ok()))
         .collect();
-    // Clear everything first.
     for k in MARINER_ENV_VARS {
         remove_env_var(k);
     }
-    // Set the one we care about.
     set_env_var(key, value);
     f();
-    // Restore everything.
     for (k, v) in saved_all {
         match v {
             Some(v) => set_env_var(k, &v),
@@ -210,8 +198,6 @@ fn with_env_var(key: &str, value: &str, f: impl FnOnce()) {
         }
     }
 }
-
-// ── 1. Defaults alone produce a valid Config ──
 
 #[test]
 fn test_defaults() {
@@ -323,7 +309,6 @@ fn test_defaults() {
             "default remux.ttl_seconds should be 604800 (7 days)"
         );
 
-        // [hardware] defaults.
         assert!(
             config.hardware.encoding.enabled,
             "default hardware.encoding.enabled should be true (auto-detect)"
@@ -347,14 +332,12 @@ fn test_defaults() {
     });
 }
 
-// ── 2. Config file overrides defaults ──
-
 #[test]
 fn test_config_file_overrides_defaults() {
     with_clean_env(|| {
         let dir = test_dir("config_file_overrides_defaults");
-        // Root-level keys MUST appear before any [section] header in TOML,
-        // otherwise they are parsed as belonging to the last opened table.
+        // Root-level TOML keys MUST precede any [section] header, or they are
+        // parsed as belonging to the last opened table.
         let toml = r#"libraries = ["/media/movies"]
 log_level = "debug"
 
@@ -380,8 +363,6 @@ path = "./custom/mariner.db"
     });
 }
 
-// ── 3. Env var overrides a config file value ──
-
 #[test]
 fn test_env_var_overrides_config_file() {
     let dir = test_dir("env_var_overrides_config_file");
@@ -394,17 +375,13 @@ port = 8080
     with_env_var("MARINER_SERVER__PORT", "9999", || {
         let config = Config::load(Some(&path)).expect("load should succeed");
 
-        // Port should be the env value, not the file value.
         assert_eq!(config.server.port, 9999);
-        // Other fields should still come from the file / defaults.
         assert_eq!(
             config.server.bind_address,
             IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))
         );
     });
 }
-
-// ── 4. Malformed TOML returns ConfigError, not a panic ──
 
 #[test]
 fn test_malformed_toml_returns_error() {
@@ -419,7 +396,6 @@ fn test_malformed_toml_returns_error() {
                     !msg.is_empty(),
                     "parse error message should describe the problem"
                 );
-                // It should mention something about the broken content.
                 assert!(
                     msg.contains("expected") || msg.contains("invalid") || msg.contains("break"),
                     "parse error message should hint at the location or cause: got {msg:?}"
@@ -429,8 +405,6 @@ fn test_malformed_toml_returns_error() {
         }
     });
 }
-
-// ── 5. Explicit path to nonexistent file returns ConfigError ──
 
 #[test]
 fn test_explicit_path_nonexistent_returns_error() {
@@ -450,8 +424,6 @@ fn test_explicit_path_nonexistent_returns_error() {
         }
     });
 }
-
-// ── 6. Invalid env var value returns ConfigError, not a panic ──
 
 #[test]
 fn test_env_var_invalid_value_returns_error() {
@@ -495,8 +467,6 @@ fn test_env_var_invalid_log_format_returns_error() {
     });
 }
 
-// ── 6b. Logging env vars (format + file) ──
-
 #[test]
 fn test_logging_env_vars() {
     with_env_var("MARINER_LOGGING__FORMAT", "json", || {
@@ -517,8 +487,6 @@ fn test_logging_env_vars() {
         );
     });
 }
-
-// ── 6b-2. Telemetry env vars + validation (feature-gated) ──
 
 #[cfg(feature = "telemetry")]
 #[test]
@@ -626,8 +594,6 @@ service_name = ""
     });
 }
 
-// ── 6c. Subtitle env vars ──
-
 #[test]
 fn test_subtitles_env_var() {
     with_env_var(
@@ -643,8 +609,6 @@ fn test_subtitles_env_var() {
         },
     );
 }
-
-// ── Downloads env vars ──
 
 #[test]
 fn test_downloads_env_vars() {
@@ -704,8 +668,6 @@ fn test_downloads_env_vars() {
     });
 }
 
-// ── 6d. HLS env vars ──
-
 #[test]
 fn test_hls_env_vars() {
     with_env_var("MARINER_HLS__CACHE_DIR", "/var/cache/mariner/hls", || {
@@ -741,9 +703,7 @@ fn test_hls_env_vars() {
         );
     });
 
-    // Out-of-range grace values are rejected with a clear error,
-    // mirroring the admin-settings validation ranges (and the remux
-    // env-var rejection tests).
+    // Out-of-range graces are rejected, mirroring the admin-settings ranges.
     with_env_var("MARINER_HLS__PAUSE_GRACE_SECONDS", "0", || {
         let err = Config::load(None).unwrap_err();
         assert!(
@@ -797,8 +757,7 @@ fn test_hls_env_vars() {
     );
 
     with_env_var("MARINER_HLS__AUDIO_PASSTHROUGH_CODECS", "  ", || {
-        // Issue 12: an empty/whitespace value means "passthrough off" —
-        // the consumer compose's default, not a boot error.
+        // Empty/whitespace means "passthrough off", not a boot error.
         let config = Config::load(None).expect("an empty codec list is the off state");
         assert!(
             config.hls.audio_passthrough_codecs.is_empty(),
@@ -822,8 +781,6 @@ fn test_hls_env_vars() {
         );
     });
 }
-
-// ── 6e. Remux env vars ──
 
 #[test]
 fn test_remux_env_vars() {
@@ -856,8 +813,7 @@ fn test_remux_env_vars() {
         );
     });
 
-    // Out-of-range values are rejected with a clear error, mirroring the
-    // admin-settings validation ranges.
+    // Out-of-range values are rejected, mirroring the admin-settings ranges.
     with_env_var("MARINER_REMUX__MAX_CONCURRENT", "0", || {
         let err = Config::load(None).unwrap_err();
         assert!(
@@ -873,8 +829,6 @@ fn test_remux_env_vars() {
         );
     });
 }
-
-// ── 6f. Trickplay env vars ──
 
 #[test]
 fn test_trickplay_env_vars() {
@@ -1029,10 +983,8 @@ fn test_hardware_env_vars() {
 
 #[test]
 fn test_provider_key_env_var_reaches_effective_defaults() {
-    // Regression: MARINER_PROVIDERS__TMDB__KEY alone (no mariner.toml) was
-    // applied to the empty default provider lists and dropped when `effective`
-    // substituted builtin_defaults, so the server never built a TMDb provider
-    // ("no TMDb key"). The key must land on the providers actually built.
+    // Regression: a key applied to the empty default lists was dropped when
+    // `effective()` substituted `builtin_defaults`, so TMDb was never built.
     with_env_var("MARINER_PROVIDERS__TMDB__KEY", "test-key", || {
         let config = Config::load(None).expect("load should succeed");
         for lt in [LibraryType::Movie, LibraryType::Tv] {
@@ -1051,20 +1003,14 @@ fn test_provider_key_env_var_reaches_effective_defaults() {
     });
 }
 
-// ── 7. No explicit path and no default file → no error ──
-
 #[test]
 fn test_no_default_file_no_error() {
     with_clean_env(|| {
-        // Don't create mariner.toml in the cwd. The load should succeed
-        // with pure defaults.
         let config = Config::load(None).expect("no config file should not be an error");
         assert_eq!(config.server.port, 7797);
         assert!(config.libraries.is_empty());
     });
 }
-
-// ── 8. Libraries via env var (semicolon-separated) ──
 
 #[test]
 fn test_libraries_via_env_var() {
@@ -1085,8 +1031,6 @@ fn test_libraries_via_env_var() {
     );
 }
 
-// ── 9. Partial config file — unspecified fields keep defaults ──
-
 #[test]
 fn test_partial_config_file_keeps_defaults_for_missing_fields() {
     with_clean_env(|| {
@@ -1097,32 +1041,22 @@ port = 9000
         let path = write_config(&dir, "partial.toml", toml);
 
         let config = Config::load(Some(&path)).expect("partial config should load");
-        // port came from the file
         assert_eq!(config.server.port, 9000);
-        // bind_address should still be the default
         assert_eq!(
             config.server.bind_address,
             IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))
         );
-        // log_level should be the default
         assert_eq!(config.log_level, LogLevel::Info);
     });
 }
 
-// ── 10. Example config — every field in its correct section ──────────
-//
-// This test mirrors the intended structure of mariner.toml.example. If
-// you add a new config field, the example file AND this test must both
-// be updated in lockstep — the test catches field-placement mistakes
-// (top-level key accidentally nested inside a [section]) that serde
-// would otherwise silently ignore.
+// Mirrors mariner.toml.example: catches field-placement mistakes (e.g. a
+// top-level key nested in a section) that serde would silently ignore.
 #[test]
 fn test_example_toml_structure() {
     with_clean_env(|| {
         let dir = test_dir("example_toml_structure");
         // Top-level keys MUST precede the first [section] header.
-        // Every Config field is included below with a representative
-        // value so the test catches structural drift.
         let toml = r#"libraries = ["/media/movies", "/media/tv"]
 log_level = "info"
 
@@ -1298,7 +1232,6 @@ field_enrichers = [{ name = "wikipedia" }]
         let config =
             Config::load(Some(&path)).expect("example TOML should deserialize without errors");
 
-        // Top-level fields — must be populated from the TOML, not defaults.
         assert_eq!(
             config.libraries,
             vec![PathBuf::from("/media/movies"), PathBuf::from("/media/tv"),],
@@ -1310,7 +1243,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "log_level should come from the top-level key"
         );
 
-        // [server] fields.
         assert_eq!(
             config.server.bind_address,
             IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0))
@@ -1321,7 +1253,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "server.name should come from the [server] section"
         );
 
-        // TLS + remote-access fields.
         assert_eq!(
             config.server.tls_cert_path.as_deref(),
             Some(Path::new("/etc/ssl/certs/mariner.pem")),
@@ -1346,7 +1277,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "public_url should come from the [server] section"
         );
 
-        // [database] fields.
         assert_eq!(config.database.path, PathBuf::from("./data/mariner.db"));
         assert_eq!(
             config.database.backups_dir,
@@ -1370,7 +1300,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "database.acquire_timeout_seconds should come from the [database] section"
         );
 
-        // [logging] fields.
         assert_eq!(
             config.logging.format,
             LogFormat::Json,
@@ -1382,7 +1311,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "logging.file should come from the [logging] section"
         );
 
-        // [telemetry] fields — only compiled with the feature.
         #[cfg(feature = "telemetry")]
         {
             assert!(
@@ -1403,7 +1331,6 @@ field_enrichers = [{ name = "wikipedia" }]
             );
         }
 
-        // [downloads] fields.
         assert_eq!(
             config.downloads.cache_dir,
             PathBuf::from("./data/downloads"),
@@ -1438,7 +1365,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "downloads.max_cache_bytes should come from the [downloads] section"
         );
 
-        // [subtitles] fields.
         assert_eq!(
             config.subtitles.cache_dir,
             PathBuf::from("./data/subtitles"),
@@ -1462,7 +1388,6 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(config.subtitles.download.subdl.api_key, "subdl-key");
         assert!(config.subtitles.download.podnapisi.enabled);
 
-        // [hls] fields.
         assert_eq!(
             config.hls.cache_dir,
             PathBuf::from("./data/hls"),
@@ -1502,7 +1427,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "hls.output_video_codec should come from the [hls] section"
         );
 
-        // [remux] fields.
         assert_eq!(
             config.remux.cache_dir,
             PathBuf::from("./data/remux"),
@@ -1517,7 +1441,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "remux.ttl_seconds should come from the [remux] section"
         );
 
-        // [trickplay] fields.
         assert_eq!(
             config.trickplay.cache_dir,
             PathBuf::from("./data/trickplay"),
@@ -1568,8 +1491,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "trickplay.hwaccel_recovery_grace_secs should come from the [trickplay] section"
         );
 
-        // [markers] fields — the test catches structural drift:
-        // every field must load from TOML, not defaults.
         assert!(
             !config.markers.enabled,
             "markers.enabled should come from the [markers] section"
@@ -1619,7 +1540,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "markers.analysis_backoff_base_seconds should come from the [markers] section"
         );
 
-        // [images] fields.
         assert_eq!(
             config.images.cache_dir,
             PathBuf::from("./data/images"),
@@ -1642,7 +1562,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "images.prefetch should come from the [images] section"
         );
 
-        // [hardware] fields — the unified block owns encode + decode.
         assert!(
             config.hardware.encoding.enabled,
             "hardware.encoding.enabled should come from the [hardware.encoding] section"
@@ -1664,25 +1583,21 @@ field_enrichers = [{ name = "wikipedia" }]
             "hardware.probe should come from the [hardware] section"
         );
 
-        // [auth] fields.
         assert_eq!(
             config.auth.session_expiry_hours, 168,
             "auth.session_expiry_hours should come from the [auth] section"
         );
 
-        // [scheduler] fields.
         assert_eq!(
             config.scheduler.max_concurrent_jobs, 3,
             "scheduler.max_concurrent_jobs should come from the [scheduler] section"
         );
 
-        // [jobs] fields.
         assert_eq!(
             config.jobs.max_concurrent, 6,
             "jobs.max_concurrent should come from the [jobs] section"
         );
 
-        // [activity_feed] fields.
         assert_eq!(
             config.activity_feed.retention_days, 30,
             "activity_feed.retention_days should come from the [activity_feed] section"
@@ -1692,7 +1607,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "activity_feed.max_rows should come from the [activity_feed] section"
         );
 
-        // [oidc] fields.
         assert_eq!(
             config.oidc.issuer_url.as_deref(),
             Some("https://accounts.google.com"),
@@ -1708,7 +1622,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "oidc.auto_provision should default to true"
         );
 
-        // [enrichment] fields.
         assert_eq!(
             config.enrichment.max_concurrent, 3,
             "enrichment.max_concurrent should come from the [enrichment] section"
@@ -1734,7 +1647,6 @@ field_enrichers = [{ name = "wikipedia" }]
             "enrichment.metadata_language should come from the [enrichment] section"
         );
 
-        // [providers] fields.
         let movie = config.providers.effective(&LibraryType::Movie);
         assert_eq!(movie.match_providers.len(), 2);
         assert_eq!(movie.match_providers[0].name, "tmdb");
@@ -1760,8 +1672,6 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(music.match_providers[1].name, "itunes");
     });
 }
-
-// ── 11. Editable-setting registry — every def round-trips ──────────────
 
 #[test]
 fn every_editable_setting_round_trips_get_and_set() {
@@ -1838,11 +1748,8 @@ fn every_editable_setting_round_trips_get_and_set() {
 
 #[test]
 fn apply_db_overrides_skips_stale_keys_without_failing() {
-    // Regression: rows written by a previous registry (e.g. the old
-    // `hardware.enabled`/`accel`/`device` trio before the unified
-    // `[hardware]` block) are unknown now — they must be skipped with a
-    // warning, never crash startup (previously `apply_db_overrides`
-    // errored and `main` exited).
+    // Rows from a previous registry (e.g. the old `hardware.*` trio) are
+    // unknown now and must be skipped with a warning, never crash startup.
     use mariner_db::models::app_setting::AppSetting;
     let overrides = vec![
         AppSetting {
@@ -1920,8 +1827,6 @@ fn registry_validates_ranges_and_types() {
         );
     }
 }
-
-// ── TLS validation ──
 
 #[test]
 fn test_tls_cert_without_key_is_error() {

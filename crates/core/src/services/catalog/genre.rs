@@ -7,40 +7,28 @@ use mariner_db::models::error::ModelError;
 use mariner_db::models::{Genre, GenreArtwork, genre, media_item};
 use sqlx::SqlitePool;
 
-/// A genre paired with the number of browse entries tagged with it (movies +
-/// distinct TV shows — episodes never inflate the count) and the entry a card
-/// borrows its artwork from.
+/// A genre paired with its browse-entry count (movies + distinct TV shows,
+/// never episodes) and the entry a card borrows artwork from.
 #[derive(Debug, Clone)]
 pub struct GenreWithCount {
-    /// The genre row.
     pub genre: Genre,
-    /// Number of browse entries (movie/music items + distinct TV shows).
     pub item_count: i64,
-    /// The representative entry's poster source; `None` when no visible entry
-    /// carries artwork.
+    /// Representative poster source; `None` when no visible entry has artwork.
     pub artwork: Option<GenreArtwork>,
 }
 
-/// Genre capability: list all genres and fetch a single genre, each with
-/// its browse-entry count.
 #[derive(Clone)]
 pub struct GenreService {
     pool: SqlitePool,
 }
 
 impl GenreService {
-    /// Create a genre service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
-    /// Return every genre the viewer can see, ordered by name, each with its
-    /// browse-entry count and representative artwork.
-    ///
-    /// A genre is visible only when it has at least one entry inside the
-    /// viewer's granted libraries and within their content ceiling; a genre
-    /// whose only entries are hidden is omitted entirely rather than shown as
-    /// a zero count.
+    /// Every genre the viewer can see, ordered by name, with its browse-entry
+    /// count; a genre with no visible entry is omitted, not shown as zero.
     pub async fn list_all(&self, viewer: &Viewer) -> Result<Vec<GenreWithCount>, ServiceError> {
         let genres = genre::find_all(&self.pool).await?;
         let ids: Vec<GenreId> = genres.iter().map(|g| g.id.clone()).collect();
@@ -72,18 +60,16 @@ impl GenreService {
             .collect())
     }
 
-    /// Fetch a single genre with its browse-entry count, scoped to the viewer.
-    ///
-    /// A genre with no entry the viewer may see is reported as not found — the
-    /// same no-existence-leak rule the library and item detail paths use.
+    /// Fetch one genre with its count, scoped to the viewer; no visible entry
+    /// is reported as not found so existence does not leak.
     pub async fn get_by_id(
         &self,
         id: GenreId,
         viewer: &Viewer,
     ) -> Result<GenreWithCount, ServiceError> {
         let genre = genre::find_by_id(&self.pool, id.clone()).await?;
-        // A genre's count is its browse entries: non-episode items + distinct
-        // shows (episodes never inflate it), matching the genre list card.
+        // Count browse entries (non-episode items + distinct shows), matching
+        // the genre list card.
         let (item_count, artwork) = tokio::try_join!(
             media_item::count_genre_browse_entries(
                 &self.pool,

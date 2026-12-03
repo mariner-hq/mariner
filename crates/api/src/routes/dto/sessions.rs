@@ -1,8 +1,5 @@
 //! DTOs for the admin active-playback-session diagnostics surface
-//! (`GET /api/v1/admin/sessions`).
-//!
-//! These are *serving* sessions (HLS transcodes, remux jobs) — not the
-//! authentication sessions the `/api/v1/sessions` endpoints manage.
+//! (`GET /api/v1/admin/sessions`) — serving sessions (HLS, remux), not auth sessions.
 
 use mariner_core::services::{SessionCoverage, SessionDiagnostic, SessionScope, SessionSource};
 use serde::Serialize;

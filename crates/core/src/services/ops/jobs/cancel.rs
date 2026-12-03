@@ -2,22 +2,15 @@
 
 use tokio_util::sync::CancellationToken;
 
-/// A cheap-to-clone, cooperative cancellation signal.
-///
-/// Handlers either poll [`is_cancelled`](Self::is_cancelled) or await
-/// [`cancelled`](Self::cancelled) in a `select!`. The underlying
-/// [`CancellationToken`] is also exposed through
-/// [`cancellation_token`](Self::cancellation_token) so a handler can hand it
-/// to the media layer, whose subprocess runners select on it and stop their
-/// child with a bounded `SIGTERM`→`SIGKILL` instead of relying on
-/// `kill_on_drop`.
+/// A cheap-to-clone, cooperative cancellation signal. Handlers poll [`is_cancelled`] or await
+/// [`cancelled`] in a `select!`; [`cancellation_token`] lets the media layer's subprocess runners
+/// stop children with a bounded `SIGTERM`→`SIGKILL` instead of `kill_on_drop`.
 #[derive(Clone, Debug)]
 pub struct CancelToken {
     token: CancellationToken,
 }
 
 impl CancelToken {
-    /// A fresh, not-yet-cancelled token.
     pub fn new() -> Self {
         Self {
             token: CancellationToken::new(),
@@ -29,18 +22,16 @@ impl CancelToken {
         self.token.cancel();
     }
 
-    /// Whether cancellation has been requested.
     pub fn is_cancelled(&self) -> bool {
         self.token.is_cancelled()
     }
 
-    /// A clone of the underlying token (the media layer's stop signal).
     pub fn cancellation_token(&self) -> CancellationToken {
         self.token.clone()
     }
 
-    /// Resolves once cancellation is requested. Awaiting a token that is never
-    /// cancelled is intentional for scheduled runs (they only end by returning).
+    /// Resolves once cancellation is requested; awaiting a token that is never cancelled is
+    /// intentional for scheduled runs, which only end by returning.
     pub async fn cancelled(&self) {
         self.token.cancelled().await;
     }

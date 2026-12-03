@@ -1,9 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-// ---------------------------------------------------------------------------
-// Provider configuration types
-// ---------------------------------------------------------------------------
-
 /// Per-library-type provider pipeline configuration.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct ProvidersConfig {
@@ -16,7 +12,6 @@ pub struct ProvidersConfig {
 }
 
 impl ProvidersConfig {
-    /// Apply environment variable overrides. Call after deserialization.
     pub fn finalize(&mut self) {
         self.apply_env_overrides();
     }
@@ -30,12 +25,9 @@ impl ProvidersConfig {
         for (name, env_key) in overrides {
             if let Ok(val) = std::env::var(env_key) {
                 for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
-                    // Materialize the default pipeline first: `effective` returns
-                    // `builtin_defaults` when the raw lists are empty, and the env
-                    // key must land on the providers the server actually builds.
-                    // Otherwise a bare `MARINER_PROVIDERS__TMDB__KEY` (no
-                    // mariner.toml) is applied to an empty list and silently
-                    // dropped when `effective` substitutes the defaults.
+                    // Materialize the default pipeline first, or a bare env key
+                    // lands on an empty list and is dropped when `effective`
+                    // substitutes the defaults.
                     let mut cfg = self.effective(&lt);
                     for entry in &mut cfg.match_providers {
                         if entry.name == *name {
@@ -54,8 +46,7 @@ impl ProvidersConfig {
         }
     }
 
-    /// Whether a named provider is enabled in its library-type pipeline
-    /// (defaults to `true` when the entry is unknown/absent).
+    /// Whether a named provider is enabled; unknown/absent defaults to `true`.
     pub fn provider_enabled(&self, name: &str) -> bool {
         use mariner_db::models::LibraryType;
         for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
@@ -67,9 +58,8 @@ impl ProvidersConfig {
         true
     }
 
-    /// Enable/disable a named provider across every library type.
-    /// Materializes the effective pipeline first (same reason as
-    /// `set_provider_key`).
+    /// Enable/disable a named provider across every library type, materializing
+    /// the effective pipeline first (same reason as `set_provider_key`).
     pub fn set_provider_enabled(&mut self, name: &str, enabled: bool) {
         use mariner_db::models::LibraryType;
         for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
@@ -89,9 +79,8 @@ impl ProvidersConfig {
         }
     }
 
-    /// The configured API key for a named provider (first non-empty across
-    /// library types), if any. Backs the editable `providers.<name>.key`
-    /// settings.
+    /// The first non-empty configured key for a named provider across library
+    /// types; backs the editable `providers.<name>.key` settings.
     pub fn provider_key(&self, name: &str) -> Option<String> {
         use mariner_db::models::LibraryType;
         for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
@@ -106,10 +95,8 @@ impl ProvidersConfig {
         None
     }
 
-    /// Set (or clear, with `None`) the API key for a named provider across
-    /// every library type. Materializes the effective pipeline first so a
-    /// default-only install lands the key on the providers it actually builds
-    /// (same reason as `apply_env_overrides`).
+    /// Set (or clear) the API key across every library type, materializing the
+    /// effective pipeline first (same reason as `apply_env_overrides`).
     pub fn set_provider_key(&mut self, name: &str, key: Option<String>) {
         use mariner_db::models::LibraryType;
         for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
@@ -129,7 +116,6 @@ impl ProvidersConfig {
         }
     }
 
-    /// Get the effective pipeline for a library type. Uses defaults if empty.
     pub fn effective(&self, lt: &mariner_db::models::LibraryType) -> LibraryProviderConfig {
         use mariner_db::models::LibraryType;
         let raw = match lt {
@@ -148,7 +134,6 @@ impl ProvidersConfig {
         }
     }
 
-    /// Hardcoded default provider pipelines.
     pub fn builtin_defaults(lt: mariner_db::models::LibraryType) -> LibraryProviderConfig {
         use mariner_db::models::LibraryType;
         let e = |name: &str| ProviderEntry {
@@ -179,7 +164,6 @@ impl ProvidersConfig {
     }
 }
 
-/// Provider configuration for a single library type.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct LibraryProviderConfig {
     #[serde(default)]
@@ -190,13 +174,11 @@ pub struct LibraryProviderConfig {
     pub artwork_fetchers: Vec<ProviderEntry>,
 }
 
-/// A single provider entry.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ProviderEntry {
     pub name: String,
-    /// Whether this provider is active in the pipeline. A disabled provider
-    /// stays in the config (so it can be re-enabled) but is never constructed.
-    /// Defaults to `true` for backward compatibility.
+    /// A disabled provider stays in config but is never constructed. Defaults
+    /// to `true` for backward compatibility.
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]

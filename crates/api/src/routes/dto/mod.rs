@@ -1,7 +1,5 @@
 //! Shared response DTOs for library and item endpoints.
-//!
-//! These are distinct from internal domain structs so that future schema
-//! changes to the database or domain model don't become API-breaking changes.
+//! Distinct from domain structs so schema changes never break the API.
 
 mod catalog;
 mod identity;

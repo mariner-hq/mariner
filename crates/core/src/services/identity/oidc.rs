@@ -1,16 +1,7 @@
 //! OIDC (OpenID Connect) service — SSO login via external identity providers.
 //!
-//! One business capability: discover the provider, build auth URLs, verify
-//! callbacks, and find-or-create local users. Session creation and
-//! cookie-setting reuse the existing `AuthService` + `set_cookie_header` flow.
-//!
-//! Design decisions:
-//! - Auto-provisioning: when enabled, valid OIDC users get a Mariner account
-//!   (standard role, zero libraries).
-//! - Role mapping: Mariner-side only — OIDC claims are not used for roles.
-//! - Password + OIDC coexist — a user can log in via either path.
-//! - CSRF validation is done in the HTTP handler (state param vs cookie), not
-//!   in the service — the service trusts the caller to have validated it.
+//! Discovery, auth-URL building, callback verification and find-or-create;
+//! CSRF state is validated in the HTTP handler, not here.
 
 use crate::config::OidcConfig;
 use crate::services::ServiceError;
@@ -26,14 +17,12 @@ use openidconnect::{
 };
 use sqlx::SqlitePool;
 
-/// Outcome of an OIDC callback verification.
 #[derive(Debug, Clone)]
 pub struct OidcCallbackResult {
     pub user: User,
     pub is_new_user: bool,
 }
 
-/// Manages the OIDC login flow.
 #[derive(Debug, Clone)]
 pub struct OidcService {
     pool: SqlitePool,
@@ -43,17 +32,14 @@ pub struct OidcService {
     client_secret: Option<ClientSecret>,
     redirect_uri: RedirectUrl,
     auto_provision: bool,
-    /// Shared HTTP client — reused across all OIDC requests.
     http_client: reqwest::Client,
 }
 
 impl OidcService {
-    /// Initialise by discovering the provider's metadata.
-    /// Returns `None` if OIDC is not configured. A provider that cannot be
-    /// reached at startup yields [`ServiceError::OidcDiscovery`] so the caller
-    /// can disable SSO rather than crash; permanent config errors (invalid
-    /// issuer URL, missing client_id, invalid redirect URI) are returned as
-    /// [`ServiceError::Repository`] with `InvalidFieldValue`.
+    /// Discover the provider's metadata; `None` when OIDC is unconfigured.
+    ///
+    /// An unreachable provider is [`ServiceError::OidcDiscovery`] (disable SSO
+    /// instead of crashing); bad config is a `Repository` error.
     pub async fn from_config(
         pool: SqlitePool,
         config: &OidcConfig,
@@ -70,9 +56,8 @@ impl OidcService {
             })
         })?;
 
-        // Fail fast on an empty client_id before any network call — otherwise
-        // the server boots with a "working" SSO whose auth URLs carry an empty
-        // client_id (broken login at runtime, not at startup).
+        // Fail fast on an empty client_id: otherwise the server boots with a
+        // "working" SSO whose auth URLs carry an empty client_id.
         let client_id = config
             .client_id
             .as_deref()
@@ -95,8 +80,7 @@ impl OidcService {
                 })
             })?;
 
-        // Discovery is a network round-trip to the IdP — a failure here is
-        // reported as transient (OidcDiscovery) rather than a config error.
+        // Discovery is a network round-trip; failure is transient, not config.
         let provider_metadata =
             CoreProviderMetadata::discover_async(issuer, &|r| async_http_client(&http_client, r))
                 .await
@@ -128,8 +112,7 @@ impl OidcService {
         }))
     }
 
-    /// Attach a WriteActor handle — OIDC identity linking writes go through
-    /// the actor. Called from `main.rs` after `AppState` construction.
+    /// Attach the WriteActor that identity-linking writes go through (called from `main.rs`).
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
@@ -141,7 +124,6 @@ impl OidcService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// Build the authorization URL. Returns (url, csrf_token, nonce).
     pub fn build_auth_url(&self) -> (String, CsrfToken, Nonce) {
         let auth_uri = self
             .provider_metadata
@@ -171,15 +153,15 @@ impl OidcService {
         (auth_url.to_string(), csrf_token, nonce)
     }
 
-    /// Verify the OIDC callback and find or create the local user.
-    /// The caller must validate CSRF (state param vs cookie) before calling.
+    /// Verify the callback and find or create the local user; the caller must
+    /// have validated CSRF (state vs cookie) already.
     pub async fn verify_callback(
         &self,
         code: String,
         nonce: Nonce,
     ) -> Result<OidcCallbackResult, ServiceError> {
-        // Clone owned values before any.await — the borrows must be 'static
-        // for Axum's Send-bound requirement on handler futures.
+        // Clone owned values before any `.await`: handler futures need 'static
+        // borrows for Axum's Send bound.
         let pool = self.pool.clone();
         let wa = self.wa()?.clone();
         let http = self.http_client.clone();
@@ -232,9 +214,8 @@ impl OidcService {
         let subject = claims.subject().to_string();
         let issuer = claims.issuer().to_string();
 
-        // Look up existing user by OIDC identity. Only UserNotFound means the
-        // identity is unregistered — any other error must propagate, not be
-        // treated as "no user" (that would auto-provision a duplicate).
+        // Only UserNotFound means unregistered; any other error must propagate,
+        // or auto-provisioning would create a duplicate.
         match user::find_by_oidc(&pool, &issuer, &subject).await {
             Ok(user) => {
                 return Ok(OidcCallbackResult {
@@ -246,7 +227,6 @@ impl OidcService {
             Err(e) => return Err(ServiceError::Repository(e)),
         }
 
-        // Auto-provision a new user if enabled.
         if auto_provision {
             let now = util::now_secs()?;
 
@@ -262,11 +242,9 @@ impl OidcService {
                 })
                 .unwrap_or_else(|| format!("oidc_{}", subject_suffix(&subject)));
 
-            // TODO: extract display_name from claims.name — the
-            // LocalizedClaim API requires non-trivial locale-aware extraction.
+            // TODO: display_name needs locale-aware extraction from claims.name.
             let display_name: Option<String> = None;
 
-            // Handle username collision.
             let final_username = match user::find_by_username(&pool, &username).await {
                 Ok(_) => format!("{}_{}", username, subject_suffix(&subject)),
                 Err(_) => username,
@@ -306,11 +284,8 @@ impl OidcService {
     }
 }
 
-/// Async HTTP client for the openidconnect crate — reuses a shared reqwest::Client.
-/// First up-to-8 *characters* of `s`, used to derive stable suffixes from the
-/// OIDC `sub` claim. A byte-indexed slice (`s[..s.len.min(8)]`) would panic
-/// on a multibyte UTF-8 boundary — OIDC Core does not restrict `sub` to ASCII,
-/// and a custom/enterprise IdP can emit any Unicode string.
+/// First up-to-8 *characters* of `s`, used for stable suffixes from the OIDC `sub`
+/// claim. A byte slice would panic mid-character: `sub` is not restricted to ASCII.
 fn subject_suffix(s: &str) -> String {
     s.chars().take(8).collect()
 }
@@ -354,8 +329,7 @@ async fn async_http_client(
 mod tests {
     use super::*;
 
-    /// A discovery document that would be returned by a real OIDC provider.
-    /// Used by tests to construct a service without network calls.
+    /// A discovery document as a real provider would return it; lets tests avoid network calls.
     const STUB_DISCOVERY: &str = r#"{
         "issuer": "https://example.com",
         "authorization_endpoint": "https://example.com/auth",
@@ -420,7 +394,6 @@ mod tests {
 
         let user = crate::test_support::seed_user(&db.handle, "oidcuser", false).await;
 
-        // Link OIDC identity.
         mariner_db::models::user::link_oidc(
             &db.handle,
             user.id.clone(),
@@ -430,7 +403,6 @@ mod tests {
         .await
         .expect("link oidc");
 
-        // Find by OIDC identity.
         let found =
             mariner_db::models::user::find_by_oidc(&db.pool, "https://example.com", "subject-123")
                 .await
@@ -474,8 +446,7 @@ mod tests {
 
     #[test]
     fn subject_suffix_handles_multibyte_utf8_without_panicking() {
-        // Regression: the old byte slice (`subject[..len.min(8)]`) panicked
-        // mid-character on multibyte subjects; the suffix must be char-based.
+        // A byte slice panics mid-character on multibyte subjects; stay char-based.
         assert_eq!(subject_suffix("用户-12345678"), "用户-12345");
         assert_eq!(subject_suffix("plain-ascii-subject"), "plain-as");
         assert_eq!(subject_suffix("a"), "a");
@@ -494,8 +465,7 @@ mod tests {
             .await
             .expect_err("client_id is required when issuer_url is set");
 
-        // The check happens before any network call, so this never hits the
-        // network.
+        // Checked before any network call, so this test never goes online.
         let ServiceError::Repository(mariner_db::models::ModelError::InvalidFieldValue {
             field_name,
             ..

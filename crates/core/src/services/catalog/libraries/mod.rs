@@ -1,5 +1,4 @@
-//! Library lifecycle services: library CRUD/onboarding and per-library mount
-//! health.
+//! Library lifecycle services: library CRUD/onboarding and per-library mount health.
 
 pub mod library;
 pub mod mount_health;

@@ -1,8 +1,5 @@
-//! Admin scheduled-task management.
-//!
-//! The generic scheduler engine's CRUD surface: list tasks, edit their
-//! schedule/enabled flag, run one now, delete one, and discover the registered
-//! kinds. Admin-only.
+//! Admin-only CRUD for the generic scheduler: list tasks, edit their
+//! schedule/enabled flag, run one now, delete one, and discover task kinds.
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;

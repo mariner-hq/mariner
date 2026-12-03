@@ -1,12 +1,8 @@
 //! Runtime config store — the DB-override layer of the configuration system.
 //!
-//! Holds the effective [`Config`] behind an `RwLock` plus the provenance
-//! snapshots needed to answer "where does this value come from?". Services
-//! hold an `Arc<ConfigStore>` and read values at the moment of use, so hot
-//! settings apply immediately without a restart.
-//!
-//! The lock is a std `RwLock` and is never held across an await — reads are
-//! tiny JSON extractions.
+//! Services hold an `Arc<ConfigStore>` and read a value at the moment of use, so
+//! a hot setting applies without a restart. The std `RwLock` is never held across
+//! an await; reads are tiny JSON extractions.
 
 use crate::config::{Config, ConfigError, EDITABLE_SETTINGS, SettingDef, find_setting_def};
 use mariner_db::models::app_setting::AppSetting;
@@ -14,14 +10,12 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-/// Adapter exposing the config store's hot `u32` overrides to the media
-/// layer, so `mariner-media` needs no knowledge of the store.
+/// Adapter exposing the store's hot `u32` overrides to the media layer.
 pub struct TrickplayConfigOverrides {
     store: Arc<ConfigStore>,
 }
 
 impl TrickplayConfigOverrides {
-    /// Wrap a config store as a trickplay override source.
     pub fn new(store: Arc<ConfigStore>) -> Self {
         Self { store }
     }
@@ -34,38 +28,25 @@ impl mariner_media::trickplay::TrickplayOverrideSource for TrickplayConfigOverri
     }
 }
 
-/// Where the effective value of a setting came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    /// No file value, no env var, no DB override — the built-in default.
     Default,
-    /// Set in `mariner.toml` (or the explicit config file).
     File,
-    /// Set via a `MARINER_*` environment variable.
     Env,
-    /// Overridden at runtime via the admin settings API.
     Db,
 }
 
-/// The hot side-effect hook: runs after a hot setting is applied. Today only
-/// the binary's tracing reload uses it (keeps subscriber types out of
-/// core).
 type ApplyHook = dyn Fn(&SettingDef, &Value) + Send + Sync;
 
 /// Runtime-editable configuration with provenance and hot/restart semantics.
 #[derive(Clone)]
 pub struct ConfigStore {
-    /// Effective config: defaults + file + env + DB overrides.
     inner: Arc<RwLock<Config>>,
     /// Defaults + file + env — before the DB layer (provenance baseline).
     base: Arc<Config>,
-    /// Built-in defaults (provenance baseline).
     defaults: Arc<Config>,
-    /// Persisted overrides by key.
     db_overrides: Arc<RwLock<HashMap<String, AppSetting>>>,
-    /// Side-effect hook for hot settings (today: the tracing reload for
-    /// `log_level`). Injected by the binary crate — keeps tracing-subscriber
-    /// types out of core.
+    /// Hot-setting hook, injected by the binary so tracing types stay out of core.
     on_apply: Arc<RwLock<Option<Arc<ApplyHook>>>>,
 }
 
@@ -81,9 +62,8 @@ impl std::fmt::Debug for ConfigStore {
     }
 }
 
-/// Recover a poisoned read lock. A poisoned lock means some thread panicked
-/// while holding it — the value itself is still intact (`into_inner`), so we
-/// log loudly and continue instead of panicking the request thread.
+/// Recover a poisoned read lock: the value is still intact, so log and continue
+/// instead of panicking the request thread.
 fn read_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
     lock.read().unwrap_or_else(|poisoned| {
         tracing::error!("config store read lock poisoned — recovering");
@@ -100,10 +80,8 @@ fn write_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
 }
 
 impl ConfigStore {
-    /// Build the store from the fully-resolved config.
-    ///
-    /// `config` is the effective config (DB overrides already applied);
-    /// `base` is config before the DB layer; `defaults` is `Config::default`.
+    /// Build the store from the fully-resolved config: `config` is effective (DB
+    /// overrides applied), `base` is pre-DB, `defaults` is `Config::default`.
     pub fn new(
         config: Config,
         base: Config,
@@ -119,21 +97,16 @@ impl ConfigStore {
         }
     }
 
-    /// The effective config — a snapshot for construction-time copies.
     pub fn effective(&self) -> Config {
         read_lock(&self.inner).clone()
     }
 
-    /// The current JSON value of an editable setting.
     pub fn get(&self, def: &SettingDef) -> Value {
         read_lock(&self.inner).get_setting(def)
     }
 
-    /// Set an editable setting: validate → apply in memory → record the
-    /// override → run the hot side-effect hook.
-    ///
-    /// The caller persists the DB row; this only mutates the in-memory state
-    /// and fires the hook (the settings service does both).
+    /// Set an editable setting: validate → apply in memory → record the override →
+    /// run the hot hook. The caller persists the DB row.
     pub fn set(&self, def: &SettingDef, value: &Value) -> Result<(), ConfigError> {
         write_lock(&self.inner).set_setting(def, value)?;
         write_lock(&self.db_overrides).insert(
@@ -141,9 +114,7 @@ impl ConfigStore {
             AppSetting {
                 key: def.key.to_owned(),
                 value: value.to_string(),
-                // Propagate a clock failure rather than writing a silent
-                // epoch-0 "last updated 1970" row (the settings service
-                // propagates the same error before this point).
+                // Propagate a clock failure rather than writing a silent epoch-0 row.
                 updated_at: crate::util::now_secs().map_err(|e| {
                     ConfigError::InvalidConfig(format!(
                         "system clock unavailable while applying setting: {e}"
@@ -157,11 +128,9 @@ impl ConfigStore {
         Ok(())
     }
 
-    /// Remove a DB override and restore the file/env/default value.
     pub fn reset(&self, def: &SettingDef) {
         let mut overrides = write_lock(&self.db_overrides);
         overrides.remove(def.key);
-        // Rebuild the effective config from base + the remaining overrides.
         let mut config = self.base.as_ref().clone();
         for (key, setting) in overrides.iter() {
             if let Some(d) = find_setting_def(key) {
@@ -178,9 +147,8 @@ impl ConfigStore {
             }
         }
         *write_lock(&self.inner) = config;
-        // Fire the hot side-effect hook with the restored value — a reset
-        // must re-apply at the injection point exactly like a set (e.g. the
-        // log-level tracing reload), or the store and the runtime diverge.
+        // Fire the hook with the restored value: a reset must re-apply at the injection
+        // point exactly like a set, or the store and the runtime diverge.
         if let Some(hook) = read_lock(&self.on_apply).clone() {
             hook(def, &self.get(def));
         }
@@ -232,9 +200,8 @@ mod tests {
 
     #[test]
     fn source_is_default_when_nothing_set() {
-        // source checks the setting's env var; hold the lock and clear the
-        // relevant vars so a concurrent config test can't pollute this read
-        // (Env has priority over File/Default in the provenance order).
+        // Hold the lock and clear the setting's env var so a concurrent config test
+        // can't pollute this read (Env outranks File/Default).
         let _guard = crate::config::ENV_LOCK.lock().unwrap();
         // SAFETY: ENV_LOCK is held for this test and serializes env access;
         // no other test reads or writes these variables concurrently.
@@ -354,7 +321,6 @@ mod tests {
                 .set(def("log_level"), &serde_json::json!("loud"))
                 .is_err()
         );
-        // A valid set lands in the effective config + override map.
         store
             .set(def("downloads.ttl_seconds"), &serde_json::json!(0))
             .expect("0 disables cleanup");
@@ -382,7 +348,6 @@ mod tests {
     #[test]
     fn reset_fires_on_apply_hook_with_the_restored_value() {
         let store = store_from(Config::default());
-        // A non-hot-looking path: capture every (def, value) the hook sees.
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen2 = seen.clone();
         store.set_on_apply(Arc::new(move |def, value| {

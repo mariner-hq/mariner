@@ -1,6 +1,5 @@
-//! Middleware — extractors and layers that sit between the HTTP layer and
-//! handlers. Handlers rely on these extractors rather than inventing their
-//! own auth checks.
+//! Middleware — extractors and layers between the HTTP layer and handlers;
+//! handlers rely on these rather than inventing their own auth checks.
 
 pub mod auth;
 pub mod forwarded;

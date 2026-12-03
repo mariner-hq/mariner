@@ -1,21 +1,8 @@
 //! OTLP trace export, compiled only with the `telemetry` feature.
 //!
-//! This module owns the process-wide OpenTelemetry tracer provider. The
-//! binary builds it once at startup ([`Telemetry::init`]), wraps it in a
-//! `tracing_opentelemetry` layer, and drops it last so the batch processor
-//! flushes what is queued.
-//!
-//! The exporter is deliberately boring:
-//!
-//! - **Bounded:** the batch processor queue and batch size are fixed constants
-//!   (see [`BATCH_QUEUE_SIZE`]), so a slow or missing collector can only drop
-//!   spans, never grow a buffer without limit.
-//! - **Off in the default build:** the whole module is feature-gated and the
-//!   OTel crates are optional dependencies, so a default build neither
-//!   compiles nor links them.
-//! - **No secrets:** the provider only carries the resource service name; span
-//!   attributes are populated by the instrumentation site (the HTTP request
-//!   span sets method/route/status — never headers, cookies, or tokens).
+//! The binary builds the process-wide provider once at startup and drops it last so
+//! the batch processor flushes. The batch queue is bounded, so a slow collector can
+//! only drop spans; the resource carries only the service name (never secrets).
 
 use std::time::Duration;
 
@@ -28,49 +15,38 @@ use opentelemetry_sdk::trace::{
 
 use crate::config::TelemetryConfig;
 
-/// Maximum number of spans buffered before the batch processor starts dropping.
-///
-/// A bounded queue is a hard requirement: a collector that is down must not
-/// let span memory track request volume. 1024 spans is several seconds of
-/// traffic at the request rates this server handles.
+/// Max spans buffered before the batch processor drops — a hard bound so a down
+/// collector cannot make span memory track request volume. 1024 is several seconds
+/// of traffic at this server's request rates.
 pub const BATCH_QUEUE_SIZE: usize = 1024;
 
-/// Maximum spans per OTLP export request.
+/// Max spans per OTLP export request.
 pub const BATCH_EXPORT_SIZE: usize = 256;
 
-/// How often the batch processor wakes up to export a pending batch.
 pub const BATCH_SCHEDULED_DELAY: Duration = Duration::from_secs(5);
 
-/// Timeout for one OTLP export request, including connect and response.
 pub const EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Timeout for flushing queued spans at shutdown.
 pub const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Failure to construct the OTLP pipeline at startup.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum TelemetryError {
-    /// The OTLP HTTP exporter rejected its configuration.
     #[error("failed to build the OTLP span exporter: {detail}")]
     Exporter { detail: String },
 }
 
-/// The process-wide tracer provider plus the tracer used by the subscriber.
-///
-/// Dropping the value shuts the provider down (with [`SHUTDOWN_TIMEOUT`]),
-/// which flushes the batch processor. Keep it alive for the whole process.
+/// The process-wide tracer provider plus its tracer. Dropping it shuts the provider
+/// down (flushing the batch processor), so keep it alive for the whole process.
 pub struct Telemetry {
     provider: SdkTracerProvider,
     tracer: SdkTracer,
 }
 
 impl Telemetry {
-    /// Build the exporter/provider when telemetry is enabled.
-    ///
-    /// Returns `Ok(None)` when `config.enabled` is `false`: the feature being
-    /// compiled in must not create a thread, a queue, or a provider unless the
-    /// operator asked for export.
+    /// `Ok(None)` when `config.enabled` is `false`: merely compiling the feature in
+    /// must not create a thread, a queue, or a provider.
     pub fn init(config: &TelemetryConfig) -> Result<Option<Self>, TelemetryError> {
         if !config.enabled {
             return Ok(None);
@@ -109,15 +85,13 @@ impl Telemetry {
         Ok(Some(Self { provider, tracer }))
     }
 
-    /// A clone of the tracer to hand to the tracing subscriber layer.
+    /// Clone of the tracer for the tracing subscriber layer.
     pub fn tracer(&self) -> SdkTracer {
         self.tracer.clone()
     }
 
-    /// Flush every queued span. Returns `false` on an export failure.
-    ///
-    /// Used by tests and by an explicit shutdown path; dropping the value does
-    /// the same thing with a timeout.
+    /// Flush every queued span. Returns `false` on an export failure; dropping the
+    /// value does the same with a timeout.
     pub fn force_flush(&self) -> bool {
         self.provider.force_flush().is_ok()
     }
@@ -131,16 +105,12 @@ impl Drop for Telemetry {
     }
 }
 
-/// Parent-based sampler for a configured root-trace ratio.
-///
-/// Parent-based is the only sane default for a server: an inbound
-/// `traceparent` that was already sampled (or not) keeps its decision, so a
-/// remote client cannot get its trace cut in half by our local ratio. Only
-/// root traces use the ratio.
+/// Parent-based sampler for a configured root-trace ratio: an inbound traceparent
+/// keeps its sampled/unsampled decision, so a client's trace is never cut in half by
+/// our local ratio. Only root traces use the ratio.
 fn parent_based_sampler(sample_ratio: f64) -> Sampler {
-    // Config validation rejects out-of-range and non-finite values; this
-    // guard keeps the invariant local so a future caller cannot build a
-    // degenerate sampler.
+    // Config validation already rejects out-of-range values; this guard keeps the
+    // invariant local so a future caller cannot build a degenerate sampler.
     let ratio = if sample_ratio.is_finite() {
         sample_ratio.clamp(0.0, 1.0)
     } else {
@@ -221,8 +191,8 @@ mod tests {
 
     #[test]
     fn fractional_ratio_stays_within_the_trace_id_band() {
-        // 0.5 is not deterministic per trace id, but it must never panic and
-        // must yield a real decision.
+        // 0.5 is not deterministic per trace id, but it must never panic and must
+        // yield a real decision.
         let sampler = parent_based_sampler(0.5);
         let result = decision(&sampler, None);
         assert!(matches!(
@@ -233,8 +203,8 @@ mod tests {
 
     #[test]
     fn parent_decision_wins_over_the_root_ratio() {
-        // A sampled inbound trace is kept even at ratio 0 (the client asked
-        // for it), and an unsampled one is dropped even at ratio 1.
+        // A sampled inbound trace is kept even at ratio 0, and an unsampled one is
+        // dropped even at ratio 1.
         assert_eq!(
             decision(&parent_based_sampler(0.0), Some(&sampled_parent())),
             SamplingDecision::RecordAndSample
@@ -275,9 +245,8 @@ mod tests {
 
     #[test]
     fn enabled_config_builds_an_exporter_and_flushes() {
-        // No collector runs in CI: the exporter is constructed but never sends
-        // a span, so the assertion is that construction succeeds and an empty
-        // flush is clean. (An empty batch does not touch the network.)
+        // No collector runs in CI: an empty flush touches no network, so this only
+        // proves construction succeeds and the flush is clean.
         let config = TelemetryConfig {
             enabled: true,
             otlp_endpoint: "http://127.0.0.1:4318/v1/traces".to_owned(),

@@ -1,27 +1,10 @@
-//! Home service — the home-feed read model.
+//! Home service — the home-feed read model: everything the home page renders, composed in
+//! one round trip so the handler only maps the domain snapshot onto DTOs.
 //!
-//! One business capability: composing everything the home page renders into a
-//! single round trip. It is where the "only presentable content" curation
-//! rules live: the
-//! handler below it only maps the composed domain snapshot onto DTOs.
-//!
-//! Rules enforced here:
-//! - **Recently added rows** (one per library the viewer can see, never capped
-//!   to the first three) contain only entries with metadata AND art; a poster
-//!   is sufficient for rows.
-//! - **Featured** (the hero) contains only entries with metadata, a poster AND
-//!   a backdrop — a full-bleed hero needs landscape art.
-//! - **Continue-watching**, **up-next** and **favorites** are user-action lists:
-//!   they are not artwork-filtered (an in-progress item without art must stay
-//!   resumable; the episode → season → show poster fallback is resolved later at
-//!   the DTO layer). They ARE filtered by metadata presence, though — a fully
-//!   missing item is hidden everywhere.
-//! - **Up next** is omitted entirely when the viewer has finished nothing.
-//!
-//! The composition deliberately spans several capability services — library,
-//! browse, playback, favorites — because the feed is a read-model aggregate of
-//! them, never a new source of truth. Each underlying query stays owned by its
-//! own service.
+//! Curation rules live here: rows need metadata and art (a poster suffices), the featured
+//! hero needs a backdrop too, and the user-action rails (continue-watching, up next,
+//! favorites) are metadata-filtered but never art-filtered so an in-progress item stays
+//! resumable. Up next is omitted when the viewer has finished nothing.
 
 use std::collections::HashMap;
 
@@ -40,84 +23,57 @@ use sqlx::SqlitePool;
 
 use super::home_ordering::{RankInput, rank};
 
-/// Entries fetched per library before the artwork filter — the rows want ≤
-/// [`ROW_LIMIT`] with art and the featured union needs backdrops on top, so
-/// the scan deliberately over-fetches a little (the poster rule usually
-/// passes far more than the cap).
+/// Entries fetched per library before the artwork filter: rows want ≤ [`ROW_LIMIT`] with
+/// art and the featured union needs backdrops on top, so the scan over-fetches.
 const ROW_SCAN: i64 = 24;
 /// Per-library "recently added" row cap after filtering.
 const ROW_LIMIT: usize = 8;
-/// Featured (hero) slide cap.
 const FEATURED_LIMIT: usize = 6;
-/// Home favorites-rail cap — the rail is a slice; the /favorites page stays
-/// fully paginated on its own endpoint.
+/// Home favorites-rail cap; the /favorites page paginates on its own endpoint.
 const FAVORITES_LIMIT: i64 = 12;
 
-/// One library's "recently added" home row — the library plus its newest
-/// presentable entries. Empty rows are omitted from the feed entirely.
+/// One library's "recently added" row; empty rows are omitted from the feed.
 pub struct HomeRow {
-    /// The library this row belongs to (its name titles the row in the UI).
     pub library: LibraryWithCount,
-    /// The library's newest presentable entries (metadata + art), newest
-    /// first, capped at [`ROW_LIMIT`].
+    /// Newest first, metadata + art only, capped at [`ROW_LIMIT`].
     pub recently_added: Vec<LibraryItem>,
 }
 
-/// The composed home feed — every section the home page renders, as domain
-/// entries, plus the resolved artwork for its flat rails. The HTTP layer only
-/// maps this onto DTOs.
 pub struct HomeFeed {
-    /// Every library the viewer can access. Drives the role-aware empty
-    /// states and tells the UI whether a library exists but has nothing
-    /// presentable yet.
+    /// Every library the viewer can access, for role-aware empty states.
     pub libraries: Vec<LibraryWithCount>,
-    /// One recently-added row per library with presentable content.
     pub rows: Vec<HomeRow>,
-    /// Featured (hero) entries — ordered by the viewer's home-ordering policy
-    /// only, capped at [`FEATURED_LIMIT`].
+    /// Hero entries, ordered by the viewer's home-ordering policy, capped at [`FEATURED_LIMIT`].
     pub featured: Vec<LibraryItem>,
-    /// In-progress items in resume order (most recent first). Never
-    /// artwork-filtered (user action). Pairs with [`HomeFeed::continue_states`]
-    /// by item id.
+    /// In-progress items in resume order; never artwork-filtered. Pairs with
+    /// [`HomeFeed::continue_states`] by item id.
     pub continue_watching: Vec<EnrichedItem>,
-    /// The saved resume state per in-progress item — matched to
-    /// [`HomeFeed::continue_watching`] by id, never by position.
+    /// Saved resume state per item id, never by position.
     pub continue_states: HashMap<ItemId, PlaybackState>,
-    /// The `(show_title, season_number)` anchor per continue-watching episode,
-    /// so the card labels it with the show instead of a bare episode title.
+    /// (show title, season) per continue-watching episode, so its card shows the show name.
     pub continue_context: HashMap<ItemId, (String, i64)>,
-    /// The viewer's favorites, newest first, capped at [`FAVORITES_LIMIT`].
-    /// Never artwork-filtered (user action).
+    /// The viewer's favorites, newest first, capped at [`FAVORITES_LIMIT`]; never artwork-filtered.
     pub favorites: Vec<EnrichedItem>,
-    /// Up next — the episode to play next for shows the viewer has finished
-    /// at least one episode of, most recently progressed show first, each with
-    /// the show context its card labels it with. Never artwork-filtered (user
-    /// action).
+    /// Next episode per show the viewer has finished at least one of, most recently
+    /// progressed first; never artwork-filtered.
     pub up_next: Vec<UpNextEntry>,
-    /// Episode → season → show poster fallback per flat rail, keyed by item id,
-    /// so each rail ships fully self-contained.
+    /// Episode → season → show poster fallback per flat rail, so each rail is self-contained.
     pub artwork: HomeArtwork,
 }
 
-/// The resolved artwork for the home feed's flat item lists — one map per rail.
 pub struct HomeArtwork {
     pub continue_watching: HashMap<ItemId, EpisodeArtSource>,
     pub up_next: HashMap<ItemId, EpisodeArtSource>,
     pub favorites: HashMap<ItemId, EpisodeArtSource>,
 }
 
-/// One up-next recommendation: the episode plus the context that labels it.
 pub struct UpNextEntry {
-    /// The episode to play next.
     pub item: EnrichedItem,
-    /// The show the episode belongs to.
     pub show_title: String,
-    /// The episode's season number.
     pub season_number: i64,
 }
 
-/// Home-feed composition: aggregates the library/browse/playback/favorites
-/// read paths into the one snapshot the home endpoint serves.
+/// Aggregates the library/browse/playback/favorites read paths into the home snapshot.
 #[derive(Clone)]
 pub struct HomeService {
     library: LibraryService,
@@ -125,12 +81,10 @@ pub struct HomeService {
     item: ItemService,
     playback: PlaybackService,
     favorite: FavoriteService,
-    /// The profile-preference lookup reads from here directly (the composed
-    /// services keep their pools private).
+    /// The preference lookup reads from here directly; composed services keep pools private.
     pool: SqlitePool,
 }
 
-/// How the discovery surfaces are ordered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HomeOrderingChoice {
     /// Deterministic cold-start rank (quality + popularity + recency + diversity).
@@ -139,8 +93,7 @@ enum HomeOrderingChoice {
     Recent,
 }
 
-/// The default declared by the preference registry — the single source of
-/// truth for it. Never hardcode a second default here.
+/// The preference registry owns the default; never hardcode a second one here.
 fn default_home_ordering() -> String {
     crate::profile::preferences::find_preference_def(crate::profile::preferences::HOME_ORDERING_KEY)
         .map(crate::profile::preferences::default_value)
@@ -156,7 +109,6 @@ fn ordering_from(value: Option<&str>) -> HomeOrderingChoice {
 }
 
 impl HomeService {
-    /// Create the home service over the capability services it composes.
     pub fn new(
         pool: SqlitePool,
         library: LibraryService,
@@ -175,8 +127,7 @@ impl HomeService {
         }
     }
 
-    /// The viewer profile's home-ordering choice, defaulting to the preference
-    /// registry's default.
+    /// The viewer profile's ordering choice, defaulting to the preference registry's default.
     async fn ordering_choice(&self, user_id: &UserId) -> HomeOrderingChoice {
         let profile = match profile::find_by_user_id(&self.pool, user_id.clone()).await {
             Ok(profile) => profile,
@@ -207,9 +158,8 @@ impl HomeService {
 
     /// Compose the full home feed for a viewer.
     ///
-    /// Every rail is scoped by the same `Viewer` the browse surfaces use — the
-    /// parental ceiling and the library grants — so the home screen can
-    /// never show a card the corresponding listing would hide.
+    /// Every rail is scoped by the same `Viewer` (parental ceiling + library grants) as the
+    /// browse surfaces, so home can never show a card the listing would hide.
     pub async fn compose(&self, viewer: &Viewer) -> Result<HomeFeed, ServiceError> {
         let user_id =
             viewer
@@ -221,12 +171,10 @@ impl HomeService {
         let is_admin = viewer.is_admin;
         let restriction = viewer.restriction();
 
-        // Libraries the viewer can see — the rows iterate every one of them.
         let libraries = self.library.list_all(is_admin, &user_id).await?;
 
-        // Per-library recently added rows + the featured union, from one scan
-        // of each library. Filtering happens on the domain entries first, so
-        // the caller only ever maps entries that will be served.
+        // Rows and the featured union come from one scan per library; filtering domain
+        // entries first means the caller only maps what will be served.
         let mut rows: Vec<HomeRow> = Vec::with_capacity(libraries.len());
         let mut featured_pool: Vec<LibraryItem> = Vec::new();
         for with_count in &libraries {
@@ -266,9 +214,8 @@ impl HomeService {
             );
         }
 
-        // Featured: the best entries across every library that carry metadata
-        // + poster + backdrop, ordered by the viewer profile's chosen policy
-        // (smart cold-start rank, or plain newest-first).
+        // Featured: metadata + poster + backdrop across every library, ordered by the
+        // viewer profile's policy (smart cold-start rank, or plain newest-first).
         let featured: Vec<LibraryItem> = match self.ordering_choice(&user_id).await {
             HomeOrderingChoice::Recent => {
                 let mut newest = featured_pool;
@@ -288,9 +235,8 @@ impl HomeService {
             }
         };
 
-        // Continue-watching — same join semantics as /continue-watching
-        // (states to items by id, never by position; ids that no longer
-        // resolve are dropped when the caller pairs them).
+        // Same join semantics as /continue-watching: states pair to items by id, never by
+        // position, and ids that no longer resolve are dropped.
         let states = self
             .playback
             .continue_watching(user_id.clone(), is_admin, restriction)
@@ -313,8 +259,8 @@ impl HomeService {
             .map(|state| (state.media_item_id.clone(), state))
             .collect();
 
-        // Up next — the playback service owns the sequence walk; this composer
-        // enriches the recommendations and pairs each with its show context.
+        // The playback service owns the sequence walk; this composer only enriches and
+        // labels each recommendation.
         let recommendations = self
             .playback
             .up_next(user_id.clone(), is_admin, restriction)
@@ -342,11 +288,11 @@ impl HomeService {
             })
             .collect();
 
-        // Favorites rail — the same service, viewer, and gating as /favorites.
+        // The same service, viewer and gating as /favorites.
         let favorites = self.favorite.list(viewer, 0, FAVORITES_LIMIT).await?.items;
 
-        // Resolve each flat rail's episode → season → show poster fallback in one
-        // batched pass per rail, so the response needs no follow-up requests.
+        // Resolve each rail's episode → season → show poster fallback in one batched pass
+        // per rail, so the response needs no follow-up requests.
         let continue_context = self
             .item
             .resolve_episode_show_context(&continue_watching)
@@ -380,11 +326,8 @@ impl HomeService {
     }
 }
 
-/// Whether a library entry may surface on a curated home surface.
-/// `require_backdrop` is the featured (hero) rule — a full-bleed hero needs
-/// landscape art; rows only need any art. Applied on the domain rows BEFORE
-/// the DTO layer, so un-presentable entries never pay for their DTOs and the
-/// response only ever contains what the UI will render.
+/// Whether an entry may surface: `require_backdrop` is the featured hero rule, rows accept
+/// any art. Applied before the DTO layer so un-presentable entries never pay for DTOs.
 fn entry_presentable(entry: &LibraryItem, require_backdrop: bool) -> bool {
     let has_art = |poster: &Option<String>, backdrop: &Option<String>| match require_backdrop {
         false => poster.is_some() || backdrop.is_some(),
@@ -405,8 +348,7 @@ fn entry_presentable(entry: &LibraryItem, require_backdrop: bool) -> bool {
     }
 }
 
-/// The cold-start ranking inputs for one domain entry — its normalized scores,
-/// recency, and library (the diversity key).
+/// The cold-start ranking inputs for one entry; the library is the diversity key.
 fn entry_rank_input(entry: &LibraryItem) -> RankInput {
     match entry {
         LibraryItem::Movie(item) | LibraryItem::Music(item) => RankInput {

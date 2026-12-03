@@ -1,8 +1,6 @@
-//! Activity-feed endpoint.
-//!
-//! `GET /api/v1/activity-feed` returns the persisted log of recent domain
-//! events, newest first, paginated. History for clients that connected to
-//! the live SSE stream (`/api/v1/events`) after the event happened.
+//! Activity-feed endpoint: `GET /api/v1/activity-feed` returns the persisted log
+//! of recent domain events, newest first, paginated — history for clients that
+//! connected to the live SSE stream after an event happened.
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
@@ -44,8 +42,8 @@ async fn list_activity(
     auth: AuthUser,
     Query(query): Query<ActivityFeedQuery>,
 ) -> Result<Json<ActivityFeedResponse>, ApiError> {
-    //  standard users see only their own activity; admins see
-    // everything (including system events).
+    // Standard users see only their own activity; admins see everything,
+    // including system events.
     let viewer = if auth.is_admin() {
         None
     } else {
@@ -113,7 +111,6 @@ mod tests {
             })
             .await;
 
-        // Wait for the background worker to persist.
         sub.flush().await;
 
         let res = app
@@ -159,10 +156,8 @@ mod tests {
                 .await;
         }
 
-        // Wait for the background worker to persist.
         sub.flush().await;
 
-        // Page 0 with per_page=2: newest two entries.
         let res = app
             .clone()
             .oneshot(

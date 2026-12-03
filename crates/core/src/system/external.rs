@@ -1,34 +1,25 @@
-//! Runtime external-dependency checks.
+//! Runtime external-dependency checks. The single-binary distribution does not
+//! vendor ffmpeg/ffprobe: a GPL build would clash with Mariner's MIT/Apache-2.0
+//! license, so they are a required separate install resolved from `PATH` (the
+//! Docker image does bundle them — see `docs/deployment.md`).
 //!
-//! The single-binary distribution does **not** vendor ffmpeg/ffprobe: a GPL
-//! ffmpeg build would be incompatible with Mariner's MIT/Apache-2.0 dual
-//! license, and maintaining a custom LGPL-only build is a real ongoing cost.
-//! They are instead a *required separate install* resolved from `PATH` at
-//! runtime — the deliberate split vs the Docker image, which bundles them.
-//! See `docs/deployment.md`.
-//!
-//! [`check_external_tools`] runs once at startup so a machine missing ffmpeg
-//! fails with a single plain-language message instead of panicking later or
-//! surfacing a cryptic subprocess error on the first probe/transcode/subtitle
-//! request.
+//! [`check_external_tools`] runs once at startup so a missing ffmpeg fails with one
+//! plain-language message instead of a cryptic subprocess error on first use.
 
 use std::env;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use thiserror::Error;
 
-/// The external executables Mariner shells out to at runtime:
-///
-/// | Tool | Used by |
-/// |---|---|
-/// | `ffmpeg` | software transcoding, subtitle extraction + WebVTT conversion, HLS segmentation, trickplay sprite generation |
-/// | `ffprobe` | technical probing, embedded-subtitle discovery |
+/// The external executables Mariner shells out to: `ffmpeg` for transcoding,
+/// subtitle conversion, HLS, and trickplay; `ffprobe` for probing and embedded
+/// subtitle discovery.
 pub const REQUIRED_EXTERNAL_TOOLS: &[&str] = &["ffmpeg", "ffprobe"];
 
 /// One or more required external tools are missing from `PATH`.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub struct ExternalToolsError {
-    /// The names of the tools that could not be found on `PATH`.
+    /// The tool names that could not be found, e.g. `["ffmpeg"]`.
     pub missing: Vec<String>,
 }
 
@@ -44,16 +35,13 @@ impl std::fmt::Display for ExternalToolsError {
 }
 
 /// Check the current process `PATH` for every tool in [`REQUIRED_EXTERNAL_TOOLS`].
-///
-/// Returns [`ExternalToolsError`] listing **every** missing tool so the
-/// startup message can name them all at once.
+/// Every missing tool is listed so the startup message can name them all at once.
 pub fn check_external_tools() -> Result<(), ExternalToolsError> {
     check_external_tools_in(env::var_os("PATH").as_deref())
 }
 
-/// Same as [`check_external_tools`] with an explicit `PATH` value — injectable
-/// for tests (and used by the release smoke test to prove the missing-ffmpeg
-/// startup path).
+/// Same as [`check_external_tools`] with an explicit `PATH` — injectable for tests,
+/// and used by the release smoke test to prove the missing-ffmpeg startup path.
 pub fn check_external_tools_in(path_var: Option<&OsStr>) -> Result<(), ExternalToolsError> {
     let dirs: Vec<PathBuf> = match path_var {
         Some(p) => env::split_paths(p).collect(),
@@ -73,11 +61,9 @@ pub fn check_external_tools_in(path_var: Option<&OsStr>) -> Result<(), ExternalT
     }
 }
 
-/// Whether `tool` resolves to an existing file in one of `dirs` (with the
-/// platform's executable suffix, e.g. `.exe` on Windows).
-///
-/// Existence check only — a file that exists but turns out to be unusable is
-/// reported by the subprocess layer's own clear error at call time.
+/// Whether `tool` resolves to an existing file in one of `dirs`, using the
+/// platform's executable suffix. Existence only — an unusable binary is reported by
+/// the subprocess layer's own error at call time.
 fn is_on_path(tool: &str, dirs: &[PathBuf]) -> bool {
     let exe = format!("{tool}{}", env::consts::EXE_SUFFIX);
     dirs.iter().any(|dir| dir.join(&exe).is_file())
@@ -88,7 +74,6 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// Write a stub (possibly empty) file named like `tool` into `dir`.
     fn stub_tool(dir: &std::path::Path, tool: &str) {
         let name = format!("{tool}{}", env::consts::EXE_SUFFIX);
         fs::write(dir.join(name), b"").expect("write stub tool");
@@ -111,7 +96,6 @@ mod tests {
     #[test]
     fn missing_one_tool_reports_just_it() {
         let dir = tempfile::tempdir().expect("tempdir");
-        // Only ffprobe present — ffmpeg missing.
         stub_tool(dir.path(), "ffprobe");
         let path = path_of(&[dir.path()]);
         let err = check_external_tools_in(Some(path.as_os_str())).expect_err("ffmpeg missing");
@@ -156,7 +140,6 @@ mod tests {
     fn tools_are_found_across_multiple_dirs() {
         let d1 = tempfile::tempdir().expect("tempdir");
         let d2 = tempfile::tempdir().expect("tempdir");
-        // ffmpeg in the first dir, ffprobe only in the second.
         stub_tool(d1.path(), "ffmpeg");
         stub_tool(d2.path(), "ffprobe");
         let path = path_of(&[d1.path(), d2.path()]);

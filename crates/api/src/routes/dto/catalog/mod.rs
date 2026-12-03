@@ -1,6 +1,4 @@
-//! Catalog response DTOs: items, shows, seasons, people, genres, collections,
-//! music, artwork, search, home feed, metadata overrides, markers, and metadata
-//! health. Split into cohesive submodules; the parent re-exports every type so
+//! Catalog response DTOs, split by domain; the parent re-exports every type so
 //! `dto::catalog::*` call sites stay unchanged.
 
 use super::*;
