@@ -1,8 +1,6 @@
-//! Collection service — user-owned collections of media items.
-//!
-//! One business capability: curated collections plus their membership. A
-//! collection is private to its owner (admins may manage any); every by-id
-//! entry point answers a foreign id with the same 404 as a missing one.
+//! Collection service — user-owned collections of media items. A collection is
+//! private to its owner (admins may manage any); every by-id entry point
+//! answers a foreign id with the same 404 as a missing one.
 
 use crate::services::browse::{BrowseService, PaginatedLibraryResult};
 use crate::services::{ServiceError, Viewer};
@@ -16,30 +14,23 @@ use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 
-/// A collection paired with the number of members it contains (items + shows,
-/// episodes collapsed) and, optionally, whether a given membership target is
-/// in it (the picker probe).
+/// A collection with its member count (items + whole shows, episodes
+/// collapsed) and, when probed, whether a target is a member.
 #[derive(Debug, Clone)]
 pub struct CollectionWithCount {
-    /// The collection row.
     pub collection: Collection,
-    /// Number of members (items + whole shows) in the collection.
     pub item_count: i64,
-    /// Whether the `contains` target from [`CollectionService::list`] is a
-    /// member — `None` when no target was probed.
+    /// `None` when no target was probed.
     pub contains_target: Option<bool>,
 }
 
-/// The membership target probed by [`CollectionService::list`] — the
-/// "which collections contain this item/show" picker query.
+/// The picker's "which collections contain this" target.
 #[derive(Debug, Clone)]
 pub enum CollectionMembershipTarget {
     Item(ItemId),
     Show(ShowId),
 }
 
-/// Collection capability: CRUD for user-owned collections plus item
-/// membership management.
 #[derive(Clone)]
 pub struct CollectionService {
     pool: SqlitePool,
@@ -48,8 +39,7 @@ pub struct CollectionService {
 }
 
 impl CollectionService {
-    /// Create a collection service backed by the given pool. The caller
-    /// replaces `browse` with the shared engine via [`Self::with_browse`].
+    /// The caller replaces `browse` with the shared engine via [`Self::with_browse`].
     pub fn new(pool: SqlitePool) -> Self {
         let browse = BrowseService::new(pool.clone());
         Self {
@@ -59,13 +49,11 @@ impl CollectionService {
         }
     }
 
-    /// Attach the application's shared browse engine.
     pub fn with_browse(mut self, browse: BrowseService) -> Self {
         self.browse = browse;
         self
     }
 
-    /// Attach the handle. Called from main.rs after AppState construction.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
@@ -77,8 +65,7 @@ impl CollectionService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// Count the viewer-visible members of the given collections — one grouped
-    /// query, the same predicate as [`BrowseService::count_entries`].
+    /// One grouped query using the same predicate as [`BrowseService::count_entries`].
     async fn count_members(
         &self,
         ids: &[CollectionId],
@@ -93,9 +80,8 @@ impl CollectionService {
         .await?)
     }
 
-    /// List a user's collections, ordered by name, each with its member
-    /// count. When `contains` is given, each result also reports whether that
-    /// item/show is a member — one batch query, no N+1.
+    /// Each collection with its member count, by name; when `contains` is given,
+    /// whether that target is a member (one batch query, no N+1).
     pub async fn list(
         &self,
         viewer: &Viewer,
@@ -106,9 +92,8 @@ impl CollectionService {
         ))?;
         let collections = collection::find_by_owner_id(&self.pool, user_id).await?;
 
-        // Each card's count is the engine's count for that collection's scope:
-        // the same predicate (and the same gating) as the page it opens, in one
-        // grouped query rather than one `count_entries` round-trip per row.
+        // Count with the same predicate and gating as the page each card opens,
+        // in one grouped query rather than one round-trip per row.
         let ids: Vec<CollectionId> = collections
             .iter()
             .map(|collection| collection.id.clone())
@@ -143,12 +128,11 @@ impl CollectionService {
             .collect())
     }
 
-    /// Fetch a single collection with its member count, enforcing ownership
-    /// (admins may read any).
+    /// Fetch one collection with its member count, enforcing ownership (admins
+    /// may read any).
     ///
-    /// Returns `ModelError::CollectionNotFound` for a nonexistent id and for a
-    /// collection owned by somebody else — the two are indistinguishable, so an
-    /// id alone can never be used to enumerate other users' collections.
+    /// A foreign id names the same `CollectionNotFound` as a missing one, so
+    /// ids cannot be enumerated.
     pub async fn get(
         &self,
         id: CollectionId,
@@ -166,10 +150,7 @@ impl CollectionService {
         })
     }
 
-    /// Create a collection for the authenticated user.
-    ///
-    /// An empty (or whitespace-only) name is rejected with
-    /// `ModelError::InvalidModel` (422) before any write.
+    /// An empty or whitespace-only name is rejected (422) before any write.
     pub async fn create(&self, user_id: UserId, name: &str) -> Result<Collection, ServiceError> {
         let now = util::now_secs()?;
 
@@ -189,12 +170,8 @@ impl CollectionService {
         Ok(collection)
     }
 
-    /// Rename a collection, returning the updated row with its item count,
-    /// enforcing ownership (admins may rename any).
-    ///
-    /// An empty (or whitespace-only) name is rejected with
-    /// `ModelError::InvalidModel` (422) before any write; a missing or
-    /// foreign collection is a 404.
+    /// Rename with ownership enforcement (admins may rename any); an empty name
+    /// is 422 and a missing or foreign collection is a 404.
     pub async fn update_name(
         &self,
         id: CollectionId,
@@ -222,9 +199,7 @@ impl CollectionService {
         })
     }
 
-    /// Delete a collection, enforcing ownership (admins may delete any).
-    /// A missing or foreign collection is a 404 — never a silent no-op, which
-    /// would leak whether the id exists.
+    /// A missing or foreign collection is a 404, never a silent no-op.
     pub async fn delete(&self, id: CollectionId, viewer: &Viewer) -> Result<(), ServiceError> {
         owned_collection(&self.pool, id.clone(), viewer).await?;
         collection::delete(self.wa()?, id.clone()).await?;
@@ -232,12 +207,9 @@ impl CollectionService {
         Ok(())
     }
 
-    /// List a collection's members as structured library entries, paginated
-    /// and fully enriched — a TV member never surfaces as its episodes (they
-    /// travel inside the show entry), matching search/genre/person.
-    ///
-    /// A missing or foreign collection is a 404. `viewer` also scopes the
-    /// entries (grants + restriction) at the query layer.
+    /// Paginated, fully enriched entries; a show member never surfaces its
+    /// episodes, matching search/genre/person. A missing or foreign collection
+    /// is 404, and `viewer` scopes the entries at the query layer.
     pub async fn list_items(
         &self,
         id: CollectionId,
@@ -254,15 +226,10 @@ impl CollectionService {
             .await
     }
 
-    /// Add a media item or TV show to a collection.
-    ///
-    /// Exactly one of `media_item_id` / `show_id` must be set. A duplicate
-    /// (already-member) add is a no-op success — the collection toggle-button
-    /// UX, same reasoning as the idempotent favorite add. A missing or foreign
-    /// collection, a missing target, an ungranted library, and a target above
-    /// the parental ceiling all yield a 404.
-    /// Membership carries no ordering: the page is ordered by the caller's
-    /// sort tokens.
+    /// Exactly one of `media_item_id` / `show_id` must be set, and a duplicate
+    /// add is a no-op success (the toggle-button UX). A missing or foreign
+    /// collection, missing target, ungranted library, or above-ceiling target is
+    /// 404; membership carries no ordering.
     pub async fn add_item(
         &self,
         id: CollectionId,
@@ -330,11 +297,9 @@ impl CollectionService {
         Ok(())
     }
 
-    /// Remove a membership (media item or show) from a collection, enforcing
-    /// ownership (admins may manage any). Idempotent for an existing member
-    /// slot: removing a target that is not a member succeeds. When both ids
-    /// are given (the route's `{itemId}` slot serves either kind), the item
-    /// membership is tried first, then the show membership.
+    /// Idempotent: removing a target that is not a member succeeds. With both
+    /// ids given (the route's `{itemId}` slot serves either kind), the item is
+    /// tried first, then the show.
     pub async fn remove_membership(
         &self,
         id: CollectionId,
@@ -368,9 +333,8 @@ impl CollectionService {
     }
 }
 
-/// Ownership guard: a collection is private to its owner (admins may manage
-/// any). A missing collection and a foreign one are the same 404, so an id
-/// alone can never be used to probe another account's collections.
+/// A missing collection and a foreign one are the same 404, so an id cannot be
+/// used to probe another account's collections.
 async fn owned_collection(
     pool: &SqlitePool,
     id: CollectionId,
@@ -430,10 +394,8 @@ mod tests {
         .expect("add show member");
     }
 
-    /// A collection card's count must equal the page it opens: the grouped
-    /// batch applies the viewer's library grants and parental ceiling exactly
-    /// like `BrowseService::count_entries`, and a show is one member whether it
-    /// was added directly or through one of its episodes.
+    /// A card's count must equal the page it opens: the batch applies grants and
+    /// the parental ceiling like `count_entries`, and a show is one member either way.
     #[tokio::test]
     async fn list_counts_match_the_collection_page_predicate() {
         let db = test_support::test_db().await;
@@ -448,13 +410,11 @@ mod tests {
         let owned = test_support::seed_collection(&db.handle, &viewer_user.id, "Mine").await;
         let foreign = test_support::seed_collection(&db.handle, &other_user.id, "Theirs").await;
 
-        // A visible movie in a granted library.
         let visible =
             test_support::seed_media_item(&db.handle, &granted.id, "/movies/visible.mkv").await;
         test_support::seed_media_metadata(&db.handle, &visible.id, "Visible Movie").await;
         add_item_member(&db, &owned.id, visible.id.clone()).await;
 
-        // The same shape, but above the viewer's ceiling.
         let restricted =
             test_support::seed_media_item(&db.handle, &granted.id, "/movies/restricted.mkv").await;
         test_support::seed_media_metadata_with(
@@ -469,14 +429,13 @@ mod tests {
         .await;
         add_item_member(&db, &owned.id, restricted.id.clone()).await;
 
-        // Visible metadata, but in a library the viewer was not granted.
         let ungranted =
             test_support::seed_media_item(&db.handle, &hidden.id, "/movies/ungranted.mkv").await;
         test_support::seed_media_metadata(&db.handle, &ungranted.id, "Ungranted Movie").await;
         add_item_member(&db, &owned.id, ungranted.id.clone()).await;
 
-        // A show that only the episode membership reaches. The show has no
-        // provider row, so its presentability comes from the present episode.
+        // A show reached only through episode membership; it has no provider
+        // row, so presentability comes from the present episode.
         let episode_show =
             test_support::seed_tv_show(&db.handle, &tv.id, "Episode Show", None).await;
         let season = test_support::seed_tv_season(&db.handle, &episode_show.id, 1).await;
@@ -494,8 +453,7 @@ mod tests {
         test_support::seed_media_metadata(&db.handle, &episode.id, "Episode Show S1E1").await;
         add_item_member(&db, &owned.id, episode.id.clone()).await;
 
-        // A show added as a direct member — and one of its episodes too, so
-        // the two show sub-branches must dedupe to a single member.
+        // A direct show member plus one of its episodes must dedupe to one member.
         let direct_show =
             test_support::seed_enriched_tv_show(&db.handle, &tv.id, "Direct Show", None).await;
         add_show_member(&db, &owned.id, direct_show.id.clone()).await;
@@ -514,7 +472,6 @@ mod tests {
         test_support::seed_media_metadata(&db.handle, &direct_episode.id, "Direct Show S1E1").await;
         add_item_member(&db, &owned.id, direct_episode.id).await;
 
-        // Another user's collection does not leak into this viewer's list.
         let foreign_movie =
             test_support::seed_media_item(&db.handle, &granted.id, "/movies/foreign.mkv").await;
         test_support::seed_media_metadata(&db.handle, &foreign_movie.id, "Foreign Movie").await;
@@ -543,7 +500,6 @@ mod tests {
             "one visible movie plus two shows; restricted and ungranted members are excluded"
         );
 
-        // The grouped count must agree with the single-collection page count.
         let expected_owned = service
             .browse
             .count_entries(
@@ -557,8 +513,8 @@ mod tests {
             "grouped count disagrees with count_entries for the viewer's collection"
         );
 
-        // Ownership still scopes the listing: the other user's collection is
-        // never a candidate for the grouped batch.
+        // Ownership still scopes the batch: the other user's collection is never
+        // a candidate.
         assert!(
             listed.iter().all(|entry| entry.collection.id != foreign.id),
             "a collection owned by another user must not appear"

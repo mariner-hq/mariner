@@ -1,61 +1,46 @@
 //! Errors from the application service layer.
-//!
-//! Services wrap repository errors without inventing new variants — the
-//! repositories already produce typed, domain-meaningful errors (`ModelError`).
-//! A dedicated `ServiceError` keeps the service API surface independent of
-//! any single repository so the mapping to HTTP responses stays centralized
-//! in the API crate.
+//! Services wrap typed repository errors instead of inventing variants, so the
+//! mapping to HTTP responses stays centralized in the API crate.
 
 use mariner_db::models::ModelError;
 use mariner_providers::ProviderError;
 use thiserror::Error;
 
-/// Errors that can be produced while executing a service use case.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum ServiceError {
-    /// A repository/domain-model error surfaced by the underlying query.
     #[error(transparent)]
     Repository(#[from] ModelError),
 
-    /// A profile persona/avatar validation failure.
     #[error(transparent)]
     Profile(#[from] crate::profile::ProfileError),
 
-    /// A profile-preference registry/validation failure.
     #[error(transparent)]
     Preference(#[from] crate::preferences::PreferenceError),
 
-    /// The server cannot fulfil the request right now (e.g. a full queue or
-    /// a disabled capability); distinct from a malformed request.
+    /// Server cannot fulfil the request right now (a full queue, a disabled
+    /// capability) — distinct from a malformed request.
     #[error("{0}")]
     Unavailable(String),
 
-    /// A provider-level error surfaced by a metadata provider call.
     #[error(transparent)]
     Provider(#[from] ProviderError),
 
-    /// An enrichment pipeline error.
     #[error(transparent)]
     Enrichment(#[from] crate::services::enrichment::EnrichmentError),
 
-    /// An OIDC provider-discovery failure (IdP unreachable or not an OIDC
-    /// issuer). Treated as transient at startup — the caller may disable SSO
-    /// and continue rather than fail the whole process.
+    /// Treated as transient at startup, so the caller may disable SSO and
+    /// continue rather than fail the whole process.
     #[error("OIDC discovery failed: {0}")]
     OidcDiscovery(String),
 
-    /// A library path that is empty or not an existing directory.
     #[error("invalid library path {path:?}: {reason}")]
     LibraryPathInvalid {
-        /// The offending path.
         path: String,
-        /// Why the path was rejected (required / does not exist / not a directory).
+        /// Which check failed (required / does not exist / not a directory).
         reason: String,
     },
 
-    /// A library path change rejected by the path-lock rule: a path may only
-    /// change while the library is empty or its path is unset.
     #[error(
         "library path is locked — it contains {item_count} item(s); moving a library is planned work"
     )]
@@ -64,40 +49,35 @@ pub enum ServiceError {
         item_count: i64,
     },
 
-    /// The single-writer `WriteActor` handle was not attached before a write
-    /// was attempted. Indicates a wiring bug — every service that writes must
-    /// call `with_write_actor` during construction.
+    /// Indicates a wiring bug — every service that writes must call
+    /// `with_write_actor` during construction.
     #[error("write actor is not configured")]
     WriteActorNotConfigured,
 
-    /// The item service was not attached before an operation that needs it
-    /// (e.g. collecting cache paths before a duplicate removal). Indicates a
-    /// wiring bug.
     #[error("item service is not configured")]
     ItemServiceNotConfigured,
 
-    /// The on-demand queue was not attached before a background generation
-    /// pass was requested. Indicates a wiring gap — the binary attaches it via
+    /// Indicates a wiring gap: the binary attaches it via
     /// `TrickplayService::with_queue`.
     #[error("trickplay job queue is not configured")]
     TrickplayPoolNotConfigured,
 
-    /// A caller-supplied value failed a service-level validation. Maps to 422.
+    /// Maps to 422.
     #[error("{0}")]
     InvalidInput(String),
 }
 
 impl From<crate::services::ops::jobs::QueueError> for ServiceError {
-    /// Queue admission failures are transient server-side conditions: a full
-    /// queue is 503, never a malformed request.
+    /// A full queue is transient server-side state: 503, never a malformed
+    /// request.
     fn from(error: crate::services::ops::jobs::QueueError) -> Self {
         ServiceError::Unavailable(error.to_string())
     }
 }
 
 impl From<crate::services::mount_health::MountError> for ServiceError {
-    /// An offline library mount is a transient server-side condition — the
-    /// cached circuit state, never a fresh syscall — so it maps to 503.
+    /// An offline mount is transient — read from cached circuit state, never a
+    /// fresh syscall — so it maps to 503.
     fn from(error: crate::services::mount_health::MountError) -> Self {
         ServiceError::Unavailable(error.to_string())
     }

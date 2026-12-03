@@ -1,5 +1,4 @@
-//! Run-support types: the verdict classifier, retry backoff and the progress
-//! sink. They are self-contained.
+//! Run-support types: verdict classification, retry backoff, and the throttled progress sink.
 
 use super::super::{JobError, JobOutcome, JobProgressUpdate, ProgressSink};
 use super::engine::QueueService;
@@ -98,8 +97,7 @@ impl ProgressSink for QueueProgressSink {
             unit: update.unit,
             rate: update.rate,
         };
-        // This sink is already throttled to one write per second, so the event
-        // inherits that cadence instead of adding a second progress source.
+        // The sink is already throttled to one write per second; the event inherits that cadence.
         if !job::set_progress(wa, &job_id, &stored, now)
             .await
             .unwrap_or(false)

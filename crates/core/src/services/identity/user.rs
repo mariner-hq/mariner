@@ -1,8 +1,5 @@
-//! User management service — account CRUD, password hashing, credential
-//! verification.
-//!
-//! One business capability: user lifecycle management. Session management is
-//! delegated to [`super::auth::AuthService`].
+//! User management service — account CRUD, password hashing, credential verification.
+//! Session management is delegated to [`super::auth::AuthService`].
 
 use crate::profile::{ProfileKind, validate_avatar_key};
 use crate::services::ServiceError;
@@ -21,38 +18,29 @@ use mariner_db::models::user_library;
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
-/// Manages user accounts — creation, credential verification, and library
-/// access grants.
 #[derive(Debug, Clone)]
 pub struct UserService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
-    /// PIN lockout window in seconds.
     pin_lockout_seconds: i64,
 }
 
-/// Minimum password length enforced by [`UserService`].
 pub const MIN_PASSWORD_LENGTH: usize = 8;
 
-/// Consecutive wrong-PIN attempts before the PIN override is locked.
 pub const MAX_PIN_ATTEMPTS: i64 = 5;
 
-/// Default PIN lockout window (seconds) — 5 minutes.
 pub const DEFAULT_PIN_LOCKOUT_SECONDS: i64 = 300;
 
-/// Outcome of a PIN override attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinCheck {
-    /// Correct PIN — the caller may lift the restriction for the session.
+    /// Correct PIN; the caller may lift the restriction for the session.
     Valid,
-    /// Wrong PIN — the caller rejects the request; further attempts allowed.
+    /// Wrong PIN; the caller rejects the request, further attempts are allowed.
     Invalid,
-    /// The PIN is locked after too many failed attempts. Carries the seconds
-    /// the client should wait before retrying.
+    /// Locked out; `retry_after_seconds` is the wait before retrying.
     Locked { retry_after_seconds: i64 },
 }
 
-/// Inputs for creating an account together with its profile.
 #[derive(Clone)]
 pub struct CreateUserParams {
     pub username: String,
@@ -63,11 +51,8 @@ pub struct CreateUserParams {
     pub avatar_key: Option<String>,
 }
 
-/// Inputs for editing an account and its profile (admin).
-///
 /// `display_name`, `is_admin`, `max_content_rating`, and `pin` are full-replace.
-/// `kind` and `avatar_key` **preserve** the current value when `None`; the owner
-/// clears an avatar from `/profile`, not here.
+/// `kind`/`avatar_key` keep the current value when `None`; avatars are cleared from `/profile`.
 #[derive(Clone)]
 pub struct UpdateUserParams {
     pub display_name: Option<String>,
@@ -79,7 +64,6 @@ pub struct UpdateUserParams {
 }
 
 impl UserService {
-    /// Create a user service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -88,23 +72,18 @@ impl UserService {
         }
     }
 
-    /// Attach a WriteActor handle — all library-access writes route through
-    /// the actor. Called from `main.rs` after `AppState` construction.
+    /// Attach the actor that library-access writes route through (called from `main.rs`).
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
     }
 
-    /// Private accessor — all write call sites use this instead of directly
-    /// referencing `self.write_actor`.
     fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// Create a user service with a custom PIN lockout window — used by tests
-    /// to exercise lock expiry without waiting out the production default.
     pub fn with_pin_lockout_seconds(pool: SqlitePool, seconds: i64) -> Self {
         Self {
             pool,
@@ -113,14 +92,8 @@ impl UserService {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Password hashing helpers (private — callers go through create/verify)
-    // ------------------------------------------------------------------
-
-    /// Hash a plaintext password with Argon2id, returning a PHC-format string.
-    ///
-    /// Argon2 is deliberately CPU-heavy (>1 ms, 64 MiB), so it runs on the
-    /// blocking pool rather than pinning an async worker.
+    /// Hash with Argon2id to a PHC string. Argon2 is deliberately CPU-heavy
+    /// (~64 MiB), so it runs on the blocking pool, not an async worker.
     async fn hash_password(password: &str) -> Result<String, ServiceError> {
         let password = password.to_owned();
         tokio::task::spawn_blocking(move || {
@@ -142,9 +115,7 @@ impl UserService {
         })?
     }
 
-    /// Verify a plaintext password against a PHC-format Argon2id hash.
-    ///
-    /// Runs on the blocking pool.
+    /// Verify against a PHC hash on the blocking pool.
     async fn verify_password(password: &str, hash: &str) -> Result<bool, ServiceError> {
         let password = password.to_owned();
         let hash = hash.to_owned();
@@ -166,7 +137,6 @@ impl UserService {
         })?
     }
 
-    /// Reject passwords shorter than [`MIN_PASSWORD_LENGTH`].
     fn validate_password(password: &str) -> Result<(), ServiceError> {
         if password.len() < MIN_PASSWORD_LENGTH {
             return Err(ServiceError::Repository(ModelError::InvalidFieldValue {
@@ -180,8 +150,7 @@ impl UserService {
         Ok(())
     }
 
-    /// Reject PINs that are not 4–8 ASCII digits — a short numeric PIN,
-    /// separate from the account password.
+    /// A PIN is 4–8 ASCII digits, separate from the account password.
     fn validate_pin(pin: &str) -> Result<(), ServiceError> {
         if !(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
             return Err(ServiceError::Repository(ModelError::InvalidFieldValue {
@@ -192,13 +161,8 @@ impl UserService {
         Ok(())
     }
 
-    // ------------------------------------------------------------------
-    // First-run registration
-    // ------------------------------------------------------------------
-
-    /// Register the first admin account. Only succeeds when no users exist
-    /// in the database (first-run check). After this, further registrations
-    /// must go through [`Self::create_user`] (admin-invite flow).
+    /// Register the first admin; only succeeds while no users exist. Later
+    /// accounts go through [`Self::create_user`].
     pub async fn register_first_admin(
         &self,
         username: &str,
@@ -211,8 +175,7 @@ impl UserService {
         }
 
         Self::validate_password(password)?;
-        // Bound the resolved viewer name too — the username fallback must not
-        // bypass the length cap.
+        // The username fallback must not bypass the display-name length cap.
         crate::profile::validate_display_name(display_name.unwrap_or(username))?;
 
         let now = util::now_secs()?;
@@ -240,24 +203,14 @@ impl UserService {
         Ok(user)
     }
 
-    // ------------------------------------------------------------------
-    // Credential verification (login)
-    // ------------------------------------------------------------------
-
-    /// Verify username and password. Returns the authenticated user on
-    /// success. Deliberately returns the same error for "no such user" and
-    /// "wrong password" to prevent username enumeration.
-    ///
-    /// For timing-side-channel resistance: when the username does not exist,
-    /// Argon2id verification still runs against a dummy PHC hash so both
-    /// paths (no-such-user and wrong-password) take the same wall-clock time.
+    /// Verify a username/password pair. "No such user" and "wrong password" return
+    /// the same error, and both paths always run Argon2id, to block enumeration.
     pub async fn verify_credentials(
         &self,
         username: &str,
         password: &str,
     ) -> Result<User, ServiceError> {
-        // A well-formed Argon2id PHC hash with a fixed salt — never matches
-        // any real password but takes the same time to verify as a real hash.
+        // A fixed well-formed hash that never matches but costs the same to verify.
         const DUMMY_HASH: &str =
             "$argon2id$v=19$m=65536,t=3,p=4$MDAwMDAwMDAwMDAwMDAwMA$MDAwMDAwMDAwMDAwMDAwMA";
 
@@ -267,16 +220,12 @@ impl UserService {
             Err(e) => return Err(e.into()),
         };
 
-        // OIDC-only accounts have an empty password_hash — reject them
-        // with InvalidCredentials rather than letting PasswordHash::new("")
-        // fail with a 500.
+        // OIDC-only accounts have an empty hash — reject instead of letting
+        // PasswordHash::new("") fail with a 500.
         if user.as_ref().is_some_and(|u| u.password_hash.is_empty()) {
             return Err(ServiceError::Repository(ModelError::InvalidCredentials));
         }
 
-        // Always run Argon2id verification — against the real hash if the
-        // user was found, or against a dummy hash if not. Both paths take
-        // the same wall-clock time, closing the timing side-channel.
         let hash = match user.as_ref() {
             Some(u) => u.password_hash.as_str(),
             None => DUMMY_HASH,
@@ -289,12 +238,7 @@ impl UserService {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Admin-invite user creation
-    // ------------------------------------------------------------------
-
-    /// Create a new user account with its default profile. The caller must be
-    /// an admin (verified by the handler before calling this).
+    /// Create a standard-profile user; the caller must be an admin.
     pub async fn create_user(
         &self,
         username: &str,
@@ -315,10 +259,8 @@ impl UserService {
         Ok(user)
     }
 
-    /// Create an account together with its profile in one atomic write,
-    /// validating the persona kind and avatar shape **before** any row is
-    /// written. Returns both rows so the caller builds its response without a
-    /// second read.
+    /// Create the account and profile in one atomic write, validating the persona
+    /// and avatar first; returns both rows so the caller needs no second read.
     pub async fn create_user_with_profile(
         &self,
         params: CreateUserParams,
@@ -367,11 +309,8 @@ impl UserService {
         Ok((user, profile))
     }
 
-    /// Change an account's password. The caller proves possession of the
-    /// current password; the new one is validated and hashed like any other.
-    /// Callers that own the session boundary should use
-    /// [`Self::change_password_and_revoke_sessions`] to also evict the
-    /// account's other devices.
+    /// Change the password after verifying the current one; session-boundary
+    /// callers should use [`Self::change_password_and_revoke_sessions`].
     pub async fn change_password(
         &self,
         id: UserId,
@@ -395,11 +334,8 @@ impl UserService {
         Ok(())
     }
 
-    /// Change the password **and** revoke the account's other sessions,
-    /// keeping `keep_token` signed in. The whole use case lives here so the
-    /// "a password change evicts your other devices" rule is owned by the
-    /// service, not the transport layer. Returns how many sessions
-    /// were revoked.
+    /// Change the password and revoke every other session, keeping `keep_token`.
+    /// The eviction rule lives here, not in the transport layer.
     pub async fn change_password_and_revoke_sessions(
         &self,
         id: UserId,
@@ -413,28 +349,20 @@ impl UserService {
         Ok(revoked)
     }
 
-    // ------------------------------------------------------------------
-    // User queries
-    // ------------------------------------------------------------------
-
-    /// Find a user by id.
     pub async fn find_by_id(&self, id: UserId) -> Result<User, ServiceError> {
         Ok(user::find_by_id(&self.pool, id).await?)
     }
 
-    /// Find a user by username.
     pub async fn find_by_username(&self, username: &str) -> Result<User, ServiceError> {
         Ok(user::find_by_username(&self.pool, username).await?)
     }
 
-    /// List all users.
     pub async fn list_users(&self) -> Result<Vec<User>, ServiceError> {
         Ok(user::find_all(&self.pool).await?)
     }
 
-    /// Every account with its profile, in one composition — the admin user
-    /// list. Accounts and profiles are read in two scans and joined here, so
-    /// the handler makes one service call and never touches a repository.
+    /// Every account with its profile for the admin list; the two scans are
+    /// joined here so the handler makes one service call.
     pub async fn list_users_with_profiles(&self) -> Result<Vec<(User, Profile)>, ServiceError> {
         let users = user::find_all(&self.pool).await?;
         let profiles = profile::find_all(&self.pool).await?;
@@ -458,7 +386,6 @@ impl UserService {
             .collect()
     }
 
-    /// An account with its profile — the admin/self detail read.
     pub async fn find_by_id_with_profile(
         &self,
         id: UserId,
@@ -468,8 +395,7 @@ impl UserService {
         Ok((user, profile))
     }
 
-    /// Aggregate watch stats for one user — the light self-service path also
-    /// used by the admin route before the richer surface below.
+    /// Aggregate watch stats for one user — the light self-service view.
     pub async fn watch_stats(
         &self,
         user_id: UserId,
@@ -477,7 +403,7 @@ impl UserService {
         Ok(mariner_db::models::playback_state::stats_for_user(&self.pool, user_id).await?)
     }
 
-    /// Rich watch stats for one user — the admin user-detail Stats tab.
+    /// Rich watch stats for one user, for the admin Stats tab.
     pub async fn admin_watch_stats(
         &self,
         user_id: UserId,
@@ -485,14 +411,10 @@ impl UserService {
         Ok(mariner_db::models::playback_state::admin_stats_for_user(&self.pool, user_id).await?)
     }
 
-    /// Delete a user account and all associated data (sessions, library
-    /// grants). The caller must be an admin.
-    ///
-    /// Refuses to delete the last remaining admin — same lockout rationale as
-    /// [`Self::update_user`]. The handler additionally refuses self-deletion.
+    /// Delete the account and its data; the caller must be an admin. Refuses the
+    /// last admin, and the handler separately refuses self-deletion.
     pub async fn delete_user(&self, id: UserId) -> Result<(), ServiceError> {
-        // Verify the user exists before deleting (UserNotFound is a better
-        // error than a FK constraint failure).
+        // Verify existence first so a missing user is UserNotFound, not an FK error.
         let user = user::find_by_id(&self.pool, id.clone()).await?;
         if user.is_admin && self.admin_count().await? <= 1 {
             return Err(ServiceError::Repository(ModelError::LastAdminLocked(
@@ -500,9 +422,8 @@ impl UserService {
             )));
         }
 
-        // Delete the user's download cache files before the CASCADE removes
-        // the rows — rows are cleaned by the FK, but the cached files on disk
-        // are not, and they would otherwise leak permanently.
+        // Remove cached download files first: the FK cleans rows on CASCADE but
+        // not the files on disk, which would leak forever.
         let downloads = download::find_by_user_id(&self.pool, id.clone()).await?;
         for d in &downloads {
             let Some(file_path) = d.file_path.clone() else {
@@ -526,17 +447,11 @@ impl UserService {
         Ok(())
     }
 
-    /// Number of admin accounts — the last-admin guard.
     async fn admin_count(&self) -> Result<i64, ServiceError> {
         Ok(user::count_admins(&self.pool).await?)
     }
 
-    // ------------------------------------------------------------------
-    // Profile + parental controls
-    // ------------------------------------------------------------------
-
-    /// Update a user's account fields and parental controls (admin-only).
-    /// `kind`/`avatar_key` are handled by [`Self::update_user_with_profile`].
+    /// Update account fields and parental controls (admin-only).
     pub async fn update_user(
         &self,
         id: UserId,
@@ -561,10 +476,8 @@ impl UserService {
         Ok(user)
     }
 
-    /// Edit an account and its profile in **one atomic write**. Validation runs
-    /// before any row is written; the ceiling and PIN follow the curated
-    /// tables; `kind`/`avatar_key` preserve the current value when `None`.
-    /// Returns both rows so the caller builds its response without a re-read.
+    /// Edit the account and profile in one atomic write; `kind`/`avatar_key`
+    /// keep their current value when `None`. Returns both rows.
     pub async fn update_user_with_profile(
         &self,
         id: UserId,
@@ -572,9 +485,8 @@ impl UserService {
     ) -> Result<(User, Profile), ServiceError> {
         let existing = user::find_by_id(&self.pool, id.clone()).await?;
 
-        // Never demote the last remaining admin — that bricks the server with
-        // no recovery path (first-run registration is closed once any user
-        // exists). Enforced here so every caller is covered, not just HTTP.
+        // Never demote the last admin: first-run registration is closed once any
+        // user exists, so this bricks the server with no recovery path.
         if existing.is_admin && !params.is_admin && self.admin_count().await? <= 1 {
             return Err(ServiceError::Repository(ModelError::LastAdminLocked(
                 "cannot demote the last admin account".into(),
@@ -605,14 +517,11 @@ impl UserService {
         if let Some(key) = params.avatar_key.as_deref() {
             validate_avatar_key(key)?;
         }
-        // Mirror the admin-provided name onto the viewer name; preserve the
-        // kind/avatar unless the request sets them.
         let profile_display_name = params
             .display_name
             .clone()
             .unwrap_or_else(|| existing.username.clone());
-        // Validate the resolved name too — the username fallback must not
-        // bypass the length cap.
+        // The username fallback must not bypass the display-name length cap.
         crate::profile::validate_display_name(&profile_display_name)?;
         let kind = params.kind.unwrap_or(existing_profile.kind);
         let avatar_key = params
@@ -643,15 +552,9 @@ impl UserService {
         Ok((user, profile))
     }
 
-    /// Verify a PIN against the account's stored hash, enforcing the
-    /// per-account lockout: after [`MAX_PIN_ATTEMPTS`] consecutive wrong
-    /// attempts the PIN is locked for `pin_lockout_seconds` (per-account, so
-    /// re-login cannot reset it). A successful entry resets the counter.
-    ///
-    /// The stored hash and failure state are re-read fresh inside the call so
-    /// the lockout decision reflects the latest attempts, not the request's
-    /// snapshot. `Ok(PinCheck::Invalid)` when the account has no PIN
-    /// configured (the caller distinguishes via `user.pin_hash`).
+    /// Verify a PIN with per-account lockout: [`MAX_PIN_ATTEMPTS`] wrong tries lock
+    /// it for `pin_lockout_seconds` (re-login cannot reset), and the failure state
+    /// is re-read here so the decision uses the latest attempts. No PIN -> `Invalid`.
     pub async fn verify_pin(&self, user: &User, pin: &str) -> Result<PinCheck, ServiceError> {
         let now = util::now_secs()?;
         let fresh = user::find_by_id(&self.pool, user.id.clone()).await?;
@@ -686,17 +589,12 @@ impl UserService {
         Ok(PinCheck::Invalid)
     }
 
-    // ------------------------------------------------------------------
-    // Library access grants
-    // ------------------------------------------------------------------
-
-    /// Grant a user access to a library. The caller must be an admin.
+    /// Grant library access; the caller must be an admin.
     pub async fn grant_library(
         &self,
         user_id: UserId,
         library_id: LibraryId,
     ) -> Result<(), ServiceError> {
-        // Verify the user exists.
         user::find_by_id(&self.pool, user_id.clone()).await?;
         let wa = self
             .write_actor
@@ -705,7 +603,6 @@ impl UserService {
         Ok(user_library::grant(wa, user_id, library_id).await?)
     }
 
-    /// Revoke a user's access to a library.
     pub async fn revoke_library(
         &self,
         user_id: UserId,
@@ -718,7 +615,6 @@ impl UserService {
         Ok(user_library::revoke(wa, user_id, library_id).await?)
     }
 
-    /// Replace a user's entire library access list.
     pub async fn set_libraries(
         &self,
         user_id: UserId,
@@ -732,16 +628,13 @@ impl UserService {
         Ok(user_library::set_libraries(wa, user_id, library_ids).await?)
     }
 
-    /// Return the library IDs a user is explicitly granted access to.
-    /// Does NOT include admin visibility (admins see all libraries — the
-    /// caller should not query this for admins).
+    /// Library IDs explicitly granted to the user. Admins see everything, so
+    /// callers should not rely on this for them.
     pub async fn user_libraries(&self, user_id: UserId) -> Result<Vec<LibraryId>, ServiceError> {
         Ok(user_library::find_for_user(&self.pool, user_id).await?)
     }
 
-    /// Delete all library grants for a user. Called via FK ON DELETE CASCADE
-    /// in the schema; this method is kept as an explicit service-level cleanup
-    /// for potential future use.
+    /// Explicit cleanup kept for future use; the schema already cascades on delete.
     #[allow(dead_code)]
     pub(crate) async fn delete_user_libraries(&self, user_id: UserId) -> Result<(), ServiceError> {
         let wa = self
@@ -757,10 +650,6 @@ mod tests {
     use super::*;
     use crate::test_support;
     use mariner_db::models::library::LibraryType;
-
-    // ------------------------------------------------------------------
-    // First-run registration
-    // ------------------------------------------------------------------
 
     #[tokio::test]
     async fn password_too_short_rejected() {
@@ -802,7 +691,6 @@ mod tests {
         assert_eq!(user.username, "admin");
         assert_eq!(user.display_name, Some("Admin User".to_owned()));
         assert!(user.is_admin, "first user must be an admin");
-        // Password hash should be a real PHC-format string, not a placeholder.
         assert!(
             user.password_hash.starts_with("$argon2id$"),
             "password should be hashed with Argon2id"
@@ -831,10 +719,6 @@ mod tests {
             "expected RegistrationClosed, got {err:?}"
         );
     }
-
-    // ------------------------------------------------------------------
-    // Credential verification
-    // ------------------------------------------------------------------
 
     #[tokio::test]
     async fn correct_credentials_verify_successfully() {
@@ -888,7 +772,7 @@ mod tests {
             .verify_credentials("nobody", "any")
             .await
             .expect_err("nonexistent user should fail");
-        // Must be the same error as wrong password — no username enumeration.
+        // The same error as a wrong password — no username enumeration.
         assert!(
             matches!(
                 err,
@@ -898,17 +782,13 @@ mod tests {
         );
     }
 
-    // ------------------------------------------------------------------
-    // Admin-invite user creation
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn create_standard_user_succeeds() {
         let db = test_support::test_db().await;
         let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
-        // Need a first admin to satisfy the count check (even though create_user
-        // doesn't call count — the handler checks admin role).
+        // create_user does not check the count, but seed an admin to mirror the
+        // handler's admin-role precondition.
         svc.register_first_admin("admin", "password", None)
             .await
             .expect("register admin");
@@ -991,9 +871,8 @@ mod tests {
         assert!(svc.verify_credentials("admin", "password").await.is_err());
     }
 
-    ///  Argon2 runs on the blocking pool, so concurrent verifications
-    /// overlap instead of serializing on the async worker. On a single-worker
-    /// runtime, four concurrent runs must beat four sequential runs.
+    /// Argon2 runs on the blocking pool, so on a single async worker four
+    /// concurrent verifications must still beat four sequential ones.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn argon2_offload_overlaps_on_one_worker() {
         let db = test_support::test_db().await;
@@ -1025,9 +904,6 @@ mod tests {
         }
         let concurrent = concurrent_start.elapsed();
 
-        // Offloaded to the blocking pool the four verifications overlap; on the
-        // single async worker they would serialize and `concurrent` would be at
-        // least `sequential`.
         assert!(
             concurrent < sequential,
             "argon2 is not off the async runtime: concurrent {concurrent:?} >= sequential {sequential:?}"
@@ -1056,10 +932,6 @@ mod tests {
             "expected DuplicateUser, got {err:?}"
         );
     }
-
-    // ------------------------------------------------------------------
-    // Library access
-    // ------------------------------------------------------------------
 
     #[tokio::test]
     async fn grant_and_list_libraries() {
@@ -1110,8 +982,7 @@ mod tests {
         let db = test_support::test_db().await;
         let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
-        // create_user does not check admin status — that's the handler's job.
-        // Here we call it directly to test the service-level delete flow.
+        // create_user skips the admin check (the handler's job); call it directly here.
         let user = svc
             .create_user("temp", "password", None, false)
             .await
@@ -1216,10 +1087,6 @@ mod tests {
         assert!(!demoted.is_admin);
     }
 
-    // ------------------------------------------------------------------
-    // Profile update + parental controls
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn update_user_sets_restriction_and_pin() {
         let db = test_support::test_db().await;
@@ -1254,7 +1121,6 @@ mod tests {
             .expect("profile");
         assert_eq!(profile.max_content_rating.as_deref(), Some("PG-13"));
 
-        // Round-trips through the DB.
         let fetched = svc.find_by_id(user.id).await.expect("fetch");
         assert_eq!(fetched.pin_hash, updated.pin_hash);
     }
@@ -1424,7 +1290,6 @@ mod tests {
             .expect("set pin");
         let fetched = svc.find_by_id(user.id).await.expect("fetch");
 
-        // MAX_PIN_ATTEMPTS - 1 wrong attempts: still Invalid, not locked.
         for _ in 0..MAX_PIN_ATTEMPTS - 1 {
             assert_eq!(
                 svc.verify_pin(&fetched, "0000").await.expect("wrong pin"),
@@ -1432,14 +1297,12 @@ mod tests {
             );
         }
 
-        // The final wrong attempt crosses the threshold → locked.
         let locked = svc.verify_pin(&fetched, "0000").await.expect("lock");
         assert!(
             matches!(locked, PinCheck::Locked { retry_after_seconds } if retry_after_seconds == 3600),
             "expected Locked with the configured window, got {locked:?}"
         );
 
-        // Even the correct PIN is rejected while locked.
         assert!(
             matches!(
                 svc.verify_pin(&fetched, "1234")
@@ -1468,7 +1331,6 @@ mod tests {
             .expect("set pin");
         let fetched = svc.find_by_id(user.id.clone()).await.expect("fetch");
 
-        // Two wrong attempts, then a correct one — the counter must reset.
         assert_eq!(
             svc.verify_pin(&fetched, "0000").await.expect("wrong"),
             PinCheck::Invalid
@@ -1493,9 +1355,8 @@ mod tests {
     #[tokio::test]
     async fn pin_lock_expires_after_the_window() {
         let db = test_support::test_db().await;
-        // 2-second window: the lock-set and the "still locked" assertion can
-        // land on different whole-second boundaries (now_secs truncates), so
-        // a 1-second window would race that assertion.
+        // 2 s, not 1: `now_secs` truncates, so lock-set and the "still locked"
+        // assertion can land on different whole-second boundaries.
         let svc = UserService::with_pin_lockout_seconds(db.pool.clone(), 2)
             .with_write_actor(db.handle.clone());
 
@@ -1522,7 +1383,6 @@ mod tests {
             "PIN should be locked right after the threshold"
         );
 
-        // Wait out the window, then the correct PIN works again.
         tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
         assert_eq!(
             svc.verify_pin(&fetched, "1234")

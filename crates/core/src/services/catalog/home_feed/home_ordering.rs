@@ -1,46 +1,33 @@
 //! Home feed ordering — the deterministic cold-start ranker.
 //!
-//! The home feed's discovery surfaces (the featured hero, and any future
-//! top-rated rail) are ordered by a pure policy rather than raw recency, so a
-//! fresh server — where recency carries no meaning — still looks intentional.
-//! The ranker is deterministic and model-free: it blends the normalized
-//! Mariner score (quality) and popularity with recency, and spreads picks
-//! across libraries so one large library cannot dominate the hero.
-//!
-//! This is the permanent non-AI fallback. A future rhythm-aware ranker can
-//! replace the policy behind the same interface.
+//! Blends normalized quality, popularity and recency, and spreads picks across
+//! libraries; it is the permanent non-AI fallback behind the same interface.
 
 use std::collections::HashMap;
 
-/// One rankable discovery candidate — the fields the cold-start blend needs,
-/// kept free of the browse-entry types so the policy is trivially testable.
+/// One rankable discovery candidate, kept free of browse types so the policy is testable.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RankInput {
-    /// The library this candidate belongs to (the diversity key).
     pub library_id: String,
-    /// Normalized Mariner quality score (0–100), when known.
+    /// Normalized quality score (0–100).
     pub quality: Option<f64>,
-    /// Normalized Mariner attention score (0–100), when known.
+    /// Normalized attention score (0–100).
     pub popularity: Option<f64>,
     /// Last-updated timestamp (unix seconds).
     pub updated_at: i64,
 }
 
-/// Relative weights of the cold-start blend. Documented constants, not magic
-/// numbers: quality is the strongest signal, attention next, recency a
-/// tiebreaker that also orders entirely-unscored libraries (today's behavior).
+/// Blend weights: quality is the strongest signal, popularity next, and
+/// recency breaks ties (and orders entirely-unscored libraries).
 const WEIGHT_QUALITY: f64 = 0.55;
 const WEIGHT_POPULARITY: f64 = 0.25;
 const WEIGHT_RECENCY: f64 = 0.20;
 /// Penalty applied per already-chosen candidate from the same library.
 const DIVERSITY_PENALTY: f64 = 0.15;
 
-/// Order candidate indices best-first for the cold start.
-///
-/// `now` is the reference clock for the recency term (caller-supplied so the
-/// result is a pure function of its inputs). Greedy selection applies the
-/// diversity penalty, so a library that already contributed a pick needs a
-/// sufficiently stronger candidate to contribute again.
+/// Order candidate indices best-first for the cold start; `now` is caller-supplied
+/// so the result is pure. A library that already contributed needs a stronger
+/// candidate to contribute again.
 pub fn rank(inputs: &[RankInput], now: i64) -> Vec<usize> {
     let mut remaining: Vec<usize> = (0..inputs.len()).collect();
     let mut chosen: Vec<usize> = Vec::with_capacity(inputs.len());
@@ -71,7 +58,6 @@ pub fn rank(inputs: &[RankInput], now: i64) -> Vec<usize> {
     chosen
 }
 
-/// The un-penalized cold-start score for one candidate.
 fn base_score(input: &RankInput, now: i64) -> f64 {
     let quality = input.quality.map(|q| q / 100.0).unwrap_or(0.0);
     let popularity = input.popularity.map(|p| p / 100.0).unwrap_or(0.0);
@@ -129,9 +115,8 @@ mod tests {
 
     #[test]
     fn diversity_spreads_picks_across_libraries() {
-        // Library "big" has two strong candidates; library "other" one slightly
-        // weaker. Without diversity both big ones would lead; the penalty lets
-        // the other library into the top two.
+        // Without diversity both "big" candidates would lead; the penalty lets
+        // the slightly weaker "other" library into the top two.
         let inputs = vec![
             candidate("big", Some(95.0), None, 0),
             candidate("big", Some(94.0), None, 0),

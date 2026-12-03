@@ -1,15 +1,8 @@
 //! In-process domain events.
 //!
-//! Business actions emit *facts that already happened* ([`DomainEvent`]) onto
-//! the [`EventBus`] instead of directly coordinating unrelated concerns. This
-//! keeps use cases focused while letting new behaviors (search indexing,
-//! cache refresh, WebSocket notifications, metrics, audit logging) be added as
-//! subscribers without modifying the business logic that published the event.
-//!
-//! The bus is strictly in-process: subscribers run sequentially on the
-//! publisher's task, in registration order. A subscriber that fails is
-//! responsible for containing its own error — a logging subscriber must not
-//! break the scan that published the event.
+//! Business actions publish facts that already happened; subscribers (indexing,
+//! notifications, metrics) react without the publisher knowing them. Subscribers
+//! run sequentially on the publisher's task and must contain their own errors.
 
 use crate::scanner::ScanReport;
 use crate::{
@@ -23,30 +16,21 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
 
-/// Who may receive an event on a viewer-scoped stream.
-///
-/// This is the server-side authorization boundary for realtime delivery: a
-/// transport must filter every event against the connection's viewer before
-/// sending it. The default is deliberately the narrowest audience, so a new
-/// event cannot become visible to non-admins by accident.
+/// Who may receive an event on a viewer-scoped stream. Transports must filter
+/// every event against the connection's viewer; the default audience is the
+/// narrowest so a new event cannot leak to non-admins by accident.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EventAudience {
-    /// Admin-only (the default for every new domain event).
     Admin,
-    /// Any authenticated user.
     Authenticated,
-    /// Exactly one user.
     User(UserId),
     /// A party room channel. Never valid on the global viewer stream; the
     /// party route owns its own membership gate.
     Party(PartyId),
 }
 
-/// One serialized event ready for a realtime transport.
-///
-/// The name rides alongside the already-serialized payload so a transport
-/// never has to re-parse the JSON to route it. The audience is the delivery
-/// contract: transports filter on it and never trust the client.
+/// One serialized event ready for a realtime transport. The name avoids a JSON
+/// re-parse for routing; `audience` is the delivery contract, not the client's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventEnvelope {
     pub name: String,
@@ -67,7 +51,6 @@ impl EventEnvelope {
         }
     }
 
-    /// Whether this envelope may be delivered on a viewer-scoped connection.
     pub fn visible_to(&self, user_id: &UserId, is_admin: bool) -> bool {
         match &self.audience {
             EventAudience::Admin => is_admin,
@@ -81,56 +64,42 @@ impl EventEnvelope {
 
 /// A domain event — something that already happened, not a command.
 pub trait DomainEvent: Any + Debug + Send + Sync + 'static {
-    /// Stable name for the event type. Subscribers use it in `interested_in`.
     fn event_name(&self) -> &'static str;
 
-    /// Who may receive this event on a viewer-scoped realtime stream.
-    ///
     /// Defaults to [`EventAudience::Admin`] (deny by default).
     fn audience(&self) -> EventAudience {
         EventAudience::Admin
     }
 
-    /// Downcast support for subscribers that need the concrete event type.
     fn as_any(&self) -> &dyn Any;
 }
 
-/// A subscriber registered on the bus.
-///
-/// `handle` runs on the publisher's task via [`EventBus::publish`]; it must be
-/// `Send` (enforced via `async-trait`, matching the metadata providers).
+/// A subscriber registered on the bus. `handle` runs on the publisher's task,
+/// so it must be `Send`.
 #[async_trait]
 pub trait EventSubscriber: Send + Sync + 'static {
-    /// Whether this subscriber wants to handle the given event.
     fn interested_in(&self, event: &dyn DomainEvent) -> bool;
 
-    /// Handle the event. Called only when [`interested_in`](Self::interested_in)
-    /// returned `true`.
     async fn handle(&self, event: &dyn DomainEvent);
 }
 
-/// In-process event bus. Subscribers are matched per event by
-/// [`EventSubscriber::interested_in`].
-///
-/// Cheap to clone (subscribers are shared via `Arc`) so the bus can be owned
-/// by `AppState`, the scanner, and any other publisher that needs it.
+/// In-process event bus. Cheap to clone (subscribers are shared via `Arc`), so
+/// `AppState`, the scanner and others can each hold one.
 #[derive(Clone, Default)]
 pub struct EventBus {
     subscribers: Vec<Arc<dyn EventSubscriber>>,
 }
 
 impl EventBus {
-    /// Create an empty bus. Subscribers are registered with [`subscribe`](Self::subscribe).
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Register a subscriber. It starts receiving matching events immediately.
     pub fn subscribe(&mut self, subscriber: impl EventSubscriber) {
         self.subscribers.push(Arc::new(subscriber));
     }
 
-    /// Publish an event to every interested subscriber, in registration order.
+    /// Publishes to every interested subscriber in registration order.
     pub async fn publish(&self, event: &dyn DomainEvent) {
         for subscriber in &self.subscribers {
             if subscriber.interested_in(event) {
@@ -139,23 +108,18 @@ impl EventBus {
         }
     }
 
-    /// Number of registered subscribers (used by wiring tests).
     pub fn subscriber_count(&self) -> usize {
         self.subscribers.len()
     }
 }
 
-/// Emitted after a library scan completes.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LibraryScanned {
-    /// The library that was scanned.
     pub library_id: LibraryId,
-    /// The scan summary (inserts, updates, missing files, …).
     pub report: ScanReport,
 }
 
 impl LibraryScanned {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "library.scanned";
 }
 
@@ -169,10 +133,7 @@ impl DomainEvent for LibraryScanned {
     }
 }
 
-/// Emitted when an admin changes a runtime setting.
-///
-/// Payload-minimal on purpose: only the changed setting's `{key, value}` —
-/// the shared bus (SSE, webhooks, activity feed) must not leak anything else.
+/// Carries only the changed `{key, value}`; the shared bus must not leak more.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SettingsUpdated {
     pub key: String,
@@ -180,7 +141,6 @@ pub struct SettingsUpdated {
 }
 
 impl SettingsUpdated {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "settings.updated";
 }
 
@@ -194,10 +154,8 @@ impl DomainEvent for SettingsUpdated {
     }
 }
 
-/// Emitted when an admin revokes a session.
-///
-/// Deliberately carries no token and no user id — revoking by token is the
-/// point, and the public SSE stream must not leak who was revoked.
+/// Carries no token and no user id: revoking by token is the point, and the
+/// public stream must not leak who was revoked.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SessionRevoked {}
 
@@ -216,7 +174,6 @@ impl DomainEvent for SessionRevoked {
     }
 }
 
-/// Emitted when a database backup is created.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct BackupCreated {
     pub backup_id: String,
@@ -224,7 +181,6 @@ pub struct BackupCreated {
 }
 
 impl BackupCreated {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "backup.created";
 }
 
@@ -238,14 +194,12 @@ impl DomainEvent for BackupCreated {
     }
 }
 
-/// Emitted after a pending restore is applied at boot.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct BackupRestored {
     pub backup_id: String,
 }
 
 impl BackupRestored {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "backup.restored";
 }
 
@@ -259,14 +213,12 @@ impl DomainEvent for BackupRestored {
     }
 }
 
-/// Emitted when a library's scan schedule changes.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ScanScheduleUpdated {
     pub library_id: String,
 }
 
 impl ScanScheduleUpdated {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "scan_schedule.updated";
 }
 
@@ -280,15 +232,13 @@ impl DomainEvent for ScanScheduleUpdated {
     }
 }
 
-/// Emitted when a scheduled task is created, edited, or deleted via the admin
-/// API. Payload-minimal (no scope details) so it is safe on the public stream.
+/// Payload-minimal (no scope details) so it is safe on the public stream.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ScheduledTaskUpdated {
     pub task_id: String,
 }
 
 impl ScheduledTaskUpdated {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "scheduled_task.updated";
 }
 
@@ -302,43 +252,29 @@ impl DomainEvent for ScheduledTaskUpdated {
     }
 }
 
-/// Emitted when a download's state or numeric progress changes.
-///
-/// Delivered to exactly one viewer ([`EventAudience::User`] of the row's
-/// owner) — a download belongs to one account, so it must never ride the
-/// admin or authenticated-wide audience. The payload describes only that
-/// account's row: no media path, title, or other account's identity.
-///
-/// A row removed by retention, expiry, eviction or an explicit delete
-/// publishes `cancelled` (the terminal vocabulary has no `removed`); the
-/// client refetches the authoritative list to confirm the row is gone.
+/// Delivered only to the row's owner ([`EventAudience::User`]); the payload
+/// carries no media path, title or other account. A removed row publishes
+/// `cancelled` because the terminal vocabulary has no `removed`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct DownloadUpdated {
-    /// The delivery recipient. Never serialized: the payload must not carry
-    /// an account identity, and the transport routes on the envelope audience.
+    /// Delivery recipient; never serialized (the payload must not carry identity).
     #[serde(skip)]
     pub owner: UserId,
-    /// The download row that changed.
     pub download_id: DownloadId,
-    /// The download status vocabulary: `queued` | `waiting` | `preparing` |
-    /// `ready` | `failed` | `cancelled`.
+    /// `queued` | `waiting` | `preparing` | `ready` | `failed` | `cancelled`.
     pub status: String,
-    /// Last persisted progress snapshot, when the preparation has reported any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<DownloadProgress>,
     /// `playback_active` while the preparation is parked behind live playback.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_reason: Option<String>,
-    /// Size of the finished artifact, once it exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_size: Option<i64>,
-    /// The preparation's owner-visible failure reason, when it failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
 impl DownloadUpdated {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "download.updated";
 }
 
@@ -356,12 +292,8 @@ impl DomainEvent for DownloadUpdated {
     }
 }
 
-/// Emitted whenever an on-demand job changes state: enqueued, claimed,
-/// progress reported, parked/waiting, cancel requested, retried, or terminal.
-///
-/// Admin-audience and payload-minimal: no subject path/title and no owner
-/// identity. The payload is a live-update hint — the job row remains the
-/// source of truth, and the admin panel still polls it as a fallback.
+/// Admin-audience and payload-minimal (no subject path/title, no owner). It is
+/// a live-update hint; the job row stays the source of truth.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct JobUpdated {
     pub job_id: JobId,
@@ -370,13 +302,11 @@ pub struct JobUpdated {
     pub status: JobStatus,
     pub attempts: i64,
     pub interruptions: i64,
-    /// Last persisted progress snapshot, when the job has reported any.
     pub progress: Option<JobProgressSnapshot>,
     /// Set while a `queued` job is deliberately parked.
     pub waiting_reason: Option<WaitingReason>,
 }
 
-/// Numeric progress carried by [`JobUpdated`].
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct JobProgressSnapshot {
     pub done: i64,
@@ -386,7 +316,6 @@ pub struct JobProgressSnapshot {
 }
 
 impl JobUpdated {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "job.updated";
 }
 
@@ -400,13 +329,10 @@ impl DomainEvent for JobUpdated {
     }
 }
 
-/// Numeric progress carried by [`DownloadUpdated`].
-///
-/// Mirrors the API's `DownloadProgressResponse` so a client parses one shape
+/// Mirrors the API's `DownloadProgressResponse`, so a client parses one shape
 /// whether it reads the REST snapshot or the live event.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct DownloadProgress {
-    /// Work completed, in `unit` units.
     pub done: i64,
     /// Total work when known (e.g. the probed duration in microseconds).
     pub total: Option<i64>,
@@ -419,7 +345,6 @@ pub struct DownloadProgress {
 }
 
 impl DownloadProgress {
-    /// Build the snapshot from the job's persisted numeric fields.
     pub fn new(done: i64, total: Option<i64>, unit: &'static str, rate: Option<f64>) -> Self {
         Self {
             done,
@@ -439,13 +364,8 @@ fn progress_percent(done: i64, total: Option<i64>) -> Option<f64> {
 }
 
 /// Whether an event is a high-frequency live-state hint rather than an audit
-/// fact.
-///
-/// Subscribers that persist or forward history (activity feed, webhooks) skip
-/// transient events; the terminal transition of the same job/download still
-/// lands. This keeps a 1/s progress tick from flooding the 10k-row activity
-/// feed or an admin-configured webhook while preserving "it finished" audit
-/// facts.
+/// fact. Subscribers that persist history skip these; the terminal event still
+/// lands, so a 1/s tick cannot flood the activity feed or a webhook.
 pub fn is_transient(event: &dyn DomainEvent) -> bool {
     if let Some(e) = event.as_any().downcast_ref::<JobUpdated>() {
         return e.status.is_active();
@@ -456,20 +376,15 @@ pub fn is_transient(event: &dyn DomainEvent) -> bool {
     false
 }
 
-/// Emitted after a media item's metadata is (re)written by a provider.
-///
 /// Published by [`EnrichmentService::enrich_item`](crate::services::EnrichmentService::enrich_item)
 /// after a successful enrichment commit.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ItemMetadataUpdated {
-    /// The media item whose metadata changed.
     pub item_id: ItemId,
-    /// The provider that supplied the metadata (e.g. "tmdb", "tvdb").
     pub provider: String,
 }
 
 impl ItemMetadataUpdated {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "item.metadata_updated";
 }
 
@@ -483,47 +398,34 @@ impl DomainEvent for ItemMetadataUpdated {
     }
 }
 
-/// Emitted periodically during a bulk enrichment run.
-///
-/// Subscribers (logging, metrics, UI) receive progress updates without
-/// polling. Published every N items (N=1 for small libraries, N=100 for large).
+/// Subscribers get progress without polling; published every N items (1 for
+/// small libraries, 100 for large).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct BulkEnrichmentProgress {
-    /// The library being enriched.
     pub library_id: LibraryId,
-    /// Items processed so far.
     pub done: u64,
-    /// Total items to process.
     pub total: u64,
-    /// Items successfully enriched in this run.
     pub enriched: u64,
     /// Items skipped (already had metadata with needs_review=false).
     pub skipped: u64,
-    /// Items that failed enrichment.
     pub failed: u64,
-    /// Episodes written by show-first enrichment (TV libraries) — separate from
-    /// `done`/`total` so a show-driven run reports meaningful progress without
-    /// inflating the per-item counters (D7).
+    /// Episodes written by show-first enrichment; kept separate so those runs
+    /// do not inflate the per-item counters.
     pub episodes_written: u64,
-    /// Shows successfully enriched by show-first runs (TV libraries). Show
-    /// tasks are excluded from the per-item counters, so a TV run's real
-    /// failure rate lives here + `shows_failed` (Issue 4).
+    /// Shows enriched by show-first runs; show tasks are excluded from the
+    /// per-item counters, so TV failure rates live here and in `shows_failed`.
     pub shows_done: u64,
-    /// Shows whose full-harvest enrichment failed or timed out (Issue 4).
+    /// Shows whose full-harvest enrichment failed or timed out.
     pub shows_failed: u64,
-    /// Filesystem paths of items that failed (empty when none).
     pub failed_paths: Vec<String>,
-    /// Terminal marker: `true` ONLY on the event published when the run
-    /// finalizes (library `enrichment_status` flipped to done). Regular ticks
-    /// carry `false`. The SSE frontend keys its "is the background run still
-    /// active?" gate off this, because a show-first (TV) run reports
-    /// `done=0/total=0` on every tick — the item counters can't distinguish
-    /// the final event from the first.
+    /// `true` only on the event published when the run finalizes (library
+    /// `enrichment_status` flipped to done). The SSE frontend keys its "still
+    /// running?" gate off this, because a show-first run reports
+    /// `done=0/total=0` on every tick.
     pub run_complete: bool,
 }
 
 impl BulkEnrichmentProgress {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "enrichment.progress";
 }
 
@@ -537,29 +439,21 @@ impl DomainEvent for BulkEnrichmentProgress {
     }
 }
 
-/// Emitted periodically while [`ProbeService`](crate::services::ProbeService)
-/// probes a batch of files in parallel.
-///
-/// Published from the batch collector as each probe task completes, so
-/// subscribers see live progress during the otherwise-silent probe phase.
+/// Published as each probe task completes, so subscribers see live progress
+/// during the otherwise-silent probe phase.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ProbeBatchProgress {
-    /// The library being probed.
     pub library_id: LibraryId,
     /// Probe tasks finished so far (including failures).
     pub done: u64,
-    /// Total probe tasks in the batch.
     pub total: u64,
-    /// Tasks that stored fresh probe data (newly probed).
     pub probed: u64,
     /// Tasks that were skipped (data already fresh — probe-if-missing).
     pub already_fresh: u64,
-    /// Tasks whose probe or store failed.
     pub failed: u64,
 }
 
 impl ProbeBatchProgress {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "probe.batch_progress";
 }
 
@@ -573,16 +467,10 @@ impl DomainEvent for ProbeBatchProgress {
     }
 }
 
-/// Emitted when a client begins streaming a media item.
-///
-/// Published by the streaming handler after the playback session row is
-/// created. Subscribers (analytics, WebSocket notifications, …) can react
-/// without the streaming handler knowing about them.
+/// Published after the playback session row is created.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct StreamStarted {
-    /// The user who started the stream.
     pub user_id: UserId,
-    /// The media item being streamed.
     pub item_id: ItemId,
     /// Always 0.0 — position tracking is the player's job via
     /// `PUT /items/{id}/playback-state`.
@@ -590,7 +478,6 @@ pub struct StreamStarted {
 }
 
 impl StreamStarted {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "stream.started";
 }
 
@@ -604,21 +491,14 @@ impl DomainEvent for StreamStarted {
     }
 }
 
-/// Emitted when a scan pipeline starts for a library.
-///
-/// The pipeline is walk → enqueue into the enrichment/probe pools, driven by
-/// the [`ScanOrchestratorService`](crate::scanner::ScanOrchestratorService).
-/// Trickplay generation is deliberately OUTSIDE this pipeline (user decision
-/// 2026-08-30): it is fed on-demand and by the manual admin pass, never by
-/// scans.
+/// Pipeline is walk → enqueue into the enrichment/probe pools. Trickplay is
+/// deliberately outside it (fed on demand and by the manual admin pass).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ScanStarted {
-    /// The library being scanned.
     pub library_id: LibraryId,
 }
 
 impl ScanStarted {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "scan.started";
 }
 
@@ -632,20 +512,15 @@ impl DomainEvent for ScanStarted {
     }
 }
 
-/// Emitted periodically while the filesystem walk discovers files.
-///
-/// The walk cannot know its total up front, so this carries the cumulative
-/// count — the UI shows "Finding files… · N found", not a fake ratio.
+/// The walk cannot know its total up front, so this carries a cumulative count
+/// — the UI shows "N found", never a ratio.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ScanWalkProgress {
-    /// The library being scanned.
     pub library_id: LibraryId,
-    /// Files with a matching extension found so far.
     pub files_found: u64,
 }
 
 impl ScanWalkProgress {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "scan.walk_progress";
 }
 
@@ -659,25 +534,18 @@ impl DomainEvent for ScanWalkProgress {
     }
 }
 
-/// Emitted when a scan pipeline's walk phase completes for a library.
-/// Enrichment and probing run as independent background pools and publish
-/// their own progress events — this event signals only that the filesystem
-/// walk finished and items were enqueued.
-///
-/// Published by the orchestrator after it has persisted `last_scan_at`
-/// and returned the status to `idle`.
+/// Signals only that the walk finished and items were enqueued; enrichment and
+/// probing publish their own progress. Published after `last_scan_at` is
+/// persisted and the status returns to `idle`.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ScanCompleted {
-    /// The library that was scanned.
     pub library_id: LibraryId,
-    /// The filesystem scan summary (inserts, updates, missing files, …).
     pub scan: ScanReport,
     /// Wall-clock duration of the walk phase in seconds.
     pub duration_secs: u64,
 }
 
 impl ScanCompleted {
-    /// Stable event name for subscribers.
     pub const EVENT_NAME: &'static str = "scan.completed";
 }
 
@@ -691,7 +559,6 @@ impl DomainEvent for ScanCompleted {
     }
 }
 
-/// Emitted when trickplay sprite generation succeeds for a single item.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct TrickplayGenerated {
     pub item_id: ItemId,
@@ -715,7 +582,6 @@ impl DomainEvent for TrickplayGenerated {
     }
 }
 
-/// Emitted when trickplay sprite generation fails for a single item.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct TrickplayFailed {
     pub item_id: ItemId,
@@ -737,7 +603,6 @@ impl DomainEvent for TrickplayFailed {
     }
 }
 
-/// Emitted periodically during batch trickplay generation.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct TrickplayBatchProgress {
     pub library_id: LibraryId,
@@ -762,17 +627,12 @@ impl DomainEvent for TrickplayBatchProgress {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ItemId;
     use crate::scanner::ScanReport;
 
-    /// Test subscriber that records the names of events it was interested in.
     #[derive(Clone)]
     struct RecordingSubscriber {
         seen: Arc<Mutex<Vec<&'static str>>>,
@@ -896,7 +756,6 @@ mod tests {
         assert_eq!(captured.report.files_inserted, 3);
     }
 
-    /// Subscriber that downcasts the event to its concrete type.
     #[derive(Default, Clone)]
     struct DowncastingSubscriber {
         captured: Arc<Mutex<Option<LibraryScanned>>>,

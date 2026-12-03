@@ -1,14 +1,11 @@
-//! Producer and admin surface: enqueue, list, detail, cancel, retry.
-//!
-//! It shares the engine state through
-//! `pub(super)` fields and never touches the dispatcher.
+//! Producer and admin surface: enqueue, list, detail, cancel, retry. Shares engine state
+//! through `pub(super)` fields and never touches the dispatcher.
 
 use super::engine::{EnqueueOutcome, EnqueueRequest, MAX_QUEUED_JOBS, QueueError, QueueService};
 use super::notify;
 use crate::{JobId, JobStatus, UserId, WaitingReason};
 use mariner_db::models::job::{self, Job as JobRow, JobFilter, JobRun, NewJob};
 
-/// Aggregate queue state for the admin header.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QueueSummary {
     pub queued: i64,
@@ -22,10 +19,6 @@ pub struct QueueSummary {
 }
 
 impl QueueService {
-    // ------------------------------------------------------------------
-    // Producer surface
-    // ------------------------------------------------------------------
-
     /// Enqueue one-off work. Coalesces on `dedupe_key` while a job is active.
     pub async fn enqueue(&self, request: EnqueueRequest) -> Result<EnqueueOutcome, QueueError> {
         let executor = self
@@ -46,8 +39,7 @@ impl QueueService {
         if let Some(key) = request.dedupe_key.as_deref()
             && let Some(existing) = job::find_active_by_dedupe_key(&self.pool, key).await?
         {
-            // Coalescing is owner-scoped: never hand one account another
-            // account's job row.
+            // Coalescing is owner-scoped: never hand one account another account's job row.
             if existing.owner_user_id != request.owner_user_id {
                 return Err(QueueError::OwnerMismatch);
             }
@@ -110,10 +102,6 @@ impl QueueService {
         Ok(EnqueueOutcome::Created(job))
     }
 
-    // ------------------------------------------------------------------
-    // Admin/read surface
-    // ------------------------------------------------------------------
-
     pub async fn list(
         &self,
         filter: JobFilter,
@@ -123,9 +111,8 @@ impl QueueService {
         Ok((rows, total))
     }
 
-    /// Aggregate counts for the queue header (one grouped query + one waiting
-    /// count + the kinds present). Kept separate from `list` so the UI can show
-    /// live totals while the table is filtered or paginated.
+    /// Aggregate counts for the queue header (one grouped query + a waiting count + the kinds
+    /// present). Kept separate from `list` so live totals survive table filtering/paging.
     pub async fn summary(&self) -> Result<QueueSummary, QueueError> {
         let mut summary = QueueSummary::default();
         for (status, count) in job::count_by_status(&self.pool).await? {
@@ -150,7 +137,6 @@ impl QueueService {
             .ok_or_else(|| QueueError::NotFound(id.to_string()))
     }
 
-    /// Detail with the owner's name (admin detail/cancel/retry responses).
     pub async fn get_with_owner(
         &self,
         id: &JobId,
@@ -164,9 +150,8 @@ impl QueueService {
         Ok(job::recent_runs(&self.pool, id, limit).await?)
     }
 
-    /// Cancel a job: queued jobs transition immediately; running jobs are asked
-    /// to stop and the handler records the verdict. Terminal jobs are returned
-    /// unchanged (idempotent).
+    /// Cancel a job: queued jobs transition immediately, running jobs are asked to stop and the
+    /// handler records the verdict; terminal jobs are returned unchanged (idempotent).
     pub async fn cancel(
         &self,
         id: &JobId,
@@ -199,16 +184,14 @@ impl QueueService {
         }
         let updated = self.get(id).await?;
         self.refresh_signal().await;
-        // A terminal job is left unchanged; a meaningful cancel request (and
-        // the resulting status transition) is announced either way.
+        // A terminal job is left unchanged, but a real cancel transition is announced.
         if current.status.is_active() {
             self.emit_job_updated(notify::from_row(&updated)).await;
         }
         Ok(updated)
     }
 
-    /// Retry a failed/cancelled job in place: same row, fresh budgets, history
-    /// preserved in `job_runs`.
+    /// Retry in place: same row, fresh budgets, history preserved in `job_runs`.
     pub async fn retry(
         &self,
         id: &JobId,

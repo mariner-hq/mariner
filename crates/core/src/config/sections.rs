@@ -5,11 +5,7 @@ use std::str::FromStr;
 
 use super::ConfigError;
 
-// ---------------------------------------------------------------------------
-// Log level
-// ---------------------------------------------------------------------------
-
-/// Log verbosity level.
+// --- Log level ---
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LogLevel {
@@ -59,11 +55,7 @@ impl std::fmt::Display for LogLevel {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Log format
-// ---------------------------------------------------------------------------
-
-/// Log output format.
+// --- Log format ---
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LogFormat {
@@ -91,7 +83,6 @@ impl FromStr for LogFormat {
 }
 
 impl LogFormat {
-    /// The format as a lowercase string.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Text => "text",
@@ -106,83 +97,44 @@ impl std::fmt::Display for LogFormat {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Sub-config structs
-// ---------------------------------------------------------------------------
+// --- Sub-config structs ---
 
-/// Server binding and remote-access configuration.
-///
-/// Controls the address, port, TLS, and reverse-proxy behaviour of the
-/// HTTP server. Fields related to remote access (TLS, trusted proxies,
-/// public URL) are all optional — omitting them keeps the simple
-/// plain-HTTP loopback default.
+/// Server binding and remote access; TLS and proxy fields are optional and
+/// omitting them keeps the plain-HTTP loopback default.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ServerConfig {
-    /// IP address to bind to.
-    ///
-    /// Default: `127.0.0.1` (loopback only — safe for development and
-    /// single-user setups; change to `0.0.0.0` for network-wide access).
+    /// Bind address; defaults to loopback. Set `0.0.0.0` for network-wide access.
     #[serde(default = "default_bind_address")]
     pub bind_address: IpAddr,
 
-    /// TCP port to listen on.
-    ///
-    /// Default: `7797`. Change if port collision is a concern.
+    /// Default: `7797`. Change if the port collides.
     #[serde(default = "default_port")]
     pub port: u16,
 
-    /// Server display name — shown in the admin panel and API responses.
-    ///
-    /// Default: `Mariner`. Runtime-editable (hot).
-    /// Environment variable: `MARINER_SERVER__NAME`
+    /// Server display name shown in the admin panel and API responses.
+    /// Default: `Mariner`; runtime-editable.
     #[serde(default = "default_server_name")]
     pub name: String,
 
     // ── Remote access ─────────────────────────────────────────
-    /// Path to a PEM-encoded TLS certificate file.
-    ///
-    /// When **both** `tls_cert_path` and `tls_key_path` are set the
-    /// server binds with HTTPS (rustls). Setting only one of the pair
-    /// is a configuration error.
-    ///
-    /// Default: `None` (plain HTTP).
-    /// Environment variable: `MARINER_SERVER__TLS_CERT_PATH`
+    /// Path to a PEM-encoded TLS certificate. Setting only one of
+    /// `tls_cert_path`/`tls_key_path` is a configuration error; both unset
+    /// means plain HTTP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_cert_path: Option<PathBuf>,
 
-    /// Path to a PEM-encoded TLS private key file.
-    ///
-    /// Must be paired with `tls_cert_path` — see above.
-    ///
-    /// Default: `None` (plain HTTP).
-    /// Environment variable: `MARINER_SERVER__TLS_KEY_PATH`
+    /// Path to a PEM-encoded TLS private key. Must be paired with
+    /// `tls_cert_path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_key_path: Option<PathBuf>,
 
-    /// IP addresses of reverse proxies whose `X-Forwarded-*` headers
-    /// are trusted.
-    ///
-    /// When a request arrives from one of these IPs the server resolves
-    /// the real client IP, original scheme, and original host from the
-    /// forwarded headers. Headers from any other IP are silently
-    /// ignored (secure-by-default).
-    ///
-    /// Default: empty (no forwarded headers are trusted).
-    /// Environment variable: `MARINER_SERVER__TRUSTED_PROXIES`
-    ///   (comma-separated IPs, e.g. `10.0.0.1,172.16.0.1`)
+    /// Reverse-proxy IPs whose `X-Forwarded-*` headers are trusted; headers
+    /// from any other IP are ignored. Default: empty (trust nothing).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trusted_proxies: Vec<IpAddr>,
 
-    /// Externally-visible base URL of this server.
-    ///
-    /// Used to construct absolute URLs in API responses (stream URLs,
-    /// poster URLs, OIDC redirect URIs, …). When `None` the server
-    /// falls back to the connection-level information.
-    ///
-    /// Default: `None`.
-    /// Environment variable: `MARINER_SERVER__PUBLIC_URL`
-    ///
-    /// Example: `"https://media.example.com"`
+    /// Externally-visible base URL used for absolute URLs in API responses
+    /// (stream URLs, OIDC redirects, …). `None` falls back to the connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_url: Option<String>,
 }
@@ -213,66 +165,37 @@ const fn default_port() -> u16 {
     7797
 }
 
-/// Database configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DatabaseConfig {
-    /// Path to the main SQLite database file.
-    ///
-    /// Default: `./data/mariner.db` — a relative path under `data/` in the
-    /// current working directory. Absolute paths are also accepted.
+    /// Default: `./data/mariner.db`; absolute paths are accepted.
     #[serde(default = "default_database_path")]
     pub path: PathBuf,
 
-    /// Path to the activity-feed / events database file.
-    ///
-    /// The activity_feed table lives in its own SQLite file to eliminate the
-    /// most frequent colliding writer (ActivityFeedSubscriber fires 4+ INSERTs
-    /// per scan). See `docs/plans/write-actor.md` §7.
-    ///
-    /// Default: `./data/events.db`
+    /// Activity-feed tables live in their own SQLite file so the busiest
+    /// writer (4+ INSERTs per scan) can't contend with the main DB.
     #[serde(default = "default_events_path")]
     pub events_path: PathBuf,
 
-    /// Directory where database backups are written.
-    ///
-    /// Created on first use; the default `./data/backups` only works because
-    /// `./data` already holds the DB. Runtime-editable? No — file/env only.
-    ///
-    /// Default: `./data/backups`
-    /// Environment variable: `MARINER_DATABASE__BACKUPS_DIR`
+    /// Default `./data/backups`; file/env only, not runtime-editable.
     #[serde(default = "default_backups_dir")]
     pub backups_dir: PathBuf,
 
-    /// Maximum read connections in the main pool.
-    ///
-    /// Writes bypass the pool through the single-writer actor. Keep this small
-    /// (and keep every request's read fan-out at or below two) to bound SQLite
-    /// page caches and allocator arena growth.
-    ///
-    /// Default: 4
-    /// Environment variable: `MARINER_DATABASE__MAX_CONNECTIONS`
+    /// Read connections in the main pool; writes bypass it through the
+    /// single-writer actor. Keep it small (and read fan-out ≤ 2) to bound
+    /// SQLite page caches and allocator growth. Default: 4.
     #[serde(default = "default_database_max_connections")]
     pub max_connections: u32,
 
-    /// Maximum connections for the separate activity-feed database.
-    ///
-    /// Default: 2
-    /// Environment variable: `MARINER_DATABASE__EVENTS_MAX_CONNECTIONS`
+    /// Connections for the separate activity-feed database. Default: 2.
     #[serde(default = "default_events_max_connections")]
     pub events_max_connections: u32,
 
-    /// Close idle connections after this many seconds.
-    ///
-    /// Default: 90
-    /// Environment variable: `MARINER_DATABASE__IDLE_TIMEOUT_SECONDS`
+    /// Close idle connections after this many seconds. Default: 90.
     #[serde(default = "default_database_idle_timeout_seconds")]
     pub idle_timeout_seconds: u64,
 
-    /// Fail a connection acquire after this many seconds instead of waiting
-    /// indefinitely (surfaces as a 5xx server error).
-    ///
-    /// Default: 5
-    /// Environment variable: `MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS`
+    /// Fail a connection acquire after this many seconds (surfaces as a 5xx)
+    /// instead of waiting indefinitely. Default: 5.
     #[serde(default = "default_database_acquire_timeout_seconds")]
     pub acquire_timeout_seconds: u64,
 }
@@ -319,17 +242,15 @@ fn default_backups_dir() -> PathBuf {
     PathBuf::from("./data/backups")
 }
 
-/// Logging configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct LoggingConfig {
-    /// Log output format — `text` (human-readable, ANSI colours) or `json`
-    /// (one structured object per line, for Docker / log collectors).
+    /// Output format: `text` (human-readable) or `json` (one object per line,
+    /// for Docker / log collectors).
     #[serde(default)]
     pub format: LogFormat,
 
-    /// Optional path to a log file. When set, logs are **also** written to
-    /// this file (daily rotation, `mariner.log.<date>`) in addition to
-    /// stderr. The parent directory is created if missing.
+    /// When set, logs are also written here with daily rotation
+    /// (`mariner.log.<date>`); the parent directory is created if missing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<PathBuf>,
 }
@@ -343,63 +264,40 @@ impl Default for LoggingConfig {
     }
 }
 
-/// Offline download configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DownloadsConfig {
-    /// Directory where transcoded download files are cached.
-    ///
-    /// Each download gets its own file under this root (`{download_id}.mp4`).
-    /// Files are cleaned up when the TTL expires.
-    ///
-    /// Default: `./data/downloads`.
+    /// Transcoded files are cached as `{cache_dir}/{download_id}.mp4` and
+    /// removed when the TTL expires. Default: `./data/downloads`.
     #[serde(default = "default_downloads_cache_dir")]
     pub cache_dir: PathBuf,
 
-    /// Time-to-live for cached download files in seconds.
-    ///
-    /// After this many seconds, the download record and its cached file
-    /// are eligible for cleanup. The default is 24 hours (86400 seconds).
-    ///
-    /// Default: `86400` (24 hours).
+    /// Seconds before a download record and its cached file become eligible
+    /// for cleanup. Default: 86400 (24 h).
     #[serde(default = "default_downloads_ttl")]
     pub ttl_seconds: u64,
 
-    /// In-flight prepared copies (the queue's per-kind concurrency).
-    ///
-    /// Default: 1
-    /// Environment variable: `MARINER_DOWNLOADS__MAX_CONCURRENT`
+    /// In-flight prepared copies (the queue's per-kind concurrency). Default: 1.
     #[serde(default = "default_downloads_max_concurrent")]
     pub max_concurrent: usize,
 
-    /// Maximum copies one account may have queued/preparing at once
-    /// (0 = unlimited). Bounds queue starvation; an existing copy is still
-    /// reused through the dedupe path.
-    ///
-    /// Default: 4
-    /// Environment variable: `MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER`
+    /// Copies one account may have queued/preparing at once (0 = unlimited);
+    /// bounds queue starvation. An existing copy is still reused via dedupe.
     #[serde(default = "default_downloads_max_in_flight_per_user")]
     pub max_in_flight_per_user: usize,
 
     /// ffmpeg thread cap for one copy; `0` = auto (`min(4, cores / 2)`).
-    /// Environment variable: `MARINER_DOWNLOADS__THREADS`
     #[serde(default)]
     pub threads: u32,
 
-    /// Per-user cap over ready + reserved download bytes (0 = unlimited).
-    /// Default: 53687091200 (50 GiB)
-    /// Environment variable: `MARINER_DOWNLOADS__MAX_BYTES_PER_USER`
+    /// Per-user cap over ready + reserved bytes (0 = unlimited). Default: 50 GiB.
     #[serde(default = "default_downloads_max_bytes_per_user")]
     pub max_bytes_per_user: u64,
 
-    /// Never let a copy consume the last bytes of the cache volume.
-    /// Default: 2147483648 (2 GiB)
-    /// Environment variable: `MARINER_DOWNLOADS__MIN_FREE_BYTES`
+    /// Never let a copy consume the last bytes of the cache volume. Default: 2 GiB.
     #[serde(default = "default_downloads_min_free_bytes")]
     pub min_free_bytes: u64,
 
-    /// Global download cache budget (0 = unlimited).
-    /// Default: 107374182400 (100 GiB)
-    /// Environment variable: `MARINER_DOWNLOADS__MAX_CACHE_BYTES`
+    /// Global download cache budget (0 = unlimited). Default: 100 GiB.
     #[serde(default = "default_downloads_max_cache_bytes")]
     pub max_cache_bytes: u64,
 }
@@ -455,137 +353,83 @@ const fn default_false() -> bool {
     false
 }
 
-// ---------------------------------------------------------------------------
-// Marker (skip intro/credits) configuration
-// ---------------------------------------------------------------------------
+// --- Marker (skip intro/credits) configuration ---
 
-/// Skip intro/credits markers configuration.
-///
-/// The embedded-chapter extraction (part of every probe) and the manual
-/// admin override endpoints are always available when `enabled`; the
-/// automatic cross-episode detection pipeline (phase 2A/2B) is built on the
-/// same toggle — when disabled, markers endpoints return 503 (trickplay
-/// convention).
+/// Skip intro/credits markers configuration. When `enabled` is false the
+/// marker service is not constructed and the endpoints return 503 (the
+/// trickplay convention).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct MarkersConfig {
-    /// Master switch. When `false`, the marker service is not constructed and
-    /// the markers endpoints return 503 (same contract as trickplay).
+    /// Master switch; when false the endpoints return 503 like trickplay.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Automatic cross-episode intro/credits detection (phase 2). When
-    /// `false`, only embedded chapters and manual markers exist.
+    /// Automatic cross-episode detection; when false only embedded chapters
+    /// and manual markers exist.
     #[serde(default = "default_true")]
     pub auto_detect: bool,
-    /// Analysis worker pool size (phase 2).
     #[serde(default = "default_markers_max_concurrent")]
     pub max_concurrent: usize,
-    /// Intro scan window cap (seconds) — the analysis decodes at most the
-    /// first `min(cap, duration × fraction)` seconds of each episode
-    /// (phase 2A, prototype). 600 — corpus-tuned (B.11 follow-up): 11.21.63
-    /// cold opens push the intro as far as 356 s (owner ground truth
-    /// 2026-09-01: E06 05:56, E07 04:39, E08 05:38), and a 300 s window
-    /// excluded/truncated exactly those episodes.
+    /// Intro scan window cap: `min(cap, duration × fraction)` seconds are
+    /// decoded. 600 s because 11.21.63 cold opens push the intro to 356 s.
     #[serde(default = "default_markers_intro_window_seconds")]
     pub intro_scan_window_seconds: u32,
-    /// Credits scan window cap (seconds), anchored at the episode end
-    /// (phase 2A, prototype).
+    /// Credits scan window cap, anchored at the episode end.
     #[serde(default = "default_markers_window_seconds")]
     pub credits_scan_window_seconds: u32,
-    /// Window fraction — `window = min(cap, max(60, duration × fraction))`
-    /// (phase 2A, prototype; only binds below 2× the cap, i.e. short-form
-    /// content).
+    /// Window fraction: `window = min(cap, max(60, duration × fraction))`.
+    /// Only binds below 2× the cap, i.e. short-form content.
     #[serde(default = "default_markers_window_fraction")]
     pub intro_window_fraction: f64,
     #[serde(default = "default_markers_window_fraction")]
     pub credits_window_fraction: f64,
-    /// Minimum episodes in a season for cross-episode detection (D-6).
     #[serde(default = "default_markers_min_episodes")]
     pub min_episodes_for_detection: u32,
-    /// Fraction of *other* episodes that must agree for a position to count
-    /// as consensus (D-6). Corpus-tuned (B.11): 0.5 — the class-1 fix showed
-    /// 0.6 (5 of 8 votes on 11.21.63) exceeds the episodes that actually
-    /// share fragile intro audio; 0.5 detects 5/8 there (E01–E05, verified
-    /// E01–E03 exact) while the FP guards stay clean. The ratio scales with
-    /// season size (13RW: 6 of 12, 13/13 detected at conf 0.99).
+    /// Fraction of *other* episodes that must agree for consensus. 0.5 is
+    /// corpus-tuned: 0.6 misses 11.21.63's fragile intro, 0.5 detects it.
     #[serde(default = "default_markers_consensus_ratio")]
     pub consensus_ratio: f64,
-    /// Hamming bound for "the same second of audio" (re-encoded copies
-    /// differ by a handful of fingerprint bits, never zero). Corpus-tuned
-    /// (B.11): 12 sits at the class-1 fix's sweet spot — the 45-bit
-    /// spectral-only hash scores 96% on acoustically-fragile shared intros
-    /// (11.21.63) and 2/53 on different content, where tolerance 8 on the
-    /// old 47-bit hash missed the fragile intros entirely.
+    /// Hamming bound for "the same second of audio" — re-encoded copies differ
+    /// by a few bits, never zero. 12 is tuned for the 45-bit spectral hash.
     #[serde(default = "default_markers_fingerprint_tolerance")]
     pub fingerprint_tolerance: u32,
-    /// A window's recurring-segment clusters must together cover at least
-    /// this fraction of the season's episodes to earn the intro/credits
-    /// label (classification-stage prior, B.11 step 4 follow-up). Kills
-    /// recurring non-intro content — a musical sting in 6/30 episodes is
-    /// real repetition but not an intro. Corpus-confirmed (2026-09-01):
-    /// Al Haqaeb's theme-music FP covers 6/30 = 20% (dropped), while real
-    /// intros cover 100% (11.21.63 8/8, 13RW 13/13) and variant splits keep
-    /// full union coverage (7/12 + 5/12 = 100%).
+    /// Fraction of the season's episodes the recurring-segment clusters must
+    /// jointly cover to earn the intro/credits label; kills a 6/30-episode sting.
     #[serde(default = "default_markers_min_season_coverage")]
     pub min_season_coverage: f64,
-    /// Hard ceiling on automatic retries of failed analysis (D-7). Past it,
-    /// the show stays `failed` and is surfaced via the status route.
+    /// Hard ceiling on automatic retries of a failed analysis; past it the
+    /// show stays `failed` and is surfaced via the status route.
     #[serde(default = "default_markers_max_analysis_attempts")]
     pub max_analysis_attempts: u32,
-    /// Exponential backoff base (seconds) for failed-analysis retries (D-7).
     #[serde(default = "default_markers_backoff_base")]
     pub analysis_backoff_base_seconds: u64,
-    /// Structural credits detection (addendum D-11..D-17): a single-episode
-    /// black-frame detector for credits whose music is episode-specific and
-    /// therefore invisible to audio consensus. Runs for EVERY episode and its
-    /// verdict is FUSED with the audio one per episode (D-11 amendment) —
-    /// neither signal unconditionally wins.
+    /// Single-episode black-frame credits detector for credits whose music is
+    /// episode-specific; fused with the audio verdict, neither wins outright.
     #[serde(default = "default_true")]
     pub auto_detect_structural: bool,
-    /// Minimum sustained black-run length (seconds) inside the credits window
-    /// for a structural marker. Corpus-tuned (B.12.5): 25 s sits between the
-    /// longest measured narrative fade (Al-Zeer, 23 s) and the shortest real
-    /// outro (Al Haqaeb E24, 27 s; 11.21.63 runs 27–54 s; 13RW 86–113 s).
-    /// The end-anchor gate (`structural_end_anchor_seconds`) rejects long runs
-    /// deep inside the window that pass this gate.
+    /// Minimum sustained black-run length (seconds) inside the credits window;
+    /// 25 s sits between the longest narrative fade (23 s) and real outros.
     #[serde(default = "default_structural_min_run_seconds")]
     pub structural_min_run_seconds: u32,
-    /// A structural black run qualifies only when it ends within this many
-    /// seconds of the file end. Kills the class of false positives the length
-    /// gate can't: short narrative fades positioned deep inside the credits
-    /// window (corpus B.12.5: Al-Zeer E36's 10 s fade sits 162 s from EOF;
-    /// real credits end ≤ ~104 s from EOF, including 13RW's color-card tail).
+    /// A black run qualifies only when it ends within this many seconds of the
+    /// file end; real credits end ≤ ~104 s from EOF.
     #[serde(default = "default_structural_end_anchor_seconds")]
     pub structural_end_anchor_seconds: u32,
-    /// Black-frame sampling rate (fps) for the structural pass — resource /
-    /// precision tradeoff (D-15).
+    /// Black-frame sampling rate (fps) for the structural pass.
     #[serde(default = "default_structural_scan_fps")]
     pub structural_scan_fps: f64,
-    /// Whether silence detection narrows the black-frame search start (D-14:
-    /// a hint, never a requirement — credits with background music are the
-    /// common case). Default OFF: the silence pass is an extra ffmpeg decode
-    /// (~0.3–0.5 s/episode) that never fired on the ~120-episode corpus — the
-    /// end-anchored blackdetect + end-anchor gate make it redundant.
+    /// Whether silence detection narrows the black-frame search start (a hint,
+    /// never a requirement). Default off: it never fired on the ~120-episode corpus.
     #[serde(default = "default_false")]
     pub structural_use_silence_hint: bool,
-    /// ffmpeg `blackdetect` picture-black ratio threshold — the PHASE-1
-    /// existence gate (D-16 two-tier). Corpus measurement 2026-09-02:
-    /// relaxing to 0.80 was tried for text-over-black credits (the ATTWN
-    /// shape) and REVERTED — real ATTWN typography is below 80 % black
-    /// (still missed) while Carnival Row's dark pre-credits scenes sit at
-    /// 80–90 % (runs extended ~175 s early). The black-ratio signal cannot
-    /// separate the two classes; text-over-black needs a content
-    /// discriminator, not a threshold. 0.90 stays: it covers full credits
-    /// and keeps dark scenes out.
+    /// `blackdetect` picture-black ratio for the phase-1 existence gate. 0.90
+    /// covers full credits and keeps dark scenes out; 0.80 was reverted because
+    /// it admits dark pre-credits scenes yet still misses text-over-black credits.
     #[serde(default = "default_blackdetect_pic_th")]
     pub blackdetect_pic_th: f64,
-    /// ffmpeg `blackdetect` picture-black ratio threshold for the START-
-    /// REFINEMENT probe (D-16 two-tier): stays strict (0.90) because the
-    /// backward chain is where dark non-credits scenes previously chained in
-    /// (Vikings E08, 13RW E10, Al-Zeer E23/E27). Phase 1 may be relaxed; the
-    /// chain must not be.
+    /// `blackdetect` ratio for the start-refinement probe: stays strict at 0.90
+    /// because the backward chain is where dark non-credits scenes chained in.
     #[serde(default = "default_blackdetect_refine_pic_th")]
     pub blackdetect_refine_pic_th: f64,
-    /// ffmpeg `blackdetect` per-pixel threshold (D-16).
     #[serde(default = "default_blackdetect_pix_th")]
     pub blackdetect_pix_th: f64,
 }
@@ -670,17 +514,14 @@ const fn default_structural_scan_fps() -> f64 {
     1.0
 }
 
-/// 0.90 — the corpus-validated value: covers full credits, keeps dark scenes
-/// out. 0.80 was measured and rejected (2026-09-02): admits Carnival Row's
-/// dark pre-credits scenes, still misses real ATTWN text-over-black.
+/// 0.90 — covers full credits and keeps dark scenes out; 0.80 was measured and
+/// rejected (admits dark pre-credits scenes, still misses text-over-black).
 const fn default_blackdetect_pic_th() -> f64 {
     0.90
 }
 
-/// The strict threshold for the start-refinement chain — the backward chain
-/// is where dark non-credits scenes previously chained in (Vikings E08, 13RW
-/// E10, Al-Zeer E23/E27), so it stays at 0.90 even if phase 1 is ever relaxed
-/// again.
+/// Strict start-refinement threshold: the backward chain is where dark
+/// non-credits scenes chained in, so it stays at 0.90 even if phase 1 relaxes.
 const fn default_blackdetect_refine_pic_th() -> f64 {
     0.90
 }
@@ -689,63 +530,35 @@ const fn default_blackdetect_pix_th() -> f64 {
     0.10
 }
 
-// ---------------------------------------------------------------------------
-// Image cache configuration
-// ---------------------------------------------------------------------------
+// --- Image cache configuration ---
 
-/// Artwork image cache configuration.
-///
-/// Mariner serves artwork (posters, backdrops, stills) through a local
-/// fetch-through cache instead of hotlinking provider CDNs: the DB keeps the
-/// origin URLs (source of truth) and the cache dir holds derived files at
-/// `{cache_dir}/{owner_id}/{kind}`. The cache fills on first request through
-/// the image proxy route and (when `prefetch` is enabled) at enrichment time.
+/// Artwork image cache. The DB keeps the provider origin URLs (source of
+/// truth) and the cache dir holds derived files at `{cache_dir}/{owner}/{kind}`,
+/// filled on first request and (optionally) at enrichment time.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ImagesConfig {
-    /// Directory where cached artwork files live.
-    ///
-    /// Deterministic per-owner layout: `{cache_dir}/{item|show|season id}/{kind}`
-    /// — one directory per item, so cleanup is one `remove_dir_all` (the
-    /// `CacheCleaner` removes it on item/library delete).
-    ///
-    /// Default: `./data/images`.
+    /// One directory per item (`{cache_dir}/{item|show|season id}/{kind}`), so
+    /// cleanup is a single `remove_dir_all`. Default: `./data/images`.
     #[serde(default = "default_images_cache_dir")]
     pub cache_dir: PathBuf,
 
-    /// Master switch for the local image cache.
-    ///
-    /// When `true` (default) the image routes serve cached bytes and fill
-    /// themselves on miss. When `false` the routes redirect to the origin URL
-    /// and DTOs keep returning provider URLs untouched — hotlink behaviour.
-    ///
-    /// Default: `true`.
+    /// When true the image routes serve cached bytes and fill on miss; when
+    /// false they redirect to the origin URL (hotlink behaviour).
     #[serde(default = "default_true")]
     pub enabled: bool,
 
-    /// Cap on concurrent origin fetches (proxy misses + prefetch) — a small
-    /// semaphore so a burst of cache misses can't hammer provider CDNs.
-    ///
-    /// Default: `8`.
+    /// Cap on concurrent origin fetches (proxy misses + prefetch), so a burst
+    /// of cache misses can't hammer provider CDNs. Default: 8.
     #[serde(default = "default_images_max_concurrent")]
     pub max_concurrent_downloads: usize,
 
-    /// Eviction budget for the image cache in megabytes.
-    ///
-    /// `ImageMaintenance` (the `MaintenanceTask` behind the cache) evicts
-    /// oldest-cached files past this cap. `0` disables size-based eviction.
-    ///
-    /// Default: `2048` (2 GiB).
+    /// Oldest-cached files are evicted past this many megabytes; `0` disables
+    /// size-based eviction. Default: 2048 (2 GiB).
     #[serde(default = "default_images_max_cache_mb")]
     pub max_cache_mb: u64,
 
-    /// Whether enrichment prefetches artwork into the cache.
-    ///
-    /// When `true` (default), newly enriched items have their poster/backdrop
-    /// downloaded right after the metadata write, so the UI is offline-safe
-    /// from first render instead of waiting for the first view to fill the
-    /// cache.
-    ///
-    /// Default: `true`.
+    /// Download poster/backdrop right after the metadata write, so the UI is
+    /// offline-safe from first render.
     #[serde(default = "default_true")]
     pub prefetch: bool,
 }
@@ -774,54 +587,35 @@ const fn default_images_max_cache_mb() -> u64 {
     2048
 }
 
-// ---------------------------------------------------------------------------
-// Enrichment configuration
-// ---------------------------------------------------------------------------
+// --- Enrichment configuration ---
 
-/// Enrichment pipeline configuration.
-///
-/// Controls the metadata enrichment phase of library scans: concurrency,
-/// timeouts, technical probing, and provider language.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct EnrichmentConfig {
-    /// Maximum number of concurrent `enrich_item` calls that can hold a
-    /// queue permit. Provider-level rate limiting (per-provider `RateLimiter`
-    /// in the gateway) still gates individual API calls — this controls
-    /// how many concurrent enrichment operations can run. When the background
-    /// worker pool is active (production), this is the number of persistent
-    /// workers processing items end-to-end (metadata → probe → trickplay).
-    /// Default: 1 (safe, serial — current behaviour).
+    /// Concurrent `enrich_item` calls holding a queue permit; provider-level
+    /// rate limiting still gates individual API calls. Default: 1 (serial).
     #[serde(default = "default_enrichment_max_concurrent")]
     pub max_concurrent: usize,
 
-    /// Per-item timeout for metadata provider calls (search + fetch).
-    /// After this many seconds, the item is marked failed and the loop
-    /// continues. Default: 120.
+    /// Per-item timeout for metadata provider calls (search + fetch); past it
+    /// the item is marked failed and the loop continues. Default: 120.
     #[serde(default = "default_enrichment_per_item_timeout")]
     pub per_item_timeout_seconds: u64,
 
-    /// Maximum number of concurrent ffprobe processes during the probe
-    /// batch phase. This is an I/O-heavy, fully configurable trade-off; each
-    /// worker briefly checks the DB for a fresh probe before spawning ffprobe.
-    /// Default: 8.
+    /// Concurrent ffprobe processes in the probe batch phase. Default: 8.
     #[serde(default = "default_enrichment_probe_max_concurrent")]
     pub probe_max_concurrent: usize,
 
-    /// Per-file timeout for ffprobe (hung NFS mount / corrupt file guard).
-    /// Default: 30 seconds.
+    /// Per-file ffprobe timeout (hung NFS mount / corrupt file guard). Default: 30.
     #[serde(default = "default_enrichment_probe_timeout")]
     pub probe_timeout_seconds: u64,
 
-    /// Whether to run the technical probe phase (ffprobe) during enrichment.
-    /// When false, codec/bitrate/resolution info is not collected.
-    /// Default: true.
+    /// Run the technical probe (ffprobe) phase; when false, codec/bitrate/
+    /// resolution info is not collected. Default: true.
     #[serde(default = "default_true")]
     pub probe_enabled: bool,
 
-    /// Language tag for metadata provider API calls (TMDb, Wikipedia).
-    /// Controls the language of titles, overviews, genres, and cast names.
-    /// Uses BCP 47 / IETF language tags: "en-US", "fr-FR", "de-DE", etc.
-    /// Default: "en-US".
+    /// BCP 47 language tag for provider calls (titles, overviews, genres, cast).
+    /// Default: `en-US`.
     #[serde(default = "default_metadata_language")]
     pub metadata_language: String,
 }
@@ -859,15 +653,10 @@ fn default_metadata_language() -> String {
     "en-US".into()
 }
 
-/// Background-job scheduler configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SchedulerConfig {
-    /// Maximum scheduled jobs allowed to run concurrently. Bounds their
-    /// combined read-pool pressure; jobs beyond the cap are left due and
-    /// picked up by a later tick.
-    ///
-    /// Default: 2
-    /// Environment variable: `MARINER_SCHEDULER__MAX_CONCURRENT_JOBS`
+    /// Jobs allowed to run concurrently, bounding combined read-pool pressure;
+    /// jobs beyond the cap stay due and are picked up by a later tick. Default: 2.
     #[serde(default = "default_scheduler_max_concurrent_jobs")]
     pub max_concurrent_jobs: usize,
 }
@@ -884,17 +673,10 @@ const fn default_scheduler_max_concurrent_jobs() -> usize {
     2
 }
 
-/// On-demand job queue configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct JobsConfig {
-    /// Maximum one-off jobs running at once across every kind. Per-kind limits
-    /// come from each job's queue policy; this is the global guardrail that
-    /// bounds combined CPU and read-pool pressure. Probe concurrency defaults
-    /// to 8 (`enrichment.probe_max_concurrent`), so the default leaves room
-    /// for a full scan-time probe pass.
-    ///
-    /// Default: 8
-    /// Environment variable: `MARINER_JOBS__MAX_CONCURRENT`
+    /// Global cap on one-off jobs across every kind; per-kind limits come from
+    /// each job's queue policy. Default 8 leaves room for a full probe pass.
     #[serde(default = "default_jobs_max_concurrent")]
     pub max_concurrent: usize,
 }

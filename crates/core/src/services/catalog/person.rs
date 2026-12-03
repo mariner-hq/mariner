@@ -9,33 +9,27 @@ use mariner_db::models::person::{self, PersonSort};
 use sqlx::SqlitePool;
 
 /// A person paired with their visible credit count — distinct titles, not
-/// credit rows (a person who is actor, director, and writer on one movie
-/// counts once).
+/// credit rows (an actor/director/writer on one movie counts once).
 #[derive(Debug, Clone)]
 pub struct PersonWithCount {
-    /// The person row.
     pub person: Person,
-    /// Number of distinct titles (non-episode items + TV shows) the viewer can
-    /// see this person credited on.
+    /// Number of distinct titles (items + TV shows) the viewer can see them in.
     pub credit_count: i64,
 }
 
-/// Person capability: list all people and fetch a single person, each with
-/// their credit count.
+/// Person capability: list people and fetch one, each with their credit count.
 #[derive(Clone)]
 pub struct PersonService {
     pool: SqlitePool,
 }
 
 impl PersonService {
-    /// Create a person service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
-    /// Return a page of people in the requested order, each with their count
-    /// of distinct visible titles. People with no visible credit are excluded.
-    /// Returns the page plus the total number of such people for pagination.
+    /// A page of people with their distinct visible title counts, plus the total
+    /// for pagination. People with no visible credit are excluded.
     pub async fn list_paginated(
         &self,
         offset: i64,
@@ -73,10 +67,8 @@ impl PersonService {
         ))
     }
 
-    /// Fetch a single person with their visible credit count.
-    ///
-    /// A person with no credit the viewer may see is reported as not found —
-    /// the same no-existence-leak rule the library and item detail paths use.
+    /// Fetch a person with their visible credit count; no visible credit is
+    /// reported as not found (the same no-leak rule as library and item detail).
     pub async fn get_by_id(
         &self,
         id: PersonId,

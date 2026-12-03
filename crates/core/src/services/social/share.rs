@@ -1,19 +1,6 @@
-//! Guest sharing service — share token lifecycle and guest scope resolution.
-//!
-//! One business capability: issuing, listing, revoking, and validating
-//! time-limited share tokens scoped to exactly one library or one media item.
-//! Token issuance is admin-gated at the API layer; this service owns the token
-//! lifecycle and the scope rules:
-//!
-//! - **Scope is exactly one library or one item per token** — a library token
-//!   grants read/stream access to every item in that library; an item token
-//!   grants access to exactly that item, never the containing library.
-//! - **Revocation is independent of expiry** — a token dies the moment
-//!   `revoked_at` is set, even when its natural `expires_at` is still in the
-//!   future (the "oops, shared the wrong thing" case).
-//! - **No guest accounts** — tokens carry no user identity; per-user tables
-//!   (`playback_state`, `smart_playlists`, favorites, …) never apply to guest
-//!   access.
+//! Guest sharing — share-token lifecycle and guest scope resolution.
+//! A token is scoped to exactly one library or item, dies the moment `revoked_at` is set
+//! (independent of expiry), and carries no user identity.
 
 use crate::services::ServiceError;
 use crate::util;
@@ -26,11 +13,10 @@ use mariner_db::models::{Library, MediaItem};
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
-/// Floor for explicit token expiry — a token can never be created
-/// already-expired, and sub-minute expiries are too fragile for share links.
+/// Floor for explicit expiry: a token can never be created already-expired, and
+/// sub-minute links are too fragile to share.
 const MIN_EXPIRY_SECONDS: i64 = 60;
 
-/// Guest sharing capability: token lifecycle + guest scope resolution.
 #[derive(Clone)]
 pub struct ShareService {
     pool: SqlitePool,
@@ -38,7 +24,6 @@ pub struct ShareService {
 }
 
 impl ShareService {
-    /// Create a share service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -46,24 +31,18 @@ impl ShareService {
         }
     }
 
-    /// Attach a WriteActor handle. Called from main.rs after AppState
-    /// construction.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
     }
 
-    /// Private accessor — all write call sites use this instead of directly
-    /// referencing `self.write_actor`.
     fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// Issue a token scoped to a whole library. The library must exist
-    /// (`LibraryNotFound` otherwise). `expires_in_seconds` of `None` issues a
-    /// never-expiring token; `Some(n)` requires `n >= 60`.
+    /// `None` issues a never-expiring token; `Some(n)` requires `n >= 60`.
     pub async fn create_library_token(
         &self,
         created_by: UserId,
@@ -81,9 +60,7 @@ impl ShareService {
         .await
     }
 
-    /// Issue a token scoped to a single media item. The item must exist
-    /// (`MediaItemNotFound` otherwise). Same expiry rules as
-    /// [`ShareService::create_library_token`].
+    /// Same expiry rules as [`ShareService::create_library_token`].
     pub async fn create_item_token(
         &self,
         created_by: UserId,
@@ -101,8 +78,7 @@ impl ShareService {
         .await
     }
 
-    /// Issue a token scoped to the whole server (every library). Same expiry
-    /// rules as [`ShareService::create_library_token`].
+    /// Same expiry rules as [`ShareService::create_library_token`].
     pub async fn create_server_token(
         &self,
         created_by: UserId,
@@ -118,8 +94,6 @@ impl ShareService {
         .await
     }
 
-    /// Shared creation path — validates the expiry, generates a UUID token,
-    /// and persists the row.
     async fn create(
         &self,
         created_by: UserId,
@@ -158,8 +132,7 @@ impl ShareService {
         .await?)
     }
 
-    /// List every token issued by the given admin, newest first — including
-    /// revoked and expired ones (the admin's oversight view).
+    /// Includes revoked and expired tokens — the admin's oversight view.
     pub async fn list_by_creator(
         &self,
         created_by: UserId,
@@ -167,25 +140,18 @@ impl ShareService {
         Ok(share_token::list_by_creator(&self.pool, created_by).await?)
     }
 
-    /// Revoke a token immediately — independent of its natural expiry.
-    /// Idempotent for already-revoked tokens; `ShareTokenNotFound` when the
-    /// token does not exist.
+    /// Independent of natural expiry, and idempotent for already-revoked tokens.
     pub async fn revoke(&self, token: &str) -> Result<(), ServiceError> {
         Ok(share_token::revoke(&self.pool, self.wa()?, token).await?)
     }
 
-    /// Hard-delete a token — removes the row entirely (the admin's oversight
-    /// view forgets the link ever existed). `ShareTokenNotFound` when the
-    /// token does not exist.
+    /// Removes the row entirely, so the admin's oversight view forgets the link.
     pub async fn delete_token(&self, token: &str) -> Result<(), ServiceError> {
         Ok(share_token::delete(&self.pool, self.wa()?, token).await?)
     }
 
-    /// Validate a token for a guest request. Rejects tokens that do not
-    /// exist (`ShareTokenNotFound`), were revoked (`ShareTokenRevoked`), or
-    /// whose expiry is in the past (`ShareTokenExpired`). The revocation and
-    /// expiry reasons stay distinguishable so the guest UI can tell "this
-    /// link was revoked" apart from "this link expired".
+    /// Rejects missing, revoked, and expired tokens; revocation and expiry stay
+    /// distinguishable so the guest UI can say which happened.
     pub async fn validate(&self, token: &str) -> Result<ShareToken, ServiceError> {
         let row = share_token::find_by_token(&self.pool, token)
             .await?
@@ -202,8 +168,7 @@ impl ShareService {
         Ok(row)
     }
 
-    /// Validate a token and resolve the library it is scoped to. Rejects
-    /// item-scoped tokens with `ShareTokenScopeMismatch` and deleted
+    /// Rejects item-scoped tokens with `ShareTokenScopeMismatch` and deleted
     /// libraries with `LibraryNotFound`.
     pub async fn resolve_library(
         &self,
@@ -218,18 +183,10 @@ impl ShareService {
         Ok((token, library))
     }
 
-    /// Validate a token and check that the requested item falls inside its
-    /// scope, **without fetching the item row**. A library token covers items
-    /// whose library matches (resolved via a single-column lookup); an item
-    /// token covers exactly its own item. Anything else is
-    /// `ShareTokenScopeMismatch` (403) — in particular, an item token can
-    /// never be used to browse the containing library.
-    ///
-    /// Callers that need the item row itself (detail, stream) fetch it after
-    /// this check passes — this method exists so those callers don't pay for a
-    /// bare `media_item::find_by_id` just to scope-check. Item existence is
-    /// the caller's concern downstream: `browse_service.get_item` and
-    /// `StreamService::resolve_metadata` both report missing items as 404.
+    /// Validates the token and checks `item_id` falls inside its scope **without
+    /// fetching the item row** (a library token costs one single-column lookup), so
+    /// callers that need the row pay for it once. An item token can never browse
+    /// its containing library.
     pub async fn validate_scope_for_item(
         &self,
         token: &str,
@@ -243,8 +200,8 @@ impl ShareService {
                 }
             }
             ShareScope::Library => {
-                // Single-column lookup: which library does the item belong
-                // to? 404 semantics for a missing item, then compare.
+                // Which library does the item belong to? A missing item is a 404
+                // here, before the scope compare.
                 let item_library_id = media_item::find_library_id(&self.pool, item_id).await?;
                 if token.library_id != Some(item_library_id) {
                     return Err(ModelError::ShareTokenScopeMismatch.into());
@@ -256,10 +213,10 @@ impl ShareService {
         Ok(token)
     }
 
-    /// The pure scope check for an ALREADY-validated token. Callers that must
-    /// resolve the entity's owning library first still validate the token up
-    /// front (so an invalid token 401s before the entity lookup can 404), then
-    /// call this — one token read, no existence oracle.
+    /// Scope check for an ALREADY-validated token. Callers that must resolve the
+    /// entity's owning library first validate the token up front (so an invalid
+    /// token 401s before the entity lookup can 404), giving one token read and no
+    /// existence oracle.
     pub fn ensure_library_in_scope(
         token: &ShareToken,
         library_id: &LibraryId,
@@ -273,12 +230,8 @@ impl ShareService {
         }
     }
 
-    /// Validate a token and resolve the item it grants access to.
-    ///
-    /// Same scope rules as [`ShareService::validate_scope_for_item`], plus it
-    /// fetches the item row for callers that need it. Prefer
-    /// `validate_scope_for_item` when the item will be fetched again anyway
-    /// (e.g. by an enrichment or stream lookup).
+    /// Same scope rules as [`ShareService::validate_scope_for_item`], but also
+    /// fetches the item row; prefer that method when the row is fetched again anyway.
     pub async fn resolve_item(
         &self,
         token: &str,
@@ -298,8 +251,8 @@ mod tests {
     use mariner_db::models::library::LibraryType;
     use mariner_db::models::media_item::NewMediaItem;
 
-    /// Seed an admin, a library with two items, and a second library with one
-    /// item. Returns `(admin_id, lib_a, item_a1, item_a2, lib_b, item_b)`.
+    /// Seed an admin, two libraries, and items; returns
+    /// `(admin_id, lib_a, item_a1, item_a2, lib_b, item_b)`.
     async fn setup(
         db: &test_support::TestDb,
     ) -> (UserId, LibraryId, ItemId, ItemId, LibraryId, ItemId) {
@@ -376,14 +329,12 @@ mod tests {
         assert_eq!(token.scope, ShareScope::Item);
         assert_eq!(token.item_id, Some(item_a1.clone()));
 
-        // The scoped item resolves.
         let (_, item) = svc
             .resolve_item(&token.token, item_a1.clone())
             .await
             .expect("scoped item resolves");
         assert_eq!(item.id, item_a1);
 
-        // Another item in the same library is out of scope.
         let err = svc
             .resolve_item(&token.token, item_a2)
             .await
@@ -396,7 +347,6 @@ mod tests {
             "expected ShareTokenScopeMismatch, got {err:?}"
         );
 
-        // An item-scoped token cannot browse the containing library.
         let err = svc
             .resolve_library(&token.token)
             .await
@@ -491,13 +441,10 @@ mod tests {
 
     #[tokio::test]
     async fn validate_scope_for_item_item_token_passes_for_soft_deleted_item() {
-        // The scope check compares ids only — it deliberately does not fetch
-        // the item row. A soft-deleted item (`missing_since`, scanner-set)
-        // still passes scope validation; missing-ness is the caller's
-        // downstream concern (browse detail ignores it, streaming rejects it
-        // via `resolve_metadata`'s FileMissing). Hard deletion of a
-        // token-pinned item is impossible — the scope FK is ON DELETE
-        // RESTRICT.
+        // The scope check compares ids only and does not fetch the item row, so a
+        // soft-deleted item still passes; missing-ness is the caller's downstream
+        // concern. A token-pinned item cannot be hard-deleted — the scope FK is
+        // ON DELETE RESTRICT.
         let db = test_support::test_db().await;
         let (admin, _, item_a1, _, _, _) = setup(&db).await;
         let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
@@ -547,9 +494,8 @@ mod tests {
         let (admin, lib_a, _, _, _, _) = setup(&db).await;
         let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
-        // Insert a token whose expiry is already in the past (repo-level
-        // insert bypasses the service's floor — the service decides validity
-        // at validate time).
+        // Insert at the repo level to bypass the service's expiry floor — validity
+        // is decided at validate time.
         let now = test_support::now_secs();
         let expired = share_token::insert(
             &db.handle,

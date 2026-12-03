@@ -3,8 +3,7 @@
 use super::{ThemeError, ThemeManifest, contract};
 use serde_json;
 
-/// Parse and validate a theme package. Public because uploaded manifests and
-/// embedded built-ins go through the same gate.
+/// Public because uploaded manifests and embedded built-ins share this gate.
 pub fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
     if raw.len() > contract().limits.manifest_bytes {
         return Err(ThemeError::Invalid(format!(
@@ -153,8 +152,6 @@ const SAFE_CSS_PROPERTIES: [&str; 24] = [
     "accent-color",
 ];
 
-/// Scope and sanitize the optional admin CSS layer.
-///
 /// The layer has no at-rules, no external references, no escapes, and only
 /// paint/type properties; every selector is prefixed with
 /// `html[data-theme="<id>"]` so a package cannot style the login page or

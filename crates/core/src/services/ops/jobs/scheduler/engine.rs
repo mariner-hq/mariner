@@ -1,6 +1,5 @@
-//! The scheduling engine: schedule math, CRUD, and the 60 s tick that
-//! dispatches due tasks to their [`super::JobExecutor`]. Owns the single-flight
-//! guard and run-history retention; never owns domain logic.
+//! The scheduling engine: schedule math, CRUD, and the 60 s tick that dispatches
+//! due tasks. Owns the single-flight guard and run-history retention.
 
 use crate::services::ServiceError;
 use crate::services::ops::jobs::{
@@ -17,15 +16,14 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
 
-/// Failed runs on a window before it advances anyway, so a permanently-broken
-/// task stops retrying every tick.
+/// Failed runs on a window before it advances anyway, so a broken task stops
+/// retrying every tick.
 const MAX_CONSECUTIVE_FAILURES: i64 = 3;
 
-/// Background jobs allowed to run at once. Each job may take a read connection,
-/// so this bounds their combined pool pressure and leaves room for requests.
+/// Background jobs allowed at once; each may take a read connection, so this bounds
+/// their combined pool pressure and leaves room for requests.
 const MAX_CONCURRENT_DISPATCH: usize = 2;
 
-/// Run-history retention per task.
 const MAX_RUNS_PER_TASK: i64 = 50;
 
 /// The next run instant (UTC) strictly after `now` for a schedule spec.
@@ -44,9 +42,8 @@ pub fn next_run_after(spec: &ScheduleSpec, now: i64) -> i64 {
     }
 }
 
-/// Next occurrence of a UTC `hour:minute`, optionally on a weekday
-/// (Monday = 0 … Sunday = 6). Evaluated in UTC — a timezone policy is a later
-/// decision.
+/// Next occurrence of a UTC `hour:minute` (Monday = 0 … Sunday = 6); a timezone
+/// policy is a later decision.
 pub(super) fn next_daily(now: i64, hour: u8, minute: u8, weekday: Option<u8>) -> i64 {
     let target = (hour.min(23) as i64) * 3600 + (minute.min(59) as i64) * 60;
     let day = now.div_euclid(86_400);
@@ -72,10 +69,8 @@ pub(super) fn next_daily(now: i64, hour: u8, minute: u8, weekday: Option<u8>) ->
     }
 }
 
-/// Reject schedules that would spin the engine or are out of range: any task
-/// below 60 s, a scan below the 15-minute floor the per-library path also
-/// enforces, and an out-of-range clock value (so the API 422s instead of
-/// silently clamping).
+/// Reject schedules that would spin the engine: intervals under 60 s, scans under the
+/// 15-minute floor, and out-of-range clock values (so the API 422s instead of clamping).
 pub(super) fn validate_schedule(kind: &str, spec: &ScheduleSpec) -> Result<(), ServiceError> {
     match spec {
         ScheduleSpec::Interval { seconds } => {
@@ -113,7 +108,6 @@ pub(super) fn validate_schedule(kind: &str, spec: &ScheduleSpec) -> Result<(), S
     Ok(())
 }
 
-/// Schedules and dispatches tasks; never owns domain logic.
 #[derive(Clone)]
 pub struct SchedulerService {
     pool: SqlitePool,
@@ -122,8 +116,8 @@ pub struct SchedulerService {
     events: Option<crate::events::EventBus>,
     running: Arc<Mutex<HashSet<ScheduledTaskId>>>,
     dispatch_slots: Arc<Semaphore>,
-    /// Set after the queue exists (the queue needs the registry this service
-    /// also owns): `run_now` enqueues queueable kinds through it.
+    /// Set after the queue exists (it needs this service's registry): `run_now` enqueues
+    /// queueable kinds through it.
     queue: Option<Arc<tokio::sync::OnceCell<crate::services::QueueService>>>,
 }
 
@@ -140,7 +134,6 @@ impl SchedulerService {
         }
     }
 
-    /// Attach the lazily-initialised queue handle (wired from `main.rs`).
     pub fn with_queue(
         mut self,
         queue: Arc<tokio::sync::OnceCell<crate::services::QueueService>>,
@@ -154,23 +147,19 @@ impl SchedulerService {
         self
     }
 
-    /// Override how many scheduler jobs may run at once.
-    ///
-    /// Clamped to `1..=8`: below 1 would deadlock dispatch, and above 8 has no
-    /// benefit under the four-connection read budget.
+    /// Override how many scheduler jobs run at once, clamped to `1..=8`: below 1 would
+    /// deadlock dispatch and above 8 gains nothing under the four-connection read budget.
     pub fn with_max_concurrent_jobs(mut self, max: usize) -> Self {
         self.dispatch_slots = Arc::new(Semaphore::new(max.clamp(1, 8)));
         self
     }
 
-    /// Attach the event bus so task edits reach SSE/webhook consumers.
     pub fn with_events(mut self, events: crate::events::EventBus) -> Self {
         self.events = Some(events);
         self
     }
 
-    /// `scheduled_task.updated` on every edit, plus `scan_schedule.updated` for
-    /// scan tasks (the per-library view's event).
+    /// `scheduled_task.updated` on every edit, plus `scan_schedule.updated` for scan tasks.
     async fn publish_updated(&self, task: &ScheduledTask) {
         let Some(bus) = &self.events else {
             return;
@@ -195,13 +184,12 @@ impl SchedulerService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// Every task.
     pub async fn list(&self) -> Result<Vec<ScheduledTask>, ServiceError> {
         Ok(scheduled_task::list(&self.pool).await?)
     }
 
-    /// Idempotently create a task for every subject-less executor that declares
-    /// a default schedule.
+    /// Idempotently create a task for every subject-less executor that declares a
+    /// default schedule.
     pub async fn ensure_seeded(&self) -> Result<(), ServiceError> {
         let now = util::now_secs()?;
         for executor in self.registry.iter() {
@@ -252,11 +240,8 @@ impl SchedulerService {
         Ok(())
     }
 
-    /// Trigger one task immediately (ignoring its scheduling window).
-    ///
-    /// Fire-and-forget: the run queues for a free dispatch slot (so manual runs
-    /// respect `max_concurrent_jobs`) and the HTTP request returns immediately.
-    /// A missing id is a 404.
+    /// Trigger one task now, ignoring its window: the run queues for a free dispatch slot
+    /// and the request returns immediately. A missing id is a 404.
     pub async fn run_now(&self, id: &ScheduledTaskId) -> Result<(), ServiceError> {
         let now = util::now_secs()?;
         let task = scheduled_task::find_by_id(&self.pool, id)
@@ -266,8 +251,8 @@ impl SchedulerService {
                     id.to_string(),
                 ))
             })?;
-        // A queueable kind must run through the queue; otherwise
-        // an operator-triggered run bypasses timeout/cancel/politeness.
+        // A queueable kind must run through the queue, or a manual run would bypass
+        // timeout/cancel/politeness.
         if let Some(queue) = self.queue.as_ref().and_then(|cell| cell.get()).cloned()
             && self
                 .registry
@@ -305,7 +290,6 @@ impl SchedulerService {
         Ok(())
     }
 
-    /// The registered task kinds and their metadata (admin UI discovery).
     pub fn job_kinds(&self) -> Vec<JobKindInfo> {
         self.registry.kind_infos()
     }
@@ -319,7 +303,7 @@ impl SchedulerService {
         Ok(scheduled_task::recent_runs(&self.pool, id, limit).await?)
     }
 
-    /// Create a task. Rejects unknown kinds, a missing required subject, and a
+    /// Create a task; rejects unknown kinds, a missing required subject, and a
     /// duplicate (kind, subject).
     pub async fn create(
         &self,
@@ -343,9 +327,8 @@ impl SchedulerService {
             LibraryId::parse_str(subject)
                 .map_err(|e| ServiceError::InvalidInput(format!("invalid task subject: {e}")))?;
         }
-        // A queue-only kind (no default schedule) has no meaningful config
-        // outside its caller's payload — scheduling it would enqueue a
-        // guaranteed failure every tick.
+        // A queue-only kind has no meaningful config outside its caller's payload —
+        // scheduling it would enqueue a guaranteed failure every tick.
         if executor.queue_policy().is_some() && executor.default_spec().is_none() {
             return Err(ServiceError::InvalidInput(format!(
                 "task kind '{kind}' can only be run on demand, not scheduled"
@@ -382,7 +365,6 @@ impl SchedulerService {
         Ok(task)
     }
 
-    /// Replace a task's schedule + enabled flag.
     pub async fn update(
         &self,
         id: &ScheduledTaskId,
@@ -406,23 +388,15 @@ impl SchedulerService {
         Ok(())
     }
 
-    /// One tick: fire due enabled tasks into the free dispatch slots.
-    ///
-    /// Returns the number actually dispatched (not the number that was due), so
-    /// callers can log an honest "fired" count.
-    ///
-    /// A permit is taken **before** spawning, never waited for inside the
-    /// spawned task: a task left due because no slot was free is retried on the
-    /// next tick, while a task already running is guarded by `running` and
-    /// cannot be dispatched twice. Waiting inside the task would let the next
-    /// tick spawn a duplicate for the same still-due row.
+    /// One tick: fire due enabled tasks into free dispatch slots, returning the number
+    /// actually dispatched. The permit is taken before spawning rather than awaited inside
+    /// the task: waiting there would let the next tick spawn a duplicate for the same due row.
     pub async fn tick(&self, now: i64) -> Result<usize, ServiceError> {
         let due = scheduled_task::list_due(&self.pool, now).await?;
         let mut dispatched = 0;
         for task in due {
-            // A long-running task can still be due (its next_run_at is only
-            // advanced after the run). Skip it before taking a permit so the
-            // returned count and the "fired" log reflect real work.
+            // A running task can still be due (next_run_at only advances after the run), so skip
+            // it before taking a permit.
             {
                 let running = self
                     .running
@@ -433,15 +407,13 @@ impl SchedulerService {
                 }
             }
             let Ok(_permit) = Arc::clone(&self.dispatch_slots).try_acquire_owned() else {
-                // Slots are busy: leave this task due for a later tick rather
-                // than queuing a waiter that a later tick could duplicate.
                 break;
             };
             dispatched += 1;
             let this = self.clone();
             tokio::spawn(async move {
-                // The permit moves in here and is released when the run ends,
-                // so a panicking executor still frees its slot.
+                // The permit moves in here and releases when the run ends, so a panicking
+                // executor still frees its slot.
                 let _permit = _permit;
                 this.dispatch(&task, now, false).await;
             });
@@ -450,8 +422,7 @@ impl SchedulerService {
     }
 
     async fn dispatch(&self, task: &ScheduledTask, now: i64, force: bool) {
-        // Re-read the row: the tick snapshot can be stale if another actor
-        // completed or rescheduled the task between `list_due` and here.
+        // Re-read the row: the tick snapshot can be stale if another actor just rescheduled it.
         let task = match scheduled_task::find_by_id(&self.pool, &task.id).await {
             Ok(Some(current)) => current,
             Ok(None) => return,
@@ -464,18 +435,16 @@ impl SchedulerService {
                 return;
             }
         };
-        // A scheduled tick must not run a task that was completed/rescheduled
-        // or disabled after `list_due`; an explicit admin "run now" ignores the
-        // window (but still re-reads so a deleted row cannot run).
+        // A scheduled tick must not run a task disabled or rescheduled after `list_due`; "run now"
+        // ignores the window but still re-reads so a deleted row cannot run.
         if !force && (!task.enabled || task.next_run_at.is_some_and(|next| next > now)) {
             return;
         }
 
         let Some(executor) = self.registry.get(&task.kind) else {
             tracing::warn!(kind = %task.kind, "scheduled task has no registered executor");
-            // Park the orphan (e.g. a `warm_subtitles` task after the operator
-            // turns pre-extraction off) far in the future so it stops firing
-            // every tick; the admin can re-enable the feature or delete it.
+            // Park the orphan (e.g. a `warm_subtitles` task after pre-extraction is turned off)
+            // far in the future so it stops firing every tick.
             if let Some(wa) = self.write_actor.as_ref() {
                 let _ = scheduled_task::mark_run(
                     wa,
@@ -502,8 +471,7 @@ impl SchedulerService {
                 return;
             }
         }
-        // Removes the id on both the normal path and a panic unwind, so a
-        // crashing task can run again next window instead of being stuck.
+        // Removes the id on both the normal path and a panic unwind, so a crashed task can rerun.
         let _guard = RunningGuard {
             running: self.running.clone(),
             id: task.id.clone(),
@@ -565,17 +533,14 @@ impl SchedulerService {
                 },
             )
             .await;
-            // Bounded history: drop runs beyond the newest N.
             let _ = scheduled_task::prune_runs(wa, &task.id, MAX_RUNS_PER_TASK).await;
         }
-        // Let the admin UI refresh the Last-run badge live once the
-        // fire-and-forget run has actually finished.
+        // Refresh the admin UI's Last-run badge once the fire-and-forget run has finished.
         self.publish_updated(&task).await;
     }
 }
 
-/// Clears the single-flight guard when dropped — including on a panic unwind,
-/// so a crashed run does not wedge its task permanently.
+/// Clears the single-flight guard on drop, including a panic unwind.
 struct RunningGuard {
     running: Arc<Mutex<HashSet<ScheduledTaskId>>>,
     id: ScheduledTaskId,

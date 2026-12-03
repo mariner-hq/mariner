@@ -3,7 +3,6 @@
 use mariner_db::models::ModelError;
 use thiserror::Error;
 
-/// Theme loading/resolution failures.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum ThemeError {

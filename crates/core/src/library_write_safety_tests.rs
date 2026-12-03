@@ -1,24 +1,10 @@
 //! Library-write safety regression test.
 //!
-//! **Property:** with default config, the production read pipeline
-//! (scan → probe → enrichment) never creates, modifies, deletes, or changes
-//! permissions on anything inside a configured library root.
-//!
-//! The test seeds a temporary library root with a media file and a co-located
-//! NFO, seals every directory `0o555`, snapshots the whole tree, runs the
-//! three default phases against it, and compares the snapshot afterwards.
-//!
-//! **Coverage note:** the filesystem walk, the ffprobe stage (injected fake
-//! runner — probing a real file is read-only), and NFO-first enrichment are
-//! exercised. Artwork, HLS, trickplay and remux writers are server-owned cache
-//! paths resolved from config (never derived from a library path) and are
-//! covered by their own tests. NFO *export* has no production caller at all —
-//! `scripts/adr/guards/adr-105.sh` keeps it that way until an opt-in,
-//! canonicalized, contained call site is implemented and tested.
-//!
-//! **Root bypass:** a privileged (uid 0) test user bypasses `0o555`, so the
-//! mode is asserted only for non-root runs. The snapshot comparison is the
-//! real proof and runs regardless of uid.
+//! With default config, scan → probe → enrichment must never create, modify, delete or chmod
+//! anything inside a library root: the test seals a temp tree `0o555`, snapshots it, runs the
+//! three phases and compares. Root bypasses `0o555`, so non-root runs also assert the seal
+//! while the snapshot comparison remains the real proof. Artwork, HLS, trickplay and remux
+//! writers are server-owned cache paths covered elsewhere; NFO export has no production caller.
 
 use crate::events::EventBus;
 use crate::scanner::ScannerService;
@@ -39,11 +25,8 @@ use std::sync::Arc;
 use std::time::SystemTime;
 use tempfile::TempDir;
 
-/// One filesystem entry's observable state.
-///
-/// Deliberately excludes atime: reading a file (scan/probe/NFO import) may
-/// update it, and reading is not a write. mtime, size, type and mode are the
-/// signals that catch a create, rewrite, rename or chmod.
+/// One filesystem entry's observable state. atime is excluded: reading a file may update it,
+/// and reading is not a write; mtime, size, type and mode catch create/rewrite/rename/chmod.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct EntryState {
     is_dir: bool,
@@ -53,8 +36,7 @@ struct EntryState {
     mode: u32,
 }
 
-/// A temp library root that restores writable permissions on drop so
-/// `TempDir` can clean up even when an assertion panics mid-test.
+/// A temp library root that restores writable permissions on drop so `TempDir` can clean up.
 struct SealedRoot {
     dir: TempDir,
 }
@@ -121,8 +103,7 @@ fn restore_writable(root: &Path) {
     }
 }
 
-/// Full recursive snapshot of `root`, keyed by path relative to the root
-/// (the root itself is `.`).
+/// Full recursive snapshot of `root`, keyed by path relative to the root (the root is `.`).
 fn snapshot(root: &Path) -> BTreeMap<PathBuf, EntryState> {
     let mut out = BTreeMap::new();
     record_entry(&mut out, root, Path::new("."));
@@ -161,9 +142,7 @@ fn record_entry(out: &mut BTreeMap<PathBuf, EntryState>, path: &Path, key: &Path
     );
 }
 
-/// A probe runner that records no side effects: real `ffprobe` only reads the
-/// file, so injecting a runner keeps the test hermetic without weakening the
-/// write-safety assertion.
+/// Records no side effects: real `ffprobe` only reads, so injecting it keeps the test hermetic.
 struct ReadOnlyProbeRunner;
 
 #[async_trait::async_trait]
@@ -177,8 +156,7 @@ impl mariner_media::probe::ProbeRunner for ReadOnlyProbeRunner {
     }
 }
 
-/// A provider that must never run: a co-located NFO is present, so the
-/// default resolve path is NFO-first and network-free.
+/// A provider that must never run: a co-located NFO makes the resolve path network-free.
 struct PanicProvider;
 
 #[async_trait::async_trait]
@@ -207,16 +185,14 @@ const INCEPTION_NFO: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="
     <plot>A thief who steals corporate secrets through dream-sharing technology.</plot>
 </movie>"#;
 
-/// The regression gate: default scan → probe → enrichment leaves a sealed
-/// library root byte-for-byte unchanged.
+/// The regression gate: default scan → probe → enrichment leaves a sealed root unchanged.
 #[tokio::test]
 async fn default_pipeline_writes_nothing_inside_a_read_only_library_root() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
     let handle = db.handle.clone();
 
-    // Seed a small library tree: the root, a nested directory, a movie, and a
-    // co-located NFO that enrichment will consume instead of the network.
+    // A nested directory, a movie, and a co-located NFO that enrichment consumes.
     let root = SealedRoot::new();
     let nested = root.path().join("Extras");
     fs::create_dir(&nested).expect("create nested dir");
@@ -230,8 +206,7 @@ async fn default_pipeline_writes_nothing_inside_a_read_only_library_root() {
 
     root.seal();
 
-    // Non-root runs prove the seal is real before relying on it. On uid 0 the
-    // chmod is advisory (root bypasses DAC); the snapshot still catches writes.
+    // On uid 0 chmod is advisory; the snapshot still catches writes.
     // SAFETY: geteuid takes no arguments, cannot fail, and has no side effects.
     let is_root = unsafe { libc::geteuid() == 0 };
     if is_root {
@@ -296,7 +271,6 @@ async fn default_pipeline_writes_nothing_inside_a_read_only_library_root() {
         .expect("metadata should exist");
     assert_eq!(meta.title, "Inception", "NFO content was consumed");
 
-    // The property: nothing under the root changed.
     let after = snapshot(root.path());
     assert_eq!(
         after, before,

@@ -1,9 +1,8 @@
 //! Directory walker — private implementation module of the scanner.
 //!
-//! Walks the library root, filtering by extension and collecting
-//! `ScannedFile` metadata into an in-memory buffer. No database I/O
-//! happens here. This module is not part of the scanner's public API —
-//! `ScannerService` is the only entry point.
+//! Walks the library root, filtering by extension and buffering `ScannedFile`
+//! metadata in memory; no database I/O happens here, and `ScannerService` is the
+//! only entry point.
 
 use crate::scanner::service::{ScanIssue, ScanReport};
 use mariner_db::models::LibraryType;
@@ -11,41 +10,26 @@ use mariner_naming::parse_season_from_dir;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------------------
-// Extension lists
-// ---------------------------------------------------------------------------
-
-/// Video file extensions recognised for `Movie` and `Tv` libraries.
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v"];
 
-/// Audio file extensions recognised for `Music` libraries.
 const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "aac", "ogg", "wma", "m4a", "opus"];
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/// Return the list of file extensions that match the given library type.
 pub(crate) fn matching_extensions(library_type: LibraryType) -> &'static [&'static str] {
     match library_type {
         LibraryType::Movie | LibraryType::Tv => VIDEO_EXTENSIONS,
         LibraryType::Music => AUDIO_EXTENSIONS,
-        // `Other` libraries have no automatic extension matching.
         LibraryType::Other => &[],
     }
 }
 
-/// Check whether `path` has one of the given extensions (case-insensitive).
-/// No allocation — `eq_ignore_ascii_case` compares in place.
+/// Case-insensitive; no allocation — `eq_ignore_ascii_case` compares in place.
 fn has_matching_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| extensions.iter().any(|ext| e.eq_ignore_ascii_case(ext)))
 }
 
-/// Whether a file name is hidden (starts with '.'). Allocation-free on Unix
-/// (byte probe); the lossy-string fallback preserves the old behavior on
-/// other platforms for non-UTF-8 names.
+/// Allocation-free byte probe on Unix; other platforms fall back to a lossy string.
 #[cfg(unix)]
 fn is_hidden(file_name: &std::ffi::OsStr) -> bool {
     use std::os::unix::ffi::OsStrExt;
@@ -63,24 +47,14 @@ fn record_issue(report: &mut ScanReport, path: &Path, message: String) {
         message,
     });
 }
-// ---------------------------------------------------------------------------
-// Two-phase types
-// ---------------------------------------------------------------------------
-
-/// Minimal metadata collected for each file found during a scan.
-/// Buffered in-memory during the walk, then processed in bulk.
+// Two-phase types.
+/// Minimal metadata buffered during the walk, then processed in bulk.
 pub(crate) struct ScannedFile {
-    /// The key used for preloaded-HashMap lookup (the file's path as a String).
+    /// Lookup key for the preloaded map: the file path as a String.
     pub(crate) db_path: String,
-    /// File size in bytes.
     pub(crate) size: i64,
-    /// Modification time as Unix epoch seconds.
     pub(crate) mtime: i64,
 }
-
-// ---------------------------------------------------------------------------
-// Directory walk
-// ---------------------------------------------------------------------------
 
 /// Bundled parameters for [`walk_directory`].
 pub(crate) struct WalkDirectoryParams<'a> {
@@ -89,33 +63,24 @@ pub(crate) struct WalkDirectoryParams<'a> {
     pub(crate) scanned_files: &'a mut Vec<ScannedFile>,
     pub(crate) seen: &'a mut HashSet<String>,
     pub(crate) report: &'a mut ScanReport,
-    /// TV libraries enforce the show/season shape: the only structure below
-    /// the root is `Show/Season N/…`, so directories at depth ≥ 2 that are not
-    /// season dirs are not descended (see [`handle_entry`]).
+    /// TV libraries enforce the show/season shape: below the root only
+    /// `Show/Season N/…` is descended.
     pub(crate) tv_layout: bool,
-    /// Invoked after every file with a matching extension is found.
-    /// The scanner uses it to publish walk progress; throttling is the
-    /// caller's job. `None` when no progress reporting is wanted.
+    /// Called after every matching file; throttling is the caller's job.
     pub(crate) on_file_found: Option<Box<dyn FnMut() + Send>>,
 }
 
-/// Iterative DFS over the filesystem tree. Uses a `Vec`-based stack to
-/// avoid the boxing overhead of recursive async functions, and tracks
-/// canonicalised paths for symlink-only directories to detect loops.
-///
-/// For regular (non-symlink) directories we skip the expensive
-/// `tokio::fs::canonicalize` call — it walks every path component with
-/// individual stat syscalls, which is painful over network filesystems.
+/// Iterative DFS over the filesystem tree; a `Vec` stack avoids boxing recursive
+/// async futures. Only symlinked directories are canonicalised — realpath costs a
+/// stat per path component, which is painful over network filesystems.
 pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
     let mut visited: HashSet<PathBuf> = HashSet::new();
-    // Each stack entry carries its depth below the library root (0 = the
-    // root itself) — the TV show/season shape is depth-relative.
+    // Each stack entry carries its depth below the root (0 = the root itself);
+    // the TV show/season shape is depth-relative.
     let mut stack: Vec<(PathBuf, usize)> = vec![(params.root.to_path_buf(), 0)];
 
     while let Some((dir, depth)) = stack.pop() {
-        // Only resolve the canonical path if the directory is a symlink.
-        // `symlink_metadata` is a single stat (lstat) — much cheaper than
-        // `canonicalize` (realpath), especially over NFS/SMB.
+        // Only symlinks need a canonical path: lstat is far cheaper than realpath.
         let is_symlink = tokio::fs::symlink_metadata(&dir)
             .await
             .map(|m| m.file_type().is_symlink())
@@ -138,7 +103,7 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
         };
 
         if !visited.insert(loop_key) {
-            // Already visited — symlink loop.
+            // Already visited — a symlink loop.
             continue;
         }
 
@@ -176,14 +141,9 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Entry handling
-// ---------------------------------------------------------------------------
-
 /// Bundled parameters for [`handle_entry`].
 struct HandleEntryParams<'a> {
     entry: tokio::fs::DirEntry,
-    /// Depth of the directory being listed (0 = the library root).
     depth: usize,
     stack: &'a mut Vec<(PathBuf, usize)>,
     extensions: &'a [&'a str],
@@ -194,14 +154,11 @@ struct HandleEntryParams<'a> {
     on_file_found: Option<&'a mut Box<dyn FnMut() + Send>>,
 }
 
-/// Process one `DirEntry`, dispatching to directory or file handling.
-///
-/// Uses `DirEntry::metadata` (cached from `readdir` on Linux) when
-/// possible to avoid a redundant per-file stat syscall in `handle_file`.
+/// Process one `DirEntry`, dispatching to directory or file handling. Uses the
+/// readdir-cached `DirEntry::metadata` where possible to avoid a per-file stat.
 async fn handle_entry(params: &mut HandleEntryParams<'_>) {
     let file_name = params.entry.file_name();
 
-    // Skip hidden files/directories (names starting with '.').
     if is_hidden(&file_name) {
         return;
     }
@@ -220,12 +177,8 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
 
     let path = params.entry.path();
 
-    // Determine whether this entry is a directory, following symlinks.
-    // DirEntry::file_type does not follow symlinks, so a symlink to a
-    // directory reports is_symlink == true with is_dir == false.
-    // Resolve via tokio::fs::metadata (async, follows symlinks) to stay
-    // async — sync Path::is_dir/is_file can block on network
-    // filesystems.
+    // DirEntry::file_type does not follow symlinks, so resolve through the async
+    // metadata call — sync Path::is_dir can block on network filesystems.
     let is_dir = if file_type.is_dir() {
         true
     } else if file_type.is_symlink() {
@@ -238,10 +191,8 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
     };
 
     if is_dir {
-        // A show lives directly under the root and holds season dirs; a
-        // non-season dir at depth ≥ 2 (Featurettes, Deleted Scenes, …) is
-        // never descended — its content is not episodes and must not
-        // scaffold a fake show.
+        // A non-season dir below a show (Featurettes, Deleted Scenes, …) is never
+        // descended: its content is not episodes and must not scaffold a fake show.
         if params.tv_layout
             && params.depth >= 1
             && parse_season_from_dir(&file_name.to_string_lossy()).is_none()
@@ -252,8 +203,7 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
         return;
     }
 
-    // Only process as a media file if it's a regular file or a symlink
-    // to a regular file. Broken symlinks, device nodes, etc. are skipped.
+    // Broken symlinks, device nodes, etc. are skipped.
     let is_file = if file_type.is_file() {
         true
     } else if file_type.is_symlink() {
@@ -269,8 +219,7 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
         return;
     }
 
-    // Snapshot the DirEntry metadata (cached from readdir on Linux).
-    // Pass it to handle_file to avoid a redundant stat syscall.
+    // Snapshot the readdir-cached metadata so handle_file avoids a second stat.
     let entry_metadata = params.entry.metadata().await.ok();
 
     handle_file(&mut HandleFileParams {
@@ -284,10 +233,7 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
     })
     .await;
 }
-// ---------------------------------------------------------------------------
-// File processing (collect-only — no DB I/O)
-// ---------------------------------------------------------------------------
-
+// File processing (collect-only — no DB I/O).
 /// Bundled parameters for [`handle_file`].
 struct HandleFileParams<'a, 'b> {
     path: &'a Path,
@@ -299,13 +245,9 @@ struct HandleFileParams<'a, 'b> {
     on_file_found: Option<&'a mut Box<dyn FnMut() + Send>>,
 }
 
-/// Collect metadata for a single media file.
-///
-/// No database operations are performed here — the file metadata is
-/// buffered in `scanned_files` and processed in bulk after the walk
-/// completes. This decouples filesystem I/O from database I/O.
+/// Collect one media file's metadata; it is buffered for bulk processing after
+/// the walk, which decouples filesystem I/O from database I/O.
 async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
-    // Extension check — skip non-media files early.
     if !has_matching_extension(params.path, params.extensions) {
         return;
     }
@@ -317,19 +259,12 @@ async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
     }
 
     let db_path = params.path.to_string_lossy().to_string();
-    // Clone: `HashSet::insert` takes ownership. We need `db_path` in both the
-    // `seen` set (for change-detection below) and the `ScannedFile` struct
-    // (pushed at the end of this function). The String is moved into
-    // ScannedFile, so we clone for the set. On a 10k-file scan with
-    // ~200-byte paths this costs ~2 MB — acceptable for the scanner's
-    // throughput profile.
+    // Clone: `HashSet::insert` takes ownership, but `db_path` is also moved into
+    // `ScannedFile`. ~2 MB on a 10k-file scan — acceptable at this throughput.
     params.seen.insert(db_path.clone());
 
-    // Use the metadata cached from readdir if available, otherwise stat.
     let metadata = match params.entry_metadata {
-        // Clone: the DirEntry::metadata result borrows from the readdir
-        // buffer, but we need to return the Metadata by value to escape
-        // that scope. Metadata is ~96 bytes on Linux — cheap to clone.
+        // Clone: the result borrows the readdir buffer; `Metadata` is ~96 bytes.
         Some(m) => m.clone(),
         None => match tokio::fs::metadata(params.path).await {
             Ok(m) => m,

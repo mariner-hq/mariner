@@ -3,7 +3,6 @@
 use crate::services::ServiceError;
 use mariner_db::write_actor::WriteActorHandle;
 
-/// One capability: run periodic SQLite maintenance.
 #[derive(Debug, Clone)]
 pub struct DbMaintenance {
     write_actor: WriteActorHandle,

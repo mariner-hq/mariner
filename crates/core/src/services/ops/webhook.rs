@@ -1,10 +1,5 @@
-//! Webhook service — admin-managed webhook configs and bounded-retry HTTP
-//! delivery.
-//!
-//! Delivery is fire-and-forget with bounded retry: a down webhook endpoint
-//! never blocks or degrades the server. The
-//! [`WebhookSubscriber`](crate::event_subscribers::WebhookSubscriber) queries
-//! configs and spawns one delivery task per matching URL.
+//! Webhook service — admin-managed configs and bounded-retry HTTP delivery.
+//! Delivery is fire-and-forget: a down endpoint never blocks the server.
 
 use crate::util;
 use crate::{UserId, WebhookConfigId};
@@ -23,34 +18,27 @@ pub const WEBHOOK_MAX_RETRIES: u32 = 3;
 /// First retry delay (seconds). Backoff multiplies by 4 per retry: 1s → 4s → 16s.
 pub const WEBHOOK_RETRY_BASE_DELAY_SECS: u64 = 1;
 
-/// Errors from the webhook service.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum WebhookError {
-    /// A repository error surfaced by the underlying query.
     #[error(transparent)]
     Repository(#[from] ModelError),
 
-    /// The supplied URL is not a valid http(s) destination.
     #[error("invalid webhook url: {0}")]
     InvalidUrl(String),
 
-    /// The event_types list must not be empty.
     #[error("webhook event_types must not be empty")]
     InvalidEventTypes,
 }
 
-/// Outcome of a webhook test delivery — surfaced to the admin so the Test
-/// button actually diagnoses a failure instead of showing a bare "failed".
+/// Outcome of a test delivery — the Test button can show why it failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebhookTestResult {
     pub delivered: bool,
-    /// Why delivery failed (upstream HTTP status or transport error). `None`
-    /// on success.
+    /// Why delivery failed (HTTP status or transport error); `None` on success.
     pub reason: Option<String>,
 }
 
-/// Manages webhook configs and delivers event payloads.
 #[derive(Clone)]
 pub struct WebhookService {
     pool: SqlitePool,
@@ -58,24 +46,16 @@ pub struct WebhookService {
     client: reqwest::Client,
     max_retries: u32,
     base_delay_secs: u64,
-    /// "At least one enabled config exists" cache. The event subscriber
-    /// checks this before running the config query on every published event
-    /// — the common case (no webhooks configured) skips the DB hit entirely.
-    /// Set at startup, invalidated by the create/delete mutations. A stale
-    /// `true` is harmless (the query still runs); only a stale `false` would
-    /// drop deliveries, and every mutation that could make it true sets it.
+    /// "Any enabled config" cache the subscriber checks before its per-event query,
+    /// so the no-webhooks case skips the DB. A stale `true` is harmless; only a stale
+    /// `false` would drop deliveries, and every mutation that could set true does.
     has_enabled: Arc<AtomicBool>,
-    /// SSRF guard on delivery destinations (private/loopback/link-local
-    /// targets refused). Always on in production; disabled by a test-only
-    /// builder so wiremock (bound to 127.0.0.1) can be used as the target.
+    /// SSRF guard on destinations (private/loopback/link-local refused); tests only.
     ssrf_guard: bool,
 }
 
 impl WebhookService {
-    /// Create the service with the default delivery policy (3 retries, 1s base).
-    ///
-    /// Call [`Self::with_write_actor`] to attach a WriteActor handle before
-    /// any write operations are performed.
+    /// Default policy: 3 retries, 1s base; attach a WriteActor before writing.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -88,11 +68,9 @@ impl WebhookService {
         }
     }
 
-    /// The delivery client with SSRF hardening: redirects are never followed
-    /// (a 3xx is a delivery failure — and redirects are the classic way an
-    /// `https` webhook URL bounces into an internal address) and every
-    /// attempt is bounded by an explicit timeout so a hung endpoint can't
-    /// pin a delivery task.
+    /// The delivery client with SSRF hardening: redirects are never followed (a 3xx
+    /// is a failure — the classic bounce into an internal address) and every attempt
+    /// has an explicit timeout.
     fn build_client() -> reqwest::Client {
         reqwest::Client::builder()
             .no_proxy()
@@ -108,8 +86,7 @@ impl WebhookService {
             })
     }
 
-    /// Test-only client: no proxy (so wiremock loopback isn't proxied) and a
-    /// short timeout. Mirrors `build_client`'s redirect/TLS hardening.
+    /// Test-only client: no proxy (wiremock loopback) plus the same TLS hardening.
     #[cfg(any(test, feature = "test-utils"))]
     fn build_test_client() -> reqwest::Client {
         reqwest::Client::builder()
@@ -120,25 +97,19 @@ impl WebhookService {
             .unwrap_or_else(|_| reqwest::Client::new())
     }
 
-    /// Attach a WriteActor handle — all writes route through the actor.
-    /// Called from `main.rs` after the actor is spawned.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
     }
 
-    /// Override the retry policy — used by tests to keep retry loops fast.
     pub fn with_backoff(mut self, max_retries: u32, base_delay_secs: u64) -> Self {
         self.max_retries = max_retries;
         self.base_delay_secs = base_delay_secs;
         self
     }
 
-    /// Disable the delivery SSRF guard — test-only (wiremock binds loopback).
-    /// Production construction never calls this; the guard is always on. Also
-    /// swaps in a no-proxy client so wiremock loopback delivery isn't routed
-    /// through any ambient `HTTP(S)_PROXY` (reqwest honors those by default,
-    /// which breaks loopback mocks with an HTTP 511 on proxied hosts).
+    /// Disable the SSRF guard and use a no-proxy client — test-only (wiremock binds
+    /// loopback); reqwest otherwise honours `HTTP(S)_PROXY` and mock calls get a 511.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn with_ssrf_guard_disabled_for_tests(mut self) -> Self {
         self.ssrf_guard = false;
@@ -146,8 +117,7 @@ impl WebhookService {
         self
     }
 
-    /// Create a webhook config for `created_by` (an admin — enforced by the
-    /// route layer). Rejects URLs that are not valid http(s) destinations.
+    /// Create a config for `created_by`; rejects non-http(s) URLs and empty events.
     pub async fn create(
         &self,
         url: String,
@@ -182,14 +152,11 @@ impl WebhookService {
         Ok(config)
     }
 
-    /// List all configs, newest first (includes disabled ones — admins need
-    /// to see what exists even if it is not currently firing).
     pub async fn list(&self) -> Result<Vec<WebhookConfig>, WebhookError> {
         Ok(mariner_db::models::webhook_config::find_all(&self.pool).await?)
     }
 
-    /// Delete a config by id. Deleting a nonexistent config is an error so
-    /// stale client state is surfaced (404) rather than silently ignored.
+    /// Delete by id; a missing id errors so stale client state surfaces as a 404.
     pub async fn delete(&self, id: WebhookConfigId) -> Result<(), WebhookError> {
         let deleted = mariner_db::models::webhook_config::delete_by_id(
             self.write_actor.as_ref().ok_or_else(|| {
@@ -203,14 +170,12 @@ impl WebhookService {
         if !deleted {
             return Err(ModelError::WebhookConfigNotFound(id.to_string()).into());
         }
-        // The deleted config may have been the last enabled one — refresh the
-        // subscriber's enabled-cache (admin-frequency query, cheap).
+        // The deleted config may have been the last enabled one — refresh the cache.
         self.refresh_enabled_cache().await?;
         Ok(())
     }
 
-    /// Recompute the "any enabled config" cache from the DB. Called at
-    /// startup and after mutations that can flip it to false (delete).
+    /// Recompute the "any enabled config" cache; called at startup and on delete.
     pub async fn refresh_enabled_cache(&self) -> Result<(), WebhookError> {
         let enabled = webhook_config::has_enabled(&self.pool)
             .await
@@ -219,13 +184,10 @@ impl WebhookService {
         Ok(())
     }
 
-    /// Whether at least one enabled webhook config exists — the subscriber's
-    /// cheap pre-check before the per-event config query.
     pub fn has_enabled(&self) -> bool {
         self.has_enabled.load(Ordering::Relaxed)
     }
 
-    /// Find enabled configs subscribed to `event_name` (used by the subscriber).
     pub(crate) async fn find_enabled_for_event(
         &self,
         event_name: &str,
@@ -236,9 +198,7 @@ impl WebhookService {
         )
     }
 
-    /// Deliver a canned `webhook.test` payload to one config — the admin
-    /// Test button. Same delivery path, but no bus publish, no retries: a
-    /// single POST; the caller sees delivered/failed plus the failure reason.
+    /// Deliver a canned `webhook.test` payload: one POST, no retries, returns why.
     pub async fn send_test(
         &self,
         config_id: WebhookConfigId,
@@ -272,14 +232,9 @@ impl WebhookService {
         }
     }
 
-    /// Deliver `payload_json` (already serialized and self-describing — includes
-    /// its `event` field) to `config.url`, retrying with exponential backoff.
-    ///
-    /// Returns `true` on first success, `false` if every attempt failed.
-    /// Runs inside a `tokio::spawn`'d task so the publisher never waits on
-    /// outbound HTTP. The payload is a pre-serialized JSON string so the
-    /// subscriber serializes once per event (not once per config) and delivery
-    /// avoids a second serde round-trip.
+    /// Deliver `payload_json` (pre-serialized, includes its `event`) with exponential
+    /// backoff; `true` on first success. Runs in a `tokio::spawn` task so the publisher
+    /// never waits on outbound HTTP; the payload is serialized once per event.
     pub async fn deliver(&self, config: &WebhookConfig, payload_json: &str) -> bool {
         let mut delay_secs = self.base_delay_secs;
         for attempt in 1..=self.max_retries.saturating_add(1) {
@@ -307,21 +262,11 @@ impl WebhookService {
         false
     }
 
-    /// One POST attempt with a pre-serialized JSON body.
-    ///
-    /// SSRF hardening: the destination host is resolved and every resolved IP
-    /// is checked against the private/loopback/link-local/reserved ranges
-    /// before the request leaves the process — a webhook URL pointing at
-    /// `http://127.0.0.1:…`, `http://169.254.169.254/…`, or `http://[::1]/…`
-    /// is refused (the admin surface is trusted, but a typo or a compromised
-    /// admin must not be able to poke internal services). Combined with
-    /// redirects-disabled and the 10s timeout in [`Self::build_client`], the
-    /// delivery client cannot bounce into internal addresses.
-    ///
-    /// v1 limit: the DNS check is resolve-then-connect, not a pinned
-    /// connector — a hostile DNS rebind *between* the check and the connect
-    /// could still redirect the connection (documented deferral; pinning the
-    /// resolved IP requires a custom connector).
+    /// One POST attempt with a pre-serialized JSON body. The host is resolved and
+    /// every IP checked against the private/loopback/link-local/reserved ranges
+    /// before the request leaves the process, so a webhook URL cannot poke internal
+    /// services; redirects are off and the timeout is 10s. v1 limit: the check is
+    /// resolve-then-connect, so a hostile DNS rebind could still redirect.
     async fn post(&self, config: &WebhookConfig, payload_json: &str) -> Result<(), String> {
         if self.ssrf_guard {
             let url = reqwest::Url::parse(&config.url).map_err(|e| e.to_string())?;
@@ -339,8 +284,7 @@ impl WebhookService {
         if resp.status().is_success() {
             Ok(())
         } else {
-            // Numeric code only — a full reason-phrase display would leak
-            // upstream response detail into the admin UI's failure reason.
+            // Numeric code only — a reason phrase would leak upstream detail.
             Err(format!("http {}", resp.status().as_u16()))
         }
     }
@@ -512,8 +456,8 @@ mod tests {
     #[tokio::test]
     async fn deliver_stops_retrying_after_first_success() {
         let server = MockServer::start().await;
-        // Fail exactly once, then succeed — the loop must stop at the success.
-        // Two stacked mocks: the 500 expires after one hit, the 200 takes over.
+        // Fail once then succeed — the loop must stop at the success; two stacked
+        // mocks let the 500 expire after one hit and hand over to the 200.
         Mock::given(method("POST"))
             .and(path("/hook"))
             .respond_with(ResponseTemplate::new(500))

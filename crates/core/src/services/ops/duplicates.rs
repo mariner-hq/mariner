@@ -1,9 +1,6 @@
-//! Duplicate review service — detection plus durable resolution.
-//!
-//! One business capability: surfacing probable duplicate files and recording
-//! the admin's resolution so a reviewed group never returns. Detection itself
-//! lives in the repository; removal reuses the item-teardown path (DB rows +
-//! server caches only — the file on disk is never touched).
+//! Duplicate review service — detection plus durable resolution. Detection lives in
+//! the repository; removal reuses the item-teardown path (DB rows + server caches only —
+//! the file on disk is never touched).
 
 use crate::ItemId;
 use crate::services::{ItemService, ServiceError};
@@ -15,14 +12,12 @@ use mariner_db::write_actor::{ResolveDuplicatesWrite, WriteActorHandle};
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 
-/// Upper bound on the resolved-history page (a duplicate group never
-/// realistically exceeds this).
 const RESOLVED_PAGE_LIMIT: i64 = 100;
 /// Upper bound on a group's membership when authorizing a removal.
 const MAX_GROUP_MEMBERS: i64 = 1_000;
 
-/// A cohesive resolution request — the server validates `item_ids` against the
-/// group named by `group_key` before anything is deleted.
+/// A resolution request; the server validates `item_ids` against the group
+/// named by `group_key` before anything is deleted.
 #[derive(Debug, Clone)]
 pub struct ResolveDuplicates {
     pub group_key: String,
@@ -32,7 +27,6 @@ pub struct ResolveDuplicates {
     pub resolved_by: Option<String>,
 }
 
-/// Duplicate detection + resolution.
 #[derive(Clone)]
 pub struct DuplicateService {
     pool: SqlitePool,
@@ -49,14 +43,13 @@ impl DuplicateService {
         }
     }
 
-    /// Attach the single-writer actor — required to record resolutions.
+    /// Attach the single-writer actor (required to record resolutions).
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
     }
 
-    /// Attach the item service — required to collect cache paths before a
-    /// removal (the DB teardown itself runs through the write actor).
+    /// Attach the item service to collect cache paths before a removal.
     pub fn with_item_service(mut self, service: ItemService) -> Self {
         self.item_service = Some(service);
         self
@@ -68,8 +61,7 @@ impl DuplicateService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// Unresolved duplicate groups, identity-first then size+duration.
-    /// Groups the admin has already resolved are excluded by the repository.
+    /// Unresolved duplicate groups, identity-first then size+duration; resolved groups excluded.
     pub async fn list_unresolved(
         &self,
         max_groups: i64,
@@ -83,18 +75,15 @@ impl DuplicateService {
         Ok(duplicate_resolution::find_all_limited(&self.pool, RESOLVED_PAGE_LIMIT).await?)
     }
 
-    /// Record a resolution. `remove` deletes the selected members first (DB
-    /// rows + caches only), in the same savepoint as the resolution write, so
-    /// the two can never diverge.
+    /// Record a resolution. `remove` deletes the selected members first, in the same
+    /// savepoint as the resolution write, so the two can never diverge.
     ///
-    /// The server validates `item_ids` against the group named by `group_key`:
-    /// an unknown group or a non-member id is rejected before any deletion.
+    /// An unknown group or a non-member id is rejected before any deletion.
     pub async fn resolve(
         &self,
         request: &ResolveDuplicates,
     ) -> Result<DuplicateResolution, ServiceError> {
-        // The group must exist; its members are the authorization set for a
-        // removal. One targeted lookup, not a full detection scan.
+        // The group must exist; its members are the authorization set for a removal.
         let members: HashSet<ItemId> =
             media_item::find_group_member_ids(&self.pool, &request.group_key, MAX_GROUP_MEMBERS)
                 .await?
@@ -124,9 +113,8 @@ impl DuplicateService {
             }
         };
 
-        // Collect cache paths before the rows disappear (downloads are read
-        // here). A removal with no wired item service is a wiring bug, not a
-        // silent no-cleanup.
+        // Collect cache paths before the rows disappear (downloads are read here); a
+        // removal with no wired item service is a wiring bug, not a silent no-cleanup.
         let cache_paths = match self.item_service.as_ref() {
             Some(item_service) => item_service.collect_cache_paths(&to_delete).await?,
             None if to_delete.is_empty() => Vec::new(),
@@ -160,9 +148,8 @@ impl DuplicateService {
         })
     }
 
-    /// Revert a resolution so the group returns to the queue. Idempotent for an
-    /// acknowledgement; a removal cannot be undone (its members are gone) and
-    /// is rejected server-side.
+    /// Revert a resolution so the group returns to the queue. An acknowledgement is
+    /// idempotent; a removal cannot be undone (its members are gone) and is rejected.
     pub async fn undo(&self, group_key: &str) -> Result<(), ServiceError> {
         if let Some(existing) =
             duplicate_resolution::find_by_group_key(&self.pool, group_key).await?

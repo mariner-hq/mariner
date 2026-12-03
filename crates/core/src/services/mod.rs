@@ -1,10 +1,5 @@
-//! Application services — the use-case layer between HTTP handlers and
-//! repositories.
-//!
-//! Dependency direction: `api` → `services` → `models` (repositories).
-//! Handlers coordinate requests and map results to DTOs; services implement
-//! use cases, coordinate repositories, and own business rules. Each service
-//! represents exactly one business capability.
+//! Application services — the use-case layer between HTTP handlers and repositories:
+//! `api` → `services` → `models`, each service owning exactly one business capability.
 
 pub mod catalog;
 pub mod error;
@@ -14,9 +9,8 @@ pub mod ops;
 pub mod social;
 pub mod theme;
 
-// Flat module aliases: services are grouped into bounded-context directories,
-// but the historical `services::<name>::…` paths stay valid so call sites and
-// the type façade below are unaffected by the regrouping.
+// Flat module aliases: services are grouped into bounded-context directories, but the
+// historical `services::<name>::…` paths stay valid for call sites and the type façade.
 pub use catalog::{
     browse, collection, enrichment, favorite, genre, home, image, item, library, mount_health,
     music, overrides, person, search, show, smart_playlist, technical_info,

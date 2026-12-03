@@ -1,25 +1,18 @@
-//! Shared utility helpers used across the `mariner-core` crate.
-//!
-//! This module is intentionally free of domain-specific logic — it provides
-//! small, reusable functions that multiple modules need, avoiding duplication.
+//! Small shared helpers with no domain-specific logic.
 
 pub use mariner_db::util::{normalize_genre_name, now_secs};
 pub use mariner_types::{iso_date_to_epoch, truncate_chars};
 
-/// Format a Unix timestamp as a UTC `YYYY-MM-DD_HH-MM-SS` string.
-///
-/// Used for human-readable backup file names (`SERVER_NAME_DATE_TIME_mariner_backup.db`).
-/// Implemented dependency-free via the civil-from-days algorithm (Howard
-/// Hinnant's `civil_from_days`) — no chrono/time dependency in core.
-/// Pre-epoch timestamps clamp to the epoch.
+/// Format a Unix timestamp as UTC `YYYY-MM-DD_HH-MM-SS`, for backup file names.
+/// Dependency-free via Howard Hinnant's civil-from-days algorithm; pre-epoch
+/// timestamps clamp to the epoch.
 pub fn format_utc_timestamp(secs: i64) -> String {
     let secs = secs.max(0);
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let (hour, minute, second) = (rem / 3600, (rem % 3600) / 60, rem % 60);
 
-    // Civil-from-days: convert days since 1970-01-01 to (y, m, d) in the
-    // proleptic Gregorian calendar.
+    // Civil-from-days: days since 1970-01-01 → (y, m, d), proleptic Gregorian.
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097); // [0, 146096]
@@ -34,16 +27,9 @@ pub fn format_utc_timestamp(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}_{hour:02}-{minute:02}-{second:02}")
 }
 
-/// Dynamic SSE progress-reporting interval — per-item for small batches,
-/// throttled progressively for larger ones so the event channel stays
-/// manageable without sacrificing perceived responsiveness.
-///
-/// | Items processed | Publish every |
-/// |-----------------|---------------|
-/// | 0–20 | 1 |
-/// | 21–100 | 5 |
-/// | 101–500 | 10 |
-/// | 501+ | 25 |
+/// SSE progress-publish interval — per item for small batches, throttled
+/// progressively for larger ones so the event channel stays manageable:
+/// 0–20 → 1, 21–100 → 5, 101–500 → 10, 501+ → 25.
 pub fn progress_interval(processed: u64) -> u64 {
     match processed {
         0..=20 => 1,
@@ -59,8 +45,7 @@ mod tests {
 
     #[test]
     fn normalize_genre_name_collapses_case_and_punctuation() {
-        // The cross-provider pair that motivated normalized matching: TMDb
-        // "Science Fiction" vs TVDb "Science-Fiction" must land on one form.
+        // TMDb "Science Fiction" vs TVDb "Science-Fiction": one normalized form.
         assert_eq!(normalize_genre_name("Science Fiction"), "science fiction");
         assert_eq!(normalize_genre_name("Science-Fiction"), "science fiction");
         assert_eq!(
@@ -99,13 +84,10 @@ mod tests {
 
     #[test]
     fn format_utc_timestamp_known_values() {
-        // 1970-01-01T00:00:00Z
         assert_eq!(format_utc_timestamp(0), "1970-01-01_00-00-00");
-        // 2026-07-17T00:14:56Z
         assert_eq!(format_utc_timestamp(1_784_247_296), "2026-07-17_00-14-56");
         // 2000-02-29T00:00:00Z — leap day.
         assert_eq!(format_utc_timestamp(951_782_400), "2000-02-29_00-00-00");
-        // Pre-epoch clamps to the epoch.
         assert_eq!(format_utc_timestamp(-5), "1970-01-01_00-00-00");
     }
 

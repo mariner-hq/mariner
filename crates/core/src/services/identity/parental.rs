@@ -1,15 +1,8 @@
-//! Parental-controls enforcement helpers — the shared single-item
-//! viewability check used by every content-returning service.
+//! Parental-controls enforcement helpers — the shared single-item viewability
+//! check used by every content-returning service.
 //!
-//! Listing surfaces enforce at the query layer (SQL pushdown via
-//! `media_metadata::push_content_rating_filter`); single-item surfaces
-//! (streaming, subtitles, technical info, playback state, enrichment, …)
-//! resolve the item's stored rating and apply [`ContentRestriction::allows`]
-//! here so every entry point applies identical semantics with one
-//! implementation.
-//!
-//! Functions return [`ModelError`] (not [`ServiceError`]) so each caller
-//! converts through its own error type's `From<ModelError>` impl.
+//! Listings push the filter into SQL; single-item surfaces resolve the stored
+//! rating here so every entry point applies identical semantics.
 
 use crate::parental::ContentRestriction;
 use crate::{ItemId, SeasonId, ShowId};
@@ -19,10 +12,8 @@ use mariner_db::models::tv_season;
 use mariner_db::models::tv_show;
 use sqlx::SqlitePool;
 
-/// Reject access to a show whose rating exceeds the restriction with
-/// `ModelError::TvShowNotFound` (404) — same no-existence-leak rule as
-/// [`assert_item_viewable`]. Unrestricted requests always pass; the caller's
-/// own `tv_show::find_by_id` reports a genuinely missing show.
+/// A restricted show surfaces as `TvShowNotFound` (404), so a restricted user
+/// cannot learn it exists; the caller's own lookup reports a missing show.
 pub async fn assert_show_viewable(
     pool: &SqlitePool,
     restriction: Option<&ContentRestriction>,
@@ -43,9 +34,8 @@ pub async fn assert_show_viewable(
     Ok(())
 }
 
-/// Reject access to a season whose show rating exceeds the restriction with
-/// `ModelError::TvSeasonNotFound` (404) — the season twin of
-/// [`assert_show_viewable`]. The caller still owns the library-grant check.
+/// The season twin of [`assert_show_viewable`]; the caller still owns the
+/// library-grant check.
 pub async fn assert_season_viewable(
     pool: &SqlitePool,
     restriction: Option<&ContentRestriction>,
@@ -58,11 +48,9 @@ pub async fn assert_season_viewable(
     assert_show_viewable(pool, Some(restriction), season.show_id).await
 }
 
-/// Whether the item is viewable under `restriction`, checking both ratings that
-/// can apply: the item's own and, for a TV episode, its show's (series are rated
-/// at the show level; episode rows usually carry no rating). A NULL rating passes
-/// on both. An item with no row passes too — the caller's own lookup reports it
-/// as 404. `None` restriction short-circuits without a query.
+/// Checks both ratings that can apply: the item's own and, for an episode, its
+/// show's (series are rated at the show level). A NULL or absent rating passes,
+/// and `None` restriction short-circuits without a query.
 pub async fn item_is_viewable(
     pool: &SqlitePool,
     restriction: Option<&ContentRestriction>,
@@ -78,18 +66,16 @@ pub async fn item_is_viewable(
         && restriction.allows(ratings.show_rating.as_deref()))
 }
 
-/// Reject access to an item whose rating exceeds the restriction with
-/// `ModelError::MediaItemNotFound` (404) — a restricted user must not even
-/// learn the item exists. Unrestricted requests always pass.
+/// A restricted item surfaces as `MediaItemNotFound` (404), so a restricted user
+/// cannot learn it exists. Unrestricted requests always pass.
 pub async fn assert_item_viewable(
     pool: &SqlitePool,
     restriction: Option<&ContentRestriction>,
     item_id: ItemId,
 ) -> Result<(), ModelError> {
     if !item_is_viewable(pool, restriction, item_id.clone()).await? {
-        // A restricted item and a genuinely missing one both surface as 404
-        // (no existence leak by design). Debug-log the restriction so
-        // operators can tell the two apart.
+        // A restricted item and a missing one both surface as 404 by design; the
+        // debug log is how an operator tells them apart.
         tracing::debug!(
             item_id = %item_id,
             max_rating = %restriction.map(|r| r.max_rating.as_str()).unwrap_or("<none>"),
@@ -156,8 +142,7 @@ mod tests {
     #[tokio::test]
     async fn unrestricted_requests_short_circuit_without_a_query() {
         let pool = test_support::test_pool().await;
-        // A nonexistent item id still passes when there is no restriction —
-        // the caller's own item lookup reports the 404.
+        // A nonexistent id still passes unrestricted; the caller's lookup reports 404.
         assert!(
             item_is_viewable(&pool, None, ItemId::new())
                 .await
@@ -230,8 +215,8 @@ mod tests {
         )
         .await;
 
-        // Series are rated at the show level, so the episode itself carries no
-        // rating — an item-only check would let it through every surface.
+        // The episode carries no rating (series are rated at the show level), so an
+        // item-only check would let it through every surface.
         assert!(
             !item_is_viewable(
                 &db.pool,

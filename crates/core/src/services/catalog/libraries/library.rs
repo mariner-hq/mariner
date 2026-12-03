@@ -1,5 +1,4 @@
-//! Library service — library CRUD, list/detail with item counts, and media
-//! folder detection for onboarding.
+//! Library CRUD, list/detail with item counts, and media-folder detection for onboarding.
 
 use crate::parental::ContentRestriction;
 use crate::scanner::matching_extensions;
@@ -15,66 +14,50 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// A media folder discovered on the server filesystem during setup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetectedFolder {
-    /// Absolute path of the folder.
     pub path: String,
-    /// Guessed library type from the folder name (Movie/Tv/Music/Other).
+    /// Guessed from the folder name (Movie/Tv/Music/Other).
     pub r#type: LibraryType,
-    /// Sum of sizes of files matching the type's extensions (bytes).
+    /// Sum of file sizes matching the type's extensions, in bytes.
     pub size_bytes: i64,
-    /// Number of files matching the type's extensions (capped).
+    /// Files matching the type's extensions, capped.
     pub item_count: i64,
 }
 
-/// A library paired with the number of media items it contains.
 #[derive(Debug, Clone)]
 pub struct LibraryWithCount {
-    /// The library row.
     pub library: Library,
-    /// Number of media items in the library.
     pub item_count: i64,
 }
 
-/// Cache of the folder probe — probing walks large trees, so it only runs
-/// once per TTL window.
+/// Folder-probe cache: probing walks large trees, so it runs at most once per TTL window.
 struct DetectedFoldersCache {
     at: i64,
     folders: Vec<DetectedFolder>,
 }
 
-/// Cohesive parameter object for [`LibraryService::update`].
+/// Fields left `None` keep their current value.
 #[derive(Debug, Clone)]
 pub struct UpdateLibraryParams {
     pub id: LibraryId,
-    /// `None` keeps the current name.
     pub name: Option<String>,
-    /// `None` keeps the current type.
     pub r#type: Option<LibraryType>,
-    /// `None` keeps the current path.
     pub path: Option<String>,
-    /// Per-library trickplay toggle; `None` keeps the current value.
     pub trickplay_enabled: Option<bool>,
 }
 
-/// Library capability: list, fetch, create, update and delete libraries,
-/// each with its item count, plus media-folder detection for onboarding.
 #[derive(Clone)]
 pub struct LibraryService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
-    /// Server-owned per-item caches (downloads, subtitles, trickplay) removed
-    /// when the library's items disappear. Wired from the binary; an unset
-    /// `None` still deletes the library + item DB rows but skips the per-item
-    /// cache-file cleanup.
+    /// Removes the items' server-owned cache files (downloads, subtitles, trickplay) when the
+    /// library is deleted; unset still deletes DB rows but skips the file cleanup.
     cache_cleaner: Option<CacheCleaner>,
     detect_cache: Arc<std::sync::Mutex<Option<DetectedFoldersCache>>>,
 }
 
 impl LibraryService {
-    /// Create a library service backed by the given pool.
-    ///
     /// Call [`Self::with_write_actor`] before any write operation.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
@@ -85,27 +68,19 @@ impl LibraryService {
         }
     }
 
-    /// Attach the shared cache cleaner so deleting a library also removes its
-    /// items' server-owned cache files (downloads, subtitles, trickplay).
     pub fn with_cache_cleaner(mut self, cleaner: CacheCleaner) -> Self {
         self.cache_cleaner = Some(cleaner);
         self
     }
 
-    /// Attach a WriteActor handle — all writes route through the actor.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
     }
 
-    /// Startup reconciliation (scan-pipeline-status Step 2): a server restart
-    /// cannot have a live background run (pools are fresh, run_active=false),
-    /// so any persisted `enrichment_status`/`probe_status` of `'running'` is a
-    /// crash leftover. Reset both to `'idle'` so the next scan takes the
-    /// catch-up full enrichment pass, retrying whatever was left unenriched.
-    /// Called once at boot, immediately after the WriteActor is spawned.
-    /// Returns the number of rows whose pipeline status was reset, so the
-    /// binary's startup reconciliation report can account for it.
+    /// Startup reconciliation: a restart cannot have a live background run, so any persisted
+    /// 'running' pipeline status is a crash leftover — reset it to 'idle' so the next scan
+    /// retries. Returns the number of rows reset for the boot report.
     pub async fn reset_crash_leftover_pipeline_statuses(&self) -> Result<u64, ServiceError> {
         use mariner_db::write_actor::{SqlValue, TableName, WritePriority};
         let wa = self
@@ -137,9 +112,7 @@ impl LibraryService {
         Ok(enrichment + probe)
     }
 
-    /// Return all libraries ordered by name, each with its item count, filtered
-    /// to what the viewer may access. Admins see every library;
-    /// standard users see only their granted libraries.
+    /// All libraries ordered by name with counts, filtered to what the viewer may access.
     pub async fn list_all(
         &self,
         is_admin: bool,
@@ -171,9 +144,8 @@ impl LibraryService {
             .collect())
     }
 
-    /// All libraries with item counts, unrestricted. Used by a server-wide
-    /// guest share token, whose scope IS the grant set. Never call this on an
-    /// authenticated path — those go through [`Self::list_all`].
+    /// Unrestricted variant for server-wide guest shares, whose scope IS the grant set;
+    /// never call it on an authenticated path — those go through [`Self::list_all`].
     pub async fn list_all_unrestricted(&self) -> Result<Vec<LibraryWithCount>, ServiceError> {
         let libraries = library::find_all(&self.pool).await?;
         let ids: Vec<LibraryId> = libraries.iter().map(|l| l.id.clone()).collect();
@@ -187,7 +159,6 @@ impl LibraryService {
             .collect())
     }
 
-    /// Whether `user_id` may access `library_id`.
     /// Admins always may; standard users need an explicit grant.
     pub async fn can_access(
         &self,
@@ -198,8 +169,7 @@ impl LibraryService {
         access::can_access_library(&self.pool, is_admin, user_id, library_id).await
     }
 
-    /// The libraries `user_id` may access: `None` for admins (unrestricted),
-    /// else the granted set. Shared by the cross-library metadata
+    /// `None` for admins (unrestricted), else the granted ids; shared by the cross-library
     /// surfaces (search, genres, people, shows) to scope their queries.
     pub async fn accessible_library_ids(
         &self,
@@ -213,7 +183,6 @@ impl LibraryService {
         Ok(Some(granted.into_iter().collect()))
     }
 
-    /// Fetch a single library with its item count.
     pub async fn get_by_id(
         &self,
         id: LibraryId,
@@ -227,18 +196,13 @@ impl LibraryService {
         })
     }
 
-    /// Fetch a single library row by id — no item count, no content
-    /// restriction. Handlers that only need the row (type checks, 404
-    /// resolution) use this instead of touching the repository directly.
+    /// Fetch the library row only (no item count); for type checks and 404 resolution.
     pub async fn find_by_id(&self, id: LibraryId) -> Result<Library, ServiceError> {
         Ok(library::find_by_id(&self.pool, id).await?)
     }
 
-    /// Create a library.
-    ///
-    /// The path must be non-empty and an existing directory — validating at
-    /// form time means a typo surfaces immediately, not as a scan failure
-    /// later (the scanner re-validates at scan time for defense in depth).
+    /// The path must be a non-empty existing directory: validating at form time makes a typo
+    /// surface immediately instead of as a scan failure later (the scanner re-checks too).
     pub async fn create(
         &self,
         name: String,
@@ -270,12 +234,9 @@ impl LibraryService {
         })
     }
 
-    /// Update a library's name, type and/or path.
-    ///
-    /// Fields not provided keep their current values. The **path-lock rule**:
-    /// a path may be set or changed only when the current path is unset
-    /// (pre-1.0 backfill) or the library has no items — otherwise 409,
-    /// pointing at the planned move/migrate feature.
+    /// Fields left `None` keep their current value. **Path-lock rule**: a path may be set or
+    /// changed only while the current path is unset or the library has no items — otherwise
+    /// 409, pointing at the planned move/migrate feature.
     pub async fn update(
         &self,
         params: UpdateLibraryParams,
@@ -333,17 +294,13 @@ impl LibraryService {
         })
     }
 
-    /// Delete a library and all of its database rows plus its items' server-owned
-    /// cache files (media files on disk are never touched). The item rows are
-    /// cascaded away atomically by `library::delete_cascade` (see it for the
-    /// FK-order transaction); the cache files are collected BEFORE the cascade
-    /// drops the rows we enumerate them from, then removed by a background task.
+    /// Delete the library, cascade its rows (media files on disk are never touched), and
+    /// remove its items' cache files. Cache paths are collected BEFORE the cascade drops the
+    /// rows they are enumerated from, then removed in a background task.
     pub async fn delete(&self, id: LibraryId) -> Result<(), ServiceError> {
-        // 404 before touching anything if the library does not exist.
         let _ = library::find_by_id(&self.pool, id.clone()).await?;
 
-        // Collect the item ids and their download files first — the DB rows we
-        // need to list them vanish once the cascade runs.
+        // Collect the cache paths first — the rows they come from vanish once the cascade runs.
         let cleaner = self.cache_cleaner.as_ref();
         let mut paths: Vec<PathBuf> = Vec::new();
         if let Some(cleaner) = cleaner {
@@ -361,8 +318,7 @@ impl LibraryService {
             }
         }
 
-        // Single FK-order transaction drops the library and every dependent
-        // row. Cache files are then removed in a background task.
+        // One FK-order transaction drops the library and every dependent row.
         library::delete_cascade(
             self.write_actor
                 .as_ref()
@@ -376,12 +332,9 @@ impl LibraryService {
         Ok(())
     }
 
-    /// Probe common media folders on the server for the setup/onboarding UI.
-    ///
-    /// The probe walks at most two directory levels per candidate and caps the
-    /// file count, so it stays bounded even on large trees; results are cached
-    /// for five minutes. A folder is included even when no matching files are
-    /// found yet — an empty-but-plausible folder is still a useful suggestion.
+    /// Probe common media folders for the setup UI: at most two levels deep and a capped
+    /// file count per candidate, cached for five minutes. A folder with no matching files is
+    /// still suggested.
     pub async fn detect_folders(&self) -> Result<Vec<DetectedFolder>, ServiceError> {
         const CACHE_TTL_SECS: i64 = 300;
 
@@ -403,11 +356,8 @@ impl LibraryService {
         Ok(folders)
     }
 
-    /// Detect folders for the library form: when the admin has typed a folder
-    /// path, probe **that** folder's subdirectories so the suggestions follow
-    /// the entered location (`/zalat` shows folders under `/zalat`, never the
-    /// `/media` defaults). Falls back to [`detect_folders`] when the path is
-    /// empty or does not exist on disk yet.
+    /// Like [`detect_folders`] but scoped to the typed path's subdirectories, so suggestions
+    /// follow the entered location; falls back when it is empty or absent.
     pub async fn detect_folders_for(
         &self,
         path: Option<&str>,
@@ -420,7 +370,6 @@ impl LibraryService {
     }
 }
 
-/// Validate a library root path: non-empty and an existing directory.
 fn validate_library_path(path: &str) -> Result<(), ServiceError> {
     if path.is_empty() {
         return Err(ServiceError::LibraryPathInvalid {
@@ -443,14 +392,12 @@ fn validate_library_path(path: &str) -> Result<(), ServiceError> {
     Ok(())
 }
 
-/// Maximum number of files counted per candidate folder by the probe.
 const PROBE_FILE_CAP: i64 = 10_000;
 /// Maximum directory depth walked per candidate folder (root counts as 0).
 const PROBE_MAX_DEPTH: usize = 2;
 
-/// Guess the library type from a folder name — the user can correct the guess
-/// in the form; it never drives metadata providers directly. Also used by the
-/// startup config import.
+/// Guess the type from the folder name; the user can correct it in the form and it never
+/// picks providers directly. Also used by the startup config import.
 pub fn guess_library_type(dir_name: &str) -> LibraryType {
     let lower = dir_name.to_lowercase();
     if lower.contains("movie") || lower.contains("film") {
@@ -464,8 +411,7 @@ pub fn guess_library_type(dir_name: &str) -> LibraryType {
     }
 }
 
-/// Candidate roots to probe for media folders. Only the ones that exist on
-/// disk contribute; missing roots are skipped by the read_dir failure path.
+/// Candidate roots to probe; missing ones are skipped by the read_dir failure path.
 fn candidate_media_roots() -> Vec<PathBuf> {
     let mut roots = vec![
         PathBuf::from("/media"),
@@ -482,8 +428,8 @@ fn candidate_media_roots() -> Vec<PathBuf> {
     roots
 }
 
-/// Walk a folder (bounded depth + file cap) counting files matching the given
-/// extensions and summing their sizes. Returns (count, size_bytes).
+/// Walk a folder (bounded depth + file cap) counting files with the given extensions and
+/// summing their sizes. Returns (count, size_bytes).
 async fn count_matching_files(dir: &Path, extensions: &[&str]) -> (i64, i64) {
     let mut count = 0i64;
     let mut size = 0i64;
@@ -531,11 +477,8 @@ async fn count_matching_files(dir: &Path, extensions: &[&str]) -> (i64, i64) {
     (count, size)
 }
 
-/// Probe the given roots for media folders.
-///
-/// One level of subdirectories under each existing root is classified; folders
-/// are returned sorted by size, largest first. Tests pass temp dirs directly;
-/// the service uses [`candidate_media_roots`].
+/// One level of subdirectories under each existing root, classified and sorted by size
+/// (largest first). Tests pass temp dirs; the service uses [`candidate_media_roots`].
 async fn probe_media_folders(roots: &[PathBuf]) -> Result<Vec<DetectedFolder>, ServiceError> {
     let mut folders = Vec::new();
 
@@ -854,7 +797,7 @@ mod tests {
         assert!(media_file.exists(), "media files are never deleted");
     }
 
-    // ── Folder detection ────────────────────────────────────────────────────
+    // Folder detection
 
     #[test]
     fn guess_library_type_from_folder_name() {
@@ -881,7 +824,6 @@ mod tests {
         let extensions = matching_extensions(LibraryType::Movie);
         let (count, size) = count_matching_files(dir.path(), extensions).await;
 
-        // a.mp4 + nested/c.mkv + nested/deep/d.mkv = 3; b.mp3 and hidden skipped.
         assert_eq!(count, 3, "only video extensions within depth 2 count");
         assert_eq!(size, 3, "each file is one byte");
     }
@@ -895,7 +837,6 @@ mod tests {
         fs::create_dir(&music).expect("create music");
         fs::write(movies.join("big.mkv"), vec![0u8; 100]).expect("write");
         fs::write(music.join("track.flac"), vec![0u8; 10]).expect("write");
-        // A file directly under the root is not a folder — skipped.
         fs::write(root.path().join("loose.mp4"), b"x").expect("write");
 
         let folders = probe_media_folders(&[root.path().to_path_buf()])

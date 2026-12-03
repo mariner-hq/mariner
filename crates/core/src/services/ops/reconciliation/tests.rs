@@ -228,10 +228,8 @@ async fn database_gate_checks_integrity_and_checkpoints_the_wal() {
     assert_eq!(startup.database, report);
 }
 
-/// An interrupted job queue is the queue-side twin of a partial remux:
-/// the partial is what the dead handler left behind, and the queue's boot
-/// recovery re-queues the row. Both are asserted here so the report is
-/// proven to account for the interruption rather than hide it.
+/// An interrupted job queue is the twin of a partial remux: the remux partial
+/// is what the dead handler left, and boot recovery re-queues the row.
 #[tokio::test]
 async fn interrupted_queue_work_is_reported_and_its_partial_is_removed() {
     use crate::services::{
@@ -340,10 +338,8 @@ async fn terminates_an_attributable_orphan_ffmpeg_and_removes_its_dir() {
 
     let stale = root.join(fresh_uuid());
     make_stale_dir(&stale);
-    // A process whose argv[0] is `ffmpeg` and whose argv references our
-    // session dir is exactly the shape a crashed HLS producer leaves.
-    // `/bin/sh` with an overridden argv[0] stands in for the binary: no
-    // real kill -9 is faked, and the trap stops its child on SIGTERM.
+    // A crashed HLS producer leaves an `ffmpeg` argv referencing our session
+    // dir; `/bin/sh` with an overridden argv[0] stands in for the binary.
     let mut child = std::process::Command::new("/bin/sh")
         .arg0("ffmpeg")
         .arg("-c")
@@ -352,10 +348,8 @@ async fn terminates_an_attributable_orphan_ffmpeg_and_removes_its_dir() {
         .spawn()
         .expect("spawn fake ffmpeg");
     let pid = child.id();
-    // In production an orphan's parent is gone, so init reaps it and the
-    // pid disappears. Here the test process is the parent: reap
-    // concurrently so the reconciler can observe the exit instead of a
-    // zombie that `kill(pid, 0)` still reports as alive.
+    // In production init reaps the orphan; here the test is the parent, so reap
+    // concurrently or `kill(pid, 0)` still sees a zombie as alive.
     let (reaped_tx, reaped_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let status = child.wait();
@@ -412,8 +406,8 @@ async fn does_not_kill_an_ffmpeg_that_only_reads_an_app_path() {
     let root = cache.path().join("hls");
     let stale = root.join(fresh_uuid());
     make_stale_dir(&stale);
-    // argv[0] is `ffmpeg`, but the app path is an INPUT and the output (last
-    // argument) is elsewhere — not our orphan producer, so it is protected.
+    // `ffmpeg` argv[0], but the app path is an input and the output is
+    // elsewhere — not our orphan producer, so it is protected.
     let mut child = std::process::Command::new("/bin/sh")
         .arg0("ffmpeg")
         .arg("-c")

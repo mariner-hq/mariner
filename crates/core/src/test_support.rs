@@ -1,9 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! Test facade — the single `test-utils` surface for dependent crates.
-//!
-//! Re-exports the db crate's seed factories and in-memory migrated pool
-//!  plus the media subprocess fixtures, so `api` and the
-//! binary keep a dev-dependency on `mariner-core` alone.
+//! Test facade — the single `test-utils` surface for dependent crates: re-exports the
+//! db crate's seed factories and in-memory migrated pool plus the media subprocess
+//! fixtures, so `api` and the binary need only `mariner-core`.
 
 pub use mariner_db::test_support::*;
 pub use mariner_media::test_support::write_fake_ffprobe;
@@ -13,7 +11,6 @@ use crate::services::{
 };
 use std::sync::Arc;
 
-/// Start a real queue over `jobs` for an integration-style test.
 pub async fn start_test_queue(
     db: &crate::test_support::TestDb,
     jobs: Vec<Arc<dyn JobExecutor>>,
@@ -28,8 +25,7 @@ pub async fn start_test_queue(
     queue
 }
 
-/// Start a queue with stand-in executors for `kinds` (admission tests in
-/// dependent crates that only assert the hand-off, not the work).
+/// Stand-in executors for admission tests that only assert the hand-off, not the work.
 pub async fn start_test_queue_with_kinds(
     db: &crate::test_support::TestDb,
     kinds: &[&'static str],

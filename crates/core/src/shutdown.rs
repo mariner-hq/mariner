@@ -1,28 +1,9 @@
-//! The root cancellation path for long-lived media work.
+//! Root cancellation path for long-lived media work (HLS, remux, transcode,
+//! probes), whose ffmpeg/ffprobe children must not outlive the process.
 //!
-//! A graceful shutdown has to stop more than the HTTP server: HLS producers,
-//! remux jobs, direct-transcode streams and probes own ffmpeg/ffprobe
-//! children that can otherwise outlive the process (or keep it alive). This
-//! module supplies the one signal every such owner observes and a registry
-//! that lets the binary await them with a hard bound.
-//!
-//! # Contract
-//!
-//! - [`ShutdownCoordinator::token`] is the root [`CancellationToken`]. Every
-//!   long-lived media task selects on it, stops accepting new work, and stops
-//!   its child through [`mariner_media::process::stop_child`] — `SIGTERM`,
-//!   then a bounded `SIGKILL`.
-//! - [`ShutdownCoordinator::spawn`] registers the owning task so
-//!   [`ShutdownCoordinator::shutdown`] can await it. Tasks spawned while a
-//!   shutdown is in progress are refused (their future is dropped before it
-//!   starts, so no child is ever spawned into a dying process).
-//! - [`ShutdownCoordinator::shutdown`] cancels the token, waits up to the
-//!   caller's grace for every registered task, then aborts the stragglers.
-//!   Aborting drops their futures, which `kill_on_drop` turns into a
-//!   `SIGKILL` — the shutdown itself never waits without a bound.
-//!
-//! The binary calls this after the queue has drained and before the write
-//! actor stops (queue → children → write actor → WAL checkpoint).
+//! `token()` is the signal every owner selects on; `spawn` refuses work once
+//! shutdown begins; `shutdown` cancels, waits up to the caller's grace, then
+//! aborts stragglers so their `kill_on_drop` child dies with the future.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -34,29 +15,26 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout_at};
 use tokio_util::sync::CancellationToken;
 
-/// Default time the binary allows registered media tasks to finish stopping
-/// their children. It must exceed the per-child stop budget
-/// ([`mariner_media::process::DEFAULT_STOP_POLICY`]) so a healthy child
-/// normally reaps inside this window instead of being aborted.
+/// Must exceed the per-child stop budget
+/// ([`mariner_media::process::DEFAULT_STOP_POLICY`]) so a healthy child reaps
+/// inside this window instead of being aborted.
 pub const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
-/// How long an aborted task gets to actually drop its future (and with it any
-/// `kill_on_drop` child) before the shutdown proceeds regardless.
+/// How long an aborted task gets to drop its future (and its `kill_on_drop`
+/// child) before shutdown proceeds regardless.
 const ABORT_SETTLE: Duration = Duration::from_millis(250);
 
-/// What a completed [`ShutdownCoordinator::shutdown`] observed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ShutdownReport {
-    /// Tasks that returned (or panicked) inside the grace window.
+    /// Counts tasks that returned or panicked inside the grace window.
     pub finished: usize,
-    /// Tasks still running at the deadline that were aborted.
     pub aborted: usize,
-    /// Aborted tasks whose future was still not dropped when the settle
-    /// window closed. The process is about to exit; the runtime drops them.
+    /// Aborted tasks still not dropped when the settle window closed; the
+    /// runtime drops them at exit.
     pub abandoned: usize,
 }
 
-/// Root shutdown signal + tracked long-lived media tasks. Cheap to clone.
+/// Root shutdown signal and tracked long-lived media tasks; cheap to clone.
 #[derive(Clone)]
 pub struct ShutdownCoordinator {
     inner: Arc<Inner>,
@@ -71,14 +49,13 @@ struct Inner {
 
 struct TrackedTask {
     label: String,
-    /// `None` only in the instant between reserving the slot and attaching the
-    /// spawned handle (the task may finish first). Such a task needs no wait.
+    /// `None` only between reserving the slot and attaching the handle (the
+    /// task may finish first); such a task needs no wait.
     handle: Option<JoinHandle<()>>,
 }
 
-/// Removes a task's registry slot when its future completes (normally or by
-/// being dropped after an abort), so a long-lived server does not accumulate
-/// one entry per HLS session ever served.
+/// Removes the slot when the future completes (or is dropped after an abort),
+/// so the registry does not grow one entry per HLS session ever served.
 struct TaskSlot {
     inner: Arc<Inner>,
     id: u64,
@@ -101,7 +78,6 @@ impl Default for ShutdownCoordinator {
 }
 
 impl ShutdownCoordinator {
-    /// A fresh coordinator whose token is not cancelled.
     pub fn new() -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -118,28 +94,22 @@ impl ShutdownCoordinator {
         self.inner.token.clone()
     }
 
-    /// Whether shutdown has begun (new work must be refused).
     pub fn is_shutting_down(&self) -> bool {
         self.inner.shutting_down.load(Ordering::SeqCst)
     }
 
-    /// Spawn one long-lived media owner and register it for the shutdown wait.
-    ///
-    /// After shutdown has begun the future is dropped without being spawned:
-    /// there is no point starting an HLS session, remux or transcode that the
-    /// same shutdown would immediately cancel.
+    /// Registers one long-lived media owner for the shutdown wait. After
+    /// shutdown begins the future is dropped unspawned — starting work the
+    /// same shutdown would immediately cancel is pointless.
     pub fn spawn<F>(&self, label: impl Into<String>, future: F)
     where
         F: Future<Output = ()> + Send + 'static,
     {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let label = label.into();
-        // Hold the same lock `shutdown` drains with for the whole
-        // reserve → spawn → attach sequence. A task that finishes immediately
-        // blocks on this lock in TaskSlot::drop; once we release it, the slot
-        // is already registered with its handle (or removed after completion).
-        // A shutdown that wins the lock first refuses the spawn; one that
-        // waits sees the attached handle and can await it.
+        // Hold the drain lock across reserve → spawn → attach: an immediate
+        // finish blocks in TaskSlot::drop until the handle is registered, and a
+        // shutdown that wins the lock first refuses the spawn.
         let mut tasks = self
             .inner
             .tasks
@@ -170,9 +140,8 @@ impl ShutdownCoordinator {
         );
     }
 
-    /// Cancel the root token and await every registered task with a hard
-    /// bound. Idempotent: a second call is a no-op (the first caller owns the
-    /// teardown sequence).
+    /// Cancels the root token and awaits every registered task with a hard
+    /// bound. Idempotent: a second call is a no-op (the first owns teardown).
     pub async fn shutdown(&self, grace: Duration) -> ShutdownReport {
         if self.inner.shutting_down.swap(true, Ordering::SeqCst) {
             return ShutdownReport::default();
@@ -194,8 +163,8 @@ impl ShutdownCoordinator {
 
         for task in tracked {
             let Some(mut handle) = task.handle else {
-                // Finished before its handle was attached — nothing to wait
-                // on and no child can still be running.
+                // Finished before its handle was attached: nothing to wait on
+                // and no child can still be running.
                 report.finished += 1;
                 continue;
             };
@@ -262,7 +231,7 @@ mod tests {
         let coordinator = ShutdownCoordinator::new();
         coordinator.spawn("stuck", async {
             // Deliberately ignores the token: the coordinator must not wait
-            // for it forever.
+            // forever.
             tokio::time::sleep(Duration::from_secs(60)).await;
         });
 
@@ -293,9 +262,8 @@ mod tests {
         );
     }
 
-    /// The child-lifecycle contract end to end: a long-lived task owns a
-    /// fake "ffmpeg" (a shell script that sleeps), the root token is
-    /// cancelled, and the child is stopped and reaped inside the grace.
+    /// End to end: a task owns a fake ffmpeg child; cancelling the root token
+    /// stops and reaps it inside the grace.
     #[cfg(unix)]
     #[tokio::test]
     async fn shutdown_reaps_media_children_inside_the_grace() {

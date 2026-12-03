@@ -1,11 +1,9 @@
 //! Mariner core: scanning, metadata, library domain model
 
 #![cfg_attr(test, allow(clippy::panic))]
-/// Maximum simultaneous read-pool queries any single request path may hold.
-///
-/// The pool itself is sized in [`mariner_db::PoolConfig`] (default four); this
-/// is the per-request budget that keeps a page from checking out the whole
-/// pool. Fan-out sites above this must be batched or serialised.
+/// Maximum read-pool queries any one request path may hold. The pool itself is
+/// sized in [`mariner_db::PoolConfig`] (default four); fan-out sites above this
+/// must be batched or serialised.
 pub const MAX_CONCURRENT_READS_PER_REQUEST: usize = 2;
 
 pub mod config;
@@ -35,8 +33,8 @@ pub use system::external;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
 
-// Provider surface re-exported by name for the API and binary:
-// explicit type-level `pub use`, never a module or crate alias.
+// Provider surface re-exported by name for the API and binary — explicit
+// type-level `pub use`, never a module or crate alias.
 pub use mariner_providers::providers::{
     ItunesProvider, MusicBrainzProvider, NotFoundProvider, StubProvider, TmdbProvider,
     TvdbProvider, WikipediaEnricher,
@@ -89,8 +87,8 @@ pub use mariner_db::write_actor::{
 // Test-only module facades for seeding/querying repositories.
 #[cfg(any(test, feature = "test-utils"))]
 pub use mariner_db::{models, write_actor};
-// Test-only flat facade of the model surface, so existing `mariner_core::models::X`
-// style seeding keeps working without exposing it in production.
+// Test-only flat facade of the model surface, so `mariner_core::models::X`
+// seeding keeps working without exposing it in production.
 #[cfg(any(test, feature = "test-utils"))]
 pub use mariner_db::models::*;
 pub mod parental;
@@ -102,8 +100,6 @@ pub mod shutdown;
 pub mod system;
 pub mod util;
 
-// Media process-layer surface re-exported by name for the API and binary
-//  explicit type-level `pub use`, never a module/crate alias.
 pub use mariner_media::config::{
     HardwareAccelSelection, HardwareConfig, HlsConfig, RemuxConfig, SubtitlesConfig,
     TrickplayConfig,
@@ -156,8 +152,6 @@ pub use services::{
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs`, etc.
-///
-/// Available to external crates during testing by depending on `mariner-core`
-/// with the `test-utils` feature enabled (typically in `[dev-dependencies]`).
+/// Available to external crates via the `test-utils` feature.
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_support;

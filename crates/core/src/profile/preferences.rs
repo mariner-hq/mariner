@@ -1,12 +1,9 @@
 //! Profile-preference registry: the keys a profile may store, their types,
-//! their defaults, and their validation. Mirrors the editable-setting registry
-//! in `config.rs` — the registry is the single source of truth for what a
-//! profile may persist, so no unknown key is ever silently accepted.
+//! defaults, and validation — the single source of truth for what may persist.
 
 use serde_json::Value;
 use thiserror::Error;
 
-/// The JSON value type a preference accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreferenceKind {
     Bool,
@@ -19,12 +16,11 @@ pub enum PreferenceKind {
     },
     /// Lowercase ISO 639 primary subtag, or `""` for no preference.
     Language,
-    /// One of a fixed token set.
     OneOf(&'static [&'static str]),
 }
 
 impl PreferenceKind {
-    /// The transported token, shared with the settings UI's kind vocabulary.
+    /// The transported token, shared with the settings UI vocabulary.
     pub fn as_str(self) -> &'static str {
         match self {
             PreferenceKind::Bool => "bool",
@@ -35,8 +31,7 @@ impl PreferenceKind {
         }
     }
 
-    /// The allowed tokens for a `OneOf` preference, exposed to clients so the
-    /// option list can never drift from the registry. Empty for other kinds.
+    /// The `OneOf` tokens, exposed so client option lists cannot drift from the registry.
     pub fn options(self) -> &'static [&'static str] {
         match self {
             PreferenceKind::OneOf(tokens) => tokens,
@@ -44,9 +39,7 @@ impl PreferenceKind {
         }
     }
 
-    /// The inclusive bounds for an [`PreferenceKind::IntRange`] preference,
-    /// exposed to clients so a range control never hardcodes the limits.
-    /// `None` for other kinds.
+    /// Inclusive bounds for an `IntRange`, exposed so range controls never hardcode limits.
     pub fn bounds(self) -> Option<(i64, i64)> {
         match self {
             PreferenceKind::IntRange { min, max } => Some((min, max)),
@@ -55,7 +48,6 @@ impl PreferenceKind {
     }
 }
 
-/// Which card a preference is rendered under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreferenceSection {
     Playback,
@@ -67,7 +59,6 @@ pub enum PreferenceSection {
 }
 
 impl PreferenceSection {
-    /// The transported section token.
     pub fn as_str(self) -> &'static str {
         match self {
             PreferenceSection::Playback => "playback",
@@ -79,7 +70,6 @@ impl PreferenceSection {
     }
 }
 
-/// One profile preference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreferenceDef {
     pub key: &'static str,
@@ -87,21 +77,17 @@ pub struct PreferenceDef {
     /// JSON literal; parsed by [`default_value`] and validated by a registry test.
     pub default_json: &'static str,
     pub section: PreferenceSection,
-    /// Hidden preferences are still stored, validated, and transported (their
-    /// value is readable by the client), but the settings UI must never render
-    /// them as a control. They carry product state, not viewer-facing tuning.
+    /// Stored and transported but never rendered as a control: product state, not viewer tuning.
     pub hidden: bool,
 }
 
-/// Where a preference's effective value came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreferenceSource {
     Default,
     Profile,
 }
 
-/// The profile preference key that selects the home discovery ordering.
-/// Consumers read it by this constant so the key has one owner.
+/// Key for the home discovery ordering; consumers read it by this constant so it has one owner.
 pub const HOME_ORDERING_KEY: &str = "home.ordering";
 
 /// Every preference a profile may store. Order drives UI rendering.
@@ -178,18 +164,15 @@ pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
     },
 ];
 
-/// Look up a registered preference by key.
 pub fn find_preference_def(key: &str) -> Option<&'static PreferenceDef> {
     PROFILE_PREFERENCES.iter().find(|def| def.key == key)
 }
 
-/// The registry default for a preference. A malformed literal yields `Null`;
-/// a registry test guarantees that cannot happen for a shipped definition.
+/// The registry default, or `Null` for a malformed literal (a registry test forbids that).
 pub fn default_value(def: &PreferenceDef) -> Value {
     serde_json::from_str(def.default_json).unwrap_or(Value::Null)
 }
 
-/// Validate a value against its preference definition.
 pub fn validate_preference(def: &PreferenceDef, value: &Value) -> Result<(), PreferenceError> {
     let invalid = |detail: &str| PreferenceError::InvalidValue {
         key: def.key.to_owned(),
@@ -240,15 +223,12 @@ pub fn validate_preference(def: &PreferenceDef, value: &Value) -> Result<(), Pre
     }
 }
 
-/// Errors from preference registry lookup and validation.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PreferenceError {
-    /// The key is not in [`PROFILE_PREFERENCES`].
     #[error("unknown preference key: {0}")]
     UnknownKey(String),
 
-    /// The value failed the preference's type or range validation.
     #[error("invalid value for {key}: {detail}")]
     InvalidValue { key: String, detail: String },
 }

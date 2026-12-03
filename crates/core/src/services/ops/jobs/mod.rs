@@ -1,15 +1,10 @@
-//! Background job subsystem.
-//!
 //! One job catalog (`Job` + [`ExecutorRegistry`]) serves two engines:
+//! [`scheduler`](scheduler) for recurring single-flight runs, and
+//! [`queue`](queue) for durable on-demand jobs with progress, cancellation and
+//! retries.
 //!
-//! - [`scheduler`](scheduler) — recurring `scheduled_tasks` rows, single-flight,
-//!   run history. No progress, no cancellation (runs end by returning).
-//! - [`queue`](queue) — one-off `jobs` rows enqueued on demand: durable status,
-//!   priority, progress, cancellation, retries and boot recovery.
-//!
-//! Adding a job touches only [`scheduler::builtins`]: define it as a [`Job`]
-//! (metadata + handler) and, if it can also run on demand, give it a
-//! [`QueuePolicy`](policy::QueuePolicy) with `.queue(...)`.
+//! Adding a job means defining it in [`scheduler::builtins`] and, if it can
+//! also run on demand, giving it a [`QueuePolicy`](policy::QueuePolicy).
 
 pub mod cancel;
 pub mod descriptor;
@@ -19,9 +14,8 @@ pub mod queue;
 pub mod registry;
 pub mod scheduler;
 
-/// Priority override for on-demand work for the media item a viewer is
-/// watching right now. The queue's politeness gate may run this job during
-/// playback while deferring the same kind's background work.
+/// Priority for work on the item a viewer is watching now: the politeness gate
+/// may run it during playback while deferring same-kind background work.
 pub const WATCHED_PRIORITY: i64 = 1_000;
 
 pub use cancel::CancelToken;
@@ -34,8 +28,7 @@ pub use queue::{
 };
 pub use registry::ExecutorRegistry;
 
-/// Start a real queue for a service test. The dispatcher runs, so an enqueue
-/// really executes the registered handler.
+/// The dispatcher runs, so an enqueue really executes the registered handler.
 #[cfg(test)]
 pub(crate) async fn start_test_queue(
     jobs: Vec<std::sync::Arc<dyn JobExecutor>>,

@@ -2,13 +2,9 @@
 
 use super::*;
 
-/// Metadata enrichment capability — turns a freshly-scanned, metadata-less
-/// media_item into a fully populated one.
+/// Turns a freshly-scanned, metadata-less media_item into a fully populated one.
 ///
-/// Owns the database pool, the provider gateway, and the rate-limiting queue.
-/// For batch enrichment in production, use [`EnrichmentWorkerPool`] via
-/// [`spawn_pool`](Self::spawn_pool); the synchronous
-/// [`enrich_library`](Self::enrich_library) method is a convenience for tests.
+/// Production scans use [`EnrichmentWorkerPool`]; `enrich_library` is for tests.
 #[derive(Clone)]
 pub struct EnrichmentService {
     pool: SqlitePool,
@@ -18,20 +14,15 @@ pub struct EnrichmentService {
     queue: Arc<EnrichmentQueue>,
     events: EventBus,
     per_item_timeout: Duration,
-    /// Maximum concurrent enrichment operations for the worker pool.
     pub max_concurrent: usize,
-    /// The spawned worker pool — populated by [`spawn_pool`]. API handlers use
-    /// this to enqueue on-demand show enrichment **through the same route as
-    /// everything else** (`enqueue`), so `pending_shows` accounting stays
-    /// symmetric regardless of task origin (invariant: every task submission
-    /// goes through `EnrichmentWorkerPool::enqueue`).
+    /// The spawned worker pool — populated by [`spawn_pool`]. Every task submission,
+    /// including on-demand show enrichment, goes through `EnrichmentWorkerPool::enqueue`
+    /// so `pending_shows` accounting stays symmetric.
     worker_pool: Arc<Mutex<Option<EnrichmentWorkerPool>>>,
-    /// WriteActor handle — all enrichment writes go through the actor.
     write_actor: WriteActorHandle,
-    /// Local artwork cache — when present, freshly enriched items
-    /// prefetch their poster/backdrop so first render is offline-safe.
-    /// Lenient: a slow/failed fetch never delays enrichment (the proxy route
-    /// fills the cache lazily anyway).
+    /// Local artwork cache: when present, freshly enriched items prefetch their
+    /// poster/backdrop so first render is offline-safe. Lenient — a slow or failed
+    /// fetch never delays enrichment.
     image_prefetch: Option<ImageService>,
 }
 
@@ -55,18 +46,13 @@ impl EnrichmentService {
         }
     }
 
-    /// The underlying DB pool — lets API handlers run repo queries (e.g. the
-    /// apply endpoint's remaining-gaps check) against the same pool the
-    /// enrichment writes go through.
+    /// The same pool the enrichment writes go through, so handler queries see them.
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
 
-    /// Remaining metadata gaps for a show after a manual apply — what
-    /// the metadata-apply endpoint reports, so the admin learns what the show
-    /// still needs instead of re-checking the health page. Delegates to the
-    /// tv_show repo health query (paths capped at
-    /// [`APPLY_GAPS_PATH_LIMIT`]).
+    /// Remaining metadata gaps for a show after a manual apply, so the admin learns
+    /// what still needs work without re-checking the health page.
     pub async fn show_remaining_gaps(
         &self,
         show_id: &ShowId,
@@ -76,15 +62,13 @@ impl EnrichmentService {
             .map_err(EnrichmentError::Repository)
     }
 
-    /// Attach the local artwork cache for post-enrichment prefetch.
     pub fn with_image_prefetch(mut self, service: ImageService) -> Self {
         self.image_prefetch = Some(service);
         self
     }
 
-    /// Best-effort prefetch of an owner's poster + backdrop into the image
-    /// cache — fire-and-forget, bounded by the image service's own semaphore.
-    /// Failures are logged, never propagated.
+    /// Best-effort prefetch of an owner's poster + backdrop: fire-and-forget,
+    /// bounded by the image service's semaphore, failures only logged.
     fn spawn_image_prefetch(&self, owner: ImagePrefetchOwner) {
         let Some(images) = self.image_prefetch.clone() else {
             return;
@@ -112,34 +96,21 @@ impl EnrichmentService {
         Self::new(pool, gateway, events, write_actor)
     }
 
-    /// Override the per-item enrichment timeout (default: 120s).
     pub fn with_per_item_timeout(mut self, secs: u64) -> Self {
         self.per_item_timeout = Duration::from_secs(secs);
         self
     }
 
-    /// Override the enrichment queue concurrency (default: 1).
     pub fn with_max_concurrent(mut self, max_concurrent: usize) -> Self {
         self.queue = Arc::new(EnrichmentQueue::new(max_concurrent));
         self.max_concurrent = max_concurrent;
         self
     }
 
-    /// Spawn a background worker pool that processes enrichment tasks.
+    /// Spawn the background worker pool that processes enrichment tasks.
     ///
-    /// The pool lives until dropped. Workers pull from a bounded channel
-    /// (`4× max_concurrent` — enqueue backpressures once workers are
-    /// saturated, bounding memory on huge first scans), acquire semaphore
-    /// permits to bound concurrency, and process each item's
-    /// metadata (provider search + fetch + DB write). Publishes
-    /// [`BulkEnrichmentProgress`] events for SSE every 10 items.
-    ///
-    /// Spawn background workers that process tasks from the pool's internal
-    /// channel. Returns a handle the orchestrator uses to enqueue batches.
-    ///
-    /// Stores a clone of the pool on `self` so API handlers can enqueue
-    /// on-demand show enrichment through the same `enqueue` route as scans
-    /// (accounting invariant — no direct channel sends).
+    /// The channel is bounded at `4× max_concurrent` so a huge first scan backpressures
+    /// instead of buffering; the pool on `self` lets API handlers enqueue through it.
     pub fn spawn_pool(&self) -> EnrichmentWorkerPool {
         {
             let pool_guard = self.worker_pool.lock().unwrap_or_else(|e| e.into_inner());
@@ -173,9 +144,7 @@ impl EnrichmentService {
             );
         }
 
-        // Build the handle before spawning so `enqueue_show` can route through
-        // it immediately, and so `max_concurrent` (needed by `active`/the
-        // busy gate) is recorded on the pool.
+        // Build the handle before spawning so `enqueue_show` can route through it.
         let pool = EnrichmentWorkerPool {
             tx: tx.clone(),
             max_concurrent,
@@ -190,8 +159,7 @@ impl EnrichmentService {
             let counters = Arc::clone(&counters);
             let events = events.clone();
             let sem = Arc::clone(&sem);
-            // Cloned for the panic paths — a panicked final task must still be
-            // able to write the completion status (Step 4).
+            // Cloned for the panic paths: a panicked final task still writes the completion status.
             let write_actor = self.write_actor.clone();
 
             tokio::spawn(async move {
@@ -214,10 +182,8 @@ impl EnrichmentService {
                         EnrichmentTask::Show { library_id, .. } => (library_id.clone(), 0),
                     };
 
-                    // Item tasks are generation-gated to discard stale
-                    // tasks from a previous scan. Show tasks are never
-                    // gated — they have their own idempotency via the
-                    // early-exit in `enrich_show`.
+                    // Item tasks are generation-gated to discard stale tasks from a previous
+                    // scan; show tasks are never gated — `enrich_show` exits early on its own.
                     if matches!(task, EnrichmentTask::Item { .. }) {
                         let c = enrichment_counters_for(&counters, &lid);
                         let cur_gen = c.generation.load(Ordering::Relaxed);
@@ -281,15 +247,9 @@ impl EnrichmentService {
                                 }
                             }
                             EnrichmentTask::Show { show_id, .. } => {
-                                // Phase 3: the show arm drives the no-waste
-                                // full-harvest path (show + seasons + episodes +
-                                // provider ids + trailers) from one resolution.
-                                // A generous timeout keeps a wedged provider
-                                // from holding the worker (and the run's
-                                // `pending_shows` finalize gate) forever — a
-                                // show fan-out may legitimately take several
-                                // per-item budgets (per-season + per-person
-                                // calls).
+                                // The show arm runs the no-waste full-harvest path from one
+                                // resolution; the 4× timeout keeps a wedged provider from holding
+                                // the worker and the run's `pending_shows` gate forever.
                                 let timed = tokio::time::timeout(
                                     svc.per_item_timeout.saturating_mul(4),
                                     svc.enrich_show_full(show_id.clone()),
@@ -298,10 +258,8 @@ impl EnrichmentService {
                                 let c = enrichment_counters_for(&counters, &lid2);
                                 match timed {
                                     Ok(Ok(res)) => {
-                                        // Surface episodes written on the
-                                        // progress event (D7) — a TV-only run
-                                        // has zeros in the item counters, so
-                                        // the episode count is its real signal.
+                                        // Surface episodes written: a TV-only run has zeros in
+                                        // the item counters, so the episode count is its signal.
                                         c.episodes_written
                                             .fetch_add(res.episodes_written, Ordering::Relaxed);
                                         c.shows_done.fetch_add(1, Ordering::Relaxed);
@@ -326,11 +284,8 @@ impl EnrichmentService {
                             }
                         }
 
-                        // Show tasks publish their own progress tick so a
-                        // TV-only run (zero item tasks) reports live episode
-                        // progress (D7): `episodes_written` is its real signal.
-                        // `done`/`total` stay on the item counters so show
-                        // tasks never inflate the per-item ratio.
+                        // Show tasks publish their own progress tick so a TV-only run reports live
+                        // episode progress; `done`/`total` stay on the item counters.
                         if matches!(task, EnrichmentTask::Show { .. }) {
                             let c = enrichment_counters_for(&counters, &lid2);
                             events
@@ -350,11 +305,8 @@ impl EnrichmentService {
                                 .await;
                         }
 
-                        // Only item tasks feed the progress counters. Show
-                        // tasks (show-level metadata) run in the background but
-                        // must not inflate the item-level progress the UI
-                        // reports — a library with 117 items + 3 shows reports
-                        // 117/117, not 120.
+                        // Only item tasks feed the progress counters: a library with 117 items + 3
+                        // shows reports 117/117, not 120.
                         if matches!(task, EnrichmentTask::Item { .. }) {
                             let c = enrichment_counters_for(&counters, &lid2);
                             let prev = c.total_processed.fetch_add(1, Ordering::Relaxed);
@@ -363,10 +315,8 @@ impl EnrichmentService {
 
                             let interval = crate::util::progress_interval(tp);
                             if tp.is_multiple_of(interval) || tp >= total {
-                                // The accumulated failure list is only cloned on
-                                // the terminal event — cloning it on every
-                                // progress event is O(n²) in failures (the
-                                // `failed` counter carries the interim count).
+                                // Only the terminal event clones the failure list: cloning it
+                                // per tick is O(n²) in failures, and `failed` carries the count.
                                 let is_terminal = tp >= total;
                                 let paths = if is_terminal {
                                     c.failed_paths
@@ -396,9 +346,8 @@ impl EnrichmentService {
                             }
                         }
 
-                        // Completion check — every task-completion path funnels
-                        // through here (item arm, show arm, and both panic arms
-                        // below), so a run can never be left at 'running'.
+                        // Every completion path funnels through here (item arm, show
+                        // arm, both panic arms), so a run is never left at 'running'.
                         match &task {
                             EnrichmentTask::Show { .. } => {
                                 note_show_finished_for(&counters, &lid2);
@@ -435,10 +384,8 @@ impl EnrichmentService {
                                     panic = %msg,
                                     "enrichment pool worker: show task panicked — continuing"
                                 );
-                                // A panicked show task still counts as finished:
-                                // without this, `pending_shows` stays positive,
-                                // `shows_done` never becomes true, and the run
-                                // sticks at 'running' until a restart.
+                                // A panicked show task must still count as finished, or the run
+                                // sticks at 'running' until a restart (`pending_shows` stays up).
                                 note_show_finished_for(&counters, &lid);
                                 maybe_finalize(&counters, &lid, &write_actor, &events).await;
                             }
@@ -451,26 +398,13 @@ impl EnrichmentService {
         pool
     }
 
-    /// Enqueue a show — and every episode of it still missing enrichment — for
-    /// enrichment through the worker pool.
+    /// Enqueue a show — and every episode still missing enrichment — through the worker
+    /// pool; the admin's "enrich this TV show" flow.
     ///
-    /// This is the admin's "enrich this TV show" flow (the health page action
-    /// and `POST /shows/{id}/enrich`). It enqueues a **single**
-    /// [`EnrichmentTask::Show`] — `EnrichShowFull` writes the whole
-    /// show → season → episode tree (NFO/override-preserving) in one pass, so
-    /// per-episode `Item` tasks would only re-run the same provider searches
-    /// and re-clobber the rows it just wrote. Progress rides on
-    /// `episodes_written` (D7). The task is routed through the same
-    /// [`enqueue`](EnrichmentWorkerPool::enqueue) path as scan batches — never
-    /// a direct channel send — so `pending_shows` accounting stays symmetric.
-    ///
-    /// Run lifecycle: if no enrichment run is already active for the show's
-    /// library (i.e. this is a standalone admin trigger rather than an append to
-    /// an in-flight scan), a tracked run is started and stamped `running` so the
-    /// batch shows progress, marks the library busy (a concurrent scan is
-    /// rejected 409), and is finalized once both the show and its episodes are
-    /// done. If a run IS active, the tasks simply append to it. The cold-scan
-    /// pipeline (`enrich_library` / the orchestrator) is untouched.
+    /// A **single** [`EnrichmentTask::Show`] suffices: `EnrichShowFull` writes the whole
+    /// tree in one pass, so per-episode `Item` tasks would only repeat the same searches.
+    /// A standalone trigger starts a tracked `running` run (library busy → 409 for a
+    /// concurrent scan); an active run simply gets the task appended.
     pub async fn enqueue_show(&self, show_id: ShowId) -> Result<(), EnrichmentError> {
         let pool = self
             .worker_pool
@@ -486,28 +420,23 @@ impl EnrichmentService {
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
         let library_id = show.library_id;
 
-        // A single Show task — `EnrichShowFull` covers every present episode.
         let tasks: Vec<EnrichmentTask> = vec![EnrichmentTask::Show {
             show_id: show.id.clone(),
             library_id: library_id.clone(),
         }];
 
-        // Start a tracked run for a standalone admin trigger; if a run is
-        // already active (an in-flight scan), just append — do not reset its
-        // counters (that would clobber the scan). Serialize the whole start
-        // sequence per library so two concurrent triggers can't both read
-        // `!active` and reset each other's counters.
+        // Start a tracked run for a standalone admin trigger, or append to an in-flight
+        // scan without resetting its counters. The start sequence is serialized per
+        // library so two concurrent triggers can't both reset each other.
         let start_lock = pool.run_start_lock(&library_id);
         let _start_guard = start_lock.lock().await;
         if !pool.active(&library_id) {
             pool.note_run_started(&library_id);
-            // Show-only run: the persisted item total stays 0 (show tasks ride
-            // on `pending_shows`); finalization writes done(0,0,0).
+            // Show-only run: the persisted item total stays 0, so finalization writes done(0,0,0).
             self.write_enrichment_running(&library_id, 0).await;
 
-            // Enqueue after starting the run. If enqueue fails (worker channel
-            // closed), nothing was queued — revert the run so the library isn't
-            // left stuck `running`/busy with no way to finalize.
+            // Enqueue after starting the run: if the channel is closed nothing was queued,
+            // so revert rather than leave the library stuck `running` with no finalizer.
             if let Err(e) = pool.enqueue(tasks).await {
                 pool.note_run_aborted(&library_id);
                 self.write_enrichment_idle(&library_id).await;
@@ -520,9 +449,7 @@ impl EnrichmentService {
             );
             Ok(())
         } else {
-            // Appending to an active run. The persisted `running` total is the
-            // item count, which this show-only batch does not change — leave it
-            // untouched so `maybe_finalize`'s idempotency guard still matches.
+            // Leave the persisted item total untouched so `maybe_finalize`'s guard still matches.
             pool.enqueue(tasks).await?;
             tracing::info!(
                 %library_id,
@@ -533,12 +460,8 @@ impl EnrichmentService {
         }
     }
 
-    /// Stamp the library's enrichment pipeline as `running` with an enqueue-
-    /// snapshot total (the number of episode items being enqueued via the
-    /// show flow). Fire-and-forget write through the WriteActor; mirrors the
-    /// orchestrator's `write_pipeline_status` for the enrichment pool. Show
-    /// tasks ride on the in-memory `pending_shows` counter, so the persisted
-    /// `enrichment_total` is the item count (progress-event-consistent).
+    /// Stamp the pipeline `running` with an enqueue-snapshot item total; show tasks ride on
+    /// the in-memory `pending_shows` counter, so the persisted total is the item count.
     async fn write_enrichment_running(&self, library_id: &LibraryId, item_total: i64) {
         let (tx, rx) = oneshot::channel();
         let Ok(_) = self
@@ -572,9 +495,8 @@ impl EnrichmentService {
         let _ = rx.await;
     }
 
-    /// Revert a `running` stamp to `idle` after a run-start enqueue failed
-    /// (nothing is queued, so the pool never finalizes it). Fire-and-forget;
-    /// the boot-time reconciliation would also clear a leftover `running` row.
+    /// Revert a `running` stamp to `idle` after a run-start enqueue failed — nothing
+    /// is queued, so the pool never finalizes it.
     async fn write_enrichment_idle(&self, library_id: &LibraryId) {
         let (tx, rx) = oneshot::channel();
         let Ok(_) = self
@@ -595,16 +517,9 @@ impl EnrichmentService {
         let _ = rx.await;
     }
 
-    /// Enrich a single media item by its ID.
-    ///
-    /// Metadata only — probing is handled independently by [`ProbeService`].
-    ///
-    /// Network I/O (provider search + fetch) is gated through the
-    /// rate-limiting queue so concurrent callers don't hammer providers.
-    /// All database writes happen inside a single transaction — a crash
-    /// mid-enrichment rolls back, leaving no partial state. A `restriction`
-    /// rejects restricted items (404) so a restricted user cannot access the
-    /// content via the enrichment trigger.
+    /// Enrich a single media item's metadata (probing is [`ProbeService`]'s job). Network
+    /// I/O is gated through the rate-limiting queue, writes go through the WriteActor, and
+    /// a `restriction` rejects restricted items with 404.
     pub async fn enrich_item(
         &self,
         item_id: ItemId,
@@ -612,20 +527,17 @@ impl EnrichmentService {
     ) -> Result<(), EnrichmentError> {
         assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
 
-        // 1. Load the media item with library info.
         let item = media_item::find_with_library_by_id(&self.pool, item_id.clone()).await?;
         let library_id = item.library_id;
         let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
             EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
         })?;
 
-        // 2. Parse filename for search query.
         let parsed = match parse_filename(Path::new(&item.path), &library_type) {
             Some(parsed) => parsed,
             None => {
-                // Unparseable name — still surface a human-readable title (the
-                // file stem) so the item never shows a bare id. The item is
-                // still reported as a failure; this is presentation only.
+                // Unparseable name: still surface the file stem as the title so the item never
+                // shows a bare id; the item is still reported as a failure.
                 let stem = Path::new(&item.path)
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -636,9 +548,8 @@ impl EnrichmentService {
             }
         };
 
-        // 3. Get metadata — NFO-first, fall back to network providers.
-        //    Gated through the rate-limiting queue: concurrent enrich_item
-        //    callers serialise on network I/O, protecting provider APIs.
+        // NFO first, then network providers — gated through the rate-limiting queue so
+        // concurrent callers serialise on network I/O.
         let resolve = {
             let this = self.clone();
             let path = item.path.clone();
@@ -653,11 +564,8 @@ impl EnrichmentService {
                 })
                 .await
         };
-        // On any provider/gateway/NFO failure, write a filename-title fallback
-        // (best effort) before reporting the item as failed. An AMBIGUOUS
-        // match flags the fallback for review (never store a maybe-wrong
-        // match — the admin resolves it). A successful resolve is always a
-        // confident match, so the write is never flagged.
+        // On any failure write a best-effort filename-title fallback before reporting the
+        // failure; an ambiguous match flags that row for review, never a maybe-wrong match.
         let provider_metadata = match resolve {
             Ok(resolved) => resolved,
             Err(e) => {
@@ -668,7 +576,6 @@ impl EnrichmentService {
             }
         };
 
-        // 4. Send write command to the WriteActor — all writes atomic.
         let (tx, rx) = oneshot::channel();
         self.write_actor
             .send_low(WriteCommand::EnrichItem {
@@ -701,7 +608,6 @@ impl EnrichmentService {
             }
         }
 
-        // 5. Publish the enrichment fact.
         self.events
             .publish(&ItemMetadataUpdated {
                 item_id: item_id.clone(),
@@ -709,16 +615,13 @@ impl EnrichmentService {
             })
             .await;
 
-        // 6. Warm the local artwork cache — lenient and async.
         self.spawn_image_prefetch(ImagePrefetchOwner::Item(item_id));
 
         Ok(())
     }
 
-    /// Route one scan-driven item to the right write path:
-    /// movies take the no-waste `enrich_item_full` (provider ids + trailers +
-    /// extended columns); music and lone TV episodes keep the classic
-    /// `enrich_item` (item linkage, same extended columns).
+    /// Route one scan-driven item: movies take the no-waste `enrich_item_full`, music and
+    /// lone TV episodes the classic `enrich_item` for its linkage.
     pub async fn enrich_item_or_full(&self, item_id: ItemId) -> Result<(), EnrichmentError> {
         let item = media_item::find_with_library_by_id(&self.pool, item_id.clone()).await?;
         let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
@@ -731,15 +634,9 @@ impl EnrichmentService {
         }
     }
 
-    /// Best-effort: write a bare filename-title `media_metadata` row so a
-    /// failed item shows its file name instead of a bare id. Never masks the
-    /// original enrichment error — failures here are only logged. Uses the
-    /// generic upsert command: `ON CONFLICT(media_item_id)` so a
-    /// later real enrich (also an upsert) or a repeated failure overwrites it.
-    ///
-    /// `needs_review` is true when the failure was an AMBIGUOUS match —
-    /// the row then lands in the health page's needs-review bucket so the
-    /// admin resolves it manually instead of a maybe-wrong match being stored.
+    /// Best-effort: write a bare filename-title row so a failed item shows its file name
+    /// instead of a bare id; the upsert means a later enrich overwrites it. `needs_review`
+    /// routes an AMBIGUOUS match to the health page's review bucket.
     async fn note_fallback_title(&self, item_id: ItemId, title: String, needs_review: bool) {
         let now = crate::util::now_secs();
         let Ok(now) = now else {
@@ -777,27 +674,23 @@ impl EnrichmentService {
         }
     }
 
-    /// True when an enrichment failure was an ambiguous match — those
-    /// items get a needs-review fallback row instead of silent no-metadata.
+    /// True when the failure was an ambiguous match, which gets a needs-review fallback row.
     fn is_ambiguous(e: &EnrichmentError) -> bool {
         matches!(e, EnrichmentError::Gateway(GatewayError::Ambiguous))
     }
 
-    /// The distinct match-provider display names configured on this server —
-    /// the health page's manual-resolve provider picker.
+    /// The match-provider display names configured on this server — the health page picker.
     pub fn provider_names(&self) -> Vec<String> {
         self.gateway.match_provider_names()
     }
 
-    /// The default (first-configured) match provider for a library type — the
-    /// manual-resolve modal's preselect.
+    /// The default (first-configured) match provider for a library type — the preselect.
     pub fn default_provider_for(&self, library_type: &LibraryType) -> Option<String> {
         self.gateway.default_provider_for(library_type)
     }
 
-    /// Run a raw search against one named provider for an item's library type,
-    /// returning every candidate. The admin picks from these in the health
-    /// page's manual-resolve modal — the gateway's auto-selection is bypassed.
+    /// Raw search against one named provider for an item, returning every
+    /// candidate — the gateway's auto-selection is bypassed.
     pub async fn search_provider_for_item(
         &self,
         item_id: ItemId,
@@ -814,10 +707,8 @@ impl EnrichmentService {
             .map_err(EnrichmentError::Gateway)
     }
 
-    /// Run a raw search against one named provider for a whole TV show
-    /// (LibraryType::Tv), returning every candidate — the health page's
-    /// manual-resolve modal for an unresolved show. The show is loaded first
-    /// so a bad `show_id` is a 404 before any provider call.
+    /// Raw search against one named provider for a whole TV show. The show is
+    /// loaded first so a bad `show_id` is a 404 before any provider call.
     pub async fn search_provider_for_show(
         &self,
         show_id: ShowId,
@@ -831,9 +722,8 @@ impl EnrichmentService {
             .map_err(EnrichmentError::Gateway)
     }
 
-    /// Await the result of a sent `EnrichItem`/`EnrichItemFull` write command,
-    /// mapping write errors / disconnects into [`EnrichmentError`]. Generic over
-    /// the reply payload (u64 for `EnrichItem`, counts for `EnrichItemFull`).
+    /// Await a sent `EnrichItem`/`EnrichItemFull` reply, mapping write errors and
+    /// disconnects into [`EnrichmentError`].
     async fn await_enrich_reply<T>(
         send: Result<(), mariner_db::write_actor::WriteError>,
         rx: oneshot::Receiver<Result<T, mariner_db::write_actor::WriteError>>,
@@ -854,9 +744,8 @@ impl EnrichmentService {
         }
     }
 
-    /// Apply a provider entry (fetched by its provider id) to an item — the
-    /// health page's manual-resolve confirm step. The admin explicitly picked
-    /// this entry, so `needs_review` is always cleared.
+    /// Apply a provider entry (by provider id) to an item — the manual-resolve
+    /// confirm step, so `needs_review` is always cleared.
     pub async fn apply_provider_metadata(
         &self,
         item_id: ItemId,
@@ -888,10 +777,8 @@ impl EnrichmentService {
             .await
             .map_err(EnrichmentError::Gateway)?;
 
-        // Movies route through `EnrichItemFull` — the no-waste path that also
-        // seeds provider ids + persists the full field set + trailers. TV/music
-        // keep the classic `EnrichItem` (they need item linkage). Both are
-        // awaited the same way and yield ``.
+        // Movies route through `EnrichItemFull` (provider ids, full field set,
+        // trailers); TV/music keep `EnrichItem` for item linkage.
         let outcome: Result<(), EnrichmentError> = match library_type {
             LibraryType::Movie => {
                 let (tx, rx) = oneshot::channel();
@@ -927,8 +814,7 @@ impl EnrichmentService {
         };
         outcome?;
 
-        // Warm the local artwork cache — lenient and async; the
-        // write already committed, so a slow CDN must not delay the item.
+        // The write already committed, so a slow CDN must not delay the item.
         self.spawn_image_prefetch(ImagePrefetchOwner::Item(item_id.clone()));
 
         self.events
@@ -941,23 +827,16 @@ impl EnrichmentService {
         Ok(())
     }
 
-    /// Apply a provider entry (fetched by its provider id) to a whole TV show —
-    /// the health page's manual-resolve confirm step for an unresolved show.
-    /// The admin explicitly picked this entry, so there is no `needs_review` to
-    /// clear (shows carry none). Routes through the FULL write path
-    /// ([`WriteCommand::EnrichShowFull`]) — the same one scans use — so a manual
+    /// Apply a provider entry to a whole TV show — the manual-resolve confirm step,
+    /// routed through the same [`WriteCommand::EnrichShowFull`] path scans use. A
     /// re-pick via a *different* provider records that provider's ids in the
-    /// `provider_ids` registry, persists the full show/season/episode tree +
-    /// cast + trailers, and never clobbers the earlier provider's registry rows
-    /// (the Request-C parity fix).
+    /// `provider_ids` registry and never clobbers the earlier provider's rows.
     pub async fn apply_provider_metadata_for_show(
         &self,
         show_id: ShowId,
         provider: &str,
         provider_id: &str,
     ) -> Result<mariner_db::write_actor::EnrichShowFullResult, EnrichmentError> {
-        // Validate the show exists and get its library id, mirroring the item
-        // path.
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
         let library_id = show.library_id;
 
@@ -967,7 +846,6 @@ impl EnrichmentService {
             .await
             .map_err(EnrichmentError::Gateway)?;
 
-        // Send write command to the WriteActor — all writes atomic.
         let (tx, rx) = oneshot::channel();
         self.write_actor
             .send_low(WriteCommand::EnrichShowFull {
@@ -985,7 +863,6 @@ impl EnrichmentService {
 
         match rx.await {
             Ok(Ok(res)) => {
-                // Warm the local artwork cache — lenient and async.
                 self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
                 Ok(res)
             }
@@ -997,22 +874,17 @@ impl EnrichmentService {
             ))),
         }
     }
+    /// Search providers using the show's title, then populate poster_url, overview, year,
+    /// content_rating and each season's name.
     ///
-    /// Searches providers using the show's title, then populates poster_url,
-    /// overview, year, content_rating on the show and name on each season.
-    ///
-    /// Idempotent: returns immediately if the show already has poster
-    /// metadata and all seasons have names (avoids redundant provider calls
-    /// on re-scans).
+    /// Idempotent: returns immediately when the show has poster metadata and every season
+    /// is named, avoiding redundant provider calls on re-scans.
     pub async fn enrich_show(&self, show_id: ShowId) -> Result<(), EnrichmentError> {
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
 
-        // Early-exit: if the show already has poster metadata AND every
-        // season has a name, there's nothing to do. (Season `poster_url` is NOT
-        // part of completeness — providers routinely omit per-season posters,
-        // so requiring it would leave a show perpetually "missing" and
-        // un-enrichable. `execute_enrich_show` still writes a season poster
-        // when the provider supplies one.)
+        // Early exit when the show has poster metadata and every season has a name. Season
+        // `poster_url` is deliberately excluded — providers routinely omit it, which would
+        // leave a show perpetually un-enrichable.
         if show.poster_url.is_some() {
             let seasons = tv_season::find_by_show_id(&self.pool, show.id.clone()).await?;
             if seasons.iter().all(|s| s.name.is_some()) {
@@ -1020,7 +892,6 @@ impl EnrichmentService {
             }
         }
 
-        // Search providers for show-level metadata.
         let parsed = ParsedFilename {
             title: show.title.clone(),
             year: show.year,
@@ -1037,7 +908,6 @@ impl EnrichmentService {
             .await
             .map_err(EnrichmentError::Gateway)?;
 
-        // Send write command to the WriteActor — all writes atomic.
         let (tx, rx) = oneshot::channel();
         self.write_actor
             .send_low(WriteCommand::EnrichShow {
@@ -1063,15 +933,11 @@ impl EnrichmentService {
         }
     }
 
-    /// Enrich a TV show AND its full season → episode subtree in one pass
-    ///  Resolves the show's metadata
-    /// (via its stored canonical provider id when present, else a title search),
-    /// then sends one [`WriteCommand::EnrichShowFull`] that updates the show,
-    /// seasons, episodes (NFO/override-preserving), records provider ids, and
-    /// persists trailers.
-    ///
-    /// Returns the write counts so callers can report progress without
-    /// inflating the per-item ratio (D7).
+    /// Enrich a TV show AND its full season → episode subtree in one pass: resolve the show's
+    /// metadata, then send one [`WriteCommand::EnrichShowFull`] that updates
+    /// show/seasons/episodes (NFO- and override-preserving), records provider ids and
+    /// persists trailers. Returns the write counts so callers report progress without
+    /// inflating the per-item ratio.
     pub async fn enrich_show_full(
         &self,
         show_id: ShowId,
@@ -1079,9 +945,8 @@ impl EnrichmentService {
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
         let library_id = show.library_id.clone();
 
-        // Resolve metadata: prefer the show's already-stored canonical provider
-        // id (full-harvest fetch_details path); fall back to a title search for
-        // shows that have never been resolved (mirrors `enrich_show`).
+        // Prefer the show's stored canonical provider id; fall back to a title search
+        // for shows that have never been resolved (mirrors `enrich_show`).
         let metadata = if let (Some(provider), Some(pid)) = (&show.provider, &show.provider_id) {
             self.gateway
                 .fetch_provider_details(provider, pid, &LibraryType::Tv)
@@ -1104,7 +969,6 @@ impl EnrichmentService {
                 .map_err(EnrichmentError::Gateway)?
         };
 
-        // Send write command to the WriteActor — all writes atomic.
         let (tx, rx) = oneshot::channel();
         self.write_actor
             .send_low(WriteCommand::EnrichShowFull {
@@ -1122,7 +986,6 @@ impl EnrichmentService {
 
         match rx.await {
             Ok(Ok(res)) => {
-                // Warm the local artwork cache — lenient and async.
                 self.spawn_image_prefetch(ImagePrefetchOwner::Show(show_id));
                 Ok(res)
             }
@@ -1135,13 +998,9 @@ impl EnrichmentService {
         }
     }
 
-    /// Enrich a single media item (movie/music, or a lone episode) with the
-    /// full no-waste metadata set: `status`/`tagline`/`budget`/
-    /// `revenue`/`vote_*`/`original_*` on `media_metadata`, remote ids
-    /// → `provider_ids`, and trailers → `media_item_trailers`. Returns the
-    /// item-write count. Scan-driven movie libraries route through this (the
-    /// movie half of the no-waste contract), while music and lone TV episodes
-    /// keep the classic [`Self::enrich_item`].
+    /// Enrich one item (movie/music, or a lone episode) with the full no-waste set: extended
+    /// columns, ids → `provider_ids`, trailers → `media_item_trailers`. Scan-driven movie
+    /// libraries route here; music and lone episodes keep `enrich_item`.
     pub async fn enrich_item_full(
         &self,
         item_id: ItemId,
@@ -1184,10 +1043,8 @@ impl EnrichmentService {
                 .await
             {
                 Ok(resolved) => resolved,
-                // An ambiguous match stores nothing — write a needs-review
-                // fallback row (health page → admin manual resolve) instead of
-                // a maybe-wrong provider match. Other failures keep the plain
-                // fallback (missing-metadata bucket).
+                // An ambiguous match stores nothing — write a needs-review fallback row for
+                // manual resolve; other failures keep the plain missing-metadata fallback.
                 Err(e) => {
                     let ambiguous = Self::is_ambiguous(&e);
                     self.note_fallback_title(item_id.clone(), fallback_title, ambiguous)
@@ -1225,11 +1082,8 @@ impl EnrichmentService {
         }
     }
 
-    /// Enrich all items in a library that lack metadata (or are flagged `needs_review`).
-    ///
-    /// Synchronous convenience for tests and benchmarks. Production scans use
-    /// [`EnrichmentWorkerPool`] via [`spawn_pool`](Self::spawn_pool) — the
-    /// orchestrator enqueues tasks and the scan completes immediately.
+    /// Enrich every item in a library that lacks metadata or is flagged `needs_review`.
+    /// Synchronous convenience for tests and benchmarks.
     pub async fn enrich_library(
         &self,
         library_id: LibraryId,
@@ -1246,13 +1100,10 @@ impl EnrichmentService {
             failures: Vec::new(),
         };
 
-        // Phase 1: metadata enrichment (sequential, rate-limited).
-        // Progress logging interval: every 100 items or every item for small libs.
         let log_interval = if total <= 100 { 1 } else { 100 };
 
-        // One batched pre-check instead of a row-at-a-time probe per item:
-        // items enriched between the pre-filter and now are skipped. A DB
-        // error here is best-effort — the same as the old per-item guard.
+        // One batched pre-check instead of a row-at-a-time probe per item: items
+        // enriched since the pre-filter are skipped. A DB error here is best-effort.
         let ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
         let by_item: std::collections::HashMap<ItemId, media_metadata::MediaMetadata> =
             match media_metadata::find_by_media_item_ids(&self.pool, &ids).await {
@@ -1264,15 +1115,11 @@ impl EnrichmentService {
             };
 
         for (i, item) in items.iter().enumerate() {
-            // Check for cancellation before dispatching.
             if cancel.load(Ordering::Relaxed) {
-                // Items before the break were already enriched; items after
-                // the break are skipped entirely.
                 break;
             }
 
-            // Pre-check: skip items that were enriched between the
-            // pre-filter and now (rare race, but cheap to catch).
+            // Skip items enriched between the pre-filter and now (cheap race guard).
             if let Some(existing) = by_item.get(&item.id)
                 && !existing.needs_review
             {
@@ -1280,12 +1127,10 @@ impl EnrichmentService {
                 continue;
             }
 
-            // enrich_item acquires its own semaphore permit for network I/O.
             let item_id = item.id.clone();
             let item_path = item.path.clone();
 
-            // Per-item timeout: configurable via [enrichment] per_item_timeout_seconds.
-            // Movies route through the no-waste `enrich_item_full` (D8).
+            // Per-item timeout from `[enrichment] per_item_timeout_seconds`.
             let result =
                 tokio::time::timeout(self.per_item_timeout, self.enrich_item_or_full(item_id))
                     .await;
@@ -1307,7 +1152,6 @@ impl EnrichmentService {
                     });
                 }
                 Err(_elapsed) => {
-                    // Timeout.
                     let timeout_secs = self.per_item_timeout.as_secs();
                     report.items_failed += 1;
                     tracing::warn!(
@@ -1324,9 +1168,7 @@ impl EnrichmentService {
                 }
             }
 
-            // Progress observability: publish a progress event every N items.
-            // The caller (mariner binary with tracing) receives these via the
-            // event bus and can log them.
+            // Publish a progress event every N items for the tracing layer.
             if (i + 1) % log_interval == 0 || i + 1 == total {
                 self.events
                     .publish(&BulkEnrichmentProgress {
@@ -1351,23 +1193,17 @@ impl EnrichmentService {
         Ok(report)
     }
 
-    // ---- internal helpers ---------------------------------------------------
-
-    /// Resolve metadata for a media item: try NFO first, fall back to network
-    /// providers. Returns the resolved metadata — a successful resolve is
-    /// always a confident match (ambiguous selections surface as errors).
+    /// Resolve metadata for a media item: NFO first, then network providers (a successful
+    /// resolve is always a confident match).
     ///
-    /// Takes a path string (not `&MediaItemWithLibrary`) so it can be called
-    /// from inside the rate-limiting queue closure without borrowing the item.
-    ///
-    /// This is read-only / network I/O — no database writes.
+    /// Takes a path string so it can be called from inside the rate-limiting queue closure;
+    /// read-only, no database writes.
     async fn resolve_metadata_by_path(
         &self,
         path: &str,
         parsed: &ParsedFilename,
         library_type: &LibraryType,
     ) -> Result<ProviderMetadata, EnrichmentError> {
-        // NFO-first check: if a co-located.nfo file exists, use it.
         let nfo_path = mariner_providers::nfo_path_for(Path::new(path));
         if nfo_path.exists() {
             let nfo_path_clone = nfo_path.clone();
@@ -1385,29 +1221,24 @@ impl EnrichmentService {
                     return Ok(provider_metadata);
                 }
                 Err(_e) => {
-                    // NFO failed — fall through to network path.
+                    // NFO failed — fall back to the network path.
                 }
             }
         }
 
-        // Network provider search and fetch.
         self.search_and_fetch(parsed, library_type).await
     }
 
-    // ---- read helpers ----
-    /// Find items in a library that need enrichment (no metadata, or
-    /// metadata flagged `needs_review`). Uses a LEFT JOIN in SQL to avoid
-    /// loading every item into memory for filtering.
+    /// Find items in a library that need enrichment (no metadata, or metadata
+    /// flagged `needs_review`), pushed down to a single LEFT JOIN.
     async fn find_enrichable_items(
         &self,
         library_id: LibraryId,
     ) -> Result<Vec<MediaItem>, EnrichmentError> {
-        // SQL pushdown: single LEFT JOIN query, no materialisation.
         let items = media_item::find_enrichable_by_library_id(&self.pool, library_id).await?;
         Ok(items)
     }
 
-    /// Delegate metadata resolution to the provider gateway.
     async fn search_and_fetch(
         &self,
         parsed: &ParsedFilename,
@@ -1418,17 +1249,4 @@ impl EnrichmentService {
             .await
             .map_err(EnrichmentError::Gateway)
     }
-
-    // ---- write helpers ----
-    //
-    // All write helpers now live in `crates/core/src/write_actor.rs`.
-    // The actor's `execute_enrich_item` / `write_tv_linkage` /
-    // `write_music_linkage` / `write_genres` / `write_cast` / `write_crew`
-    // supersede the old `*_in_tx` functions that took a raw transaction.
 }
-
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
-
-// ---- tests ----

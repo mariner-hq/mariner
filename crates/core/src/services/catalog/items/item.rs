@@ -1,18 +1,7 @@
 //! Item service — single-item detail and the delete path.
 //!
-//! One business capability: the media item. Reads return one item with its
-//! full enrichment (effective metadata, genres, cast, crew, favorites) plus
-//! the detail-only companions (trailers, companies) and the episode artwork /
-//! show-context fallbacks that flat item lists need. Writes remove an item
-//! from the library.
-//!
-//! The DB rows go through the WriteActor's `DeleteItem` command (RESTRICT rows
-//! are deleted in FK order); server-owned caches (downloads, subtitles,
-//! trickplay) are collected and removed by a DETACHED background task. Media
-//! files on disk are never touched. The background cleanup never shapes the
-//! public method signatures (`Result<, ServiceError>`) — it runs fire-and-forget
-//! after the DB commit so a slow/unavailable filesystem can't block the delete
-//! request.
+//! Delete's DB teardown goes through the WriteActor; server-owned cache files are
+//! removed by a detached task after the commit, and media files are never touched.
 
 use crate::parental::ContentRestriction;
 use crate::services::{CacheCleaner, ServiceError, access};
@@ -32,27 +21,22 @@ use std::path::PathBuf;
 /// A media item with all enrichment data attached, ready for DTO mapping.
 #[derive(Debug, Clone)]
 pub struct EnrichedItem {
-    /// The raw media item row.
     pub item: MediaItem,
     /// Effective metadata (provider values with manual overrides layered on top).
     pub metadata: Option<metadata_override::EffectiveMetadata>,
-    /// Genres tagged on the item (empty if none or not yet enriched).
+    /// Empty if none or not yet enriched.
     pub genres: Vec<Genre>,
-    /// Cast credited on the item, ordered by billing order.
+    /// Ordered by billing order.
     pub cast: Vec<person::CastWithPerson>,
-    /// Crew credited on the item, ordered by job.
+    /// Ordered by job.
     pub crew: Vec<person::CrewWithPerson>,
-    /// Whether the viewing user has favorited this item. `None` viewers
-    /// (guest share tokens, which have no account) always see `false`.
+    /// `None` viewers (guest share tokens, which have no account) always see `false`.
     pub favorited: bool,
 }
 
 impl EnrichedItem {
-    /// Presentability: the item has usable metadata — a real provider
-    /// match or a fallback row with a non-empty title. An override-only item
-    /// is synthesized in `effective_metadata_batch`, so its title override
-    /// counts too. User-action rails (continue-watching/up-next) use this so a
-    /// fully-missing item never surfaces.
+    /// Presentable = usable metadata: a provider match or a non-empty title, so
+    /// user-action rails never surface a fully-missing item.
     pub fn metadata_presentable(&self) -> bool {
         self.metadata
             .as_ref()
@@ -60,20 +44,14 @@ impl EnrichedItem {
     }
 }
 
-/// Where an art-less episode's poster actually lives after the episode →
-/// season → show walk. The home feed resolves this server-side so its item
-/// lists are fully self-contained: a continue-watching/favorites card must
-/// never open a follow-up season/show request to learn its own artwork. The
-/// owner also names the artwork-cache scope (the season/show image route).
+/// Where an art-less episode's poster lives after the episode → season → show
+/// walk; the owner also names the artwork-cache scope for the image route.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EpisodeArtSource {
-    /// The episode's season row carries the poster.
     Season(SeasonId),
-    /// The season is art-less too; the show row carries it.
     Show(ShowId),
 }
 
-/// A media-item read service plus the delete path.
 #[derive(Clone)]
 pub struct ItemService {
     pool: SqlitePool,
@@ -82,8 +60,7 @@ pub struct ItemService {
 }
 
 impl ItemService {
-    /// Create an item service backed by the given pool, using the standard
-    /// cache directories until [`Self::with_cache_cleaner`] replaces them.
+    /// Uses the standard cache dirs until [`Self::with_cache_cleaner`] replaces them.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -92,14 +69,12 @@ impl ItemService {
         }
     }
 
-    /// Attach the write actor. Called after construction in the binary crate.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
     }
 
-    /// Replace the cache dirs this service cleans. Configured once at startup;
-    /// there is no pointer shared with another service to keep in sync.
+    /// Configured once at startup; no shared pointer to keep in sync.
     pub fn with_cache_cleaner(mut self, cleaner: CacheCleaner) -> Self {
         self.cache_cleaner = cleaner;
         self
@@ -111,13 +86,8 @@ impl ItemService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// Get a single item with its full enrichment.
-    ///
-    /// When a `restriction` is present, an item whose content rating is
-    /// unknown or exceeds the max is reported as not found (404) — the
-    /// restricted user must not even learn the item exists.
-    /// `viewer`/`is_admin` enforce the grants model the same way:
-    /// an ungranted standard user gets 404, never the item.
+    /// A restricted or ungranted item is reported not found (404): the caller
+    /// must not even learn the item exists.
     pub async fn get_item(
         &self,
         item_id: ItemId,
@@ -148,9 +118,7 @@ impl ItemService {
         Ok(enriched)
     }
 
-    /// Trailers attached to one item — the item-detail endpoint's companion
-    /// fetch (lists leave `ItemResponse.trailers` empty; per-item trailer
-    /// queries on a listing would N+1).
+    /// Detail-only companion; lists leave `trailers` empty to avoid an N+1.
     pub async fn trailers_for_item(
         &self,
         item_id: ItemId,
@@ -158,8 +126,7 @@ impl ItemService {
         Ok(trailer::find_by_item_id(&self.pool, item_id).await?)
     }
 
-    /// Production companies attached to one item (movie studios, episode
-    /// production companies).
+    /// Detail-only companion (movie studios, episode production companies).
     pub async fn companies_for_item(
         &self,
         item_id: ItemId,
@@ -167,11 +134,9 @@ impl ItemService {
         Ok(company::find_companies_for_item(&self.pool, item_id).await?)
     }
 
-    /// Load and enrich media items by id, preserving the given id order.
-    ///
-    /// Used by the playback surface (continue-watching) where the ordering
-    /// comes from another table (position recency) rather than a media_item
-    /// column. Ids that no longer resolve to a row are skipped.
+    /// Preserves the given id order — used where the ordering comes from another
+    /// table (continue-watching recency) rather than a `media_item` column. Ids
+    /// that no longer resolve to a row are skipped.
     pub async fn get_items_in_order(
         &self,
         item_ids: Vec<ItemId>,
@@ -180,22 +145,12 @@ impl ItemService {
         enrich_items_in_order(&self.pool, item_ids, viewer).await
     }
 
-    /// Resolve the poster for episodes that have no poster of their own by
-    /// walking the season → show chain, so flat item lists (the home feed's
-    /// continue-watching and favorites) can ship fully self-contained
-    /// responses — a card must never trigger a follow-up season/show fetch
-    /// just to learn what to display.
+    /// Resolve an art-less episode's poster by walking season → show, so flat
+    /// item lists ship self-contained cards. Only episodes whose chain resolves
+    /// appear, keyed by item id to the row whose poster the client renders (that
+    /// row also scopes the artwork cache).
     ///
-    /// Only episodes lacking their own poster appear in the result (keyed by
-    /// item id); movies/music and episodes with their own poster are absent.
-    /// Each value names the season/show row whose poster the client should
-    /// display — the owner doubles as the artwork-cache scope for the image
-    /// route. Episodes whose whole chain is art-less are absent too: nothing
-    /// exists to resolve, and the caller still marks the payload as resolved
-    /// so the client does not re-walk an exhausted chain.
-    ///
-    /// The chain is walked in two batched round-trips (all needed seasons,
-    /// then shows only for the art-less seasons) — never a query per episode.
+    /// Two batched round-trips — all seasons, then only art-less seasons' shows.
     pub async fn resolve_episode_poster_fallback<'a, I>(
         &self,
         items: I,
@@ -204,8 +159,8 @@ impl ItemService {
         I: IntoIterator<Item = &'a EnrichedItem>,
     {
         let items: Vec<&EnrichedItem> = items.into_iter().collect();
-        // Candidate seasons: episodes whose effective metadata carries no
-        // poster. Deduplicated so each season is walked once.
+        // Episodes with no poster of their own, deduplicated so each season is
+        // walked once.
         let mut season_ids: Vec<SeasonId> = Vec::new();
         let mut seen: HashSet<SeasonId> = HashSet::new();
         for item in &items {
@@ -245,7 +200,6 @@ impl ItemService {
             .map(|show| (show.id.clone(), show))
             .collect();
 
-        // Fold each art-less episode onto its resolved poster source.
         let mut resolved: HashMap<ItemId, EpisodeArtSource> = HashMap::new();
         for item in items {
             let Some(season_id) = &item.item.season_id else {
@@ -278,10 +232,8 @@ impl ItemService {
         Ok(resolved)
     }
 
-    /// Resolve each episode's `(show_title, season_number)` — the anchor the
-    /// home rails label an episode card with. Batched: one season lookup and
-    /// one show lookup for the whole list. Non-episodes and dangling chains are
-    /// absent from the map.
+    /// Resolve each episode's `(show_title, season_number)` anchor for the home
+    /// rails; one season and one show lookup for the whole list, never per item.
     pub async fn resolve_episode_show_context<'a, I>(
         &self,
         items: I,
@@ -342,10 +294,9 @@ impl ItemService {
 
     /// Delete a media item and everything that references it.
     ///
-    /// The DB teardown is synchronous; the server-owned cache files (download
-    /// files, the per-item subtitle dir, the per-item trickplay dir) are
-    /// removed by a background task. `MediaItemNotFound` when the item does not
-    /// exist. A later rescan re-imports the file.
+    /// DB teardown is synchronous; server-owned cache files are removed by a
+    /// detached background task and the media file on disk is never touched.
+    /// `MediaItemNotFound` when the item does not exist; a later rescan re-imports it.
     pub async fn delete(&self, item_id: ItemId) -> Result<(), ServiceError> {
         let cache_paths = self
             .collect_cache_paths(std::slice::from_ref(&item_id))
@@ -360,10 +311,9 @@ impl ItemService {
         Ok(())
     }
 
-    /// Validate that every item exists and collect its server-owned cache paths
-    /// (download files + per-item subtitle/trickplay/image/remux dirs). Must be
-    /// called before deletion — the download rows are read here. Both reads are
-    /// batched (no per-item round trip).
+    /// Validate every item exists and collect its server-owned cache paths. Must
+    /// run before deletion — the download rows are read here — and both reads are
+    /// batched, never per item.
     pub async fn collect_cache_paths(
         &self,
         item_ids: &[ItemId],
@@ -404,30 +354,23 @@ impl ItemService {
     }
 }
 
-/// Attach effective metadata, genres, cast, crew, and favorites to a page
-/// of items in parallel batch round-trips (no N+1 per-item queries).
-///
-/// Shared with the listing services (browse, search, favorites, shows, music)
-/// that hydrate the same item shape without owning the item capability.
-///
-/// `viewer` is the authenticated user whose `favorited` flags are stamped;
-/// `None` (guest share tokens — no account) yields `favorited: false`.
+/// Attach metadata, genres, cast, crew, and favorites in batch round-trips (no
+/// N+1), shared with every listing service that hydrates the same item shape.
+/// `viewer` `None` (guest share tokens — no account) yields `favorited: false`.
 pub(crate) async fn enrich_items(
     pool: &SqlitePool,
     items: Vec<MediaItem>,
     viewer: Option<UserId>,
 ) -> Result<Vec<EnrichedItem>, ServiceError> {
     let item_ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
-    // Hydration runs on every listing surface. Calling four batch queries
-    // concurrently would check out the entire read pool per page; run them
-    // sequentially so listings share the pool fairly.
+    // Four concurrent batch queries would check out the whole read pool per page;
+    // run them sequentially so listings share the pool fairly.
     let mut metadata_map = metadata_override::effective_metadata_batch(pool, &item_ids).await?;
     let mut genre_map = genre::find_genres_for_items_batch(pool, &item_ids).await?;
     let mut cast_map = person::find_cast_for_items_batch(pool, &item_ids).await?;
     let mut crew_map = person::find_crew_for_items_batch(pool, &item_ids).await?;
 
-    // Favorites: one bounded IN query per page for the viewing user, so
-    // every item-returning surface can stamp `favorited` without an N+1.
+    // One bounded IN query per page for the viewing user, never an N+1.
     let favorited: HashSet<ItemId> = match viewer {
         Some(viewer) => favorite::find_favorited_item_ids(pool, viewer, &item_ids).await?,
         None => HashSet::new(),
@@ -446,11 +389,8 @@ pub(crate) async fn enrich_items(
         .collect())
 }
 
-/// Load and enrich items by id, preserving the given id order.
-///
-/// Shared by the item service (continue-watching joins) and the favorites
-/// listing, which both receive their order from another table rather than a
-/// `media_item` column. Ids that no longer resolve to a row are skipped.
+/// Load and enrich items by id, preserving the given id order. The order comes
+/// from another table, not a `media_item` column; missing ids are skipped.
 pub(crate) async fn enrich_items_in_order(
     pool: &SqlitePool,
     item_ids: Vec<ItemId>,
@@ -469,8 +409,7 @@ mod tests {
     use crate::LibraryType;
     use crate::test_support::{now_secs, seed_company, seed_media_item_company, test_db};
 
-    /// The item capability still returns the same detail shape the browse
-    /// service used to: the enriched row plus the detail-only companions.
+    /// The detail shape: the enriched row plus the detail-only companions.
     #[tokio::test]
     async fn detail_read_returns_enriched_item_with_companions() {
         let db = test_db().await;

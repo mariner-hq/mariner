@@ -1,12 +1,10 @@
-//! The dispatcher's in-memory wake signal.
-//!
-//! It is a cache rebuilt from the `jobs` table (`refresh_signal`), never a
-//! source of truth: an idle or capacity-blocked queue waits on a notification
-//! instead of polling the database.
+//! The dispatcher's in-memory wake signal, rebuilt from the `jobs` table — never a
+//! source of truth. A blocked queue waits on it instead of polling the database.
 
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
-/// Bumped by the dispatcher to decide when to wake.
+/// Bumped by the dispatcher to decide when to wake. `next_available_at` stores
+/// `None` as `i64::MAX`, so "no rate limit" is never mistaken for a due time.
 #[derive(Debug, Default)]
 pub(super) struct QueueSignal {
     queued: AtomicU64,
