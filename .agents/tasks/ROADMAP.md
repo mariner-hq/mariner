@@ -77,8 +77,8 @@ the other lanes, but each one is a real commitment once started.
 webhooks/activity feed, HLS session lifecycle hardening, the browse query
 engine, FTS5 search, metadata-editor depth, duplicate review, client-device
 management phase 1, the job queue, the downloads overhaul, and user profiles
-(all shipped) are the first wave. Still ahead: the theming engine (in flight),
-HDR tone mapping, a public plugin SDK, managed profiles with access schedules,
+(all shipped) are the first wave. Still ahead: HDR tone mapping, a public
+plugin SDK, managed profiles with access schedules,
 per-library metadata language, alternate-title search, subtitle-provider
 verification, real-time library watching, ASS subtitle burn-in, local media
 assets, music depth, notifications, power/energy profiles, AirPlay, live

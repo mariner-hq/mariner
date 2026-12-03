@@ -79,8 +79,9 @@ unprobeable. Two causes, in general:
 technical summary leaves the player's playback mode undecided ("probe still
 running") with no refetch or timeout, showing a spinner instead of falling
 back. The on-demand probe enqueued by the technical-info endpoint only helps
-the *next* request. The intended fix is a short grace period followed by an
-HLS fallback plus one refetch.
+the *next* request. Fix tracked as MAR-178: persist the probe outcome on the
+item and expose it on technical-info, so a failed probe decides immediately
+and a pending one waits briefly — no client-side guess.
 
 ## Container-vs-extension mismatches
 

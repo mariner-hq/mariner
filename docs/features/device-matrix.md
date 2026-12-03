@@ -91,8 +91,8 @@ Known current violations to account for, not to hide:
 - **Null-summary spinner** — an item with no probe data leaves the web player
   waiting with no timeout/fallback (known limitation in
   [streaming-validation](streaming-validation.md)). That violates
-  `error_state_honest` for the no-probe path; a pass must retest it after the
-  grace-period + HLS fallback fix lands.
+  `error_state_honest` for the no-probe path; the fix is MAR-178, and a pass
+  must retest it once that lands.
 
 ## Recording a result
 
