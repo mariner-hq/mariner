@@ -19,7 +19,6 @@ N/A
 - MAR-099 — Custom home-screen row builder.
 - MAR-141 — Configurable continue-watching ignore floor (currently hardcoded at 5%).
 - MAR-142 — Remux webm output target for AV1/VP9.
-- MAR-144 — HLS seek can lose audio until pause/resume (client-side repro + fix).
 - MAR-150 — Turtle mode.
 - MAR-172 — Next/Previous episode buttons in the player.
 - MAR-173 — Episodes list in the player.
