@@ -63,19 +63,16 @@ async fn actor_handle_drop_does_not_panic() {
         })
         .await
         .unwrap();
-    // Drop all handles — the actor isn't spawned so no processing, but
-    // the channel persists until both ends are dropped. The test just
-    // verifies no panics during construction and send.
+    // The actor isn't spawned, so this only proves construction and send don't
+    // panic.
 }
 
-/// D3: with per-command savepoints, a failure in one command does NOT
-/// affect unrelated commands in the same batch.
+/// A failure in one command must not affect unrelated commands in the batch.
 #[tokio::test]
 async fn batch_savepoint_isolates_failures() {
     let (mut actor, handle) = new_test_actor().await;
 
-    // Send both commands before spawning so they land in the same batch.
-    // First command: valid insert.
+    // Both sent before spawn so they land in the same batch.
     let (tx1, rx1) = oneshot::channel();
     handle
         .send_low(WriteCommand::GenericInsert {
@@ -103,7 +100,6 @@ async fn batch_savepoint_isolates_failures() {
         .await
         .unwrap();
 
-    // Second command: same id → UNIQUE constraint violation.
     let (tx2, rx2) = oneshot::channel();
     handle
         .send_low(WriteCommand::GenericInsert {
@@ -145,10 +141,8 @@ async fn batch_savepoint_isolates_failures() {
     );
 }
 
-/// The account and its profile are written inside one per-command
-/// savepoint, so a profile failure must undo the account insert. This
-/// pins the "no account without a profile" invariant against a future
-/// refactor that splits the two INSERTs out of the savepoint.
+/// A profile failure must undo the account insert, pinning the "no account
+/// without a profile" invariant against a refactor that splits the INSERTs.
 #[tokio::test]
 async fn create_user_with_profile_is_atomic() {
     let db = test_support::test_db().await;
@@ -169,8 +163,8 @@ async fn create_user_with_profile_is_atomic() {
                 created_at: now,
                 updated_at: now,
             },
-            // Reusing the existing profile id forces the profile INSERT to
-            // fail after the account INSERT has already run.
+            // Reusing the existing profile id makes the profile INSERT fail after
+            // the account INSERT has already run.
             profile: NewProfile {
                 user_id: crate::UserId::new(),
                 display_name: "Ghost".to_owned(),
@@ -203,16 +197,13 @@ async fn create_user_with_profile_is_atomic() {
     );
 }
 
-/// D1: high-priority command executes before low-priority in the same
-/// tick. Uses a shared unique key: both commands insert the same id —
-/// whichever executes first succeeds, the second hits a UNIQUE conflict.
-/// Since drain fills high_prio before low_prio, the high-prio command
-/// must be first in the batch and therefore succeed.
+/// Both commands insert the same id, so whichever runs first wins and the
+/// second hits UNIQUE — high-prio must therefore be first in the batch.
 #[tokio::test]
 async fn priority_ordering_high_executes_before_low() {
     let (mut actor, handle) = new_test_actor().await;
 
-    // Send low-prio first (it sits in the channel).
+    // Low is sent first, so a correct outcome proves drain order, not send order.
     let (tx_low, rx_low) = oneshot::channel();
     handle
         .send_low(WriteCommand::GenericInsert {
@@ -240,8 +231,7 @@ async fn priority_ordering_high_executes_before_low() {
         .await
         .unwrap();
 
-    // Then send high-prio with the SAME id.
-    // drain pulls high_prio first → high-prio is earlier in batch.
+    // Same id: drain pulls high_prio first, so high-prio is earlier in the batch.
     let (tx_high, rx_high) = oneshot::channel();
     handle
         .send_high(WriteCommand::GenericInsert {
@@ -284,8 +274,7 @@ async fn priority_ordering_high_executes_before_low() {
     );
 }
 
-/// D5: a panic in one command handler does NOT kill the actor —
-/// subsequent batches still process successfully.
+/// A panicking handler must not kill the actor; later batches still process.
 #[tokio::test]
 async fn actor_panic_recovery_continues_processing() {
     let (mut actor, handle) = new_test_actor().await;
@@ -304,7 +293,6 @@ async fn actor_panic_recovery_continues_processing() {
         "panic must yield ActorPanicked, got: {r:?}"
     );
 
-    // The actor must still be alive — send a normal command.
     let (tx_ok, rx_ok) = oneshot::channel();
     handle
         .send_low(WriteCommand::ClearMissingBatch {
@@ -318,8 +306,7 @@ async fn actor_panic_recovery_continues_processing() {
     assert!(r2.is_ok(), "actor must still process commands after panic");
 }
 
-/// D5: a panic in one command does NOT affect other commands in the
-/// same batch. cmd1 succeeds, cmd2 panics → cmd1's work is committed,
+/// A panicking command must not affect its siblings: cmd1's work commits and
 /// cmd2's caller gets ActorPanicked.
 #[tokio::test]
 async fn panic_isolation_in_batch_does_not_affect_sibling_commands() {
@@ -374,7 +361,6 @@ async fn panic_isolation_in_batch_does_not_affect_sibling_commands() {
     );
 }
 
-/// D4-adjacent: GenericInsert produces a correct row in the database.
 #[tokio::test]
 async fn generic_insert_writes_correct_row() {
     let (mut actor, handle) = new_test_actor().await;
@@ -416,12 +402,11 @@ async fn generic_insert_writes_correct_row() {
     assert_eq!(result.unwrap(), 1, "should affect 1 row");
 }
 
-/// D4-adjacent: GenericDelete removes a row.
 #[tokio::test]
 async fn generic_delete_removes_row() {
     let (mut actor, handle) = new_test_actor().await;
 
-    // Insert a row first (outside the batch, directly on the connection).
+    // Insert directly on the connection so the row exists outside any batch.
     let item_id = "del-test";
     let lib_id = "lib-del";
     sqlx::query(
@@ -458,10 +443,8 @@ async fn generic_delete_removes_row() {
     assert_eq!(result.unwrap(), 1, "should delete 1 row");
 }
 
-/// / genre dedup: two providers spelling the same genre
-/// differently ("Science Fiction" vs "Science-Fiction") reconcile to ONE
-/// `genres` row via the normalized-name fallback, and both provider ids
-/// are recorded on it — so later id-first lookups chain to the same row.
+/// Two providers spelling the same genre differently ("Science Fiction" vs
+/// "Science-Fiction") reconcile to one row, so later id-first lookups chain.
 #[tokio::test]
 async fn write_genres_dedups_cross_provider_spellings() {
     let (mut actor, _handle) = new_test_actor().await;
@@ -550,7 +533,7 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
         (a, h)
     };
 
-    // Create minimal schema for tests.
+    // Minimal schema for tests.
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS media_items (
                 id TEXT PRIMARY KEY,
@@ -574,7 +557,6 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
     .await
     .expect("create media_items table");
 
-    // A second table for priority/atomicity tests.
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS test_counter (
                 id TEXT PRIMARY KEY,
@@ -585,10 +567,8 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
     .await
     .expect("create test_counter table");
 
-    // Tables the genre/company reconcile paths write through (mirrors the
-    // real migrations): `genres` + its tag join, and the polymorphic
-    // `provider_ids` registry (UNIQUE triplet drives the ON CONFLICT
-    // upsert in insert_entity_provider_ids).
+    // Mirrors the real migrations; the UNIQUE triplet drives the ON CONFLICT
+    // upsert in insert_entity_provider_ids.
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS genres (
                 id TEXT PRIMARY KEY,
@@ -627,9 +607,7 @@ async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
     .execute(&mut actor.conn)
     .await
     .expect("create provider_ids table");
-    // Tables the people-reconcile path writes through (mirrors the real
-    // migrations 20260731000002 + 20260827000002): `people` and its
-    // headshot `people_images` cache rows.
+    // Mirrors the real migrations: `people` plus its headshot cache rows.
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS people (
                 id TEXT PRIMARY KEY,
@@ -705,11 +683,9 @@ async fn write_actor_lanes_are_bounded() {
     );
 }
 
-/// Headshot rows are replace-per-person: a changed URL must supersede the
-/// old `people_images` row (not accumulate beside it, where
-/// `find_best_person_kind` keeps serving the stale photo), while an
-/// unchanged URL keeps its row id + cached bytes. `people.headshot_url`
-/// (the DTO fast-path) and the headshot route must agree at every step.
+/// A changed URL must supersede the old `people_images` row (not accumulate
+/// beside it, where `find_best_person_kind` keeps serving the stale photo),
+/// while an unchanged URL keeps its row id and cached bytes.
 #[tokio::test]
 async fn reconcile_people_headshots_replace_stale_urls() {
     let (mut actor, _handle) = new_test_actor().await;
@@ -745,7 +721,7 @@ async fn reconcile_people_headshots_replace_stale_urls() {
     .await
     .unwrap();
 
-    // Harvest 2: same person, NEW headshot URL — the old row is pruned.
+    // Same person, new headshot URL — the old row is pruned.
     actor
         .reconcile_people("tmdb", &members(Some("https://img.example/b.jpg")))
         .await
@@ -775,7 +751,7 @@ async fn reconcile_people_headshots_replace_stale_urls() {
         "changed URL gets a fresh row after the stale one is pruned"
     );
 
-    // Harvest 3: unchanged URL — same row id survives (cache preserved).
+    // Unchanged URL — the same row id survives (cached bytes preserved).
     actor
         .reconcile_people("tmdb", &members(Some("https://img.example/b.jpg")))
         .await
@@ -794,8 +770,7 @@ async fn reconcile_people_headshots_replace_stale_urls() {
         "unchanged URL must not churn the row id"
     );
 
-    // Harvest 4: person loses the headshot — no rows are touched, but a
-    // later re-appearance must not resurrect a stale URL either.
+    // Harvest 4: person loses the headshot — no rows are touched.
     actor
         .reconcile_people("tmdb", &members(None))
         .await
@@ -811,9 +786,8 @@ async fn reconcile_people_headshots_replace_stale_urls() {
     assert_eq!(count, 1, "no headshot in harvest keeps the last known row");
 }
 
-/// Insert an episode media-item linked to a season (mirrors the
-/// enrichment-service test helper). The season's row carries the season
-/// number; the item only needs a position within it.
+/// Mirrors the enrichment-service test helper: the episode item only needs a
+/// position within its season.
 async fn insert_episode_item(
     handle: &WriteActorHandle,
     library_id: &LibraryId,
@@ -843,14 +817,10 @@ async fn insert_episode_item(
     .id
 }
 
-/// D3-absolute fallback: a provider episode whose `(season_number,
-/// episode_number)` has no local file may still correspond to a real local
-/// file under the provider's own numbering (season offsets, specials
-/// folded into a numbered season,...). TVDb's season-agnostic
-/// `absolute_number` maps onto the 1-based position of the sorted local
-/// episode sequence, so the metadata lands on the right local file instead
-/// of being skipped. Episodes with no local file at all still warn + skip
-/// (D3).
+/// A provider episode whose `(season, episode)` has no local file can still
+/// match under the provider's own numbering (season offsets, specials folded
+/// into a numbered season): `absolute_number` maps onto the 1-based position of
+/// the sorted local sequence. Episodes with no local file at all still skip.
 #[tokio::test]
 async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
     let db = test_support::test_db().await;
@@ -885,17 +855,15 @@ async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
     .await
     .expect("insert season 1");
 
-    // Local files live flat in season 1 (S1E1..S1E4 — complete, no gaps)
-    // while the provider splits the same episodes across seasons 1+2.
-    // Sorted local positions: S1E1=1, S1E2=2, S1E3=3, S1E4=4.
+    // Local files are flat in season 1 (complete, no gaps) while the provider
+    // splits them across seasons 1+2, so sorted positions are S1E1=1..S1E4=4.
     let ep_1a = insert_episode_item(&handle, &lib.id, &s1.id, 1, "/renum/s1e1.mkv").await;
     let ep_1b = insert_episode_item(&handle, &lib.id, &s1.id, 2, "/renum/s1e2.mkv").await;
     let ep_1c = insert_episode_item(&handle, &lib.id, &s1.id, 3, "/renum/s1e3.mkv").await;
     let ep_1d = insert_episode_item(&handle, &lib.id, &s1.id, 4, "/renum/s1e4.mkv").await;
 
-    // Provider S2E1/S2E2 have NO exact local match but ARE the 3rd/4th
-    // local episodes (absolute 3/4). Provider S3E1 (absolute 5) has no
-    // local file at all → must keep the D3 warn + skip.
+    // S2E1/S2E2 have no exact match but are absolute 3/4; S3E1 (absolute 5)
+    // has no local file at all.
     let metadata = ProviderMetadata {
         provider_id: "stub-tv-renum".into(),
         title: "Renumbered Show".into(),
@@ -968,8 +936,7 @@ async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
         ..Default::default()
     };
 
-    // Drive the write path directly (the same code the enrichment service
-    // routes through) on a dedicated actor connection to the same file.
+    // Drive the write path directly, as the enrichment service does.
     let (mut actor, _actor_handle) = WriteActor::new(&db.db_path())
         .await
         .expect("actor connection");
@@ -988,7 +955,6 @@ async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
         "S1E1+S1E2 exact; S2E1→S1E3, S2E2→S1E4 via absolute fallback; S3E1 skipped (D3)"
     );
 
-    // Exact matches landed as usual.
     let s1e1 = crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1a.clone())
         .await
         .expect("query S1E1 metadata")
@@ -1000,7 +966,6 @@ async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
         .expect("S1E2 metadata should be written");
     assert_eq!(s1e2.title, "The Sequel");
 
-    // The renumbered provider episodes landed on the N-th local files.
     let s1e3 = crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1c.clone())
         .await
         .expect("query S1E3 metadata")
@@ -1014,7 +979,6 @@ async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
         .expect("S1E4 metadata should be written via the absolute fallback");
     assert_eq!(s1e4.title, "Boss Fight");
 
-    // Provider ids recorded against the fallback-paired local files.
     for (item, key) in [
         (ep_1c.clone(), "stub-ep-201"),
         (ep_1d.clone(), "stub-ep-202"),
@@ -1033,8 +997,7 @@ async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
         );
     }
 
-    // The provider episode with no local file at all (S3E1) was skipped:
-    // its provider id never reached the registry.
+    // S3E1 was skipped, so its provider id never reached the registry.
     let orphan: Vec<(String,)> = sqlx::query_as(
         "SELECT entity_id FROM provider_ids \
              WHERE provider = 'stub' AND provider_key = 'stub-ep-301'",
@@ -1048,11 +1011,9 @@ async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
     );
 }
 
-/// D3-absolute fallback completeness guard: the 1-based absolute index is
-/// only trustworthy when the local episode sequence has no gaps. With a
-/// missing S1E3 the sorted position 3 is S1E4, so pairing provider S2E1
-/// (absolute 3) onto it would write metadata onto the wrong file — the
-/// guard must keep the D3 warn + skip instead.
+/// The absolute index is only trustworthy without gaps: with S1E3 missing,
+/// position 3 is S1E4, so pairing S2E1 (absolute 3) would write onto the wrong
+/// file and the guard must skip instead.
 #[tokio::test]
 async fn enrich_show_full_absolute_fallback_skips_when_local_sequence_has_gaps() {
     let db = test_support::test_db().await;
@@ -1155,7 +1116,6 @@ async fn enrich_show_full_absolute_fallback_skips_when_local_sequence_has_gaps()
         "exact matches only — the gapped absolute index must not pair S2E1 onto S1E4"
     );
 
-    // Exact matches still landed as usual.
     let s1e1 = crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1a.clone())
         .await
         .expect("query S1E1 metadata")
@@ -1176,7 +1136,6 @@ async fn enrich_show_full_absolute_fallback_skips_when_local_sequence_has_gaps()
         "S1E4 must stay unenriched when the local sequence has a gap"
     );
 
-    // And the skipped provider episode never reached the registry.
     let orphan: Vec<(String,)> = sqlx::query_as(
         "SELECT entity_id FROM provider_ids \
              WHERE provider = 'stub' AND provider_key = 'stub-ep-201'",
@@ -1190,11 +1149,9 @@ async fn enrich_show_full_absolute_fallback_skips_when_local_sequence_has_gaps()
     );
 }
 
-/// D3-absolute fallback specials guard: season-0 (Specials) episodes are
-/// excluded from the absolute sequence. Without the guard, local
-/// `S0E1, S0E2, S1E1..S1E3` would make absolute 4 map onto S1E2 — writing
-/// the provider's S2E1 metadata onto a regular episode's file. The guard
-/// keeps the D3 warn + skip instead.
+/// Season-0 specials are excluded from the absolute sequence: with
+/// `S0E1, S0E2, S1E1..S1E3` absolute 4 would otherwise map onto S1E2 and
+/// overwrite a regular episode's metadata.
 #[tokio::test]
 async fn enrich_show_full_absolute_fallback_never_maps_onto_specials() {
     let db = test_support::test_db().await;
@@ -1241,20 +1198,16 @@ async fn enrich_show_full_absolute_fallback_never_maps_onto_specials() {
     .await
     .expect("insert season 1");
 
-    // Local files: two specials (S0E1, S0E2 — complete) + three regular
-    // episodes (S1E1..S1E3 — complete). Both runs are consecutive, so the
-    // completeness guard passes; only the specials exclusion keeps the
-    // absolute index honest.
+    // Two specials plus three regular episodes, both runs complete, so only the
+    // specials exclusion keeps the index honest.
     insert_episode_item(&handle, &lib.id, &s0.id, 1, "/specials/s0e1.mkv").await;
     insert_episode_item(&handle, &lib.id, &s0.id, 2, "/specials/s0e2.mkv").await;
     let ep_1a = insert_episode_item(&handle, &lib.id, &s1.id, 1, "/specials/s1e1.mkv").await;
     let ep_1b = insert_episode_item(&handle, &lib.id, &s1.id, 2, "/specials/s1e2.mkv").await;
     insert_episode_item(&handle, &lib.id, &s1.id, 3, "/specials/s1e3.mkv").await;
 
-    // Provider S1E1/S1E2 match exactly; S2E1 (absolute 4) has no exact
-    // match. The regular-only sequence has only 3 entries, so absolute 4
-    // is out of range — S2E1 must be skipped, never mapped onto S1E2
-    // (which is what the raw 4th position would be with specials counted).
+    // S2E1 is absolute 4 but the regular-only sequence has only 3 entries, so
+    // it is out of range and must be skipped rather than mapped onto S1E2.
     let metadata = ProviderMetadata {
         provider_id: "stub-tv-specials".into(),
         title: "Specials Show".into(),
@@ -1323,8 +1276,8 @@ async fn enrich_show_full_absolute_fallback_never_maps_onto_specials() {
         .expect("S1E1 metadata should be written");
     assert_eq!(s1e1.title, "Pilot");
 
-    // S1E2 keeps its own metadata (the exact match), NOT the provider's
-    // S2E1 entry the raw index would have pointed at.
+    // S1E2 keeps its exact match, not the provider's S2E1 entry the raw index
+    // would have pointed at.
     let s1e2 = crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1b.clone())
         .await
         .expect("query S1E2 metadata")
@@ -1332,7 +1285,6 @@ async fn enrich_show_full_absolute_fallback_never_maps_onto_specials() {
     assert_eq!(s1e2.title, "The Sequel");
     assert_ne!(s1e2.title, "Arcade");
 
-    // The skipped provider episode never reached the registry.
     let orphan: Vec<(String,)> = sqlx::query_as(
         "SELECT entity_id FROM provider_ids \
              WHERE provider = 'stub' AND provider_key = 'stub-ep-201'",

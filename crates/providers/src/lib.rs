@@ -1,26 +1,7 @@
-//! External content providers.
+//! External content providers: metadata ([`providers`], [`traits`]) and
+//! subtitles ([`subtitles`]), sharing one HTTP/pacing/error framework.
 //!
-//! Two provider families share one crate and one network/HTTP/pacing/error
-//! framework:
-//!
-//! ## Metadata ([`providers`](crate::providers), [`traits`](crate::traits))
-//!
-//! - [`providers::TmdbProvider`] — The Movie Database (TMDb) v3 API
-//! - [`providers::TvdbProvider`] — TVDb v4 API
-//! - [`providers::MusicBrainzProvider`] — MusicBrainz API v2
-//! - [`providers::ItunesProvider`] — iTunes Search API
-//! - [`providers::WikipediaEnricher`] — Wikipedia/Wikidata field enrichment
-//! - [`providers::StubProvider`] — canned in-memory data for testing
-//! - [`providers::NotFoundProvider`] — always returns NotFound
-//!
-//! ## Subtitles ([`subtitles`])
-//!
-//! - [`subtitles::OpenSubtitlesProvider`] — OpenSubtitles REST v1
-//! - [`subtitles::SubdlProvider`] — SubDL API v1
-//! - [`subtitles::PodnapisiProvider`] — Podnapisi (unverified)
-//!
-//! Test doubles (`StubSubtitleProvider` / `NotFoundSubtitleProvider` /
-//! `RecordingSubtitleProvider`) are gated behind the `test-utils` feature.
+//! Subtitle test doubles are gated behind the `test-utils` feature.
 
 #![cfg_attr(test, allow(clippy::panic))]
 pub mod error;

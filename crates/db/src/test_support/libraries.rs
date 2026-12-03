@@ -1,10 +1,7 @@
 use super::*;
 
-/// Seed a library with defaults for every non-essential field.
-///
-/// This is the single source of truth for creating a library in tests. When
-/// `NewLibrary` gains a required field, only this function changes — no test
-/// call site needs updating.
+/// The single source of truth for creating a library in tests: a new required
+/// `NewLibrary` field only changes this function.
 pub async fn seed_library(
     handle: &crate::write_actor::WriteActorHandle,
     name: &str,
@@ -27,11 +24,8 @@ pub async fn seed_library(
     .expect("seed_library: insert must succeed")
 }
 
-/// Seed a Movie library whose root path is a temporary directory on disk.
-///
-/// The caller provides the temp dir (and owns its lifetime); the library row
-/// points at it. This covers the most common test pattern: "I need a library
-/// with a real path on disk so the scanner / path validation can run."
+/// A Movie library rooted at a temp dir the caller owns, so the scanner and path
+/// validation have a real path on disk to work with.
 pub async fn seed_movie_library(
     handle: &crate::write_actor::WriteActorHandle,
     name: &str,

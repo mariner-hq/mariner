@@ -1,9 +1,6 @@
-//! The single cross-language theme contract.
-//!
-//! The JSON file is imported by the web client and embedded here, so the
-//! default package, schema version, limits, layout vocabulary, layout-owned
-//! tokens, and forbidden token fragments cannot drift between Rust and
-//! TypeScript.
+//! The single cross-language theme contract: the same JSON is imported by the web
+//! client and embedded here, so the default package, limits and vocabulary cannot
+//! drift between Rust and TypeScript.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -41,12 +38,8 @@ const CONTRACT_JSON: &str = include_str!(concat!(
     "/../../themes/contract.json"
 ));
 
-/// The parsed contract. Checked-in data, parsed once at first use.
-///
-/// The parse is invariant-guarded: `themes/contract.json` is embedded at
-/// compile time and covered by `contract_json_parses`; a failure here means the
-/// binary's embedded data is corrupt, and failing fast is safer than running
-/// with empty limits.
+/// The parsed contract, built once at first use. A parse failure means the
+/// embedded data is corrupt, and failing fast beats running with empty limits.
 #[allow(clippy::panic)]
 pub fn contract() -> &'static ThemeContract {
     static CONTRACT: OnceLock<ThemeContract> = OnceLock::new();

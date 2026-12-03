@@ -1,22 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! Shared test helpers for model repository tests.
-//!
-//! Provides an in-memory SQLite pool with migrations applied,
-//! so each model-file test module can get a ready-to-use pool
-//! without duplicating the setup boilerplate.
-//!
-//! # Entity factories
-//!
-//! Every test that needs a library, media item, or other domain entity should
-//! use the factory functions below instead of constructing `NewLibrary` /
-//! `NewMediaItem` /... by hand. When a schema field is added, only the
-//! factory changes — no test call site needs updating.
+//! Shared test helpers: an in-memory migrated pool plus the canonical entity
+//! factories. Tests build entities through these, so a new schema field only
+//! changes the factory — never the call sites.
 
 use sqlx::SqlitePool;
-
-// ---------------------------------------------------------------------------
-// Entity factories — canonical test-data constructors
-// ---------------------------------------------------------------------------
 
 use crate::models::ModelError;
 use crate::models::activity_feed::NewActivityFeedEntry;

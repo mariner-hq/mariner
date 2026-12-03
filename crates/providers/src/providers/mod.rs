@@ -1,8 +1,5 @@
-//! Provider implementations for the gateway.
-//!
-//! Each provider in this directory implements one of the traits defined in
-//! [`crate::traits`]: [`MatchProvider`], [`FieldEnricher`], or
-//! [`ArtworkFetcher`].
+//! Provider implementations for the gateway, one per file. Each implements one
+//! of the traits in [`crate::traits`].
 
 mod itunes;
 mod musicbrainz;
@@ -20,10 +17,8 @@ pub use tmdb::TmdbProvider;
 pub use tvdb::TvdbProvider;
 pub use wikipedia::WikipediaEnricher;
 
-/// URL-encode a string for use in query parameters (form-urlencoded).
-///
-/// Spaces become `+`. Unreserved characters pass through. Everything else
-/// is percent-encoded as `%XX`.
+/// Form-urlencode a string for a query parameter: spaces become `+`, unreserved
+/// characters pass through, everything else is `%XX`.
 pub(crate) fn urlencoding(s: &str) -> String {
     let mut result = String::with_capacity(s.len());
     for b in s.bytes() {

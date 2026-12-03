@@ -1,5 +1,3 @@
-//! MediaItem repository — crud.
-
 use super::*;
 
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
@@ -61,11 +59,8 @@ pub async fn insert(
     })
 }
 
-/// Find a media item by its id.
-///
-/// Compile-time checked against the checked-in `.sqlx` offline metadata: the
-/// static column list and its types are validated at `cargo check` time, so a
-/// schema rename cannot silently reach runtime.
+/// Find a media item by its id. Compile-time checked against the `.sqlx`
+/// offline metadata, so a schema rename cannot silently reach runtime.
 pub async fn find_by_id(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, ModelError> {
     sqlx::query_as!(
         MediaItem,
@@ -109,9 +104,8 @@ pub async fn find_restriction_ratings(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Restriction ratings for many items in one query — the listing-surface
-/// variant of [`find_restriction_ratings`], so a page of downloads does not
-/// issue one query per row on every poll.
+/// Restriction ratings for many items in one query, so a downloads page does
+/// not issue one query per row on every poll.
 pub async fn find_restriction_ratings_bulk(
     pool: &SqlitePool,
     ids: &[ItemId],
@@ -153,9 +147,7 @@ pub async fn find_restriction_ratings_bulk(
         .collect())
 }
 
-/// Return the library a media item belongs to — a single-column lookup for
-/// scope checks that do not need the full row.
-/// Returns `MediaItemNotFound` when the item does not exist.
+/// The library a media item belongs to; `MediaItemNotFound` if it does not exist.
 pub async fn find_library_id(pool: &SqlitePool, id: ItemId) -> Result<LibraryId, ModelError> {
     sqlx::query_as::<_, (LibraryId,)>("SELECT library_id FROM media_items WHERE id = ?1")
         .bind(id.clone())
@@ -166,8 +158,7 @@ pub async fn find_library_id(pool: &SqlitePool, id: ItemId) -> Result<LibraryId,
         .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
 
-/// Find the season a media item belongs to — `None` for movies/music (no
-/// season).
+/// The season a media item belongs to (`None` for movies/music).
 pub async fn find_season_id(pool: &SqlitePool, id: ItemId) -> Result<Option<SeasonId>, ModelError> {
     sqlx::query_as::<_, (Option<SeasonId>,)>("SELECT season_id FROM media_items WHERE id = ?1")
         .bind(id.clone())
@@ -199,9 +190,8 @@ pub async fn find_by_path_and_library(
     .ok_or_else(|| ModelError::MediaItemNotFound(format!("{path} in library {library_id}")))
 }
 
-/// Preload scan-relevant data (id, size, mtime, missing_since) for every
-/// media item in a library, keyed by path. Used by the scanner to avoid
-/// per-file DB lookups.
+/// Preload scan-relevant fields (id, size, mtime, missing_since) for every item
+/// in a library, so the scanner avoids per-file DB lookups.
 pub async fn find_scan_preload_by_library_id(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -226,10 +216,10 @@ pub async fn find_scan_preload_by_library_id(
     })
 }
 
-/// Find all media items belonging to a library, ordered by path.
+/// Find all media items in a library, ordered by path.
 ///
-/// **Warning:** Loads every row without limit. Listings go through the browse
-/// engine (which paginates); this exists for tests and diagnostics.
+/// **Warning:** loads every row without limit — listings go through the browse
+/// engine; this exists for tests and diagnostics.
 // Used by the api crate's tests via the test-utils feature.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn find_by_library_id(
@@ -247,10 +237,8 @@ pub async fn find_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count media items in a library.
-///
-/// `restriction` optionally excludes items whose content rating
-/// exceeds the user's maximum, mirroring the browse engine's predicate.
+/// Count media items in a library; `restriction` optionally excludes items whose
+/// content rating exceeds the user's max, mirroring the browse predicate.
 pub async fn count_by_library_id(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -270,10 +258,8 @@ pub async fn count_by_library_id(
     Ok(row.0)
 }
 
-/// Batch-count media items per library — one query instead of N.
-///
-/// Returns a map from library_id → count. Libraries with zero items are
-/// omitted from the result.
+/// Batch-count media items per library in one query; libraries with zero items
+/// are omitted from the map.
 pub async fn counts_by_library_ids(
     pool: &SqlitePool,
     library_ids: &[LibraryId],
@@ -300,10 +286,8 @@ pub async fn counts_by_library_ids(
     Ok(rows.into_iter().collect())
 }
 
-/// Count media items currently present on disk (`missing_since IS NULL`).
-///
-/// Global admin/system count — no content-rating filter (the admin sees
-/// everything).
+/// Count items present on disk (`missing_since IS NULL`) — a global admin count
+/// with no content-rating filter.
 pub async fn count_present(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE missing_since IS NULL")
@@ -323,9 +307,7 @@ pub async fn count_missing(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
-/// Sum of `size` across present media items (bytes).
-///
-/// `NULL`-safe: an empty table sums to 0, not NULL.
+/// Sum of `size` across present items (bytes); an empty table sums to 0, not NULL.
 pub async fn sum_present_size(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT COALESCE(SUM(size), 0) FROM media_items WHERE missing_since IS NULL",
@@ -336,10 +318,8 @@ pub async fn sum_present_size(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
-/// Per-library present-item count, present bytes, and missing count.
-///
-/// Returns a map library_id → (present_count, present_bytes, missing_count).
-/// Libraries with no items at all are omitted. Drives the admin Storage page.
+/// Per-library present-item count, present bytes, and missing count (the admin
+/// Storage page); libraries with no items are omitted.
 pub async fn size_by_library(
     pool: &SqlitePool,
 ) -> Result<std::collections::HashMap<LibraryId, (i64, i64, i64)>, ModelError> {
@@ -361,7 +341,6 @@ pub async fn size_by_library(
         .collect())
 }
 
-/// Find a media item with its library name and type via JOIN.
 pub async fn find_with_library_by_id(
     pool: &SqlitePool,
     id: ItemId,
@@ -383,13 +362,9 @@ pub async fn find_with_library_by_id(
     .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
 
-/// Update only the size, mtime, and updated_at of a media item.
-///
-/// Used by the scanner when a file's size or mtime has changed.
-/// Does **not** touch any other columns — in particular, it does not modify
-/// `missing_since`, `season_id`, `episode_number`, or any metadata-related
-/// data, so a re-encoded file's TV season link, provider match, and manual
-/// overrides survive a routine mtime change.
+/// Update only size, mtime, and updated_at — used by the scanner on a changed
+/// file. It deliberately leaves `missing_since`, the season link, provider match,
+/// and manual overrides intact so a routine mtime change does not lose them.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn update_size_mtime(
@@ -425,8 +400,7 @@ pub async fn update_size_mtime(
     find_by_id(pool, params.id.clone()).await
 }
 
-/// Set `missing_since` on a media item. Called by the scanner when a
-/// previously-known file is no longer found on disk.
+/// Set `missing_since` when a previously-known file is no longer on disk.
 // Used by the api crate's tests via the test-utils feature.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn mark_missing(
@@ -457,8 +431,7 @@ pub async fn mark_missing(
     find_by_id(pool, id).await
 }
 
-/// Update the size and mtime of a media item.
-/// Returns the updated row on success, or `MediaItemNotFound` if no row matches.
+/// Update size and mtime; returns the updated row or `MediaItemNotFound`.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn update(
@@ -494,8 +467,7 @@ pub async fn update(
     find_by_id(pool, params.id.clone()).await
 }
 
-/// Delete a media item by its id.
-/// Returns `Ok()` whether or not a matching row existed.
+/// Delete a media item; returns `Ok` whether or not a row matched.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: ItemId) -> Result<(), ModelError> {
@@ -512,18 +484,15 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ItemId) -> Result<(), Mo
     Ok(())
 }
 
-/// Load media items by their ids, preserving no particular order.
-///
-/// Returns an empty `Vec` when `ids` is empty — no query is executed. Used by
-/// the favorites listing to batch-load items after ordering the id list by
-/// favorite recency.
+/// Load media items by id in no particular order; empty `ids` skips the query.
+/// Used by the favorites listing to batch-load after ordering ids by recency.
 pub async fn find_by_ids(pool: &SqlitePool, ids: &[ItemId]) -> Result<Vec<MediaItem>, ModelError> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
 
-    // SQLite's default host-parameter limit is 999; chunk well below it so a
-    // large favorites/progress batch cannot fail with "too many SQL variables".
+    // SQLite's default host-parameter limit is 999; chunk below it so a large
+    // favorites/progress batch cannot fail with "too many SQL variables".
     const CHUNK: usize = 500;
     let mut out = Vec::with_capacity(ids.len());
     for chunk in ids.chunks(CHUNK) {
@@ -548,15 +517,12 @@ pub async fn find_by_ids(pool: &SqlitePool, ids: &[ItemId]) -> Result<Vec<MediaI
     Ok(out)
 }
 
-// Batch operations — used by the scanner for bulk inserts/updates. Each
-// function manages its own transaction; a single transaction avoids per-row
-// fsync overhead (the dominant cold-start bottleneck).
+// Batch operations — each manages its own transaction; one transaction per batch
+// amortises the per-row fsync that dominates cold-start scans.
 
-/// Bulk-insert many media items in a single transaction.
-///
-/// Uses `INSERT OR IGNORE` so that a unique-constraint violation on one row
-/// silently skips that row rather than aborting the entire batch. Returns the
-/// number of rows actually inserted.
+/// Bulk-insert items in one transaction. `INSERT OR IGNORE` skips a row that
+/// violates a unique constraint instead of aborting the batch; returns the count
+/// actually inserted.
 pub async fn insert_batch(
     write_actor: &WriteActorHandle,
     items: &[NewMediaItem],
@@ -578,10 +544,8 @@ pub async fn insert_batch(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Bulk-update size and mtime for many media items.
-///
-/// Each update is an individual statement; all are wrapped in a single
-/// transaction so the fsync is amortised across every row.
+/// Bulk-update size and mtime; all statements share one transaction so the
+/// fsync is amortised across every row.
 pub async fn update_size_mtime_batch(
     write_actor: &WriteActorHandle,
     updates: &[(ItemId, i64, i64)], // (id, size, mtime)
@@ -651,10 +615,9 @@ pub async fn mark_missing_batch(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }
-/// The two content ratings that decide whether one item may be served: the
-/// item's own and, for an episode, its show's. Series are rated at the show
-/// level, so an item-only check never blocks a restricted show's episodes.
-/// `show_rating` is NULL for movies, music and orphaned episodes.
+/// The two content ratings that decide whether an item may be served: its own
+/// and, for an episode, its show's (series are rated at show level, so an
+/// item-only check misses a restricted show's episodes).
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct RestrictionRatings {
     pub item_rating: Option<String>,

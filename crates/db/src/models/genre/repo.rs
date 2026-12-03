@@ -9,13 +9,10 @@ use crate::{GenreId, ItemId, LibraryId, SeasonId, ShowId};
 use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
-/// The deterministic-but-arbitrary artwork source per genre.
-///
-/// Each genre resolves to one visible entry carrying a poster: items
-/// (movies/music) are preferred over shows, and within a branch the pick is
-/// `(rowid * golden-ratio) % 2^32` — stable across reloads, but not simply the
-/// newest or the alphabetically first. A genre with no poster-bearing entry
-/// (`mm.poster_url`/`ts.poster_url` NULL) is absent from the map.
+/// One representative artwork subject per genre: items are preferred over shows,
+/// and the pick orders by the entity id's random tail — stable across reloads,
+/// but neither the newest nor the alphabetically first. A genre with no
+/// poster-bearing entry is absent from the map.
 pub async fn representative_artwork(
     pool: &SqlitePool,
     genre_ids: &[GenreId],
@@ -33,10 +30,9 @@ pub async fn representative_artwork(
         subject_id: String,
     }
 
-    // The pick orders by the *random* tail of the entity's UUID — never
-    // `rowid`, which SQLite may renumber (VACUUM), and never the time-ordered
-    // prefix, which would always pick the oldest entry. Stable across reloads,
-    // arbitrary rather than first/newest.
+    // The pick orders by the random tail of the entity's UUID — never `rowid`,
+    // which SQLite may renumber (VACUUM), and never the time-ordered prefix,
+    // which would always pick the oldest entry.
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT genre_id, subject_kind, subject_id FROM ( \
              SELECT mig.genre_id AS genre_id, 'item' AS subject_kind, mi.id AS subject_id, \
@@ -77,8 +73,8 @@ pub async fn representative_artwork(
 
     let mut artwork = std::collections::HashMap::new();
     for row in rows {
-        // The query selects exactly one of the two subject kinds; a row that
-        // names neither is a compiler/query bug, not data the caller can see.
+        // The query selects exactly one of the two kinds; anything else is a
+        // query bug, not data the caller can see.
         let subject = if row.subject_kind == "show" {
             GenreArtwork::Show(crate::ShowId::parse_str(&row.subject_id)?)
         } else {
@@ -89,7 +85,6 @@ pub async fn representative_artwork(
     Ok(artwork)
 }
 
-/// Push a `?`-parameterized IN-list of genre ids.
 fn push_genre_id_list(builder: &mut QueryBuilder<Sqlite>, genre_ids: &[GenreId]) {
     let mut separated = builder.separated(", ");
     for id in genre_ids {
@@ -97,7 +92,6 @@ fn push_genre_id_list(builder: &mut QueryBuilder<Sqlite>, genre_ids: &[GenreId])
     }
 }
 
-/// Find a genre by its id.
 pub async fn find_by_id(pool: &SqlitePool, id: GenreId) -> Result<Genre, ModelError> {
     sqlx::query_as::<_, Genre>(
         "SELECT id, name, created_at, updated_at \
@@ -110,7 +104,6 @@ pub async fn find_by_id(pool: &SqlitePool, id: GenreId) -> Result<Genre, ModelEr
     .ok_or_else(|| ModelError::GenreNotFound(id.to_string()))
 }
 
-/// List all genres ordered by name.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Genre>, ModelError> {
     sqlx::query_as::<_, Genre>("SELECT id, name, created_at, updated_at FROM genres ORDER BY name")
         .fetch_all(pool)
@@ -118,7 +111,7 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Genre>, ModelError> {
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find a genre by name (case-sensitive exact match).
+/// Find a genre by its exact (case-sensitive) name.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Genre>, ModelError> {
@@ -132,11 +125,8 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Genre>
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find genres by exact names (case-sensitive, used after normalize_name).
-/// Returns only the genres that exist — missing names are silently omitted.
-///
-/// Retained for tests / diagnostics; the write path reconciles genres by
-/// provider id (Phase 7), not by name.
+/// Genres matching any of the exact names; missing names are silently omitted.
+/// Tests and diagnostics only — the write path reconciles genres by provider id.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_names(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
@@ -160,7 +150,6 @@ pub async fn find_by_names(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find all genres tagged to a given media item.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_genres_for_item(
@@ -180,9 +169,8 @@ pub async fn find_genres_for_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Genres aggregated across a show's episodes — the hero-chip counterpart of
-/// the cast/crew rollup (the write path attaches a show's genres to each
-/// matched episode, so the rollup is distinct genre ids across all of them).
+/// Genres across a show's episodes, deduped — the write path attaches a show's
+/// genres to each matched episode, so the rollup reads distinct ids.
 pub async fn find_genres_for_show(
     pool: &SqlitePool,
     show_id: ShowId,
@@ -201,8 +189,8 @@ pub async fn find_genres_for_show(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Genres aggregated across one season's episodes — the season-level
-/// counterpart of [`find_genres_for_show`].
+/// Genres across one season's episodes — the season-level counterpart of
+/// [`find_genres_for_show`].
 pub async fn find_genres_for_season(
     pool: &SqlitePool,
     season_id: SeasonId,
@@ -221,11 +209,8 @@ pub async fn find_genres_for_season(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Batch-fetch genres for multiple media items in a single JOIN query.
-///
-/// Returns a map from `media_item_id` → `Vec<Genre>` (ordered by name).
-/// Items with no genres are omitted from the map — callers should treat a
-/// missing key as an empty genre list.
+/// Batch-fetch genres for many items in one query, keyed by item; a missing key
+/// means the item has no genres.
 pub async fn find_genres_for_items_batch(
     pool: &SqlitePool,
     media_item_ids: &[ItemId],
@@ -276,17 +261,11 @@ pub async fn find_genres_for_items_batch(
     Ok(map)
 }
 
-/// Find media item ids tagged with a given genre, with pagination.
+/// Item ids tagged with a genre, ordered by id — UUIDs, so deterministic but
+/// arbitrary, which is all pagination needs.
 ///
-/// Returns the list of `media_item_id` values ordered by id. Ids are UUIDs
-/// with no intrinsic ordering, so this order is deterministic but arbitrary
-/// (lexicographic) — still stable across requests, which is all pagination
-/// needs. This is a reverse-lookup: "which items have this genre?".
-///
-/// Returns an empty `Vec` if the genre exists but has no tagged items, or
-/// if the genre id does not exist (callers should validate the genre id
-/// separately if needed, and use [`count_items_by_genre`] to determine
-/// the total for pagination metadata).
+/// Returns empty for a genre with no tags and for a missing genre id; callers
+/// validate the id separately and use [`count_items_by_genre`] for the total.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_item_ids_by_genre(
@@ -308,17 +287,12 @@ pub async fn find_item_ids_by_genre(
     Ok(rows.into_iter().map(|r| r.0).collect())
 }
 
-/// Return the count of media items tagged with a given genre.
+/// Raw count of `media_item_genres` rows for a genre, episodes included, with
+/// `restriction` excluding over-ceiling items.
 ///
-/// `restriction` optionally excludes items whose content rating
-/// exceeds the user's maximum, mirroring the genre items listing.
-///
-/// Note: the browse-entry counts the UI shows now come from
-/// `media_item::count_genre_matches` + `count_genre_shows` (via
-/// `GenreService`), which count non-episode items + distinct TV shows so a
-/// show with many episodes never inflates the number. This legacy raw-tag
-/// count (which counts `media_item_genres` rows, episodes included) is
-/// retained only for internal callers that want the raw tag total.
+/// The UI's browse counts come from `media_item::count_genre_matches` +
+/// `count_genre_shows` instead, which collapse episodes so one show cannot
+/// inflate the number; this raw total is only for internal callers.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn count_items_by_genre(
@@ -340,11 +314,7 @@ pub async fn count_items_by_genre(
     Ok(row.0)
 }
 
-/// Delete a genre by its id.
-///
-/// Genre tags in `media_item_genres` are cascade-deleted automatically
-/// (ON DELETE CASCADE on the FK). The `genres` row itself is removed.
-/// This is idempotent — deleting a nonexistent genre returns `Ok()`.
+/// Delete a genre; its tags cascade via the FK. Idempotent.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: GenreId) -> Result<(), ModelError> {

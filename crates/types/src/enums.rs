@@ -59,21 +59,18 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for LibraryType {
     }
 }
 
-/// The kind of segment a marker describes.
+/// The kind of segment a marker describes; the intro and credits are skippable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "sqlx", derive(sqlx::Type))]
 #[cfg_attr(feature = "sqlx", sqlx(rename_all = "lowercase"))]
 pub enum MarkerKind {
-    /// A plain embedded chapter.
     Chapter,
-    /// The opening title sequence — skippable.
     Intro,
-    /// The closing credits — skippable.
     Credits,
 }
 
-/// Where a marker came from. Layered, non-destructive (D-2): replacement is
-/// source-scoped; the player prefers manual > detection > embedded.
+/// Where a marker came from. Layers are non-destructive: replacement is
+/// source-scoped and the player prefers manual > detection > embedded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "sqlx", derive(sqlx::Type))]
 #[cfg_attr(feature = "sqlx", sqlx(rename_all = "lowercase"))]
@@ -86,20 +83,20 @@ pub enum MarkerSource {
     Manual,
 }
 
-/// Which detection method produced a `Detection`-source row (D-17).
-/// Diagnostic provenance for the corpus pass — never read by the player, the
-/// API DTO, or D-2 precedence; `NULL` on embedded/manual rows.
+/// Which detection method produced a `Detection`-source row. Diagnostic
+/// provenance for the corpus pass, never read by the player, the API DTO or
+/// source precedence; `NULL` on embedded and manual rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "sqlx", derive(sqlx::Type))]
 #[cfg_attr(feature = "sqlx", sqlx(rename_all = "lowercase"))]
 pub enum DetectionMethod {
-    /// Cross-episode audio consensus (D-6) — the primary detector.
+    /// Cross-episode audio consensus — the primary detector.
     Audio,
-    /// Single-episode structural fallback: a sustained black-frame run near
-    /// the file end (D-11/D-13) — credits with episode-specific music.
+    /// Single-episode structural fallback: a sustained black-frame run near the
+    /// file end, for credits with episode-specific music.
     Structural,
-    /// Both signals fired and were fused (D-11 amendment): union of
-    /// contiguous/overlapping intervals, else the longer interval wins.
+    /// Both signals fired: the union of contiguous or overlapping intervals,
+    /// otherwise the longer interval wins.
     Fused,
 }
 
@@ -123,7 +120,6 @@ impl ProfileKind {
         }
     }
 
-    /// Parse a stored token.
     pub fn parse(value: &str) -> Result<Self, ProfileError> {
         match value {
             "standard" => Ok(ProfileKind::Standard),
@@ -144,15 +140,12 @@ impl std::fmt::Display for ProfileKind {
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ProfileError {
-    /// The kind token is not one of the recognised personas.
     #[error("invalid profile kind: {0}")]
     InvalidKind(String),
 
-    /// The avatar key is not a well-formed built-in key.
     #[error("invalid avatar key: {0}")]
     InvalidAvatarKey(String),
 
-    /// The display name exceeds the maximum length.
     #[error("invalid display name: {0}")]
     InvalidDisplayName(String),
 }

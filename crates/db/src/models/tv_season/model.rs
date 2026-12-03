@@ -1,13 +1,11 @@
-//! Data types for TV seasons; the repository lives in the sibling [`repo`]
-//! module.
+//! Data types for TV seasons.
 
 use crate::{SeasonId, ShowId};
 
-/// A season belonging to a TV show.
-/// Links to a show via `show_id`. Season numbers are unique within a show.
+/// A season belonging to a TV show. Season numbers are unique within a show.
 ///
-/// The provider (TMDb, TVDb, etc.) is inherited from the parent `TvShow` —
-/// this table stores only the provider-specific season identifier.
+/// The provider is inherited from the parent `TvShow`; this row stores only the
+/// provider-specific season identifier.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct TvSeason {
     pub id: SeasonId,
@@ -19,7 +17,6 @@ pub struct TvSeason {
     pub backdrop_url: Option<String>,
     pub overview: Option<String>,
     pub name: Option<String>,
-    /// Release year of the season, when the provider returns one.
     pub year: Option<i64>,
     /// Season premiere date (unix seconds).
     pub air_date: Option<i64>,
@@ -27,7 +24,6 @@ pub struct TvSeason {
     pub updated_at: i64,
 }
 
-/// Fields needed to create a new TV season row.
 #[derive(Debug, Clone)]
 pub struct NewTvSeason {
     pub show_id: ShowId,

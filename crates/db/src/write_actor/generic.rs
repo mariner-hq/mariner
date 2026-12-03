@@ -1,10 +1,7 @@
-//! WriteActor handlers — generic.
-
 use super::*;
 
 impl WriteActor {
-    /// Push a `SqlValue` as a bind parameter on a `QueryBuilder`.
-    /// `push_bind` adds both the `?` placeholder and the value.
+    /// `push_bind` emits both the `?` placeholder and the value.
     pub(super) fn bind_value(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>, v: &SqlValue) {
         match v {
             SqlValue::Text(s) => qb.push_bind(s.as_str()),
@@ -197,6 +194,4 @@ impl WriteActor {
         let r = qb.build().execute(&mut self.conn).await?;
         Ok(r.rows_affected())
     }
-
-    // ── Enrichment helpers ─────────────────────────────────────────────────
 }

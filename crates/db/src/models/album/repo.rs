@@ -26,7 +26,6 @@ pub async fn find_by_id(
     .ok_or_else(|| ModelError::AlbumNotFound(id.to_string()))
 }
 
-/// Find all albums belonging to an artist, ordered by year then title.
 // Used by the mariner crate's tests via the test-utils feature.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn find_by_artist_id(
@@ -43,7 +42,6 @@ pub async fn find_by_artist_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find an album by artist id and title, returning `None` if no match.
 pub async fn find_by_artist_id_and_title(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     artist_id: ArtistId,
@@ -60,16 +58,10 @@ pub async fn find_by_artist_id_and_title(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Push `EXISTS (…visible track…)` for an album identified by
-/// `album_id_expr`.
-///
-/// An album carries no `library_id` of its own, so its visibility is derived
-/// from its tracks: an album is visible when at least one track
-/// (`media_items.album_id`) lives in a granted library and passes the viewer's
-/// content ceiling. The grant and rating predicates come from the shared
-/// helpers ([`push_library_filter`], [`push_content_rating_join`],
-/// [`push_content_rating_filter`]) so this surface cannot drift from the
-/// track listings.
+/// Push `EXISTS (…visible track…)` for the album `album_id_expr`. An album has
+/// no `library_id`, so visibility derives from its tracks; the grant and rating
+/// predicates come from the shared helpers so this cannot drift from the track
+/// listings.
 fn push_visible_track_exists(
     builder: &mut QueryBuilder<Sqlite>,
     restriction: Option<&ContentRestriction>,
@@ -86,7 +78,7 @@ fn push_visible_track_exists(
 }
 
 /// Find an album by its id, scoped to the viewer: an album with no track the
-/// viewer may see is reported as `AlbumNotFound` — the same no-existence-leak
+/// viewer may see is reported as `AlbumNotFound`, the same no-existence-leak
 /// result as a missing id.
 pub async fn find_by_id_visible(
     pool: &SqlitePool,
@@ -112,11 +104,8 @@ pub async fn find_by_id_visible(
 }
 
 /// Find the albums of an artist that have at least one track the viewer may
-/// see, ordered by year then title.
-///
-/// An album is visible only when one of its tracks lives in a granted library
-/// and passes the viewer's content ceiling (`allowed`/`restriction`), so an
-/// album whose every track is hidden is omitted rather than returned empty.
+/// see, ordered by year then title. An album whose every track is hidden is
+/// omitted rather than returned empty.
 pub async fn find_by_artist_id_visible(
     pool: &SqlitePool,
     artist_id: ArtistId,
@@ -140,14 +129,9 @@ pub async fn find_by_artist_id_visible(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Batch-count the albums the viewer may see per artist — one query instead
-/// of N.
-///
-/// An album counts once when at least one of its tracks lives in a granted
-/// library and passes the viewer's content ceiling, so the count on an artist
-/// card matches the album list the card opens. Returns a map from artist_id →
-/// count; artists with no visible album are omitted. Returns an empty map
-/// when `artist_ids` is empty — no query is executed.
+/// Batch-count the visible albums per artist in one query. An album counts once
+/// when at least one track is visible, so an artist card's count matches the
+/// album list it opens; an empty `artist_ids` runs no query.
 pub async fn counts_by_artist_ids_visible(
     pool: &SqlitePool,
     artist_ids: &[ArtistId],
@@ -178,10 +162,8 @@ pub async fn counts_by_artist_ids_visible(
     Ok(rows.into_iter().collect())
 }
 
-/// Delete an album by its id.
-///
-/// Returns `DatabaseError` if a foreign key constraint is triggered
-/// (e.g. the album still has linked media_items — `ON DELETE RESTRICT`).
+/// Delete an album by its id; a foreign-key violation surfaces as
+/// `DatabaseError` (e.g. the album still has linked media items — `RESTRICT`).
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: AlbumId) -> Result<(), ModelError> {

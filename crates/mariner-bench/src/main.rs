@@ -9,10 +9,10 @@
 //!   -t, --tv PATH TV library root path (repeatable, overrides config)
 //!   -u, --music PATH Music library root path (repeatable, overrides config)
 //!   -d, --db PATH Database file path (overrides config)
-//!   -e, --enrich Run metadata enrichment after scanning (uses StubProvider
-//!                         by default; add --live for real providers)
-//!   -l, --live Use real metadata providers (TMDb, TVDb, MusicBrainz)
-//!                         instead of the stub. Requires valid config/API keys.
+//!   -e, --enrich Run metadata enrichment after scanning (StubProvider by
+//!                         default; add --live for real providers)
+//!   -l, --live Use real metadata providers (TMDb, TVDb, MusicBrainz) instead
+//!                         of the stub. Requires valid config/API keys.
 //!
 //! If no --movies/--tv/--music flags are given, the tool falls back to
 //! `config.libraries` (plain paths, treated as Movie type).
@@ -33,10 +33,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
-
-// ---------------------------------------------------------------------------
-// CLI argument parsing (no external dep — keep it lightweight)
-// ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 struct Args {
@@ -105,11 +101,6 @@ fn parse_args() -> Args {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Library definitions derived from CLI + config
-// ---------------------------------------------------------------------------
-
-/// A single library to be scanned.
 #[derive(Debug)]
 struct LibraryTarget {
     name: String,
@@ -120,7 +111,6 @@ struct LibraryTarget {
 fn resolve_libraries(args: &Args, config: &Config) -> Vec<LibraryTarget> {
     let mut targets: Vec<LibraryTarget> = Vec::new();
 
-    // CLI flags take precedence.
     for path in &args.movies {
         let name = dir_name(path, "Movies");
         targets.push(LibraryTarget {
@@ -146,7 +136,6 @@ fn resolve_libraries(args: &Args, config: &Config) -> Vec<LibraryTarget> {
         });
     }
 
-    // Fall back to config.libraries if no CLI flags given.
     if targets.is_empty() {
         for path in &config.libraries {
             let name = dir_name(path, "Library");
@@ -167,16 +156,12 @@ fn dir_name(path: &Path, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_owned())
 }
 
-// ---------------------------------------------------------------------------
-// Database initialisation — shares the production pool config so benchmark
-// numbers reflect the shipped four-connection read budget.
-// ---------------------------------------------------------------------------
+// Shares the production pool config so numbers reflect the shipped read budget.
 
 async fn init_pool(path: &Path) -> Result<SqlitePool, String> {
     mariner_db::init_pool(path).await.map_err(|e| e.to_string())
 }
 
-/// Ensure a Library row exists in the DB (create if missing), return it.
 async fn ensure_library(
     pool: &SqlitePool,
     handle: &WriteActorHandle,
@@ -216,20 +201,12 @@ async fn ensure_library(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Scanner pre-run: count existing media items for the library
-// ---------------------------------------------------------------------------
-
 async fn count_media_items(pool: &SqlitePool, library_id: LibraryId) -> Result<usize, String> {
     let preloads = media_item::find_scan_preload_by_library_id(pool, library_id)
         .await
         .map_err(|e| format!("failed to preload items for count: {e}"))?;
     Ok(preloads.len())
 }
-
-// ---------------------------------------------------------------------------
-// Timestamp helper
-// ---------------------------------------------------------------------------
 
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
@@ -251,10 +228,6 @@ fn fmt_duration(dur: std::time::Duration) -> String {
         format!("{mins:.2} min ({secs:.0} s)")
     }
 }
-
-// ---------------------------------------------------------------------------
-// Per-library benchmark
-// ---------------------------------------------------------------------------
 
 async fn benchmark_library(
     pool: &SqlitePool,
@@ -306,7 +279,6 @@ async fn benchmark_library(
         eprintln!("  │  Issues:            0 — clean scan");
     } else {
         eprintln!("  │  Issues:            {:>15}", report.issues.len());
-        // Show first 10 issues inline.
         let max_show = report.issues.len().min(10);
         for (i, issue) in report.issues.iter().enumerate().take(max_show) {
             eprintln!("  │    {:<2}. {} — {}", i + 1, issue.path, issue.message);
@@ -321,10 +293,6 @@ async fn benchmark_library(
 
     Ok(report)
 }
-
-// ---------------------------------------------------------------------------
-// Post-scan summary: aggregate stats across libraries
-// ---------------------------------------------------------------------------
 
 #[derive(Default)]
 struct BenchSummary {
@@ -393,7 +361,6 @@ fn print_grand_summary(summary: &BenchSummary) {
     eprintln!("    Files reappeared:  {:>15}", total_reappeared);
     eprintln!("    Issues:            {:>15}", total_issues);
 
-    // ── Enrichment section — only when `--enrich` was used ──────────────────
     let mut enrich_total = std::time::Duration::new(0, 0);
     if !summary.enrichment.is_empty() {
         let mut total_processed = 0usize;
@@ -442,8 +409,7 @@ fn print_grand_summary(summary: &BenchSummary) {
         );
     }
 
-    // The true wall-clock includes enrichment when it ran — the scan-only
-    // number alone was misleading for `--enrich` runs.
+    // Include enrichment in wall-clock: the scan-only number misleads on `--enrich`.
     let total_wall_clock = total_elapsed + enrich_total;
     eprintln!();
     if summary.enrichment.is_empty() {
@@ -461,10 +427,6 @@ fn print_grand_summary(summary: &BenchSummary) {
     }
     eprintln!();
 }
-
-// ---------------------------------------------------------------------------
-// Preliminary check: verify libraries exist before starting
-// ---------------------------------------------------------------------------
 
 fn validate_library_paths(targets: &[LibraryTarget]) -> bool {
     let mut all_ok = true;
@@ -494,24 +456,14 @@ fn validate_library_paths(targets: &[LibraryTarget]) -> bool {
     all_ok
 }
 
-// ---------------------------------------------------------------------------
-// Enrichment progress subscriber (live output during benchmark)
-// ---------------------------------------------------------------------------
-
-/// An [`EventSubscriber`] that prints enrichment progress to stderr in
-/// real time during benchmark runs. Registered on the event bus before
-/// calling `enrich_library`.
-///
-/// Throttles output to roughly one line per 5% of progress (the
-/// underlying service publishes every item for ≤100-item libraries),
-/// always printing the final line.
+/// Prints enrichment/probe progress to stderr in real time during a bench run,
+/// throttled to roughly one line per 5% (the service publishes every item for
+/// small libraries); the final line is always printed.
 struct BenchProgressSubscriber {
     lib_name: String,
-    /// Last printed metadata-progress percent (0–100), guarded by a mutex because
-    /// `handle` takes `&self` and events arrive sequentially on one task.
+    /// Last printed metadata percent; a mutex because `handle` takes `&self`.
     last_pct: std::sync::Mutex<u64>,
-    /// Last printed probe-progress percent (0–100) — separate throttle so the
-    /// probe phase (Phase 2) doesn't inherit the metadata phase's 100%.
+    /// Separate throttle so the probe phase doesn't inherit the metadata phase's 100%.
     last_probe_pct: std::sync::Mutex<u64>,
 }
 
@@ -527,9 +479,8 @@ impl EventSubscriber for BenchProgressSubscriber {
     async fn handle(&self, event: &dyn DomainEvent) {
         match event.event_name() {
             BulkEnrichmentProgress::EVENT_NAME => {
-                // The event name already identified the type; a downcast
-                // failure is a wiring bug — skip gracefully instead of
-                // panicking the bench.
+                // The event name already identified the type; a downcast failure is
+                // a wiring bug — skip it rather than panic the bench.
                 let Some(progress) = event.as_any().downcast_ref::<BulkEnrichmentProgress>() else {
                     return;
                 };
@@ -609,7 +560,6 @@ impl BenchProgressSubscriber {
     }
 }
 
-/// Create an EventBus with the progress subscriber attached.
 fn enrichment_event_bus(lib_name: &str) -> EventBus {
     let mut bus = EventBus::new();
     bus.subscribe(BenchProgressSubscriber {
@@ -620,13 +570,8 @@ fn enrichment_event_bus(lib_name: &str) -> EventBus {
     bus
 }
 
-// ---------------------------------------------------------------------------
-// Enrichment service builders
-// ---------------------------------------------------------------------------
-
-/// Build an enrichment service backed only by the StubProvider — zero
-/// network cost, useful for measuring pipeline overhead.
-/// Registers a live-progress subscriber on the event bus.
+/// Enrichment backed only by the StubProvider — zero network cost, so a run
+/// measures pipeline overhead. Registers a live-progress subscriber.
 fn build_stub_enrichment_service(
     pool: &SqlitePool,
     lib_name: &str,
@@ -641,11 +586,8 @@ fn build_stub_enrichment_service(
     EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name), wa)
 }
 
-/// Build an enrichment service with real providers from the config.
-/// Only providers that are actually configured go into the chain — no
-/// NotFound placeholders. Prints a clear warning per missing provider so a
-/// no-key run is never silent.
-/// Registers a live-progress subscriber on the event bus.
+/// Enrichment with the real configured providers — no NotFound placeholders, and
+/// a clear warning per missing provider so a no-key run is never silent.
 fn build_live_enrichment_service(
     pool: &SqlitePool,
     config: &Config,
@@ -725,10 +667,6 @@ fn build_live_enrichment_service(
     EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name), wa)
 }
 
-// ---------------------------------------------------------------------------
-// Entry point
-// ---------------------------------------------------------------------------
-
 #[tokio::main]
 async fn main() {
     let args = parse_args();
@@ -793,7 +731,7 @@ async fn main() {
     });
     eprintln!("  DB    Database ready at: {}", db_path.display());
 
-    // Create WriteActor for enrichment (same architecture as production).
+    // Same write-actor architecture as production.
     let (write_actor, write_actor_handle) = WriteActor::new(&db_path).await.unwrap_or_else(|e| {
         eprintln!("  ERROR WriteActor creation failed: {e}");
         std::process::exit(1);
@@ -852,8 +790,7 @@ async fn main() {
         eprintln!("  ── Running metadata enrichment ────────────────────────────────");
 
         if args.live {
-            // Pre-flight: if no provider credentials are configured, warn
-            // loudly before spending time on a run that cannot succeed.
+            // Warn loudly before spending time on a run that cannot succeed.
             let has_any_key = {
                 let movie = config.providers.effective(&LibraryType::Movie);
                 movie.match_providers.iter().any(|e| e.key.is_some())
@@ -888,8 +825,7 @@ async fn main() {
 
             match result {
                 Ok(report) => {
-                    // Per-library summary (printed now, before the report
-                    // is moved into the grand-summary accumulator).
+                    // Printed now, before the report moves into the accumulator.
                     let items_per_sec =
                         report.items_processed as f64 / elapsed.as_secs_f64().max(0.001);
                     eprintln!();
@@ -911,7 +847,6 @@ async fn main() {
                         }
                     }
 
-                    // Collect for the grand summary (printed after all libraries).
                     summary
                         .enrichment
                         .push((lib.name.clone(), lib.r#type, report, elapsed));
@@ -948,10 +883,6 @@ async fn main() {
     eprintln!("  Done.");
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -971,7 +902,6 @@ mod tests {
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
-        // Create a few test media files.
         create_test_file(dir.path(), "movie1.mp4", &[0u8; 100]);
         create_test_file(dir.path(), "movie2.mkv", &[0u8; 200]);
         create_test_file(dir.path(), "README.txt", b"not a media file");

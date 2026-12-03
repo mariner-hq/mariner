@@ -1,9 +1,6 @@
-/// An admin-defined webhook destination.
-///
-/// `event_types` holds the raw JSON array text from the database — callers
-/// parse it via [`Self::parsed_event_types`]. The raw text is stored so the
-/// repo layer stays a dumb typed pass-through and the JSON contract lives in
-/// one place (the service).
+/// `event_types` holds the raw JSON array text — callers parse it via
+/// [`Self::parsed_event_types`]. Keeping it raw leaves the repo a dumb typed
+/// pass-through and the JSON contract in one place (the service).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct WebhookConfig {
     pub id: crate::WebhookConfigId,
@@ -15,11 +12,9 @@ pub struct WebhookConfig {
 }
 
 impl WebhookConfig {
-    /// Parse the stored JSON array of event names.
-    ///
-    /// A malformed row (should never happen — every write goes through
-    /// `NewWebhookConfig::from_event_types`) yields an empty list, so a
-    /// corrupt config delivers nothing rather than erroring the whole bus.
+    /// A malformed row (every write goes through
+    /// `NewWebhookConfig::from_event_types`) yields an empty list, so a corrupt
+    /// config delivers nothing rather than erroring the whole bus.
     pub fn parsed_event_types(&self) -> Vec<String> {
         serde_json::from_str::<Vec<String>>(&self.event_types).unwrap_or_else(|e| {
             tracing::warn!(
@@ -32,7 +27,6 @@ impl WebhookConfig {
     }
 }
 
-/// Input for inserting a new webhook config.
 #[derive(Debug, Clone)]
 pub struct NewWebhookConfig {
     pub id: crate::WebhookConfigId,
@@ -43,7 +37,6 @@ pub struct NewWebhookConfig {
 }
 
 impl NewWebhookConfig {
-    /// Build the input, serializing `event_types` to its JSON-array text.
     pub fn from_event_types(
         id: crate::WebhookConfigId,
         url: String,

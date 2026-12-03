@@ -8,10 +8,9 @@ use crate::{ItemId, LibraryId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
-/// Insert a new share token. The token must be unique (PRIMARY KEY in the
-/// table). The schema-level CHECK enforces that exactly one of `library_id` /
-/// `item_id` is set for the token's scope — a violation surfaces as a
-/// `DatabaseError` from the constraint.
+/// Insert a new share token. The token must be unique, and the schema CHECK
+/// requires exactly one of `library_id` / `item_id` to match the scope; a
+/// violation surfaces as a `DatabaseError`.
 pub async fn insert(
     write_actor: &WriteActorHandle,
     new: &NewShareToken,
@@ -69,11 +68,10 @@ pub async fn insert(
 
 /// Find a share token by its value.
 ///
-/// Deliberately returns the row **whether or not** it is expired or revoked —
-/// validity (revocation-vs-expiry) is decided by `ShareService::validate`, so
-/// the two rejection reasons stay distinguishable for the caller. Callers
-/// that want only active tokens must apply the expiry/revocation check
-/// themselves.
+/// Deliberately returns the row whether or not it is expired or revoked:
+/// validity is decided by `ShareService::validate` so the two rejection reasons
+/// stay distinguishable, and callers wanting only active tokens must check the
+/// timestamps themselves.
 pub async fn find_by_token(
     pool: &SqlitePool,
     token: &str,
@@ -90,9 +88,8 @@ pub async fn find_by_token(
     .map(|opt| opt.map(|r| r.into()))
 }
 
-/// List every token issued by the given admin, newest first — including
-/// revoked and expired ones, so the admin has a full view of outstanding
-/// share links.
+/// List every token issued by the given admin, newest first — including revoked
+/// and expired ones, so the admin sees every outstanding share link.
 pub async fn list_by_creator(
     pool: &SqlitePool,
     created_by: UserId,
@@ -109,11 +106,9 @@ pub async fn list_by_creator(
     .map(|rows| rows.into_iter().map(|r| r.into()).collect())
 }
 
-/// Revoke a share token: set `revoked_at` to now. Revocation is independent
-/// of natural expiry; an admin can kill a link immediately.
-///
-/// Idempotent for tokens that are already revoked (a second revoke succeeds).
-/// Returns `ShareTokenNotFound` when no such token exists at all.
+/// Revoke a share token by setting `revoked_at` to now, independently of
+/// natural expiry. Idempotent for an already-revoked token, and
+/// `ShareTokenNotFound` when no such token exists at all.
 pub async fn revoke(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -122,9 +117,8 @@ pub async fn revoke(
     let now = crate::util::now_secs()?;
 
     // GenericUpdate only expresses `col = value` filters, so the original
-    // `AND revoked_at IS NULL` guard is preserved with a read-back first: an
-    // already-revoked token stays untouched (idempotent), and a missing token
-    // is a hard NotFound.
+    // `AND revoked_at IS NULL` guard becomes a read-back first: an already-revoked
+    // token stays untouched (idempotent) and a missing token is a hard NotFound.
     match find_by_token(pool, token).await? {
         None => Err(ModelError::ShareTokenNotFound(token.to_owned())),
         Some(existing) if existing.revoked_at.is_some() => Ok(()),
@@ -149,9 +143,9 @@ pub async fn revoke(
     }
 }
 
-/// Hard-delete a share token — removes the row entirely (revocation keeps the
-/// row for the admin's oversight view; delete forgets the link ever existed).
-/// Returns `ShareTokenNotFound` when no such token exists at all.
+/// Hard-delete a share token — revocation keeps the row for the admin's
+/// oversight view, delete forgets the link ever existed.
+/// `ShareTokenNotFound` when no such token exists at all.
 pub async fn delete(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,

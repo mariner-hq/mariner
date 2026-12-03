@@ -2,10 +2,8 @@
 
 use mariner_types::ProfileKind;
 
-/// Parse a stored kind token, logging when the stored value is unrecognised
-/// and falling back to `standard`. Stored tokens are written only through
-/// [`ProfileKind::as_str`], so an unknown value is corruption that should be
-/// surfaced rather than silently swallowed.
+/// Stored tokens are only written through [`ProfileKind::as_str`], so an unknown
+/// value is corruption — log it and fall back rather than swallow it.
 pub fn parse_stored_kind(value: &str) -> ProfileKind {
     match ProfileKind::parse(value) {
         Ok(kind) => kind,

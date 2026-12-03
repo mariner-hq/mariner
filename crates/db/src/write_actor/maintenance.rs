@@ -1,13 +1,10 @@
-//! WriteActor handlers — database housekeeping.
-
 use super::*;
 
 impl WriteActor {
-    /// Refresh SQLite query-planner statistics (`PRAGMA optimize`). SQLite
-    /// recommends running this periodically: it analyses only the tables whose
-    /// contents changed enough to matter and does nothing when little changed,
-    /// keeping query plans from degrading as the library grows. Runs on the
-    /// actor's connection (the single writer) so it never races a domain write.
+    /// SQLite recommends running this periodically: it analyses only tables whose
+    /// contents changed enough to matter, keeping query plans from degrading as
+    /// the library grows. Runs on the actor's connection, so it never races a
+    /// domain write.
     pub(super) async fn execute_optimize_database(&mut self) -> Result<u64, WriteError> {
         sqlx::query("PRAGMA optimize")
             .execute(&mut self.conn)
@@ -32,7 +29,8 @@ impl WriteActor {
         Ok(result.rows_affected())
     }
 
-    /// Delete terminal jobs older than `before` that no download references.
+    /// Delete terminal jobs finished before `before` that no download still
+    /// references.
     pub(super) async fn execute_prune_jobs_before(
         &mut self,
         before: i64,
@@ -53,7 +51,6 @@ impl WriteActor {
         Ok(result.rows_affected())
     }
 
-    /// Keep only the newest `keep` runs of one job.
     pub(super) async fn execute_prune_job_runs(
         &mut self,
         job_id: &str,

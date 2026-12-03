@@ -43,7 +43,6 @@ fn insert_values(new: &NewDevice) -> Vec<SqlValue> {
     ]
 }
 
-/// Insert a new device row.
 pub async fn insert(write_actor: &WriteActorHandle, new: &NewDevice) -> Result<Device, ModelError> {
     write_actor
         .insert(
@@ -73,7 +72,6 @@ pub async fn insert(write_actor: &WriteActorHandle, new: &NewDevice) -> Result<D
     })
 }
 
-/// Find a device by its opaque id.
 pub async fn find_by_id(pool: &SqlitePool, id: &DeviceId) -> Result<Option<Device>, ModelError> {
     sqlx::query_as::<_, Device>(
         "SELECT id, user_id, token, kind, label, name, platform, browser, model, \
@@ -86,8 +84,8 @@ pub async fn find_by_id(pool: &SqlitePool, id: &DeviceId) -> Result<Option<Devic
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find a device by the token a client presented, scoped to the account — a
-/// token from another account mints a fresh device rather than leaking across.
+/// Scoped to the account: a token from another account mints a fresh device
+/// rather than leaking across.
 pub async fn find_by_token_for_user(
     pool: &SqlitePool,
     user_id: &UserId,
@@ -105,7 +103,6 @@ pub async fn find_by_token_for_user(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// One account's devices (merged ones excluded), newest-seen first.
 pub async fn list_for_user(
     pool: &SqlitePool,
     user_id: &UserId,
@@ -128,7 +125,6 @@ pub async fn list_for_user(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Every device with its owning user — the admin device list.
 pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DeviceWithUser>, ModelError> {
     sqlx::query_as::<_, DeviceWithUser>(
         "SELECT d.id, d.user_id, u.username, u.display_name, d.kind, d.label, d.name, \
@@ -147,7 +143,6 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DeviceWithUser>, ModelErr
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Bump a device's `last_seen_at`.
 pub async fn touch(
     write_actor: &WriteActorHandle,
     id: &DeviceId,
@@ -167,7 +162,6 @@ pub async fn touch(
     Ok(())
 }
 
-/// Set a user-facing name on a device.
 pub async fn rename(
     write_actor: &WriteActorHandle,
     id: &DeviceId,
@@ -191,13 +185,10 @@ pub async fn rename(
     Ok(())
 }
 
-/// Merge `from` into `into`: every session on the source is re-pointed at the
-/// target, any device that had been merged into the source is re-pointed at the
-/// target directly (flattening the chain), and the source is marked merged (so
-/// it disappears from the list but its history is preserved). `into`'s
-/// `last_seen_at` is advanced to `last_seen_at` (the newest of the two) so the
-/// surviving entry reflects recent activity on either device. Both must belong
-/// to the same account — the caller enforces that.
+/// Re-points the source's sessions at the target and flattens any device already
+/// merged into the source (so a chain never outlives the merge), then marks the
+/// source merged: it disappears from the list but its history survives. Both must
+/// belong to the same account — the caller enforces that.
 pub async fn merge(
     write_actor: &WriteActorHandle,
     from: &DeviceId,
@@ -222,8 +213,8 @@ pub async fn merge(
     Ok(())
 }
 
-/// Delete a device. Sessions keep their history but their `device_id` is set
-/// NULL by the FK (`ON DELETE SET NULL`).
+/// Sessions keep their history; the FK (`ON DELETE SET NULL`) nulls their
+/// `device_id`.
 pub async fn delete(write_actor: &WriteActorHandle, id: &DeviceId) -> Result<(), ModelError> {
     write_actor
         .delete(
@@ -237,10 +228,9 @@ pub async fn delete(write_actor: &WriteActorHandle, id: &DeviceId) -> Result<(),
     Ok(())
 }
 
-/// Revoke a device: end every session on it and delete the device together
-/// with every device merged into it. Returns the number of sessions removed.
 /// The session delete and the device delete share one command, so a partial
-/// failure can never leave an emptied device behind.
+/// failure can never leave an emptied device behind. Returns the sessions
+/// removed.
 pub async fn revoke(write_actor: &WriteActorHandle, id: &DeviceId) -> Result<u64, ModelError> {
     let (tx, rx) = oneshot::channel();
     write_actor

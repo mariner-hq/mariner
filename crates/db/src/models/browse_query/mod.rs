@@ -1,7 +1,4 @@
-//! Browse query model and compiler.
-//!
-//! External modules import only the types re-exported here; the compiler's
-//! repository functions are crate-internal (see the cfg'd re-exports below).
+//! Browse query model and compiler; the repo functions are re-exported here.
 
 mod collection_members;
 mod cursor;
@@ -19,8 +16,6 @@ pub use model::{
     validate_filter_node,
 };
 
-// Compiler functions are crate-internal: re-exported `pub` in production
-// builds and `pub` under the `test-utils` feature for cross-crate tests.
 #[cfg(feature = "test-utils")]
 pub use repo::*;
 #[cfg(not(feature = "test-utils"))]

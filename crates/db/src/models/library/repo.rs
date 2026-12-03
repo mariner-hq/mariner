@@ -5,15 +5,13 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, Wr
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
-/// Return the current Unix time in seconds, or a `DatabaseError` if the system
-/// clock is before the Unix epoch (practically impossible on modern hardware).
+/// Unix now in seconds, or a `DatabaseError` if the clock is before the epoch.
 fn now_or_err() -> Result<i64, ModelError> {
     crate::util::now_secs()
 }
 
-/// Map a write error: a UNIQUE violation on `libraries.name` becomes the
-/// typed `DuplicateLibrary` error (→ 409); everything else stays a generic
-/// database error (→ 500).
+/// A UNIQUE violation on `libraries.name` becomes `DuplicateLibrary` (409);
+/// everything else stays a generic database error.
 fn map_write_error(e: crate::write_actor::WriteError, name: &str) -> ModelError {
     if e.is_unique_violation() {
         ModelError::DuplicateLibrary(name.to_owned())
@@ -22,7 +20,6 @@ fn map_write_error(e: crate::write_actor::WriteError, name: &str) -> ModelError 
     }
 }
 
-/// Insert a new library and return the full row with its generated id.
 pub async fn insert(
     write_actor: &WriteActorHandle,
     new: &NewLibrary,
@@ -83,9 +80,6 @@ pub async fn insert(
     }
 }
 
-/// Find a library by its id.
-///
-/// Compile-time checked against the checked-in `.sqlx` offline metadata.
 pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, ModelError> {
     sqlx::query_as!(
         Library,
@@ -116,11 +110,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, Mod
     .ok_or_else(|| ModelError::LibraryNotFound(id.to_string()))
 }
 
-/// Find a library by its name.
-///
-/// Returns `LibraryNotFound` if no library with the given name exists.
-/// Because `libraries.name` has a `UNIQUE` constraint, this is always
-/// a single-row lookup when the name does exist.
+/// Find by name; `libraries.name` is UNIQUE, so a hit is always a single row.
 // Used by mariner-bench via the test-utils feature.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Library, ModelError> {
@@ -138,11 +128,8 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Library, Mode
     .ok_or_else(|| ModelError::LibraryNotFound(name.to_owned()))
 }
 
-/// Find a library by its root path.
-///
-/// Returns `Ok(None)` when no library has the given path — used by the
-/// startup config import to avoid creating duplicate rows across boots,
-/// where absence is a normal case, not an error.
+/// Find by root path; `Ok(None)` when absent, which is the normal case during
+/// startup config import.
 pub async fn find_by_path(pool: &SqlitePool, path: &str) -> Result<Option<Library>, ModelError> {
     sqlx::query_as::<_, Library>(
         "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, \
@@ -157,9 +144,6 @@ pub async fn find_by_path(pool: &SqlitePool, path: &str) -> Result<Option<Librar
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Return all libraries ordered by name.
-///
-/// Compile-time checked against the checked-in `.sqlx` offline metadata.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Library>, ModelError> {
     sqlx::query_as!(
         Library,
@@ -188,7 +172,6 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Library>, ModelError> {
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Fields for updating an existing library.
 #[derive(Debug, Clone)]
 pub struct UpdateLibrary {
     pub id: LibraryId,
@@ -196,14 +179,12 @@ pub struct UpdateLibrary {
     pub r#type: LibraryType,
     /// New root path; `None` keeps the current value.
     pub path: Option<String>,
-    /// Per-library trickplay toggle; `None` keeps the current value.
+    /// `None` keeps the current trickplay toggle.
     pub trickplay_enabled: Option<bool>,
 }
 
-/// Update a library's name, type, optionally its path and trickplay toggle,
-/// returning the updated row.
-///
-/// Returns `ModelError::LibraryNotFound` if no library with the given id exists.
+/// Update name and type, and optionally path and the trickplay toggle;
+/// `LibraryNotFound` when the id does not exist.
 pub async fn update(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -291,10 +272,8 @@ pub async fn update(
     find_by_id(pool, params.id.clone()).await
 }
 
-/// Set the live scan status (`idle`/`scanning`) for a library.
-///
-/// Written by the scan orchestrator at pipeline start/end so the status
-/// survives SSE reconnects (the SSE stream is live-only).
+/// Set the live scan status at pipeline start/end, so it survives SSE
+/// reconnects.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn set_scan_status(
@@ -316,7 +295,7 @@ pub async fn set_scan_status(
     Ok(())
 }
 
-/// Record a completed scan: set `last_scan_at` and return status to `idle`.
+/// Record a completed scan: `last_scan_at` = now, status back to `idle`.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn record_scan_completed(
@@ -342,22 +321,11 @@ pub async fn record_scan_completed(
     Ok(())
 }
 
-/// Delete a library and every database row that references it or its media
-/// items, in FK order, inside one transaction.
-///
-/// Order matters — most item-scoped FKs are `ON DELETE RESTRICT`, with the
-/// documented CASCADE exceptions handling the rest:
-/// 1. `share_tokens` — both scopes RESTRICT on `libraries`/`media_items`.
-/// 2. `metadata_overrides` + `media_metadata` — RESTRICT on `media_item_id`.
-/// 3. `media_items` — CASCADE clears collection_items, media_item_genres,
-///    media_item_cast/crew, technical info + tracks, user_favorites,
-///    playback_state, subtitles, trickplay, downloads.
-/// 4. `tv_seasons` / `tv_shows` — library-scoped RESTRICT chains.
-/// 5. the library row — `media_items.library_id` / `tv_shows.library_id` are
-///    RESTRICT, so items and shows must go first. `user_libraries` CASCADE.
-///
-/// Artists, albums, genres and people are deliberately NOT deleted: they are
-/// name-keyed shared resources that may span libraries.
+/// Delete a library and every row under it, in FK order, inside one transaction:
+/// most item-scoped FKs are `ON DELETE RESTRICT`, so share tokens and metadata go
+/// first, then items (with their CASCADE children), then seasons/shows, then the
+/// library. Artists, albums, genres and people are shared name-keyed resources
+/// and deliberately survive.
 pub async fn delete_cascade(
     write_actor: &WriteActorHandle,
     id: LibraryId,
@@ -377,9 +345,6 @@ pub async fn delete_cascade(
 }
 
 /// Count all libraries (used by migration tests).
-///
-/// Compile-time checked against the `.sqlx` offline metadata — a `query!`
-/// (scalar) example alongside the `query_as!` struct mappings.
 pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row = sqlx::query!("SELECT COUNT(*) AS \"count!: i64\" FROM libraries")
         .fetch_one(pool)

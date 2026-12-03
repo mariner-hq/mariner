@@ -1,21 +1,16 @@
-//! Multiprovider ID registry.
+//! Polymorphic registry mapping `(entity_type, provider, provider_key)` to an
+//! internal entity id, so one show, person, or genre is recognised across TVDb
+//! and TMDb through shared remote ids instead of fuzzy name matching.
 //!
-//! A single polymorphic store mapping `(entity_type, provider, provider_key)`
-//! → an internal entity id. This is what lets the same show, person, or genre
-//! be recognised across TVDb and TMDb through shared remote ids (an IMDb id,
-//! a direct `tvdb_id`/`tmdb_id`), instead of fuzzy name matching.
-//!
-//! Reads use the pool directly (sqlx). All writes go through the WriteActor's
-//! generic commands (verify.sh guards against raw write SQL outside
-//! `write_actor.rs`).
+//! Reads use the pool directly; all writes go through the WriteActor.
 
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{CompanyId, GenreId, ItemId, PersonId, ProviderIdRowId, SeasonId, ShowId};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
 
-/// The kind of entity a provider-id row points at. Mirrors the `entity_type`
-/// CHECK constraint in `20260824000001_provider_ids.sql`.
+/// The entity kind a provider-id row points at; must match the `entity_type`
+/// CHECK constraint on the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProviderIdEntity {
     Movie,
@@ -41,26 +36,20 @@ impl ProviderIdEntity {
     }
 }
 
-/// A single row to insert/upsert into `provider_ids`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewProviderId {
     pub entity_type: ProviderIdEntity,
-    /// The internal entity id this row references — a uuid v7 id from
-    /// media_items / tv_shows / tv_seasons / people / genres / companies.
-    /// Music (artists/albums) has NO registry entity; the entity_type CHECK is
-    /// the source of truth. Bare `String` is a deliberate /030
-    /// exception: the column is polymorphic (it references whatever table
-    /// `entity_type` names), so a typed newtype cannot exist here — recorded in
-    ///
+    /// The internal entity id — deliberately a bare `String` because the column
+    /// is polymorphic (it references whichever table `entity_type` names), so no
+    /// typed newtype can exist. Music has no registry entity.
     pub entity_id: String,
-    /// e.g. `"tvdb"`, `"tmdb"`, `"imdb"`, `"eidr"`.
+    /// Provider source slug, e.g. `"tvdb"`, `"tmdb"`, `"imdb"`, `"eidr"`.
     pub provider: String,
-    /// The provider's key for this entity, canonical-scoped where the provider
-    /// has a per-media-type prefix (e.g. `"tvdb-tv-1396"`, `"imdb-tt0903747"`).
+    /// The provider's key, canonical-scoped where it uses a per-media-type
+    /// prefix (e.g. `"tvdb-tv-1396"`, `"imdb-tt0903747"`).
     pub provider_key: String,
 }
 
-/// A `provider_ids` row as read back from the database.
 #[derive(Debug, Clone, FromRow)]
 pub struct ProviderId {
     pub id: String,
@@ -77,15 +66,12 @@ struct EntityIdRow {
     entity_id: String,
 }
 
-/// Insert or update many provider-id rows through the WriteActor. Conflict is
-/// on `(entity_type, provider, provider_key)`; on a collision the row's
-/// `updated_at` is bumped (the id/entity binding is unchanged).
+/// Insert or update many rows, conflicting on
+/// `(entity_type, provider, provider_key)`; on a collision only `updated_at` is
+/// bumped, never the entity binding.
 ///
-/// Note (L8): this sends one `GenericUpsert` per row — the production
-/// enrichment path does NOT use it; `WriteActor::insert_entity_provider_ids`
-/// writes the same rows in one multi-row upsert inside the actor. This repo
-/// function exists for small/future external callers (manual tools, tests) and
-/// can move to a multi-row command if a hot caller ever appears.
+/// Sends one `GenericUpsert` per row: the enrichment path instead calls
+/// `WriteActor::insert_entity_provider_ids`, which does one multi-row upsert.
 pub async fn upsert_many(
     write_actor: &WriteActorHandle,
     rows: &[NewProviderId],
@@ -109,11 +95,10 @@ pub async fn upsert_many(
                     SqlValue::text(ProviderIdRowId::new().to_string()),
                     SqlValue::text(row.entity_type.as_str()),
                     SqlValue::text(row.entity_id.clone()),
-                    // Provider SOURCE names are normalized to lowercase at the
-                    // registry boundary (TVDb emits "IMDB"/"TheMovieDB.com",
-                    // TMDb emits "imdb"/"tmdb") so the same id bridges across
-                    // providers (D2). Keys are NOT normalized (EIDR ids are
-                    // case-significant).
+                    // Provider sources are lowercased here (TVDb emits "IMDB",
+                    // TMDb emits "imdb") so the same id bridges across providers;
+                    // keys are NOT normalized because EIDR ids are
+                    // case-significant.
                     SqlValue::text(row.provider.to_ascii_lowercase()),
                     SqlValue::text(row.provider_key.clone()),
                     SqlValue::integer(now),
@@ -128,7 +113,7 @@ pub async fn upsert_many(
     Ok(())
 }
 
-/// Resolve the internal entity id(s) bound to a specific provider key.
+/// Resolve the internal entity id(s) bound to one provider key.
 pub async fn find_entity_ids_by_key(
     pool: &SqlitePool,
     entity_type: ProviderIdEntity,
@@ -149,11 +134,9 @@ pub async fn find_entity_ids_by_key(
     Ok(rows.into_iter().map(|r| r.entity_id).collect())
 }
 
-/// Resolve the internal entity id(s) bound to any of several candidate
-/// `(provider, provider_key)` pairs — used to reconcile through shared remote
-/// ids (e.g. the same IMDb id seen coming from both TVDb and TMDb).
-///
-/// Pool-based variant (service/enrichment layer).
+/// Resolve entity ids for any of several candidate `(provider, provider_key)`
+/// pairs — used to reconcile through shared remote ids (the same IMDb id seen
+/// coming from both TVDb and TMDb).
 pub async fn find_entity_ids_by_keys(
     pool: &SqlitePool,
     entity_type: ProviderIdEntity,
@@ -162,9 +145,8 @@ pub async fn find_entity_ids_by_keys(
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    // `candidates` here are provider ids read from provider responses or our
-    // own registry — not HTTP-facing free text — so building the IN-list with
-    // binds is safe. This is a read query and is allowed to live in the repo.
+    // `candidates` come from provider responses or our own registry, not
+    // HTTP-facing free text, so the IN-list is bind-only.
     let mut builder = entity_id_keys_builder(entity_type, candidates);
     let rows: Vec<EntityIdRow> = builder
         .build_query_as()
@@ -174,9 +156,9 @@ pub async fn find_entity_ids_by_keys(
     Ok(rows.into_iter().map(|r| r.entity_id).collect())
 }
 
-/// Connection-based variant of [`find_entity_ids_by_keys`] — for the WriteActor,
-/// which owns a single `&mut SqliteConnection` and needs to reconcile before
-/// writing, on that same serial connection.
+/// Connection-based variant of [`find_entity_ids_by_keys`], for the WriteActor,
+/// which owns a single `&mut SqliteConnection` and reconciles before writing on
+/// that same serial connection.
 pub async fn find_entity_ids_by_keys_on(
     conn: &mut SqliteConnection,
     entity_type: ProviderIdEntity,
@@ -194,15 +176,10 @@ pub async fn find_entity_ids_by_keys_on(
     Ok(rows.into_iter().map(|r| r.entity_id).collect())
 }
 
-/// Build the `QueryBuilder` for the dynamic `SELECT entity_id, provider,
-/// provider_key... WHERE entity_type = ? AND (provider, provider_key) IN
-/// ((?, ?),...)`. The row-value IN keeps the expression-tree depth constant
-/// however many candidates are bound — the old per-candidate OR chain grew
-/// ~3 nodes per term, defeating the `idx_provider_ids_key` index and, for a
-/// big movie's 500-700 cast/crew/genre/company ids, exceeding SQLite's
-/// 1000-depth limit. Provider sources are lowercased for symmetry with the
-/// insert-side normalization; `ORDER BY entity_id` keeps the reuse pick
-/// deterministic when candidates match multiple rows.
+/// Builds the dynamic `(provider, provider_key) IN ((?, ?), …)` lookup. The
+/// row-value IN keeps expression-tree depth constant, where a per-candidate OR
+/// chain grew ~3 nodes per term — defeating `idx_provider_ids_key` and blowing
+/// SQLite's 1000-depth limit for a big item's 500-700 ids.
 fn entity_id_keys_builder(
     entity_type: ProviderIdEntity,
     candidates: &[(String, String)],
@@ -213,9 +190,8 @@ fn entity_id_keys_builder(
     builder.push_bind(entity_type.as_str());
     builder.push(" AND (provider, provider_key) IN ");
     builder.push_tuples(candidates, |mut b, (provider, key)| {
-        // Lowercased for symmetry with the insert-side normalization; the
-        // `ORDER BY` makes the reuse pick deterministic when candidates match
-        // multiple rows.
+        // Lowercased for symmetry with the insert side; the `ORDER BY` makes
+        // the reuse pick deterministic when candidates match multiple rows.
         b.push_bind(provider.to_ascii_lowercase());
         b.push_bind(key);
     });
@@ -223,11 +199,9 @@ fn entity_id_keys_builder(
     builder
 }
 
-/// Batched variant of [`find_entity_ids_by_keys_on`] for the WriteActor's
-/// id-first reconcile: ONE query covering every candidate across a whole
-/// batch of members (cast + crew + genres + companies), returning a
-/// `(provider, provider_key) → entity_id` map. Per-member OR-chain lookups
-/// become one index-backed query per item.
+/// Batched variant of [`find_entity_ids_by_keys_on`] returning a
+/// `(provider, provider_key) → entity_id` map, so the WriteActor's whole member
+/// batch (cast + crew + genres + companies) is one index-backed query.
 pub async fn find_entity_ids_with_keys_on(
     conn: &mut SqliteConnection,
     entity_type: ProviderIdEntity,
@@ -248,7 +222,7 @@ pub async fn find_entity_ids_with_keys_on(
         .collect())
 }
 
-/// All provider-id rows for one entity (e.g. to display provenance).
+/// All provider-id rows for one entity, ordered for stable provenance display.
 pub async fn find_ids_for_entity(
     pool: &SqlitePool,
     entity_type: ProviderIdEntity,
@@ -266,10 +240,8 @@ pub async fn find_ids_for_entity(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Remove every provider-id row for an entity. Called by the WriteActor delete
-/// handlers (media_items / tv_shows / tv_seasons / people / genres /
-/// companies) — the polymorphic-FK cleanup invariant for `provider_ids` (it
-/// has no SQL FK). Music (artists/albums) has no registry entity.
+/// Remove every provider-id row for an entity — the cleanup invariant for this
+/// table, which has no SQL FK. Called by the WriteActor's delete handlers.
 pub async fn delete_for_entity(
     write_actor: &WriteActorHandle,
     entity_type: ProviderIdEntity,
@@ -290,8 +262,8 @@ pub async fn delete_for_entity(
     Ok(())
 }
 
-/// Convenience converters from the typed domain ids so call sites stay tidy
-/// (the registry stores a plain string because the column is polymorphic).
+/// Typed-id → string converters; the registry stores a plain string because the
+/// column is polymorphic.
 pub fn item_ref(id: &ItemId) -> String {
     id.to_string()
 }

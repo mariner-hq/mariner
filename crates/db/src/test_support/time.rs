@@ -1,8 +1,5 @@
-// ---------------------------------------------------------------------------
-/// Return the current Unix time in seconds.
-///
-/// In tests this is infallible — `SystemTime::now` always returns a time
-/// after `UNIX_EPOCH` on any modern host.
+// `SystemTime::now` is always after the epoch on a modern host, so this cannot
+// fail in tests.
 pub fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

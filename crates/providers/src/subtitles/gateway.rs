@@ -8,12 +8,9 @@ use super::traits::SubtitleProvider;
 use super::types::{SubtitleCandidate, SubtitleQuery};
 use crate::pacing::RateLimiter;
 
-/// The subtitle provider gateway: an ordered list of providers with
-/// per-provider pacing.
-///
-/// Search is user-driven — it returns a ranked list across all providers (a
-/// provider that yields nothing falls through; a hard failure aborts), never
-/// an auto-selected match. Download dispatches to the candidate's provider.
+/// The subtitle provider gateway: providers in priority order with per-provider
+/// pacing. Search is user-driven and returns a ranked union across providers,
+/// never an auto-selected match; download dispatches to the candidate's provider.
 #[derive(Clone, Default)]
 pub struct SubtitleGateway {
     providers: Vec<Arc<dyn SubtitleProvider>>,
@@ -21,13 +18,11 @@ pub struct SubtitleGateway {
 }
 
 impl SubtitleGateway {
-    /// An empty gateway (no providers configured — search returns
-    /// [`SubtitleGatewayError::NoProvider`]).
+    /// An empty gateway; search returns [`SubtitleGatewayError::NoProvider`].
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Register the providers, in priority order.
     pub fn with_providers(mut self, providers: Vec<Arc<dyn SubtitleProvider>>) -> Self {
         for p in &providers {
             if let Some(limit) = p.rate_limit() {
@@ -40,12 +35,10 @@ impl SubtitleGateway {
         self
     }
 
-    /// Whether any provider is configured.
     pub fn is_empty(&self) -> bool {
         self.providers.is_empty()
     }
 
-    /// The configured provider names, in order.
     pub fn provider_names(&self) -> Vec<String> {
         self.providers.iter().map(|p| p.name().to_owned()).collect()
     }
@@ -56,13 +49,10 @@ impl SubtitleGateway {
         }
     }
 
-    /// Search every provider, returning the union of candidates (deduped by
-    /// provider + file id, preserving first-seen order). Providers are queried
-    /// **concurrently** — each is independently paced — so the search latency
-    /// is the slowest provider, not the sum. Falls through on `NotFound`. A
-    /// hard failure in one provider is logged and skipped when another provider
-    /// returns results (fail-open to the union); only when every provider fails
-    /// without results is the error surfaced.
+    /// Search every provider concurrently, each independently paced, and return
+    /// the deduped union in first-seen order. `NotFound` falls through, and a hard
+    /// failure in one provider is logged and masked by any other provider's
+    /// results; the error surfaces only when every provider failed without results.
     pub async fn search(
         &self,
         query: &SubtitleQuery,
@@ -91,9 +81,8 @@ impl SubtitleGateway {
                 }
             }
         }
-        // Order-preserving dedupe by (provider, file id). A plain `dedup_by`
-        // only removes *adjacent* duplicates, and sorting first would destroy
-        // the provider-ranked order the caller may rely on.
+        // Order-preserving dedupe by (provider, file id): `dedup_by` only removes
+        // adjacent duplicates, and sorting would destroy the provider-ranked order.
         let mut seen: std::collections::HashSet<(String, String)> =
             std::collections::HashSet::new();
         candidates.retain(|c| seen.insert((c.provider.clone(), c.provider_file_id.clone())));
@@ -106,7 +95,6 @@ impl SubtitleGateway {
         Ok(candidates)
     }
 
-    /// Download the bytes for a candidate, through its owning provider.
     pub async fn download(
         &self,
         candidate: &SubtitleCandidate,

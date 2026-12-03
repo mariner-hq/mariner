@@ -1,7 +1,5 @@
-//! Rate-limiting via a token-bucket backed by a [`tokio::sync::Semaphore`].
-//!
-//! A background task refills permits at the configured rate so that callers
-//! can cooperatively pace requests.
+//! Token-bucket rate limiting: a background task refills a
+//! [`tokio::sync::Semaphore`]'s permits at the configured rate.
 
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -9,17 +7,13 @@ use tokio::sync::Semaphore;
 use crate::traits::RateLimit;
 
 /// A token-bucket rate limiter that enforces a per-provider request rate.
-///
-/// Spawns a background tokio task that refills permits at a steady interval.
-/// Callers call [`acquire`](RateLimiter::acquire) to wait for a permit.
+/// Callers wait for a permit with [`acquire`](RateLimiter::acquire).
 pub struct RateLimiter {
     semaphore: Arc<Semaphore>,
     max_permits: usize,
 }
 
 impl RateLimiter {
-    /// Create a new rate limiter from a [`RateLimit`] configuration.
-    ///
     /// The background refill task runs for the lifetime of the limiter.
     pub fn new(limit: &RateLimit) -> Self {
         let max_permits = limit.requests as usize;
@@ -46,13 +40,9 @@ impl RateLimiter {
     }
 
     /// Wait until a permit is available, then consume it.
-    ///
-    /// This is cooperative — callers that hold a permit for too long
-    /// reduce the effective rate for other callers.
     pub async fn acquire(&self) {
-        // Safety: the semaphore is owned by this RateLimiter and never
-        // explicitly closed. If the Arc is dropped (only possible when the
-        // background refill task also terminates), we simply skip pacing.
+        // The semaphore is owned by this limiter and never closed, so an error
+        // means the refill task is gone: skip pacing rather than block forever.
         if let Ok(permit) = self.semaphore.acquire().await {
             permit.forget();
         }
@@ -63,10 +53,6 @@ impl RateLimiter {
         self.max_permits
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -81,7 +67,6 @@ mod tests {
             source: "test",
         };
         let limiter = RateLimiter::new(&limit);
-        // First 5 acquires should not block
         for _ in 0..5 {
             limiter.acquire().await;
         }

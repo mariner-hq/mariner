@@ -53,7 +53,6 @@ async fn expired_session_returns_none() {
 
     let token = uuid::Uuid::new_v4().to_string();
 
-    // Create a session that expired 1 second ago.
     insert(
         &db.handle,
         &NewSession {
@@ -98,11 +97,9 @@ async fn activate_pin_override_ties_override_to_session_expiry() {
     .await
     .expect("insert session");
 
-    // Fresh sessions have no override.
     let fresh = find_by_token(&db.pool, &token).await.expect("find");
     assert_eq!(fresh.unwrap().pin_override_expires_at, None);
 
-    // Activating sets the override to the session's own expiry.
     let override_expiry = activate_pin_override(&db.pool, &db.handle, &token)
         .await
         .expect("activate");
@@ -218,9 +215,7 @@ async fn delete_expired_cleans_up() {
     let removed = delete_expired(&db.handle).await.expect("delete_expired");
     assert_eq!(removed, 1, "should remove exactly one expired session");
 
-    // Active should still exist.
     assert!(find_by_token(&db.pool, &active).await.unwrap().is_some());
-    // Expired should be gone.
     assert!(find_by_token(&db.pool, &expired).await.unwrap().is_none());
 }
 

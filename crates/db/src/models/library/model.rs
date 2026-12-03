@@ -1,11 +1,10 @@
-//! Data types for libraries; the repository lives in the sibling [`repo`]
-//! module.
+//! Library data types; the repository lives in the sibling [`repo`] module.
 
 use crate::LibraryId;
 
 pub use mariner_types::LibraryType;
 
-/// Bridge `ScanStatus` to/from SQLite TEXT via its string representation.
+/// Bridge `ScanStatus` to/from SQLite TEXT.
 impl sqlx::Type<sqlx::Sqlite> for ScanStatus {
     fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
         <String as sqlx::Type<sqlx::Sqlite>>::type_info()
@@ -25,19 +24,16 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for ScanStatus {
     }
 }
 
-/// Persisted scan lifecycle state for a library. Written by the scan
-/// orchestrator; read by the libraries list so live status survives SSE
-/// reconnects (the SSE stream is live-only).
+/// Persisted scan state, written by the scan orchestrator and read by the
+/// libraries list so status survives SSE reconnects (the stream is live-only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScanStatus {
-    /// No scan is running for this library.
     Idle,
     /// A scan pipeline (walk → probe → enrich → trickplay) is in progress.
     Scanning,
 }
 
 impl ScanStatus {
-    /// Return the SQL-compatible string representation.
     pub fn as_str(&self) -> &'static str {
         match self {
             ScanStatus::Idle => "idle",
@@ -46,7 +42,7 @@ impl ScanStatus {
     }
 }
 
-/// Bridge `PipelineStatus` to/from SQLite TEXT via its string representation.
+/// Bridge `PipelineStatus` to/from SQLite TEXT.
 impl sqlx::Type<sqlx::Sqlite> for PipelineStatus {
     fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
         <String as sqlx::Type<sqlx::Sqlite>>::type_info()
@@ -67,12 +63,10 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for PipelineStatus {
     }
 }
 
-/// Background-pipeline lifecycle for one pool (enrichment / probe).
+/// Background-pipeline lifecycle for one pool.
 ///
-/// `idle` — no run started (never run, or reset after a crash).
-/// `running` — a run is in flight; the pool owns completion.
-/// `done` — the last run completed; `enrichment_*`/`probe_*` counters hold
-/// its final values (mirrors `last_scan_at` semantics).
+/// `idle` covers never-run and reset-after-crash; `done` means the last run
+/// finished and its counters hold final values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PipelineStatus {
     Idle,
@@ -81,7 +75,6 @@ pub enum PipelineStatus {
 }
 
 impl PipelineStatus {
-    /// Return the SQL-compatible string representation.
     pub fn as_str(self) -> &'static str {
         match self {
             PipelineStatus::Idle => "idle",
@@ -91,40 +84,32 @@ impl PipelineStatus {
     }
 }
 
-/// A named media root (e.g. "Movies", "TV Shows", "Music").
-/// One row per configured folder.
-/// Names are unique — they serve as the human-facing identifier in the UI.
+/// A named media root; the name is unique and serves as the human-facing
+/// identifier in the UI.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Library {
     pub id: LibraryId,
     pub name: String,
     pub r#type: LibraryType,
-    /// Root folder of this library on the server filesystem. Empty string
-    /// means "unset" (pre-1.0 rows); the service rejects empty paths on
-    /// create/update.
+    /// Root folder on the server; the empty string means "unset", and the
+    /// service rejects empty paths on create/update.
     pub path: String,
-    /// Whether trickplay sprite generation is enabled for this library.
-    /// Defaults to `true` — admins can disable per-library via DB.
+    /// Whether trickplay sprite generation is enabled; defaults to `true`.
     pub trickplay_enabled: bool,
-    /// Unix seconds of the last completed scan, or `None` if never scanned.
+    /// Unix seconds of the last completed scan, `None` if never scanned.
     pub last_scan_at: Option<i64>,
     pub scan_status: ScanStatus,
-    /// Background enrichment lifecycle: `idle` | `running` | `done`.
-    /// Persisted so the admin cards converge without SSE (Step 5 of
-    /// docs/plans/scan-pipeline-status.md).
+    /// Persisted enrichment lifecycle, so admin cards converge without SSE.
     pub enrichment_status: PipelineStatus,
-    /// Final counters of the last completed enrichment run (item-only —
-    /// show tasks gate completion via the in-pool `pending_shows` counter,
-    /// never these fields).
+    /// Final counters of the last completed enrichment run (item-only — show
+    /// tasks gate completion via the in-pool `pending_shows` counter).
     pub enrichment_done: i64,
     pub enrichment_total: i64,
     pub enrichment_failed: i64,
-    /// Final episodes-written count of the last completed enrichment run — the
-    /// real signal for show-first (TV) runs, whose item counters stay 0 (D7).
+    /// Episodes written by the last enrichment run — the real signal for
+    /// show-first (TV) runs, whose item counters stay 0.
     pub enrichment_episodes_written: i64,
-    /// Background probe lifecycle: `idle` | `running` | `done`.
     pub probe_status: PipelineStatus,
-    /// Final counters of the last completed probe run.
     pub probe_done: i64,
     pub probe_total: i64,
     pub probe_failed: i64,
@@ -132,14 +117,11 @@ pub struct Library {
     pub updated_at: i64,
 }
 
-/// Fields needed to create a new library row.
 #[derive(Debug, Clone)]
 pub struct NewLibrary {
     pub name: String,
     pub r#type: LibraryType,
-    /// Root folder of this library on the server filesystem.
     pub path: String,
-    /// Whether trickplay sprite generation is enabled for this library.
     pub trickplay_enabled: bool,
     pub created_at: i64,
     pub updated_at: i64,

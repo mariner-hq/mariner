@@ -1,9 +1,7 @@
-//! Plain shared data for the Mariner workspace: entity identifiers, shared
-//! enums, the content-rating vocabulary, and persisted/interchange structs.
-//!
-//! No I/O and no logic beyond constructors that enforce an invariant. The
-//! `sqlx` feature adds the SQLite conversions the database crate needs; it is
-//! off everywhere else.
+//! Plain shared data for the workspace: entity identifiers, shared enums, the
+//! content-rating vocabulary and persisted/interchange structs. No I/O and no
+//! logic beyond constructors that enforce an invariant; the `sqlx` feature adds
+//! the SQLite conversions.
 
 #![cfg_attr(test, allow(clippy::panic))]
 use thiserror::Error;
@@ -44,14 +42,11 @@ pub use theme_contract::{ThemeContract, ThemeLimits, contract, default_theme_id}
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum TypeError {
-    /// The provided string is not a valid UUID identifier.
-    ///
-    /// The stored value is truncated to 100 characters to bound error
-    /// message sizes from path parameters or request bodies.
+    /// Truncated to 100 characters so error messages from request bodies stay
+    /// bounded.
     #[error("not a valid UUID identifier: {0}")]
     InvalidId(String),
 
-    /// The provided library type string is invalid.
     #[error("invalid library type: {0}")]
     InvalidLibraryType(String),
 }

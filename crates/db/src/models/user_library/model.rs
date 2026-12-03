@@ -1,11 +1,8 @@
-//! Per-user library access link table.
-//!
-//! Admins see all libraries; standard users only see libraries listed here.
-//! Default-deny: new non-admin accounts have zero rows.
+//! Per-user library access link table: admins see all libraries, standard users
+//! only those listed here, and new non-admin accounts start with zero rows.
 
 use crate::{LibraryId, UserId};
 
-/// A row in the `user_libraries` link table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserLibrary {
     pub user_id: UserId,

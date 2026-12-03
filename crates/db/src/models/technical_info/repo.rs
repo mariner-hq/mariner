@@ -5,16 +5,9 @@ use mariner_types::ProbedTechnicalInfo;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
-/// Store a probed file's technical data for a media item.
-///
-/// Writes the summary row into `media_technical_info` (upsert on
-/// `media_item_id` — re-probing updates the existing row, preserving its
-/// `created_at`) and replaces the audio/subtitle track rows for the item, so
-/// re-probing never duplicates rows. All writes happen in a single
-/// transaction — a partial failure rolls back the whole probe result.
-///
-/// `probed` is the output of [`mariner_media::probe::probe_file`] (or a parsed
-/// fixture in tests).
+/// Store a probed file's technical data: upsert the summary row on
+/// `media_item_id` (preserving `created_at`) and replace the audio/subtitle track
+/// rows, all in one transaction so a partial failure rolls back everything.
 // Used by the api crate's tests via the test-utils feature.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn store_probe_result(
@@ -45,11 +38,8 @@ pub async fn store_probe_result(
         .ok_or_else(|| ModelError::MediaItemNotFound(media_item_id.to_string()))
 }
 
-/// Find the summary technical row for a media item, if one has been probed.
-///
-/// Absence is a normal state (the item has not been probed yet) — not an
-/// error, matching the cache-lookup convention of `media_metadata`'s
-/// `find_optional_by_media_item_id`.
+/// The summary technical row for a media item, if probed. Absence is normal (the
+/// item has not been probed yet), matching the metadata cache-lookup convention.
 pub async fn find_optional_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -68,14 +58,9 @@ pub async fn find_optional_by_media_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Load the summary technical rows for many media items in one query, keyed
-/// by item.
-///
-/// Batched counterpart of [`find_optional_by_media_item_id`] — the marker
-/// pipeline reads a whole season's technical rows without issuing one query
-/// per episode. Items that have not been probed are simply absent from the
-/// returned map (absence still means "no probe", not an error). Returns an
-/// empty map when `media_item_ids` is empty — no query is executed.
+/// The summary rows for many items in one query, keyed by item — the marker
+/// pipeline reads a whole season without one query per episode; unprobed items
+/// are simply absent. Empty input skips the query.
 pub async fn find_for_items_batch(
     pool: &SqlitePool,
     media_item_ids: &[ItemId],
@@ -84,8 +69,8 @@ pub async fn find_for_items_batch(
         return Ok(HashMap::new());
     }
 
-    // SQLite's default host-parameter limit is 999; chunk well below it so a
-    // large season batch cannot fail with "too many SQL variables".
+    // SQLite's default host-parameter limit is 999; chunk below it so a season
+    // batch cannot fail with "too many SQL variables".
     const CHUNK: usize = 500;
     let mut by_item = HashMap::with_capacity(media_item_ids.len());
     for chunk in media_item_ids.chunks(CHUNK) {

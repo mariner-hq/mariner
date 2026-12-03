@@ -1,7 +1,6 @@
-//! Theme package vocabulary shared by the database, API, and web contract.
-//!
-//! These are interchange/persisted types: `themes.manifest_json` stores
-//! `ThemeManifest` verbatim, and the boot payload is `ResolvedTheme`.
+//! Theme package vocabulary shared by the database, API and web contract.
+//! `themes.manifest_json` stores `ThemeManifest` verbatim and the boot payload is
+//! `ResolvedTheme`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -30,8 +29,8 @@ pub struct ThemeManifest {
     pub css: Option<String>,
 }
 
-/// The closed layout vocabulary. The enums make an invalid token a parse
-/// error instead of a runtime string check.
+/// The closed layout vocabulary: an invalid token is a parse error rather than a
+/// runtime string check.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum NavRole {
@@ -152,9 +151,8 @@ impl Default for ThemeLayout {
     }
 }
 
-/// A partial layout, exactly as a package authors it. Missing roles inherit
-/// from the parent package (or the defaults), which is what the client
-/// resolver previews.
+/// A partial layout, exactly as a package authors it. Missing roles inherit from
+/// the parent package or the defaults.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThemeLayoutPatch {
@@ -239,8 +237,8 @@ impl Default for ThemeCapabilities {
     }
 }
 
-/// A package after `extends` has been resolved: concrete tokens, layout, and
-/// capabilities. This is what the boot payload and the client consume.
+/// A package after `extends` is resolved: concrete tokens, layout and
+/// capabilities, as the boot payload consumes it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedTheme {

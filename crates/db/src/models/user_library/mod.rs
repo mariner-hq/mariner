@@ -1,4 +1,4 @@
-//! User-library access model and repository.
+//! User-library access: model and repository.
 
 mod model;
 mod repo;

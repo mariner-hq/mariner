@@ -1,5 +1,3 @@
-//! WriteActor handlers — batch.
-
 use super::*;
 
 impl WriteActor {

@@ -14,8 +14,8 @@ pub async fn ping(pool: &SqlitePool) -> Result<(), ModelError> {
     Ok(())
 }
 
-/// Run SQLite's fast integrity check. Called once at startup before serving;
-/// a non-`ok` result means the database is not safe to serve.
+/// Called once at startup before serving; a non-`ok` result means the database
+/// is not safe to serve.
 pub async fn quick_check(pool: &SqlitePool) -> Result<(), ModelError> {
     let row: (String,) = sqlx::query_as("PRAGMA quick_check")
         .fetch_one(pool)
@@ -30,8 +30,8 @@ pub async fn quick_check(pool: &SqlitePool) -> Result<(), ModelError> {
     Ok(())
 }
 
-/// Checkpoint and truncate the WAL. Called during graceful shutdown after the
-/// job queue has drained so the next boot starts from a compact WAL.
+/// Called during graceful shutdown after the job queue has drained, so the next
+/// boot starts from a compact WAL.
 pub async fn checkpoint_wal(pool: &SqlitePool) -> Result<(), ModelError> {
     sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
         .execute(pool)

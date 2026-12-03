@@ -51,10 +51,9 @@ pub async fn find_companies_for_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Companies attached to a show — aggregated from its episodes (the write path
-/// attaches a show's companies to each matched episode, same convention as
-/// genres/cast; there are no show-level join tables). Distinct companies,
-/// ordered by name.
+/// Companies attached to a show, aggregated from its episodes: the write path
+/// attaches companies per episode (as genres and cast do), and there are no
+/// show-level join tables. Distinct companies, ordered by name.
 pub async fn find_companies_for_show(
     pool: &SqlitePool,
     show_id: ShowId,
@@ -73,11 +72,9 @@ pub async fn find_companies_for_show(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Batch-fetch companies for multiple media items in a single JOIN query.
-///
-/// Returns a map from `media_item_id` → `Vec<Company>` (ordered by name).
-/// Items with no companies are omitted from the map — callers should treat a
-/// missing key as an empty company list.
+/// Batch-fetch companies for multiple media items in one JOIN query, as a map
+/// from `media_item_id` to companies ordered by name. Items with no companies
+/// are omitted, so treat a missing key as an empty list.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_companies_for_items_batch(
     pool: &SqlitePool,
@@ -133,13 +130,11 @@ pub async fn find_companies_for_items_batch(
     Ok(map)
 }
 
-/// Delete a company by its id.
+/// Delete a company by its id; idempotent, so a missing company is still `Ok`.
 ///
-/// Company tags in `media_item_companies` are cascade-deleted automatically
-/// (ON DELETE CASCADE on the FK). The `companies` row itself is removed, and
-/// the company's `provider_ids` rows are cleaned up through the registry
-/// (polymorphic FK — no SQL-level cascade). This is idempotent — deleting a
-/// nonexistent company returns `Ok()`.
+/// Company tags cascade via `ON DELETE CASCADE`. The `provider_ids` rows are
+/// cleaned up explicitly because that registry uses a polymorphic FK with no
+/// SQL-level cascade.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: CompanyId) -> Result<(), ModelError> {

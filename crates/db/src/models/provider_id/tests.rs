@@ -1,7 +1,5 @@
-//! Tests for the multiprovider id registry (`provider_ids`).
-//!
-//! Covers the write-actor-backed upsert, the read-side resolution helpers, the
-//! delete-for-entity cleanup invariant, and the polymorphic-entity mapping.
+//! Tests for the provider-id registry: the write-actor upsert, read-side
+//! resolution, delete-for-entity cleanup, and the polymorphic entity mapping.
 
 use super::*;
 use crate::ProviderIdRowId;
@@ -30,13 +28,12 @@ async fn upsert_then_resolve_by_key_roundtrips() {
         .expect("resolve");
     assert_eq!(ids, vec![entity.clone()]);
 
-    // A different key must not match.
     let ids = find_entity_ids_by_key(&db.pool, ProviderIdEntity::Show, "tvdb", "tvdb-tv-9999")
         .await
         .expect("resolve");
     assert!(ids.is_empty());
 
-    // A different entity type must not match (polymorphic discipline).
+    // A different entity type must not match.
     let ids = find_entity_ids_by_key(&db.pool, ProviderIdEntity::Person, "tvdb", "tvdb-tv-1396")
         .await
         .expect("resolve");
@@ -48,8 +45,8 @@ async fn upsert_is_idempotent_on_provider_key() {
     let db = test_support::test_db().await;
     let entity = ProviderIdRowId::new().to_string();
 
-    // Insert the same (provider, key) twice — the UNIQUE(entity_type, provider,
-    // key) conflict must be absorbed by the upsert, not error.
+    // The UNIQUE(entity_type, provider, key) conflict must be absorbed by the
+    // upsert, not surfaced as an error.
     upsert_many(&db.handle, &[sample_row(&entity, "imdb", "tt0903747")])
         .await
         .expect("first upsert");
@@ -79,8 +76,8 @@ async fn resolve_through_shared_remote_id_reconciles_entities() {
     .await
     .expect("upsert");
 
-    // A second entity that only shares the IMDb id (its own tvdb id differs)
-    // must resolve back to the first via the shared id.
+    // A second set of candidates that only shares the IMDb id (its own tvdb id
+    // differs) must still resolve back to the first entity.
     let candidates = vec![
         ("imdb".to_owned(), "tt0903747".to_owned()),
         ("tmdb".to_owned(), "tmdb-tv-1396".to_owned()),
@@ -94,18 +91,15 @@ async fn resolve_through_shared_remote_id_reconciles_entities() {
     );
 }
 
-/// H1 regression: provider source names are case-normalized at the registry
-/// boundary — TVDb emits `"IMDB"`/`"TheMovieDB.com"` while TMDb emits
-/// `"imdb"`/`"tmdb"`. Seeding with the uppercase label must resolve through
-/// the lowercase one (the D2 IMDb-first bridge) and vice versa, in both the
-/// single-key and batched OR-chain lookups.
+/// Provider sources are case-normalized at the registry boundary — TVDb emits
+/// `"IMDB"`, TMDb emits `"imdb"` — so either spelling must resolve the same
+/// row, in both the single-key and batched lookups.
 #[tokio::test]
 async fn provider_source_names_are_case_insensitive_at_the_registry_boundary() {
     let db = test_support::test_db().await;
     let entity = ProviderIdRowId::new().to_string();
 
-    // TVDb-style emission: uppercase source names (the real TVDb payload uses
-    // "IMDB" / "TheMovieDB.com").
+    // TVDb-style emission: uppercase source names.
     upsert_many(
         &db.handle,
         &[
@@ -116,7 +110,6 @@ async fn provider_source_names_are_case_insensitive_at_the_registry_boundary() {
     .await
     .expect("upsert with uppercase sources");
 
-    // TMDb-style lookup: lowercase "imdb" must resolve the TVDb-emitted row.
     let ids = find_entity_ids_by_key(&db.pool, ProviderIdEntity::Show, "imdb", "tt0903747")
         .await
         .expect("resolve imdb");
@@ -140,7 +133,7 @@ async fn provider_source_names_are_case_insensitive_at_the_registry_boundary() {
         "imdb-seeded row must resolve via 'IMDB'"
     );
 
-    // The batched OR-chain builder lowercases candidates too.
+    // The batched lookup lowercases candidates too.
     let candidates = vec![("IMDB".to_owned(), "tt0903747".to_owned())];
     let ids = find_entity_ids_by_keys(&db.pool, ProviderIdEntity::Show, &candidates)
         .await
@@ -151,19 +144,16 @@ async fn provider_source_names_are_case_insensitive_at_the_registry_boundary() {
     );
 }
 
-/// Issue 8 regression: the multi-candidate lookup must use a row-value IN.
-/// The old per-candidate OR chain built a left-deep expression tree that both
-/// defeated the `idx_provider_ids_key` index and exceeded SQLite's 1000-depth
-/// limit for the WriteActor's id-first reconcile (500-700 cast/crew/genre/
-/// company ids for a big movie in ONE query) — aborting enrichment. 450
-/// candidates must resolve without error and return exactly the matches.
+/// The multi-candidate lookup must use a row-value IN: a per-candidate OR chain
+/// defeated `idx_provider_ids_key` and exceeded SQLite's 1000-depth limit for a
+/// big item's 500-700 cast/crew/genre/company ids in one query. 450 candidates
+/// must resolve without error and return exactly the matches.
 #[tokio::test]
 async fn multi_candidate_lookup_handles_450_pairs_without_expression_tree_error() {
     let db = test_support::test_db().await;
     let entity_a = ProviderIdRowId::new().to_string();
     let entity_b = ProviderIdRowId::new().to_string();
 
-    // Seed a few matching rows first, then query with 450 candidates.
     upsert_many(
         &db.handle,
         &[
@@ -177,8 +167,8 @@ async fn multi_candidate_lookup_handles_450_pairs_without_expression_tree_error(
     let mut candidates: Vec<(String, String)> = (0..448)
         .map(|i| (format!("provider-{i}"), format!("key-{i}")))
         .collect();
-    // Two of the 450 must match; the rest are noise. The uppercase source
-    // name also exercises the insert-side lowercase normalization.
+    // Two of the 450 match; the uppercase source also exercises the insert-side
+    // lowercasing.
     candidates.push(("IMDB".to_owned(), "tt0903747".to_owned()));
     candidates.push(("tmdb".to_owned(), "tmdb-tv-1396".to_owned()));
     assert_eq!(candidates.len(), 450);
@@ -194,8 +184,7 @@ async fn multi_candidate_lookup_handles_450_pairs_without_expression_tree_error(
     assert!(ids.contains(&entity_a));
     assert!(ids.contains(&entity_b));
 
-    // The WriteActor's connection-based batched variant shares the same
-    // builder and must behave identically.
+    // The WriteActor's connection-based variant shares the same builder.
     let mut conn = db.pool.acquire().await.expect("acquire connection");
     let map = find_entity_ids_with_keys_on(&mut conn, ProviderIdEntity::Show, &candidates)
         .await

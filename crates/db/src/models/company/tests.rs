@@ -13,8 +13,8 @@ fn now() -> i64 {
 
 static NEXT_ITEM_ID: AtomicU64 = AtomicU64::new(0);
 
-/// Helper: insert a media item in a temporary library and return its id.
-/// Actor-backed (via `media_item::insert`) so no raw SQL is needed.
+/// Insert a media item in a temporary library via the actor (no raw SQL) and
+/// return its id.
 async fn insert_test_media_item(handle: &crate::write_actor::WriteActorHandle, t: i64) -> ItemId {
     let lib = test_support::seed_library(
         handle,

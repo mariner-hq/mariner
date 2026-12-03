@@ -1,10 +1,8 @@
-//! Data types for collections; the repository lives in the sibling [`repo`]
-//! module.
+//! Collection data types; the repository lives in the sibling [`repo`] module.
 
 use crate::models::error::ModelError;
 use crate::{CollectionId, CollectionItemId, ItemId, ShowId, UserId};
 
-/// A user-owned collection (playlist) of media items.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Collection {
     pub id: CollectionId,
@@ -14,12 +12,8 @@ pub struct Collection {
     pub updated_at: i64,
 }
 
-/// Fields needed to create a new collection row.
-///
-/// Fields are private and the only construction path is
-/// [`NewCollection::builder`], which requires every field and rejects an empty
-/// `name`. The repository layer reads fields through the `pub` accessors
-/// below.
+/// Fields are private: the only construction path is [`NewCollection::builder`],
+/// which requires every field and rejects an empty name.
 #[derive(Debug, Clone)]
 pub struct NewCollection {
     name: String,
@@ -29,12 +23,10 @@ pub struct NewCollection {
 }
 
 impl NewCollection {
-    /// Start building a new collection.
     pub fn builder() -> NewCollectionBuilder {
         NewCollectionBuilder::default()
     }
 
-    // Accessors used by the repository layer when binding INSERT parameters.
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -49,10 +41,8 @@ impl NewCollection {
     }
 }
 
-/// Builder for [`NewCollection`].
-///
-/// All four fields must be set before [`build`](Self::build) succeeds, and
-/// `name` must not be empty.
+/// Builder for [`NewCollection`]; all four fields are required and `name` must
+/// not be blank.
 #[derive(Debug, Clone, Default)]
 pub struct NewCollectionBuilder {
     name: Option<String>,
@@ -79,7 +69,6 @@ impl NewCollectionBuilder {
         self
     }
 
-    /// Build the collection, rejecting missing fields and an empty name.
     pub fn build(self) -> Result<NewCollection, ModelError> {
         let name = self
             .name
@@ -102,9 +91,9 @@ impl NewCollectionBuilder {
     }
 }
 
-/// A single membership row linking a media item **or** a TV show to a
-/// collection. Exactly one of `media_item_id` / `show_id` is set (schema
-/// CHECK) — shows are members as a unit, never as episodes.
+/// A membership row linking a media item **or** a TV show to a collection.
+/// Exactly one of the two ids is set (schema CHECK) — shows join as a unit,
+/// never as episodes.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct CollectionItem {
     pub id: CollectionItemId,
@@ -114,7 +103,6 @@ pub struct CollectionItem {
     pub created_at: i64,
 }
 
-/// Fields needed to add a membership (media item or show) to a collection.
 #[derive(Debug, Clone)]
 pub struct NewCollectionItem {
     pub collection_id: CollectionId,

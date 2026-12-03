@@ -2,21 +2,18 @@
 
 use super::*;
 
-/// Upper bound on a persisted chapter title. ffprobe's `tags.title` is
-/// attacker-controlled file metadata; capping it keeps a hostile file from
-/// bloating the DB and every markers response.
+/// ffprobe's `tags.title` is attacker-controlled file metadata; capping it keeps
+/// a hostile file from bloating the DB and every markers response.
 const MAX_CHAPTER_TITLE_CHARS: usize = 512;
 
-/// Cap a chapter title at [`MAX_CHAPTER_TITLE_CHARS`] characters (not bytes,
-/// so a multibyte title is never sliced mid-character).
+/// Chars, not bytes, so a multibyte title is never sliced mid-character.
 fn capped_chapter_title(title: Option<&str>) -> Option<String> {
     title.map(|title| title.chars().take(MAX_CHAPTER_TITLE_CHARS).collect())
 }
 
 impl WriteActor {
-    /// Replace the item's `embedded` markers from a probe result: every chapter
-    /// becomes a `chapter` row; chapters whose title classifies (D-3) also
-    /// yield an `intro`/`credits` row pointing back at their chapter row.
+    /// Every chapter becomes a `chapter` row, and chapters whose title
+    /// classifies also yield an `intro`/`credits` row pointing back at it.
     pub(super) async fn execute_replace_embedded_markers(
         &mut self,
         item_id: &ItemId,
@@ -75,8 +72,7 @@ impl WriteActor {
         }
         Ok(())
     }
-    /// Replace one (item, kind, source) marker layer with the given rows
-    /// (D-2). Deletes that layer's rows of the kind, then inserts `markers`.
+    /// Delete that layer's rows of the kind, then insert `markers`.
     pub(super) async fn execute_replace_markers(
         &mut self,
         item_id: ItemId,
@@ -119,8 +115,6 @@ impl WriteActor {
         }
         Ok(())
     }
-    /// Delete every `manual` row of the kind — restoring the automatic
-    /// (embedded/detection) markers without touching them (D-2).
     pub(super) async fn execute_clear_manual_markers(
         &mut self,
         item_id: ItemId,
@@ -135,11 +129,10 @@ impl WriteActor {
         .await?;
         Ok(())
     }
-    /// Upsert the per-(show, season) analysis record (D-7). `attempt_count`
-    /// semantics are decided by the caller via [`AttemptCountOp`]: `Bump`
-    /// resolves the CURRENT stored value here (single-writer actor, so two
-    /// concurrent failures can never both read the same count); `Preserve`
-    /// keeps it; `Reset` writes 0.
+    /// `attempt_count` is decided by the caller's [`AttemptCountOp`]: `Bump`
+    /// resolves the current stored value here (single writer, so two concurrent
+    /// failures can never read the same count), `Preserve` keeps it, and `Reset`
+    /// writes 0.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn execute_upsert_marker_analysis(
         &mut self,
@@ -156,8 +149,8 @@ impl WriteActor {
         attempt_count: AttemptCountOp,
         now: i64,
     ) -> Result<(), WriteError> {
-        // attempt_count needs the CURRENT stored value for Preserve/Bump —
-        // resolve it before the upsert (single-writer actor, so no race).
+        // Resolve the stored count before the upsert; the actor is the single
+        // writer, so there is no read-then-write race.
         let stored_attempts: Option<i64> =
             sqlx::query_as("SELECT attempt_count FROM marker_analysis WHERE season_id = ?1")
                 .bind(season_id)

@@ -1,24 +1,13 @@
 //! iTunes Search API — keyless music match provider.
 //!
-//! Implements [`MatchProvider`] against the Apple iTunes Search API.
+//! `GET /search?term={query}&media=music&entity=album&limit=10&country=US` for
+//! search and `GET /lookup?id={id}&entity=album&country=US` for details.
 //!
-//! # Endpoints
+//! Apple documents "approximately 20 calls per minute (subject to change)":
+//! <https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/Searching.html>
 //!
-//! | Operation | Endpoint |
-//! |---|---|
-//! | Search | `GET /search?term={query}&media=music&entity=album&limit=10&country=US` |
-//! | Lookup | `GET /lookup?id={id}&entity=album&country=US` |
-//!
-//! # Rate limiting
-//!
-//! Apple documents "approximately 20 calls per minute (subject to change)".
-//! Source: <https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/Searching.html>
-//!
-//! # Attribution
-//!
-//! Apple requires a "Download on iTunes" badge proximate to artwork display.
-//! Mariner stores poster URLs only; client applications are responsible for
-//! attribution.
+//! Apple requires a "Download on iTunes" badge next to artwork; Mariner stores
+//! poster URLs only, so client applications own that attribution.
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -32,13 +21,12 @@ use mariner_types::LibraryType;
 
 const ITUNES_API_BASE: &str = "https://itunes.apple.com";
 
-// ── Response types ──────────────────────────────────────────────────────────
-
 #[derive(Debug, Deserialize)]
 struct ItunesSearchResponse {
     results: Vec<ItunesResult>,
 }
 
+/// One album result; the Apple JSON keys are camelCase.
 #[derive(Debug, Deserialize)]
 struct ItunesResult {
     #[serde(rename = "collectionId")]
@@ -54,8 +42,6 @@ struct ItunesResult {
     #[serde(rename = "primaryGenreName")]
     genre_name: Option<String>,
 }
-
-// ── Provider ────────────────────────────────────────────────────────────────
 
 pub struct ItunesProvider {
     client: HttpClient,
@@ -77,8 +63,8 @@ impl ItunesProvider {
         Self { client, base_url }
     }
 
+    /// Apple's artwork URL embeds the size (`.../100x100.jpg`); ask for 600x600.
     fn poster_url(artwork_url: &str) -> String {
-        // Replace 100x100 with 600x600 for higher resolution.
         artwork_url.replace("100x100", "600x600")
     }
 }
@@ -274,8 +260,6 @@ impl MatchProvider for ItunesProvider {
 
 use super::urlencoding;
 
-// ── Tests ───────────────────────────────────────────────────────────────────
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,8 +284,6 @@ mod tests {
         let encoded = urlencoding("hello world & more");
         assert_eq!(encoded, "hello+world+%26+more");
     }
-
-    // -- wiremock integration tests ---------------------------------------
 
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -410,9 +392,8 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_release_date_never_panics_and_yields_no_year() {
-        // Regression: `d[..4]` panicked on short strings (byte-index out of
-        // bounds) and on multibyte chars at the boundary. The year must be
-        // extracted prefix-wise (`split('-')`) and degrade to None.
+        // Regression: byte-slicing `d[..4]` panicked on short or multibyte
+        // dates — the year must be split off the prefix and degrade to None.
         for (id, release_date) in [
             ("11111", "\u{1f984}"),      // single multibyte char — old `d[..4]` panicked
             ("22222", "20\u{1f984}-01"), // multibyte before the separator

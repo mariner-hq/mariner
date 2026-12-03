@@ -1,9 +1,5 @@
-//! Filter-tree compiler for the compound browse engine.
-//!
-//! One [`FilterNode`] tree becomes the branch-specific SQL predicate every
-//! listing and its count share, so a page can never drift from its total. The
-//! vocabulary's rules live with the vocabulary (`validate_clause`); this module
-//! only compiles an already-validated tree into bound SQL.
+//! Compiles a validated [`FilterNode`] tree into branch-specific SQL, shared by
+//! every listing and its count so a page cannot drift from its total.
 
 use super::model::{
     Conjunction, FilterField, FilterNode, FilterOperator, FilterValue, expect_bool, expect_number,
@@ -13,7 +9,6 @@ use super::repo::{Branch, BrowseParams};
 use crate::models::error::ModelError;
 use sqlx::{QueryBuilder, Sqlite};
 
-/// Append the filter tree to the item branch.
 pub(super) fn push_item_filter(
     b: &mut QueryBuilder<Sqlite>,
     filter: Option<&FilterNode>,
@@ -26,7 +21,6 @@ pub(super) fn push_item_filter(
     Ok(())
 }
 
-/// Append the filter tree to the show branch.
 pub(super) fn push_show_filter(
     b: &mut QueryBuilder<Sqlite>,
     filter: Option<&FilterNode>,
@@ -77,7 +71,6 @@ fn push_predicate(
     }
 }
 
-/// One clause → its branch-specific predicate.
 fn push_clause(
     b: &mut QueryBuilder<Sqlite>,
     field: FilterField,
@@ -365,10 +358,9 @@ fn push_clause(
     }
 }
 
-/// A scalar comparison against a column expression. Nullable columns never
-/// match a comparison against NULL; `not_in`/`not_eq` are no different (SQL
-/// three-valued logic) — callers that want unrated content to survive a
-/// negative filter must say so with an explicit OR group.
+/// A scalar comparison: nullable columns never match a comparison against
+/// NULL, `not_in`/`not_eq` included (SQL three-valued logic); callers who want
+/// unrated content to survive a negative filter need an explicit OR group.
 fn push_scalar(
     b: &mut QueryBuilder<Sqlite>,
     expr: &str,
@@ -402,8 +394,6 @@ fn push_scalar(
         | FilterOperator::Lt
         | FilterOperator::Lte => {
             b.push(expr);
-            // The match above destructured exactly these six operators, so the
-            // comparison is exhaustive without a panicking fallback.
             b.push(match operator {
                 FilterOperator::Eq => " = ",
                 FilterOperator::NotEq => " <> ",

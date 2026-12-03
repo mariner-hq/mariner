@@ -6,8 +6,8 @@ use crate::ItemId;
 use crate::models::{LibraryType, NewMediaItem, NewMediaMetadata, media_item, media_metadata};
 use crate::test_support;
 
-/// Helper: create a library + media item so we have a valid
-/// `media_item_id` to use in override tests.
+/// Create a library + media item so we have a valid `media_item_id` for the
+/// override tests.
 async fn seed_media_item(handle: &WriteActorHandle) -> ItemId {
     let lib = test_support::seed_library(handle, "Test Library", LibraryType::Movie, "").await;
     let t = lib.created_at;
@@ -269,8 +269,7 @@ async fn delete_override_nonexistent() {
         .expect("delete of nonexistent override should be idempotent");
 }
 
-/// Helper: insert a library + media item + media_metadata row.
-/// Returns (media_item_id, media_metadata).
+/// Insert a library + media item + media_metadata row; returns both.
 async fn seed_media_item_with_metadata(
     handle: &WriteActorHandle,
     _pool: &sqlx::SqlitePool,
@@ -624,7 +623,6 @@ async fn effective_metadata_layers_only_specified_fields() {
     let pool = db.pool.clone();
     let (media_item_id, meta) = seed_media_item_with_metadata(&db.handle, &pool).await;
 
-    // Override only title and poster_url — leave year, runtime, overview alone.
     apply_override(
         &db.handle,
         &pool,
@@ -740,8 +738,8 @@ async fn all_override_fields_are_accepted_and_survive_roundtrip() {
         "all fields should have overrides"
     );
 
-    // Verify the effective metadata round-trip — every override value
-    // appears in the effective output, not silently discarded.
+    // Verify the effective output carries every override value, not silently
+    // discarding one.
     let effective = effective_metadata(&pool, media_item_id)
         .await
         .expect("effective_metadata should succeed")
@@ -924,9 +922,8 @@ async fn apply_override_accepts_valid_numeric_values() {
     )
     .await
     .unwrap_or_else(|e| {
-        // Negative runtime is technically parseable, so the system
-        // accepts it. If this should be rejected later, add a separate
-        // range-checking pass.
+        // Negative runtime is technically parseable, so the system accepts it;
+        // a future range check would be a separate pass.
         panic!("should accept parseable integers, got {e:?}")
     });
 }
@@ -944,8 +941,8 @@ fn effective_metadata_builder_allows_empty_title_as_unnamed_marker() {
 #[test]
 fn effective_metadata_builder_normalizes_whitespace_only_title_to_marker() {
     // A provider shipping a blank-ish name must behave exactly like an omitted
-    // one — normalize to the empty marker instead of failing the read (the
-    // DTO maps "" to a null title and the client renders "Episode N").
+    // one: normalize to the empty marker instead of failing the read (the DTO
+    // maps "" to a null title and the client renders "Episode N").
     let effective = EffectiveMetadata::builder()
         .media_item_id(ItemId::new())
         .title("   ")

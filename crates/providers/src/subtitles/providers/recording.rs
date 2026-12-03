@@ -1,7 +1,6 @@
-//! A subtitle provider that records the last search query — test double.
-//!
-//! Lets core tests assert the query the service built (e.g. that an episode
-//! searched its show anchor, not the bare episode title) without a network.
+//! A test double that records the last search query, so core tests can assert
+//! what the service built (e.g. that an episode searched its show anchor) without
+//! a network.
 
 use std::sync::{Arc, Mutex};
 
@@ -11,8 +10,8 @@ use super::super::error::SubtitleProviderError;
 use super::super::traits::SubtitleProvider;
 use super::super::types::{SubtitleCandidate, SubtitleQuery};
 
-/// Records every `search` query; always reports `NotFound` so the gateway
-/// stops. Tests inspect [`last_query`](Self::last_query) afterwards.
+/// Records every `search` query and always reports `NotFound` so the gateway
+/// stops.
 #[derive(Debug, Clone, Default)]
 pub struct RecordingSubtitleProvider {
     last_query: Arc<Mutex<Option<SubtitleQuery>>>,
@@ -23,7 +22,6 @@ impl RecordingSubtitleProvider {
         Self::default()
     }
 
-    /// The most recent query passed to `search`, if any.
     pub fn last_query(&self) -> Option<SubtitleQuery> {
         self.last_query
             .lock()

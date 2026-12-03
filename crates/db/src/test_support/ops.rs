@@ -1,6 +1,6 @@
 use super::*;
 
-/// Seed a scheduled task with an hourly interval.
+/// With an hourly interval.
 pub async fn seed_scheduled_task(
     handle: &crate::write_actor::WriteActorHandle,
     kind: &str,
@@ -27,10 +27,7 @@ pub async fn seed_scheduled_task(
     .expect("seed_scheduled_task: insert must succeed")
 }
 
-/// Seed an activity-feed entry with explicit values.
-///
-/// `id` is auto-generated (UUID v7). Every field is caller-supplied — no
-/// defaults beyond the id.
+/// Every field is caller-supplied apart from the auto-generated id.
 pub async fn seed_activity_feed_entry(
     pool: &SqlitePool,
     event_name: &str,
@@ -51,11 +48,7 @@ pub async fn seed_activity_feed_entry(
     .expect("seed_activity_feed_entry: insert must succeed")
 }
 
-/// Seed a webhook configuration.
-///
-/// `id` is auto-generated (UUID v7). `created_at` defaults to `now_secs`.
-/// The repo always inserts `enabled = 1` — no additional `enabled` field
-/// exists on the input struct.
+/// The repo always inserts `enabled = 1`; there is no `enabled` input field.
 pub async fn seed_webhook_config(
     handle: &crate::write_actor::WriteActorHandle,
     url: &str,

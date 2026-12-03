@@ -1,8 +1,7 @@
 use super::*;
 
-/// Options for [`seed_media_item_with`] — every field defaults to the
-/// factory's sensible values; tests override only what they need (:
-/// one canonical factory, no inline `NewMediaItem::builder` literals).
+/// Overrides for [`seed_media_item_with`]; every field has a sensible default, so
+/// tests set only what they care about.
 #[derive(Debug, Clone)]
 pub struct SeedMediaItemOptions {
     pub size: i64,
@@ -31,9 +30,8 @@ impl Default for SeedMediaItemOptions {
     }
 }
 
-/// Seed a media item linked to the given library. Uses sensible defaults for
-/// size, mtime, and optional fields (no season/album/track). This is the
-/// single source of truth for creating a media item in tests.
+/// An item linked to the given library, with defaults for size, mtime and the
+/// optional season/album/track links.
 pub async fn seed_media_item(
     handle: &crate::write_actor::WriteActorHandle,
     library_id: &LibraryId,
@@ -42,9 +40,8 @@ pub async fn seed_media_item(
     seed_media_item_with(handle, library_id, path, SeedMediaItemOptions::default()).await
 }
 
-/// Seed a media item with explicit options (season/episode/album/track links,
-/// size, timestamps) — the escape hatch for the rare test that needs more
-/// than [`seed_media_item`]'s defaults. Still the single factory.
+/// The escape hatch for tests needing season/episode/album/track links, size or
+/// explicit timestamps.
 pub async fn seed_media_item_with(
     handle: &crate::write_actor::WriteActorHandle,
     library_id: &LibraryId,
@@ -71,9 +68,8 @@ pub async fn seed_media_item_with(
     .expect("seed_media_item_with: insert must succeed")
 }
 
-/// Seed a media item whose artwork exists ONLY in the metadata `poster_url`
-/// column — no `media_item_images` row. The image service materializes an
-/// artwork row for this shape on first serve.
+/// Artwork that exists ONLY in the metadata `poster_url` column, with no
+/// `media_item_images` row — the shape the image service materializes on first serve.
 pub async fn seed_item_with_stored_poster(
     handle: &crate::write_actor::WriteActorHandle,
     title: &str,

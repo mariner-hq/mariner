@@ -1,11 +1,10 @@
-//! Data types for artists; the repository lives in the sibling [`repo`] module.
+//! Data types for artists.
 
 use crate::ArtistId;
 use crate::models::error::ModelError;
 
-/// A music artist. Artists are global entities (no library_id) — they can
-/// appear in multiple libraries. Populated by the enrichment pipeline,
-/// not by the scanner.
+/// A music artist. Artists are global (no `library_id`) and can appear in
+/// multiple libraries; populated by the enrichment pipeline, not the scanner.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Artist {
     pub id: ArtistId,
@@ -16,11 +15,8 @@ pub struct Artist {
     pub updated_at: i64,
 }
 
-/// Fields needed to create a new artist row.
-///
-/// Fields are private and the only construction path is [`NewArtist::builder`],
-/// which requires every non-optional field and rejects an empty `name`. The
-/// repository layer reads fields through the `pub` accessors below.
+/// Fields are private; [`NewArtist::builder`] is the only construction path and
+/// requires every non-optional field.
 // Used by test_support (test-utils) and the api crate's tests.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 #[derive(Debug, Clone)]
@@ -32,8 +28,6 @@ pub struct NewArtist {
     updated_at: i64,
 }
 
-// Accessors are consumed by test_support::insert_artist (test-utils) when
-// binding INSERT parameters.
 // Used by test_support (test-utils) and the api crate's tests.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 impl NewArtist {
@@ -59,10 +53,8 @@ impl NewArtist {
     }
 }
 
-/// Builder for [`NewArtist`].
-///
-/// Every non-optional field (`name`, `created_at`, `updated_at`) must be set
-/// before [`build`](Self::build) succeeds, and `name` must not be empty.
+/// The non-optional fields (`name`, `created_at`, `updated_at`) must all be
+/// set, and `name` must not be empty.
 #[derive(Debug, Clone, Default)]
 pub struct NewArtistBuilder {
     name: Option<String>,
@@ -94,7 +86,6 @@ impl NewArtistBuilder {
         self
     }
 
-    /// Build the artist, rejecting missing fields and an empty name.
     pub fn build(self) -> Result<NewArtist, ModelError> {
         let name = self
             .name

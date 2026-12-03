@@ -1,10 +1,8 @@
-//! R5-6 — twenty simultaneous client disconnects must cancel every producer.
+//! Twenty simultaneous client disconnects must cancel every producer.
 //!
-//! Each direct-transcode response stream owns a [`TranscodeSession`]; dropping
-//! the stream is the disconnect path and kills the child. This scenario starts
-//! 20 fake transcodes, drops every session at once, and asserts all pids are
-//! gone, the process's fd count returns to its baseline, and no extra tasks
-//! survive.
+//! Each direct-transcode response stream owns a `TranscodeSession`; dropping the
+//! stream is the disconnect path and kills the child. All 20 are dropped at once;
+//! the pids must be gone, the fd count back at baseline and no extra tasks alive.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +15,6 @@ use crate::scenarios::mp4_profile;
 use crate::util::{count_open_fds, ensure, pid_alive, wait_for_pid_gone, wait_until};
 use crate::{ChaosError, ChaosResult};
 
-/// Simultaneous disconnects (the R5 matrix asks for 20).
 const DISCONNECTS: usize = 20;
 
 pub async fn run() -> ChaosResult<()> {

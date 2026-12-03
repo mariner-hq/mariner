@@ -1,6 +1,6 @@
 //! Repository functions for smart playlists.
 //!
-//! Evaluation lives in the shared browse-query engine, not here — a playlist
+//! Evaluation lives in the shared browse-query engine, not here: a playlist
 //! stores the same `FilterNode` + sort-key list a live browse sends, so this
 //! module is pure persistence.
 
@@ -14,7 +14,7 @@ use sqlx::types::Json;
 use tokio::sync::oneshot;
 
 /// Serialize a filter tree for its `rules` TEXT column; `None` stores JSON
-/// `null` (the match-everything playlist).
+/// `null`, the match-everything playlist.
 fn rules_json(rules: Option<&FilterNode>) -> Result<String, ModelError> {
     serde_json::to_string(&rules).map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
@@ -84,10 +84,8 @@ pub async fn find_by_id(
     .ok_or_else(|| ModelError::SmartPlaylistNotFound(id.to_string()))
 }
 
-/// Find all smart playlists owned by a user, newest first.
-///
-/// Playlists created within the same second are ordered by their (arbitrary)
-/// UUID — the relative order of same-second creations is unspecified.
+/// Find all smart playlists owned by a user, newest first. Creations within the
+/// same second fall back to an arbitrary UUID order.
 pub async fn find_by_owner_id(
     pool: &SqlitePool,
     owner_user_id: UserId,

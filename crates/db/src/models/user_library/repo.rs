@@ -1,13 +1,10 @@
-//! User-library access repository.
-
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use crate::{LibraryId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
-/// Grant a user access to a library. Idempotent — inserting a duplicate
-/// (user_id, library_id) pair is a no-op (ON CONFLICT IGNORE).
+/// Idempotent: inserting a duplicate (user_id, library_id) pair is a no-op.
 pub async fn grant(
     write_actor: &WriteActorHandle,
     user_id: UserId,
@@ -40,8 +37,7 @@ pub async fn grant(
     }
 }
 
-/// Revoke a user's access to a library. Idempotent — deleting a row that
-/// does not exist is a no-op.
+/// Idempotent: deleting a missing row is a no-op.
 pub async fn revoke(
     write_actor: &WriteActorHandle,
     user_id: UserId,
@@ -66,9 +62,8 @@ pub async fn revoke(
     Ok(())
 }
 
-/// Replace a user's entire library access list. Deletes all existing rows for
-/// the user, then inserts the new set. Each individual write goes through the
-/// WriteActor, which opportunistically batches commands into one transaction.
+/// Deletes all the user's rows, then inserts the new set; each write goes through
+/// the actor, which batches opportunistically into one transaction.
 pub async fn set_libraries(
     write_actor: &WriteActorHandle,
     user_id: UserId,
@@ -81,7 +76,6 @@ pub async fn set_libraries(
     Ok(())
 }
 
-/// Return the library IDs this user is explicitly granted access to.
 /// Admins are typically never queried through this — they see all libraries.
 pub async fn find_for_user(
     pool: &SqlitePool,
@@ -97,10 +91,8 @@ pub async fn find_for_user(
     Ok(rows.into_iter().map(|row| row.library_id).collect())
 }
 
-/// Whether the (user, library) grant row exists — an indexed point lookup.
-/// Callers that only need one library's answer (e.g. the HLS serving route's
-/// per-request re-check) use this instead of materialising the
-/// user's whole grant set.
+/// An indexed point lookup for callers that need one library's answer (e.g. the
+/// HLS route's per-request re-check) without materialising the whole grant set.
 pub async fn exists(
     pool: &SqlitePool,
     user_id: UserId,
@@ -117,7 +109,6 @@ pub async fn exists(
     Ok(row.is_some())
 }
 
-/// Delete all library grants for a user (e.g. when deleting a user account).
 pub async fn delete_by_user(
     write_actor: &WriteActorHandle,
     user_id: UserId,
@@ -138,7 +129,6 @@ pub async fn delete_by_user(
     Ok(())
 }
 
-// sqlx::query_as needs a named struct.
 #[derive(Debug, sqlx::FromRow)]
 struct LibraryIdRow {
     library_id: LibraryId,

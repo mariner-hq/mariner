@@ -1,13 +1,9 @@
-//! Stable realtime event names.
+//! Stable realtime event names: the machine-readable contract for SSE event
+//! names. The backend publishes the same strings, and the OpenAPI schema
+//! generated from these types gives every client a compile-time list.
 //!
-//! These enums are the machine-readable contract for the SSE event names. The
-//! backend publishes the same strings from `crates/core/src/events/mod.rs`;
-//! the OpenAPI schema generated from these types gives every client a
-//! compile-time list instead of a hand-maintained string array.
-//!
-//! Presence (`party.created`) is intentionally separate from the room
-//! lifecycle enum: it is a viewer-scoped discovery hint, not a room-channel
-//! event.
+//! Presence hints (`party.created`) are deliberately separate from the room
+//! lifecycle enum: they are viewer-scoped discovery hints, not room events.
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -138,10 +134,8 @@ impl PartyEventName {
     }
 }
 
-/// Names of presence hints delivered on the viewer stream.
-///
-/// `party.ended` is also a room-channel event; this union is for the
-/// viewer-scoped discovery hints (the generated names the web hook uses).
+/// Names of presence hints delivered on the viewer stream. `party.ended` is also
+/// a room-channel event; this enum covers only the viewer-scoped hints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 pub enum PresenceEventName {
     #[serde(rename = "party.created")]

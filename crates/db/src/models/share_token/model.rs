@@ -4,8 +4,7 @@ use crate::models::error::ModelError;
 use crate::{ItemId, LibraryId, UserId};
 use std::str::FromStr;
 
-/// Bridge `ShareScope` to/from SQLite TEXT via its string representation —
-/// same pattern as `SubtitleSource`/`LibraryType`.
+/// Bridge `ShareScope` to/from SQLite TEXT via its string representation.
 impl sqlx::Type<sqlx::Sqlite> for ShareScope {
     fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
         <String as sqlx::Type<sqlx::Sqlite>>::type_info()
@@ -21,15 +20,12 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for ShareScope {
     }
 }
 
-/// What a share token grants access to: one library, one item, or the whole
-/// server (every library). The scope is chosen by the issuing admin.
+/// What a share token grants: one library, one item, or every library. The
+/// scope is chosen by the issuing admin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareScope {
-    /// Read/stream access to every item in one library.
     Library,
-    /// Read/stream access to exactly one media item.
     Item,
-    /// Read/stream access to every library on the server ("share my server").
     Server,
 }
 
@@ -65,29 +61,23 @@ impl FromStr for ShareScope {
 
 /// A guest share token row.
 ///
-/// Exactly one of `library_id` / `item_id` is set, matching `scope` — the
-/// schema-level CHECK in the `share_tokens` migration enforces this invariant.
+/// Exactly one of `library_id` / `item_id` is set, matching `scope`; the schema
+/// CHECK on `share_tokens` enforces that invariant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShareToken {
-    /// UUID v4 token (string — PRIMARY KEY in the share_tokens table).
+    /// UUID v4 token (string) — the table's PRIMARY KEY.
     pub token: String,
-    /// Whether the token is scoped to a library or a single item.
     pub scope: ShareScope,
-    /// The shared library (`scope == Library`); `None` for item tokens.
     pub library_id: Option<LibraryId>,
-    /// The shared item (`scope == Item`); `None` for library tokens.
     pub item_id: Option<ItemId>,
-    /// The admin account that issued the token.
     pub created_by: UserId,
-    /// Unix epoch seconds when the token was created.
     pub created_at: i64,
-    /// Unix epoch seconds when the token expires; `None` = never expires.
+    /// `None` = never expires.
     pub expires_at: Option<i64>,
-    /// Unix epoch seconds when an admin revoked the token; `None` = active.
+    /// `None` = active.
     pub revoked_at: Option<i64>,
 }
 
-/// Fields needed to create a new share token row.
 #[derive(Debug, Clone)]
 pub struct NewShareToken {
     pub token: String,

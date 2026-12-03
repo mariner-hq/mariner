@@ -1,10 +1,8 @@
-//! R5-1 — graceful shutdown reaps a live media child.
+//! Graceful shutdown reaps a live media child.
 //!
-//! Starts a direct-transcode session whose fake ffmpeg ignores everything but
-//! a real `SIGTERM`, then runs the production [`ShutdownCoordinator`]. The
-//! contract: the coordinator's registered watcher stops the child through the
-//! bounded `SIGTERM` → `SIGKILL` path, the child is reaped inside the grace,
-//! and no fake ffmpeg survives.
+//! A direct-transcode fake ffmpeg ignores everything but a real `SIGTERM`; running
+//! the production `ShutdownCoordinator` must stop it through the bounded
+//! `SIGTERM` → `SIGKILL` path, reap it inside the grace, and leave no fake ffmpeg.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

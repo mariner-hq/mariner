@@ -1,7 +1,6 @@
 use super::*;
 
-/// Seed a person with sensible defaults.
-/// `provider_id` and `headshot_url` default to `None`.
+/// `provider_id` and `headshot_url` stay `None`.
 pub async fn seed_person(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Person {
     let now = now_secs();
     let id = PersonId::new();
@@ -38,8 +37,8 @@ pub async fn seed_person(handle: &crate::write_actor::WriteActorHandle, name: &s
     }
 }
 
-/// Seed a person with a stored headshot URL — the stored-column shape (the
-/// fast-path column exists; no `people_images` row yet).
+/// The stored-column shape: `headshot_url` is set but no `people_images` row
+/// exists yet.
 pub async fn seed_person_with_headshot(
     handle: &crate::write_actor::WriteActorHandle,
     name: &str,

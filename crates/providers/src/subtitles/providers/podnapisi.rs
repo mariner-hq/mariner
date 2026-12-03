@@ -1,15 +1,11 @@
-//! Podnapisi provider.
+//! Podnapisi provider. Shape confirmed against `subliminal`'s provider:
+//! `GET {base}/subtitles/search/advanced` with `keywords`, `language`,
+//! `seasons`/`episodes` plus `movie_type`, and `year`; downloads are single-file
+//! ZIPs at `GET {base}/subtitles/{id}/download?container=zip`.
 //!
-//! Shape confirmed against the reference implementation in `subliminal`'s
-//! `podnapisi` provider: `GET {base}/subtitles/search/advanced` with
-//! `keywords`, `language`, `seasons`/`episodes` + `movie_type` for episodes,
-//! and `year`; downloads are single-file ZIPs at
-//! `GET {base}/subtitles/{id}/download?container=zip`.
-//!
-//! ⚠️ Podnapisi's own API docs were unreachable when this was written and its
-//! TLS configuration is historically non-standard (the reference client mounts
-//! a lower security level). The endpoint is **unverified against the live
-//! service** — a live-key confirmation pass is required before enabling it.
+//! The endpoint is unverified against the live service — its docs were unreachable
+//! and its TLS is historically non-standard — so a confirmation pass is required
+//! before enabling it.
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -21,21 +17,18 @@ use super::archive::first_file_from_zip;
 use crate::http_client::{HttpClient, build_http_client, build_untrusted_download_client};
 use crate::traits::RateLimit;
 
-/// Default Podnapisi base URL.
 const DEFAULT_BASE_URL: &str = "https://www.podnapisi.net";
 
-/// Podnapisi provider.
 #[derive(Clone)]
 pub struct PodnapisiProvider {
     client: HttpClient,
-    /// Untrusted file-fetch client (redirects disabled, no proxy).
+    /// Untrusted file-fetch client: redirects disabled, no proxy.
     download_client: HttpClient,
     base_url: String,
     user_agent: String,
 }
 
 impl PodnapisiProvider {
-    /// Build a provider with the default base URL.
     pub fn new() -> Result<Self, SubtitleProviderError> {
         Ok(Self {
             client: build_http_client()
@@ -47,7 +40,6 @@ impl PodnapisiProvider {
         })
     }
 
-    /// Override the base URL (tests / compatible endpoints).
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into().trim_end_matches('/').to_owned();
         self
@@ -132,8 +124,8 @@ impl SubtitleProvider for PodnapisiProvider {
         &self,
         candidate: &SubtitleCandidate,
     ) -> Result<Vec<u8>, SubtitleProviderError> {
-        // The id is a short opaque token; validate it is a safe path segment
-        // before interpolating it into the fixed download URL.
+        // The id is a short opaque token; validate it as a safe path segment before
+        // interpolating it into the download URL.
         let id = candidate.provider_file_id.as_str();
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             return Err(SubtitleProviderError::ProviderFailure(
@@ -155,7 +147,7 @@ impl SubtitleProvider for PodnapisiProvider {
             )));
         }
         let bytes = super::body::read_capped(resp, super::body::MAX_SUBTITLE_BYTES).await?;
-        // Inflate on the blocking pool — the ZIP body is CPU-bound.
+        // Inflate on the blocking pool; the ZIP body is CPU-bound.
         tokio::task::spawn_blocking(move || first_file_from_zip(&bytes))
             .await
             .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?
@@ -164,7 +156,7 @@ impl SubtitleProvider for PodnapisiProvider {
 }
 
 fn map_reqwest(e: reqwest::Error) -> SubtitleProviderError {
-    // Drop the URL from the error Display — never let provider URLs reach logs.
+    // Drop the URL from the error Display; provider URLs must never reach logs.
     SubtitleProviderError::ProviderFailure(e.without_url().to_string())
 }
 

@@ -11,10 +11,8 @@ fn now() -> i64 {
     test_support::now_secs()
 }
 
-/// Seed an artist with one album whose single track lives in `library_id`.
-///
-/// Returns the album id alongside the artist id, and optionally rates the
-/// track so the parental ceiling can be exercised.
+/// Seed an artist with one album whose single track lives in `library_id`;
+/// optionally rate the track so the parental ceiling can be exercised.
 async fn seed_artist_with_track(
     db: &test_support::TestDb,
     name: &str,

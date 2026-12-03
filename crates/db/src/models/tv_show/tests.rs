@@ -316,7 +316,7 @@ async fn find_by_title_and_library_is_case_insensitive() {
     assert!(found.is_none(), "should not find non-matching title");
 }
 
-/// Set a show's `poster_url` via the WriteActor (present-only metadata write).
+/// Set a show's `poster_url` via the WriteActor.
 async fn set_show_poster(handle: &WriteActorHandle, show_id: &ShowId, poster: &str) {
     handle
         .update(
@@ -331,8 +331,8 @@ async fn set_show_poster(handle: &WriteActorHandle, show_id: &ShowId, poster: &s
         .expect("set show poster");
 }
 
-/// Set a season's `name` and `poster_url` via the WriteActor (present-only
-/// metadata write). Passing `None` nulls the column to simulate incompleteness.
+/// Set a season's `name` and `poster_url`; passing `None` nulls the column to
+/// simulate incompleteness.
 async fn set_season_metadata(
     handle: &WriteActorHandle,
     season_id: &SeasonId,
@@ -355,8 +355,8 @@ async fn set_season_metadata(
         .expect("set season metadata");
 }
 
-/// Build a fully-present episode (a `MediaItem` linked to `season_id`) for a
-/// show, so the show-missing-enrichment predicate can roll episodes up.
+/// Build a present episode linked to `season_id`, so the missing-enrichment
+/// predicate can roll episodes up.
 async fn insert_episode(
     handle: &WriteActorHandle,
     library_id: &LibraryId,
@@ -385,7 +385,7 @@ async fn insert_episode(
 }
 
 /// Insert a show with a poster and one fully metadata-complete season, so the
-/// caller controls only the episode-level incompleteness.
+/// caller controls only episode-level incompleteness.
 async fn seed_show_with_enriched_season(
     handle: &WriteActorHandle,
     lib_id: &LibraryId,
@@ -430,10 +430,8 @@ async fn seed_show_with_enriched_season(
     (show, season)
 }
 
-/// The show-level missing-enrichment predicate rolls up: a show with no
-/// poster, or any season missing `name`/`poster_url`, or any present episode
-/// with missing / fallback / needs-review metadata counts as missing — while
-/// a fully-enriched show does not.
+/// The show-level missing-enrichment predicate rolls up: no poster, or any present
+/// episode with missing / fallback / needs-review metadata counts as missing.
 #[tokio::test]
 async fn find_missing_metadata_rolls_up_season_and_episode_incompleteness() {
     let db = test_support::test_db().await;
@@ -468,11 +466,8 @@ async fn find_missing_metadata_rolls_up_season_and_episode_incompleteness() {
     .await
     .expect("insert show");
 
-    // --- Show with a season missing `name` (poster present). Tolerated since
-    //     Issue 5: TVDb ships null season names for many shows, the mapper
-    //     falls back to "Season N" at write time, and a null name must not
-    //     flag the show as unresolved forever (mirrors the episode-title
-    //     "unnamed" treatment).
+    // --- Show with a season missing `name` (poster present): tolerated — TVDb ships
+    //     null season names and a null must not flag the show as unresolved forever.
     let (_no_season_name, s_no_name) =
         seed_show_with_enriched_season(&db.handle, &lib_id, "Season Missing Name").await;
     set_season_metadata(
@@ -483,10 +478,8 @@ async fn find_missing_metadata_rolls_up_season_and_episode_incompleteness() {
     )
     .await;
 
-    // --- Show with a season missing only `poster_url` (name present). This
-    //     is deliberately NOT "missing" — providers routinely omit per-season
-    //     posters, so completeness is name-only (otherwise the show would sit
-    //     in this bucket forever with no way to clear it).
+    // --- Show with a season missing only `poster_url`: deliberately NOT "missing" —
+    //     providers routinely omit per-season posters, so completeness is name-only.
     let (season_poster_only, s_no_poster) =
         seed_show_with_enriched_season(&db.handle, &lib_id, "Season Missing Poster").await;
     set_season_metadata(&db.handle, &s_no_poster.id, Some("Season 1"), None).await;
@@ -585,8 +578,7 @@ async fn find_missing_metadata_rolls_up_season_and_episode_incompleteness() {
         .expect("count_missing_metadata");
     assert_eq!(count as usize, ids.len());
 
-    // A3: rows carry a per-show reason — the specific gap, not just
-    // bucket membership ("missing poster" vs "N episodes without metadata").
+    // Rows carry a per-show reason — the specific gap, not just bucket membership.
     let by_title = |title: &str| {
         missing
             .iter()
@@ -607,9 +599,8 @@ async fn find_missing_metadata_rolls_up_season_and_episode_incompleteness() {
     }
 }
 
-/// A3: the needs-review / fallback buckets carry their own reasons, and
-/// `show_metadata_gaps` reports per-show gaps (count + paths) for the apply
-/// endpoint.
+/// The needs-review / fallback buckets carry their own reasons, and
+/// `show_metadata_gaps` reports per-show gaps for the apply endpoint.
 #[tokio::test]
 async fn health_show_reasons_and_per_show_gaps() {
     let db = test_support::test_db().await;
@@ -697,9 +688,8 @@ async fn health_show_reasons_and_per_show_gaps() {
     assert!(none.incomplete_episode_paths.is_empty());
 }
 
-/// H3 regression: after a completed enrichment run, a NEWLY ADDED episode file
-/// re-queues its show — `find_shows_needing_enrichment[_since]` must react to
-/// episode metadata gaps (not just a missing poster / NULL season name), and
+/// After a completed enrichment run, a NEWLY ADDED episode file requeues its show:
+/// `find_shows_needing_enrichment[_since]` must react to episode metadata gaps, and
 /// the `_since` variant must bound on the new episode's row timestamps.
 #[tokio::test]
 async fn new_episode_after_enrichment_requeues_the_show_for_rescan() {

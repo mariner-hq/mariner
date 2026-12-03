@@ -5,8 +5,7 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use sqlx::SqlitePool;
 
-/// Images attached to a media item (movies, music, and episode files).
-/// The art picker lists every variant through this.
+/// Images attached to a media item; the art picker lists every variant.
 pub async fn find_by_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -23,8 +22,7 @@ pub async fn find_by_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Images attached to a show.
-/// The Phase-5 art picker lists every variant through this.
+/// Images attached to a show; the art picker lists every variant.
 #[allow(dead_code)]
 pub async fn find_by_show_id(
     pool: &SqlitePool,
@@ -42,8 +40,7 @@ pub async fn find_by_show_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Images attached to a season.
-/// The Phase-5 art picker lists every variant through this.
+/// Images attached to a season; the art picker lists every variant.
 #[allow(dead_code)]
 pub async fn find_by_season_id(
     pool: &SqlitePool,
@@ -61,8 +58,8 @@ pub async fn find_by_season_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// The best (highest-scoring, then highest-resolution) image of a kind for a
-/// media item — the cache/proxy route's origin-URL source for items.
+/// The best (highest score, then highest resolution) image of a kind for a
+/// media item — the cache route's origin-URL source.
 pub async fn find_best_item_kind(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -83,10 +80,8 @@ pub async fn find_best_item_kind(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// The column referencing the artwork's subject in each artwork table — the
-/// item/show/season/person the artwork belongs to (all four share one row
-/// shape). The image service never deals with user accounts, so "subject"
-/// is unambiguous here.
+/// The column referencing the artwork's subject (item/show/season/person) in
+/// each artwork table; all four share one row shape.
 fn subject_column(table: TableName) -> Option<&'static str> {
     match table {
         TableName::MediaItemImages => Some("media_item_id"),
@@ -97,16 +92,11 @@ fn subject_column(table: TableName) -> Option<&'static str> {
     }
 }
 
-/// Create an artwork row on first serve for a subject whose artwork exists
-/// only in its stored URL columns (`poster_url` / `backdrop_url`), with no
-/// provider artwork row yet — so the artwork fills and caches like any
-/// provider row. Returns the new row's id; the caller fills it.
-///
-/// Provider `stored` (distinct from the metadata `fallback` provider used
-/// when enrichment degrades) + score 0 keep the row below any real provider
-/// row that arrives later; `UNIQUE(subject, kind, url)` makes concurrent
-/// first-serves idempotent. Writes go through the WriteActor like every
-/// other write.
+/// Create an artwork row on first serve for a subject whose artwork exists only
+/// in its stored URL columns (`poster_url` / `backdrop_url`), so it caches like
+/// any provider row. Provider `stored` + score 0 keep the row below a real
+/// provider row that arrives later, and `UNIQUE(subject, kind, url)` makes
+/// concurrent first-serves idempotent.
 pub async fn materialize_stored_artwork(
     wa: &WriteActorHandle,
     table: TableName,
@@ -154,8 +144,7 @@ pub async fn materialize_stored_artwork(
     Ok(id)
 }
 
-/// The best image of a kind for a show — the cache/proxy route's origin-URL
-/// source for shows.
+/// The best image of a kind for a show — the cache route's origin-URL source.
 pub async fn find_best_show_kind(
     pool: &SqlitePool,
     show_id: ShowId,
@@ -176,8 +165,7 @@ pub async fn find_best_show_kind(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// The best image of a kind for a season — the cache/proxy route's origin-URL
-/// source for seasons.
+/// The best image of a kind for a season — the cache route's origin-URL source.
 pub async fn find_best_season_kind(
     pool: &SqlitePool,
     season_id: SeasonId,
@@ -198,9 +186,9 @@ pub async fn find_best_season_kind(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// The best image of a kind for a person — the cache/proxy route's origin-URL
-/// source for people. People carry a single headshot
-/// today; the same best-of-kind ordering keeps future variant kinds working.
+/// The best image of a kind for a person — the cache route's origin-URL source.
+/// People carry a single headshot today; the same ordering keeps future variant
+/// kinds working.
 pub async fn find_best_person_kind(
     pool: &SqlitePool,
     person_id: PersonId,
@@ -222,7 +210,7 @@ pub async fn find_best_person_kind(
 }
 
 /// A media item's image row by row id — the art-picker variant routes verify
-/// the row belongs to the item before serving/promoting it.
+/// the row belongs to the item before serving or promoting it.
 pub async fn find_by_id_and_item(
     pool: &SqlitePool,
     image_id: ImageId,
@@ -241,9 +229,9 @@ pub async fn find_by_id_and_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// A cached row's content-type by table + row id — re-read after a
-/// concurrent cache fill whose write-actor update may not have landed yet
-///  Unknown tables yield `None`.
+/// A cached row's content-type by table + row id — re-read after a concurrent
+/// cache fill whose write-actor update may not have landed yet; unknown tables
+/// yield `None`.
 pub async fn find_content_type(
     pool: &SqlitePool,
     table: TableName,
@@ -264,12 +252,9 @@ pub async fn find_content_type(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-// -- maintenance sweep reads -------------------------------
-//
-// `ImageMaintenance` reconstructs cache paths from (subject_id, kind) and needs
-// every cached row across the three tables — one projection query per table.
+// `ImageMaintenance` needs every cached row across all four tables (one
+// projection query per table) to reconstruct cache paths from (subject, kind).
 
-/// Every cached `media_item_images` row.
 pub async fn find_cached_items(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
         "SELECT id, media_item_id AS subject_id, kind, cached_at, cached_size \
@@ -280,7 +265,6 @@ pub async fn find_cached_items(pool: &SqlitePool) -> Result<Vec<CachedImageRow>,
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Every cached `tv_show_images` row.
 pub async fn find_cached_shows(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
         "SELECT id, show_id AS subject_id, kind, cached_at, cached_size \
@@ -291,7 +275,6 @@ pub async fn find_cached_shows(pool: &SqlitePool) -> Result<Vec<CachedImageRow>,
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Every cached `tv_season_images` row.
 pub async fn find_cached_seasons(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
         "SELECT id, season_id AS subject_id, kind, cached_at, cached_size \
@@ -302,8 +285,6 @@ pub async fn find_cached_seasons(pool: &SqlitePool) -> Result<Vec<CachedImageRow
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Every cached `people_images` row — the maintenance sweep's fourth table
-///
 pub async fn find_cached_people(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
         "SELECT id, person_id AS subject_id, kind, cached_at, cached_size \

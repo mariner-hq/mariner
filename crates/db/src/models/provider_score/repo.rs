@@ -1,13 +1,12 @@
-//! Provider score repository — reads over the pool, writes via the WriteActor
-//! (repository pattern; writes via the WriteActor).
+//! Provider score repository: reads over the pool, writes via the WriteActor.
 
 use crate::models::error::ModelError;
 use crate::models::provider_score::model::{ProviderScore, ScoreEntity, ScoreMetric};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
 
-/// Every score row for one entity, ordered so the detail page renders a stable
-/// source list.
+/// Every score row for one entity, ordered by metric then provider so the detail
+/// page renders a stable source list.
 pub async fn find_for_entity(
     pool: &SqlitePool,
     entity: ScoreEntity,
@@ -28,9 +27,8 @@ pub async fn find_for_entity(
     rows.into_iter().map(ProviderScore::try_from).collect()
 }
 
-/// Remove every score row for an entity. Called by the WriteActor delete
-/// handlers alongside `provider_id::delete_for_entity` — the polymorphic
-/// cleanup invariant for `provider_scores` (it has no SQL FK).
+/// Remove every score row for an entity — the cleanup invariant for this table,
+/// which has no SQL FK. Called by the WriteActor delete handlers.
 pub async fn delete_for_entity(
     write_actor: &WriteActorHandle,
     entity: ScoreEntity,
@@ -48,7 +46,6 @@ pub async fn delete_for_entity(
     Ok(())
 }
 
-/// Raw row shape decoded from `provider_scores`.
 #[derive(sqlx::FromRow)]
 struct ProviderScoreRow {
     id: String,

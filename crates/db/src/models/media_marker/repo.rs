@@ -4,8 +4,8 @@ use crate::models::error::ModelError;
 use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
-/// Find all markers for a media item in the player's precedence order:
-/// manual > detection > embedded, then by start time (D-2/D-3).
+/// Find all markers for an item in the player's precedence order: manual >
+/// detection > embedded, then by start time.
 pub async fn find_by_item(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -25,9 +25,9 @@ pub async fn find_by_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Replace all markers of one (item, kind, source) with `markers` — the
-/// source-scoped write of D-2. An empty slice clears that layer's rows of the
-/// kind (e.g. a re-analysis that found nothing replaces stale detection rows).
+/// Replace all markers of one (item, kind, source) with `markers`. An empty slice
+/// clears that layer's rows of the kind (e.g. a re-analysis that found nothing
+/// replaces stale detection rows).
 pub async fn replace_kind(
     write_actor: &WriteActorHandle,
     media_item_id: ItemId,
@@ -52,8 +52,8 @@ pub async fn replace_kind(
     Ok(())
 }
 
-/// Delete every `manual` row of the kind — restore the automatic
-/// (embedded/detection) markers without touching them (D-2).
+/// Delete every `manual` row of the kind, restoring the automatic
+/// embedded/detection markers without touching them.
 pub async fn clear_manual(
     write_actor: &WriteActorHandle,
     media_item_id: ItemId,

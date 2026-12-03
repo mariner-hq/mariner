@@ -1,25 +1,11 @@
-//! Domain primitives — newtype wrappers that make invalid states unrepresentable.
+//! Domain newtypes that make invalid states unrepresentable: each entity gets
+//! its own id type, so cross-type mixing is a compile error.
 //!
-//! Entity identifiers are never bare integers. Each entity type
-//! gets its own newtype so the compiler rejects accidental cross-type mixing
-//! (e.g. passing a `GenreId` where a `LibraryId` is expected), and a `Library`
-//! id can never be confused with a `Collection` id.
-//!
-//! Every identifier is a **UUID v7** (RFC 9562), generated application-side
-//! and stored as canonical 36-char lowercase-hyphenated TEXT in SQLite.
-//! UUID v7 is time-ordered (millisecond timestamp + monotonic counter),
-//! which gives B-tree write locality during bulk scanner inserts and makes
-//! `ORDER BY id` creation order for free. Callers never rely on the database
-//! to mint ids: every INSERT binds an explicit `XxxId::new`.
-//!
-//! The inner field is **private**: the only construction paths are
-//! `XxxId::new` (fresh UUID v7) and `XxxId::parse_str` (validates and
-//! canonicalizes any recognised UUID string format to hyphenated lowercase),
-//! so a non-UUID value is never representable.
-//!
-//! The wrappers are `Clone` value types that transparently delegate to SQLite
-//! TEXT for sqlx (Type / Encode / Decode), so existing `.bind..)` calls
-//! and `#[derive(sqlx::FromRow)]` structs keep working unchanged.
+//! Ids are UUID v7, minted application-side and stored as canonical 36-char
+//! lowercase-hyphenated TEXT; time ordering gives B-tree write locality and free
+//! `ORDER BY id` creation order. The inner field is private, so only `new` and
+//! `parse_str` construct one, and `parse_str` canonicalizes any recognised UUID
+//! form — a non-UUID value is never representable.
 
 use std::fmt;
 use std::str::FromStr;
@@ -29,11 +15,8 @@ use uuid::Uuid;
 
 use crate::TypeError;
 
-/// Truncate a string to `max_len` characters, appending "…" if shortened.
-///
-/// Used by the `id_type!` macro's `parse_str` to bound the size of
-/// `InvalidId` error values from oversized path parameters or request
-/// bodies.
+/// Truncate to 100 chars, appending "…", to bound `InvalidId` error values from
+/// oversized path parameters or request bodies.
 fn truncate_str(s: &str) -> String {
     const MAX_LEN: usize = 100;
     if s.len() <= MAX_LEN {
@@ -50,18 +33,14 @@ fn truncate_str(s: &str) -> String {
 macro_rules! id_type {
     ($name:ident, $doc:literal) => {
         #[doc = $doc]
-        ///
-        /// This type deliberately has no `Default` impl — see [`new`].
-        /// Serde `Deserialize` is derived for internal use (sqlx, domain
-        /// events), but it does **not** validate UUID format: request ids
-        /// must go through [`parse_str`] / `FromStr` which reject
-        /// non-UUID input.
+        /// Deliberately has no `Default` impl — see [`new`]. Serde
+        /// `Deserialize` is derived for sqlx and domain events but does not
+        /// validate UUID format; request ids must go through [`parse_str`].
         #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
         pub struct $name(String);
 
-        // No `Default` impl by design: `XxxId::default` would mint a fresh
-        // random UUID on every call, so two "defaults" would silently differ —
-        // an easy bug. Callers must use `XxxId::new` explicitly.
+        // No `Default` by design: it would mint a fresh random UUID on every
+        // call, so two "defaults" would silently differ.
         #[allow(clippy::new_without_default)]
         impl $name {
             /// Generate a fresh time-ordered UUID v7 identifier.
@@ -69,21 +48,17 @@ macro_rules! id_type {
                 $name(Uuid::now_v7().to_string())
             }
 
-            /// The canonical UUID string (lowercase hyphenated) — only for
-            /// plumbing at DB/boundary edges.
+            /// The canonical UUID string — only for plumbing at DB and boundary
+            /// edges.
             pub fn as_str(&self) -> &str {
                 &self.0
             }
 
-            /// Parse and canonicalize a UUID string into this identifier type.
-            ///
-            /// Accepts any format the `uuid` crate recognises (hyphenated,
-            /// simple, `urn:uuid:...`, braced, any case) and canonicalizes to
-            /// the standard 36-char lowercase-hyphenated form before storing.
-            /// Non-UUID strings are rejected, so a garbage path parameter or
-            /// body field can never silently become a (never-matching) id.
-            /// The error value is truncated to 100 characters to bound
-            /// error messages from oversized inputs.
+            /// Parse and canonicalize a UUID string into this identifier. Any
+            /// form the `uuid` crate recognises is stored as lowercase-hyphenated;
+            /// non-UUID strings are rejected, so a garbage path parameter can
+            /// never silently become a never-matching id. The error value is
+            /// truncated to 100 chars.
             pub fn parse_str(value: &str) -> Result<Self, TypeError> {
                 let uuid = Uuid::parse_str(value)
                     .map_err(|_| TypeError::InvalidId(truncate_str(value)))?;
@@ -130,13 +105,9 @@ macro_rules! id_type {
             }
         }
 
-        // Decode trusts the database: every write goes through new or
-        // parse_str which guarantee canonical 36-char lowercase-hyphenated
-        // UUID v7. A corrupt TEXT value here would produce a silent garbage
-        // id. In dev/test builds a `debug_assert!` validates the UUID format;
-        // in release we skip the per-row cost because the write paths
-        // already enforce correctness. If corruption is suspected, enable
-        // debug assertions or run a one-off validation migration.
+        // Decode trusts the database, since every write goes through `new` or
+        // `parse_str`. A `debug_assert!` validates the format in dev/test builds;
+        // release skips the per-row cost.
         #[cfg(feature = "sqlx")]
         impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for $name {
             fn decode(
@@ -259,8 +230,8 @@ mod tests {
 
     #[test]
     fn parse_str_with_oversized_multibyte_input_does_not_panic() {
-        // 121 bytes with byte 100 mid-codepoint — the truncated error value
-        // must walk back to a char boundary instead of slicing and panicking.
+        // Byte 100 lands mid-codepoint, so truncation must walk back to a char
+        // boundary instead of slicing.
         let giant = format!("a{}", "é".repeat(60));
         assert!(LibraryId::parse_str(&giant).is_err());
     }
@@ -286,22 +257,18 @@ mod tests {
 
     #[test]
     fn parse_str_canonicalizes_non_hyphenated_forms() {
-        // simple (32-char no hyphen)
         let a = LibraryId::parse_str("550e8400e29b41d4a716446655440000")
             .expect("simple form should be accepted");
         assert_eq!(a.as_str(), "550e8400-e29b-41d4-a716-446655440000");
 
-        // urn:uuid:...
         let b = LibraryId::parse_str("urn:uuid:550e8400-e29b-41d4-a716-446655440000")
             .expect("urn form should be accepted");
         assert_eq!(b.as_str(), "550e8400-e29b-41d4-a716-446655440000");
 
-        // braced
         let c = LibraryId::parse_str("{550e8400-e29b-41d4-a716-446655440000}")
             .expect("braced form should be accepted");
         assert_eq!(c.as_str(), "550e8400-e29b-41d4-a716-446655440000");
 
-        // All three canonicalize to the same string.
         assert_eq!(a, b);
         assert_eq!(a, c);
     }

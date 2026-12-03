@@ -1,13 +1,10 @@
-//! SSRF / address-safety helpers shared by every outbound fetcher.
-//!
-//! This is the one implementation of the private/reserved address policy:
-//! literal-IP checks, hostname resolution, and the v4-in-v6 decoders. Callers
-//! with their own URL-shape rules (e.g. subtitle-provider download links) use
-//! [`is_blocked_ip`] directly; callers fetching a configured URL use
-//! [`check_ssrf_safe`].
+//! SSRF / address-safety helpers shared by every outbound fetcher. This is the
+//! one implementation of the private/reserved address policy — callers with
+//! their own URL-shape rules use [`is_blocked_ip`], callers fetching a
+//! configured URL use [`check_ssrf_safe`].
 
-/// True when `ip` is a private / loopback / link-local / reserved address
-/// that an outbound request must never reach (SSRF guard).
+/// True when `ip` is a private / loopback / link-local / reserved address that
+/// an outbound request must never reach (SSRF guard).
 pub fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => {
@@ -39,8 +36,8 @@ pub fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
 }
 
 /// The IPv4 address embedded in a v6 address, if any: IPv4-mapped /
-/// IPv4-compatible (delegated to the std method), 6to4 (`2002::/16`), and
-/// NAT64 (`64:ff9b::/96`).
+/// IPv4-compatible (via the std method), 6to4 (`2002::/16`), and NAT64
+/// (`64:ff9b::/96`) — otherwise a blocked IPv4 hides behind a v6 wrapper.
 fn embedded_ipv4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
     let seg = v6.segments();
     if seg[0] == 0x2002 {
@@ -62,9 +59,8 @@ fn embedded_ipv4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
     v6.to_ipv4()
 }
 
-/// Resolve the URL's host and reject it when any resolved address is
-/// blocked. Literal-IP URLs resolve to themselves; hostnames resolve via
-/// the system resolver. `Err` when the host cannot be resolved or is blocked.
+/// Resolve the URL's host and reject it when any resolved address is blocked.
+/// Literal-IP URLs resolve to themselves, hostnames via the system resolver.
 pub async fn check_ssrf_safe(url: &reqwest::Url) -> Result<(), String> {
     let host = url.host_str().ok_or_else(|| "URL has no host".to_owned())?;
 

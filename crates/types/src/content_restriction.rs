@@ -1,52 +1,28 @@
 //! Content-rating severity mapping and the per-user restriction used by
-//! query-layer enforcement.
-//!
-//! `content_rating` is stored as free text ("PG-13", "TV-MA", …), so
-//! enforcement needs an ordering. This module is the single source of truth
-//! for that ordering: the curated mapping below, plus the derived allow-list
-//! that repository queries bind into their SQL. SQL filters are always built
-//! from [`allowed_ratings`] — never from a second copy of the table.
+//! query-layer enforcement. Ratings are stored as free text, so enforcement
+//! needs an ordering; this module is its single source of truth, and SQL filters
+//! are always built from [`allowed_ratings`] rather than a second copy.
 
-/// Known content-rating strings and their severity levels (1 = mildest).
-///
-/// Both major US systems are mapped onto one 1–5 scale. The cross-system
-/// equivalence is a product decision stated here explicitly:
-///
-/// | Level | MPAA (movies) | US TV parental guidelines |
-/// |---|---|---|
-/// | 1 | `G` | `TV-Y`, `TV-Y7`, `TV-G` |
-/// | 2 | `PG` | `TV-PG` |
-/// | 3 | `PG-13` | `TV-14` |
-/// | 4 | `R` | `TV-MA` |
-/// | 5 | `NC-17` | — |
-///
-/// Ratings outside this table (regional systems such as FSK/BBFC, provider
-/// variants) are treated as **exceeding any configured maximum**: a parent's
-/// restriction must err on the side of hiding content whose rating we cannot
+/// Known content-rating strings and their severity levels (1 = mildest), mapping
+/// both major US systems onto one scale. Ratings outside this table count as
+/// exceeding any configured maximum: a parent's restriction hides what we cannot
 /// interpret.
 pub const RATING_LEVELS: &[(&str, u8)] = &[
-    // Level 1 — general audiences.
     ("G", 1),
     ("TV-Y", 1),
     ("TV-Y7", 1),
     ("TV-G", 1),
-    // Level 2 — parental guidance suggested.
     ("PG", 2),
     ("TV-PG", 2),
-    // Level 3 — parental guidance strongly cautioned.
     ("PG-13", 3),
     ("TV-14", 3),
-    // Level 4 — restricted.
     ("R", 4),
     ("TV-MA", 4),
-    // Level 5 — adults only.
     ("NC-17", 5),
 ];
 
-/// Severity level of a known rating string (case-insensitive).
-///
-/// `None` for strings outside [`RATING_LEVELS`] — callers decide how to treat
-/// unknown ratings (conservatively, i.e. blocked).
+/// Severity level of a known rating string (case-insensitive), or `None` for
+/// strings outside [`RATING_LEVELS`], which callers treat as blocked.
 pub fn rating_level(rating: &str) -> Option<u8> {
     RATING_LEVELS
         .iter()
@@ -54,9 +30,8 @@ pub fn rating_level(rating: &str) -> Option<u8> {
         .map(|(_, level)| *level)
 }
 
-/// Validate an admin-provided maximum content rating, returning the trimmed
-/// value. Rejects empty strings and ratings outside [`RATING_LEVELS`] so a
-/// write never silently disables or weakens enforcement.
+/// Validate an admin-provided maximum rating, returning it trimmed. Empty or
+/// unknown values are rejected so a write never silently disables enforcement.
 pub fn validate_max_content_rating(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -75,20 +50,16 @@ pub fn validate_max_content_rating(raw: &str) -> Result<String, String> {
     Ok(trimmed.to_owned())
 }
 
-/// Every known rating string at or below `max_level`, as a static slice.
-///
-/// This is the SQL allow-list: an item is visible to a restricted user when
-/// its rating is `NULL` (no data to enforce against) or one of these strings.
-/// A `max_level` of 0 (an unknown stored max rating) yields the empty slice —
-/// every rated item is excluded (conservative).
+/// Every known rating at or below `max_level` — the SQL allow-list. An unrated
+/// item is visible; an unknown max level (0) yields an empty slice, excluding
+/// every rated item.
 pub fn allowed_ratings(max_level: u8) -> &'static [&'static str] {
     let idx = max_level.min(MAX_LEVEL) as usize;
     ALLOWED_BY_LEVEL[idx]
 }
 
-/// Precomputed allow-lists for each severity level (0–5).
-/// Indexed by level: `ALLOWED_BY_LEVEL[n]` = all ratings at or below level n.
-/// Level 0 (unknown/bogus max) is empty — every rated item excluded.
+/// Allow-lists indexed by severity level: index `n` holds all ratings at or
+/// below level `n`, and index 0 (unknown max) is empty.
 const ALLOWED_BY_LEVEL: [&[&str]; 6] = [
     &[],
     &["G", "TV-Y", "TV-Y7", "TV-G"],
@@ -104,30 +75,22 @@ const ALLOWED_BY_LEVEL: [&[&str]; 6] = [
     ],
 ];
 
-/// Highest severity level in [`RATING_LEVELS`] — used to clamp lookups into
-/// [`ALLOWED_BY_LEVEL`].
+/// Highest severity level, used to clamp lookups into [`ALLOWED_BY_LEVEL`].
 const MAX_LEVEL: u8 = 5;
 
-/// A user's content restriction: the max-allowed rating and the derived
-/// allow-list used to build SQL filters.
+/// A user's content restriction: the max-allowed rating and its derived SQL
+/// allow-list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentRestriction {
-    /// The stored max rating string (e.g. "PG-13") — kept for logging and
-    /// API visibility.
     pub max_rating: String,
-    /// Severity level of [`max_rating`](Self::max_rating).
     pub max_level: u8,
     /// Known rating strings at or below `max_level` — the SQL allow-list.
-    /// A `&'static` slice, never heap-allocated.
     pub allowed_ratings: &'static [&'static str],
 }
 
 impl ContentRestriction {
-    /// Build the restriction for a max rating string.
-    ///
-    /// An unknown max rating (direct DB tampering — the admin API validates
-    /// against [`RATING_LEVELS`] at write time) yields an empty allow-list:
-    /// every rated item is excluded. Safe default.
+    /// An unknown max rating (possible via direct DB tampering) yields an empty
+    /// allow-list, so every rated item is excluded.
     pub fn from_max_rating(max_rating: &str) -> Self {
         let max_rating = max_rating.trim();
         let max_level = rating_level(max_rating).unwrap_or(0);
@@ -138,12 +101,9 @@ impl ContentRestriction {
         }
     }
 
-    /// Resolve the *effective* restriction for a request:
-    ///
-    /// - Admins are never restricted (they manage content).
-    /// - A user without a max rating is never restricted.
-    /// - An active session PIN override lifts the restriction for that
-    ///   session only — it does not change the stored max rating.
+    /// The effective restriction for a request: admins and users with no max
+    /// rating are unrestricted, and an active PIN override lifts the restriction
+    /// for that session only without changing the stored max rating.
     pub fn for_session(
         is_admin: bool,
         max_content_rating: Option<&str>,
@@ -155,12 +115,8 @@ impl ContentRestriction {
         max_content_rating.map(Self::from_max_rating)
     }
 
-    /// Whether an item with the given content rating is viewable under this
-    /// restriction — the single check shared by single-item surfaces.
-    ///
-    /// - `None` (no rating data) passes — nothing to enforce.
-    /// - A known rating at or below the max passes.
-    /// - An unknown or above-max rating is blocked (conservative).
+    /// Whether an item with the given rating is viewable: unrated items pass, a
+    /// known rating at or below the max passes, and anything else is blocked.
     pub fn allows(&self, rating: Option<&str>) -> bool {
         match rating {
             None => true,

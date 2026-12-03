@@ -1,9 +1,6 @@
-//! Fake `ffmpeg` executables used by the scenarios.
-//!
-//! The project ships shell-based subprocess fixtures for tests (see
-//! `mariner_media::test_support`); the chaos harness needs more varied
-//! behaviour (ignore SIGTERM, SIGKILL itself, stall, observe a source
-//! unlink), so it writes its own scripts into each scenario's tempdir.
+//! Fake `ffmpeg` executables used by the scenarios: shell scripts written into
+//! each scenario's tempdir, with more varied behaviour (ignore SIGTERM, SIGKILL
+//! itself, stall, observe a source unlink) than the shared test fixtures.
 
 use std::path::{Path, PathBuf};
 
@@ -11,10 +8,9 @@ use crate::{ChaosError, ChaosResult};
 
 /// Write an executable `#!/bin/sh` script into `dir` and return its path.
 ///
-/// Writes to a private name, marks it executable, then renames it into place:
-/// rename is atomic, so the path handed to `exec` is never open for writing
-/// (a just-written executable can otherwise race its own exec with ETXTBSY
-/// under load — the same rule as the media crate's fake ffprobe fixture).
+/// Written to a private name and renamed into place: the atomic rename means the
+/// path handed to `exec` is never open for writing, so a just-written script
+/// cannot race its own exec with ETXTBSY under load.
 pub fn write_script(dir: &Path, name: &str, body: &str) -> ChaosResult<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 

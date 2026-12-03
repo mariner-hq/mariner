@@ -4,8 +4,8 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{SeasonId, ShowId};
 use sqlx::SqlitePool;
 
-/// Whether any present episode of the season carries a `needs_review` flag
-///  — drives the best-effort-match badge on the season-detail page.
+/// Whether any present episode of the season carries a `needs_review` flag —
+/// drives the best-effort-match badge on the season-detail page.
 pub async fn needs_review(pool: &SqlitePool, season_id: SeasonId) -> Result<bool, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT EXISTS (\
@@ -21,7 +21,6 @@ pub async fn needs_review(pool: &SqlitePool, season_id: SeasonId) -> Result<bool
     Ok(row.0 != 0)
 }
 
-/// Find a TV season by its id.
 pub async fn find_by_id(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     id: SeasonId,
@@ -38,11 +37,8 @@ pub async fn find_by_id(
     .ok_or_else(|| ModelError::TvSeasonNotFound(id.to_string()))
 }
 
-/// Load TV seasons by their ids, preserving no particular order.
-///
-/// Returns an empty `Vec` when `ids` is empty — no query is executed. Used by
-/// the browse service to resolve the episode → season → show artwork fallback
-/// for a whole item list in one round-trip.
+/// Load TV seasons by their ids, in no particular order. Returns an empty `Vec`
+/// without querying when `ids` is empty.
 pub async fn find_by_ids(
     pool: &sqlx::SqlitePool,
     ids: &[SeasonId],
@@ -85,10 +81,8 @@ pub async fn find_by_show_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Load all seasons of a set of shows, grouped by show id and ordered by
-/// season number. Returns an empty map when `show_ids` is empty — no query is
-/// executed. Used by the browse/reunion hydration to attach seasons to every
-/// matched show in one round-trip.
+/// Load all seasons of a set of shows, grouped by show id and ordered by season
+/// number. An empty `show_ids` returns an empty map without querying.
 pub async fn find_by_show_ids(
     pool: &sqlx::SqlitePool,
     show_ids: &[ShowId],
@@ -125,7 +119,6 @@ pub async fn find_by_show_ids(
     Ok(by_show)
 }
 
-/// Find a TV season by show id and season number, returning `None` if no match.
 pub async fn find_by_show_id_and_season_number(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     show_id: ShowId,
@@ -143,14 +136,12 @@ pub async fn find_by_show_id_and_season_number(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Delete a TV season by its id.
-///
-/// Returns `DatabaseError` if a foreign key constraint is triggered
-/// (e.g. the season still has linked media_items — `ON DELETE RESTRICT`).
+/// Delete a TV season by its id; a foreign-key violation surfaces as
+/// `DatabaseError` (e.g. the season still has linked media items — `RESTRICT`).
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: SeasonId) -> Result<(), ModelError> {
-    // `tv_season_trailers.season_id` is FK-RESTRICT on tv_seasons — clear
+    // `tv_season_trailers.season_id` is FK-RESTRICT on tv_seasons, so clear
     // trailers before removing the season row.
     write_actor
         .delete(

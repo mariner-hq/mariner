@@ -1,8 +1,7 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// Actor-backed write helpers (test-only equivalents of removed repo writers)
-// ---------------------------------------------------------------------------
+// Actor-backed write helpers — the test-only equivalents of the removed repo
+// writers.
 
 pub async fn insert_media_metadata(
     handle: &crate::write_actor::WriteActorHandle,
@@ -209,8 +208,8 @@ pub async fn upsert_media_metadata(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     // Read back the persisted row: ON CONFLICT (media_item_id) DO UPDATE keeps
-    // the existing id and created_at stable, which the actor's u64 rows-affected
-    // reply cannot report.
+    // the existing id and created_at, which the actor's rows-affected reply
+    // cannot report.
     media_metadata::find_by_media_item_id(pool, params.media_item_id.clone()).await
 }
 

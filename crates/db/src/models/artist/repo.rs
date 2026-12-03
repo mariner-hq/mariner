@@ -7,16 +7,10 @@ use crate::{ArtistId, LibraryId};
 use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
-/// Push `EXISTS (…visible track…)` for an artist identified by
-/// `artist_id_expr`.
-///
-/// An artist carries no `library_id` of its own, so its visibility is derived
-/// from its tracks: an artist is visible when at least one track of one of
-/// their albums (`media_items.album_id` → `albums.artist_id`) lives in a
-/// granted library and passes the viewer's content ceiling. The grant and
-/// rating predicates come from the shared helpers ([`push_library_filter`],
-/// [`push_content_rating_join`], [`push_content_rating_filter`]) so this
-/// surface cannot drift from the track listings.
+/// Push `EXISTS (…visible track…)` for the artist `artist_id_expr`. An artist
+/// has no `library_id`, so visibility derives from the tracks of its albums; the
+/// predicates come from the shared helpers so this cannot drift from the track
+/// listings.
 fn push_visible_track_exists(
     builder: &mut QueryBuilder<Sqlite>,
     restriction: Option<&ContentRestriction>,
@@ -32,12 +26,8 @@ fn push_visible_track_exists(
     builder.push(")");
 }
 
-/// Find the artists that have at least one track the viewer may see, ordered
-/// by name.
-///
-/// An artist is visible only when one of their tracks lives in a granted
-/// library and passes the viewer's content ceiling (`allowed`/`restriction`),
-/// so an artist whose every track is hidden is omitted rather than returned
+/// Find the artists that have at least one track the viewer may see, ordered by
+/// name. An artist whose every track is hidden is omitted rather than returned
 /// with a zero count.
 pub async fn find_all_visible(
     pool: &SqlitePool,
@@ -78,7 +68,7 @@ pub async fn find_by_id(
 }
 
 /// Find an artist by its id, scoped to the viewer: an artist with no track the
-/// viewer may see is reported as `ArtistNotFound` — the same no-existence-leak
+/// viewer may see is reported as `ArtistNotFound`, the same no-existence-leak
 /// result as a missing id.
 pub async fn find_by_id_visible(
     pool: &SqlitePool,
@@ -102,7 +92,6 @@ pub async fn find_by_id_visible(
         .ok_or_else(|| ModelError::ArtistNotFound(id.to_string()))
 }
 
-/// Find an artist by name (case-sensitive exact match).
 // Used by the mariner crate's tests and this crate's tests via the test-utils feature.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Artist>, ModelError> {
@@ -117,7 +106,7 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Artist
 }
 
 /// Find an artist by name (case-insensitive), returning `None` if no match.
-/// Used by the enrichment pipeline to avoid duplicates from providers with
+/// The enrichment pipeline uses this to avoid duplicates from providers with
 /// inconsistent casing.
 pub async fn find_by_name_case_insensitive(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
@@ -133,10 +122,8 @@ pub async fn find_by_name_case_insensitive(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Delete an artist by its id.
-///
-/// Returns `DatabaseError` if a foreign key constraint is triggered
-/// (e.g. the artist still has albums — `ON DELETE RESTRICT`).
+/// Delete an artist by its id; a foreign-key violation surfaces as
+/// `DatabaseError` (e.g. the artist still has albums — `RESTRICT`).
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: ArtistId) -> Result<(), ModelError> {

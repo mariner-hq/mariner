@@ -1,9 +1,7 @@
 use super::*;
 
-/// Create an in-memory SQLite database with all migrations applied.
-///
-/// For tests that don't yet use the WriteActor. When the test's service is
-/// migrated to the actor, switch to [`test_db`].
+/// An in-memory database with all migrations applied, for tests that don't use
+/// the WriteActor yet; switch to [`test_db`] once the service is migrated.
 pub async fn test_pool() -> SqlitePool {
     let pool = SqlitePool::connect(":memory:")
         .await
@@ -17,31 +15,22 @@ pub async fn test_pool() -> SqlitePool {
     pool
 }
 
-// ---------------------------------------------------------------------------
-// TestDb — canonical actor-aware test database
-// ---------------------------------------------------------------------------
-
 /// A test database that owns a file-backed pool, a spawned WriteActor on the
-/// same file, and the [`TempDir`] that keeps everything alive.
+/// same file, and the [`TempDir`] keeping both alive.
 ///
-/// `TestDb` is dropped at the end of the test — the directory, pool, and
-/// actor are all cleaned up automatically.
-///
-/// `SqlitePool` is `Arc`-backed — `db.pool.clone` is cheap.
+/// Dropping `TestDb` cleans up the directory, pool and actor. `SqlitePool` is
+/// `Arc`-backed, so `db.pool.clone()` is cheap.
 #[cfg(any(test, feature = "test-utils"))]
 pub struct TestDb {
     pub pool: SqlitePool,
     pub handle: crate::write_actor::WriteActorHandle,
-    /// The spawned write-actor task, awaited by [`TestDb::shutdown`].
+    /// The spawned write-actor task.
     actor: Option<tokio::task::JoinHandle<()>>,
     _dir: tempfile::TempDir,
 }
 
-/// Canonical actor-aware test database: file-backed pool + WriteActor on the
-/// **same** database, migrations applied, actor spawned.
-///
-/// Every test of an actor-backed service calls this. For tests of services
-/// not yet migrated, use [`test_pool`] and switch to `test_db` on migration.
+/// The canonical actor-backed test database: migrations applied, actor spawned.
+/// Tests of a not-yet-migrated service still use [`test_pool`].
 ///
 /// ```ignore
 /// let db = test_support::test_db().await;
@@ -85,15 +74,13 @@ pub async fn test_db() -> TestDb {
 }
 
 impl TestDb {
-    /// The on-disk path of the test database file (for snapshot/restore tests).
+    /// The on-disk path of the database file (for snapshot/restore tests).
     pub fn db_path(&self) -> std::path::PathBuf {
         self._dir.path().join("test.db")
     }
 
-    /// Stop the write actor and close the read pool, then wait for the actor
-    /// task to exit. This is the test-side equivalent of a server shutdown:
-    /// no connection holds the database files afterwards, so a restore drill
-    /// can delete and replace them exactly as the next boot would.
+    /// The test-side equivalent of a server shutdown: after this no connection
+    /// holds the files, so a restore drill can replace them as the next boot would.
     pub async fn shutdown(&mut self) {
         self.handle.shutdown();
         self.pool.close().await;
@@ -103,9 +90,8 @@ impl TestDb {
     }
 }
 
-/// File-backed pool without an actor — only for tests that need the
-/// `TempDir` and pool separately (currently just `scan.rs`).
-/// Prefer [`test_db`] for new tests.
+/// File-backed pool without an actor, for tests that need the pool and
+/// `TempDir` separately; prefer [`test_db`].
 #[doc(hidden)]
 pub async fn test_pool_file() -> (SqlitePool, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("temp dir for file-backed test db");
