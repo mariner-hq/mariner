@@ -8,10 +8,9 @@
 # Docker + Trivy, which are not part of the local verify gate.
 #
 # Compilation is duplicated across the Rust jobs by design: wall-clock and
-# cache clarity are worth more than runner minutes. The runner is selected by
-# the `CI_RUNNER` repository variable (a JSON array of labels), so the same
-# workflows run on a self-hosted runner without edits; set it to
-# `["ubuntu-latest"]` to go back to GitHub-hosted minutes.
+# cache clarity are worth more than runner minutes. The inner loop is local
+# (`bash scripts/verify.sh`, same gate scripts); this workflow is the final
+# gate. Only the image publish runs on the self-hosted runner.
 # Swatinem/rust-cache shares the cargo registry; each job still owns its target
 # directory.
 
@@ -44,7 +43,7 @@ jobs:
   # unrelated PR from going red on an upstream advisory.
   changes:
     name: Detect changed areas
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     outputs:
       docker: ${{ steps.diff.outputs.docker }}
       web_deps: ${{ steps.diff.outputs.web_deps }}
@@ -75,7 +74,7 @@ jobs:
 
   adr-guards:
     name: ADR — format, index, guards
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -84,7 +83,7 @@ jobs:
 
   rust-fmt:
     name: Rust — fmt
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -95,7 +94,7 @@ jobs:
 
   rust-clippy:
     name: Rust — clippy
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -109,7 +108,7 @@ jobs:
 
   cargo-deny:
     name: Supply chain — advisories, bans, licenses, sources
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: taiki-e/install-action@v2
@@ -120,7 +119,7 @@ jobs:
 
   cargo-audit:
     name: Supply chain — RustSec audit
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: taiki-e/install-action@v2
@@ -142,7 +141,7 @@ jobs:
   # §"Supply-chain gates" (ADR-104).
   secret-scan:
     name: Supply chain — secret scan (gitleaks)
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
@@ -182,7 +181,7 @@ jobs:
 
   sast:
     name: Supply chain — SAST (semgrep)
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     continue-on-error: true
     env:
       SEMGREP_SEND_METRICS: "off"
@@ -227,7 +226,7 @@ jobs:
 
   rust-msrv:
     name: Rust — MSRV
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.99.0
@@ -239,7 +238,7 @@ jobs:
 
   rust-api-check:
     name: Rust — production-mode API check
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -255,7 +254,7 @@ jobs:
   # `cargo sqlx prepare --check`; a missing or stale `.sqlx/` fails.
   sqlx-offline:
     name: Rust — SQLx offline metadata is current
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -274,7 +273,7 @@ jobs:
 
   migration-schema:
     name: Rust — migration baseline matches 0.1.0 schema
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Applied migrations match the frozen schema
@@ -282,7 +281,7 @@ jobs:
 
   rust-telemetry-matrix:
     name: Rust — telemetry feature matrix
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -294,7 +293,7 @@ jobs:
 
   web-typecheck:
     name: Web — typecheck
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -312,7 +311,7 @@ jobs:
 
   web-lint:
     name: Web — lint
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -330,7 +329,7 @@ jobs:
 
   web-coverage:
     name: Web — tests + coverage
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -348,7 +347,7 @@ jobs:
 
   web-build:
     name: Web — production build
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -368,7 +367,7 @@ jobs:
     name: Web — production dependency audit
     needs: changes
     if: needs.changes.outputs.web_deps == 'true'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -393,7 +392,7 @@ jobs:
   # process); CI-only helpers live in scripts/ci/.
   rust-coverage-build:
     name: Rust — coverage archive
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -420,7 +419,7 @@ jobs:
   rust-test-shard:
     name: Rust — tests (shard ${{ matrix.shard }}/6)
     needs: rust-coverage-build
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -449,7 +448,7 @@ jobs:
   rust-coverage-merge:
     name: Rust — coverage gate (merged)
     needs: [rust-coverage-build, rust-test-shard]
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -472,7 +471,7 @@ jobs:
 
   rust-doc-tests:
     name: Rust — doc tests
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -484,7 +483,7 @@ jobs:
 
   openapi-drift:
     name: API — generated artifacts are current
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -514,7 +513,7 @@ jobs:
     name: Container — OS package CVE scan
     needs: changes
     if: needs.changes.outputs.docker == 'true'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Set up Docker Buildx
