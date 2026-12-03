@@ -1,14 +1,15 @@
 # Security policy
 
-Mariner is pre-0.1.0 and unpublished. This policy defines the intended process from the first
-public release; until then, treat every build as a development snapshot.
+Mariner 0.1.0 was released on 2026-12-03; the source remains private until v1. This policy
+defines the process for the released 0.1.x line; builds from `main` between releases are
+development snapshots.
 
 ## Supported versions
 
 | Version | Supported |
 |---|---|
-| 0.1.x (after release) | Yes — latest patch |
-| Pre-0.1.0 snapshots | No formal support; fixes land on `main` |
+| 0.1.x (released 2026-12-03) | Yes — latest patch |
+| Development snapshots (`main`, unreleased tags) | No formal support; fixes land on `main` |
 
 Only the latest 0.1.x release receives security fixes. Older tags are not patched.
 

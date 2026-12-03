@@ -18,8 +18,7 @@ setup, watch-time stats, duplicate review, and onboarding (all shipped).
 Still ahead: multi-language UI, a Plex/Jellyfin/Emby import wizard, bulk
 metadata editing, per-profile audio-track selection and memory, a real
 release/changelog source, a custom home-row builder, a configurable
-continue-watching floor, a webm remux target, the HLS seek-audio fix, and the
-last of the job-queue pool migration.
+continue-watching floor, and a webm remux target.
 
 ## Lane 2 — Trust & Transparency
 **Vision:** Mariner tells you the truth about what it's doing, instead of
@@ -85,9 +84,12 @@ verification, real-time library watching, ASS subtitle burn-in, local media
 assets, music depth, notifications, power/energy profiles, AirPlay, live
 TV/DVR, backup/restore depth, and hardware-probe recovery.
 
-## Release Prep
-0.1.0 is gated on the Release Prep headlines in `TASKS.md`: consolidating the
-SQL migration history (MAR-131), the final cleanup/debt pass (MAR-147,
-MAR-162), the pre-release streaming environment gate (MAR-157), and onboarding
-polish (MAR-166). The backend/reliability half of the same gate is the separate
-production-excellence program.
+## Release 0.1.0
+0.1.0 shipped on 2026-12-03 (tag `v0.1.0`, image
+`ghcr.io/mariner-hq/mariner-app:0.1.0`). The gate was the release headlines —
+the SQL migration consolidation (MAR-131), the final cleanup/debt pass
+(MAR-147, MAR-162; the backend half landed), the pre-release streaming
+environment gate (MAR-157; the matrix artifact shipped) — alongside the
+production-excellence program on the backend/reliability half. What stays for
+0.2.0: the real-device validation runs, onboarding polish (MAR-166), and the
+web cleanup (per-feature hooks, SearchPage dialog).
