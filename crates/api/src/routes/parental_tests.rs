@@ -1,11 +1,8 @@
-//! Parental-controls acceptance tests — enforcement across browse, search,
-//! and smart-playlist surfaces, plus the PIN-gated session override.
+//! Parental-controls acceptance tests — enforcement across browse, search, playlists,
+//! streaming and membership surfaces, plus the PIN-gated session override.
 //!
-//! These run against the full router (auth + users + content routes) exactly
-//! as a client would: restricted content must be absent from a restricted
-//! user's API responses at the query layer, PIN entry must lift the
-//! restriction for the current session only, and the restriction must return
-//! on a new session.
+//! These drive the full router as a client would: restricted content is absent at the query
+//! layer, a PIN lifts the restriction for the current session only, a fresh session restores it.
 
 #![cfg(test)]
 
@@ -118,8 +115,7 @@ async fn restricted_fixture() -> (
         .await
         .expect("create kid");
 
-    // Admin configures the restriction + PIN (service-level; the HTTP path
-    // is covered by `admin_can_set_restriction_via_users_endpoint`).
+    // Configured at service level; the HTTP path has its own test.
     state
         .user_service
         .update_user(kid.id.clone(), None, false, Some("PG-13"), Some("1234"))
@@ -127,8 +123,7 @@ async fn restricted_fixture() -> (
         .expect("set restriction + pin");
 
     let library = seed_library(&db.handle).await;
-    //  the kid needs an explicit grant to the library before any
-    // content surface (browse/stream) will serve it.
+    // Without a grant, no content surface will serve the library.
     state
         .user_service
         .grant_library(kid.id.clone(), library.id.clone())
@@ -175,9 +170,8 @@ fn item_ids(body: &Value) -> Vec<String> {
         .expect("items array")
         .iter()
         .map(|entry| {
-            // Tagged library entries carry the id at `item.id` (movie/music)
-            // or `show.id` (tv); flat listing surfaces (e.g. favorites) keep
-            // it directly at `id`.
+            // Tagged library entries carry the id at `item.id` (movie/music) or `show.id`
+            // (tv); flat listing surfaces (e.g. favorites) keep it directly at `id`.
             if entry["kind"] == "tv" {
                 entry["show"]["id"].as_str().expect("show id").to_owned()
             } else if entry.get("item").is_some() {
@@ -271,7 +265,6 @@ async fn restricted_item_absent_from_browse_search_and_playlist_results() {
         "paginated total must reflect the filter, not the raw row count"
     );
 
-    // The same browse call as the admin still shows the restricted item.
     let res = app
         .clone()
         .oneshot(request(
@@ -298,7 +291,6 @@ async fn restricted_item_absent_from_browse_search_and_playlist_results() {
         "R-rated item must be absent from restricted search results: {search_ids:?}"
     );
 
-    // The search still works for allowed content.
     let res = app
         .clone()
         .oneshot(request("GET", "/api/v1/search?q=g_rated", &kid_token))
@@ -311,8 +303,7 @@ async fn restricted_item_absent_from_browse_search_and_playlist_results() {
         "G-rated movie should be searchable: {g_ids:?}"
     );
 
-    // Empty rules = match-everything playlist, owned by the kid (playlists are
-    // private to their owner).
+    // Empty rules = match-everything playlist; the kid owns it, playlists being owner-private.
     let res = app
         .clone()
         .oneshot(request_json(
@@ -372,11 +363,9 @@ async fn correct_pin_lifts_restriction_for_the_session() {
         restricted_fixture().await;
     let app = app(state);
 
-    // Before the PIN: restricted.
     let ids = browse_library(&app, &kid_token, library_id.clone()).await;
     assert!(!ids.contains(&restricted_id));
 
-    // Wrong PIN: 401, restriction stays.
     let res = app
         .clone()
         .oneshot(request_json(
@@ -394,7 +383,6 @@ async fn correct_pin_lifts_restriction_for_the_session() {
         "wrong PIN must not lift the restriction"
     );
 
-    // Correct PIN: 200, restriction lifted for this session.
     let res = app
         .clone()
         .oneshot(request_json(
@@ -423,10 +411,8 @@ async fn restriction_returns_on_a_new_session_after_override() {
         restricted_fixture().await;
     let app = app(state);
 
-    // Log in as the kid through the real auth endpoint to get a session.
     let token = login(&app, "kid", "kidpass1").await;
 
-    // Lift the restriction on session 1.
     let res = app
         .clone()
         .oneshot(request_json(
@@ -439,12 +425,10 @@ async fn restriction_returns_on_a_new_session_after_override() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
 
-    // Session 1: restriction lifted.
     let ids = browse_library(&app, &token, library_id.clone()).await;
     assert!(ids.contains(&restricted_id), "override should be active");
 
-    // Session 2 (fresh login): the restriction is back — the override is
-    // session-scoped and never outlives its session.
+    // The override is session-scoped, so a fresh login restores the restriction.
     let token2 = login(&app, "kid", "kidpass1").await;
     let ids = browse_library(&app, &token2, library_id).await;
     assert!(
@@ -487,7 +471,6 @@ async fn pin_override_rejected_when_account_unrestricted_or_pin_unset() {
 
     let app = app(state);
 
-    // Admin: nothing to lift.
     let res = app
         .clone()
         .oneshot(request_json(
@@ -535,7 +518,6 @@ async fn admin_can_set_restriction_via_users_endpoint() {
 
     let app = app(state);
 
-    // PUT /users/{id} — set display name, restriction, and PIN in one call.
     let res = app
         .clone()
         .oneshot(request_json(
@@ -556,7 +538,6 @@ async fn admin_can_set_restriction_via_users_endpoint() {
     assert_eq!(user["profile"]["max_content_rating"], "PG");
     assert_eq!(user["display_name"], "Little One");
 
-    // Unknown ratings and malformed PINs are rejected with 422.
     let res = app
         .clone()
         .oneshot(request_json(
@@ -640,8 +621,7 @@ async fn streaming_fixture() -> (AppState, String, String, mariner_core::test_su
         .await
         .expect("set restriction + pin");
     let library = seed_library(&db.handle).await;
-    //  the kid needs an explicit grant to the library before any
-    // content surface (browse/stream) will serve it.
+    // Without a grant, no content surface will serve the library.
     state
         .user_service
         .grant_library(kid.id.clone(), library.id.clone())
@@ -676,7 +656,6 @@ async fn restricted_item_cannot_be_streamed_until_pin_override() {
     let (state, kid_token, restricted_id, _db) = streaming_fixture().await;
     let app = app(state);
 
-    // Restricted: the stream endpoint reports the item as not found.
     let res = app
         .clone()
         .oneshot(request(
@@ -761,8 +740,7 @@ async fn restricted_item_subtitles_and_technical_info_are_blocked() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-    // The admin still reaches them (404 here only because the item exists —
-    // technical-info with no probe data returns 200 with nulls).
+    // The admin still reaches them; technical-info with no probe data returns 200.
     let res = app
         .clone()
         .oneshot(request(
@@ -833,8 +811,7 @@ async fn continue_watching_excludes_restricted_items() {
         restricted_id.clone(),
     );
 
-    // Seed in-progress rows for the kid on both items (direct service calls
-    // with no restriction — seeding, not use).
+    // Seed directly with no restriction — seeding, not use.
     state
         .playback_service
         .update_position(
@@ -855,7 +832,6 @@ async fn continue_watching_excludes_restricted_items() {
 
     let app = app(state);
 
-    // Restricted user: only the allowed item is offered.
     let res = app
         .clone()
         .oneshot(request("GET", "/api/v1/continue-watching", &kid_token))
@@ -875,7 +851,6 @@ async fn continue_watching_excludes_restricted_items() {
         "restricted item must not appear in continue-watching: {ids:?}"
     );
 
-    // After the PIN override, the restricted item is offered again.
     let res = app
         .clone()
         .oneshot(request_json(
@@ -946,9 +921,7 @@ async fn next_up_suppresses_restricted_episode() {
         "",
     )
     .await;
-    //  the kid needs an explicit grant before any content surface
-    // serves the library (the test exercises the parental suppression, not
-    // the grant gate).
+    // The grant gate is exercised elsewhere; this test is about parental suppression.
     state
         .user_service
         .grant_library(kid_id, lib.id.clone())
@@ -1004,8 +977,7 @@ async fn next_up_suppresses_restricted_episode() {
 
     let app = app(state);
 
-    // Restricted: the next episode (R) is suppressed → 204, as if the show
-    // had ended.
+    // The restricted next episode is suppressed → 204, as if the show had ended.
     let res = app
         .clone()
         .oneshot(request(
@@ -1017,7 +989,6 @@ async fn next_up_suppresses_restricted_episode() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-    // Admin: the next episode resolves normally → 200 with e2.
     let res = app
         .clone()
         .oneshot(request(
@@ -1057,9 +1028,8 @@ async fn collection_items_exclude_restricted_items() {
         restricted_id.clone(),
     );
 
-    // Collections are owner-private: the collection belongs to the kid so the
-    // kid can read it, while the admin (who bypasses ownership) seeds both
-    // memberships — including the R-rated one the kid must not see.
+    // Collections are owner-private: the kid owns it, while the admin (who bypasses
+    // ownership) seeds both memberships, including the R-rated one the kid must not see.
     let collection = state
         .collection_service
         .create(kid_id, "Test Collection")
@@ -1229,8 +1199,7 @@ async fn membership_endpoints_cannot_enumerate_restricted_items() {
         .user
         .id;
 
-    // The collection belongs to the kid, so the 404 below can only come from
-    // the restricted-item check — never from the ownership guard.
+    // The kid owns the collection, so a 404 here can only come from the restriction check.
     let collection = state
         .collection_service
         .create(kid_id, "Enum Probe")
@@ -1239,8 +1208,7 @@ async fn membership_endpoints_cannot_enumerate_restricted_items() {
 
     let app = app(state);
 
-    // PUT /favorites/{id} on a restricted item → 404 (not a silent success
-    // that would confirm the item exists).
+    // A restricted item must 404, not silently succeed and confirm it exists.
     let res = app
         .clone()
         .oneshot(request(
@@ -1252,7 +1220,6 @@ async fn membership_endpoints_cannot_enumerate_restricted_items() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-    // Same for adding a restricted item to a collection.
     let res = app
         .clone()
         .oneshot(request_json(
@@ -1284,9 +1251,7 @@ async fn metadata_override_endpoints_are_blocked_for_restricted_items() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-    // Metadata writes are admin-only (manual curation), so a standard/kid
-    // account is refused with 403 before any item is resolved — no
-    // enumeration or mutation vector.
+    // Metadata writes are admin-only, so this is refused with 403 before any item is resolved.
     let res = app
         .clone()
         .oneshot(request_json(

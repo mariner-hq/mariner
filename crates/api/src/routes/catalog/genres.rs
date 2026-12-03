@@ -1,7 +1,5 @@
-//! Genre browsing endpoints — list, detail, and paginated items.
-//!
-//! Every response uses DTOs distinct from internal domain structs so that
-//! future schema changes don't become API-breaking changes.
+//! Genre browsing: list, detail, and paginated items. Responses use DTOs distinct
+//! from the internal domain structs so schema changes never break the API.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -283,7 +281,6 @@ mod tests {
         let action = seed_genre(&_db.handle, "Action").await;
         let comedy = seed_genre(&_db.handle, "Comedy").await;
 
-        // Tag the item with both genres.
         let t = now_secs();
         mariner_core::test_support::tag_genre(
             &_db.handle,
@@ -323,7 +320,6 @@ mod tests {
         let genres = body.as_array().unwrap();
         assert_eq!(genres.len(), 2);
 
-        // Sorted by name: Action, Comedy.
         assert_eq!(genres[0]["name"], "Action");
         assert_eq!(genres[0]["item_count"], 1);
         assert_eq!(genres[1]["name"], "Comedy");
@@ -524,8 +520,6 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["kind"], "tv");
         assert_eq!(items[0]["show"]["title"], "Desert Storm");
-        // The episode rolls up into the show's season subtree — there is no
-        // flat episode item and no episode_count on the show.
         let seasons = items[0]["seasons"].as_array().unwrap();
         assert_eq!(seasons.len(), 1);
         let episodes = seasons[0]["episodes"].as_array().unwrap();
@@ -583,8 +577,6 @@ mod tests {
             .expect("kid session");
         let app = router().with_state(state);
 
-        // A PG-13 kid must not see the R-rated show — neither in the list nor
-        // the union total.
         let res = app
             .clone()
             .oneshot(
@@ -601,7 +593,6 @@ mod tests {
         assert_eq!(body["total"], 0, "restricted show must not count");
         assert_eq!(body["items"].as_array().unwrap().len(), 0);
 
-        // Admins are never restricted — the same genre surfaces the show.
         let res = app
             .oneshot(
                 Request::builder()
@@ -625,14 +616,12 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
         let genre = seed_genre(&_db.handle, "Action").await;
 
-        // Two movies tagged directly.
         let movie_lib = seed_library(&_db.handle).await;
         let m1 = seed_item_at(&_db.handle, movie_lib.id.clone(), "/movies/delta_genre.mkv").await;
         seed_metadata(&_db.handle, m1.clone(), "Delta Movie").await;
         let m2 = seed_item_at(&_db.handle, movie_lib.id, "/movies/gamma_genre.mkv").await;
         seed_metadata(&_db.handle, m2.clone(), "Gamma Movie").await;
 
-        // Two shows whose episodes are tagged.
         let tv_lib = seed_tv_library(&_db.handle).await;
         let s1 =
             mariner_core::test_support::seed_tv_show(&_db.handle, &tv_lib.id, "Alpha Show", None)
@@ -674,7 +663,6 @@ mod tests {
         }
         let app = router().with_state(state);
 
-        // Page 1: the shows — their titles sort ahead of the movies'.
         let res = app
             .clone()
             .oneshot(
@@ -694,7 +682,6 @@ mod tests {
         assert_eq!(items[0]["show"]["title"], "Alpha Show");
         assert_eq!(items[1]["show"]["title"], "Beta Show");
 
-        // Page 2: the movies, in the same combined title order.
         let res = app
             .oneshot(
                 Request::builder()
@@ -803,7 +790,6 @@ mod tests {
         assert_eq!(genres[0]["name"], "Comedy");
         assert_eq!(genres[0]["item_count"], 1);
 
-        // The hidden library's genre does not exist to this viewer.
         let res = app
             .oneshot(
                 Request::builder()
@@ -873,8 +859,6 @@ mod tests {
             seed_item_with_rating(&db.handle, lib.id.clone(), "/movies/scary.mkv", "R").await;
         tag_item_with_genre(&db.handle, item, &genre).await;
 
-        // The kid is granted the library but capped at PG-13: the only entry
-        // is R-rated, so the genre itself is hidden.
         let (state, token) =
             standard_user_state(&db, std::slice::from_ref(&lib.id), Some("PG-13")).await;
         let app = router().with_state(state);

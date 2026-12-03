@@ -1,5 +1,4 @@
-//! Operations resource routes: admin, backups, settings, system status,
-//! activity feed, events, and webhooks.
+//! Operations routes: admin, backups, settings, system, activity feed, events, webhooks.
 
 pub mod activity_feed;
 pub mod admin;

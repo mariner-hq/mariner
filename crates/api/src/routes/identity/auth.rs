@@ -1,14 +1,8 @@
-//! Authentication endpoints — login, logout, first-run registration,
-//! and OIDC single sign-on.
+//! Authentication endpoints — login, logout, first-run registration, and OIDC.
 //!
-//! Session tokens are set as `HttpOnly` cookies (`mariner_session`) so
-//! browsers send them automatically on subsequent requests. The response
-//! body also includes the token for API clients that prefer explicit auth.
-//!
-//! OIDC flow: `GET /api/v1/auth/oidc/login` redirects to the configured
-//! identity provider; `GET /api/v1/auth/oidc/callback` verifies the
-//! authorization code, finds or auto-provisions the user, and creates a
-//! Mariner session.
+//! Session tokens are set as `HttpOnly` cookies (`mariner_session`) and also
+//! returned in the body for API clients that prefer explicit auth. OIDC login
+//! redirects to the provider and back through `/api/v1/auth/oidc/callback`.
 
 use crate::error::ApiError;
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -118,8 +112,8 @@ async fn login(
     let profile = state.profile_service.find_for_user(user.id.clone()).await?;
     let body = AuthResponse::new(&user, &profile, &token);
 
-    // Append both cookies (session + device) — a fixed-size header array would
-    // drop the duplicate `Set-Cookie` name.
+    // Append both cookies; a fixed-size header array would drop the duplicate
+    // `Set-Cookie` name.
     let mut response = (axum::http::StatusCode::OK, Json(body)).into_response();
     for (name, value) in cookies {
         response.headers_mut().append(name, value);
@@ -179,12 +173,9 @@ fn device_cookie_header(
         .map_err(|e| ApiError::Internal(format!("failed to build device cookie: {e}")))
 }
 
-/// Set-Cookie header builder — used by login and register to set the session
-/// cookie on the response.
-/// Record an auth attempt against the per-(IP, account) rate limiter.
-/// Returns 429 with the retry window when the budget is exhausted — the
-/// limiter runs BEFORE credential verification so a scripted attack cannot
-/// burn Argon2id cycles past the budget.
+/// Record an auth attempt against the per-(IP, account) limiter, returning 429
+/// with the retry window when exhausted. Runs before credential verification
+/// so a scripted attack cannot burn Argon2id cycles past the budget.
 fn check_auth_rate_limit(
     state: &crate::AppState,
     client_ip: &crate::middleware::ClientIpExtractor,
@@ -202,6 +193,8 @@ fn check_auth_rate_limit(
     }
 }
 
+/// Set-Cookie header builder — used by login and register to set the session
+/// cookie on the response.
 fn set_cookie_header(
     token: &str,
     max_age_seconds: i64,
@@ -209,8 +202,7 @@ fn set_cookie_header(
     let cookie = format!(
         "{SESSION_COOKIE}={token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age={max_age_seconds}",
     );
-    // The cookie is built from a fixed format + the session token, so this is
-    // infallible in practice — mapped to a 500 rather than a panic.
+    // Infallible in practice; mapped to a 500 rather than a panic.
     header::HeaderValue::from_str(&cookie)
         .map(|value| (header::SET_COOKIE, value))
         .map_err(|e| ApiError::Internal(format!("failed to build session cookie: {e}")))
@@ -333,8 +325,7 @@ async fn pin_override(
     // Rate-limit wrong-PIN guesses on top of the per-account lockout.
     check_auth_rate_limit(&state, &client_ip, &auth.user.username)?;
 
-    // Nothing to lift when the session has no active restriction. Uses the
-    // same logic as every other handler — no duplicated checks.
+    // Nothing to lift without an active restriction; same logic as every handler.
     if mariner_core::parental::ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -348,9 +339,8 @@ async fn pin_override(
         }));
     }
 
-    // Re-read the user fresh to check whether a PIN is configured — the
-    // middleware's AuthUser snapshot excludes PIN state (a hot-path
-    // optimisation). One extra query on the rare PIN-override endpoint.
+    // The middleware's AuthUser snapshot excludes PIN state (a hot-path
+    // optimisation), so re-read; one extra query on this rare endpoint is fine.
     let fresh = state.user_service.find_by_id(auth.id()).await?;
     if fresh.pin_hash.is_none() {
         return Err(ApiError::Model(ModelError::InvalidFieldValue {
@@ -597,14 +587,12 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["user"]["username"], "admin");
         assert_eq!(json["user"]["is_admin"], true);
-        // Token should be a non-empty string.
         assert!(!json["token"].as_str().unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn second_register_is_rejected() {
         let (state, _token, _db) = crate::test_helpers::authenticated_test_state().await;
-        // Already has an admin from authenticated_test_state registration.
 
         let app = test_app(state);
 

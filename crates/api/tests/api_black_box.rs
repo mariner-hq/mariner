@@ -1,16 +1,6 @@
-//! Black-box integration suite for the Mariner HTTP API.
-//!
-//! Every test drives the real router built by [`api::create_router`] through
-//! `tower`'s in-process service interface — the exact request/response pairs
-//! an HTTP client sees, including middleware — against a real, migrated
-//! SQLite database. Nothing here reaches into service internals to arrange or
-//! assert state: data is seeded through the public
-//! `mariner_core::test_support` factories, and every observation is an HTTP
-//! status, header, or JSON body.
-//!
-//! First-suite scope: authentication, browse, item detail, local artwork, and
-//! Range streaming. HLS/transcode, downloads, and guest share links are left
-//! for the follow-up suite (they need a fake `ffmpeg` on `PATH`).
+//! Black-box integration suite for the Mariner HTTP API: every test drives the
+//! real router from [`api::create_router`] over `tower`'s in-process service
+//! against a migrated SQLite DB, asserting only status, headers, and JSON.
 
 // Integration-test targets are their own crate (not a `#[cfg(test)]` module),
 // so clippy's `allow-*-in-tests` does not reach them. Failing loudly with
@@ -50,9 +40,7 @@ const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nmariner-black-box-artwork";
 /// asserts the observable behaviour, not the constant itself.
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 
-// ---------------------------------------------------------------------------
 // Harness
-// ---------------------------------------------------------------------------
 
 /// The canonical app state: a migrated test DB plus the WriteActor wired into
 /// every service that has one.
@@ -241,9 +229,7 @@ async fn image_app() -> (Router, String, TestDb, tempfile::TempDir) {
     (app, token, db, cache_dir)
 }
 
-// ---------------------------------------------------------------------------
 // Authentication
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn unauthenticated_requests_are_rejected_with_401() {
@@ -292,9 +278,7 @@ async fn invalid_session_cookie_is_rejected_with_401() {
     assert_eq!(body["message"], "authentication required");
 }
 
-// ---------------------------------------------------------------------------
 // Browse
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn browse_returns_only_granted_under_ceiling_entries() {
@@ -334,9 +318,7 @@ async fn browse_returns_only_granted_under_ceiling_entries() {
     assert!(!ids.contains(&items.foreign.to_string()));
 }
 
-// ---------------------------------------------------------------------------
 // Item detail
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn item_detail_returns_the_item_and_hides_everything_else() {
@@ -349,8 +331,8 @@ async fn item_detail_returns_the_item_and_hides_everything_else() {
     assert_eq!(body["id"], items.allowed.to_string());
     assert_eq!(body["title"], "Allowed");
 
-    // Over-ceiling in a granted library, in an ungranted library, and absent
-    // entirely all answer the same 404 — never confirming existence.
+    // Over-ceiling, ungranted, and absent items all answer the same 404 — never
+    // confirming existence.
     for hidden in [
         items.restricted.clone(),
         items.foreign.clone(),
@@ -368,9 +350,7 @@ async fn item_detail_returns_the_item_and_hides_everything_else() {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Artwork
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn artwork_is_fetched_from_origin_once_then_served_from_cache() {
@@ -380,7 +360,7 @@ async fn artwork_is_fetched_from_origin_once_then_served_from_cache() {
     Mock::given(method("GET"))
         .and(path("/poster.png"))
         .respond_with(ResponseTemplate::new(200).set_body_raw(PNG_BYTES.to_vec(), "image/png"))
-        .expect(1) // the origin is hit exactly once: later requests read the cache
+        .expect(1) // origin hit exactly once: later requests read the cache
         .mount(&server)
         .await;
     let origin = format!("{}/poster.png", server.uri());
@@ -392,7 +372,6 @@ async fn artwork_is_fetched_from_origin_once_then_served_from_cache() {
 
     let uri = format!("/api/v1/items/{}/images/poster", item.id);
 
-    // Cache miss: fetch the wiremock origin, cache, serve those exact bytes.
     let response = call(&app, Method::GET, &uri, Some(&token), None, &[]).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -416,7 +395,7 @@ async fn artwork_is_fetched_from_origin_once_then_served_from_cache() {
         cached.display()
     );
 
-    // Cache hit: same bytes, and the mock's `expect(1)` proves no second fetch.
+    // Cache hit: same bytes; the mock's `expect(1)` proves no second fetch.
     let response = call(&app, Method::GET, &uri, Some(&token), None, &[]).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(raw_body(response).await, PNG_BYTES);
@@ -473,8 +452,8 @@ async fn artwork_falls_back_to_a_redirect_when_the_origin_fails() {
         .await;
     let origin = format!("{}/broken.jpg", server.uri());
 
-    // No image row — only the stored metadata poster URL. The cache
-    // materializes the row, the origin fails, and the route hotlinks instead.
+    // No image row, only the stored poster URL: the cache materialises the row,
+    // the origin fails, so the route hotlinks instead.
     let item_id = seed_item_with_stored_poster(&db.handle, "Broken Poster", &origin).await;
 
     let uri = format!("/api/v1/items/{item_id}/images/poster");
@@ -487,9 +466,7 @@ async fn artwork_falls_back_to_a_redirect_when_the_origin_fails() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Range streaming
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn stream_serves_ranges_and_rejects_unsatisfiable_ones() {
@@ -508,7 +485,6 @@ async fn stream_serves_ranges_and_rejects_unsatisfiable_ones() {
     .await;
     let uri = format!("/api/v1/items/{}/stream", item.id);
 
-    // Full direct play: the whole file, sized.
     let response = call(&app, Method::GET, &uri, Some(&token), None, &[]).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
@@ -517,7 +493,6 @@ async fn stream_serves_ranges_and_rejects_unsatisfiable_ones() {
     );
     assert_eq!(raw_body(response).await, bytes);
 
-    // Range: 206 with an accurate Content-Range and exactly those bytes.
     let response = call(
         &app,
         Method::GET,
@@ -557,9 +532,7 @@ async fn stream_serves_ranges_and_rejects_unsatisfiable_ones() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// O1: Prometheus metrics
-// ---------------------------------------------------------------------------
+// Prometheus metrics
 
 /// Admin + standard viewer on the real router, both logged in over HTTP.
 async fn app_with_admin_and_viewer() -> (Router, String, String, TestDb) {
@@ -589,7 +562,6 @@ async fn metrics_endpoint_is_admin_only_and_returns_prometheus_text() {
     let health = call(&app, Method::GET, "/api/v1/health", None, None, &[]).await;
     assert_eq!(health.status(), StatusCode::OK);
 
-    // Unauthenticated and non-admin callers are rejected.
     let anonymous = call(&app, Method::GET, "/api/v1/metrics", None, None, &[]).await;
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
     let standard = call(
@@ -645,8 +617,8 @@ async fn metrics_endpoint_is_admin_only_and_returns_prometheus_text() {
 async fn metrics_labels_use_matched_route_templates_never_raw_paths() {
     let (app, admin, _viewer, _db) = app_with_admin_and_viewer().await;
 
-    // A parameterised route: the label must be the template, so the raw id
-    // (which may be attacker-controlled) never reaches a metric label.
+    // The label must be the route template so the raw id (which may be
+    // attacker-controlled) never reaches a metric label.
     let raw_item_id = "raw-item-id-must-not-leak";
     let response = call(
         &app,
@@ -696,9 +668,7 @@ async fn metrics_labels_use_matched_route_templates_never_raw_paths() {
     assert!(!text.contains(raw_api_secret), "raw path leaked:\n{text}");
 }
 
-// ---------------------------------------------------------------------------
-// R9 — library mount health (circuit breaker)
-// ---------------------------------------------------------------------------
+// Library mount health (circuit breaker)
 
 /// A probe that always fails: the library's mount is gone.
 struct OfflineProbe;
@@ -811,9 +781,7 @@ async fn admin_mount_diagnostics_reports_the_open_circuit() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// O5: admin active playback-session diagnostics
-// ---------------------------------------------------------------------------
+// Admin active playback-session diagnostics
 
 /// Admin + standard viewer, one movie, one live HLS session, and one in-flight
 /// remux job. Returns the router, both tokens, and the DB keep-alive.
@@ -874,7 +842,6 @@ async fn active_sessions_app() -> (Router, String, String, TestDb) {
 async fn active_sessions_are_admin_only_and_report_plan_reason_and_pid() {
     let (app, admin_token, viewer_token, _db) = active_sessions_app().await;
 
-    // Anonymous → 401, standard user → 403.
     let anonymous = call(&app, Method::GET, "/api/v1/admin/sessions", None, None, &[]).await;
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
     let viewer = call(
@@ -1049,7 +1016,6 @@ async fn active_sessions_exclude_completed_sessions_and_report_the_cap() {
             true,
         ))
         .await;
-    // More live sessions than the cap.
     for index in 0..(MAX_LISTED_SESSIONS + 3) {
         state
             .hls_service

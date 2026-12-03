@@ -1,9 +1,6 @@
-//! Appearance themes — the authenticated catalog, the public boot payload,
-//! and the admin import/activate/delete surface.
-//!
-//! The boot script is public because the login page needs the active theme
-//! too. The catalog and every mutation require a session; mutations are
-//! admin-only.
+//! Appearance themes: the authenticated catalog, the public boot payload, and the
+//! admin import/activate/delete surface. The boot script is public because the login
+//! page needs the active theme; mutations are admin-only.
 
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, OptionalAuthUser, require_admin};
@@ -77,11 +74,9 @@ async fn theme_boot_script(
     State(service): State<ThemeService>,
     auth: OptionalAuthUser,
 ) -> Result<Response, ApiError> {
-    // A stalled catalog/profile read must not block first paint. Fall back to
-    // the embedded default package; the client applies the same defaults when
-    // even this asset fails to load. The script itself is cached by the
-    // service per (theme, persona, engine state), so repeat loads skip
-    // resolution and serialization entirely.
+    // A stalled catalog/profile read must not block first paint: fall back to the
+    // embedded default package. The script is cached per theme/persona/engine state,
+    // so repeat loads skip resolution and serialization.
     let resolved = tokio::time::timeout(
         std::time::Duration::from_millis(1500),
         service.boot_script(auth.profile.as_ref()),

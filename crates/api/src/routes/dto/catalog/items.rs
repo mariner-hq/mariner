@@ -11,7 +11,6 @@ pub struct ItemResponse {
     pub missing_since: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
-    // Effective metadata (merged from provider + overrides)
     #[schema(required)]
     pub title: Option<String>,
     pub year: Option<i64>,
@@ -123,25 +122,23 @@ impl ItemResponse {
             missing_since: item.missing_since,
             season_id: item.season_id.as_ref().map(|s| s.to_string()),
             episode_number: item.episode_number,
-            // Up-next-only context; every other surface leaves it null (the
-            // same list-specific-field precedent as position_seconds).
+            // Up-next only; every other surface leaves it null (the same
+            // list-specific-field precedent as position_seconds).
             show_title: None,
             season_number: None,
             album_id: item.album_id.as_ref().map(|a| a.to_string()),
             track_number: item.track_number,
             created_at: item.created_at,
             updated_at: item.updated_at,
-            // The empty title is the canonical "unnamed" marker for episodes
-            // whose provider omitted a name — surface it as null so the client
-            // renders its own localized fallback from `episode_number`.
+            // An empty title is the canonical "unnamed" marker for episodes
+            // whose provider omitted a name; null lets the client render its
+            // own localized fallback from `episode_number`.
             title: meta.and_then(|m| (!m.title.is_empty()).then(|| m.title.clone())),
             year: meta.and_then(|m| m.year),
             runtime: meta.and_then(|m| m.runtime),
             overview: meta.and_then(|m| m.overview.clone()),
-            // Artwork is served through the local image cache: the
-            // route serves cached bytes, fills itself on miss, and chains to
-            // the origin URL when there is nothing cached. Presence here means
-            // "art exists", not "this is the origin URL".
+            // Served through the local image cache, so presence means "art
+            // exists", not "this is the origin URL".
             poster_url: meta
                 .and_then(|m| m.poster_url.clone())
                 .map(|_| format!("/api/v1/items/{}/images/poster", item.id)),
@@ -232,8 +229,8 @@ impl ItemResponse {
                 Some(format!("/api/v1/seasons/{id}/images/poster"))
             }
             Some(EpisodeArtSource::Show(id)) => Some(format!("/api/v1/shows/{id}/images/poster")),
-            // Nothing up the chain carries art — poster_url stays null and the
-            // client renders the missing-art placeholder without any lookup.
+            // Nothing up the chain carries art: `poster_url` stays null and the
+            // client renders the placeholder without any lookup.
             None => None,
         };
         if let Some(route) = route {

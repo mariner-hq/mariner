@@ -1,18 +1,6 @@
-//! Forwarded-headers middleware.
-//!
-//! Parses `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host`
-//! headers — but **only** when the request arrives from a configured
-//! trusted proxy. Headers from untrusted IPs are silently ignored.
-//!
-//! Resolved values are stored in request extensions so downstream
-//! middleware (trace logging) and handlers can access them:
-//!
-//! - [`ClientIp`] — the real client IP: the trusted proxy's forwarded chain
-//!   when the peer is a trusted proxy (rightmost non-trusted hop), otherwise
-//!   the direct peer address.
-//! - [`ClientScheme`] — `"http"` or `"https"` from `X-Forwarded-Proto`.
-//! - [`ClientHost`] — the original `Host` header value from
-//!   `X-Forwarded-Host`.
+//! Resolves `X-Forwarded-*` headers into request extensions, but only when the
+//! request arrives from a configured trusted proxy; headers from untrusted IPs
+//! are ignored. Values are exposed as `ClientIp`, `ClientScheme`, `ClientHost`.
 
 use std::{
     future::Future,
@@ -100,18 +88,17 @@ where
     }
 
     fn call(&mut self, mut req: Request<ReqBody>) -> Self::Future {
-        // Resolve the peer address from the ConnectInfo extension that
-        // axum inserts when the listener is created with
-        // `into_make_service_with_connect_info::<SocketAddr>`.
+        // Peer address from the `ConnectInfo` extension the listener installs
+        // via `into_make_service_with_connect_info::<SocketAddr>`.
         let peer_ip = req
             .extensions()
             .get::<ConnectInfo<SocketAddr>>()
             .map(|ci| ci.0.ip());
 
         if let Some(peer) = peer_ip {
-            // Always expose the direct peer so downstream consumers (the auth
-            // rate limiter) have a real key even without a trusted proxy; a
-            // trusted proxy's `X-Forwarded-For` overrides it below.
+            // Always expose the direct peer so the auth rate limiter has a real
+            // key even without a trusted proxy; a trusted proxy's
+            // `X-Forwarded-For` overrides it below.
             req.extensions_mut().insert(ClientIp(peer));
             if self.trusted_proxies.contains(&peer)
                 && let Some(forwarded) =
@@ -145,16 +132,10 @@ fn parse_forwarded_headers(
     trusted_proxies: &[IpAddr],
     peer: IpAddr,
 ) -> Option<ResolvedForwarded> {
-    // X-Forwarded-For: client, proxy1, proxy2,...
-    //
-    // A client can prepend anything, so the LEFTMOST entry is attacker-
-    // controlled. Walk from the RIGHT and take the first address that is not a
-    // trusted proxy (and not the direct peer): that is the furthest hop the
-    // trusted chain actually observed. A spoofed prefix in the middle/left is
-    // never reached.
-    //
-    // Use get_all to handle multiple X-Forwarded-For headers
-    // (spec-legal per RFC 7230 §3.2.2), joining them with commas.
+    // X-Forwarded-For: client, proxy1, proxy2,... The leftmost entry is
+    // attacker-controlled, so walk from the RIGHT to the first address that is
+    // neither a trusted proxy nor the direct peer — the furthest hop the trusted
+    // chain observed. Multiple headers are joined with commas (RFC 7230 §3.2.2).
     let forwarded_for = headers
         .get_all("x-forwarded-for")
         .iter()
@@ -296,7 +277,7 @@ mod tests {
     async fn test_leftmost_entry_is_not_trusted() {
         let app = test_app(vec![trusted_proxy_ip()]);
         // The attacker prepends a fake client; the trusted proxy appended the
-        // real client to its right. The rightmost non-trusted hop wins.
+        // real one to its right, and the rightmost non-trusted hop wins.
         let req = make_request(
             "/ip",
             SocketAddr::new(trusted_proxy_ip(), 443),
@@ -322,7 +303,6 @@ mod tests {
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
-        // The forged header is ignored; the resolved IP falls back to the peer.
         assert_eq!(body.as_ref(), b"99.99.99.99");
     }
 
@@ -338,7 +318,7 @@ mod tests {
         );
         let resp = app.oneshot(req).await.unwrap();
         let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
-        // No trusted proxy: the peer address is used, never the header.
+        // No trusted proxy: the peer address wins, never the header.
         assert_eq!(body.as_ref(), b"10.0.0.1");
     }
 

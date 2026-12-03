@@ -25,8 +25,7 @@ impl SmartPlaylistResponse {
         SmartPlaylistResponse {
             id: playlist.id.to_string(),
             name: playlist.name.clone(),
-            // The row is decoded to a typed `FilterNode` at the DB boundary,
-            // so the response serializes it without re-parsing stored JSON.
+            // Already a typed `FilterNode` from the DB boundary — no re-parsing here.
             rules: playlist.rules.0.clone(),
             sorts: playlist.sorts.as_ref().map(ToString::to_string),
             created_at: playlist.created_at,

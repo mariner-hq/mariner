@@ -1,11 +1,6 @@
-//! Server-sent events endpoint.
-//!
-//! `GET /api/v1/events` streams the events visible to the authenticated
-//! viewer via a shared `tokio::sync::broadcast` channel. The [`SseSubscriber`]
-//! (registered on the EventBus in the binary crate) pushes serialized
-//! [`EventEnvelope`]s onto the channel; this endpoint filters each envelope
-//! against the connection's viewer and fans it out to one receiver per client.
-//! The stream is live-only — history lives in the activity-feed endpoint.
+//! `GET /api/v1/events` streams the events visible to the authenticated viewer
+//! off a shared broadcast channel, filtered per envelope; live-only, since
+//! history lives in the activity-feed endpoint.
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
@@ -49,16 +44,13 @@ pub async fn events(
     auth: AuthUser,
     State(state): State<crate::AppState>,
 ) -> Result<Sse<impl futures::Stream<Item = Result<SseEvent, Infallible>>>, ApiError> {
-    // The stream now carries a viewer context, so the per-event audience is
-    // the authorization boundary (S5). Admin-only events stay hidden from
-    // non-admins; party presence is authenticated-only; user-scoped events
-    // are matched by id. The default for a new event is admin-only.
+    // The per-event audience is the authorization boundary: admin-only events
+    // stay hidden from non-admins and user-scoped events are matched by id.
     let viewer_id = auth.id();
     let is_admin = auth.is_admin();
 
-    // Reserve a subscriber slot before subscribing to the channel. The permit
-    // rides in the stream state, so it is released when the stream ends for
-    // ANY reason — lag-close, server shutdown, or client disconnect.
+    // The permit rides in the stream state, so it is released whenever the
+    // stream ends — lag-close, server shutdown, or client disconnect.
     let permit = state
         .sse_subscribers
         .try_acquire(&viewer_id)
@@ -85,12 +77,10 @@ pub async fn events(
                 };
                 match received {
                     // The envelope carries the name and audience alongside the
-                    // payload, so neither the route nor the client re-parses
-                    // JSON to route it.
+                    // payload, so nothing re-parses JSON to route it.
                     Ok(envelope) => {
                         if !envelope.visible_to(&subscriber.viewer_id, subscriber.is_admin) {
-                            // Not for this viewer — keep the connection open
-                            // and wait for the next event.
+                            // Not for this viewer — keep the connection open.
                             continue;
                         }
                         let event = SseEvent::default()
@@ -99,9 +89,8 @@ pub async fn events(
                         return Some((Ok::<_, Infallible>(event), subscriber));
                     }
                     Err(RecvError::Lagged(skipped)) => {
-                        // The client fell behind the bounded buffer. End the
-                        // stream with an explicit error event so it reconnects
-                        // with a fresh receiver instead of showing a silent gap.
+                        // End the stream with an explicit error so the client
+                        // reconnects with a fresh receiver, not a silent gap.
                         let event = SseEvent::default()
                             .event("error")
                             .data(format!("lagged behind by {skipped} events; reconnect"));
@@ -118,8 +107,8 @@ pub async fn events(
 }
 
 /// State carried by the SSE stream: the broadcast receiver (cleared after a
-/// lag error so the next poll ends the stream), the viewer used to filter
-/// each envelope, and the subscriber permit held for the stream's lifetime.
+/// lag error so the next poll ends the stream), the viewer each envelope is
+/// filtered against, and the subscriber permit held for the stream's lifetime.
 struct SubscriberStream {
     rx: Option<tokio::sync::broadcast::Receiver<EventEnvelope>>,
     viewer_id: mariner_core::UserId,
@@ -146,8 +135,8 @@ mod tests {
         let session = mariner_core::test_support::seed_session(&db.handle, &user.id).await;
         let mut state =
             crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
-        // Mirror the binary crate's wiring: the SSE subscriber pushes onto
-        // the channel the route reads from.
+        // Mirror the binary crate's wiring: the SSE subscriber pushes onto the
+        // channel the route reads from.
         let (tx, _) =
             tokio::sync::broadcast::channel(mariner_core::event_subscribers::SSE_CHANNEL_CAPACITY);
         state.event_broadcast = tx.clone();
@@ -235,8 +224,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let mut data = res.into_body().into_data_stream();
 
-        // Another account's download must be filtered; the viewer's own hint
-        // must be the first frame that arrives.
+        // Another account's download must be filtered; the viewer's own hint must arrive first.
         let stranger_download = mariner_core::DownloadId::new();
         state
             .events
@@ -293,9 +281,8 @@ mod tests {
         assert_eq!(res.headers()["content-type"], "text/event-stream");
         let mut data = res.into_body().into_data_stream();
 
-        // An admin-only event must be filtered, then the public one must be
-        // the first frame this viewer sees — proving the filter skipped the
-        // admin frame instead of closing the stream.
+        // An admin-only event must be filtered, then the public one must be the
+        // first frame this viewer sees — proving the filter skips, not closes.
         let _ = state.event_broadcast.send(EventEnvelope::new(
             "stream.started",
             mariner_core::events::EventAudience::Admin,
@@ -395,8 +382,6 @@ mod tests {
             .unwrap();
         let mut data = res.into_body().into_data_stream();
 
-        // Both publishes land after the client subscribed; the second one
-        // overwrites the first in the capacity-1 buffer.
         let event = || StreamStarted {
             user_id: mariner_core::UserId::new(),
             item_id: mariner_core::ItemId::new(),
@@ -427,7 +412,6 @@ mod tests {
     #[tokio::test]
     async fn sse_subscriber_cap_returns_503_and_releases_permit() {
         let (mut state, token, _db) = test_state_with_subscriber().await;
-        // One slot makes the cap trivial to hit in a test.
         state.sse_subscribers = std::sync::Arc::new(crate::SseLimits::new(1, 1));
         let app = create_router(state, Vec::new());
 

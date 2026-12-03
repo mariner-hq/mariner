@@ -175,8 +175,7 @@ impl ShowResponse {
             provider_id: show.provider_id.clone(),
             provider: show.provider.clone(),
             needs_review: false,
-            // Artwork is served through the local image cache; see
-            // `ItemResponse::from_item` for the route contract.
+            // Artwork is served through the local image cache; see `ItemResponse::from_item`.
             poster_url: show
                 .poster_url
                 .clone()
@@ -220,8 +219,7 @@ impl SeasonResponse {
             season_number: season.season_number,
             provider_id: season.provider_id.clone(),
             needs_review: false,
-            // Artwork is served through the local image cache; see
-            // `ItemResponse::from_item` for the route contract.
+            // Artwork is served through the local image cache; see `ItemResponse::from_item`.
             poster_url: season
                 .poster_url
                 .clone()

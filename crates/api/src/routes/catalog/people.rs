@@ -1,7 +1,6 @@
 //! Person browsing endpoints — list, detail, and paginated credits.
-//!
-//! Every response uses DTOs distinct from internal domain structs so that
-//! future schema changes don't become API-breaking changes.
+//! Responses use DTOs separate from the domain structs, so internal schema
+//! changes don't become API-breaking.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -353,9 +352,7 @@ mod tests {
         seed_metadata(&_db.handle, item_a.clone(), "Movie A").await;
         seed_metadata(&_db.handle, item_b.clone(), "Movie B").await;
 
-        // "Zoe Saldana" credits on BOTH items (2 distinct titles) — her name
-        // sorts after "Al Pacino" alphabetically, so credit-count ordering is
-        // what puts her first.
+        // Zoe (2 credits) sorts before Al (1) only by credit count, not by name.
         let zoe = seed_person(&_db.handle, "Zoe Saldana").await;
         let al = seed_person(&_db.handle, "Al Pacino").await;
 
@@ -374,7 +371,6 @@ mod tests {
             .await
             .expect("credit zoe");
         }
-        // Al as director on one item.
         mariner_core::test_support::credit_as_crew(
             &_db.handle,
             &NewMediaItemCrew {
@@ -405,8 +401,7 @@ mod tests {
         let people = body["people"].as_array().unwrap();
         assert_eq!(people.len(), 2);
 
-        // Ordered by credit count DESC: Zoe (2) before Al (1), despite the
-        // name order being the reverse.
+        // Ordered by credit count DESC: Zoe (2) before Al (1), against name order.
         assert_eq!(people[0]["name"], "Zoe Saldana");
         assert_eq!(people[0]["credit_count"], 2);
         assert_eq!(people[1]["name"], "Al Pacino");
@@ -428,22 +423,19 @@ mod tests {
         let two = seed_person(&_db.handle, "Two Credits").await;
         let one = seed_person(&_db.handle, "One Credit").await;
 
-        // Counts are distinct TITLES, not cast rows: one → item_a;
-        // two → item_a + item_b; three → item_a + item_b + item_c, where the
-        // second cast row on item_a must not inflate the count.
+        // Counts are distinct titles, not cast rows — the duplicate row on
+        // item_a must not inflate the count.
         credit_cast(&_db.handle, item_a.clone(), one.id.clone()).await;
         credit_cast(&_db.handle, item_a.clone(), two.id.clone()).await;
         credit_cast(&_db.handle, item_b.clone(), two.id.clone()).await;
         credit_cast(&_db.handle, item_a.clone(), three.id.clone()).await;
         credit_cast(&_db.handle, item_b.clone(), three.id.clone()).await;
         credit_cast(&_db.handle, item_c.clone(), three.id.clone()).await;
-        // A second cast row for the same (person, title) is a duplicate credit,
-        // not a second title.
+        // A second cast row for the same (person, title) is a duplicate credit.
         credit_cast(&_db.handle, item_a, three.id).await;
 
         let app = router().with_state(state);
 
-        // Page 1: top-2 by credits → three (3), two (2).
         let res = app
             .clone()
             .oneshot(
@@ -467,7 +459,6 @@ mod tests {
         assert_eq!(people[1]["name"], "Two Credits");
         assert_eq!(people[1]["credit_count"], 2);
 
-        // Page 2: the remaining person.
         let res = app
             .oneshot(
                 Request::builder()
@@ -676,7 +667,6 @@ mod tests {
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["item"]["title"], "Inception");
-        // Crew should be populated.
         let crew = items[0]["item"]["crew"].as_array().unwrap();
         assert_eq!(crew.len(), 1);
         assert_eq!(crew[0]["job"], "Director");
@@ -693,7 +683,6 @@ mod tests {
         let keanu = seed_person(&_db.handle, "Keanu Reeves").await;
         let t = now_secs();
 
-        // Keanu as cast.
         mariner_core::test_support::credit_as_cast(
             &_db.handle,
             &NewMediaItemCast {
@@ -707,7 +696,6 @@ mod tests {
         .await
         .expect("cast");
 
-        // Keanu also as producer.
         mariner_core::test_support::credit_as_crew(
             &_db.handle,
             &NewMediaItemCrew {
@@ -739,7 +727,6 @@ mod tests {
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["item"]["title"], "The Matrix");
-        // Both cast and crew should be populated on the item.
         let cast = items[0]["item"]["cast"].as_array().unwrap();
         assert_eq!(cast.len(), 1);
         assert_eq!(cast[0]["name"], "Keanu Reeves");
@@ -799,8 +786,8 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["kind"], "tv");
         assert_eq!(items[0]["show"]["title"], "Desert Storm");
-        // The episode rolls up into the show's season subtree — there is no
-        // flat episode item and no episode_count on the show.
+        // The episode rolls up into the show's season subtree — no flat episode
+        // item and no episode_count on the show.
         let seasons = items[0]["seasons"].as_array().unwrap();
         assert_eq!(seasons.len(), 1);
         let episodes = seasons[0]["episodes"].as_array().unwrap();
@@ -861,8 +848,7 @@ mod tests {
             .expect("kid session");
         let app = router().with_state(state);
 
-        // A PG-13 kid must not see the R-rated show — neither in the list nor
-        // the union total.
+        // A PG-13 kid must not see the R-rated show, in the list or the total.
         let res = app
             .clone()
             .oneshot(
@@ -903,7 +889,6 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
         let actor = seed_person(&_db.handle, "Keanu Reeves").await;
 
-        // Two movies the actor is credited on directly.
         let movie_lib = seed_library(&_db.handle).await;
         let m1 = seed_item_at(
             &_db.handle,
@@ -915,7 +900,6 @@ mod tests {
         let m2 = seed_item_at(&_db.handle, movie_lib.id, "/movies/gamma_person.mkv").await;
         seed_metadata(&_db.handle, m2.clone(), "Gamma Movie").await;
 
-        // Two shows whose episodes the actor is credited on.
         let tv_lib = seed_tv_library(&_db.handle).await;
         let s1 =
             mariner_core::test_support::seed_tv_show(&_db.handle, &tv_lib.id, "Alpha Show", None)
@@ -959,7 +943,6 @@ mod tests {
         }
         let app = router().with_state(state);
 
-        // Page 1: the shows — their titles sort ahead of the movies'.
         let res = app
             .clone()
             .oneshot(
@@ -979,7 +962,6 @@ mod tests {
         assert_eq!(items[0]["show"]["title"], "Alpha Show");
         assert_eq!(items[1]["show"]["title"], "Beta Show");
 
-        // Page 2: the movies, in the same combined title order.
         let res = app
             .oneshot(
                 Request::builder()

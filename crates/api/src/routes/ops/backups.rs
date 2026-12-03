@@ -1,7 +1,7 @@
-//! Backup endpoints — create, list, download, delete, restore.
+//! Backup endpoints: create, list, download, delete, restore.
 //!
-//! Create completes synchronously (201); restore is async: it writes the
-//! boot-time marker and returns 202 with `restart_required: true`.
+//! Create completes synchronously (201); restore writes the boot-time marker
+//! and returns 202 with `restart_required: true`.
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
@@ -251,8 +251,8 @@ mod tests {
         let (state, token, _db, backups_dir) = state_with_backups().await;
         let app = router().with_state(state);
 
-        // Create → 201 + row. The body is captured first so a failure reports
-        // the server's error JSON instead of a bare status-code mismatch.
+        // The body is captured first so a failure reports the server's error
+        // JSON instead of a bare status-code mismatch.
         let res = app
             .clone()
             .oneshot(
@@ -285,7 +285,6 @@ mod tests {
                 .any(|e| e.file_name().to_string_lossy().ends_with(".db"))
         );
 
-        // List → 1 entry.
         let res = app
             .clone()
             .oneshot(
@@ -302,7 +301,6 @@ mod tests {
         assert_eq!(list.as_array().unwrap().len(), 1);
         assert_eq!(list[0]["id"], id);
 
-        // Download → 200 attachment.
         let res = app
             .clone()
             .oneshot(
@@ -324,7 +322,6 @@ mod tests {
                 .contains("attachment")
         );
 
-        // Restore → 202 + restart banner.
         let res = app
             .clone()
             .oneshot(
@@ -345,7 +342,6 @@ mod tests {
             "marker written"
         );
 
-        // Delete → 204; missing → 404.
         let res = app
             .clone()
             .oneshot(

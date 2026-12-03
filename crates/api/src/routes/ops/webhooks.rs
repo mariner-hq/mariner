@@ -1,10 +1,7 @@
-//! Webhook configuration endpoints.
+//! Webhook configuration endpoints: admin-only CRUD for webhook destinations.
 //!
-//! Admin-only CRUD for webhook destinations. Each config pairs a URL with the
-//! list of event names it wants delivered. Event names are not validated
-//! against the current catalog — the catalog grows (party mode, presence),
-//! and a config subscribed to a future event should keep working rather than
-//! being rejected at creation time.
+//! Event names are not validated against the catalog, so subscribing to a
+//! future event keeps working.
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;

@@ -1,8 +1,6 @@
 //! Self-service `me` endpoints — the caller's own profile, preferences,
-//! password, watch stats, and sessions.
-//!
-//! Everything here is scoped to the authenticated account (`AuthUser`) and
-//! never takes a target id from the path, so there is no id to abuse.
+//! password, watch stats, and sessions. Everything is scoped to the
+//! authenticated account and takes no target id from the path.
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
@@ -141,8 +139,8 @@ async fn change_password(
 ) -> Result<Json<dto::ChangePasswordResponse>, ApiError> {
     check_rate_limit(&state, &client_ip, &auth.user.username)?;
 
-    // One service-owned use case: verify + re-hash the password and revoke
-    // this account's other sessions, keeping the caller signed in.
+    // One service-owned use case: verify, re-hash, and revoke the account's
+    // other sessions while keeping the caller signed in.
     let revoked = state
         .user_service
         .change_password_and_revoke_sessions(
@@ -387,8 +385,8 @@ mod tests {
                 .iter()
                 .all(|p| p["kind"].is_string() && p["section"].is_string())
         );
-        // Hidden product state is transported (readable) but flagged so the
-        // settings UI never renders it.
+        // Hidden product state is readable but flagged so the settings UI never
+        // renders it.
         let tour = prefs
             .iter()
             .find(|p| p["key"] == "onboarding.tour_completed")
@@ -544,8 +542,7 @@ mod tests {
             .create_session(admin.id)
             .await
             .expect("second admin session");
-        // …and a session belonging to a *different* account, which must be
-        // untouched.
+        // …and a session of a different account, which must be untouched.
         let other = seed_user(&db.handle, "other", false).await;
         let other_token = state
             .auth_service
@@ -584,7 +581,6 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["status"], "password_changed");
 
-        // New password verifies; the old one no longer does.
         assert!(
             state
                 .user_service
@@ -600,8 +596,8 @@ mod tests {
                 .is_err()
         );
 
-        // The caller's own session survives, the account's other device is
-        // revoked, and a *different account's* session is untouched.
+        // The caller's session survives, the other device is revoked, and
+        // another account's session is untouched.
         let (status, _) = call(&app, "GET", "/api/v1/auth/me", Some(&token), None).await;
         assert_eq!(status, StatusCode::OK);
         let (status, _) = call(
@@ -654,8 +650,8 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["total_completed_items"], 1);
 
-        // The admin's own stats are empty — the handler only reads auth.id,
-        // and an id query parameter cannot redirect the query.
+        // The admin's stats are empty: the handler only reads auth.id, so a
+        // query id cannot redirect it.
         let (status, body) = call(
             &app,
             "GET",
@@ -699,7 +695,6 @@ mod tests {
             .find(|s| s["is_current"].as_bool() == Some(true))
             .expect("one session is current");
 
-        // The other session is revocable; the current one is not the target.
         let other_id = sessions
             .iter()
             .find(|s| s["id"] != current["id"])

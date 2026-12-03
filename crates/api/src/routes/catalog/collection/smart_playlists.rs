@@ -1,11 +1,6 @@
-//! Smart playlist endpoints — CRUD for saved browse queries plus read-time
-//! evaluation.
-//!
-//! The request body carries `rules` as raw JSON (a recursive `FilterNode`); the
-//! handler decodes it to the typed tree and the service validates every clause
-//! before anything is stored, so an unknown field/operator is a 422 at the
-//! boundary. Evaluation runs through the shared browse engine, so a playlist
-//! sees exactly what a live listing with the same filter would.
+//! Smart playlist endpoints — CRUD for saved browse queries plus read-time evaluation.
+//! `rules` decodes from raw JSON (unknown fields or operators are a 422 at the
+//! boundary); evaluation reuses the browse engine, matching a live listing.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -491,8 +486,7 @@ mod tests {
         seed_movie(&db, &lib.id, "/movies/fresh.mkv", "Fresh", 2020).await;
         let app = router().with_state(state);
 
-        // Added within the last day matches the just-scanned item; watched=false
-        // matches it too (nothing has played).
+        // A just-scanned item matches added_within_days=1 and watched=false.
         let rules = serde_json::json!({
             "kind": "group",
             "conjunction": "and",

@@ -1,10 +1,7 @@
 //! Domain-event subscriber wiring.
 //!
-//! [`LoggingSubscriber`] is the first consumer of the event bus: it downcasts
-//! every published event and logs it with structured, event-specific fields so
-//! the log stream reads like a business timeline. Search indexing, cache
-//! refresh, WebSocket notifications, metrics, and audit logging arrive as
-//! their own subscribers in later tasks.
+//! [`LoggingSubscriber`] logs each published event with event-specific fields;
+//! other consumers are separate subscribers.
 
 use async_trait::async_trait;
 use mariner_core::events::{
@@ -28,11 +25,8 @@ impl EventSubscriber for LoggingSubscriber {
     }
 
     async fn handle(&self, event: &dyn DomainEvent) {
-        // Downcast to the known concrete types and log structured fields.
-        // The linear chain is deliberate while the event catalog is small;
-        // if it ever grows past ~15-20 types, switch to a TypeId-keyed
-        // dispatch table. Future, unknown events fall back to a generic
-        // Debug dump.
+        // Downcast to each known type. The linear chain is deliberate while the
+        // event catalog is small; unknown events fall back to a Debug dump.
         if let Some(e) = event.as_any().downcast_ref::<LibraryScanned>() {
             log_library_scanned(e);
             return;
@@ -164,11 +158,9 @@ fn log_library_scanned(e: &LibraryScanned) {
 
 /// Log bulk enrichment progress: debug ticks, info on the final tick.
 fn log_bulk_enrichment_progress(e: &BulkEnrichmentProgress) {
-    // Only the terminal event (run_complete) is a real "finished". The item
-    // counters can reach done == total while show tasks are still running
-    // (TV-first runs publish a tick after every show carrying the item
-    // counters), so `done >= total` alone would log "finished" on every
-    // intermediate tick. Intermediate ticks stay at debug.
+    // Only `run_complete` marks a real finish: item counters can reach done ==
+    // total while show tasks still run, so `done >= total` alone would log
+    // "finished" on every intermediate tick.
     if e.run_complete {
         tracing::info!(
             event = BulkEnrichmentProgress::EVENT_NAME,
@@ -433,7 +425,6 @@ mod tests {
         let cap = Capture::install(tracing::Level::INFO);
         let bus = bus_with_logging_subscriber();
 
-        // Intermediate tick (done < total) must be invisible at the info level.
         bus.publish(&BulkEnrichmentProgress {
             library_id: LibraryId::parse_str("55555555-5555-4555-8555-555555555555").unwrap(),
             done: 1,
@@ -453,7 +444,6 @@ mod tests {
             "intermediate tick should not log at info"
         );
 
-        // Final tick (done == total) must log at info with the summary.
         bus.publish(&BulkEnrichmentProgress {
             library_id: LibraryId::parse_str("55555555-5555-4555-8555-555555555555").unwrap(),
             done: 5,
@@ -501,9 +491,9 @@ mod tests {
         assert!(out.contains("enrichment progress"), "missing tick: {out}");
     }
 
-    /// Issue 8: a TV run's item counters reach done == total while show tasks
-    /// are still running — those intermediate ticks must NOT log
-    /// "bulk enrichment finished" at INFO (only the run_complete event may).
+    /// A TV run's item counters reach done == total while show tasks are still
+    /// running — those intermediate ticks must NOT log "bulk enrichment
+    /// finished" at INFO (only the run_complete event may).
     #[tokio::test(flavor = "current_thread")]
     async fn enrichment_progress_done_equals_total_but_run_incomplete_stays_debug() {
         let cap = Capture::install(tracing::Level::INFO);

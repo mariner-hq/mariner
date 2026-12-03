@@ -1,9 +1,7 @@
-//! Enrichment endpoints — trigger metadata enrichment for a single
-//! item.
+//! Enrichment endpoints — trigger metadata enrichment for a single item.
 //!
-//! The bulk library-wide variant is deferred: it is a long-running operation
-//! with cancellation and progress events that needs an async job/progress
-//! channel (see `docs/plans/api-endpoint-roadmap.md` §3).
+//! The bulk library-wide variant is deferred: it needs an async job/progress
+//! channel for cancellation and progress events.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -57,8 +55,8 @@ pub async fn enrich_item(
         auth.pin_override_active,
     );
     let item_id = ItemId::parse_str(&id)?;
-    // N3: enrichment is a content mutation; apply the library grant as well as
-    // the parental ceiling (the service only checks the latter).
+    // Enrichment is a content mutation, so apply the library grant as well as the
+    // parental ceiling (the service only checks the latter).
     mariner_core::services::access::assert_item_grant(
         service.pool(),
         item_id.clone(),

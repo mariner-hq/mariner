@@ -1,14 +1,7 @@
-//! Subtitle endpoints — discover and serve subtitle tracks as
-//! WebVTT for HTML5 `<track>` elements.
-//!
-//! - `GET /api/v1/items/{id}/subtitles` — list every discoverable track.
-//!   Embedded streams come from the probe write path (no ffprobe here);
-//!   sidecar files are scanned from the media directory. An item that has not
-//!   been probed yet requests a probe and returns sidecars meanwhile.
-//! - `GET /api/v1/items/{id}/subtitles/{track_id}` — serve the track's
-//!   WebVTT bytes. Embedded tracks are materialized in one ffmpeg pass;
-//!   sidecar SRT/ASS is converted natively (ffmpeg fallback), cached under
-//!   `subtitles.cache_dir`.
+//! Subtitle endpoints — discover and serve tracks as WebVTT for HTML5
+//! `<track>`. Listing reads embedded streams from the probe write path and
+//! scans sidecars (requesting a probe when unprobed); serving materializes or
+//! converts through ffmpeg and caches under `subtitles.cache_dir`.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -135,9 +128,8 @@ pub async fn serve_subtitle(
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/vtt; charset=utf-8")
-        // Extracted/converted files are stable per (item, track) — a day-long
-        // cache avoids re-fetching on every player load. `private` (not
-        // `public`): the response is authorization- and restriction-gated.
+        // Stable per (item, track), so a day-long cache avoids re-fetching on
+        // every player load. `private`: the response is auth- and restriction-gated.
         .header(header::CACHE_CONTROL, "private, max-age=86400")
         .header(header::VARY, "Cookie")
         .body(Body::from(bytes))
@@ -431,12 +423,10 @@ mod tests {
         let tracks = tracks.as_array().expect("array");
         assert_eq!(tracks.len(), 3, "one embedded + two sidecars");
 
-        // Embedded first: eng srt, default.
         assert_eq!(tracks[0]["source"], "embedded");
         assert_eq!(tracks[0]["language"], "eng");
         assert_eq!(tracks[0]["format"], "srt");
         assert_eq!(tracks[0]["is_default"], true);
-        // Sidecars: en.srt (language en), then vtt (no language).
         let sidecars: Vec<_> = tracks
             .iter()
             .filter(|t| t["source"] == "external")
@@ -512,9 +502,8 @@ mod tests {
             .expect("create session");
         let app = crate::create_router(state, Vec::new());
 
-        // The media file doesn't exist on disk, but the stub runner reports
-        // one embedded stream (discovery uses the stub, not real ffprobe), so
-        // the list contains just that embedded row.
+        // The media file does not exist, but the stub runner reports one
+        // embedded stream, so discovery returns just that row.
         let response = app
             .oneshot(
                 Request::builder()
@@ -613,7 +602,6 @@ mod tests {
     async fn serve_sidecar_srt_converts_to_webvtt() {
         let (app, item_id, token, _dir, _db) = test_app().await;
         let tracks = list_tracks(&app, &item_id, &token).await;
-        // The.en.srt sidecar (language en) — must be converted on serve.
         let srt = tracks
             .iter()
             .find(|t| t["source"] == "external" && t["format"] == "srt")
@@ -641,7 +629,6 @@ mod tests {
             "text/vtt; charset=utf-8"
         );
         let bytes = body_bytes(response).await;
-        // Identity conversion in the test runner — the source content survives.
         assert!(String::from_utf8_lossy(&bytes).contains("sidecar cue"));
     }
 

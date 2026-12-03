@@ -1,24 +1,6 @@
-//! Mariner API: Axum HTTP layer, streaming endpoints, OpenAPI spec.
-//!
-//! # Architecture
-//!
-//! - All routes are mounted under `/api/v1/...` (see [`routes`]).
-//! - Shared state ([`AppState`]) is injected via Axum's `State` extractor.
-//! - Internal error types are mapped to consistent HTTP responses in
-//!   [`error`].
-//! - Middleware: CORS (same-origin only — the SPA is served by the binary
-//!   and the dev server proxies `/api`, so cross-origin reads are never
-//!   needed), request tracing/logging, security headers, and Scalar UI
-//!   (interactive API docs).
-//!
-//! # OpenAPI
-//!
-//! The spec is generated at compile time by utoipa's proc macros:
-//! `#[utoipa::path..)]` on each handler and `#[derive(OpenApi)]` on
-//! [`ApiDoc`] produce the JSON blob as a static embedded constant — no
-//! build script, no external tool. It's served at
-//! `/api/v1/openapi.json` (and browsable via Scalar UI at
-//! `/api/v1/docs/`).
+//! Mariner API: Axum HTTP layer, streaming endpoints, and the OpenAPI spec.
+//! Routes live under `/api/v1/...` with shared state injected via Axum's `State`
+//! extractor; the spec is generated at compile time from utoipa attributes.
 
 #![cfg_attr(test, allow(clippy::panic))]
 pub mod error;
@@ -807,9 +789,7 @@ impl AppState {
         let expiry = session_expiry_seconds
             .unwrap_or(mariner_core::services::auth::DEFAULT_SESSION_EXPIRY_SECONDS);
 
-        // Home-feed composition aggregates these capability services —
-        // built as locals so the same instances back both the individual
-        // routes and /home.
+        // Home-feed composition shares these instances with the routes; build locals.
         let browse_service = BrowseService::new(pool.clone());
         let item_service = ItemService::new(pool.clone());
         let technical_info_service = TechnicalInfoService::new(pool.clone());
@@ -826,30 +806,23 @@ impl AppState {
             favorite_service.clone(),
         );
 
-        // Scan-schedule CRUD over the generic store.
         let schedule_service = ScheduleService::new(pool.clone());
         // Empty scheduler — the binary registers the executors and replaces it.
         let scheduler_service = SchedulerService::new(pool.clone(), ExecutorRegistry::new());
         let queue_service =
             QueueService::new(pool.clone(), ExecutorRegistry::new()).with_events(events.clone());
 
-        // Party rooms: one registry shared between the party service
-        // and the HLS serving gate (no core-service cycle), and the party
-        // service mints on the SAME default HlsService the routes serve from.
-        // The binary replaces both with config-backed instances (same pattern
-        // as the schedule/orchestrator services).
+        // One party registry is shared by the party service and the HLS serving
+        // gate; the binary replaces both with config-backed instances.
         let hls_service = HlsService::new(std::path::PathBuf::from("./data/hls"), 3600, 1, 1);
         let party_registry = PartyRegistry::default();
         let party_service = PartyService::new(pool.clone(), party_registry.clone())
             .with_session_ops(hls_service.clone())
-            // Presence lifecycle events (`party.created` / `party.ended`)
-            // ride the viewer-scoped SSE stream — the binary re-wires this to
-            // the live channel after its bus is populated.
+            // Presence events ride the viewer-scoped SSE stream; the binary re-wires
+            // this to the live channel once its bus is populated.
             .with_presence_events(event_broadcast.clone());
         let hls_service = hls_service.with_party_registry(party_registry);
-        // mkv→fMP4 remux (Direct Stream) — the binary replaces it with a
-        // config-backed instance (`with_remux`), which also rebuilds the
-        // diagnostics view below.
+        // mkv→fMP4 remux (Direct Stream); the binary swaps in a config-backed instance.
         let remux_service = RemuxService::new(std::path::PathBuf::from("./data/remux"), 2, 604_800);
         let session_diagnostics_service = mariner_core::services::SessionDiagnosticsService::new(
             pool.clone(),
@@ -859,8 +832,7 @@ impl AppState {
 
         Self {
             pool: pool.clone(),
-            // The binary's startup check is the authoritative gate; an
-            // embedded/test AppState is ready unless explicitly overridden.
+            // The binary's startup check is authoritative; tests start ready.
             external_tools: Ok(()),
             metrics: Arc::new(mariner_core::metrics::Metrics::new()),
             browse_service: browse_service.clone(),
@@ -897,20 +869,16 @@ impl AppState {
                 std::path::PathBuf::from("./data/downloads"),
                 86400,
             )
-            // The binary replaces this instance with the config-backed one;
-            // both carry the live bus so `download.updated` reaches SSE.
+            // The binary swaps in the config-backed instance; both carry the live bus.
             .with_events(events.clone()),
             webhook_service: WebhookService::new(pool.clone()),
             activity_feed_service: ActivityFeedService::new(pool.clone()),
-            // Auth attempt budget: 10 attempts per 15 minutes per key —
-            // generous for humans, fatal for a scripted dictionary attack.
+            // Auth budget: 10 attempts per 15 min per key — fatal to a dictionary attack.
             auth_rate_limiter: std::sync::Arc::new(crate::middleware::RateLimiter::new(
                 std::time::Duration::from_secs(900),
                 10,
             )),
-            // Guest stream budget: 120 requests per minute per share token —
-            // a video player makes a handful of requests per minute (initial
-            // GET + occasional seeks); a scripted loop is cut off fast.
+            // Guest stream budget: 120 req/min per token — a player needs only a handful.
             guest_stream_rate_limiter: std::sync::Arc::new(crate::middleware::RateLimiter::new(
                 std::time::Duration::from_secs(60),
                 120,
@@ -1020,14 +988,14 @@ impl AppState {
         self
     }
 
-    /// Replace the system service — called from `main.rs` so server name,
-    /// cache directories, and OIDC status come from config.
     /// Override the cached external-tool verdict (startup wiring and tests).
     pub fn with_external_tools(mut self, status: Result<(), String>) -> Self {
         self.external_tools = status;
         self
     }
 
+    /// Replace the system service — called from `main.rs` so server name,
+    /// cache directories, and OIDC status come from config.
     pub fn with_system_service(mut self, service: SystemService) -> Self {
         self.system_service = service;
         self
@@ -1057,8 +1025,7 @@ impl AppState {
             .duplicate_service
             .clone()
             .with_item_service(self.item_service.clone());
-        // /home composes the item service for its flat rails; re-point it at
-        // the replaced instance so the state has no stale clone.
+        // Re-point /home at the replaced item service so no stale clone lingers.
         self.home_service = self.refreshed_home_service();
         self
     }
@@ -1069,12 +1036,10 @@ impl AppState {
     pub fn with_cleaners(mut self, cleaner: mariner_core::services::CacheCleaner) -> Self {
         self.item_service = self.item_service.with_cache_cleaner(cleaner.clone());
         self.library_service = self.library_service.with_cache_cleaner(cleaner);
-        // Keep the duplicate service's item clone on the same cache cleaner.
         self.duplicate_service = self
             .duplicate_service
             .clone()
             .with_item_service(self.item_service.clone());
-        // Keep /home's item clone on the same instance.
         self.home_service = self.refreshed_home_service();
         self
     }
@@ -1189,10 +1154,8 @@ impl AppState {
         let service = service.with_party_registry(registry.clone());
         self.party_service = PartyService::new(self.pool.clone(), registry)
             .with_session_ops(service.clone())
-            // Presence events go out on the SAME broadcast channel the
-            // `/api/v1/events` route fans out (the binary replaces
-            // `event_broadcast` with the live channel right after calling
-            // this — the service is re-pointed there too, see main.rs).
+            // Presence events go out on the same broadcast channel `/api/v1/events`
+            // fans out; the binary re-points this at the live channel afterwards.
             .with_presence_events(self.event_broadcast.clone());
         self.hls_service = service;
         self.rebuild_session_diagnostics();
@@ -1556,10 +1519,8 @@ impl axum::extract::FromRef<AppState> for EventBus {
 /// Used by the binary's `--dump-openapi` flag — keeps utoipa knowledge
 /// inside the api crate.
 pub fn openapi_json() -> Result<String, serde_json::Error> {
-    // Pretty-printed: `bin/gen-openapi.sh` writes this straight into the
-    // committed openapi/spec.json, which is a reviewed, diffed artifact
-    //  Minified output would turn every schema change into an
-    // unreviewable single line — pretty is the formatter, once and for all.
+    // Pretty-printed because `bin/gen-openapi.sh` writes it straight into the
+    // committed openapi/spec.json, a reviewed diff; minified would be unreviewable.
     serde_json::to_string_pretty(&ApiDoc::openapi())
 }
 
@@ -1594,10 +1555,8 @@ pub fn redact_sensitive_path(path: &str) -> String {
 /// responses also fire `on_failure`, so the info completion line is skipped to
 /// avoid double-logging.
 pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
-    // Per-request span: created at info level so request activity is visible
-    // at the default `log_level = "info"` (the default TraceLayer spans are
-    // debug-level and effectively invisible). The request id is read from the
-    // request extensions set by the outer `SetRequestIdLayer`.
+    // Info-level span (the default TraceLayer spans are debug-level and invisible
+    // at `log_level = "info"`); the request id comes from the outer layer.
     let trace = TraceLayer::new_for_http()
         .make_span_with(|request: &Request<Body>| {
             let request_id = request
@@ -1605,20 +1564,15 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
                 .get::<RequestId>()
                 .map(|id| id.header_value().to_str().unwrap_or("?").to_owned())
                 .unwrap_or_else(|| "-".to_owned());
-            // Share tokens ride in URL paths (`/share/{token}/...`, and the
-            // HLS session id is a session-scoped credential) — redact those
-            // segments before they reach the logs (audit finding L30).
+            // Share tokens and HLS session ids are credentials in URL paths — redact them.
             let path = redact_sensitive_path(request.uri().path());
             let span = info_span!(
                 "http_request",
                 request_id = %request_id,
                 method = %request.method().as_str(),
                 path = %path,
-                // OpenTelemetry fields. They are declared unconditionally so
-                // the span shape does not depend on how the tracing layer
-                // chooses to serialize it; without the `telemetry` feature
-                // they stay `Empty` and are never recorded (invisible in
-                // both text and JSON output).
+                // Declared unconditionally so the span shape is stable; without the
+                // `telemetry` feature they stay `Empty` and are never recorded.
                 otel.name = tracing::field::Empty,
                 otel.kind = tracing::field::Empty,
                 trace_id = tracing::field::Empty,
@@ -1644,14 +1598,11 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
                 let status = response.status();
                 #[cfg(feature = "telemetry")]
                 crate::middleware::telemetry::record_response_status(span, status);
-                // 5xx responses also fire `on_failure` (see the doc comment
-                // above) — skip the info line so failures aren't double-logged.
+                // 5xx also fire `on_failure`; skip the info line to avoid double-logging.
                 if status.is_server_error() {
                     return;
                 }
-                // 4xx client errors are the caller's fault, but they're still
-                // worth surfacing at WARN so operators can spot auth failures,
-                // bad requests, and 404 storms.
+                // 4xx are the caller's fault but still worth WARN so operators see them.
                 if status.is_client_error() {
                     tracing::warn!(
                         parent: span,
@@ -1680,34 +1631,18 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
             },
         );
 
-    // Capture the registry for the RED middleware below. The middleware is
-    // installed inside the router (see the final `.layer`), so path matching
-    // has already run and `MatchedPath` is available on the request.
+    // Capture the registry for the RED middleware; it runs after path matching.
     let metrics = state.metrics.clone();
 
     let middleware = ServiceBuilder::new()
-        // Forwarded headers from trusted proxies — inner, so it runs
-        // before trace logging resolves the client IP.
+        // Forwarded headers from trusted proxies — inner, so it runs before tracing.
         .layer(ForwardedHeadersLayer::new(trusted_proxies))
         .set_x_request_id(MakeRequestUuid)
         .layer(trace)
         .propagate_x_request_id()
-        // Security headers on every response: no framing, no MIME sniffing,
-        // strict referrer, and a content-security policy that blocks remote
-        // scripts and framing (audit finding L27). `'unsafe-inline'` for
-        // scripts/styles is required by the Scalar docs page's embedded
-        // template; the bundle itself is vendored and served from our own
-        // origin (`/api/v1/docs/scalar.js`), so no remote script loading
-        // happens at all. `font-src data:` covers the bundle's embedded
-        // icon fonts.
-        // `img-src https:` covers the artwork that the image cache does not
-        // hold yet: the fetch-through proxy's 302-to-origin fallback (no row,
-        // fetch failure, or `[images] enabled = false`) and cast/crew
-        // headshots, which are hotlinked until they get a local route. The
-        //  goal — serve from the local cache, don't hotlink — is a
-        // progressive cache fill, not a hard block; a strict `img-src 'self'`
-        // would render every uncached artwork as a broken image.
-        // HSTS is added by the reverse proxy until direct TLS ships.
+        // Security headers on every response. The CSP's 'unsafe-inline' is required
+        // by the Scalar template, but its bundle is vendored and served same-origin;
+        // `img-src https:` allows hotlinked artwork, and HSTS comes from the proxy.
         .layer(
             tower_http::set_header::SetResponseHeaderLayer::overriding(
                 axum::http::header::X_CONTENT_TYPE_OPTIONS,
@@ -1743,16 +1678,11 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
         ));
 
     // Serve the built web UI at `/` with an index.html fallback so client-side
-    // routes (e.g. `/login`) work on refresh. The API wildcard below runs
-    // before this fallback, so unmatched `/api/*` paths get a JSON 404, never
-    // index.html. `web/dist` is deliberately a fixed convention — no config
-    // field.
+    // routes (e.g. `/login`) survive a refresh; the API wildcard runs first, so
+    // unmatched `/api/*` gets a JSON 404. `web/dist` is fixed, not configurable.
     Router::new()
-        // Scalar UI — embeds the spec in the HTML page using the
-        // embedded `ApiDoc::openapi` constant. No state needed.
         .merge(Scalar::with_url("/api/v1/docs", ApiDoc::openapi()).custom_html(SCALAR_DOCS_HTML))
-        // The vendored standalone bundle referenced by the docs page above —
-        // same-origin, so the strict CSP (script-src 'self') allows it.
+        // The vendored bundle the docs page loads — same-origin, so the CSP allows it.
         .route(
             "/api/v1/docs/scalar.js",
             axum::routing::get(|| async {
@@ -1767,26 +1697,15 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
                 )
             }),
         )
-        // Versioned API routes. Every resource sub-router registers its own
-        // full `/api/v1/...` paths (identical to its `#[utoipa::path]`
-        // annotations), so routes merge rather than nest — nesting would
-        // double the prefix.
+        // Resource sub-routers register full `/api/v1/...` paths, so routes merge
+        // rather than nest — nesting would double the prefix.
         .merge(routes::router())
-        // Catch-all for unmatched API paths — must return the standard JSON
-        // error shape, not the SPA fallback (which would mask API 404s as
-        // 200 HTML).
+        // Unmatched API paths must return the JSON error shape, not the SPA fallback.
         .route("/api/*path", axum::routing::any(api_not_found))
-        // Everything else goes to the SPA. ServeDir falls back to index.html
-        // for unknown paths; assets not in dist/ 404 via ServeFile.
         .fallback_service(spa_service(Path::new(SPA_STATIC_DIR)))
-        // Global middleware as a single layer (see the doc comment above).
         .layer(middleware)
-        // Inbound request-body bound. `DefaultBodyLimit` applies to every
-        // body-consuming extractor (`Json`, `Form`, `Bytes`, `String`) that
-        // does not set its own limit, so an oversized body is rejected with
-        // 413 while it is still arriving instead of being buffered. This is a
-        // *request* limit only — Range/stream/HLS/download responses are
-        // unaffected.
+        // `DefaultBodyLimit` bounds every body-consuming extractor without its own
+        // limit, so an oversized body is rejected with 413 while still arriving.
         .layer(axum::extract::DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .with_state(state)
 }
@@ -1819,9 +1738,8 @@ mod tests {
     use tower::util::ServiceExt;
 
     async fn test_state() -> AppState {
-        // The binary crate owns the real pool; for API crate tests we use a
-        // placeholder pool that will fail on actual DB queries. Route-level
-        // tests that need a real pool live in the binary crate's test suite.
+        // The binary crate owns the real pool; API-crate tests use a placeholder that
+        // fails on real queries, so route tests needing one live in the binary crate.
         use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
         let pool = SqlitePoolOptions::new()
             .connect_with(SqliteConnectOptions::new().filename(":memory:"))
@@ -1852,7 +1770,6 @@ mod tests {
         let (state, _token, _db) = crate::test_helpers::authenticated_test_state().await;
         let app = create_router(state, Vec::new());
 
-        // Sample of critical content endpoints — each must return 401.
         let endpoints: &[(&str, &str)] = &[
             ("GET", "/api/v1/libraries"),
             ("GET", "/api/v1/items/1"),
@@ -1952,7 +1869,6 @@ mod tests {
             serde_json::from_str(&text).expect("OpenAPI spec must be valid JSON");
 
         assert_eq!(spec["openapi"], "3.1.0");
-        // The OpenAPI paths are derived from the utoipa path attribute.
         let paths = spec["paths"].as_object().expect("paths must be an object");
         let health_path = paths
             .keys()
@@ -1963,10 +1879,7 @@ mod tests {
             "OpenAPI health endpoint path mismatch"
         );
 
-        // Every registered handler must appear in the spec — utoipa only
-        // emits operations for handlers listed in the `paths..)` macro
-        // argument, so an omitted entry silently drops the endpoint from the
-        // documentation (regression guard for the subtitles routes).
+        // utoipa only emits operations listed in `paths(...)`; an omission drops it.
         for expected in [
             "/api/v1/items/{id}/subtitles",
             "/api/v1/items/{id}/subtitles/{track_id}",
@@ -1995,7 +1908,6 @@ mod tests {
             );
         }
 
-        // Verify the tag groups are present.
         let tags = spec["tags"]
             .as_array()
             .expect("spec must have a tags array");
@@ -2007,8 +1919,6 @@ mod tests {
             );
         }
 
-        // Spot-check: an authenticated endpoint must document 401 (regression
-        // guard for status-code gaps).
         let login_path = &paths["/api/v1/auth/login"];
         let login_responses = &login_path["post"]["responses"];
         assert!(
@@ -2016,7 +1926,7 @@ mod tests {
             "POST /api/v1/auth/login must document a 401 response"
         );
 
-        // Verify the 500 response references a schema that actually exists.
+        // The 500 response must reference a schema that actually exists.
         let health_path_item = &paths[health_path];
         let health_responses = &health_path_item["get"]["responses"];
         let resp_500 = health_responses
@@ -2025,7 +1935,6 @@ mod tests {
         let ref_path = resp_500["content"]["application/json"]["schema"]["$ref"]
             .as_str()
             .expect("500 response should have a $ref");
-        // The ref points to something like "#/components/schemas/..."
         let resolved = ref_path
             .strip_prefix("#/components/schemas/")
             .expect("$ref should point to a component schema");
@@ -2052,7 +1961,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Scalar returns 200 with an HTML page.
         assert_eq!(res.status(), StatusCode::OK);
         let text = body_text(res).await;
         assert!(

@@ -1,8 +1,7 @@
-//! Settings endpoints — runtime config read/write/reset.
+//! Settings endpoints — runtime config read/write/reset, all admin-gated.
 //!
-//! All admin-gated. The editable keys are exactly the `EDITABLE_SETTINGS`
-//! registry — nothing more, nothing less; values are validated there before
-//! anything is persisted.
+//! The editable keys are exactly the `EDITABLE_SETTINGS` registry and are
+//! validated there before anything is persisted.
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
@@ -299,7 +298,6 @@ mod tests {
         let token = state.auth_service.create_session(admin.id).await.unwrap();
         let app = router().with_state(state);
 
-        // Store a secret.
         let res = app
             .clone()
             .oneshot(
@@ -374,7 +372,6 @@ mod tests {
         assert_eq!(body["source"], "default");
         assert_eq!(body["value"], "Mariner");
 
-        // Set then reset.
         let res = app
             .clone()
             .oneshot(

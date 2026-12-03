@@ -1,7 +1,5 @@
-//! System endpoints — server identity, counters, and storage footprint.
-//!
-//! All admin-gated. The filesystem probes (`dir_size`, `disk_usage`) are
-//! blocking, so they run inside `spawn_blocking`.
+//! System endpoints — server identity, counters, and storage footprint, all
+//! admin-gated.
 
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
@@ -86,9 +84,8 @@ async fn get_system_storage(
     let total_present_bytes = libraries.iter().map(|l| l.present_bytes).sum();
     let total_missing_items = libraries.iter().map(|l| l.missing_count).sum();
 
-    // Blocking fs work in one spawn_blocking pass: cache dir sizes
-    // + disk usage for the data dir. Never per-directory blocking stats
-    // inside the async handler.
+    // Blocking fs work (`dir_size`, `disk_usage`) in one `spawn_blocking`
+    // pass — never per-directory blocking stats inside the async handler.
     let fs_result = tokio::task::spawn_blocking(move || {
         let caches: Vec<CacheUsageResponse> = cache_dirs
             .iter()
@@ -216,9 +213,9 @@ mod tests {
         assert_eq!(body["total_present_bytes"], 0);
     }
 
-    /// The admin counters used to fan out eleven concurrent reads. With the
-    /// production pool capped at four, thirty-two simultaneous pages must all
-    /// queue and complete instead of exhausting the pool or 5xx-ing.
+    /// The admin counters fan out eleven concurrent reads. With the production
+    /// pool capped at four, thirty-two simultaneous pages must all queue and
+    /// complete instead of exhausting the pool or 5xx-ing.
     #[tokio::test]
     async fn concurrent_admin_counts_do_not_exhaust_the_read_pool() {
         let (state, token, _db) = authenticated_test_state().await;
