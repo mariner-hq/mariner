@@ -1,14 +1,11 @@
-//! Repository functions for the `activity_feed` table.
-//!
-//! All typed async functions that touch this table live here — callers
-//! (services, handlers) never write SQL directly.
+//! Repository functions for the `activity_feed` table; callers never write SQL
+//! directly.
 
 use super::model::{ActivityFeedEntry, NewActivityFeedEntry};
 use crate::UserId;
 use crate::models::error::ModelError;
 use sqlx::Sqlite;
 
-/// Insert a new activity-feed entry.
 pub async fn insert(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
     entry: &NewActivityFeedEntry,
@@ -28,12 +25,8 @@ pub async fn insert(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// List the most recent entries, newest first, paginated.
-///
-/// `offset` is the number of rows to skip; `limit` bounds the page size.
-/// `user_id` scopes the listing to one user's activity (standard users see
-/// only their own rows; admins pass `None` to see everything, including
-/// system events).
+/// `user_id` scopes the listing to one user's activity; admins pass `None` to
+/// see everything, including system events.
 pub async fn find_recent(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
     offset: i64,
@@ -59,8 +52,7 @@ pub async fn find_recent(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Total number of entries (for pagination metadata). `user_id` scopes the
-/// count the same way as [`find_recent`].
+/// `user_id` scopes the count the same way as [`find_recent`].
 pub async fn count(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
     user_id: Option<&UserId>,
@@ -80,8 +72,7 @@ pub async fn count(
     Ok(row)
 }
 
-/// Delete entries older than `cutoff` (unix seconds) — the retention-window
-/// half of the prune policy. Returns the number of rows deleted.
+/// The retention-window half of the prune policy.
 pub async fn delete_older_than(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
     cutoff: i64,
@@ -94,8 +85,7 @@ pub async fn delete_older_than(
     Ok(result.rows_affected() as i64)
 }
 
-/// Delete every row beyond the newest `keep` — the hard-cap half of the
-/// prune policy. Returns the number of rows deleted.
+/// The hard-cap half of the prune policy.
 pub async fn delete_beyond_newest(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
     keep: i64,

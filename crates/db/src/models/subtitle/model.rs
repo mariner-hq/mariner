@@ -1,17 +1,15 @@
 //! Subtitle track data model.
 //!
-//! One row per discoverable subtitle track for a media item: embedded
-//! streams (probed from the container via ffprobe) and co-located sidecar
-//! files srt/.ass/.vtt). Rows are written by the discovery step of
-//! `SubtitleService` on the first `GET /items/{id}/subtitles` request —
-//! never during scanning or enrichment.
+//! One row per discoverable track for a media item: embedded streams probed from
+//! the container, co-located sidecars, and provider-downloaded files. Rows are
+//! written by the discovery step on the first subtitle request — never during
+//! scanning or enrichment.
 
 use crate::models::error::ModelError;
 use crate::{ItemId, SubtitleId};
 use std::str::FromStr;
 
-/// Bridge `SubtitleSource` to/from SQLite TEXT via the existing string
-/// representation — same pattern as `LibraryType`.
+/// Bridge `SubtitleSource` to/from SQLite TEXT, like `LibraryType`.
 impl sqlx::Type<sqlx::Sqlite> for SubtitleSource {
     fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
         <String as sqlx::Type<sqlx::Sqlite>>::type_info()
@@ -27,19 +25,16 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for SubtitleSource {
     }
 }
 
-/// Where a subtitle track comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubtitleSource {
-    /// A subtitle stream embedded in the media container.
     Embedded,
-    /// A co-located sidecar file srt/.ass/.vtt) next to the media file.
+    /// A co-located sidecar file next to the media file.
     External,
-    /// A provider-fetched file cached on disk (not a co-located sidecar).
+    /// A provider-fetched file cached on disk, not a co-located sidecar.
     Downloaded,
 }
 
 impl SubtitleSource {
-    /// Return the SQL-compatible string representation.
     pub fn as_str(&self) -> &'static str {
         match self {
             SubtitleSource::Embedded => "embedded",
@@ -62,33 +57,31 @@ impl FromStr for SubtitleSource {
     }
 }
 
-/// One discoverable subtitle track for a media item.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct Subtitle {
     pub id: SubtitleId,
     pub media_item_id: ItemId,
-    /// ISO 639 code (lowercased); `None` when unknown or unrecognized.
+    /// ISO 639 code, lowercased; `None` when unknown or unrecognized.
     pub language: Option<String>,
-    /// Human-readable title (stream tag or provider release name), if any.
+    /// Human-readable title (stream tag or release name), if any.
     pub title: Option<String>,
-    /// Normalized format name (`srt`/`ass`/`vtt`) or the raw codec for
-    /// unsupported formats (e.g. `hdmv_pgs_subtitle`).
+    /// Normalized format (`srt`/`ass`/`vtt`), or the raw codec for unsupported
+    /// formats (e.g. `hdmv_pgs_subtitle`).
     pub format: String,
     pub source: SubtitleSource,
-    /// `disposition.forced` for embedded tracks; always `false` for sidecars.
+    /// `disposition.forced`; always `false` for sidecars.
     pub forced: bool,
-    /// `disposition.default` for embedded tracks; always `false` for sidecars.
+    /// `disposition.default`; always `false` for sidecars.
     pub is_default: bool,
-    /// `disposition.hearing_impaired` (SDH/CC) for embedded tracks.
+    /// `disposition.hearing_impaired` (SDH/CC).
     pub hearing_impaired: bool,
     /// ffprobe stream index for embedded tracks; `None` for sidecars.
     pub track_index: Option<i64>,
-    /// Sidecar path (external) or extracted/converted cache file (embedded,
-    /// once materialized — `None` until then; downloaded rows point at the
-    /// cached provider file).
+    /// The servable file: sidecar path, extracted cache file for an embedded
+    /// track (None until materialized), or the cached provider download.
     pub file_path: Option<String>,
-    /// The WebVTT cache file once converted; `None` until conversion (never
-    /// set for native-VTT tracks, whose `file_path` is already servable).
+    /// The WebVTT cache file once converted; `None` until then, and never set
+    /// for native-VTT tracks whose `file_path` is already servable.
     pub converted_path: Option<String>,
     /// Provider name for downloaded tracks (e.g. "opensubtitles").
     pub provider: Option<String>,
@@ -98,7 +91,6 @@ pub struct Subtitle {
     pub updated_at: i64,
 }
 
-/// Fields needed to create a new subtitle track row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewSubtitle {
     pub media_item_id: ItemId,

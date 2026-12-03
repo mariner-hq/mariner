@@ -1,8 +1,6 @@
 use super::*;
 
-/// Seed a playback state row for a (user, item) pair.
-///
-/// `completed` defaults to `false`.
+/// `completed` stays `false`.
 pub async fn seed_playback_state(
     handle: &crate::write_actor::WriteActorHandle,
     pool: &SqlitePool,
@@ -28,10 +26,7 @@ pub async fn seed_playback_state(
     .expect("seed_playback_state: upsert must succeed")
 }
 
-/// Seed a user favorite (watchlist entry).
-///
-/// Idempotent: if the (user, item) pair is already favorited, the existing
-/// row is returned unchanged. `created_at` is set by the repo internally.
+/// Idempotent: an already-favorited (user, item) pair returns the existing row.
 pub async fn seed_user_favorite(
     handle: &crate::write_actor::WriteActorHandle,
     pool: &SqlitePool,

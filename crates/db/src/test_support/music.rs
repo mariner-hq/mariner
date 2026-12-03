@@ -1,10 +1,7 @@
 use super::*;
 
-/// Seed an album with sensible defaults.
-///
-/// `provider_id` defaults to `None`. An artist matching the album's
-/// `artist_id` must exist before calling this factory (the repo validates
-/// the FK inside its transaction).
+/// `provider_id` stays `None`, and an artist matching the album's `artist_id`
+/// must already exist (the repo validates the FK).
 pub async fn seed_album(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Album {
     // The album insert requires an existing artist, so create one inline.
     let artist = seed_artist(handle, &format!("{name} Artist")).await;
@@ -46,9 +43,7 @@ pub async fn seed_album(handle: &crate::write_actor::WriteActorHandle, name: &st
     }
 }
 
-/// Seed an artist with sensible defaults.
-///
-/// `provider_id` and `provider` default to `None`.
+/// `provider_id` and `provider` stay `None`.
 pub async fn seed_artist(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Artist {
     let now = now_secs();
     let id = ArtistId::new();

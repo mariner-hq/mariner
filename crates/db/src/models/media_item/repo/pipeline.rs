@@ -1,13 +1,9 @@
-//! MediaItem repository — pipeline.
-
 use super::*;
 
-/// Find items in a library that need enrichment: no metadata row, or a bare
-/// filename-title fallback (`provider = 'fallback'`) that is still awaiting a
-/// real provider match. A fallback item is deliberately re-enqueued when its
-/// file changes (`_since`), and on full catch-up passes, so a failed item is
-/// never left as a bare id forever. Pushes the filter into SQL with a LEFT
-/// JOIN so large libraries (50k+ items) don't materialise in memory.
+/// Items needing enrichment: no metadata row, or a bare filename-title fallback
+/// (`provider = 'fallback'`) awaiting a real match. Fallback items are re-enqueued
+/// when the file changes and on full catch-up passes so a failed item is never
+/// left bare forever; the filter runs in SQL so large libraries stay in memory-bounded.
 pub async fn find_enrichable_by_library_id(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -28,14 +24,10 @@ pub async fn find_enrichable_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find items that need enrichment **and were new or changed since `since`**
-/// (a scan start time). The scanner stamps `created_at` on insert and
-/// `updated_at` on size/mtime updates, so `since = scan start` selects exactly
-/// the items touched by this scan. Used by the orchestrator's change-aware
-/// enqueue: after a completed enrichment run, an unchanged re-scan enqueues
-/// nothing — permanent failures are no longer replayed on every scan.
-///
-/// See docs/plans/scan-pipeline-status.md Step 7.
+/// Items needing enrichment that were new or changed since `since` (a scan start):
+/// insert stamps `created_at` and size/mtime updates stamp `updated_at`, so the
+/// window selects exactly what this scan touched and an unchanged rescan enqueues
+/// nothing.
 pub async fn find_enrichable_by_library_id_since(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -59,11 +51,9 @@ pub async fn find_enrichable_by_library_id_since(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find media items in a library that need technical probing — items with no
-/// `media_technical_info` row, or whose file mtime changed since they were last
-/// probed. Mirrors `find_enrichable_by_library_id` for the probe pool: the
-/// orchestrator enqueues only these items instead of every item, so a no-op
-/// rescan does no per-item freshness reads.
+/// Items needing technical probing — no `media_technical_info` row, or the file
+/// mtime moved past the stored probe. The orchestrator enqueues only these, so a
+/// no-op rescan does no per-item freshness reads.
 pub async fn find_probe_needing_by_library_id(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -84,9 +74,8 @@ pub async fn find_probe_needing_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Season ids of a TV library with at least one probed episode — the
-/// marker-analysis candidate set for the admin sweep (the freshness
-/// predicate itself lives in `MarkerAnalysisService`, D-10).
+/// Season ids of a TV library with at least one probed episode — the marker
+/// analysis candidate set (the freshness predicate lives in the service).
 pub async fn find_season_ids_needing_analysis(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -108,12 +97,9 @@ pub async fn find_season_ids_needing_analysis(
     Ok(rows.into_iter().map(|(season_id,)| season_id).collect())
 }
 
-/// Count items missing a fresh trickplay sprite — the manual "generate now"
-/// sweep's target set. The DB is the queue: probed (current probe) with a
-/// video stream (a sprite requires one — audio-only items like music can
-/// never generate), present on disk, in a trickplay-enabled library, and
-/// without a trickplay row for the current file mtime. No in-memory task
-/// list to lose on restart.
+/// Count items missing a fresh trickplay sprite. The DB is the queue: probed with a
+/// video stream (a sprite needs one), present, trickplay-enabled, and without a
+/// sprite for the current mtime — no in-memory list to lose on restart.
 pub async fn count_trickplay_pending(
     pool: &SqlitePool,
     library_id: Option<&LibraryId>,
@@ -138,9 +124,8 @@ pub async fn count_trickplay_pending(
     Ok(row.0)
 }
 
-/// Find (up to `limit`) items missing a fresh trickplay sprite — the manual
-/// "generate now" sweep's work list. Same predicate as
-/// [`count_trickplay_pending`], capped so the enqueue stays a bounded batch.
+/// Up to `limit` items missing a fresh trickplay sprite — the manual "generate
+/// now" work list; same predicate as [`count_trickplay_pending`], capped.
 pub async fn find_trickplay_pending(
     pool: &SqlitePool,
     library_id: Option<&LibraryId>,
@@ -171,7 +156,6 @@ pub async fn find_trickplay_pending(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Append `AND mi.library_id = ?` when a library scope is given.
 fn push_trickplay_library_scope(
     builder: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     library_id: Option<&LibraryId>,
@@ -203,14 +187,9 @@ pub async fn find_enrichable_by_show_id(
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
-/// falling back to the first episode of the next season (the lowest-numbered
-/// season with a higher season number). Returns `None` when the given
-/// episode is the last one of the show. Episodes with a NULL episode number
-/// are excluded by the comparison.
-///
-/// Pure sequence resolution — it does not consult `playback_state`; the
-/// caller (playback service) decides when an episode is "next up" (i.e. its
-/// predecessor was completed).
+/// The next episode after a (season, episode) point, falling back to the first
+/// episode of the next season; `None` when it is the show's last episode. Pure
+/// sequence resolution — playback state decides whether it is "next up".
 pub async fn find_next_after_episode(
     pool: &SqlitePool,
     params: &NextEpisodeParams,

@@ -1,19 +1,8 @@
-//! MediaItem repository — browse.
-
 use super::*;
 
-/// Count the **browse entries** tagged with each genre — the number a genre
-/// card/header should show: one per movie/music item, plus one per distinct TV
-/// show (episodes never inflate it).
-///
-/// A show counts once regardless of how many of its episodes carry the genre
-/// tag, so "30 Drama episodes" reads as "1 Drama show". Returns an empty map
-/// when `genre_ids` is empty — no query is executed.
-///
-/// `restriction` filters items on `mm.content_rating` and shows on
-/// `show.content_rating`; `allowed` restricts to the viewer's granted libraries
-/// (`None` = unrestricted). Only genres with at least one visible entry appear
-/// in the result, so a genre the viewer cannot see is absent rather than zero.
+/// Count the browse entries tagged with each genre: one per movie/music item
+/// plus one per distinct TV show (episodes never inflate it). Only genres with
+/// at least one visible entry appear, so an invisible genre is absent, not zero.
 pub async fn count_genre_browse_entries_batch(
     pool: &SqlitePool,
     genre_ids: &[GenreId],
@@ -24,11 +13,8 @@ pub async fn count_genre_browse_entries_batch(
         return Ok(std::collections::HashMap::new());
     }
 
-    // Two-branch count (L7): the item branch counts one row per movie/music
-    // item (`season_id IS NULL`); the show branch counts one per DISTINCT show
-    // (episodes collapse via `COUNT(DISTINCT ts.show_id)`). Both branches
-    // filter `genre_id` through `idx_media_item_genres_genre_id` — no
-    // per-row string keys and no `COUNT(DISTINCT)` over a synthetic key.
+    // Item branch counts one row per movie/music item; show branch counts one
+    // per DISTINCT show. Both filter genre_id through the genre-id index.
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT genre_id, SUM(cnt) AS \"count\" FROM ( \
              SELECT mig.genre_id, COUNT(*) AS cnt \
@@ -71,29 +57,18 @@ pub async fn count_genre_browse_entries_batch(
     Ok(rows.into_iter().map(|r| (r.genre_id, r.count)).collect())
 }
 
-/// Count the browse entries tagged with a single genre — see
-/// [`count_genre_browse_entries_batch`].
-///
-/// `restriction` filters items on `mm.content_rating` and shows on
-/// `show.content_rating`, mirroring the genre-items listing, so a restricted
-/// user sees the same count on the genre detail card as the list it heads.
-/// `allowed` restricts to the viewer's granted libraries (`None` =
-/// unrestricted) so the count is the viewer's, not the server's.
+/// Count the browse entries tagged with a single genre, mirroring the genre
+/// listing's own rating and library filters so the detail card's count matches
+/// the list it heads.
 pub async fn count_genre_browse_entries(
     pool: &SqlitePool,
     genre_id: GenreId,
     restriction: Option<&ContentRestriction>,
     allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
-    // Two-branch count (L7), mirroring `count_genre_browse_entries_batch`:
-    // one per movie/music item, plus one per distinct TV show. `restriction`
-    // filters each branch on its own rating column, mirroring `genre_matches`
-    // exactly so the detail count matches the genre-items list it heads: the
-    // item branch (movies/music, `season_id IS NULL`) filters its own
-    // `media_metadata.content_rating`; the show branch filters the show's
-    // `show.content_rating`. A show is hidden only when ITS rating is above the
-    // max, never because a single genre-tagged episode carries a harsher
-    // rating (the list shows the whole show).
+    // Same two-branch count. Each branch filters on its OWN rating column so a
+    // show is hidden only when the show's rating exceeds the max, never because
+    // one tagged episode is harsher (the list shows the whole show).
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT SUM(cnt) FROM ( \
              SELECT COUNT(*) AS cnt \
@@ -128,7 +103,7 @@ pub async fn count_genre_browse_entries(
     Ok(row.0)
 }
 
-/// Push a `?`-parameterized IN-list of genre ids into a query builder.
+/// Push a `?`-parameterized IN-list of genre ids.
 fn push_genre_ids(builder: &mut QueryBuilder<Sqlite>, genre_ids: &[GenreId]) {
     let mut separated = builder.separated(", ");
     for id in genre_ids {

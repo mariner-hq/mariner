@@ -1,9 +1,8 @@
-//! Assertion suite for the R5 chaos scenarios.
+//! Assertion suite for the chaos scenarios.
 //!
-//! These tests are deliberately `#[ignore]`d: the harness is a scheduled or
-//! manual tool, not a blocking pull-request gate. Run them with
-//! `bash scripts/chaos.sh` (which adds `--ignored --test-threads=1`), or
-//! `cargo test -p mariner-chaos --test scenarios -- --ignored --test-threads=1`.
+//! Every test is `#[ignore]`d: the harness is a scheduled or manual tool, not a
+//! blocking gate. Run them with `bash scripts/chaos.sh`, which adds
+//! `--ignored --test-threads=1`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

@@ -1,33 +1,26 @@
-//! Probed technical/stream metadata data model.
-//!
-//! `media_technical_info` holds one summary row per media item (1:1);
-//! `media_audio_tracks` holds one row per probed audio stream. Subtitle
-//! streams live in the unified `subtitles` table (`models::subtitle`).
-//! The summary/audio tables are populated by the probe write path.
+//! Probed technical/stream metadata: one summary row per media item and one row
+//! per probed audio stream, both populated by the probe write path. Subtitle
+//! streams live in the unified `subtitles` table.
 
 use crate::{ItemId, MediaAudioTrackId, MediaTechnicalInfoId};
 
-/// The summary technical row for a media item — 1:1 with `media_items`.
-///
-/// Container, codec and resolution fields are all nullable: a music file has
-/// no video stream, a video may have no audio stream, and ffprobe can
-/// legitimately omit fields for unusual files.
+/// The summary technical row for a media item, 1:1 with `media_items`. Container,
+/// codec and resolution are all nullable: music has no video, video may have no
+/// audio, and ffprobe legitimately omits fields for unusual files.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MediaTechnicalInfo {
     pub id: MediaTechnicalInfoId,
     pub media_item_id: ItemId,
-    /// Container format as reported by ffprobe's `format.format_name`.
+    /// ffprobe's `format.format_name`.
     pub container: Option<String>,
     /// Codec of the primary (first) video stream, e.g. "h264".
     pub video_codec: Option<String>,
     /// Profile of the primary video stream, e.g. "High", "Main 10" (10-bit).
     pub video_profile: Option<String>,
-    /// Pixel format of the primary video stream, e.g. "yuv420p", "yuv420p10le".
+    /// Pixel format of the primary video stream, e.g. "yuv420p".
     pub video_pix_fmt: Option<String>,
-    /// HDR transfer characteristic of the primary video stream
-    /// ("smpte2084"/"arib-std-b67" = HDR), when reported.
+    /// HDR transfer characteristic ("smpte2084"/"arib-std-b67" = HDR), when reported.
     pub color_transfer: Option<String>,
-    /// Color primaries of the primary video stream, when reported.
     pub color_primaries: Option<String>,
     /// Codec of the primary (first) audio stream, e.g. "aac".
     pub audio_codec: Option<String>,
@@ -35,9 +28,7 @@ pub struct MediaTechnicalInfo {
     pub audio_channels: Option<i64>,
     /// Sample rate (Hz) of the primary audio stream, e.g. 48000.
     pub audio_sample_rate: Option<i64>,
-    /// Width of the primary video stream in pixels.
     pub resolution_width: Option<i64>,
-    /// Height of the primary video stream in pixels.
     pub resolution_height: Option<i64>,
     /// Average frame rate of the primary video stream, e.g. 23.976.
     pub video_frame_rate: Option<f64>,
@@ -52,17 +43,14 @@ pub struct MediaTechnicalInfo {
 pub struct MediaAudioTrack {
     pub id: MediaAudioTrackId,
     pub media_item_id: ItemId,
-    /// The stream index as reported by ffprobe (unique per file).
+    /// ffprobe stream index (unique per file).
     pub track_index: i64,
-    /// Codec identifier, e.g. "aac", "ac3", "flac".
-    /// `None` when ffprobe omitted `codec_name` for this stream (rare).
+    /// Codec identifier, e.g. "aac"; `None` when ffprobe omitted `codec_name`.
     pub codec: Option<String>,
     /// ISO 639 language tag from the stream's tags, if reported.
     pub language: Option<String>,
-    /// Channel count, if reported.
     pub channels: Option<i64>,
     pub created_at: i64,
 }
 
-// Subtitle tracks are no longer a probe-only table; they live in the unified
-// `subtitles` table and are read through `models::subtitle`.
+// Subtitle tracks live in the unified `subtitles` table, not the probe tables.

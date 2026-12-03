@@ -1,12 +1,9 @@
-//! WriteActor handlers — sessions.
-
 use super::*;
 
 impl WriteActor {
-    /// Activate a session's PIN override: set `pin_override_expires_at` to the
-    /// session's own `expires_at`, scoping the override to the remaining
-    /// session lifetime. Returns rows affected — `0` means the session is
-    /// missing or already expired.
+    /// Set `pin_override_expires_at` to the session's own `expires_at`, scoping
+    /// the override to the remaining session lifetime; 0 rows means the session
+    /// is missing or already expired.
     pub(super) async fn execute_activate_pin_override(
         &mut self,
         token: &str,
@@ -21,15 +18,14 @@ impl WriteActor {
         .await?;
         Ok(r.rows_affected())
     }
-    /// Delete every expired session. Returns the number of rows removed.
     pub(super) async fn execute_delete_expired_sessions(&mut self) -> Result<u64, WriteError> {
         let r = sqlx::query("DELETE FROM sessions WHERE expires_at <= unixepoch()")
             .execute(&mut self.conn)
             .await?;
         Ok(r.rows_affected())
     }
-    /// Revoke every session except the caller's own token — the admin mass
-    /// sign-out on the settings page. Returns the number of rows removed.
+    /// Admin mass sign-out from the settings page; the caller's own token
+    /// survives.
     pub(super) async fn execute_delete_all_sessions_except(
         &mut self,
         keep_token: &str,
@@ -40,9 +36,8 @@ impl WriteActor {
             .await?;
         Ok(r.rows_affected())
     }
-    /// Revoke every session of one user except `keep_token` — the self-service
-    /// password change. Scoped by `user_id`, so it never touches another
-    /// account's sessions.
+    /// Self-service password change; scoped by `user_id`, so it never touches
+    /// another account's sessions.
     pub(super) async fn execute_delete_user_sessions_except(
         &mut self,
         user_id: &UserId,
@@ -55,15 +50,15 @@ impl WriteActor {
             .await?;
         Ok(r.rows_affected())
     }
-    /// Delete a library and every database row that references it or its
-    /// media items, in FK order. Mirrors `library::delete_cascade`.
+    /// Delete the library and every row referencing it or its media items, in FK
+    /// order.
     pub(super) async fn execute_delete_library(
         &mut self,
         library_id: &LibraryId,
     ) -> Result<(), WriteError> {
         let statements = [
-            // provider_ids has no SQL FK:
-            // delete its rows for every item/show/season in the library here.
+            // provider_ids has no SQL FK, so clear its rows for every
+            // item/show/season in the library here.
             "DELETE FROM provider_ids WHERE entity_id IN \
                  (SELECT id FROM media_items WHERE library_id = ?1) \
                  OR entity_id IN (SELECT id FROM tv_shows WHERE library_id = ?1) \
@@ -100,8 +95,8 @@ impl WriteActor {
                  WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1)",
             "DELETE FROM tv_shows WHERE library_id = ?1",
             // scheduled_tasks.subject has no FK, so the library's scan task is
-            // removed here — otherwise it would outlive the library and fail
-            // every tick.
+            // removed here — otherwise it would outlive the library and fail every
+            // tick.
             "DELETE FROM scheduled_tasks WHERE kind = 'scan' AND subject = ?1",
             "DELETE FROM libraries WHERE id = ?1",
         ];
@@ -114,7 +109,6 @@ impl WriteActor {
         }
         Ok(())
     }
-    /// Keep only the newest `keep` run rows for one scheduled task.
     pub(super) async fn execute_prune_task_runs(
         &mut self,
         task_id: &str,
@@ -132,17 +126,14 @@ impl WriteActor {
         Ok(result.rows_affected())
     }
 
-    /// Delete a single media item and every database row that references it,
-    /// in FK order, inside one transaction.
+    /// Delete a single item and every row referencing it, in FK order.
     ///
-    /// Most item-scoped FKs are `ON DELETE RESTRICT` (initial schema +
-    /// ), so the RESTRICT rows must go first, in dependency order:
-    /// `share_tokens` (item scope), `metadata_overrides`, `media_metadata`,
-    /// then the `media_items` row itself — its CASCADE children
-    /// (favorites, playback_state, collection_items, genres, cast/crew,
-    /// technical info + tracks, subtitles, trickplay, downloads) clear
-    /// themselves. Media files on disk are never touched here — the caller
-    /// removes server-owned caches.
+    /// Most item-scoped FKs are `ON DELETE RESTRICT`, so those rows must go first
+    /// in dependency order: `share_tokens`, `metadata_overrides`,
+    /// `media_metadata`, then the item itself, whose CASCADE children (favorites,
+    /// playback_state, collection_items, genres, cast/crew, technical info,
+    /// subtitles, trickplay, downloads) clear themselves. Media files on disk are
+    /// never touched — the caller removes server-owned caches.
     pub(super) async fn execute_delete_item(&mut self, item_id: &ItemId) -> Result<(), WriteError> {
         let statements = [
             // provider_ids is polymorphic (no FK): an item is a movie or an
@@ -166,9 +157,8 @@ impl WriteActor {
         Ok(())
     }
 
-    /// Delete duplicate members and upsert their resolution inside one
-    /// savepoint, so members can never be removed without the resolution (or
-    /// vice versa) being recorded.
+    /// Members and their resolution share one savepoint, so neither can be
+    /// recorded without the other.
     pub(super) async fn execute_resolve_duplicates(
         &mut self,
         request: &ResolveDuplicatesWrite,
@@ -193,11 +183,9 @@ impl WriteActor {
         .await?;
         Ok(())
     }
-    /// Scaffold `tv_shows` and `tv_seasons` from parsed TV filenames (scan
-    /// phase 1.5), returning a `(normalized_title, season_number) → SeasonId`
-    /// map so the scanner can stamp `season_id` onto new media items. This is
-    /// a find-or-insert across two tables that must be atomic (D3), hence a
-    /// dedicated command rather than generic commands.
+    /// Find-or-insert across two tables that must be atomic, returning the
+    /// `(normalized_title, season_number) → SeasonId` map so the scanner can
+    /// stamp `season_id` onto new media items.
     pub(super) async fn execute_scaffold_tv_hierarchy(
         &mut self,
         library_id: &LibraryId,
@@ -366,6 +354,4 @@ impl WriteActor {
 
         Ok(2)
     }
-
-    // ── Generic single-table commands ─────────────────────────────────────
 }

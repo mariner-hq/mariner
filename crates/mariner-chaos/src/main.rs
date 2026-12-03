@@ -1,4 +1,4 @@
-//! `mariner-chaos` — run the R5 fault-injection scenarios.
+//! `mariner-chaos` — run the fault-injection scenarios.
 //!
 //! Usage:
 //!   cargo run -p mariner-chaos -- --scenario all

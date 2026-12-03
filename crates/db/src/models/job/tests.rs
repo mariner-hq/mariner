@@ -2,8 +2,8 @@ use super::*;
 use crate::test_support::{now_secs, seed_user, test_db};
 use crate::{JobId, JobRunId, JobStatus, ProgressUnit, WaitingReason};
 
-/// A deterministic job row: tests control priority/availability/creation order
-/// so claim ordering assertions are not clock-dependent.
+/// A deterministic job row: callers control priority/availability/creation
+/// order so claim-ordering assertions are not clock-dependent.
 fn new_job(
     kind: &str,
     priority: i64,
@@ -467,7 +467,6 @@ async fn list_and_count_apply_the_same_filters() {
     };
     assert_eq!(count(&db.pool, &by_terminal).await.unwrap(), 0);
 
-    // Newest first.
     let all = list(&db.pool, &JobFilter::default()).await.unwrap();
     assert_eq!(all[0].id, owned.id);
 }

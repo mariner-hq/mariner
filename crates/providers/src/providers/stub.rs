@@ -1,8 +1,5 @@
-//! Stub / test metadata provider — returns canned in-memory data.
-//!
-//! This provider is used to prove out the [`MatchProvider`] trait without
-//! any network calls. It also serves as a reference implementation for real
-//! providers.
+//! Stub / test metadata provider — canned in-memory data, no network. Doubles
+//! as a reference implementation of [`MatchProvider`].
 
 use async_trait::async_trait;
 
@@ -11,25 +8,15 @@ use crate::traits::MatchProvider;
 use crate::types::{ProviderMediaType, ProviderMetadata, ProviderSearchResult};
 use mariner_types::LibraryType;
 
-/// A stub metadata provider that returns fixed, in-memory data.
-///
-/// Known search queries:
-/// - `"Example Title"` → one movie result
-/// - `"Example Title"` → two results (movie + TV)
-///
-/// Known `provider_id` values:
-/// - `"stub-movie-example_title"` → movie metadata for Example Title
-/// - `"stub-movie-matrix"` → movie metadata for Example Title
-/// - `"stub-tv-matrix"` → TV metadata for Example Title (animated series)
-///
-/// Anything else returns [`ProviderError::NotFound`].
+/// A stub provider over fixed data: searching "Example Title" or "Example Title" and
+/// the `stub-*` provider ids resolve; anything else is
+/// [`ProviderError::NotFound`].
 pub struct StubProvider {
     /// Known full metadata records, keyed by `provider_id`.
     details: Vec<ProviderMetadata>,
 }
 
 impl StubProvider {
-    /// Create a new `StubProvider` with the default canned data set.
     pub fn new() -> Self {
         Self {
             details: vec![
@@ -261,9 +248,8 @@ impl StubProvider {
         }
     }
 
-    /// Filter known details by title (case-insensitive), returning a search
-    /// result for each match. Every result carries the record's own
-    /// `media_type` — it does *not* echo the caller's search-scope hint.
+    /// Filter known details by title (case-insensitive). Each result carries the
+    /// record's own `media_type`, never the caller's search-scope hint.
     fn search_by_title(&self, query: &str) -> Vec<ProviderSearchResult> {
         let query_lower = query.to_lowercase();
 
@@ -271,14 +257,11 @@ impl StubProvider {
             .iter()
             .filter(|m| {
                 let title_lower = m.title.to_lowercase();
-                // Match if either string contains the other — title-only
-                // queries match stored records (e.g. "example_title" ⊂ "Example Title"),
-                // and year-augmented queries match too (e.g. "Example Title" ⊂ "Example Title 2010").
+                // Either string containing the other lets both "example_title" and
+                // "Example Title 2010" match the stored "Example Title".
                 title_lower.contains(&query_lower) || query_lower.contains(&title_lower)
             })
             .map(|m| ProviderSearchResult {
-                // Clone: `m` is a shared reference into `self.details` (Vec<ProviderMetadata>),
-                // so we need owned String/ProviderMediaType values for the returned struct.
                 provider_id: m.provider_id.clone(),
                 title: m.title.clone(),
                 year: m.year,
@@ -287,7 +270,6 @@ impl StubProvider {
             .collect()
     }
 
-    /// Find a detail record by exact `provider_id` string.
     fn find_by_id(&self, provider_id: &str) -> Option<ProviderMetadata> {
         self.details
             .iter()
@@ -295,7 +277,7 @@ impl StubProvider {
             .cloned()
     }
 
-    /// Create a `StubProvider` with a custom data set for testing.
+    /// A stub over a caller-supplied data set.
     pub fn with_custom_data(details: Vec<ProviderMetadata>) -> Self {
         Self { details }
     }
@@ -306,10 +288,6 @@ impl Default for StubProvider {
         Self::new()
     }
 }
-
-// ---------------------------------------------------------------------------
-// Trait implementation
-// ---------------------------------------------------------------------------
 
 #[async_trait]
 impl MatchProvider for StubProvider {
@@ -337,10 +315,6 @@ impl MatchProvider for StubProvider {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,8 +323,6 @@ mod tests {
     fn stub() -> StubProvider {
         StubProvider::new()
     }
-
-    // -- search tests -------------------------------------------------------
 
     #[tokio::test]
     async fn stub_search_returns_canned_results_for_known_query() {
@@ -372,8 +344,8 @@ mod tests {
     async fn stub_search_returns_results_with_own_media_types_not_caller_hint() {
         let provider = stub();
 
-        // Search "Example Title" with Movie as the hint — should still return both
-        // a movie result and a TV result, each carrying its own actual type.
+        // The Movie hint still returns both a movie and a TV result, each with
+        // its own actual type.
         let results = provider
             .search("Example Title", &LibraryType::Movie)
             .await
@@ -381,7 +353,7 @@ mod tests {
 
         assert_eq!(results.len(), 2, "should find two matrix-related items");
 
-        // Sort by provider_id so assertions don't depend on iteration order.
+        // Sorted so assertions don't depend on iteration order.
         let mut sorted = results.clone();
         sorted.sort_by(|a, b| a.provider_id.cmp(&b.provider_id));
 
@@ -408,8 +380,6 @@ mod tests {
             "expected NotFound, got {err:?}"
         );
     }
-
-    // -- fetch_details tests ------------------------------------------------
 
     #[tokio::test]
     async fn stub_fetch_details_returns_canned_metadata_for_known_id() {
@@ -446,8 +416,6 @@ mod tests {
         );
     }
 
-    // -- trait-object tests -------------------------------------------------
-
     #[tokio::test]
     async fn metadata_provider_trait_object_search_works() {
         let provider: Box<dyn MatchProvider> = Box::new(stub());
@@ -471,8 +439,6 @@ mod tests {
         assert_eq!(meta.title, "Example Title");
         assert_eq!(meta.year, Some(1999));
     }
-
-    // ---- extended data tests ----
 
     #[tokio::test]
     async fn stub_fetch_details_returns_genres() {

@@ -1,38 +1,10 @@
-//! MusicBrainz metadata provider.
+//! MusicBrainz metadata provider ([`MatchProvider`] over the API v2).
 //!
-//! Implements [`MatchProvider`] against the MusicBrainz API v2.
-//!
-//! # Authentication
-//!
-//! MusicBrainz requires **no API key** — it is an open-access API. However, it
-//! strictly requires a descriptive `User-Agent` header on every request so the
-//! MusicBrainz team can contact the application maintainer if needed, and
-//! enforces a **1 request per second** rate limit per source IP address.
+//! No API key, but the policy requires a descriptive `User-Agent` with a
+//! contact URL, and enforces a hard **1 request per second** per source IP. The
+//! sequential delay below serializes concurrent callers through a `Mutex`.
 //!
 //! Source (rate limiting): <https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting>
-//! Source (API overview): <https://musicbrainz.org/doc/MusicBrainz_API>
-//!
-//! # Rate limiting
-//!
-//! A simple sequential delay enforces at most one request per second. If two
-//! calls arrive concurrently they are serialised by a `Mutex`, and the second
-//! waits until at least one second has elapsed since the first completed.
-//!
-//! # User-Agent
-//!
-//! Every request carries the header:
-//! `Mariner/0.1.0 (https://github.com/mariner-hq/mariner)`
-//!
-//! This overrides the generic `Mariner/0.1.0` that [`build_http_client`] sets,
-//! because MusicBrainz's policy requires a contact URL so the team can reach
-//! the maintainer if the application misbehaves.
-//!
-//! # Endpoints used
-//!
-//! | Operation | Endpoint |
-//! |---|---|
-//! | Search release-groups (albums) | `GET /ws/2/release-group?query={query}&fmt=json` |
-//! | Release-group details | `GET /ws/2/release-group/{mbid}?fmt=json&inc=artist-credits+ratings` |
 
 use async_trait::async_trait;
 use reqwest::StatusCode;
@@ -48,64 +20,41 @@ use crate::types::{
 };
 use mariner_types::LibraryType;
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/// Base URL for the MusicBrainz API v2.
 const MB_API_BASE: &str = "https://musicbrainz.org/ws/2";
 
-/// User-Agent header value required by MusicBrainz policy.
-///
-/// Format: `Application name/<version> (contact-url)`
+/// The `User-Agent` MusicBrainz policy requires: `name/version (contact-url)`,
+/// so the team can reach the maintainer. Overrides the generic client header.
 /// Source: <https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting>
 const MB_USER_AGENT: &str = "Mariner/0.1.0 ( https://github.com/mariner-hq/mariner )";
 
-/// Minimum interval between requests (1 request per second).
 const REQUEST_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Prefix for music-type provider IDs stored internally.
-///
-/// Example: `mb-music-12a6363a-213c-3d21-aa59-8b2f0e7227b6` represents a
-/// MusicBrainz release-group (album) MBID.
+/// Prefix that scopes music ids, e.g. `mb-music-<release-group-mbid>`.
 const PROVIDER_ID_MUSIC_PREFIX: &str = "mb-music-";
 
-// ---------------------------------------------------------------------------
-// MusicBrainz response types
-// ---------------------------------------------------------------------------
-
-/// Response from `GET /ws/2/release-group?query=...&fmt=json`.
 #[derive(Debug, Deserialize)]
 struct MbSearchResponse {
     #[serde(rename = "release-groups", default)]
     release_groups: Vec<MbReleaseGroupResult>,
 }
 
-/// A single release-group result from a search.
 #[derive(Debug, Deserialize)]
 struct MbReleaseGroupResult {
-    /// MusicBrainz ID (UUID).
     id: String,
-    /// Release-group title (album name).
     #[serde(default)]
     title: Option<String>,
-    /// Date of first release in this group — may be a full ISO date
-    /// (`"1991-09-24"`) or just a year (`"2006"`).
+    /// May be a full ISO date (`"1991-09-24"`) or just a year (`"2006"`).
     #[serde(rename = "first-release-date", default)]
     first_release_date: Option<String>,
-    /// The primary type: "Album", "Single", "EP", "Broadcast", "Other".
     #[serde(rename = "primary-type", default)]
     #[allow(dead_code)]
     primary_type: Option<String>,
-    /// Artist credits (at least one entry for well-formed data).
     #[serde(rename = "artist-credit", default)]
     artist_credit: Vec<MbArtistCredit>,
 }
 
-/// Artist credit entry within a release-group.
 #[derive(Debug, Deserialize)]
 struct MbArtistCredit {
-    /// The display name of the artist on this credit.
     #[serde(default)]
     name: Option<String>,
 }
@@ -113,60 +62,43 @@ struct MbArtistCredit {
 /// Detail response from `GET /ws/2/release-group/{mbid}?fmt=json&inc=artist-credits+ratings`.
 #[derive(Debug, Deserialize)]
 struct MbReleaseGroupDetail {
-    /// MusicBrainz ID (UUID).
     #[allow(dead_code)]
     id: String,
-    /// Release-group title (album name).
     #[serde(default)]
     title: Option<String>,
-    /// Date of first release — may be a full date or just a year.
     #[serde(rename = "first-release-date", default)]
     first_release_date: Option<String>,
-    /// The primary type: "Album", "Single", "EP", etc.
     #[serde(rename = "primary-type", default)]
     #[allow(dead_code)]
     primary_type: Option<String>,
-    /// Artist credits.
     #[serde(rename = "artist-credit", default)]
     artist_credit: Vec<MbArtistCredit>,
-    /// User ratings (if any).
     #[serde(default)]
     rating: Option<MbRating>,
-    /// User-contributed tags (freeform genre labels).
+    /// User-contributed freeform tags, used as genre labels.
     #[serde(default)]
     tags: Vec<MbTag>,
 }
 
-/// Rating information from a release-group detail.
 #[derive(Debug, Deserialize)]
 struct MbRating {
-    /// Average rating value (0–5 scale), may be null if no votes.
+    /// Average rating on a 0–5 scale; may be null if there are no votes.
     #[serde(default)]
     value: Option<f64>,
-    /// Number of votes the rating is based on.
     #[serde(rename = "votes-count", default)]
     votes_count: Option<i32>,
 }
 
-/// A tag on a MusicBrainz entity (user-contributed freeform labels).
 #[derive(Debug, Deserialize)]
 struct MbTag {
-    /// Tag display name (e.g. "rock", "electronic").
     #[serde(default)]
     name: Option<String>,
 }
 
-// ---------------------------------------------------------------------------
-// MusicBrainzProvider
-// ---------------------------------------------------------------------------
-
 /// A metadata provider that queries the MusicBrainz API v2 for music metadata.
 ///
-/// # Authentication
-///
-/// MusicBrainz is an open-access API requiring **no API key**. However, it
-/// mandates a descriptive `User-Agent` header (set automatically) and enforces
-/// a 1-request-per-second rate limit (paced automatically).
+/// No API key is needed; the required `User-Agent` and the 1 req/s pacing are
+/// handled automatically.
 ///
 /// # Example
 ///
@@ -178,7 +110,6 @@ struct MbTag {
 /// let results = provider.search("Nevermind", &LibraryType::Music).await?;
 /// ```
 pub struct MusicBrainzProvider {
-    /// The shared HTTP client used for all requests.
     client: HttpClient,
     /// Timestamp of the most recent request, used to enforce the rate limit.
     last_request: Mutex<Option<Instant>>,
@@ -188,11 +119,7 @@ pub struct MusicBrainzProvider {
 }
 
 impl MusicBrainzProvider {
-    /// Create a new `MusicBrainzProvider`.
-    ///
-    /// No API key is needed — MusicBrainz is an open-access API. A descriptive
-    /// `User-Agent` header (required by MusicBrainz policy) and rate-limit
-    /// pacing (1 req/s) are configured automatically.
+    /// Create a provider with the required `User-Agent` and 1 req/s pacing.
     ///
     /// # Errors
     ///
@@ -208,7 +135,6 @@ impl MusicBrainzProvider {
         })
     }
 
-    /// Create a `MusicBrainzProvider` with a custom HTTP client (e.g. for tests).
     pub fn with_client(client: HttpClient) -> Self {
         Self {
             client,
@@ -228,9 +154,6 @@ impl MusicBrainzProvider {
         }
     }
 
-    // -- internal helpers ---------------------------------------------------
-
-    /// Return the API base URL, honouring any test override.
     fn api_base(&self) -> &str {
         #[cfg(test)]
         if let Some(ref url) = self.base_url {
@@ -239,17 +162,14 @@ impl MusicBrainzProvider {
         MB_API_BASE
     }
 
-    /// Build the base API URL for the given path (e.g. `"release-group"`).
     fn api_url(&self, path: &str) -> String {
         format!("{}/{}", self.api_base(), path)
     }
 
-    /// Enforce the 1-request-per-second rate limit by sleeping if needed.
-    ///
-    /// Holds a [`tokio::sync::Mutex`] across the entire read-sleep-write
-    /// sequence so that concurrent callers are truly serialised — the second
-    /// caller cannot even compute its wait time until the first has finished
-    /// sleeping and recorded its own timestamp.
+    /// Enforce the 1-request-per-second limit. The `tokio::sync::Mutex` is held
+    /// across the whole read-sleep-write, so concurrent callers are truly
+    /// serialized: the second cannot compute its wait until the first has
+    /// recorded its timestamp.
     async fn pace_request(&self) {
         let mut guard = self.last_request.lock().await;
 
@@ -264,8 +184,7 @@ impl MusicBrainzProvider {
         *guard = Some(Instant::now());
     }
 
-    /// Send a GET request to MusicBrainz with proper headers and rate limiting,
-    /// and deserialize the JSON response.
+    /// Send a GET request with the required headers and pacing, then deserialize.
     async fn get_json<T: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
@@ -311,8 +230,8 @@ impl MusicBrainzProvider {
         })
     }
 
-    /// Build the display title for a release-group, optionally including the
-    /// artist name for disambiguation (e.g. `"Nevermind — Nirvana"`).
+    /// Build the display title, appending the artist for disambiguation
+    /// (e.g. `"Nevermind — Nirvana"`).
     fn build_title(title: &str, artist_credit: &[MbArtistCredit]) -> String {
         if let Some(artist) = artist_credit
             .first()
@@ -325,17 +244,13 @@ impl MusicBrainzProvider {
         }
     }
 
-    /// Extract a year from a `first-release-date` string. The date may be a
-    /// full ISO date (`"1991-09-24"`) or just a year (`"2006"`).
+    /// Extract a year from a `first-release-date` that may be a full ISO date
+    /// (`"1991-09-24"`) or just a year (`"2006"`).
     fn parse_year(date: Option<&str>) -> Option<i64> {
         date.and_then(|d| d.split('-').next())
             .and_then(|y| y.parse::<i64>().ok())
     }
 }
-
-// ---------------------------------------------------------------------------
-// Trait implementation
-// ---------------------------------------------------------------------------
 
 #[async_trait]
 impl MatchProvider for MusicBrainzProvider {
@@ -363,8 +278,7 @@ impl MatchProvider for MusicBrainzProvider {
             )));
         }
 
-        // Search release-groups (albums) — the closest analogue to a "movie"
-        // or "TV show" in the music domain.
+        // Release-groups (albums) are the music analogue of a movie/TV show.
         let response: MbSearchResponse = self
             .get_json("release-group", &[("query", query), ("limit", "25")])
             .await?;
@@ -478,20 +392,13 @@ impl MatchProvider for MusicBrainzProvider {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    // -- canned fixtures ----------------------------------------------------
-
-    /// Canned search response matching musicbrainz.org's JSON shape for a
-    /// release-group search.
+    /// Mirrors musicbrainz.org's JSON shape for a release-group search.
     fn search_body() -> serde_json::Value {
         serde_json::json!({
             "created": "2026-07-27T19:00:00.000Z",
@@ -534,7 +441,6 @@ mod tests {
         })
     }
 
-    /// Canned empty search response.
     fn empty_search_body() -> serde_json::Value {
         serde_json::json!({
             "created": "2026-07-27T19:00:00.000Z",
@@ -544,7 +450,6 @@ mod tests {
         })
     }
 
-    /// Canned release-group detail response.
     fn detail_body() -> serde_json::Value {
         serde_json::json!({
             "id": "1b3c3f8c-3e3a-4b0a-8f3a-3b3c3f8c3e3a",
@@ -567,7 +472,6 @@ mod tests {
         })
     }
 
-    /// Canned release-group detail response with no rating.
     fn detail_no_rating_body() -> serde_json::Value {
         serde_json::json!({
             "id": "1b3c3f8c-3e3a-4b0a-8f3a-3b3c3f8c3e3a",
@@ -586,9 +490,7 @@ mod tests {
         })
     }
 
-    // -- mock server helpers ------------------------------------------------
-
-    /// Set up a mock server with a search endpoint and return the provider.
+    /// Mock server with a search endpoint, plus the provider pointed at it.
     async fn mock_setup(body: serde_json::Value) -> (MockServer, MusicBrainzProvider) {
         let mock_server = MockServer::start().await;
 
@@ -610,11 +512,10 @@ mod tests {
         (mock_server, provider)
     }
 
-    /// Set up a mock server with a detail endpoint and return the provider.
+    /// Mock server with a detail endpoint, plus the provider pointed at it.
     async fn mock_setup_detail(body: serde_json::Value) -> (MockServer, MusicBrainzProvider) {
         let mock_server = MockServer::start().await;
 
-        // Match any release-group detail URL.
         Mock::given(method("GET"))
             .and(path(
                 "/release-group/1b3c3f8c-3e3a-4b0a-8f3a-3b3c3f8c3e3a".to_string(),
@@ -634,8 +535,6 @@ mod tests {
 
         (mock_server, provider)
     }
-
-    // -- tests --------------------------------------------------------------
 
     #[tokio::test]
     async fn mb_search_returns_expected_results() {
@@ -856,10 +755,8 @@ mod tests {
 
     #[tokio::test]
     async fn mb_user_agent_header_is_sent_on_every_request() {
-        // The `mock_setup` helper already includes a wiremock matcher for the
-        // exact User-Agent header. If this test succeeds, the header was sent.
-        // We use a dedicated mock here with an explicit `expect` to make the
-        // assertion unambiguous.
+        // A scoped mock with `.expect(1..)` makes the User-Agent assertion
+        // unambiguous — the matcher only fires when the header is sent.
         let mock_server = MockServer::start().await;
 
         let mock_guard = Mock::given(method("GET"))
@@ -879,13 +776,10 @@ mod tests {
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
-        // Make a request — the response is an empty search (which the provider
-        // will convert to NotFound), but that's fine: what matters is the mock
-        // received the request with the correct User-Agent.
+        // The empty result becomes NotFound; only the matcher matters here.
         let _ = provider.search("nevermind", &LibraryType::Music).await;
 
-        // wiremock verifies `.expect(1..)` during drop — if the mock wasn't
-        // matched, it will panic. Dropping the guard here confirms the header.
+        // wiremock verifies `.expect(1..)` on drop, so this panics if unmatched.
         drop(mock_guard);
     }
 

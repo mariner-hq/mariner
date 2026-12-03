@@ -7,7 +7,6 @@ use sqlx::SqlitePool;
 use std::collections::HashSet;
 use tokio::sync::oneshot;
 
-/// Insert a new collection and return the full row with its generated id.
 pub async fn insert(
     write_actor: &WriteActorHandle,
     new: &NewCollection,
@@ -43,7 +42,6 @@ pub async fn insert(
     })
 }
 
-/// Find a collection by its id.
 pub async fn find_by_id(pool: &SqlitePool, id: CollectionId) -> Result<Collection, ModelError> {
     sqlx::query_as::<_, Collection>(
         "SELECT id, name, owner_user_id, created_at, updated_at FROM collections WHERE id = ?1",
@@ -55,7 +53,6 @@ pub async fn find_by_id(pool: &SqlitePool, id: CollectionId) -> Result<Collectio
     .ok_or_else(|| ModelError::CollectionNotFound(id.to_string()))
 }
 
-/// Find all collections owned by a given user, ordered by name.
 pub async fn find_by_owner_id(
     pool: &SqlitePool,
     owner_user_id: UserId,
@@ -70,9 +67,7 @@ pub async fn find_by_owner_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Update a collection's name, returning the updated row.
-///
-/// Returns `CollectionNotFound` if no collection with the given id exists.
+/// Rename a collection; `CollectionNotFound` when the id does not exist.
 pub async fn update_name(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -105,10 +100,7 @@ pub async fn update_name(
     find_by_id(pool, id).await
 }
 
-/// Delete a collection by its id.
-///
-/// Succeeds even if the collection does not exist (idempotent).
-/// Collection membership rows are removed via `ON DELETE CASCADE`.
+/// Delete a collection; membership rows cascade via the FK. Idempotent.
 pub async fn delete(write_actor: &WriteActorHandle, id: CollectionId) -> Result<(), ModelError> {
     let (tx, rx) = oneshot::channel();
     write_actor
@@ -126,7 +118,6 @@ pub async fn delete(write_actor: &WriteActorHandle, id: CollectionId) -> Result<
     Ok(())
 }
 
-/// Return the number of collections owned by a given user.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn count_by_owner_id(
@@ -141,12 +132,9 @@ pub async fn count_by_owner_id(
     Ok(row.0)
 }
 
-/// Add a media item or TV show to a collection.
-///
-/// Exactly one of `new.media_item_id` / `new.show_id` must be set (the
-/// schema CHECK enforces it). Returns `DatabaseError` if the target is already
-/// in the collection (UNIQUE on `collection_id, media_item_id` /
-/// `collection_id, show_id`).
+/// Add a member; exactly one of `media_item_id` / `show_id` must be set (the
+/// schema CHECK enforces it). A duplicate target surfaces the UNIQUE constraint
+/// as `DatabaseError`.
 pub async fn add_item(
     write_actor: &WriteActorHandle,
     new: &NewCollectionItem,
@@ -188,9 +176,7 @@ pub async fn add_item(
     })
 }
 
-/// Remove a media item from a collection by its id.
-///
-/// Idempotent — returns `Ok()` even if the row does not exist.
+/// Remove a media item from a collection. Idempotent.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn remove_item(
@@ -203,7 +189,7 @@ pub async fn remove_item(
         .map(|_| ())
 }
 
-/// Remove a TV show from a collection by its id. Idempotent.
+/// Remove a TV show from a collection. Idempotent.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn remove_show(
@@ -216,8 +202,8 @@ pub async fn remove_show(
         .map(|_| ())
 }
 
-/// Remove a membership row (media item or show). Exactly one of the target
-/// ids must be set; idempotent. Returns whether a row was actually deleted.
+/// Remove a membership row; exactly one target id must be set, and the bool
+/// reports whether a row was actually deleted.
 pub async fn remove_membership(
     write_actor: &WriteActorHandle,
     collection_id: CollectionId,
@@ -263,7 +249,7 @@ pub async fn remove_membership(
     Ok(rows > 0)
 }
 
-/// Find all memberships in a collection, oldest first.
+/// All memberships in a collection, oldest first.
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn find_items_by_collection_id(
     pool: &SqlitePool,
@@ -279,11 +265,8 @@ pub async fn find_items_by_collection_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Whether a media item is already a member of a collection.
-///
-/// One indexed lookup (the `UNIQUE(collection_id, media_item_id)` implicit
-/// index). The service uses this to make duplicate adds a no-op instead of
-/// surfacing the repo's UNIQUE-constraint `DatabaseError` as a 500.
+/// Whether the item is already a member. The service calls this so a duplicate
+/// add is a no-op instead of a 500 from the UNIQUE constraint.
 pub async fn is_item_in_collection(
     pool: &SqlitePool,
     collection_id: CollectionId,
@@ -302,7 +285,6 @@ pub async fn is_item_in_collection(
     Ok(row.0)
 }
 
-/// Whether a TV show is already a member of a collection.
 pub async fn is_show_in_collection(
     pool: &SqlitePool,
     collection_id: CollectionId,
@@ -320,8 +302,8 @@ pub async fn is_show_in_collection(
     Ok(row.0)
 }
 
-/// Whether a membership target (media item or show) is already in a
-/// collection. Exactly one of the target ids must be set.
+/// Whether the membership target (exactly one id set) is already in the
+/// collection.
 pub async fn is_member(
     pool: &SqlitePool,
     collection_id: CollectionId,
@@ -339,8 +321,8 @@ pub async fn is_member(
     }
 }
 
-/// The collections that contain a membership target (item or show) — the
-/// picker's "already in / not in" probe. One query, both columns.
+/// The collections containing a target item or show — the picker's
+/// already-in / not-in probe.
 pub async fn find_collection_ids_containing(
     pool: &SqlitePool,
     media_item_id: Option<&ItemId>,

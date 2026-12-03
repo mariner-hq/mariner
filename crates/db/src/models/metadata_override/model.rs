@@ -1,8 +1,8 @@
 use crate::models::error::ModelError;
 use crate::{ItemId, MetadataOverrideId};
 
-/// A manual override layered on top of provider-sourced metadata.
-/// This preserves the original provider values (in `media_metadata`) intact.
+/// A manual override layered over provider metadata; the provider values stay
+/// intact in `media_metadata`.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MetadataOverride {
     pub id: MetadataOverrideId,
@@ -13,7 +13,6 @@ pub struct MetadataOverride {
     pub updated_at: i64,
 }
 
-/// Fields needed to create a new metadata override row.
 #[derive(Debug, Clone)]
 pub struct NewMetadataOverride {
     pub media_item_id: ItemId,
@@ -23,7 +22,6 @@ pub struct NewMetadataOverride {
     pub updated_at: i64,
 }
 
-/// Parameters for updating a metadata override value.
 #[derive(Debug, Clone)]
 pub struct UpdateOverrideParams {
     pub media_item_id: ItemId,
@@ -31,10 +29,8 @@ pub struct UpdateOverrideParams {
     pub override_value: String,
 }
 
-/// The set of valid field names for manual metadata overrides.
-/// `backdrop_url` joined the set for the artwork picker:
-/// promoting a backdrop writes an override, so it survives re-enrichment and
-/// is never pruned by the image maintenance pass.
+/// The set of overridable field names. Promoting a backdrop writes an override,
+/// so it survives re-enrichment and is never pruned by the image maintenance pass.
 pub const OVERRIDE_FIELDS: &[&str] = &[
     "title",
     "year",
@@ -44,7 +40,6 @@ pub const OVERRIDE_FIELDS: &[&str] = &[
     "backdrop_url",
 ];
 
-/// Parameters for applying a metadata override.
 #[derive(Debug, Clone)]
 pub struct ApplyOverride {
     pub media_item_id: ItemId,
@@ -55,70 +50,42 @@ pub struct ApplyOverride {
 /// The effective metadata for a media item — provider-sourced values with
 /// manual overrides layered on top, field by field.
 ///
-/// Only the 5 supported override fields (`title`, `year`, `runtime`, `overview`,
-/// `poster_url`) can differ from the provider values. All other fields pass
-/// through unchanged.
-///
-/// a computed read-model consumed by the API layer, so its fields stay
-/// public for reading; [`EffectiveMetadata::builder`] is the only construction
-/// path. An empty `title` is legal — the canonical "unnamed" marker for
-/// episodes whose provider omitted a name.
+/// A computed read-model built only through [`EffectiveMetadata::builder`]; an
+/// empty `title` is the canonical "unnamed" marker for a nameless episode.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EffectiveMetadata {
-    /// The media item this metadata belongs to.
     pub media_item_id: ItemId,
-    /// Overridable: effective title (provider or overridden).
     pub title: String,
-    /// Overridable: effective year (provider or overridden).
     pub year: Option<i64>,
-    /// Overridable: effective runtime in minutes (provider or overridden).
     pub runtime: Option<i64>,
-    /// Overridable: effective overview (provider or overridden).
     pub overview: Option<String>,
-    /// Overridable: effective poster URL (provider or overridden).
     pub poster_url: Option<String>,
-    /// Non-overridable: effective landscape artwork — provider
-    /// pass-through only; the poster remains the universal fallback.
+    /// Landscape artwork — provider pass-through only; the poster remains the
+    /// universal fallback.
     pub backdrop_url: Option<String>,
-    /// Non-overridable: the external provider's item ID.
     pub provider_id: Option<String>,
-    /// Non-overridable: the provider name (e.g. "tmdb", "tvdb").
     pub provider: Option<String>,
-    /// Whether the provider match was auto-selected from ambiguous results and
-    /// still needs human review. Surfaces a best-effort badge on the
-    /// detail pages rather than a broken card.
+    /// Set when the provider match was auto-selected from ambiguous results and
+    /// still needs human review; surfaces a best-effort badge rather than a
+    /// broken card.
     pub needs_review: bool,
-    /// Non-overridable: release date from provider.
     pub release_date: Option<String>,
-    /// Non-overridable: average vote score from provider.
     pub vote_average: Option<f64>,
-    /// Non-overridable: vote count from provider.
     pub vote_count: Option<i64>,
-    /// Non-overridable: content rating from provider (e.g. "PG-13").
     pub content_rating: Option<String>,
-    /// Non-overridable: movie tagline (movie-only).
     pub tagline: Option<String>,
-    /// Non-overridable: release/broadcast status.
     pub status: Option<String>,
-    /// Non-overridable: original language (BCP 47-ish code).
     pub original_language: Option<String>,
-    /// Non-overridable: country of origin.
     pub original_country: Option<String>,
-    /// Non-overridable: movie budget in USD (movie-only).
     pub budget: Option<i64>,
-    /// Non-overridable: movie revenue in USD (movie-only).
     pub revenue: Option<i64>,
-    /// Non-overridable: normalized Mariner quality score (0–100).
     pub mariner_score: Option<f64>,
-    /// Non-overridable: normalized Mariner attention score (0–100).
     pub mariner_popularity: Option<f64>,
-    /// Whether any manual overrides were applied (true) or the result is pure
-    /// provider data (false).
+    /// Whether any manual overrides were applied (false = pure provider data).
     pub has_overrides: bool,
 }
 
 impl EffectiveMetadata {
-    /// Start building effective metadata.
     pub fn builder() -> EffectiveMetadataBuilder {
         EffectiveMetadataBuilder::default()
     }
@@ -126,9 +93,8 @@ impl EffectiveMetadata {
 
 /// Builder for [`EffectiveMetadata`].
 ///
-/// Required fields are `media_item_id` and `title` (the empty string is the
-/// canonical "unnamed" marker, so only a missing title is rejected); everything
-/// else defaults to `None`/`false`, mirroring a pure provider pass-through.
+/// Required fields are `media_item_id` and `title`; everything else defaults to
+/// `None`/`false`, mirroring a pure provider pass-through.
 #[derive(Debug, Clone, Default)]
 pub struct EffectiveMetadataBuilder {
     media_item_id: Option<ItemId>,
@@ -250,19 +216,15 @@ impl EffectiveMetadataBuilder {
         self
     }
 
-    /// Build the effective metadata, rejecting a missing `media_item_id` and a
-    /// missing `title`. An EMPTY title is legal — it is the canonical
-    /// "unnamed" marker for episodes whose provider omitted a name; the DTO
-    /// maps it to a null `title` and the UI renders the localized fallback.
+    /// Build the effective metadata. A missing `media_item_id` or `title` is an
+    /// error; an empty title is the legal "unnamed" marker.
     pub fn build(self) -> Result<EffectiveMetadata, ModelError> {
         let title = self
             .title
             .ok_or(ModelError::InvalidModel("missing required field: title"))?;
-        // A whitespace-only title normalizes to the empty "unnamed" marker —
-        // providers occasionally ship blank-ish names, and the DTO maps exactly
-        // "" to a null title (client renders the localized "Episode N"). Never
-        // fail a read over this: that is the exact 422 class the marker design
-        // removed.
+        // A whitespace-only title normalizes to the empty marker: the DTO maps
+        // exactly "" to a null title and the client renders the localized
+        // fallback, so never fail a read over a blank-ish provider name.
         let title = if title.trim().is_empty() {
             String::new()
         } else {

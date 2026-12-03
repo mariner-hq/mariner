@@ -9,10 +9,7 @@ pub struct SeedMediaMetadata {
     pub needs_review: bool,
 }
 
-/// Seed media metadata for an item with sensible defaults.
-///
-/// All provider-sourced optional fields default to `None`; `needs_review`
-/// defaults to `false`.
+/// Provider fields left at their defaults: all `None`, `needs_review` false.
 pub async fn seed_media_metadata(
     handle: &crate::write_actor::WriteActorHandle,
     item_id: &ItemId,
@@ -21,9 +18,8 @@ pub async fn seed_media_metadata(
     seed_media_metadata_with(handle, item_id, title, SeedMediaMetadata::default()).await
 }
 
-/// Seed a media metadata row with optional provider identity / rating /
-/// needs-review flags. Tests use this instead of spelling out the
-/// `NewMediaMetadata` builder (factory convention).
+/// With optional provider identity / rating / needs-review flags, instead of
+/// spelling out the `NewMediaMetadata` builder.
 pub async fn seed_media_metadata_with(
     handle: &crate::write_actor::WriteActorHandle,
     item_id: &ItemId,

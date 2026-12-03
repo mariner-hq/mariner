@@ -4,11 +4,8 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{ItemId, TrickplayId};
 use sqlx::SqlitePool;
 
-/// Store trickplay sprite data for a media item.
-///
-/// Upserts on `media_item_id` — re-generation updates the existing row,
-/// preserving `created_at`. Same pattern as `store_probe_result` in the
-/// technical_info repository.
+/// Upserts on `media_item_id`, so re-generation updates the row and keeps
+/// `created_at`.
 pub async fn store_trickplay_data(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -75,10 +72,7 @@ pub async fn store_trickplay_data(
         .ok_or_else(|| ModelError::TrickplayNotFound(media_item_id.to_string()))
 }
 
-/// Find the trickplay row for a media item, if one has been generated.
-///
-/// Absence is a normal state (not yet generated) — not an error, matching
-/// the cache-lookup convention of `media_metadata` and `media_technical_info`.
+/// Absence means "not yet generated" — a normal state, not an error.
 pub async fn find_optional_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -96,10 +90,8 @@ pub async fn find_optional_by_media_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find the trickplay row for a media item.
-///
-/// Returns `ModelError::TrickplayNotFound` when no row exists — used by
-/// the serve endpoint whose callers expect a clean 404.
+/// Returns `TrickplayNotFound` when no row exists, so serve callers get a clean
+/// 404.
 pub async fn find_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,

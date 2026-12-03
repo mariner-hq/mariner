@@ -1,32 +1,17 @@
 //! NFO sidecar file import and export.
 //!
-//! NFO files are XML sidecar files that live next to a media file on disk,
-//! used by various media center applications to persist metadata. This module
-//! provides two free functions — [`import`] and [`export`] — that convert
-//! between NFO XML and the shared [`ProviderMetadata`] type.
+//! NFO files are XML sidecars that media centre applications keep next to a
+//! media file to persist metadata; [`import`] and [`export`] convert between
+//! NFO XML and [`ProviderMetadata`]. Only the movie schema (`<movie>` root) is
+//! supported — a TV `<episodedetails>` file is rejected as an unsupported type
+//! rather than misparsed.
 //!
-//! # Design notes
-//!
-//! * This is **not** a [`MetadataProvider`] implementation — the provider
-//!   trait's search/fetch-by-id shape does not fit the "read the file that's
-//!   already sitting there" use case.
-//! * Only the **movie** NFO schema (`<movie>` root element) is supported
-//!   here. TV-episode NFO (`<episodedetails>`) support is deferred to a
-//!   follow-up — when adding it, do not silently merge shapes.
-//! * Export is deliberately a standalone function callable on demand.
-//!   It is **not** wired into the scanner or any automatic trigger — export
-//!   writes files into the user's media library, which is a
-//!   human-in-the-loop action. It must stay unwired until a production caller
-//!   implements the library-write contract: an explicit default-off opt-in, a
-//!   canonicalized target, containment to the item's own directory under the
-//!   canonical library root, and a test for each. `scripts/adr/guards/adr-105.sh`
-//!   fails the build if a caller appears first.
-//! * [`export`] requires the caller to supply the target path. The helper
-//!   [`nfo_path_for`] derives the deterministic path (`same_dir/same_stem.nfo`)
-//!   from a media item's path — use it rather than constructing paths manually
-//!   or, worse, trusting any path found inside parsed NFO content.
-//! * [`import`] uses synchronous `std::fs::read_to_string`. Callers in an async
-//!   context (e.g. HTTP handlers) must wrap it in `tokio::task::spawn_blocking`.
+//! [`export`] is deliberately not wired into the scanner: it writes into the
+//! user's media library, so a production caller must first implement the
+//! library-write contract (explicit default-off opt-in, canonicalized target
+//! contained to the item's own directory under the canonical library root).
+//! [`import`] reads synchronously, so async callers must wrap it in
+//! `tokio::task::spawn_blocking`.
 
 use std::fs;
 use std::path::Path;
@@ -44,39 +29,25 @@ use crate::ProviderImage;
 use crate::ProviderMediaType;
 use crate::ProviderMetadata;
 
-// ---------------------------------------------------------------------------
-// Error type
-// ---------------------------------------------------------------------------
-
 /// Errors that can occur when importing or exporting NFO files.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NfoError {
-    /// The NFO file is malformed XML or does not follow the expected schema.
     #[error("malformed NFO XML: {0}")]
     MalformedXml(String),
 
-    /// The NFO file is valid XML but is missing a required field (e.g. `<title>`).
     #[error("missing required field in NFO: {0}")]
     MissingField(String),
 
-    /// A file I/O operation failed (read, write, or create).
     #[error("NFO I/O error: {0}")]
     IoError(String),
 
-    /// The root element is not a supported NFO type (only `<movie>` is supported).
     #[error("unsupported NFO type: {0}")]
     UnsupportedType(String),
 }
 
-// ---------------------------------------------------------------------------
-// Internal XML model — movie schema
-// ---------------------------------------------------------------------------
-
-/// Represents a movie NFO file's content.
-///
-/// Root element: `<movie>`. Fields map directly to standard element names.
-/// All fields except `title` are optional — a file with only a title is valid.
+/// Represents a movie NFO file's content (`<movie>` root). All fields except
+/// `title` are optional — a file with only a title is valid.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename = "movie")]
 struct MovieNfo {
@@ -95,7 +66,7 @@ struct MovieNfo {
     votes: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     poster: Option<String>,
-    /// Landscape artwork (Kodi `<fanart>` element, e.g. a 16:9 backdrop URL).
+    /// Landscape artwork (Kodi `<fanart>` element, a 16:9 backdrop URL).
     /// Source: <https://kodi.wiki/view/NFO_files/Movies>
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fanart: Option<String>,
@@ -106,10 +77,7 @@ struct MovieNfo {
 }
 
 impl MovieNfo {
-    /// Validate that all required fields are present.
-    ///
-    /// Currently the only required field is `title`. Returns
-    /// [`NfoError::MissingField`] if any required field is absent.
+    /// Validate that all required fields are present (`title` is the only one).
     fn validate(&self) -> Result<(), NfoError> {
         if self.title.as_deref().is_none_or(|s| s.trim().is_empty()) {
             return Err(NfoError::MissingField("<title>".to_string()));
@@ -118,21 +86,13 @@ impl MovieNfo {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Root-element detection
-// ---------------------------------------------------------------------------
-
 /// Supported root element name.
 const SUPPORTED_ROOT: &str = "movie";
 
-/// Peek at the root element of an XML document and verify it is a supported
-/// NFO type.
-///
-/// This inexpensive check runs before full deserialization so callers get
-/// [`NfoError::UnsupportedType`] for a well-formed NFO file of an
-/// unsupported type (e.g. a TV `<episodedetails>` file), rather than a
-/// misleading [`NfoError::MalformedXml`] from a tag-name mismatch during
-/// deserialization.
+/// Peek at the root element before full deserialization, so a well-formed NFO
+/// of an unsupported type (e.g. a TV `<episodedetails>` file) yields
+/// [`NfoError::UnsupportedType`] instead of a misleading `MalformedXml` from a
+/// tag-name mismatch.
 fn detect_root_element(xml: &str) -> Result<(), NfoError> {
     let mut reader = Reader::from_str(xml);
 
@@ -160,16 +120,9 @@ fn detect_root_element(xml: &str) -> Result<(), NfoError> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
-/// Derive the NFO file path from a media item's path.
-///
-/// The NFO file is placed in the same directory as the media file, with the
-/// same base name and the `.nfo` extension. This is deterministic and does
-/// **not** depend on any metadata content, making it safe against path
-/// injection through NFO file content.
+/// Derive the deterministic NFO path (`same_dir/same_stem.nfo`) from a media
+/// item's path. It depends on nothing but the path — never on NFO content or
+/// metadata — so it cannot be redirected by injected paths.
 ///
 /// # Examples
 ///
@@ -186,19 +139,13 @@ pub fn nfo_path_for(media_path: &Path) -> PathBuf {
     parent.join(stem).with_extension("nfo")
 }
 
-/// Import metadata from an NFO file on disk.
-///
-/// Reads the XML file at `nfo_path`, parses it as a movie NFO, and returns
-/// the equivalent [`ProviderMetadata`] struct.
+/// Import metadata from an NFO file on disk, parsing it as a movie NFO.
 ///
 /// # Errors
 ///
-/// Returns [`NfoError::IoError`] if the file cannot be read.
-/// Returns [`NfoError::UnsupportedType`] if the root element is not `<movie>`.
-/// Returns [`NfoError::MalformedXml`] if the content is not valid XML or
-/// does not match the expected schema.
-/// Returns [`NfoError::MissingField`] if a required field (e.g. `<title>`)
-/// is absent or empty.
+/// Returns the [`NfoError`] variant matching the failure: the file cannot be
+/// read, its root is not `<movie>`, the XML is malformed, or `<title>` is
+/// missing or empty.
 ///
 /// # Example
 ///
@@ -213,8 +160,7 @@ pub fn import(nfo_path: &Path) -> Result<ProviderMetadata, NfoError> {
     let content = fs::read_to_string(nfo_path)
         .map_err(|e| NfoError::IoError(format!("cannot read {:?}: {e}", nfo_path)))?;
 
-    // Detect the root element before full deserialization so we can
-    // distinguish unsupported NFO type from genuinely malformed XML.
+    // Distinguish an unsupported NFO type from genuinely malformed XML.
     detect_root_element(&content)?;
 
     let movie: MovieNfo =
@@ -225,26 +171,19 @@ pub fn import(nfo_path: &Path) -> Result<ProviderMetadata, NfoError> {
     Ok(movie_nfo_to_provider_metadata(&movie))
 }
 
-/// Export metadata to an NFO file on disk.
+/// Export metadata to an NFO file on disk, writing valid movie NFO XML.
 ///
-/// Given a target file path and [`ProviderMetadata`], writes a valid movie
-/// NFO XML file. The caller is responsible for providing the correct path
-/// — use [`nfo_path_for`] to derive it deterministically from a media
-/// item's path.
-///
-/// **Not wired into production.** Library roots are read-only by default.
-/// Any production caller must gate this behind an explicit, default-off
-/// opt-in, canonicalize both the library root and the target, and refuse any
-/// target that is not a direct child of the canonical root and of the item's
-/// own directory before calling `export`. Until that caller and its tests
-/// exist, `scripts/adr/guards/adr-105.sh` keeps this function unwired.
+/// The caller supplies the target path — use [`nfo_path_for`] rather than
+/// constructing one. This is not wired into production: library roots are
+/// read-only by default, and any caller must gate it behind an explicit
+/// default-off opt-in and refuse a target outside the item's own directory
+/// under the canonical library root.
 ///
 /// # Errors
 ///
-/// Returns [`NfoError::IoError`] if the file cannot be written (e.g. parent
-/// directory does not exist or permission denied).
-/// Returns [`NfoError::MalformedXml`] if the metadata cannot be serialized
-/// to XML (this is extremely rare with the current schema).
+/// Returns [`NfoError::IoError`] if the file cannot be written, or
+/// [`NfoError::MalformedXml`] if serialization fails (extremely rare with the
+/// current schema).
 ///
 /// # Example
 ///
@@ -290,10 +229,6 @@ pub fn export(nfo_path: &Path, metadata: &ProviderMetadata) -> Result<(), NfoErr
 
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Internal conversions
-// ---------------------------------------------------------------------------
 
 fn movie_nfo_to_provider_metadata(movie: &MovieNfo) -> ProviderMetadata {
     let mut images = Vec::with_capacity(2);
@@ -346,18 +281,11 @@ fn provider_metadata_to_movie_nfo(meta: &ProviderMetadata) -> MovieNfo {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
 
-    // -- Fixture helpers ---------------------------------------------------
-
-    /// A well-formed movie NFO for Example Title.
     const EXAMPLE_TITLE_NFO: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <movie>
     <title>Example Title</title>
@@ -372,50 +300,43 @@ mod tests {
 </movie>
 "#;
 
-    /// A minimal NFO with only a title.
     const MINIMAL_NFO: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <movie>
     <title>The Minimal Movie</title>
 </movie>
 "#;
 
-    /// Malformed XML (unclosed tag).
     const MALFORMED_NFO: &str = r#"<?xml version="1.0"?>
 <movie>
     <title>Broken
 </movie>"#;
 
-    /// Well-formed XML but missing the required `<title>` element.
     const MISSING_TITLE_NFO: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <movie>
     <year>2020</year>
 </movie>
 "#;
 
-    /// Well-formed XML but empty `<title>` element.
     const EMPTY_TITLE_NFO: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <movie>
     <title></title>
 </movie>
 "#;
 
-    /// XML with leading whitespace before the root element — the peek
-    /// loop must skip past whitespace/text events to find the Start event.
+    /// The peek loop must skip whitespace/text events before the Start event.
     const WHITESPACE_BEFORE_ROOT_NFO: &str = r#"
 <movie>
     <title>Minimal</title>
 </movie>
 "#;
 
-    /// XML with a comment before the root element — the peek loop must
-    /// skip past Comment events to find the Start event.
+    /// The peek loop must skip Comment events before the Start event.
     const COMMENT_BEFORE_ROOT_NFO: &str = r#"<!-- this is a comment -->
 <movie>
     <title>Minimal</title>
 </movie>
 "#;
 
-    /// Well-formed XML with an unsupported root element (TV episode NFO).
     const EPISODE_DETAILS_NFO: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <episodedetails>
     <title>Pilot</title>
@@ -425,14 +346,11 @@ mod tests {
 </episodedetails>
 "#;
 
-    /// Well-formed XML with an unknown root element.
     const UNKNOWN_ROOT_NFO: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <musicvideo>
     <title>Thriller</title>
 </musicvideo>
 "#;
-
-    // -- import tests ------------------------------------------------------
 
     #[test]
     fn import_parses_well_formed_nfo_into_provider_metadata() {
@@ -531,8 +449,8 @@ mod tests {
 
     #[test]
     fn import_unsupported_root_episodedetails_returns_unsupported_type_error() {
-        // A real TV-episode NFO (<episodedetails>) must NOT be misclassified
-        // as MalformedXml — it's valid XML, just an unsupported NFO type.
+        // Valid XML of an unsupported NFO type must not be misclassified as
+        // MalformedXml.
         let (nfo_path, _dir) = write_temp_nfo("import_episode", EPISODE_DETAILS_NFO);
         let err = import(&nfo_path).expect_err("import should fail");
 
@@ -554,8 +472,6 @@ mod tests {
             "expected UnsupportedType mentioning 'musicvideo', got {msg}"
         );
     }
-
-    // -- export tests ------------------------------------------------------
 
     #[test]
     fn export_round_trips_to_equivalent_data() {
@@ -643,20 +559,14 @@ mod tests {
 
     #[test]
     fn export_path_derived_from_media_path_not_metadata() {
-        // The export path is supplied by the caller; the point is that
-        // nfo_path_for does not consult the metadata at all. Confirm
-        // that nfo_path_for uses the media path alone.
+        // `nfo_path_for` uses the media path alone — never the metadata.
         let media_path = Path::new("/some/library/Example Title (2009).mkv");
         let derived = nfo_path_for(media_path);
         assert_eq!(derived, Path::new("/some/library/Example Title (2009).nfo"));
 
-        // Even if we export metadata with a different title, the path
-        // used must be the one derived from the media path, never from
-        // the metadata title.
+        // Export writes to whatever path the caller supplied, whatever the title.
         let dir = tempfile::tempdir().expect("temp dir");
         let media_path = dir.path().join("Example Title (2009).mkv");
-        // Just create the parent — we're testing that export writes to
-        // the given path regardless of what's in the metadata.
         let nfo_path = nfo_path_for(&media_path);
 
         let meta = ProviderMetadata {
@@ -682,20 +592,15 @@ mod tests {
 
         export(&nfo_path, &meta).expect("export should succeed");
 
-        // Verify the NFO was written at the path derived from the media file
         assert!(
             nfo_path.exists(),
             "NFO file should exist at media-derived path"
         );
         let imported = import(&nfo_path).expect("import should succeed");
-        // The metadata inside the NFO should contain our exported title
         assert_eq!(imported.title, "Totally Different Title");
-        // But the file path itself is the media-derived path, not
-        // "Totally Different Title.nfo"
+        // The file name comes from the media path, not the metadata title.
         assert_eq!(nfo_path.file_stem().unwrap(), "Example Title (2009)");
     }
-
-    // -- nfo_path_for tests -----------------------------------------------
 
     #[test]
     fn nfo_path_for_replaces_extension() {
@@ -715,11 +620,8 @@ mod tests {
         assert_eq!(result, Path::new("movie.nfo"));
     }
 
-    // -- Helpers -----------------------------------------------------------
-
-    /// Write an NFO fixture to a temporary file and return its path
-    /// along with the TempDir handle (so the directory stays alive
-    /// for the caller's test assertions).
+    /// Write an NFO fixture to a temp file; the returned `TempDir` keeps the
+    /// directory alive for the caller's assertions.
     fn write_temp_nfo(label: &str, content: &str) -> (PathBuf, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join(format!("{label}.nfo"));

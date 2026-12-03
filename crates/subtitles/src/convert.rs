@@ -11,10 +11,9 @@ pub enum ConvertError {
     Unsupported(SubtitleFormat),
 }
 
-/// Convert a text subtitle document to WebVTT.
-///
-/// `format` is the *source* format. SRT and ASS/SSA are converted; WebVTT is
-/// normalized (a missing header is added). Bitmap/unknown formats error.
+/// Convert a text subtitle document to WebVTT. `format` is the *source* format:
+/// SRT and ASS/SSA are converted, WebVTT is normalized (a missing header is
+/// added), and bitmap or unknown formats error.
 pub fn to_webvtt(format: SubtitleFormat, input: &str) -> Result<String, ConvertError> {
     match format {
         SubtitleFormat::Srt => Ok(srt_to_vtt(input)),

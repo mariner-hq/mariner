@@ -1,4 +1,4 @@
-//! Marker-analysis repository tests — status row lifecycle (D-7).
+//! Marker-analysis repository tests — status row lifecycle.
 
 use super::model::{AnalysisStatus, AttemptCountOp, MarkerAnalysis};
 use crate::models::library::LibraryType;
@@ -224,8 +224,7 @@ async fn retry_enqueue_preserves_attempt_count_until_force_resets() {
     .expect("pending new evidence");
     assert_eq!(attempts(&db, &season_id).await, 0);
 
-    // …and an admin force resets even with unchanged evidence (ceiling
-    // bypass, D-7).
+    // …and an admin force reset bypasses the evidence ceiling.
     mark_pending(
         &db.handle,
         &show_id,

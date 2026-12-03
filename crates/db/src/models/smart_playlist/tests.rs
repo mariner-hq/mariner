@@ -1,10 +1,5 @@
-//! Repository tests for smart playlists — persistence only.
-//!
-//! Evaluation moved to the shared browse engine, so these tests cover the
-//! store: typed insert/find/update/delete, the builder's name guard, and the
-//! clean-error path for a stored value that no longer decodes. Filter
-//! semantics are covered by the browse-query compiler tests and the API's
-//! evaluate tests.
+//! Repository tests for smart playlists — persistence only; filter semantics
+//! live in the browse-query compiler tests.
 
 use super::model::*;
 use super::repo::*;

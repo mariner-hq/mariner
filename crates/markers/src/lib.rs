@@ -1,32 +1,27 @@
-//! Pure intro/credits detection algorithm.
-//!
-//! Consumes plain per-episode audio fingerprints and returns content-time
-//! intervals; no I/O, no database. The ffmpeg PCM/black-run extraction lives
-//! in the media layer, and core maps intervals to persisted markers.
+//! Pure intro/credits detection algorithm: consumes per-episode audio
+//! fingerprints and returns content-time intervals, with no I/O or database.
+//! The media layer extracts the PCM and core persists the intervals.
 
 #![cfg_attr(test, allow(clippy::panic))]
 use mariner_types::ItemId;
 pub use mariner_types::{BlackRun, START_REFINE_BACK, START_REFINE_GAP, refine_run_start};
 
-/// A content-time interval.
+/// A content-time interval, in seconds from the file start.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Interval {
     pub start_seconds: f64,
     pub end_seconds: f64,
 }
 
-/// The stable detector contract (D-9): phases 2B, the API, and persistence
-/// depend only on this. Everything beneath — frame sizes, FFT, band counts,
-/// alignment offsets — is prototype implementation detail of the default
-/// [`SimilarityDetector`] and may be replaced without touching 2B.
+/// The stable detector contract: callers depend only on this. Frame sizes, FFT,
+/// band counts and alignment offsets are implementation detail of the default
+/// [`SimilarityDetector`] and may be replaced freely.
 pub trait IntroCreditsDetector: Send + Sync {
-    /// Detect intro/credits runs from per-episode audio hashes. Returns one
-    /// entry per input signal; `None` when that episode had no qualifying run
-    /// (specials, recap-heavy episodes, extraction misses — D-7 two-tier).
+    /// Returns one entry per input signal; `None` when that episode had no
+    /// qualifying run (specials, recap-heavy episodes, extraction misses).
     fn detect(&self, signals: &[EpisodeSignals]) -> DetectionOutcome;
 }
 
-/// Per-episode audio hashes handed to the detector.
 #[derive(Debug, Clone)]
 pub struct EpisodeSignals {
     pub item_id: ItemId,
@@ -36,117 +31,91 @@ pub struct EpisodeSignals {
     pub opening: Vec<u64>,
     /// Per-second hashes of the closing window (window-local indices).
     pub closing: Vec<u64>,
-    /// The closing window's actual extracted length — `content = duration −
-    /// window_len + local` (window_len bound here, never inferred, D-9/R3).
+    /// The closing window's extracted length. Credits map to content time as
+    /// `duration − window_len + local`.
     pub credits_window_len: u32,
 }
 
-/// What the detector found. `confidence` is the mean consensus agreement over
-/// the detected runs (0–1) — a diagnostic stored on markers, never a gate
-/// (D-6).
+/// What the detector found. All per-episode vectors are parallel to the input
+/// signals; credits are already mapped to content time, and `confidence` is the
+/// mean consensus agreement (0–1), a diagnostic stored on markers, never gated.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DetectionOutcome {
-    /// Per-episode detected intro (parallel to the input signals).
     pub intros: Vec<Option<Interval>>,
-    /// Per-episode detected credits (parallel to the input signals), in
-    /// content time.
     pub credits: Vec<Option<Interval>>,
     pub confidence: f64,
     pub diagnostics: DetectionDiagnostics,
 }
 
-/// Run bounds + vote counts for the 2A corpus-validation stage — how many
-/// episodes agreed at each detected position.
+/// Run bounds, per-position votes and variant clusters from one consensus pass.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DetectionDiagnostics {
     /// `(episode ordinal, start, end)` per episode with an intro run.
     pub intro_runs: Vec<(usize, usize, usize)>,
     /// `(episode ordinal, start, end)` per episode with a credits run.
     pub credits_runs: Vec<(usize, usize, usize)>,
-    /// Per-position consensus votes over the detected runs (0..n−1).
     pub votes: Vec<usize>,
-    /// Intro variant clusters (episode ordinals, B.11 step 4).
     pub intro_clusters: Vec<Vec<usize>>,
-    /// Credits variant clusters (episode ordinals, B.11 step 4).
     pub credits_clusters: Vec<Vec<usize>>,
-    /// Intro window's season coverage — the classification prior value
-    /// (fraction of episodes in qualifying clusters).
+    /// Fraction of episodes in qualifying clusters — the classification prior.
     pub intro_coverage: f64,
-    /// Credits window's season coverage.
     pub credits_coverage: f64,
-    /// Per-episode intro rejection reason (parallel to the input signals;
-    /// `None` = a qualifying run was produced). Diagnostic only — never read
-    /// by any gate (same role as `confidence`, D-16/D-17).
+    /// Per-episode rejection reason, parallel to the input signals; `None`
+    /// means a qualifying run was produced. Diagnostic only.
     pub intro_rejections: Vec<Option<RejectionReason>>,
-    /// Per-episode credits rejection reason (parallel to the input signals).
     pub credits_rejections: Vec<Option<RejectionReason>>,
 }
 
-/// Why a window produced no marker for an episode — the corpus-validation
-/// vocabulary (B.11 step 1). Diagnostic only, never read by any gate: the
-/// `detection_method`/`confidence` fields on markers hold the same role, and
-/// this extends it to *absences*. Stored as an explicit enum so the 2A corpus
-/// pass can score recall per failure class instead of eyeballing "no marker
-/// found" and wondering which gate killed it.
+/// Why a window produced no marker for an episode. It exists so the corpus
+/// pass can score recall per failure class, and is never read by any gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RejectionReason {
     /// The season had fewer than `min_episodes` analyzable episodes, so audio
-    /// consensus never ran (structural credits still may, D-12).
+    /// consensus never ran (structural credits may still run).
     BelowSeasonFloor,
-    /// The episode's variant group was below the episode floor — including
-    /// the singleton case where no pair shared a ≥ `MIN_RUN_LEN` run, so the
-    /// group never formed past the episode itself. Two episodes sounding
-    /// similar is not consensus (D-6), and neither is a sub-floor shared
-    /// fragment (e.g. 12 s at the 15 s floor).
+    /// The episode's variant group was below the episode floor. Two episodes
+    /// sounding similar is not consensus, and neither is a sub-floor shared
+    /// fragment (12 s at the 15 s floor).
     GroupBelowFloor,
-    /// A shared run existed but was shorter than the detector's run-length
-    /// floor (`min_run_len` — production `MIN_RUN_LEN`).
+    /// A shared run existed but was shorter than the detector's `min_run_len`.
     RunTooShort,
-    /// The run's hashes were all identical (digital silence) — no evidence
-    /// of shared content (D-3).
+    /// The run's hashes were all identical (digital silence) — no evidence of
+    /// shared content.
     TrivialRun,
     /// No long shared segment with any qualifying group.
     NoSharedSegment,
     /// The episode sat in a qualifying group but produced no qualifying run
-    /// (truncated extraction / offset-incompatible window).
+    /// (truncated extraction or offset-incompatible window).
     NoRunInGroup,
-    /// Qualifying runs existed but the season's qualifying coverage fell
-    /// below `min_season_coverage` — recurring ≠ intro (the Example Title
-    /// theme-musical shape).
+    /// Qualifying runs existed but season coverage fell below
+    /// `min_season_coverage` — a recurring segment is not necessarily an intro.
     SeasonCoverage,
     /// Orchestration-level: the item had no probe result.
     NoProbe,
-    /// Orchestration-level: the episode is shorter than the 60 s analysis
-    /// floor.
+    /// Orchestration-level: the episode is shorter than the 60 s analysis floor.
     TooShort,
-    /// Orchestration-level: a window extraction failed (D-7 two-tier — the
-    /// episode degrades to non-voting, it never fails the season).
+    /// Orchestration-level: a window extraction failed. The episode degrades to
+    /// non-voting and never fails the season.
     ExtractionFailed,
     /// Structural: no black-frame run reached the minimum length inside the
     /// credits window.
     StructuralNoBlackRun,
     /// Structural: a qualifying black run existed but ended too far from the
-    /// file end (the end-anchor gate, Example Title E36 shape).
+    /// file end (the end-anchor gate).
     StructuralEndAnchor,
-    /// Structural: the black-frame scan itself failed (ffmpeg error) — the
-    /// episode is left without a structural fallback (D-7 two-tier, reused).
+    /// Structural: the black-frame scan itself failed, leaving the episode
+    /// without a structural fallback.
     StructuralScanFailed,
 }
 
-// ---------------------------------------------------------------------------
-// Prototype fingerprint (D-9 — replaceable implementation detail)
-// ---------------------------------------------------------------------------
-
-// Prototype fingerprint constants — explicitly NOT architecture (D-9).
 const PCM_SAMPLE_RATE: usize = 8000;
 const FRAME_SAMPLES: usize = PCM_SAMPLE_RATE; // 1 s
 const FFT_SIZE: usize = 512;
 const SUB_WINDOW: usize = 512;
 const SUB_HOP: usize = 470;
 const SUB_COUNT: usize = (FRAME_SAMPLES - SUB_WINDOW) / SUB_HOP + 1;
-/// Log-spaced band count — public so the prototype hash variants (lab tool,
-/// D-9 swappable) build on the same energy grid.
+/// Public so the prototype hash variants build on the same energy grid.
 pub const BAND_COUNT: usize = 24;
 
 /// 24 log-spaced band ranges over FFT bins 2..=255 (DC and Nyquist excluded).
@@ -170,21 +139,17 @@ fn band_ranges() -> &'static [(usize, usize)] {
     })
 }
 
-/// One complex sample for the internal FFT.
 #[derive(Debug, Clone, Copy, Default)]
 struct Complex {
     pub re: f64,
     pub im: f64,
 }
 
-/// Iterative radix-2 Cooley–Tukey FFT, in place. `buffer.len` must be a
-/// power of two. Internal and dependency-free: the transform is a
-/// fixed 512-point frame — a crate would be unjustified weight for that, and
-/// the whole fingerprint is prototype/replaceable anyway (D-9).
+/// Iterative radix-2 Cooley–Tukey FFT, in place; `buffer.len` must be a power
+/// of two. Hand-rolled because a fixed 512-point transform doesn't earn a crate.
 fn fft_radix2(buffer: &mut [Complex]) {
     let n = buffer.len();
     debug_assert!(n.is_power_of_two());
-    // Bit-reversal permutation.
     let mut j = 0usize;
     for i in 1..n {
         let mut bit = n >> 1;
@@ -197,7 +162,6 @@ fn fft_radix2(buffer: &mut [Complex]) {
             buffer.swap(i, j);
         }
     }
-    // Butterfly stages.
     let mut len = 2usize;
     while len <= n {
         let angle = -2.0 * std::f64::consts::PI / len as f64;
@@ -216,7 +180,6 @@ fn fft_radix2(buffer: &mut [Complex]) {
                 buffer[odd].im = buffer[even].im - t_im;
                 buffer[even].re += t_re;
                 buffer[even].im += t_im;
-                // Advance the twiddle factor by the stage angle.
                 let next_re = w_re * step_re - w_im * step_im;
                 let next_im = w_re * step_im + w_im * step_re;
                 w_re = next_re;
@@ -227,13 +190,11 @@ fn fft_radix2(buffer: &mut [Complex]) {
     }
 }
 
-/// Mean log band energy per one-second frame (the hash input, D-9). Exposed
-/// so prototype hash variants (the `--lab` tool, future second-order bits)
-/// build on the same energy grid instead of re-deriving the FFT.
+/// Mean log band energy per one-second frame — the hash input. Public so
+/// prototype hash variants reuse the energy grid instead of re-deriving the FFT.
 pub fn frame_log_energies(pcm: &[u8]) -> Vec<Vec<f64>> {
-    // Little-endian s16 mono — the runner always decodes 8 kHz s16le, so the
-    // byte stream is even-length; `as_chunks` (like `chunks_exact` before it)
-    // drops a trailing partial byte that cannot occur in practice.
+    // The runner always decodes 8 kHz little-endian s16, so the byte stream is
+    // even-length; `as_chunks` drops a trailing partial byte that cannot occur.
     let samples: Vec<i16> = pcm
         .as_chunks::<2>()
         .0
@@ -248,7 +209,6 @@ pub fn frame_log_energies(pcm: &[u8]) -> Vec<Vec<f64>> {
         if frame.len() < FRAME_SAMPLES {
             break;
         }
-        // Mean raw band energy across the sub-windows.
         let mut band_energy = [0f64; BAND_COUNT];
         for w in 0..SUB_COUNT {
             let start = w * SUB_HOP;
@@ -275,17 +235,10 @@ pub fn frame_log_energies(pcm: &[u8]) -> Vec<Vec<f64>> {
     frames
 }
 
-/// Fingerprint mono s16le 8 kHz PCM into one 45-bit hash per second — the
-/// class-1 fix (B.11 step 2, corpus-validated): **spectral-only**, slope-back
-/// 23 bits (band b vs b−1, the spectral shape) + curvature 22 bits (the sign
-/// of (l[b]−l[b−1]) vs (l[b+1]−l[b]), the shape's second derivative). The
-/// earlier 47-bit hash added 24 temporal bits (band b vs the previous
-/// second); the Example Title corpus showed those are the FRAGILE half — per-episode
-/// mixing changes flip 6.17 temporal bits on average vs 3.11 spectral ones, so
-/// shared-but-acoustically-fragile intros (Example Title: 43–78% agreement at
-/// tolerance 8, undetected) collapse to 96% at tolerance 12 once the temporal
-/// bits are gone. Spectral-only also holds the solid cases (Example Title 100%, the
-/// re-encode control 100%) and stays tight on different content (2/53 seconds).
+/// Fingerprint mono s16le 8 kHz PCM into one 45-bit hash per second: 23
+/// spectral-slope bits (band b vs b−1) plus 22 curvature bits (the spectrum's
+/// second derivative). Spectral-only is deliberate — temporal bits were fragile
+/// under per-episode mixing and made otherwise shared intros miss.
 pub fn fingerprint_pcm(pcm: &[u8]) -> Vec<u64> {
     let frames = frame_log_energies(pcm);
 
@@ -293,7 +246,7 @@ pub fn fingerprint_pcm(pcm: &[u8]) -> Vec<u64> {
         .iter()
         .map(|l| {
             let mut hash = 0u64;
-            // Spectral-shape bits (slope sign) — the most encoding-robust.
+            // Spectral-shape bits (slope sign), the most encoding-robust.
             for b in 1..BAND_COUNT {
                 if l[b] > l[b - 1] {
                     hash |= 1 << (b - 1);
@@ -313,79 +266,39 @@ pub fn fingerprint_pcm(pcm: &[u8]) -> Vec<u64> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Prototype alignment + consensus (D-6: one gate — no secondary thresholds)
-// ---------------------------------------------------------------------------
-
-/// Alignment offset search range, cold-open guard, minimum run length and
-/// gap tolerance — prototype constants, tunable in 2A. The guard is small
-/// (5 s): a show whose intro starts at 0:00 must still be found, and short
-/// channel-idents are already rejected by `MIN_RUN_LEN`. `MIN_RUN_LEN` is 20
-/// s and runs may bridge internal holes of up to `GAP_TOLERANCE` s — a real
-/// short intro (e.g. Example Title: 26 s intro split by a 4 s per-episode
-/// difference) must still be found; Example Title's 7–10 s broadcast ident stays
-/// rejected (2A corpus, B.9.5).
-///
-/// The opening window is aligned over the WHOLE window: a cold open/recap can
-/// push the intro anywhere in it (11.22.63: intros at 0 s / 59 s / 139 s), so
-/// the pairwise offset is unbounded within the window. The closing window is
-/// end-anchored — the outro is expected near the file end, and a wide search
-/// could lock onto mid-window shared scenes instead of the credits — so
-/// closing alignment stays narrow.
+/// Alignment offset search range for the closing window, cold-open guard,
+/// minimum agreeing run length and gap tolerance — tunable prototype constants.
+/// The opening window is aligned over its whole length because a cold open or
+/// recap can push the intro anywhere in it; the closing window is end-anchored,
+/// and a wide search there could lock onto mid-window shared scenes instead of
+/// the credits.
 const CLOSING_ALIGN_RANGE: i64 = 15;
 /// Window-local positions excluded from consensus voting at the start of a
-/// scan. **0** since the class-1 fix (B.11 step 2): the 45-bit spectral-only
-/// hash has no first-frame weakness — the old 47-bit hash's temporal half was
-/// zero at t=0 (no previous second), which the guard skipped. Spectral hashes
-/// are full-strength from frame 0, so a start-of-episode intro (Example Title, Example Title,
-/// Example Title E01 — owner ground truth [0, 55]) must be detectable from 0.
-/// Short per-episode lead-ins can't fake a run: positions only start a run
-/// when the cluster actually agrees there, and sub-MIN_RUN_LEN fragments are
-/// rejected by `accept_run`.
+/// scan. It is 0 because the spectral-only hash is full-strength from frame 0,
+/// so a start-of-episode intro must be detectable from 0.
 const COLD_OPEN_GUARD: usize = 0;
-/// The agreeing-run floor for audio consensus (D-3 conservatism vs short
-/// recurring non-intro content). Corpus-adopted 20 → 15 on 2026-09-02: the
-/// A/B recovered Example Title's 16–17 s title cards (0 → 3/3 verified,
-/// totals ±10s 1.00/1.00 precision) with NO false intros on the FP-guard
-/// shows (Example Title 30 eps — the recurring musical still rejected by the
-/// coverage prior; Example Title Salem 40 eps — clean). The band below 15 s
-/// remains unsupported by design: shorter fragments are closer to stings
-/// than title cards, and the monitored class (majority-recurring 15–19 s
-/// non-intro) stays tracked by the --eval corpus.
+/// The agreeing-run floor for audio consensus: 15 s, short enough to keep
+/// 16–17 s title cards and long enough to reject stings and short recurring
+/// non-intro content. Anything below 15 s is unsupported by design.
 const MIN_RUN_LEN: usize = 15;
 const GAP_TOLERANCE: usize = 5;
 
 /// Popcount of the XOR of two hashes — how many fingerprint bits disagree
-/// between two seconds of audio. The matcher counts a pair as "same" when
-/// this is ≤ the detector's `match_tolerance` (re-encoding perturbs a few
-/// bits; exact equality never survives real copies).
+/// between two seconds of audio. A pair counts as the same second when this is
+/// ≤ `match_tolerance`; re-encoding perturbs a few bits, so equality never holds.
 fn hamming(a: u64, b: u64) -> u32 {
     (a ^ b).count_ones()
 }
 
-/// All-pairs best alignment offsets (no fixed reference — a double-length or
-/// recap-heavy episode never anchors the consensus, D-9/R1). `offsets[i][j]`
-/// aligns hashes of `j` onto `i`: `H_j[t + offsets[i][j]] ≈ H_i[t]` (within
-/// `match_tolerance` bits). `offset_range` bounds the search — the opening
-/// window searches the whole window (intro position varies with the cold
-/// open), the closing window stays narrow. Returns the offsets and the
-/// **longest agreeing run per pair at the chosen offset** — the input to
-/// variant clustering (B.11 step 4).
+/// All-pairs best alignment offsets, with no fixed reference so a double-length
+/// or recap-heavy episode cannot anchor the consensus. `offsets[i][j]` aligns
+/// the hashes of `j` onto `i`: `H_j[t + offsets[i][j]] ≈ H_i[t]`; the returned
+/// run lengths are the input to variant clustering.
 ///
-/// Alignment is **per pair** (`min(len_i, len_j)`), never the season-wide
-/// minimum window: a single episode with a truncated/partial extraction
-/// (corrupt rip — the Example Title S03E06 case) must not collapse every pair's
-/// scan range to its short window and blind the whole season's consensus.
-///
-/// Each offset is scored by its **longest agreeing run**, with total matches
-/// as the tiebreak (B.11 class-1 follow-up): the recurring intro is a long
-/// contiguous block, while coincidental content similarity is scattered —
-/// max-total-matches scoring let unrelated episode content out-vote a
-/// 52 s intro on 8-episode seasons (Example Title: pairs aligned to content,
-/// consensus votes collapsed). Longest-run scoring keeps the alignment on
-/// the shared segment. A spurious long run is not a risk at this tolerance:
-/// random agreement is ~4% per second, so a ≥ 15 s run has probability
-/// effectively zero.
+/// Alignment is per pair (`min(len_i, len_j)`): one truncated extraction must
+/// not collapse every pair's scan range and blind the season. Each offset is
+/// scored by its longest agreeing run, matches breaking ties, because an intro
+/// is one long block while coincidental similarity is scattered.
 fn align_hashes(
     hashes: &[Vec<u64>],
     match_tolerance: u32,
@@ -437,23 +350,18 @@ fn align_hashes(
     (offsets, best_runs)
 }
 
-/// A run whose hashes are all identical (digital silence fingerprints to a
-/// constant hash) carries no evidence of *shared content* — reject it rather
-/// than letting a silent stretch masquerade as an intro (D-3 conservatism).
+/// Digital silence fingerprints to a constant hash, so a uniform run proves
+/// nothing about shared content and must not masquerade as an intro.
 fn trivial_run(hashes: &[u64], start: usize, end: usize) -> bool {
     let first = hashes[start];
     hashes[start..end].iter().all(|&h| h == first)
 }
 
-/// Accept a candidate run `[start, end)` in episode `i` (span may include
-/// internal consensus holes ≤ `GAP_TOLERANCE`), or drop the votes it
-/// collected when it fails the length / triviality gate. `qual_count` is the
-/// number of *qualifying* positions in the run — what the votes list holds
-/// (the span can exceed it when holes were bridged). `outcome` is the
-/// episode's per-window rejection slot: `None` on accept, or the reason on
-/// reject (only when no stronger outcome is already recorded). `min_run_len`
-/// is the detector's floor (the corpus A/B knob; production default
-/// `MIN_RUN_LEN`).
+/// Accept a candidate run `[start, end)`, whose span may include internal
+/// consensus holes, or drop the votes it collected when it fails the length or
+/// triviality gate. `qual_count` is the number of qualifying positions (fewer
+/// than the span when holes were bridged); on reject the episode's rejection
+/// slot is set only when no stronger outcome is already recorded.
 #[allow(clippy::too_many_arguments)] // internal helper; the args are the run's full context
 fn accept_run(
     runs: &mut Vec<(usize, usize, usize)>,
@@ -482,10 +390,9 @@ fn accept_run(
     }
 }
 
-/// Disjoint episode groups where every pair shares a long agreeing run —
-/// variant clustering (B.11 step 4). Episodes in the same group share one
-/// recurring segment (intro variant A); different groups share nothing long
-/// enough to count. Union-find over the pairwise longest-run matrix.
+/// Disjoint episode groups where every pair shares a long agreeing run, via
+/// union-find over the pairwise longest-run matrix. One group shares a recurring
+/// segment; different groups share nothing long enough to count.
 fn union_find_groups(n: usize, edge: impl Fn(usize, usize) -> bool) -> Vec<Vec<usize>> {
     fn find(parent: &mut [usize], mut x: usize) -> usize {
         let mut root = x;
@@ -520,45 +427,34 @@ fn union_find_groups(n: usize, edge: impl Fn(usize, usize) -> bool) -> Vec<Vec<u
 
 /// The result of one window's consensus pass.
 struct RunDetection {
-    /// Per-episode `(ordinal, start, end)` runs (window-local seconds;
-    /// `end` is the last qualifying position + 1).
+    /// Per-episode `(ordinal, start, end)` runs, window-local seconds; `end` is
+    /// the last qualifying position + 1.
     pub runs: Vec<(usize, usize, usize)>,
     /// `(vote count, cluster size)` per qualifying position inside accepted
-    /// runs — the cluster size lets confidence normalize by `(cluster − 1)`
-    /// instead of the whole season (a 3-episode variant group's votes are
-    /// out of 2, not out of n−1, B.11 step 4).
+    /// runs. Cluster size lets confidence normalize by `(cluster − 1)` rather
+    /// than the whole season.
     pub votes: Vec<(usize, usize)>,
     /// Mean per-position agreement within each run's cluster.
     pub confidence: f64,
-    /// The variant groups this detection was computed over — episode
-    /// ordinals clustered by mutual long-run agreement (B.11 step 4).
-    /// Diagnostic surface for the lab binary; not read by any gate.
+    /// The variant groups this detection was computed over, clustered by mutual
+    /// long-run agreement. Diagnostic surface for the lab binary only.
     pub clusters: Vec<Vec<usize>>,
     /// Fraction of the season covered by qualifying (≥ `min_episodes`)
-    /// clusters — the classification-stage prior. Runs are dropped when
-    /// this falls below the caller's `min_season_coverage`: recurring ≠
-    /// intro (a musical sting in 6/30 episodes is real repetition but not
-    /// an intro).
+    /// clusters — the classification prior. Runs are dropped below the caller's
+    /// `min_season_coverage`: a musical sting in 6/30 episodes is real
+    /// repetition but not an intro.
     pub coverage: f64,
-    /// Per-episode outcome (parallel to the input hashes): `None` = a run
-    /// was accepted; `Some(reason)` = why this window produced nothing for
-    /// the episode. Corpus diagnostics (B.11 step 1) — never a gate.
+    /// Per-episode outcome, parallel to the input hashes: `None` means a run
+    /// was accepted, `Some` says why this window produced nothing.
     pub outcomes: Vec<Option<RejectionReason>>,
 }
 
-/// Consensus gate, scoped to variant clusters (B.11 step 4): episodes first
-/// split into groups by mutual long-run agreement (`union_find_groups`), then
-/// each group ≥ `min_episodes` runs the season-wide gate on its OWN members —
-/// a position in episode `i` counts when at least `ceil(ratio × (c−1))` of
-/// the OTHER cluster members match there (floor 2; D-6, scaled per cluster).
-/// Runs may bridge internal holes of up to `GAP_TOLERANCE` consecutive
-/// non-qualifying positions. `align_range` bounds the pairwise offset search
-/// (whole window for intros, narrow for credits).
-///
-/// The season-wide gate washes out minority variants (3-of-7 episodes sharing
-/// intro B get only 2 votes against a season-wide threshold); per-cluster
-/// gating detects every group of ≥ `min_episodes` episodes that genuinely
-/// shares a segment. Episodes in no qualifying group get no marker.
+/// Consensus gate scoped to variant clusters: episodes split into groups by
+/// mutual long-run agreement, then each group of ≥ `min_episodes` gates on its
+/// own members — a position counts when at least `ceil(ratio × (c−1))` of the
+/// other members match there (floor 2). Per-cluster gating finds minority
+/// variants that a season-wide threshold washes out; runs may bridge up to
+/// `GAP_TOLERANCE` consecutive non-qualifying positions.
 fn find_repeating_run(
     hashes: &[Vec<u64>],
     consensus_ratio: f64,
@@ -582,18 +478,17 @@ fn find_repeating_run(
     }
     let (offsets, best_runs) = align_hashes(hashes, match_tolerance, align_range);
 
-    // Variant clustering: pairs sharing a ≥ min_run_len agreeing run belong
-    // to one group; pairs whose content is unrelated never form an edge.
+    // Variant clustering: pairs sharing a run of at least `min_run_len` form an
+    // edge; unrelated pairs never do.
     let groups = union_find_groups(n, |i, j| best_runs[i][j] >= min_run_len);
     out.clusters = groups.clone();
 
     for members in groups {
         let c = members.len();
         if c < min_episodes {
-            // A real pair/group below the consensus floor (D-6) — but NOT a
-            // singleton: an episode with no ≥ min_run_len edge to anyone
-            // shares nothing at all (NoSharedSegment), which is a different
-            // corpus diagnosis than "agrees with someone, but not enough".
+            // A real group below the consensus floor, unlike a singleton: an
+            // episode with no edge to anyone shares nothing at all
+            // (NoSharedSegment), a different corpus diagnosis.
             if c >= 2 {
                 for &i in &members {
                     if out.outcomes[i] == Some(RejectionReason::NoSharedSegment) {
@@ -601,7 +496,8 @@ fn find_repeating_run(
                     }
                 }
             }
-            continue; // a 2-episode shared segment is not consensus (D-6 floor)
+            // A two-episode shared segment is not consensus.
+            continue;
         }
         let required = ((consensus_ratio * (c as f64 - 1.0)).ceil().max(2.0)) as usize;
         for &i in &members {
@@ -609,13 +505,9 @@ fn find_repeating_run(
             let mut last_qual: Option<usize> = None;
             let mut gap: usize = 0;
             let mut qual_count: usize = 0;
-            // Scan the episode's OWN window. The per-member `jt` bounds in the
-            // vote below exclude members without a counterpart at t — a
-            // truncated window degrades to non-voting (the Example Title S03E06
-            // corrupt-rip fix) without collapsing the others' scan range to
-            // its short length. Consensus needs only `required` votes, so a
-            // position where one member's data starts later still counts when
-            // the rest reach the bar.
+            // Scan the episode's own window. Per-member bounds exclude members
+            // with no counterpart at `t`, so a truncated window degrades to
+            // non-voting without collapsing the others' scan range.
             for t in COLD_OPEN_GUARD..hashes[i].len() {
                 let v = members
                     .iter()
@@ -640,11 +532,9 @@ fn find_repeating_run(
                 } else if last_qual.is_some() {
                     gap += 1;
                     if gap > GAP_TOLERANCE {
-                        // Bridge exhausted — close the run at the last qualifying
-                        // position; trailing non-shared content is excluded.
-                        // `run_start`/`last_qual` are set together, but take the
-                        // pair as one option so an invariant break degrades to
-                        // skipping this close instead of panicking the season.
+                        // Bridge exhausted — close at the last qualifying
+                        // position. The pair is taken as one option so an
+                        // invariant break skips this close instead of panicking.
                         if let (Some(start), Some(end)) = (run_start.take(), last_qual.take()) {
                             accept_run(
                                 &mut out.runs,
@@ -677,22 +567,16 @@ fn find_repeating_run(
                 );
             } else if out.outcomes[i] == Some(RejectionReason::NoSharedSegment) {
                 // In a qualifying group but never reached the vote bar
-                // (truncated window / offset-incompatible content).
+                // (truncated window or offset-incompatible content).
                 out.outcomes[i] = Some(RejectionReason::NoRunInGroup);
             }
         }
     }
-    // Classification-stage prior (B.11 step 4 follow-up): intros/credits are
-    // treated as a season-level property — (nearly) every episode has one,
-    // possibly in variants. This is a PRECISION-FIRST PRODUCT INVARIANT
-    // (P7.7), not a universal TV property: pilots, finales, specials and
-    // clip shows legitimately lack them, and a season whose recurring
-    // segment covers less than `min_season_coverage` gets nothing BY DESIGN
-    // — "never show a wrong skip" beats "show a skip for a variant-heavy
-    // season". A recurring segment in a minority of episodes (a musical
-    // sting, a shared flashback) is real repetition but not an intro. The
-    // union of qualifying clusters must cover ≥ min_season_coverage of the
-    // season; groups are disjoint, so the union is the sum of their sizes.
+    // Precision-first product invariant: intros and credits are a season-level
+    // property, so a season whose qualifying clusters cover less than
+    // `min_season_coverage` gets nothing — never show a wrong skip. Pilots,
+    // finales and specials legitimately lack them, and a segment recurring in a
+    // minority of episodes (a sting, a shared flashback) is not an intro.
     out.coverage = out
         .clusters
         .iter()
@@ -704,8 +588,8 @@ fn find_repeating_run(
         out.runs.clear();
         out.votes.clear();
         out.confidence = 0.0;
-        // Episodes that DID produce a run had it taken away by the
-        // classification prior — record that, distinct from never having one.
+        // Episodes that did produce a run had it taken away by the coverage
+        // prior — record that distinctly from never having one.
         for outcome in &mut out.outcomes {
             if outcome.is_none() {
                 *outcome = Some(RejectionReason::SeasonCoverage);
@@ -722,23 +606,19 @@ fn find_repeating_run(
     out
 }
 
-/// The default detector (prototype — replaceable via the trait, D-9).
+/// The default detector; replaceable through the trait.
 #[derive(Debug, Clone)]
 pub struct SimilarityDetector {
     pub consensus_ratio: f64,
     pub min_episodes: usize,
-    /// Hamming bound for "the same second of audio" (re-encoded copies
-    /// differ by a handful of fingerprint bits, never zero).
+    /// Hamming bound for "the same second of audio" — re-encoded copies differ
+    /// by a handful of fingerprint bits, never zero.
     pub match_tolerance: u32,
-    /// A window's clusters must together cover ≥ this fraction of the
-    /// season to earn the intro/credits label (classification prior).
+    /// A window's clusters must together cover at least this fraction of the
+    /// season to earn the label (classification prior).
     pub min_season_coverage: f64,
-    /// Minimum agreeing-run length for consensus (D-3 conservatism vs short
-    /// recurring non-intro content). The corpus A/B knob: production builds
-    /// via `new` and keeps `MIN_RUN_LEN` (15 since 2026-09-02 — BB's
-    /// 16–17 s title cards recovered, FP-guard shows clean); the eval
-    /// harness overrides with `with_min_run_len` to A/B against other
-    /// floors.
+    /// Minimum agreeing-run length for consensus — the corpus A/B knob.
+    /// Production keeps `MIN_RUN_LEN`; the eval harness overrides the floor.
     pub min_run_len: usize,
 }
 
@@ -758,10 +638,8 @@ impl SimilarityDetector {
         }
     }
 
-    /// Override the agreeing-run floor — the corpus A/B surface (the eval
-    /// harness tests 15 against the current 20 without touching the
-    /// production default, which stays `MIN_RUN_LEN` until the corpus says
-    /// otherwise).
+    /// Override the agreeing-run floor — the corpus A/B surface. The production
+    /// default stays `MIN_RUN_LEN`.
     pub fn with_min_run_len(mut self, min_run_len: usize) -> Self {
         self.min_run_len = min_run_len;
         self
@@ -776,7 +654,7 @@ impl IntroCreditsDetector for SimilarityDetector {
         }
         let openings: Vec<Vec<u64>> = signals.iter().map(|s| s.opening.clone()).collect();
         let closings: Vec<Vec<u64>> = signals.iter().map(|s| s.closing.clone()).collect();
-        // Intro positions vary with the cold open — search the whole opening
+        // Intro positions vary with the cold open, so search the whole opening
         // window; the outro is end-anchored, so closing stays narrow.
         let intro_range = openings
             .iter()
@@ -811,9 +689,8 @@ impl IntroCreditsDetector for SimilarityDetector {
             });
         }
 
-        // Credits runs are window-local; map to content time per episode
-        // (`window_len` from the signal — the bound that keeps short
-        // episodes from producing negative timestamps, R3).
+        // Credits runs are window-local; `credits_window_len` is the bound that
+        // keeps short episodes from producing negative timestamps.
         let mut credits_out: Vec<Option<Interval>> = vec![None; n];
         for &(i, start, end) in &credits.runs {
             let window_len = signals[i].credits_window_len as f64;
@@ -824,9 +701,8 @@ impl IntroCreditsDetector for SimilarityDetector {
             });
         }
 
-        // Confidence is per-cluster agreement: votes normalize by
-        // (cluster_size − 1), so a minority variant group's strong agreement
-        // is not diluted by the episodes that don't share it (B.11 step 4).
+        // Confidence normalizes votes by `(cluster_size − 1)`, so a minority
+        // variant's agreement is not diluted by episodes that don't share it.
         let all_votes = intro
             .votes
             .iter()
@@ -862,9 +738,8 @@ impl IntroCreditsDetector for SimilarityDetector {
     }
 }
 
-/// A stable, dependency-free 64-bit hash (FNV-1a) for strings — used for
-/// the marker-analysis episode-set fingerprint (D-7): deterministic across
-/// processes and versions, unlike `DefaultHasher` (which salts per-process).
+/// Deterministic 64-bit FNV-1a hash of a string, used for the marker-analysis
+/// episode-set fingerprint. Unlike `DefaultHasher` it does not salt per process.
 pub fn stable_hash(input: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in input.as_bytes() {
@@ -882,8 +757,7 @@ mod detection_tests {
         samples.iter().flat_map(|s| s.to_le_bytes()).collect()
     }
 
-    /// A one-second frame of silence, then one of 440 Hz tone — two distinct
-    /// hashes.
+    /// A one-second frame of silence, then one of 440 Hz tone — two distinct hashes.
     fn two_frames() -> Vec<u8> {
         let mut pcm = vec![0i16; FRAME_SAMPLES];
         let mut frames = pcm_of(&pcm);
@@ -942,14 +816,11 @@ mod detection_tests {
         assert!(fingerprint_pcm(&[0u8; 100]).is_empty());
     }
 
-    /// A synthetic hash sequence where every episode shares a 40-second run
-    /// at slightly different offsets (the intro) — the consensus must find it.
-    /// Run hashes are keyed to the *content* position (t + off) so shared
-    /// content produces identical hashes, and noise is independent per
-    /// episode so it never votes.
+    /// Every episode shares a 40-second intro at a slightly different offset.
+    /// Hashes key on content position so shared content matches and per-episode
+    /// noise never votes.
     fn sequences_with_shared_run() -> Vec<Vec<u64>> {
-        // 200 positions; the shared run occupies 100..140 (episode-relative),
-        // shifted by the per-episode offset.
+        // 200 positions; the shared run occupies 100..140 shifted by the offset.
         let offsets = [0i64, 3, -4, 7];
         offsets
             .iter()
@@ -959,7 +830,7 @@ mod detection_tests {
                     0x9e37_79b9_7f4a_7c15u64 ^ (off as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
                 for t in 0..200usize {
                     let in_run = (t as i64 + off) >= 100 && (t as i64 + off) < 140;
-                    // Deterministic per-episode "noise" outside the run,
+                    // Deterministic per-episode noise outside the run, an
                     // identical content-position hash inside it.
                     seed ^= seed << 13;
                     seed ^= seed >> 7;
@@ -1053,11 +924,9 @@ mod detection_tests {
 
     #[test]
     fn find_repeating_run_bridges_short_consensus_holes() {
-        // A shared intro with a 4 s per-episode difference in the middle must
-        // be reported as ONE run spanning the hole — 2A finding (B.9.5):
-        // Example Title's 26 s intro splits into [0,11]+[16,26] because a
-        // 4 s scene differs per episode; without bridging it never reaches
-        // MIN_RUN_LEN.
+        // A shared intro with a 4 s per-episode difference in the middle must be
+        // reported as ONE run spanning the hole — Example Title's 26 s intro
+        // otherwise splits into [0,11]+[16,26] and never reaches `MIN_RUN_LEN`.
         let offsets = [0i64, -2, -1, -4];
         let hashes: Vec<Vec<u64>> = offsets
             .iter()
@@ -1097,13 +966,10 @@ mod detection_tests {
 
     #[test]
     fn find_repeating_run_detects_intro_starting_at_zero() {
-        // A 60 s intro that begins at 0:00 (no cold open). COLD_OPEN_GUARD is
-        // 0 since the class-1 spectral-only fix (no first-frame weakness), so
-        // the detected run starts at 0 — the guard must never blind the
-        // detector to start-of-episode intros (Example Title, Example Title, Example Title E01).
-        // Episode 0 (off 0) is the LATEST-starting episode, so every member
-        // has a counterpart at its t=0 — the start-at-0 precision the test
-        // pins. Earlier-starting episodes map their runs by (0 − off).
+        // A 60 s intro that begins at 0:00. With `COLD_OPEN_GUARD` at 0 the
+        // run starts at 0 — the guard must never blind the detector to
+        // start-of-episode intros. Episode 0 is the latest-starting one, so
+        // every member has a counterpart at its t=0.
         let offsets = [0i64, -2, -1, -4];
         let hashes: Vec<Vec<u64>> = offsets
             .iter()
@@ -1141,13 +1007,12 @@ mod detection_tests {
     #[test]
     fn find_repeating_run_rejects_trivial_constant_runs() {
         // Digital silence fingerprints to a constant hash — a long shared
-        // constant run must not be reported as an intro (D-3 conservatism).
+        // constant run must not be reported as an intro.
         let silence: Vec<Vec<u64>> = (0..4)
             .map(|ep| {
                 let mut seq = vec![0u64; 200];
-                // Per-episode lead-in noise before the constant region — the
-                // noise never agrees across episodes, so no run can start
-                // there; the constant region is the only consensus candidate.
+                // Per-episode lead-in noise before the constant region, so the
+                // constant region is the only consensus candidate.
                 let mut seed = 42u64 ^ (ep as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
                 for (_t, slot) in seq.iter_mut().enumerate().take(30) {
                     seed ^= seed << 13;
@@ -1168,8 +1033,7 @@ mod detection_tests {
     #[test]
     fn find_repeating_run_handles_wide_intro_offset_variation() {
         // Cold-open lengths vary: the same 50 s intro sits at 0 s / 59 s /
-        // 139 s across episodes (11.22.63 ground truth, B.9.5). The
-        // whole-window alignment must still find it at each position.
+        // 139 s across episodes, and whole-window alignment must still find it.
         let intro_positions = [0i64, 59, 139];
         let hashes: Vec<Vec<u64>> = intro_positions
             .iter()
@@ -1205,9 +1069,8 @@ mod detection_tests {
         assert!(votes.iter().all(|&(v, _)| v >= 2));
     }
 
-    /// A synthetic episode sequence: a shared run `[run_start, run_end)` keyed
-    /// to `pattern` (identical hashes across episodes of the same variant),
-    /// per-episode noise everywhere else (B.11 step 4 — variant clustering).
+    /// A synthetic episode sequence: a shared run keyed to `pattern`, with
+    /// per-episode noise everywhere else.
     fn variant_sequence(ep: usize, pattern: u64, run_start: usize, run_end: usize) -> Vec<u64> {
         let mut seq = Vec::new();
         let mut seed =
@@ -1224,12 +1087,10 @@ mod detection_tests {
 
     #[test]
     fn variant_clustering_finds_minority_intro_groups() {
-        // B.11 step 4: a 3+3 split — episodes 0-2 share intro A, 3-5 share
-        // intro B (different content, same positions). The season-wide gate
-        // needs ceil(0.5 x 5) = 3 votes; each group's positions get only 2
-        // (the other group never agrees) — BOTH variants are washed out.
-        // Per-cluster gating must find both: each 3-episode cluster needs
-        // ceil(0.5 x 2) = 2 of its own members.
+        // A 3+3 split: episodes 0-2 share intro A, 3-5 share intro B at the same
+        // positions. A season-wide gate needs 3 votes while each group gets only
+        // 2, so both variants would be washed out; per-cluster gating must find
+        // both.
         let hashes: Vec<Vec<u64>> = (0..6)
             .map(|ep| {
                 let pattern = if ep < 3 { 0xAAAA_AAAA } else { 0x5555_5555 };
@@ -1244,7 +1105,7 @@ mod detection_tests {
             assert_eq!(*start, 50, "episode {i} run start");
             assert_eq!(*end, 90, "episode {i} run end");
         }
-        // Votes are per-cluster: 2 of the 2 other members (cluster size 3) —
+        // Votes are per-cluster: 2 of the 2 other members (cluster size 3),
         // below the season-wide threshold of 3, yet accepted.
         assert!(!votes.is_empty());
         assert!(
@@ -1255,16 +1116,13 @@ mod detection_tests {
             (res.confidence - 1.0).abs() < 1e-9,
             "confidence normalizes by cluster size: 2/(3-1) = 1.0"
         );
-        // Union coverage: both 3-episode groups qualify → 6/6.
         assert!((res.coverage - 1.0).abs() < 1e-9);
     }
 
     #[test]
     fn variant_clustering_rejects_below_floor_groups() {
-        // D-6 floor, per cluster: episodes 0-1 share intro A (2 episodes —
-        // "episodes A and B sound similar" is not consensus), episodes 2-4
-        // share intro B (3 — the floor). Only the 3-episode group may emit
-        // markers.
+        // The floor applies per cluster: a 2-episode group is "these two sound
+        // similar", not consensus, so only the 3-episode group may emit markers.
         let hashes: Vec<Vec<u64>> = (0..5)
             .map(|ep| {
                 let pattern = if ep < 2 { 0xAAAA_AAAA } else { 0x5555_5555 };
@@ -1289,8 +1147,8 @@ mod detection_tests {
             "2-episode group is below the consensus floor"
         );
         assert!(votes.iter().all(|&(v, c)| v == 2 && c == 3));
-        // Coverage counts only qualifying clusters: the 2-episode group is
-        // sub-floor, so coverage = 3/5, not 5/5.
+        // Coverage counts only qualifying clusters, so the sub-floor pair does
+        // not count: 3/5, not 5/5.
         assert!(
             (res.coverage - 0.6).abs() < 1e-9,
             "coverage = qualifying 3-group only: 3/5"
@@ -1304,11 +1162,10 @@ mod detection_tests {
 
     #[test]
     fn season_coverage_rejects_minority_recurring_musical() {
-        // The Example Title FP shape (2026-09-01, owner-confirmed): 6 of 30
-        // episodes share a genuine recurring segment — a theme-musical sting —
-        // while the other 24 are unrelated. The repetition is real but it is
-        // NOT an intro (a musical sting is not a season property). Coverage =
-        // 6/30 = 0.2 < 0.5 → the window emits nothing.
+        // The false-positive shape: 6 of 30 episodes share a genuine recurring
+        // segment, a theme-musical sting, while the other 24 are unrelated. The
+        // repetition is real but not an intro: coverage 6/30 = 0.2 < 0.5, so the
+        // window emits nothing.
         let hashes: Vec<Vec<u64>> = (0..30)
             .map(|ep| {
                 if ep < 6 {
@@ -1336,9 +1193,8 @@ mod detection_tests {
         assert!(res.votes.is_empty());
         assert!((res.coverage - 6.0 / 30.0).abs() < 1e-9, "coverage = 6/30");
         assert_eq!(res.confidence, 0.0);
-        // The six musical-sting episodes HAD a run that the coverage prior
-        // took away; the 24 others share nothing. Both are recorded distinctly
-        // for the corpus pass.
+        // The six sting episodes had a run the coverage prior took away; the 24
+        // others share nothing. Both outcomes are recorded distinctly.
         assert_eq!(res.outcomes[0], Some(RejectionReason::SeasonCoverage));
         assert_eq!(res.outcomes[5], Some(RejectionReason::SeasonCoverage));
         assert_eq!(res.outcomes[6], Some(RejectionReason::NoSharedSegment));
@@ -1347,8 +1203,8 @@ mod detection_tests {
 
     #[test]
     fn season_coverage_keeps_full_season_coverage() {
-        // The Example Title/Example Title shape: every episode shares one intro → coverage
-        // 1.0 ≥ 0.5 → runs kept with full votes.
+        // Every episode shares one intro, so coverage is 1.0 ≥ 0.5 and runs are
+        // kept with full votes.
         let hashes: Vec<Vec<u64>> = (0..8)
             .map(|ep| variant_sequence(ep, 0xAAAA_AAAA, 50, 90))
             .collect();
@@ -1358,9 +1214,8 @@ mod detection_tests {
         assert!(res.confidence > 0.0);
     }
 
-    /// A `len`-frame window with a shared region `[run_start, run_end)` keyed
-    /// to one pattern and per-episode noise elsewhere (outro variant of
-    /// `variant_sequence`, which is fixed at 200 frames).
+    /// A `len`-frame window with a shared region and per-episode noise elsewhere;
+    /// the variable-length variant of `variant_sequence`.
     fn outro_sequence(ep: usize, run_start: usize, run_end: usize, len: usize) -> Vec<u64> {
         let mut seq = Vec::with_capacity(len);
         let mut seed = 0x9e37_79b9_7f4a_7c15u64
@@ -1382,14 +1237,11 @@ mod detection_tests {
 
     #[test]
     fn truncated_window_does_not_blind_season_consensus() {
-        // The Example Title S03E06 corrupt-rip shape (2026-09-01): three episodes
-        // share an outro at window-local [240, 285]; a fourth's closing
-        // window is truncated to 40 frames (partial-file extraction — ffmpeg
-        // returns what it could decode with no error). The season-wide
-        // min_len used to collapse every pair's scan range to 0..40, hiding
-        // the outro at [240, 285] entirely. Per-pair alignment must keep the
-        // three intact episodes' consensus working, and the corrupt episode
-        // must degrade to non-voting (D-7) rather than poison the season.
+        // Three episodes share an outro at window-local [240, 285]; a fourth's
+        // closing window is truncated to 40 frames by a partial extraction
+        // (ffmpeg returns what it decoded, with no error). Per-pair alignment
+        // must keep the intact episodes' consensus working while the corrupt
+        // episode degrades to non-voting instead of poisoning the season.
         let hashes: Vec<Vec<u64>> = (0..4)
             .map(|ep| {
                 let mut seq = outro_sequence(ep, 240, 285, 300);
@@ -1412,25 +1264,18 @@ mod detection_tests {
             (res.coverage - 0.75).abs() < 1e-9,
             "qualifying cluster = the 3 intact episodes: 3/4"
         );
-        // The truncated episode never formed an edge (its shared content lies
-        // beyond its 40-frame window), so it reads NoSharedSegment — the
-        // short window visible in the eval diagnostics is the truncation
-        // tell. It must not be NoRunInGroup (that requires being IN a
-        // qualifying group) and never poisons the others' consensus.
+        // The truncated episode never formed an edge — its shared content lies
+        // beyond its 40-frame window — so it reads NoSharedSegment rather than
+        // NoRunInGroup, which requires being in a qualifying group.
         assert!(res.outcomes[..3].iter().all(Option::is_none));
         assert_eq!(res.outcomes[3], Some(RejectionReason::NoSharedSegment));
     }
 
     #[test]
     fn variant_clustering_keeps_large_majority_and_minority_groups() {
-        // The 7-of-12 + 5-of-12 shape (B.11 class-3 follow-up): a season where
-        // a large majority shares intro A and a sizable minority shares intro
-        // B — both above the floor, so BOTH must produce markers (per-cluster
-        // gating, B.11 step 4). A season-wide gate would need ceil(0.5 × 11)
-        // = 6 votes; each group's positions get at most 6 (A) or 4 (B), so the
-        // minority would be washed out. Per-cluster gating keeps both, and
-        // their sizes pin the vote scaling (majority votes out of 6, minority
-        // out of 4).
+        // A 7-of-12 majority shares intro A and a 5-of-12 minority intro B, both
+        // above the floor, so both must produce markers. A season-wide gate would
+        // wash the minority out; the group sizes pin the vote scaling.
         let hashes: Vec<Vec<u64>> = (0..12)
             .map(|ep| {
                 let pattern = if ep < 7 { 0xAAAA_AAAA } else { 0x5555_5555 };
@@ -1444,31 +1289,24 @@ mod detection_tests {
             assert_eq!(*start, 50, "episode {i} run start");
             assert_eq!(*end, 90, "episode {i} run end");
         }
-        // 40 qualifying positions × 12 episodes, all at their cluster's bar:
-        // the 7-episode group votes out of 6 other members, the 5-episode
-        // group out of 4.
+        // 40 qualifying positions × 12 episodes: the 7-episode group votes out
+        // of 6 other members, the 5-episode group out of 4.
         assert_eq!(votes.len(), 40 * 12);
         assert!(
             votes
                 .iter()
                 .all(|&(v, c)| (v == 6 && c == 7) || (v == 4 && c == 5))
         );
-        // Union coverage: both groups qualify → 12/12, and nobody was
-        // rejected.
         assert!((res.coverage - 1.0).abs() < 1e-9);
         assert!(res.outcomes.iter().all(Option::is_none));
     }
 
     #[test]
     fn season_coverage_allows_majority_recurring_non_intro() {
-        // The MONITORED class (architect review, 2026-09-01): a recurring
-        // ≥ 20 s segment in more than half the season is real repetition AND
-        // passes the coverage prior — it produces a run. Deliberately not
-        // gated: a within-window position prior would trade cold-open recall
-        // (Example Title intros at 279–356 s) for a hypothetical, so this class is
-        // tracked by the --eval corpus pass instead. This test pins CURRENT
-        // behavior (6/10 → coverage 0.6 ≥ 0.5 → detected); the corpus decides
-        // whether it ever needs a gate.
+        // The monitored class: a recurring segment in more than half the season
+        // is real repetition and passes the coverage prior, so it produces a run.
+        // Deliberately not gated — a within-window position prior would cost
+        // cold-open recall — and tracked by the eval corpus instead.
         let hashes: Vec<Vec<u64>> = (0..10)
             .map(|ep| {
                 if ep < 6 {
@@ -1506,15 +1344,10 @@ mod detection_tests {
     #[test]
     fn short_real_intro_below_min_run_rejected() {
         // The unsupported band below the floor: a genuine 12 s intro shared
-        // across the season never forms a qualifying group at the 15 s
-        // default — no edge exists and every episode reads NoSharedSegment
-        // ("no LONG shared segment"). The rejection is INTENTIONAL (a
-        // sub-floor fragment is closer to a sting than a title card; the
-        // corpus adopted 15 s on 2026-09-02 after recovering BB's 16–17 s
-        // title cards with clean FP-guard shows). This test pins the band so
-        // any further lowering arrives as a scoped proposal with corpus
-        // numbers, not a parameter edit. The reason is recorded for the
-        // --eval report.
+        // across the season forms no edge at the 15 s default, so every episode
+        // reads NoSharedSegment. The rejection is intentional — a sub-floor
+        // fragment is closer to a sting than a title card — and lowering the
+        // floor needs a scoped proposal with corpus numbers.
         let hashes: Vec<Vec<u64>> = (0..4)
             .map(|ep| variant_sequence(ep, 0xAAAA_AAAA, 0, 12))
             .collect();
@@ -1529,11 +1362,8 @@ mod detection_tests {
 
     #[test]
     fn min_run_len_knob_recovers_short_intros() {
-        // The corpus A/B surface: the SAME 16 s shared title card (the
-        // Example Title shape) is thrown away at a 20 s floor (no edge forms
-        // → NoSharedSegment) but recovered at the adopted 15 s floor. The
-        // eval harness runs `--eval gt.json [min_run_len]` for exactly this
-        // comparison.
+        // The A/B surface: the same 16 s title card is thrown away at a 20 s
+        // floor and recovered at the adopted 15 s floor.
         let hashes: Vec<Vec<u64>> = (0..4)
             .map(|ep| variant_sequence(ep, 0xAAAA_AAAA, 0, 16))
             .collect();
@@ -1577,8 +1407,8 @@ mod detection_tests {
 
     #[test]
     fn detector_maps_credits_to_content_time_never_negative() {
-        // Short episode (200 s < 2× cap): window_len = 100 s, so window-local
-        // runs map to [100,...] — never negative (R3).
+        // Short episode: `window_len` is 100 s, so window-local runs map to
+        // [100,...] — never negative.
         let signals = vec![EpisodeSignals {
             item_id: ItemId::new(),
             duration_seconds: 200.0,
@@ -1587,8 +1417,8 @@ mod detection_tests {
             credits_window_len: 100,
         }];
         let detector = SimilarityDetector::new(0.6, 1, 8, 0.5);
-        // n=1 → below min episodes? min_episodes=1 here so it runs; no
-        // consensus possible with one episode (n-1=0) → empty outcome.
+        // `min_episodes` is 1 here so it runs, but one episode has no consensus
+        // partner, so the outcome is empty.
         let outcome = detector.detect(&signals);
         assert!(outcome.intros.iter().all(Option::is_none));
         assert!(outcome.credits.iter().all(Option::is_none));

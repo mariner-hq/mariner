@@ -6,7 +6,6 @@ use super::super::error::SubtitleProviderError;
 use super::super::traits::SubtitleProvider;
 use super::super::types::{SubtitleCandidate, SubtitleQuery};
 
-/// Always reports no results.
 #[derive(Debug, Clone, Default)]
 pub struct NotFoundSubtitleProvider;
 

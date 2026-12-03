@@ -7,9 +7,8 @@ use crate::{LibraryId, ShowId};
 use mariner_types::ContentRestriction;
 use sqlx::SqlitePool;
 
-/// Find all TV shows across every library, ordered by title. Only presentable
-/// shows are returned — shows without usable metadata or a
-/// presentable episode are hidden from the user-facing listing.
+/// All presentable shows across every library, ordered by title. Shows without
+/// usable metadata or a presentable episode are hidden.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<TvShow>, ModelError> {
     let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         "SELECT id, library_id, title, provider_id, provider, \
@@ -25,9 +24,8 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<TvShow>, ModelError> {
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find all TV shows across every library, ordered by title, capped at
-/// `limit` rows — the related-shows row never transfers the whole show table.
-/// Only presentable shows are returned.
+/// Presentable shows, ordered by title and capped at `limit` — the related-shows
+/// row never transfers the whole show table.
 pub async fn find_all_limited(pool: &SqlitePool, limit: i64) -> Result<Vec<TvShow>, ModelError> {
     let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         "SELECT id, library_id, title, provider_id, provider, \
@@ -44,7 +42,6 @@ pub async fn find_all_limited(pool: &SqlitePool, limit: i64) -> Result<Vec<TvSho
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find a TV show by its id.
 pub async fn find_by_id(pool: &SqlitePool, id: ShowId) -> Result<TvShow, ModelError> {
     sqlx::query_as::<_, TvShow>(
         "SELECT id, library_id, title, provider_id, provider, \
@@ -58,7 +55,6 @@ pub async fn find_by_id(pool: &SqlitePool, id: ShowId) -> Result<TvShow, ModelEr
     .ok_or_else(|| ModelError::TvShowNotFound(id.to_string()))
 }
 
-/// Find all TV shows belonging to a library.
 pub async fn find_by_library_id(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -92,9 +88,7 @@ pub async fn find_by_title_and_library(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Load TV shows by their ids, preserving no particular order.
-///
-/// Returns an empty `Vec` when `ids` is empty — no query is executed. Used by
+/// Load shows by id in no particular order; empty `ids` skips the query. Used by
 /// the search service to hydrate the union-ordered id list.
 pub async fn find_by_ids(pool: &SqlitePool, ids: &[ShowId]) -> Result<Vec<TvShow>, ModelError> {
     if ids.is_empty() {
@@ -120,7 +114,6 @@ pub async fn find_by_ids(pool: &SqlitePool, ids: &[ShowId]) -> Result<Vec<TvShow
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count every TV show across all libraries (admin system counts).
 pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM tv_shows")
         .fetch_one(pool)
@@ -129,9 +122,8 @@ pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
-/// The subset of `ids` that are presentable (show-level provider
-/// metadata, or at least one presentable episode). Used to filter the
-/// user-facing shows listing where the underlying query is shared with
+/// The subset of `ids` that are presentable (show-level metadata, or at least one
+/// presentable episode) — used to filter a listing whose query is shared with
 /// non-listing callers.
 pub async fn presentable_show_ids(
     pool: &SqlitePool,
@@ -156,8 +148,8 @@ pub async fn presentable_show_ids(
     Ok(rows.into_iter().map(|(id,)| id).collect())
 }
 
-/// Whether any present episode of the show carries a `needs_review` flag
-///  — drives the best-effort-match badge on the show-detail page.
+/// Whether any present episode is flagged `needs_review` — drives the
+/// best-effort-match badge on the show-detail page.
 pub async fn needs_review(pool: &SqlitePool, show_id: ShowId) -> Result<bool, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT EXISTS (\
@@ -174,15 +166,10 @@ pub async fn needs_review(pool: &SqlitePool, show_id: ShowId) -> Result<bool, Mo
     Ok(row.0 != 0)
 }
 
-/// Count TV shows matching a search query — the show's own title, or any of
-/// its episodes' titles/cast/crew names. Mirrors the show branch of
-/// [`crate::models::media_item::search_matches`], including the
-/// content-rating restriction on `ts.content_rating`, so the total matches
-/// the restricted list the union paginates.
-///
-/// The WHERE clause must stay identical to the shows branch of
-/// `media_item::search_matches` — this count drives its pagination.
-/// `allowed` restricts to the viewer's granted libraries.
+/// Count shows matching a search query — the show's own title or any episode's
+/// title/cast/crew. Its WHERE clause must stay identical to the shows branch of
+/// `media_item::search_matches`, which drives that list's pagination, including
+/// the `ts.content_rating` restriction.
 pub async fn count_search_shows(
     pool: &SqlitePool,
     query: &str,
@@ -233,11 +220,9 @@ pub async fn count_search_shows(
     Ok(row.0)
 }
 
-/// Find TV shows in a library whose metadata is missing — either the show
-/// itself has no poster, any of its seasons have a NULL name (new seasons
-/// added via re-scan that haven't been enriched yet), or any present episode
-/// lacks a real metadata row (absent / bare `fallback` — a newly added or
-/// previously-failed episode must not wait for a manual trigger).
+/// Shows in a library whose metadata is incomplete: no poster, a season with a
+/// NULL name (new since the last enrich), or a present episode with no metadata
+/// row / a bare fallback.
 pub async fn find_shows_needing_enrichment(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -266,27 +251,13 @@ pub async fn find_shows_needing_enrichment(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Show-level counterpart of `find_enrichable_by_library_id_since`: shows that
-/// need enrichment **and** have genuinely new work since `since` (a scan start
-/// time).
+/// Shows needing enrichment that have genuinely new work since `since` (a scan
+/// start). The bound is deliberately split per table: adding a season inserts a
+/// `tv_seasons` row without touching `tv_shows.updated_at`, so a single
+/// show-level bound would miss exactly the new-season case this exists for.
 ///
-/// The bound is deliberately **split**, not a single `s.updated_at` check:
-/// adding a new season to an existing show inserts a `tv_seasons` row with
-/// `updated_at = now` and does **not** touch `tv_shows.updated_at` (verified
-/// against `execute_scaffold_tv_hierarchy`). A single show-level bound would
-/// skip exactly the case this query exists for — "new seasons added via
-/// re-scan that haven't been enriched yet" (the fn's own doc comment above).
-///
-/// - `s.poster_url IS NULL AND s.updated_at >= since` — a new show, or a
-///   previously-failed show retried because it changed.
-/// - `EXISTS (… ts.name IS NULL AND ts.updated_at >= since)` — a new season
-///   added this scan.
-/// - `EXISTS (… episode metadata missing AND mi2.updated_at >= since)` — a new
-///   or changed episode added this scan whose file was never enriched.
-///
-/// Permanent poster failures are therefore not replayed on unchanged re-scans;
-/// new seasons on existing shows are. See docs/plans/scan-pipeline-status.md
-/// Step 7.
+/// Permanent poster failures are not replayed on unchanged rescans; new seasons
+/// on existing shows are.
 pub async fn find_shows_needing_enrichment_since(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -322,15 +293,13 @@ pub async fn find_shows_needing_enrichment_since(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Delete a TV show by its id.
-///
-/// Returns `DatabaseError` if a foreign key constraint is triggered
-/// (e.g. the show still has seasons — `ON DELETE RESTRICT`).
+/// Delete a show by id. Returns `DatabaseError` if a foreign key blocks it (e.g.
+/// the show still has seasons — `ON DELETE RESTRICT`).
 // Used by the mariner crate's tests via the test-utils feature.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), ModelError> {
-    // `tv_show_trailers.show_id` is FK-RESTRICT on tv_shows — clear trailers
-    // before removing the show row (mirrors the media-item trailer cleanup).
+    // `tv_show_trailers.show_id` is FK-RESTRICT, so clear trailers before removing
+    // the show (mirrors the media-item trailer cleanup).
     write_actor
         .delete(
             WritePriority::High,
@@ -364,45 +333,37 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), Mo
     Ok(())
 }
 
-/// A health-check row for a TV show: the show id, its title, and why it's
-/// flagged. The bucket-specific raw columns (`incomplete_episodes`,
-/// `missing_poster`, `flagged_episodes`) are selected by whichever bucket
-/// query produced the row (the others stay at their defaults) and folded into
-/// the human-readable `reason` — the surface the API/web render.
+/// A health-check row for a show. The bucket-specific raw columns are selected by
+/// whichever bucket query produced the row (the others stay default) and folded
+/// into the human-readable `reason` the API/web render.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct ShowHealthItem {
     pub id: ShowId,
     pub title: String,
-    /// Short human-readable reason the show is in its health bucket — e.g.
-    /// "missing poster", "3 episodes without metadata",
-    /// "2 episodes flagged for review". Empty when no specific reason applies.
+    /// Short human-readable reason — e.g. "missing poster", "3 episodes without
+    /// metadata"; empty when no specific reason applies.
     #[sqlx(default)]
     pub reason: String,
-    /// Present episodes with missing/fallback/needs-review metadata
-    /// (missing-metadata bucket only).
+    /// Present episodes with missing/fallback/needs-review metadata.
     #[sqlx(default)]
     incomplete_episodes: i64,
-    /// The show has no poster (missing-metadata bucket only).
+    /// The show has no poster.
     #[sqlx(default)]
     missing_poster: bool,
-    /// Episodes flagged needs-review (needs-review bucket / unified query).
+    /// Episodes flagged needs-review.
     #[sqlx(default)]
     flagged_episodes: i64,
-    /// Episodes stuck on a filename-title fallback row (fallback bucket /
-    /// unified query).
+    /// Episodes stuck on a filename-title fallback row.
     #[sqlx(default)]
     fallback_episodes: i64,
-    /// Standalone TV-library files (extras, unparseable) attributed to this
-    /// show's folder — info badge, NOT a needs-review count. Set by the
-    /// needs-review service from the extras roll-up; 0 when absent.
+    /// Standalone TV-library files (extras, unparseable) attributed to this show's
+    /// folder — an info badge, not a needs-review count; 0 when absent.
     #[sqlx(default)]
     pub unassigned_extras: i64,
 }
 
 impl ShowHealthItem {
-    /// Fold the missing-metadata bucket's raw columns into `reason` — both
-    /// poster and episode gaps can hold a show in this bucket, so the line
-    /// carries whichever apply.
+    /// Fold the missing-metadata bucket's raw columns into `reason`.
     fn fold_missing_reason(&mut self) {
         let mut parts: Vec<String> = Vec::new();
         if self.missing_poster {
@@ -422,9 +383,8 @@ impl ShowHealthItem {
         self.reason = parts.join(" · ");
     }
 
-    /// Fold the needs-review / fallback buckets' `flagged_episodes` into
-    /// `reason` with the given verb ("flagged for review" / "on filename
-    /// fallback").
+    /// Fold the needs-review / fallback buckets' `flagged_episodes` into `reason`
+    /// with the given verb.
     fn fold_flagged_reason(&mut self, verb: &str) {
         if self.flagged_episodes > 0 {
             self.reason = format!(
@@ -435,10 +395,8 @@ impl ShowHealthItem {
         }
     }
 
-    /// Fold ALL of the unified needs-review bucket's raw columns into
-    /// `reason` — missing poster, episodes without metadata, episodes flagged
-    /// for review, and episodes on a filename fallback. Order: poster, then
-    /// the overall incomplete count, then the two specific markers.
+    /// Fold ALL of the unified needs-review bucket's raw columns into `reason`:
+    /// poster, then the incomplete count, then the two specific markers.
     fn fold_unified_reason(&mut self) {
         let mut parts: Vec<String> = Vec::new();
         if self.missing_poster {
@@ -473,14 +431,10 @@ impl ShowHealthItem {
     }
 }
 
-/// Shows that are missing enrichment — the health page's shows bucket. A show
-/// counts as missing enrichment when any part of its metadata is incomplete:
-/// the show has no poster, or any present episode has no metadata row / a bare
-/// fallback / a review flag. TV shows roll up their seasons and episodes so
-/// the admin manages enrichment at the show level. (Null season names are
-/// deliberately tolerated — providers routinely omit them, and requiring one
-/// would leave a show permanently in this bucket.) Ordered
-/// newest first, capped like the other buckets.
+/// Shows missing enrichment — no poster, or any present episode has no metadata
+/// row / a bare fallback / a review flag. Episodes roll up so the admin manages at
+/// show level; null season names are tolerated (providers routinely omit them, and
+/// requiring one would leave the show stuck in this bucket forever).
 pub async fn find_missing_metadata(
     pool: &SqlitePool,
     limit: i64,
@@ -518,8 +472,7 @@ pub async fn find_missing_metadata(
     Ok(rows)
 }
 
-/// Count shows missing enrichment (same predicate as
-/// [`find_missing_metadata`](Self::find_missing_metadata)).
+/// Count shows missing enrichment (same predicate as [`find_missing_metadata`]).
 pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM tv_shows s \
@@ -539,12 +492,9 @@ pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError
     Ok(row.0)
 }
 
-/// Shows with at least one episode flagged `needs_review` — the health page's
-/// needs-review shows bucket. Episodes roll up into their show via the EXISTS
-/// on `tv_seasons`/`media_items`, so the admin reviews the whole show once
-/// rather than every flagged episode. Show metadata itself has a poster/overview
-/// only (no `needs_review`), so the predicate keys off episode metadata rows.
-/// Ordered newest first, capped like the other buckets.
+/// Shows with at least one episode flagged `needs_review` — episodes roll up so the
+/// admin reviews the show once. Show metadata has no `needs_review` of its own, so
+/// the predicate keys off episode metadata rows.
 pub async fn find_needs_review_shows(
     pool: &SqlitePool,
     limit: i64,
@@ -588,11 +538,8 @@ pub async fn count_needs_review_shows(pool: &SqlitePool) -> Result<i64, ModelErr
     Ok(row.0)
 }
 
-/// Shows with at least one episode stuck with a filename-title fallback row
-/// (`provider = 'fallback'`) — the health page's fallback shows bucket. Like
-/// [`find_needs_review_shows`](Self::find_needs_review_shows), episodes roll up
-/// into their show so the admin re-matches the whole show once. Ordered newest
-/// first, capped like the other buckets.
+/// Shows with at least one episode stuck on a filename-title fallback row; episodes
+/// roll up so the admin re-matches the whole show once.
 pub async fn find_fallback_shows(
     pool: &SqlitePool,
     limit: i64,
@@ -636,14 +583,11 @@ pub async fn count_fallback_shows(pool: &SqlitePool) -> Result<i64, ModelError> 
     Ok(row.0)
 }
 
-/// Shows in the UNIFIED needs-review bucket — the union of needs-review,
-/// fallback, and missing-metadata — paginated, newest first. The union's
-/// predicate collapses to the missing-metadata predicate (a needs-review or
-/// fallback episode row is by definition an "episode without real metadata"),
-/// so a show is in the bucket exactly when it has no poster or any present
-/// episode lacks real metadata. Each row additionally carries the per-bucket
-/// sub-counts so the reason line can distinguish "flagged for review" from
-/// "on filename fallback" from "missing poster".
+/// Shows in the unified needs-review bucket, paginated newest first. The union's
+/// predicate collapses to the missing-metadata one (a needs-review or fallback
+/// episode row lacks real metadata), so a show qualifies when it has no poster or
+/// any present episode lacks real metadata; per-bucket sub-counts let the reason
+/// line distinguish the cases.
 pub async fn find_needs_review_shows_paginated(
     pool: &SqlitePool,
     limit: i64,
@@ -691,8 +635,8 @@ pub async fn find_needs_review_shows_paginated(
     Ok(rows)
 }
 
-/// Every show's id + title — the extras roll-up's folder→show matcher. Only
-/// these two columns, so a large show table costs one cheap scan.
+/// Every show's id + title — the extras roll-up's folder→show matcher, so a large
+/// show table costs one cheap scan.
 pub async fn find_title_map(pool: &SqlitePool) -> Result<Vec<(ShowId, String)>, ModelError> {
     sqlx::query_as::<_, (ShowId, String)>("SELECT id, title FROM tv_shows ORDER BY title")
         .fetch_all(pool)
@@ -700,24 +644,21 @@ pub async fn find_title_map(pool: &SqlitePool) -> Result<Vec<(ShowId, String)>, 
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Remaining metadata gaps for ONE show — what the metadata-apply endpoint
-/// reports after a manual apply, so the admin learns what the show still
-/// needs instead of a bare 204. Same predicates as the missing-metadata health
-/// bucket: `missing_poster` (show-level) and the present episodes with no real
-/// metadata (missing row / fallback / needs-review).
+/// Remaining metadata gaps for ONE show — what the metadata-apply endpoint reports
+/// after a manual apply, so the admin learns what the show still needs instead of
+/// a bare 204. Same predicates as the missing-metadata health bucket.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ShowMetadataGaps {
     pub missing_poster: bool,
     /// Present episodes still without real metadata.
     pub incomplete_episodes: i64,
-    /// Those episodes' paths (capped by the caller's `path_limit`) — the
-    /// actionable list the admin resolves next.
+    /// Those episodes' paths (capped by the caller's `path_limit`) — the actionable
+    /// list the admin resolves next.
     pub incomplete_episode_paths: Vec<String>,
 }
 
-/// Compute [`ShowMetadataGaps`] for one show. Returns zeroed gaps when the
-/// show doesn't exist (the caller treats a missing show as no remaining gaps;
-/// the apply route already validated the id).
+/// Compute [`ShowMetadataGaps`] for one show; returns zeroed gaps when the show
+/// does not exist.
 pub async fn show_metadata_gaps(
     pool: &SqlitePool,
     show_id: &ShowId,

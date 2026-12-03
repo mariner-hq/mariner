@@ -1,5 +1,3 @@
-//! WriteActor handlers — probe.
-
 use super::*;
 
 impl WriteActor {
@@ -113,10 +111,9 @@ impl WriteActor {
             .await?;
         }
 
-        // Embedded markers: replace the whole embedded layer for the item,
-        // then insert each chapter, and for classified chapters an
-        // intro/credits row derived from it (D-3 provenance). Source-scoped
-        // delete keeps detection/manual rows untouched (D-2).
+        // Replace the whole embedded layer, then insert each chapter plus, for
+        // classified chapters, an intro/credits row derived from it. The
+        // source-scoped delete leaves detection/manual rows untouched.
         self.execute_replace_embedded_markers(&item_id, probed, now)
             .await?;
 

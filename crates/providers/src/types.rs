@@ -1,7 +1,4 @@
-//! Shared provider interchange types.
-//!
-//! The definitions live in `mariner-types` (they are persisted in JSON
-//! blobs and shared across the provider, db, and core crates); this module
-//! re-exports them for the metadata layer.
+//! Shared provider interchange types. Defined in `mariner-types` (they are
+//! persisted in JSON blobs and shared across crates) and re-exported here.
 
 pub use mariner_types::providers::*;

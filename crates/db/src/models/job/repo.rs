@@ -1,9 +1,8 @@
 //! On-demand job repository — typed access to `jobs`/`job_runs`.
 //!
-//! All reads go through the pool; every write goes through the single-writer
-//! actor. State transitions are **guarded** on the expected current status, so
-//! a cancellation that lands between a handler finishing and the engine
-//! recording the verdict can never be overwritten.
+//! Reads go through the pool; every write goes through the single-writer actor,
+//! and each state transition is guarded on the expected current status so a
+//! cancellation that lands mid-flight can never be overwritten.
 
 use super::model::{
     Job, JobFilter, JobListRow, JobProgress, JobRun, NewJob, NewJobRun, QueuedStats,
@@ -13,17 +12,14 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use crate::{JobId, JobStatus};
 use sqlx::{Sqlite, SqlitePool};
 
-/// The full column list, spelled once. `sqlx::FromRow` maps by name, so the
-/// order is the schema's for readability only.
+/// The full column list, spelled once; `sqlx::FromRow` maps by name.
 const JOB_COLUMNS: &str = "id, kind, subject, config, status, priority, available_at, attempts, \
      max_attempts, interruptions, max_interruptions, dedupe_key, owner_user_id, progress_done, \
      progress_total, progress_unit, progress_rate, waiting_reason, error, cancel_requested, \
      created_at, started_at, finished_at, updated_at";
 
-/// The dispatcher claims sequentially, but a small window matters: a concurrent
-/// cancel can win the guarded update, and with a single candidate that loss
-/// ends the whole drain pass (stalling other eligible jobs until an unrelated
-/// notify). Four candidates make that loss a retry instead.
+/// Claim a few candidates per pass: when a concurrent cancel wins the guarded
+/// update for one, the loss becomes a retry instead of ending the whole drain.
 const CLAIM_CANDIDATES: i64 = 4;
 
 /// Default admin page size and its hard cap.
@@ -127,7 +123,6 @@ pub async fn delete_by_id(write_actor: &WriteActorHandle, id: JobId) -> Result<b
     Ok(rows > 0)
 }
 
-/// Find a job by id.
 pub async fn find_by_id(pool: &SqlitePool, id: &JobId) -> Result<Option<Job>, ModelError> {
     let mut query = sqlx::QueryBuilder::<Sqlite>::new("SELECT ");
     query.push(JOB_COLUMNS);
@@ -161,12 +156,10 @@ pub async fn find_active_by_dedupe_key(
 }
 
 /// Claim the next runnable job of one of `kinds`, or `None` when there is no
-/// eligible work.
-///
-/// Reads a small candidate window in dispatch order, then takes it with a
-/// **guarded** update (`status = 'queued'`). Losing the guard means another
-/// claimant won that row; the next candidate is tried. `attempts` is
-/// incremented by the claim, so a claim that produces no verdict is undone by
+/// eligible work. Reads a small candidate window in dispatch order, then claims
+/// with a **guarded** update (`status = 'queued'`): losing the guard means
+/// another claimant won, so the next candidate is tried. The claim increments
+/// `attempts`, so a claim that produces no verdict is undone by
 /// [`requeue_after_interruption`].
 pub async fn claim_next(
     pool: &SqlitePool,
@@ -256,10 +249,9 @@ pub async fn set_waiting_reason(
     Ok(rows == 1)
 }
 
-/// Write a running job's progress cursor. No-op unless the job is `running`.
-///
-/// Callers throttle this (≤ 1/s) and use the low-priority lane: progress must
-/// never sit in front of request-path writes.
+/// Write a running job's progress cursor; no-op unless the job is `running`.
+/// Callers throttle this (≤ 1/s) and use the low-priority lane so progress never
+/// sits in front of request-path writes.
 pub async fn set_progress(
     write_actor: &WriteActorHandle,
     id: &JobId,
@@ -295,7 +287,7 @@ pub async fn set_progress(
 /// Record a terminal verdict for a running job.
 ///
 /// Returns `false` when the guard did not match — the job was cancelled (or
-/// otherwise transitioned) under the handler, so the verdict is discarded.
+/// otherwise transitioned) under the handler — so the verdict is discarded.
 pub async fn finish(
     write_actor: &WriteActorHandle,
     id: &JobId,
@@ -361,7 +353,7 @@ pub async fn cancel_queued(
 }
 
 /// Ask a running job to stop. Cooperative: the handler observes
-/// `cancel_requested` (via its token) and exits; the flag is persisted so a
+/// `cancel_requested` (via its token) and exits. The flag is persisted so a
 /// cancel that races a restart still wins at boot reconciliation.
 pub async fn request_cancel(
     write_actor: &WriteActorHandle,
@@ -382,10 +374,10 @@ pub async fn request_cancel(
     Ok(rows == 1)
 }
 
-/// Record a terminal state for a run that was lost to process death.
+/// Record a terminal state for a run lost to process death.
 ///
 /// The claim produced no verdict, so `attempts` is undone and `interruptions`
-/// is incremented in the same guarded transition.
+/// incremented in the same guarded transition.
 #[allow(clippy::too_many_arguments)]
 pub async fn finish_interrupted(
     write_actor: &WriteActorHandle,
@@ -433,10 +425,9 @@ pub async fn finish_interrupted(
 
 /// Put a job back in the queue after a claim was lost to process death.
 ///
-/// `attempts` is decremented because the lost claim produced no verdict;
-/// `interruptions` is incremented and bounded by `max_interruptions` by the
-/// engine. Returns `false` if the row is no longer `running` (e.g. a cancel
-/// landed first).
+/// `attempts` is decremented (the lost claim produced no verdict) and
+/// `interruptions` incremented, bounded by `max_interruptions` in the engine.
+/// Returns `false` if the row is no longer `running` — e.g. a cancel landed first.
 pub async fn requeue_after_interruption(
     write_actor: &WriteActorHandle,
     id: &JobId,
@@ -472,11 +463,9 @@ pub async fn requeue_after_interruption(
     Ok(rows == 1)
 }
 
-/// Reset a terminally failed/cancelled job for a manual retry.
-///
-/// Same row (id, dedupe key, domain link stay stable), fresh budgets, cleared
-/// cursor. History is preserved in `job_runs` by the engine before calling
-/// this. Returns `false` for any status other than `failed`/`cancelled`.
+/// Reset a terminally failed/cancelled job for a manual retry: same row (id,
+/// dedupe key and domain link stay stable) with fresh budgets and a cleared
+/// cursor; history stays in `job_runs`. Returns `false` for any other status.
 pub async fn reset_for_retry(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -561,7 +550,7 @@ pub async fn count_by_status(pool: &SqlitePool) -> Result<Vec<(String, i64)>, Mo
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Queued jobs parked by a deliberate gate (politeness today).
+/// Queued jobs parked behind a deliberate gate.
 pub async fn count_waiting(pool: &SqlitePool) -> Result<i64, ModelError> {
     sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM jobs WHERE status = 'queued' AND waiting_reason IS NOT NULL",
@@ -603,10 +592,8 @@ pub async fn queued_stats(pool: &SqlitePool) -> Result<QueuedStats, ModelError> 
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// The next claimable candidate for `kinds`, read without claiming it.
-///
-/// Used to mark a parked job (politeness) before anything is dispatched, so the
-/// admin UI can explain why queued work is waiting.
+/// The next claimable candidate for `kinds`, read without claiming it, so a
+/// parked job can be marked before anything is dispatched.
 pub async fn next_candidate(
     pool: &SqlitePool,
     kinds: &[&str],
@@ -655,8 +642,8 @@ pub async fn queued_ids_for_kind(
 
 /// Clear the parked reason only on rows that have one (the gate opened again).
 ///
-/// One UPDATE through the write actor: a parked kind can hold hundreds of
-/// queued rows, and a per-row loop serialises the single writer.
+/// One UPDATE for every parked row of a kind: a per-row loop would serialise
+/// the single writer across hundreds of queued rows.
 pub async fn clear_waiting_reason(
     write_actor: &WriteActorHandle,
     kind: &str,
@@ -714,7 +701,6 @@ pub async fn exists(pool: &SqlitePool, id: &JobId) -> Result<bool, ModelError> {
     Ok(found.is_some())
 }
 
-/// One job with its owner's name (admin detail).
 pub async fn find_by_id_with_owner(
     pool: &SqlitePool,
     id: &JobId,
@@ -761,7 +747,6 @@ pub async fn prune_terminal(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Keep only the newest `keep` run rows of a job.
 pub async fn prune_runs(
     write_actor: &WriteActorHandle,
     job_id: &JobId,
@@ -774,10 +759,10 @@ pub async fn prune_runs(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Cap a `job_runs` page request; the API passes user input through.
+/// Cap for a `job_runs` page request — the API passes user input through.
 const MAX_RUNS_LIMIT: i64 = 200;
 
-/// Append a filter clause to a builder (`WHERE 1 = 1` keeps `AND`s simple).
+/// Append the filter clause; `WHERE 1 = 1` keeps every `AND` unconditional.
 fn push_filters(query: &mut sqlx::QueryBuilder<Sqlite>, filter: &JobFilter) {
     query.push(" WHERE 1 = 1");
     if let Some(status) = filter.status {
@@ -834,7 +819,6 @@ pub async fn count(pool: &SqlitePool, filter: &JobFilter) -> Result<i64, ModelEr
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Append one attempt-history row.
 pub async fn insert_run(write_actor: &WriteActorHandle, run: &NewJobRun) -> Result<(), ModelError> {
     write_actor
         .insert(

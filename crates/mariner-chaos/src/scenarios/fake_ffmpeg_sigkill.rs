@@ -1,9 +1,9 @@
-//! R5-2 — a media child that dies without a graceful exit is tombstoned.
+//! A media child that dies without a graceful exit is tombstoned.
 //!
-//! The fake ffmpeg records its pid and `kill -9`s itself. The remux service
-//! must observe a failed run, remove the partial output, write the `.failed`
-//! tombstone (so the decision layer falls back to transcode instead of
-//! respawning a doomed job), clear its in-flight entry, and leave no orphan.
+//! The fake ffmpeg records its pid and `kill -9`s itself. The remux service must
+//! observe the failed run, remove the partial output, write the `.failed`
+//! tombstone (so the decision layer falls back to transcode instead of respawning
+//! a doomed job), clear its in-flight entry, and leave no orphan.
 
 use std::sync::Arc;
 use std::time::Duration;

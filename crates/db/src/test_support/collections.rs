@@ -1,6 +1,6 @@
 use super::*;
 
-/// Seed a collection owned by a user with sensible defaults.
+/// Owned by a user, with sensible defaults.
 pub async fn seed_collection(
     handle: &crate::write_actor::WriteActorHandle,
     owner_user_id: &UserId,

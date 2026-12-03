@@ -1,5 +1,3 @@
-//! WriteActor handlers — enrich.
-
 use super::*;
 use crate::models::provider_score::ScoreEntity;
 
@@ -13,10 +11,9 @@ impl WriteActor {
         library_type: &LibraryType,
         needs_review: bool,
     ) -> Result<(), WriteError> {
-        // 1. Upsert media_metadata — the classic item path (music + lone TV
-        //    episodes; movies route through `EnrichItemFull` on scan).
-        //    No-waste D8: writes the same extended NULLABLE columns as the full
-        //    path so music inherits them too.
+        // Classic path for music and lone TV episodes (movies go through
+        // `EnrichItemFull`); writes the same extended nullable columns so music
+        // inherits them too.
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
         let backdrop_url = Self::best_backdrop_url(&metadata.images);
@@ -55,7 +52,6 @@ impl WriteActor {
         .bind(&metadata.overview)
         .bind(&metadata.poster_url)
         .bind(backdrop_url.as_deref())
-        // NFO-derived metadata carries an empty provider id/name — store NULL.
         .bind(non_empty(metadata.provider_id.as_str()))
         .bind(non_empty(metadata.provider.as_str()))
         .bind(&metadata.release_date)
@@ -66,9 +62,8 @@ impl WriteActor {
         .bind(mariner_types::iso_date_to_epoch(
             metadata.release_date.as_deref(),
         )) // air_date ≈ release date.
-        // A movie's still_url is meaningless (backdrops live in backdrop_url)
-        // and lone episodes have no still on this path — keep it NULL
-        //
+        // A movie's still is meaningless (backdrops live in backdrop_url) and
+        // this path has no episode still — keep it NULL.
         .bind(None::<&str>)
         .bind(metadata.tagline.as_deref())
         .bind(metadata.budget)
@@ -81,8 +76,8 @@ impl WriteActor {
         .execute(&mut self.conn)
         .await?;
 
-        // Artwork variants — the same single-statement upsert the
-        // full path uses; music poster + lone-episode art land here.
+        // Same artwork upsert as the full path — music posters and lone-episode
+        // art land here.
         self.insert_images(
             TableName::MediaItemImages,
             "media_item_id",
@@ -104,9 +99,8 @@ impl WriteActor {
             _ => {}
         }
 
-        // No-waste D8: trailers + provider ids are persisted on the classic
-        // path too (music has no registry entity — its ids are skipped; lone
-        // TV episodes seed 'episode' rows).
+        // Trailers + provider ids are persisted here too (music has no registry
+        // entity — its ids are skipped; lone episodes seed 'episode' rows).
         self.insert_trailers(
             TableName::MediaItemTrailers,
             "media_item_id",
@@ -161,9 +155,6 @@ impl WriteActor {
                  updated_at = ?8 WHERE id = ?1",
         )
         .bind(&show_id)
-        // NFO-derived metadata carries an empty provider id/name — store NULL
-        // (same guard the item paths use; an empty string must never be stored
-        // as if it were a real id).
         .bind(non_empty(metadata.provider_id.as_str()))
         .bind(non_empty(metadata.provider.as_str()))
         .bind(metadata.poster_url.as_deref())
@@ -174,9 +165,8 @@ impl WriteActor {
         .execute(&mut self.conn)
         .await?;
 
-        // One batched season lookup — the per-season find in the loop below
-        // would be N round trips per show (shows are small, but the actor
-        // is the single writer; every query there is serialized).
+        // One batched lookup instead of a per-season round trip: the actor is the
+        // single writer, so every query is serialized.
         let by_number: std::collections::HashMap<i64, TvSeason> =
             tv_season::find_by_show_id(&mut self.conn, show_id.clone())
                 .await?
@@ -208,19 +198,9 @@ impl WriteActor {
 
         Ok(())
     }
-    /// Enrich a TV show AND its full season → episode subtree (phase-3 path).
-    ///
-    /// In ONE write-actor transaction (the caller batches commands in a txn):
-    ///   * updates `tv_shows` with the extended fields,
-    ///   * upserts each season's provider ids + returns a season count,
-    ///   * matches each embedded episode to a local present file by
-    ///     `(season_number, episode_number)` and upserts `media_metadata`
-    ///     (NFO/override-preserving: only when absent/fallback/needs_review),
-    ///   * records provider ids for the show + each written episode,
-    ///   * persists trailers into `media_item_trailers`.
-    ///
-    /// The write-SQL lives here inside `write_actor.rs` (the grep guard allows
-    /// writes only in this file / `activity_feed`).
+    /// Enrich a show and its full season → episode subtree in the actor's
+    /// transaction, preserving NFO/overrides and matching episodes by
+    /// `(season_number, episode_number)`.
     pub(super) async fn execute_enrich_show_full(
         &mut self,
         show_id: ShowId,
@@ -231,7 +211,6 @@ impl WriteActor {
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
         let mut result = EnrichShowFullResult::default();
 
-        // 1. Show row (extended columns + provider id + provider).
         let backdrop_url = Self::best_backdrop_url(&metadata.images);
         self.execute_generic_update(
             TableName::TvShows,
@@ -256,10 +235,6 @@ impl WriteActor {
                 "original_network",
             ],
             &[
-                // NFO-origin metadata carries an empty provider id/name — the
-                // `non_empty` guard stores NULL instead of an empty-string id
-                // (mirrors the item paths; an empty key must never seed the
-                // registry).
                 SqlValue::opt_text(non_empty(metadata.provider_id.as_str())),
                 SqlValue::opt_text(non_empty(metadata.provider.as_str())),
                 SqlValue::opt_text(metadata.poster_url.as_deref()),
@@ -295,7 +270,6 @@ impl WriteActor {
         self.persist_scores(ScoreEntity::Show, show_id.as_str(), metadata)
             .await?;
 
-        // 2. Seasons: update name/poster/overview/year/air_date + record ids.
         let by_number: std::collections::HashMap<i64, TvSeason> =
             tv_season::find_by_show_id(&mut self.conn, show_id.clone())
                 .await?
@@ -304,10 +278,9 @@ impl WriteActor {
                 .collect();
         for s in &metadata.seasons {
             if let Some(season) = by_number.get(&s.season_number) {
-                // Season names must never land NULL: TVDb ships null season
-                // names for many shows, and a NULL name flagged the show as
-                // unresolved forever. Fall back to "Season N" — mirrors the
-                // episode-title "unnamed" marker.
+                // TVDb ships null season names for many shows, and a NULL name
+                // left the show flagged unresolved forever — fall back to
+                // "Season N".
                 let season_name = s
                     .name
                     .as_deref()
@@ -340,8 +313,7 @@ impl WriteActor {
                 .await?;
                 result.seasons_updated += 1;
 
-                // Record the season's provider ids (seasons are first-class:
-                // same registry capture as shows and episodes).
+                // Seasons are first-class: same registry capture as shows.
                 self.insert_entity_provider_ids(
                     "season",
                     season.id.as_str(),
@@ -351,7 +323,6 @@ impl WriteActor {
                 )
                 .await?;
 
-                // Persist the season's own trailers (seasons are first-class).
                 self.insert_trailers(
                     TableName::TvSeasonTrailers,
                     "season_id",
@@ -363,31 +334,20 @@ impl WriteActor {
             }
         }
 
-        // 3. Show provider ids (remote + primary). Direct inserts inside the
-        //    actor (can't re-enter via the repo's write-actor handle).
+        // Direct inserts: the actor can't re-enter its own write handle.
         self.insert_entity_provider_ids(
             "show",
             show_id.as_str(),
             &metadata.provider,
-            // `non_empty` guard: an empty provider id must not seed an
-            // empty-key registry row (mirrors the item paths).
             non_empty(metadata.provider_id.as_str()),
             &metadata.remote_ids,
         )
         .await?;
 
-        // 4. Episodes: match (season_number, episode_number) → media_items row
-        //    in THIS show (falling back to the provider's season-agnostic
-        //    `absolute_number` when the exact pair misses — see below), then
-        //    upsert media_metadata ONLY when absent/fallback/needs_review
-        //    (NFO + overrides preserved).
-        //
-        //    One batched lookup per show, scoped by `ts.show_id`: two shows in
-        //    one library can both have an S1E1, and an unscoped match would
-        //    write one show's episode metadata + provider-id rows onto the
-        //    other's files. The batch is served by tv_seasons(show_id) + the
-        //    (season_id, episode_number) index, so it is O(episodes) — not
-        //    O(library items) per episode.
+        // Scoped to this show: two shows in one library can both have an S1E1,
+        // and an unscoped match would write one show's metadata onto the other's
+        // files. One batched lookup, served by the tv_seasons(show_id) and
+        // (season_id, episode_number) indexes, so it is O(episodes).
         let local_episodes: std::collections::HashMap<(i64, i64), ItemId> = sqlx::query_as(
             "SELECT ts.season_number, mi.episode_number, mi.id \
              FROM media_items mi JOIN tv_seasons ts ON ts.id = mi.season_id \
@@ -404,24 +364,19 @@ impl WriteActor {
         })
         .collect::<Result<_, WriteError>>()?;
 
-        // Exact (season_number, episode_number) → local media_items row. A
-        // provider may number episodes differently from the local files
-        // (season offsets, specials folded into a numbered season,...), so
-        // an exact miss is not always a missing file: TVDb's season-agnostic
-        // `absolute_number` maps onto the 1-based position of the sorted
-        // local episode sequence.
+        // A provider may number episodes differently from the local files (season
+        // offsets, specials folded into a numbered season), so an exact miss is
+        // not always a missing file: TVDb's `absolute_number` maps onto the
+        // 1-based position of the sorted local episode sequence.
         let resolve_local =
             |season: i64, episode: i64| local_episodes.get(&(season, episode)).cloned();
 
-        // Absolute-number fallback, completeness-guarded: the 1-based
-        // position is only trustworthy when every season's local episode
-        // numbers are exactly 1..=max. A gap (e.g. {1,2,4}) would shift every
-        // later position onto the wrong file, so the fallback is disabled
-        // entirely for such shows (they keep the D3 WARN + skip below).
-        // Season 0 (Specials) is excluded from the sequence entirely —
-        // providers' absolute numbering counts regular episodes only, so
-        // including specials would shift every later position by the
-        // specials count and map provider episodes onto the wrong files.
+        // The fallback only runs when every season's local episode numbers are
+        // exactly 1..=max — a gap (e.g. {1,2,4}) would shift later positions onto
+        // the wrong files, so such shows keep the per-episode WARN and skip.
+        // Season 0 (Specials) is excluded because provider absolute numbering
+        // counts regular episodes only, so including them would shift every later
+        // position by the specials count.
         let mut local_keys: Vec<(i64, i64)> = local_episodes
             .keys()
             .copied()
@@ -440,9 +395,7 @@ impl WriteActor {
             })
         };
         let resolve_absolute = |ep: &ProviderEpisode| -> Option<ItemId> {
-            // 0/None means the provider shipped no absolute number; season 0
-            // (specials) episodes are never resolved through the absolute
-            // sequence (it excludes them).
+            // No absolute number, or a special, means no fallback.
             let n = ep.absolute_number?;
             if n < 1 || ep.season_number < 1 {
                 return None;
@@ -452,9 +405,8 @@ impl WriteActor {
             }
             let (season, episode) = (ep.season_number, ep.episode_number);
             let (local_season, local_episode) = *local_keys.get(n as usize - 1)?;
-            // Only a real renumbering counts: the same-numbered pair is the
-            // exact-match path (already missed above), so a same pair here
-            // would be an index artifact.
+            // Only a real renumbering counts: a same-numbered pair means the exact
+            // match already missed, so it would be an index artifact.
             if (local_season, local_episode) == (season, episode) {
                 return None;
             }
@@ -473,9 +425,8 @@ impl WriteActor {
                 let Some(item_id) = resolve_local(ep.season_number, ep.episode_number)
                     .or_else(|| resolve_absolute(ep))
                 else {
-                    // D3: no local file for this provider episode — skip with a
-                    // WARN so a provider/library mismatch is visible instead of
-                    // a silent gap in the episode grid.
+                    // Warn rather than skip silently, so a provider/library
+                    // mismatch shows up instead of a gap in the episode grid.
                     tracing::warn!(
                         season = ep.season_number,
                         episode = ep.episode_number,
@@ -494,8 +445,8 @@ impl WriteActor {
                     result.episodes_written += 1;
                 }
 
-                // Episode ratings feed the same score registry as movies and
-                // shows — the episode's own vote sample, no attention signal.
+                // Episode ratings use the episode's own vote sample, not an
+                // attention signal.
                 let episode_scores = ProviderMetadata {
                     provider: metadata.provider.clone(),
                     vote_average: ep.vote_average,
@@ -505,7 +456,6 @@ impl WriteActor {
                 self.persist_scores(ScoreEntity::Episode, item_id.as_str(), &episode_scores)
                     .await?;
 
-                // Record episode provider ids (provider_id + any remote ids).
                 self.insert_entity_provider_ids(
                     "episode",
                     item_id.as_str(),
@@ -515,22 +465,18 @@ impl WriteActor {
                 )
                 .await?;
 
-                // Show-level genres + companies attach to every episode
-                // (convention: join tables live at the media_item_id
-                // level, so a show's tags are duplicated across its episodes —
-                // that is how genre/person browse derives show membership).
-                // The show's own `characters[]`/`credits` cast+crew are a
-                // recorded deferral: no show-level cast/crew join
-                // tables exist yet, so the mappers' harvest is not persisted
-                // (re-derivable from the episode tags; not silently dropped).
+                // Join tables live at the media_item_id level, so a show's
+                // genres/companies are duplicated onto every episode — that is how
+                // genre browse derives show membership. Show-level cast/crew joins
+                // don't exist yet, so that harvest is re-derivable from the
+                // episode tags rather than persisted.
                 self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
                     .await?;
                 self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
                     .await?;
 
-                // The episode's still is an artwork variant too —
-                // one row per still, idempotent on (item, kind, url), so the
-                // image cache can serve episode stills (Next-Up backdrops).
+                // Stills are artwork variants too — one idempotent row per
+                // (item, kind, url) so the image cache can serve Next-Up backdrops.
                 if let Some(still) = ep.still_url.as_deref().filter(|s| !s.is_empty()) {
                     let still_image = ProviderImage::new(still, "still");
                     self.insert_images(
@@ -545,10 +491,8 @@ impl WriteActor {
             }
         }
 
-        // Reverse-direction completeness: local episode files the
-        // provider's episode list doesn't cover keep their metadata NULL
-        // silently — count and warn once per show (mirrors the per-episode D3
-        // warn for provider episodes without a local file).
+        // Local files the provider's episode list doesn't cover keep NULL
+        // metadata silently, so count and warn once per show.
         let covered: std::collections::HashSet<(i64, i64)> = metadata
             .seasons
             .iter()
@@ -570,10 +514,8 @@ impl WriteActor {
             );
         }
 
-        // 5. Show-level trailers → `tv_show_trailers` (multi-value, keyed by
-        //    show). `media_item_trailers` is per-media-item (movies + episode
-        //    files); a show-level trailer has no natural item key, so it gets
-        //    its own table keyed by `tv_shows.id`.
+        // `media_item_trailers` is per media item; a show-level trailer has no
+        // natural item key, so it gets its own table keyed by `tv_shows.id`.
         self.insert_trailers(
             TableName::TvShowTrailers,
             "show_id",
@@ -583,8 +525,7 @@ impl WriteActor {
         )
         .await?;
 
-        // 6. Show-level artwork variants — poster + backdrop rows
-        //    keyed by `tv_shows.id`, same single-statement upsert shape.
+        // Show-level artwork variants, keyed by `tv_shows.id`.
         self.insert_images(
             TableName::TvShowImages,
             "show_id",
@@ -596,16 +537,14 @@ impl WriteActor {
 
         Ok(result)
     }
-    /// Upsert a single episode's `media_metadata` row, but ONLY when the
-    /// existing row is absent / `provider='fallback'` / `needs_review=1` — never
-    /// clobber a verified/NFO row or a user override. Returns `true` when a row
-    /// was written, `false` when the existing row was preserved.
+    /// Upsert an episode's metadata only when the row is absent,
+    /// `provider='fallback'`, or `needs_review=1` — never clobber a verified/NFO
+    /// row or a user override.
     ///
-    /// One statement: fresh insert when no row exists; on conflict the `WHERE`
-    /// guard preserves verified/NFO rows (update skipped, `rows_affected ==
-    /// 0`). The existing row's id is never replaced (overrides keep pointing at
-    /// it), and `needs_review` is cleared on write — definitive show-tree data
-    /// never needs review.
+    /// One statement: the conflict guard's `WHERE` makes a preserved row report 0
+    /// rows affected, the existing row id is never replaced (overrides keep
+    /// pointing at it), and `needs_review` is cleared on write because definitive
+    /// show-tree data never needs review.
     pub(super) async fn upsert_episode_metadata_guarded(
         conn: &mut SqliteConnection,
         item_id: &str,
@@ -615,13 +554,11 @@ impl WriteActor {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
-        // Providers routinely ship unnamed episodes for non-English series
-        // (TVDb `name` is null for many Arabic/Asian shows). The empty title
-        // is the canonical "unnamed" marker: the DTO maps it to a null
-        // `title` and the UI renders the localized "Episode N" label from
-        // `episode_number` — never bake an English display string into the DB
-        // (stored titles are content, not chrome; a hardcoded "Episode N"
-        // would not follow the UI's locale).
+        // Providers routinely ship unnamed episodes for non-English series (TVDb
+        // `name` is null for many Arabic/Asian shows). The empty title is the
+        // canonical "unnamed" marker: the DTO maps it to a null `title` and the UI
+        // renders a localized "Episode N", so never bake an English display string
+        // into the DB.
 
         let r = sqlx::query(
             "INSERT INTO media_metadata \
@@ -655,9 +592,8 @@ impl WriteActor {
         .bind(ep.absolute_number)
         .bind(ep.finale_type.as_deref())
         .bind(ep.production_code.as_deref())
-        // `episode_type` is the provider's raw label (TMDb `episode_type`,
-        // falling back to TVDb `finale_type`) — NULL when neither supplies one
-        // (never fabricate a value the provider didn't return).
+        // Provider's raw label (TMDb `episode_type`, else TVDb `finale_type`);
+        // NULL when neither supplies one — never fabricate a value.
         .bind(ep.episode_type.as_deref().or(ep.finale_type.as_deref()))
         .bind(false)
         .bind(now)
@@ -666,12 +602,9 @@ impl WriteActor {
         .await?;
         Ok(r.rows_affected() > 0)
     }
-    /// Enrich a single movie/music/episode item with the FULL provider metadata
-    /// set: upsert `media_metadata` with the
-    /// extended fields, record provider ids, and persist trailers.
-    ///
-    /// Runs inside the actor's single-connection transaction like every other
-    /// handler — all writes stay in `write_actor.rs` (verify.sh grep guard).
+    /// Enrich one movie/music item with the full provider payload: extended
+    /// metadata, provider ids, trailers and the genre/cast/crew joins, so it is a
+    /// drop-in superset of the classic path.
     pub(super) async fn execute_enrich_item_full(
         &mut self,
         item_id: ItemId,
@@ -683,22 +616,18 @@ impl WriteActor {
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
         let mut result = EnrichItemFullResult::default();
 
-        // Registry entity type from the library type (resolved by the service):
-        // the provider_ids CHECK allows 'movie' | 'episode' (a lone TV episode);
-        // music has no registry entity, so its provider ids are skipped.
+        // Registry entity type: `provider_ids` CHECK allows 'movie' | 'episode';
+        // music has no registry entity, so its ids are skipped.
         let entity_type: Option<&'static str> = match library_type {
             LibraryType::Movie => Some("movie"),
             LibraryType::Tv => Some("episode"),
             _ => None,
         };
 
-        // 1. Upsert `media_metadata` for the item, merging provider values over
-        //    the existing row's nullable extended fields. `ON CONFLICT` on the
-        //    standard columns preserves identity; `metadata_overrides` (user
-        //    edits) are a separate table and are never touched here. The
-        //    `DO UPDATE... WHERE` guard (M7) mirrors `upsert_episode_metadata_guarded`:
-        //    a row is only refreshed when it is absent (plain INSERT), flagged
-        //    `needs_review`, or a `fallback` title — never clobber a verified row.
+        // `ON CONFLICT` preserves identity, and `metadata_overrides` (user edits)
+        // is a separate table that is never touched here. The `WHERE` guard limits
+        // refresh to absent/`needs_review`/`fallback` rows, so a verified title is
+        // never clobbered.
         let backdrop_url = Self::best_backdrop_url(&metadata.images);
         sqlx::query(
             "INSERT INTO media_metadata \
@@ -730,8 +659,6 @@ impl WriteActor {
         .bind(metadata.overview.as_deref())
         .bind(metadata.poster_url.as_deref())
         .bind(backdrop_url.as_deref())
-        // NFO-derived metadata carries an empty provider id/name — store NULL
-        // rather than a misleading "".
         .bind(non_empty(metadata.provider_id.as_str()))
         .bind(non_empty(metadata.provider.as_str()))
         .bind(metadata.release_date.as_deref())
@@ -742,9 +669,8 @@ impl WriteActor {
         .bind(mariner_types::iso_date_to_epoch(
             metadata.release_date.as_deref(),
         )) // air_date ≈ release date.
-        // A movie's still_url is meaningless (backdrops live in backdrop_url)
-        // and lone episodes have no still on this path — keep it NULL
-        //
+        // A movie's still is meaningless (backdrops live in backdrop_url) and
+        // this path has no episode still — keep it NULL.
         .bind(None::<&str>)
         .bind(metadata.tagline.as_deref())
         .bind(metadata.budget)
@@ -758,8 +684,8 @@ impl WriteActor {
         .await?;
         result.items_written = 1;
 
-        // 1b. Artwork variants — poster + backdrop rows, idempotent
-        //     on (media_item_id, kind, url). Cache state is untouched here.
+        // Artwork variants, idempotent on (media_item_id, kind, url); cache state
+        // is untouched here.
         self.insert_images(
             TableName::MediaItemImages,
             "media_item_id",
@@ -769,10 +695,8 @@ impl WriteActor {
         )
         .await?;
 
-        // 2. Record provider ids (primary + any cross-provider remote ids).
-        //    Music items have no registry entity (provider_ids CHECK), so they
-        //    skip this step entirely. NFO metadata has no provider id — nothing
-        //    to seed.
+        // Music items have no registry entity (provider_ids CHECK), so they skip
+        // this entirely.
         if let Some(entity_type) = entity_type {
             self.insert_entity_provider_ids(
                 entity_type,
@@ -784,7 +708,6 @@ impl WriteActor {
             .await?;
         }
 
-        // 3. Trailers are first-class for movies/shows — persist them.
         self.insert_trailers(
             TableName::MediaItemTrailers,
             "media_item_id",
@@ -794,9 +717,8 @@ impl WriteActor {
         )
         .await?;
 
-        // 4. Genre / cast / crew joins — same enrichment writes as the classic
-        //    item path so `EnrichItemFull` is a drop-in superset (no data left
-        //    behind when movie libraries route through it).
+        // Same joins as the classic item path, so `EnrichItemFull` is a drop-in
+        // superset (nothing is left behind when movie libraries route through it).
         self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
             .await?;
         self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
@@ -814,10 +736,9 @@ impl WriteActor {
 
         Ok(result)
     }
-    /// Insert an entity's own provider id + remote ids into `provider_ids`.
     /// `entity_type` must be one of the registry CHECK values ('movie' | 'show'
-    /// | 'season' | 'episode' | 'person' | 'genre' | 'company'). Direct actor
-    /// writes — can't re-enter via the repo's write-actor handle.
+    /// | 'season' | 'episode' | 'person' | 'genre' | 'company'). Direct write —
+    /// the actor can't re-enter its own handle.
     pub(super) async fn insert_entity_provider_ids(
         &mut self,
         entity_type: &str,
@@ -826,10 +747,9 @@ impl WriteActor {
         provider_key: Option<&str>,
         remote_ids: &[ProviderRemoteId],
     ) -> Result<(), WriteError> {
-        // Collect every (provider, key) pair — the entity's own canonical key
-        // plus each remote id — and write them in ONE multi-row upsert. This
-        // runs per show/season/episode/person on the single serial writer, so
-        // the per-row form would cost one statement + one clock read per id.
+        // One multi-row upsert: this runs per show/season/episode/person on the
+        // single serial writer, where the per-row form would cost one statement
+        // and one clock read per id.
         let mut rows: Vec<(&str, &str)> = Vec::with_capacity(remote_ids.len() + 1);
         if let Some(key) = provider_key {
             rows.push((provider, key));
@@ -850,9 +770,9 @@ impl WriteActor {
             b.push_bind(ProviderIdRowId::new().to_string())
                 .push_bind(entity_type)
                 .push_bind(entity_id)
-                // Provider SOURCE names are normalized to lowercase at the
-                // registry boundary (TVDb "IMDB" vs TMDb "imdb" — D2); keys
-                // are NOT normalized (EIDR ids are case-significant).
+                // Provider names are lowercased at the registry boundary (TVDb
+                // "IMDB" vs TMDb "imdb"); keys are not, because EIDR ids are
+                // case-significant.
                 .push_bind(provider.to_ascii_lowercase())
                 .push_bind(key)
                 .push_bind(now)

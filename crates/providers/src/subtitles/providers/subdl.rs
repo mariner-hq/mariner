@@ -1,14 +1,10 @@
-//! SubDL provider.
+//! SubDL provider. Shape from the official docs (<https://subdl.com/api-doc>):
+//! `GET {base}/subtitles` with `api_key` plus a search term, `type=movie|tv`,
+//! season/episode for episodes, and `unpack=1` for individual files in season
+//! packs. Downloads come from `dl.subdl.com` as raw paths or single-file ZIPs.
 //!
-//! Request/response shape from the official SubDL API docs
-//! (<https://subdl.com/api-doc>): `GET {base}/subtitles` with `api_key` plus a
-//! search term (`imdb_id`/`tmdb_id`/`film_name`), `type=movie|tv`, and
-//! `season_number`/`episode_number` for episodes; `unpack=1` returns the
-//! individual files inside season packs. Downloads come from `dl.subdl.com`
-//! (raw file paths when unpacked, otherwise a single-file ZIP).
-//!
-//! Free keys are limited to 2,000 requests/day (docs); the pace below is
-//! deliberately conservative.
+//! Free keys allow 2,000 requests/day, so the pace below is deliberately
+//! conservative.
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -20,13 +16,10 @@ use super::archive::first_file_from_zip;
 use crate::http_client::{HttpClient, build_http_client, build_untrusted_download_client};
 use crate::traits::RateLimit;
 
-/// Default SubDL REST base URL.
 const DEFAULT_BASE_URL: &str = "https://api.subdl.com/api/v1";
 
-/// SubDL download host (raw files and ZIPs).
 const DOWNLOAD_BASE_URL: &str = "https://dl.subdl.com";
 
-/// SubDL provider.
 #[derive(Clone)]
 pub struct SubdlProvider {
     client: HttpClient,
@@ -38,7 +31,6 @@ pub struct SubdlProvider {
 }
 
 impl SubdlProvider {
-    /// Build a provider with the default base URL.
     pub fn new(api_key: impl Into<String>) -> Result<Self, SubtitleProviderError> {
         Ok(Self {
             client: build_http_client()
@@ -52,14 +44,13 @@ impl SubdlProvider {
         })
     }
 
-    /// Override the REST base URL (tests / compatible endpoints).
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into().trim_end_matches('/').to_owned();
         self
     }
 
-    /// Override the download host (tests only — production uses SubDL's fixed
-    /// `dl.subdl.com`; only the REST base is operator-configurable).
+    /// Override the download host for tests only; production uses the fixed
+    /// `dl.subdl.com` and only the REST base is operator-configurable.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn with_download_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.download_base_url = base_url.into().trim_end_matches('/').to_owned();
@@ -95,8 +86,7 @@ impl SubtitleProvider for SubdlProvider {
             .query(&[("api_key", self.api_key.as_str())])
             .query(&[("unpack", "1")])
             // `hi=1` includes the hearing-impaired flag and `releases=1` the
-            // release list — without them SubDL omits the SDH tag (the API
-            // docs gate both behind these flags).
+            // release list; without them SubDL omits the SDH tag.
             .query(&[("hi", "1")])
             .query(&[("releases", "1")])
             .query(&[("type", if is_episode { "tv" } else { "movie" })]);
@@ -109,7 +99,7 @@ impl SubtitleProvider for SubdlProvider {
                 .join(",");
             req = req.query(&[("languages", languages)]);
         }
-        // Prefer ids (the show id for an episode) over free text.
+        // Ids win over free text; for an episode the id is the show's.
         if let Some(v) = &query.imdb_id {
             req = req.query(&[("imdb_id", v.as_str())]);
         } else if let Some(v) = &query.tmdb_id {
@@ -165,9 +155,9 @@ impl SubtitleProvider for SubdlProvider {
         &self,
         candidate: &SubtitleCandidate,
     ) -> Result<Vec<u8>, SubtitleProviderError> {
-        // `provider_file_id` is a relative download path served by SubDL. It is
-        // validated to stay under `/subtitle/` so the request can only ever hit
-        // the fixed download host (SSRF-safe: the host is not caller-supplied).
+        // `provider_file_id` is a relative download path; requiring it under
+        // `/subtitle/` and free of `..` keeps the request on the fixed host, which
+        // is what makes this SSRF-safe.
         let path = candidate.provider_file_id.as_str();
         if !path.starts_with("/subtitle/") || path.contains("..") {
             return Err(SubtitleProviderError::ProviderFailure(
@@ -190,7 +180,7 @@ impl SubtitleProvider for SubdlProvider {
         }
         let bytes = super::body::read_capped(info, super::body::MAX_SUBTITLE_BYTES).await?;
         if path.to_ascii_lowercase().ends_with(".zip") {
-            // Inflate on the blocking pool — the ZIP body is CPU-bound.
+            // Inflate on the blocking pool; the ZIP body is CPU-bound.
             tokio::task::spawn_blocking(move || first_file_from_zip(&bytes))
                 .await
                 .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?
@@ -202,9 +192,8 @@ impl SubtitleProvider for SubdlProvider {
 }
 
 fn map_reqwest(e: reqwest::Error) -> SubtitleProviderError {
-    // `without_url` drops the request URL from the error's Display — the SubDL
-    // key rides as the `api_key` query param, so an un-redacted transport error
-    // would put the shared secret into the error string (and onward to logs).
+    // `without_url` drops the query from the error Display: the SubDL key rides as
+    // the `api_key` param, so an un-redacted transport error would leak it to logs.
     SubtitleProviderError::ProviderFailure(e.without_url().to_string())
 }
 

@@ -1,21 +1,13 @@
-//! WriteActor handlers — provider artwork and trailers.
-//!
-//! The provider-returned secondary assets: image variants, trailers, and the
-//! backdrop-selection helper. These write the per-owner asset tables (their
-//! column shapes match; only the owner key column differs) and are the only
-//! writer of those tables. Kept apart from the metadata/enrichment handlers so
-//! the enrichment orchestration does not also own artwork assembly.
+//! Provider-returned artwork and trailers: the only writer of the per-owner asset
+//! tables, which share one column shape and differ only by the owner key.
 
 use super::*;
 
 impl WriteActor {
-    /// Upsert provider-returned trailers into one of the three trailer tables
-    /// (`media_item_trailers` / `tv_show_trailers` / `tv_season_trailers`) —
-    /// they share one column shape; only the owner key column differs. All
-    /// entries go in ONE multi-row upsert (conflict on
-    /// `(owner, provider, provider_key)`), so a show's whole trailer set is a
-    /// single statement on the serial writer rather than one per trailer (M3).
-    /// `runtime` has no storage column (dropped).
+    /// Upsert trailers into one of the three owner-keyed trailer tables, all
+    /// entries in one multi-row upsert (conflict on
+    /// `(owner, provider, provider_key)`) rather than one statement per trailer
+    /// on the serial writer. `runtime` has no storage column.
     pub(super) async fn insert_trailers(
         &mut self,
         table: TableName,
@@ -71,14 +63,10 @@ impl WriteActor {
         Ok(())
     }
 
-    /// Upsert provider-returned image variants into one of the image tables
-    /// (`media_item_images` / `tv_show_images` / `tv_season_images` /
-    /// `people_images`) — they share one column shape; only the owner key
-    /// column differs. All entries go in ONE multi-row upsert
-    /// (conflict on `(owner, kind, url)`), so a whole artwork set is a single
-    /// statement on the serial writer. Cache state (`content_type` /
-    /// `cached_at` / `cached_size`) is deliberately NOT touched here — it
-    /// belongs to the image-cache lifecycle, not enrichment.
+    /// Upsert image variants into one of the four owner-keyed image tables, all
+    /// entries in one multi-row upsert (conflict on `(owner, kind, url)`). Cache
+    /// columns (`content_type`/`cached_at`/`cached_size`) are deliberately
+    /// untouched: they belong to the image-cache lifecycle, not enrichment.
     pub(super) async fn insert_images(
         &mut self,
         table: TableName,
@@ -95,9 +83,8 @@ impl WriteActor {
             .await
     }
 
-    /// The multi-owner form of [`Self::insert_images`]: each row carries its
-    /// own owner id. People headshots need this — one `people_images` row per
-    /// distinct person, all in one statement.
+    /// Multi-owner form: each row carries its own owner id, needed for one
+    /// `people_images` row per person in a single statement.
     pub(super) async fn insert_images_per_owner(
         &mut self,
         table: TableName,
@@ -131,9 +118,8 @@ impl WriteActor {
                 .push_bind(now)
                 .push_bind(now);
         });
-        // `sort = excluded.sort` re-enumerates the provider order on every
-        // harvest — fine today (sort carries no user meaning yet); revisit if
-        // it ever becomes a user preference.
+        // `sort` is re-enumerated from provider order on every harvest — fine
+        // while it carries no user meaning; revisit if it becomes a preference.
         qb.push(format!(
             " ON CONFLICT({owner_column}, kind, url) \
              DO UPDATE SET provider = excluded.provider, \
@@ -145,9 +131,8 @@ impl WriteActor {
         Ok(())
     }
 
-    /// The best backdrop variant from a provider's image list — highest
-    /// scored, then highest-resolution "backdrop". The poster URL is
-    /// written to `poster_url` separately and stays the universal fallback.
+    /// Highest-scored backdrop, then highest-resolution; the poster URL is
+    /// written separately and stays the universal fallback.
     pub(super) fn best_backdrop_url(images: &[ProviderImage]) -> Option<String> {
         images
             .iter()

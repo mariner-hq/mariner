@@ -1,13 +1,9 @@
 use crate::models::error::ModelError;
 use crate::{ItemId, MediaMetadataId};
 
-/// Provider-sourced metadata for a media item.
-/// One row per media item — original provider values are never overwritten;
-/// manual edits go into `metadata_overrides`.
-///
-/// This is a DB row snapshot (produced by `sqlx::FromRow`), so its fields stay
-/// public for reading; [`MediaMetadata::builder`] provides the canonical
-/// construction path and rejects an empty title.
+/// Provider-sourced metadata for a media item; one row per item. Provider values
+/// are never overwritten — manual edits go into `metadata_overrides` — and the
+/// builder is the canonical constructor (it rejects an empty title).
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MediaMetadata {
     pub id: MediaMetadataId,
@@ -17,7 +13,7 @@ pub struct MediaMetadata {
     pub runtime: Option<i64>,
     pub overview: Option<String>,
     pub poster_url: Option<String>,
-    /// Landscape artwork (movies) — the poster stays the universal fallback.
+    /// Landscape artwork (movies); the poster stays the universal fallback.
     pub backdrop_url: Option<String>,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
@@ -26,24 +22,15 @@ pub struct MediaMetadata {
     pub vote_count: Option<i64>,
     /// Free-text content rating (e.g. "PG-13", "TV-MA") — stored verbatim.
     pub content_rating: Option<String>,
-    /// Whether this metadata was auto-selected from ambiguous search results
-    /// (needs human review).
+    /// Whether this metadata was auto-selected from ambiguous results.
     pub needs_review: bool,
-    /// Movie tagline (movie-only).
     pub tagline: Option<String>,
-    /// Broadcast/release status ("Released", "In Production", …).
     pub status: Option<String>,
-    /// Original language (BCP 47-ish code, e.g. "en").
     pub original_language: Option<String>,
-    /// Country of origin.
     pub original_country: Option<String>,
-    /// Movie budget in USD (movie-only).
     pub budget: Option<i64>,
-    /// Movie revenue in USD (movie-only).
     pub revenue: Option<i64>,
-    /// Normalized Mariner quality score (0–100) aggregated across providers.
     pub mariner_score: Option<f64>,
-    /// Normalized Mariner attention score (0–100) aggregated across providers.
     pub mariner_popularity: Option<f64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -56,11 +43,9 @@ impl MediaMetadata {
     }
 }
 
-/// Builder for [`MediaMetadata`].
-///
-/// Required fields (`id`, `media_item_id`, `title`, `created_at`, `updated_at`)
-/// must be set before [`build`](Self::build) succeeds; the provider-sourced
-/// optional fields default to `None`. `title` must not be empty.
+/// Builder for [`MediaMetadata`]: the required fields (`id`, `media_item_id`,
+/// `title`, `created_at`, `updated_at`) must be set and `title` must be non-empty;
+/// provider-sourced fields default to `None`.
 #[derive(Debug, Clone, Default)]
 pub struct MediaMetadataBuilder {
     id: Option<MediaMetadataId>,
@@ -238,12 +223,8 @@ impl MediaMetadataBuilder {
     }
 }
 
-/// Fields needed to create a new metadata row.
-///
-/// Fields are private and the only construction path is
-/// [`NewMediaMetadata::builder`], which requires every non-optional field and
-/// rejects an empty `title`. The repository layer reads fields through the
-/// `pub` accessors below.
+/// Fields needed to create a new metadata row. Private fields force the builder,
+/// which requires every non-optional field and rejects an empty title.
 // Used by test_support (test-utils) and the api crate's tests.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 #[derive(Debug, Clone)]
@@ -266,8 +247,6 @@ pub struct NewMediaMetadata {
     updated_at: i64,
 }
 
-// Accessors are consumed by test_support::insert_media_metadata (test-utils)
-// when binding INSERT parameters.
 // Used by test_support (test-utils) and the api crate's tests.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 impl NewMediaMetadata {
@@ -326,11 +305,8 @@ impl NewMediaMetadata {
     }
 }
 
-/// Builder for [`NewMediaMetadata`].
-///
-/// Required fields (`media_item_id`, `title`, `created_at`, `updated_at`) must
-/// be set before [`build`](Self::build) succeeds; the provider-sourced optional
-/// fields default to `None`. `title` must not be empty.
+/// Builder for [`NewMediaMetadata`]: the required fields must be set and `title`
+/// must be non-empty; provider-sourced fields default to `None`.
 #[derive(Debug, Clone, Default)]
 pub struct NewMediaMetadataBuilder {
     media_item_id: Option<ItemId>,
@@ -453,7 +429,6 @@ impl NewMediaMetadataBuilder {
     }
 }
 
-/// Fields that can be updated on an existing metadata row.
 #[derive(Debug, Clone)]
 pub struct UpdateMediaMetadata {
     pub media_item_id: ItemId,

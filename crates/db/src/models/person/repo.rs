@@ -10,7 +10,6 @@ use crate::{ItemId, LibraryId, PersonId, SeasonId, ShowId};
 use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
-/// Find a person by their id.
 pub async fn find_by_id(pool: &SqlitePool, id: PersonId) -> Result<Person, ModelError> {
     sqlx::query_as::<_, Person>(
         "SELECT id, name, provider_id, headshot_url, created_at, updated_at \
@@ -23,7 +22,6 @@ pub async fn find_by_id(pool: &SqlitePool, id: PersonId) -> Result<Person, Model
     .ok_or_else(|| ModelError::PersonNotFound(id.to_string()))
 }
 
-/// List all people ordered by name.
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Person>, ModelError> {
     sqlx::query_as::<_, Person>(
@@ -35,13 +33,8 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Person>, ModelError> {
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// A person row paired with their visible credit count (distinct titles), the
-/// row shape returned by [`search_by_name_like`] and
-/// [`find_paginated_by_credit_count`].
-///
-/// sqlx cannot derive a `(Person, i64)` tuple decode (the struct implements
-/// `FromRow` but not `Decode`), so the query decodes into this and the caller
-/// maps it to the public `(Person, i64)` shape.
+/// Row shape for the people queries: sqlx cannot decode a `(Person, i64)`
+/// tuple, so the query lands here and the caller maps it to that shape.
 #[derive(Debug, sqlx::FromRow)]
 struct PersonWithCredits {
     id: PersonId,
@@ -66,16 +59,10 @@ impl PersonWithCredits {
     }
 }
 
-/// Find people whose name contains the query, each paired with their visible
-/// credit count (distinct titles), ordered by credits DESC then name ASC,
-/// capped — the search page's people section. SQLite LIKE is case-insensitive
-/// for ASCII.
-///
-/// `restriction` and `allowed` scope both the count and the people returned:
-/// a person with no credit the viewer may see is omitted. Credits come from
-/// the shared CTE ([`push_visible_credits_cte`]), so this surface, the people
-/// list, and the person detail all report the same number as the credits
-/// listing.
+/// People whose name contains `query` (LIKE is ASCII case-insensitive), each
+/// with their visible credit count, ordered credits DESC then name and capped.
+/// `restriction` and `allowed` scope the count and the rows alike, so a person
+/// with no visible credit is omitted.
 pub async fn search_by_name_like(
     pool: &SqlitePool,
     query: &str,
@@ -110,14 +97,13 @@ pub async fn search_by_name_like(
         .collect())
 }
 
-/// List people in the requested order, each with their count of distinct
-/// visible titles (non-episode items + TV shows, episodes rolled up into their
-/// show). People with no visible credit are excluded, so the list never
-/// surfaces a name whose content the viewer cannot open.
+/// People in the requested order with their distinct visible title count;
+/// creditless people are excluded, so the list never surfaces a name whose
+/// content the viewer cannot open.
 ///
-/// `roles` narrows the people to those holding at least one matching **visible**
-/// credit — the literal `actor` matches any cast credit, anything else matches a
-/// crew job case-insensitively (an empty slice is no role filter).
+/// `roles` narrows to people holding at least one matching **visible** credit —
+/// `actor` matches any cast credit, anything else a crew job
+/// case-insensitively (an empty slice is no filter).
 pub async fn find_paginated_by_credit_count(
     pool: &SqlitePool,
     offset: i64,
@@ -158,8 +144,8 @@ pub async fn find_paginated_by_credit_count(
         .collect())
 }
 
-/// Count people with at least one credit the viewer may see — the people
-/// list's pagination total. Mirrors [`find_paginated_by_credit_count`].
+/// Count people with at least one visible credit — the people list's
+/// pagination total; mirrors [`find_paginated_by_credit_count`].
 pub async fn count_people_with_credits(
     pool: &SqlitePool,
     restriction: Option<&ContentRestriction>,
@@ -180,14 +166,12 @@ pub async fn count_people_with_credits(
     Ok(row.0)
 }
 
-/// Narrow the people rows to those holding at least one matching credit **the
-/// viewer may see**.
+/// Narrow to people holding at least one matching credit the viewer may see:
+/// `actor` matches any cast credit, every other value a crew job
+/// case-insensitively, and an empty slice is no filter.
 ///
-/// `actor` matches any cast credit; every other value matches a crew job
-/// case-insensitively. An empty slice is no filter. The predicate reads
-/// `visible_credits`, not the raw cast/crew tables, so a role held only on an
-/// ungranted or above-ceiling title never matches — the filter cannot reveal
-/// a credit the viewer is not allowed to open.
+/// It reads `visible_credits` rather than the raw tables, so a role held only on
+/// an ungranted or over-ceiling title never matches.
 fn push_role_filter(b: &mut QueryBuilder<Sqlite>, roles: &[String]) {
     let wants_actor = roles.iter().any(|role| role.eq_ignore_ascii_case("actor"));
     let jobs: Vec<&str> = roles
@@ -226,12 +210,9 @@ fn push_role_filter(b: &mut QueryBuilder<Sqlite>, roles: &[String]) {
     b.push("))");
 }
 
-/// Count a person's distinct visible titles (non-episode items + TV shows,
-/// episodes rolled up into their show).
-///
-/// `0` when the person holds no credit the viewer may see. Equals the
-/// person-credits listing's `total` by construction — both read the same
-/// visible-credit predicate.
+/// A person's distinct visible titles (episodes collapsed into their show);
+/// `0` when they hold no visible credit. Equals the credits listing's `total`
+/// by construction, since both read the same predicate.
 pub async fn count_unique_credits(
     pool: &SqlitePool,
     person_id: PersonId,
@@ -251,12 +232,9 @@ pub async fn count_unique_credits(
     Ok(row.map(|(count,)| count).unwrap_or(0))
 }
 
-/// The ORDER BY clause for a people listing. Credit counts read the shared
-/// `credit_counts` CTE; recency reads `credit_recency` through a correlated
-/// subquery — a join would put the role predicate's `AND` inside a `LEFT JOIN
-///.. ON`, where it stops filtering. Recency is the newest *visible* credit,
-/// so an invisible credit can never reorder the list; SQLite orders NULLs last
-/// under DESC, so never-credited people sink.
+/// The ORDER BY clause for a people listing. Recency reads `credit_recency`
+/// through a correlated subquery because a join would put the role predicate
+/// inside `LEFT JOIN … ON`, where it stops filtering.
 fn order_by(sort: PersonSort) -> &'static str {
     match sort {
         PersonSort::CreditsDesc => "ORDER BY cc.credit_count DESC, p.name ASC",
@@ -270,23 +248,10 @@ fn order_by(sort: PersonSort) -> &'static str {
     }
 }
 
-/// Push the `WITH credits … credit_recency` prefix that scopes every credit a
-/// person holds to the titles the viewer may open.
-///
-/// `visible_credits` is the **only** place the grant (`allowed`) and parental
-/// (`restriction`) filters are applied, and everything downstream reads it:
-///
-/// - `credit_counts(person_id, credit_count)` — distinct visible titles, so a
-///   person who is actor, director, and writer on one title counts once and
-///   episodes collapse into their show;
-/// - `credit_recency(person_id, last_credited_at)` — the newest visible credit
-///   row, so ordering by "recently credited" cannot be influenced by a credit
-///   the viewer cannot see.
-///
-/// `title_id` is the show for an episode credit and the item otherwise (orphan
-/// episodes whose show row is gone are excluded, as before). Ratings are read
-/// from the show for episodes and from the item's metadata otherwise, mirroring
-/// the person-credits listing.
+/// The `WITH credits … credit_recency` prefix that scopes every credit a person
+/// holds to titles the viewer may open: `visible_credits` is the only place the
+/// grant and parental filters are applied, and everything downstream reads it.
+/// `title_id` is the show for an episode credit and the item otherwise.
 fn push_visible_credits_cte(
     builder: &mut QueryBuilder<Sqlite>,
     restriction: Option<&ContentRestriction>,
@@ -323,7 +288,6 @@ fn push_visible_credits_cte(
     );
 }
 
-/// Find a person by name (case-sensitive exact match).
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Person>, ModelError> {
     sqlx::query_as::<_, Person>(
@@ -336,11 +300,9 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Person
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find persons by exact names (case-sensitive, used after normalize_name).
-/// Returns only the persons that exist — missing names are silently omitted.
-///
-/// Retained for tests / diagnostics; the write path reconciles people by
-/// provider id (Phase 7), not by name.
+/// People matching any of the exact (case-sensitive) names; missing names are
+/// silently omitted. Tests and diagnostics only — the write path reconciles
+/// people by provider id, not by name.
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn find_by_names(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
@@ -364,7 +326,8 @@ pub async fn find_by_names(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find all cast roles for a single media item, ordered by billing_order.
+/// Cast rows for one item: billed roles first, extras with no billing order
+/// last.
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn find_cast_for_item(
     pool: &SqlitePool,
@@ -384,7 +347,7 @@ pub async fn find_cast_for_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find all crew roles for a single media item, ordered by job.
+/// Crew rows for one item, ordered by job.
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn find_crew_for_item(
     pool: &SqlitePool,
@@ -404,10 +367,8 @@ pub async fn find_crew_for_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Cast aggregated across every episode of a show — deduped by person and
-/// ordered by episode-appearance count, with distinct character names
-/// comma-joined. Powers the show-detail cast section: the rollup is a read-only
-/// presentation of the episode credits.
+/// Cast rolled up across a show's episodes, deduped by person and ordered by
+/// appearance count.
 pub async fn find_aggregated_cast_for_show(
     pool: &SqlitePool,
     show_id: ShowId,
@@ -429,8 +390,8 @@ pub async fn find_aggregated_cast_for_show(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Crew aggregated across every episode of a show — deduped by (person, job)
-/// and ordered by episode-appearance count. See [`find_aggregated_cast_for_show`].
+/// Crew rolled up across a show's episodes, deduped by (person, job) and
+/// ordered by appearance count.
 pub async fn find_aggregated_crew_for_show(
     pool: &SqlitePool,
     show_id: ShowId,
@@ -451,8 +412,8 @@ pub async fn find_aggregated_crew_for_show(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Cast aggregated across every episode of one season — the season-level
-/// counterpart of [`find_aggregated_cast_for_show`].
+/// Cast rolled up across one season's episodes — a single `WHERE` rather than
+/// the show's season subquery.
 pub async fn find_aggregated_cast_for_season(
     pool: &SqlitePool,
     season_id: SeasonId,
@@ -474,8 +435,7 @@ pub async fn find_aggregated_cast_for_season(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Crew aggregated across every episode of one season — the season-level
-/// counterpart of [`find_aggregated_crew_for_show`].
+/// Crew rolled up across one season's episodes.
 pub async fn find_aggregated_crew_for_season(
     pool: &SqlitePool,
     season_id: SeasonId,
@@ -496,10 +456,8 @@ pub async fn find_aggregated_crew_for_season(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Batch-fetch cast roles for multiple media items in a single JOIN query.
-///
-/// Returns a map from `media_item_id` → `Vec<CastWithPerson>` (ordered by
-/// billing_order). Items with no cast are omitted from the map.
+/// Batch-fetch cast for many items in one query, keyed by item and ordered by
+/// billing order; items with no cast are absent from the map.
 pub async fn find_cast_for_items_batch(
     pool: &SqlitePool,
     media_item_ids: &[ItemId],
@@ -540,10 +498,8 @@ pub async fn find_cast_for_items_batch(
     Ok(map)
 }
 
-/// Batch-fetch crew roles for multiple media items in a single JOIN query.
-///
-/// Returns a map from `media_item_id` → `Vec<CrewWithPerson>` (ordered by
-/// job). Items with no crew are omitted from the map.
+/// Batch-fetch crew for many items in one query, keyed by item and ordered by
+/// job; items with no crew are absent from the map.
 pub async fn find_crew_for_items_batch(
     pool: &SqlitePool,
     media_item_ids: &[ItemId],
@@ -582,11 +538,7 @@ pub async fn find_crew_for_items_batch(
     Ok(map)
 }
 
-/// Delete a person by their id.
-///
-/// Cast and crew credits in `media_item_cast` and `media_item_crew` are
-/// cascade-deleted automatically (ON DELETE CASCADE on the FK). This is
-/// idempotent — deleting a nonexistent person returns `Ok()`.
+/// Delete a person; cast and crew credits cascade via the FK. Idempotent.
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn delete(write_actor: &WriteActorHandle, id: PersonId) -> Result<(), ModelError> {
     write_actor

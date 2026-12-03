@@ -1,13 +1,10 @@
-//!  phase 2A validation tool: run the prototype detector against a
-//! real season of episode files and print the detected intro/credits
-//! intervals for a human eyeball pass.
+//! Corpus validation tool: run the prototype detector against a real season of
+//! episode files and print the detected intro/credits intervals for a human
+//! eyeball pass.
 //!
-//! This is NOT a server binary — it exercises the exact pipeline the worker
-//! pool runs (`analyze_season`): ffmpeg window extraction → per-second
-//! fingerprint → `SimilarityDetector` consensus. It exists so the algorithm
-//! can be validated against a real corpus (plan B.2A) before 2B
-//! productionization. It lives in `mariner-bench` with the other dev
-//! tooling — never part of the shipped server binary.
+//! It exercises the exact pipeline the worker pool runs (`analyze_season`): ffmpeg
+//! window extraction → per-second fingerprint → `SimilarityDetector` consensus.
+//! Dev tooling only — never part of the shipped server binary.
 //!
 //! Usage:
 //! ```text
@@ -15,17 +12,13 @@
 //!     "/home/user/Mariner/tv/Example Title (2014)/Season 01"
 //! ```
 //!
-//! Optional trailing args: `[consensus_ratio] [min_episodes]` (defaults 0.6, 3).
-//! Windows use the same defaults as the server config (`[markers]`).
+//! Optional trailing args: `[consensus_ratio] [min_episodes]` (defaults 0.5, 3);
+//! windows use the same defaults as the server config (`[markers]`).
 //!
-//! Diagnostic mode: `marker_detect --pair <file1> <file2> [window_seconds]`
-//! fingerprints the two files' openings and prints the per-offset match
-//! profile (exact + Hamming-tolerant), to see *why* consensus fails on real
-//! audio before tuning the detector.
-//!
-//! `marker_detect --energy <file1> <file2> [window_seconds]` cross-correlates
-//! the per-second loudness envelopes — an encoding-robust check for whether a
-//! shared intro exists at all.
+//! Diagnostic modes: `--pair <f1> <f2>` prints the per-offset match profile (exact
+//! plus Hamming-tolerant) to see *why* consensus fails on real audio, `--energy`
+//! cross-correlates per-second loudness envelopes, and `--eval` scores a corpus
+//! against ground truth.
 
 use mariner_core::services::markers::{
     CreditsMethod, FfmpegMarkerAnalysisRunner, MarkerAnalysisRunner, fuse_credits, window_pair,
@@ -114,28 +107,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 const MIN_EPISODE_DURATION: f64 = 60.0;
-/// Structural pass defaults — mirrored from the server config (`[markers]`,
-///  four-place sync).
+/// Structural pass defaults, mirrored from the server `[markers]` config.
 const STRUCT_MIN_RUN: f64 = 25.0;
 const STRUCT_END_ANCHOR: f64 = 120.0;
 const STRUCT_SCAN_FPS: f64 = 1.0;
-/// Phase-1 blackdetect existence gate — corpus-validated at 0.90 (2026-09-02;
-/// 0.80 measured and reverted: admits Example Title dark scenes, still misses
-/// real Example Title). Mirrors the server config (`[markers]`).
+/// Blackdetect existence gate. 0.90 was corpus-validated: 0.80 admits dark
+/// narrative scenes and still misses real credits. Mirrors the server config.
 const STRUCT_PIC_TH: f64 = 0.90;
-/// The STRICT threshold for the start-refinement probe — stays at the
-/// pre-two-tier value; the chain is where dark-scene FPs chained in.
+/// Strict threshold for the start-refinement probe: the two-tier chain is where
+/// dark-scene false positives crept in.
 const STRUCT_REFINE_PIC_TH: f64 = 0.90;
 const STRUCT_PIX_TH: f64 = 0.10;
-/// Eval edge tolerances: ±5 s is the player's eligibility window
-/// (`[start−5, end]` intro / `[start−30, end]` credits) — the UX a user
-/// actually feels; ±10 s is the looser corpus eyeball tolerance. The scorer
-/// reports BOTH (architect, 2026-09-01) so a clean-looking corpus can't hide
-/// a pill that lands noticeably early or late.
+/// Eval edge tolerances: ±5 s is the player's eligibility window (what a user
+/// actually feels), ±10 s the looser eyeball tolerance. The scorer reports both so
+/// a clean-looking corpus cannot hide a noticeably early or late pill.
 const EVAL_TOLERANCES: [f64; 2] = [5.0, 10.0];
 
-/// The scan parameters the lab runs with — defaults mirror the server's
-/// `[markers]` config.
+/// The scan parameters the lab runs with; defaults mirror the server config.
 #[derive(Clone, Copy)]
 struct ScanParams {
     consensus_ratio: f64,
@@ -143,8 +131,7 @@ struct ScanParams {
     match_tolerance: u32,
     min_season_coverage: f64,
     /// The agreeing-run floor for audio consensus — the corpus A/B knob.
-    /// Production default 15 (corpus-adopted 2026-09-02 for BB's 16–17 s
-    /// title cards; FP-guard shows clean). Mirrors the detector's
+    /// Production is 15 so 16–17 s title cards are detected; mirrors the detector's
     /// `min_run_len`.
     min_run_len: usize,
 }
@@ -161,9 +148,8 @@ impl Default for ScanParams {
     }
 }
 
-/// One episode's scan outcome — every file that passed the duration gate gets
-/// one, whether it produced signals or was skipped (the reason recorded for
-/// the corpus pass).
+/// One episode's scan outcome — recorded for skipped files too, so the corpus pass
+/// can show why they were dropped.
 struct ScanEpisode {
     label: String,
     duration: f64,
@@ -172,49 +158,42 @@ struct ScanEpisode {
     audio_track_language: Option<String>,
     skip: Option<RejectionReason>,
     extraction_seconds: f64,
-    /// The episode's index in `SeasonScan.signals`/`paths`/`labels` — `None`
-    /// when it was skipped (below floor / extraction failure) and thus has no
-    /// signal row. Signal-indexed data (outcome, fused credits, structural)
-    /// must be read through this, never through the episode index: a skipped
-    /// episode in the middle of a season shifts the two index spaces apart.
+    /// This episode's index in `signals`/`paths`/`labels`, `None` when it was
+    /// skipped. Signal-indexed data (outcome, fused credits, structural) must be
+    /// read through this: a skipped episode shifts the two index spaces apart.
     signal_index: Option<usize>,
 }
 
-/// The structural black-run result for one episode: the accepted (end-anchored)
-/// run in content time, the raw pre-anchor run (diagnostics), and the reason
-/// no run qualified.
+/// The structural black-run result: the accepted (end-anchored) run, the raw
+/// pre-anchor run, and the reason no run qualified.
 struct StructuralScan {
     accepted: Option<(f64, f64)>,
     raw: Option<(f64, f64)>,
     rejection: Option<RejectionReason>,
 }
 
-/// The full per-season scan — the production `analyze_season` pipeline,
-/// mirrored exactly: windows → fingerprint → `SimilarityDetector` consensus →
-/// structural black-run pass → fusion. Shared by the human `main` table and
-/// the `--eval` corpus scorer so the lab always measures what production runs.
+/// The full per-season scan — a mirror of the production `analyze_season`
+/// pipeline (windows → fingerprint → consensus → structural → fusion), shared by
+/// the table printer and the `--eval` scorer so the lab measures what production runs.
 struct SeasonScan {
     files: Vec<PathBuf>,
-    /// The FULL episode list (every file that passed the duration gate,
-    /// skipped or not) — the eval matches ground truth against this.
+    /// Every file that passed the duration gate, skipped or not; `--eval` matches
+    /// ground truth against this.
     episodes: Vec<ScanEpisode>,
-    /// Parallel to `signals` — the file record for each analyzed episode.
+    /// Parallel to `signals`: `(label, duration)` per analyzed episode.
     labels: Vec<(String, f64)>,
     signals: Vec<EpisodeSignals>,
-    /// `None` when below the episode floor (audio consensus skipped; the
-    /// structural pass still runs — D-12).
+    /// `None` below the episode floor: audio consensus is skipped, but the
+    /// structural pass still runs.
     outcome: Option<DetectionOutcome>,
-    /// Per-signal structural results.
     structural: Vec<StructuralScan>,
-    /// Per-signal fused credits (content time + provenance method).
+    /// Per signal: fused credits in content time plus the provenance method.
     fused_credits: Vec<Option<(f64, f64, CreditsMethod)>>,
     structural_or_fused: usize,
     extraction_elapsed: f64,
     detect_elapsed: f64,
 }
 
-/// The production pipeline, end to end — the lab's mirror of
-/// `MarkerAnalysisService::analyze_season`.
 async fn scan_season(
     dir: &Path,
     params: ScanParams,
@@ -239,7 +218,7 @@ async fn scan_season(
     let runner = FfmpegMarkerAnalysisRunner;
     let mut episodes: Vec<ScanEpisode> = Vec::new();
     let mut signals: Vec<EpisodeSignals> = Vec::new();
-    // Parallel to `signals` — labels + paths (the original `main` shape).
+    // Parallel to `signals`: labels and paths.
     let mut labels: Vec<(String, f64)> = Vec::new();
     let mut paths: Vec<PathBuf> = Vec::new();
     let extraction_started = Instant::now();
@@ -270,8 +249,7 @@ async fn scan_season(
             episodes.push(ep);
             continue;
         }
-        // Computed as a pair — independent floors overlap on short episodes
-        // (same code path as the worker, B.9.5 follow-up).
+        // Computed as a pair: independent floors overlap on short episodes.
         let (intro_window, credits_window) = window_pair(
             duration,
             INTRO_CAP_SECONDS,
@@ -280,8 +258,7 @@ async fn scan_season(
             WINDOW_FRACTION,
         );
 
-        // Per-episode extraction failures degrade to non-voting (D-7) — the
-        // same policy the worker uses.
+        // An extraction failure makes the episode non-voting, as in the worker.
         let opening = match runner
             .extract_window(path, 0.0, intro_window, track_index)
             .await
@@ -314,9 +291,8 @@ async fn scan_season(
             }
         };
         ep.extraction_seconds = ep_started.elapsed().as_secs_f64();
-        // Record the episode's signal index BEFORE pushing — skipped episodes
-        // (above) never reach here, so episode index ≠ signal index whenever
-        // a season contains a skip.
+        // Record the signal index before pushing: skipped episodes never reach
+        // here, so episode index ≠ signal index whenever a season has a skip.
         ep.signal_index = Some(signals.len());
         signals.push(EpisodeSignals {
             item_id: mariner_types::ItemId::new(),
@@ -346,12 +322,10 @@ async fn scan_season(
         (Some(outcome), started.elapsed().as_secs_f64())
     };
 
-    // Structural credits pass + fusion — production D-11 amendment, mirrored
-    // so the lab answers "will production show Skip Credits?" end-to-end:
-    // the black-run pass runs for EVERY episode (not just those whose audio
-    // found nothing) and the two signals are fused per episode (union when
-    // contiguous, else the longer interval). Same defaults as the config.
-    // Runs even below the episode floor (D-12).
+    // Structural credits pass + fusion, mirrored from production so the lab
+    // answers "will production show Skip Credits?" end to end: the black-run pass
+    // runs for EVERY episode and is fused with the audio result (union when
+    // contiguous, else the longer interval), even below the episode floor.
     let mut structural = Vec::with_capacity(signals.len());
     for (i, signal) in signals.iter().enumerate() {
         let duration = signal.duration_seconds;
@@ -385,9 +359,8 @@ async fn scan_season(
             Ok(Some(r)) => {
                 let end = offset + r.end_seconds;
                 st.raw = Some((offset + r.start_seconds, end));
-                // End-anchor gate (B.12.5): a qualifying run ends within 120 s
-                // of the file end — narrative fades deep inside the window
-                // don't count.
+                // A qualifying run must end within the anchor of the file end:
+                // narrative fades deep inside the window don't count.
                 if duration - end <= STRUCT_END_ANCHOR {
                     st.accepted = Some((offset + r.start_seconds, end));
                 } else {
@@ -403,8 +376,8 @@ async fn scan_season(
         structural.push(st);
     }
 
-    // Fuse audio + structural per episode — the production `fuse_credits`
-    // rule, so the display matches what gets persisted.
+    // Fuse with the production `fuse_credits` rule so the display matches what is
+    // persisted.
     let audio_confidence = outcome.as_ref().map(|o| o.confidence).unwrap_or(0.0);
     let mut fused_credits: Vec<Option<(f64, f64, CreditsMethod)>> = vec![None; signals.len()];
     let mut structural_or_fused = 0usize;
@@ -447,7 +420,7 @@ async fn scan_season(
     })
 }
 
-/// The human-readable season table (the pre-refactor `main` output, unchanged).
+/// The human-readable per-season table.
 fn print_season_scan(scan: &SeasonScan, params: ScanParams) {
     let Some(outcome) = scan.outcome.as_ref() else {
         return; // below-floor handled by the caller before printing
@@ -514,9 +487,8 @@ fn print_season_scan(scan: &SeasonScan, params: ScanParams) {
     println!("detect: {:.3}s", scan.detect_elapsed);
 }
 
-/// Probe a file's duration and its FIRST audio stream (ffprobe global stream
-/// index + language tag) — the same primary-audio definition the player uses
-/// (first audio stream by index). `None` tracks are unprobed/no-audio files.
+/// Probe duration and the FIRST audio stream (index + language) — the same
+/// primary-audio definition the player uses. `None` tracks mean unprobed/no audio.
 async fn probe_basics(
     path: &Path,
 ) -> Result<(f64, Option<i64>, Option<String>), Box<dyn std::error::Error>> {
@@ -581,15 +553,9 @@ struct FfprobeFormatBasics {
     duration: Option<String>,
 }
 
-// ---------------------------------------------------------------------------
-// --eval — corpus scoring (B.11 step 1)
-// ---------------------------------------------------------------------------
-
-/// Ground-truth JSON: `{"seasons": [{"dir":..., "episodes": [{"file":...,
-/// "intro": [s, e]?, "credits": [s, e]?, "class": "..."?}]}]}`. Intervals
-/// are optional (absent/null = none expected). `class` names a
-/// failure-taxonomy bucket when the inferred one (intro at_start/shifted/none,
-/// credits present/none) isn't specific enough — e.g. "credits_diff_music".
+/// Ground-truth JSON: `{"seasons": [{"dir", "episodes": [{"file", "intro",
+/// "credits", "class"}]}]}`. Intervals are optional (absent = none expected);
+/// `class` overrides the inferred failure-taxonomy bucket.
 #[derive(serde::Deserialize)]
 struct GroundTruth {
     seasons: Vec<GtSeason>,
@@ -612,10 +578,9 @@ struct GtEpisode {
     credits: Option<(f64, f64)>,
 }
 
-/// Per-class/per-kind recall + false-positive counters at ONE tolerance.
-/// IoU accumulates over episodes where BOTH intervals exist (tolerance-
-/// independent boundary quality — the `[270→286]`-exact vs `[250→286]`-sloppy
-/// distinction the ±5/±10 binary hides).
+/// Per-class/per-kind recall + false-positive counters at one tolerance. IoU
+/// accumulates over episodes where both intervals exist, exposing boundary quality
+/// that the ±5/±10 verdict hides.
 #[derive(Default, Clone, Copy, Serialize)]
 struct Score {
     expected: usize,
@@ -635,15 +600,14 @@ impl Score {
         let det = self.tp + self.fp;
         (det > 0).then(|| self.tp as f64 / det as f64)
     }
-    /// Mean IoU over episodes where both intervals exist; `None` when none.
     fn mean_iou(&self) -> Option<f64> {
         (self.iou_n > 0).then(|| self.iou_sum / self.iou_n as f64)
     }
 }
 
-/// One episode's full record in the report — the "why no marker" diagnostic
-/// surface: ground truth, detection, rejection reason, and the audio track
-/// actually analyzed (the track-selection-mismatch check, architect 2026-09-01).
+/// One episode's full report — the "why no marker" diagnostic surface: ground
+/// truth, detection, rejection reason, and the audio track actually analyzed (so a
+/// track-selection mismatch is visible).
 #[derive(Serialize)]
 struct EpisodeReport {
     label: String,
@@ -661,10 +625,8 @@ struct EpisodeReport {
     structural_raw: Option<(f64, f64)>,
     structural_rejection: Option<RejectionReason>,
     extraction_seconds: f64,
-    /// Signed boundary errors, `detected − gt` in seconds (negative = the
-    /// marker starts/ends early). `None` when either interval is missing.
-    /// IoU is over the two intervals when both exist. The matrix columns the
-    /// FN/FP taxonomy sorts on.
+    /// Signed boundary errors `detected − gt` in seconds (negative = early), plus
+    /// IoU when both intervals exist; `None` when either is missing.
     intro_start_err: Option<f64>,
     intro_end_err: Option<f64>,
     intro_iou: Option<f64>,
@@ -794,19 +756,16 @@ async fn eval_mode(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Score one season against its ground-truth entries and build the report
-/// record (episodes + per-class counters at both tolerances).
+/// Score one season against its ground truth and build its report record.
 fn score_season(
     dir: &str,
     scan: &SeasonScan,
     gt_episodes: &[GtEpisode],
     unmatched: &mut Vec<String>,
 ) -> SeasonReport {
-    // Match GT entries to scanned episodes by exact file name, then by the
-    // episode NUMBER alone (S01E01-style) — GT naming may differ from the
-    // actual files ("Example Title S01E01.mkv" vs "11.22.63.S01E01.mp4"). The
-    // number fallback only fires when exactly one scanned file has that
-    // number (a non-unique number means the name really is ambiguous).
+    // Match GT entries to scanned episodes by exact file name, then by episode
+    // number alone (GT naming may differ) — and only when exactly one scanned file
+    // has that number.
     let mut by_name: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     let mut by_number: std::collections::HashMap<u64, Vec<usize>> =
         std::collections::HashMap::new();
@@ -844,10 +803,8 @@ fn score_season(
         let gt = gt_by_scan[i];
         let intro_gt = gt.and_then(|g| g.intro);
         let credits_gt = gt.and_then(|g| g.credits);
-        // Signal-indexed data goes through the episode's signal index — a
-        // skipped episode (TooShort / extraction failure) shifts episode
-        // indices away from signal indices, so `i` must never index
-        // signals/fused/structural directly.
+        // Signal-indexed data goes through the episode's signal index: `i` is an
+        // episode index and must never index signals/fused/structural directly.
         let sig = ep.signal_index;
         let intro_detected = sig
             .and_then(|s| scan.outcome.as_ref().and_then(|o| o.intros.get(s)))
@@ -976,7 +933,6 @@ fn score_season(
     }
 }
 
-/// Both edges within `tol` seconds of the ground truth.
 fn interval_match(expected: Option<(f64, f64)>, detected: Option<(f64, f64)>, tol: f64) -> bool {
     match (expected, detected) {
         (Some((es, ee)), Some((ds, de))) => (ds - es).abs() <= tol && (de - ee).abs() <= tol,
@@ -984,16 +940,14 @@ fn interval_match(expected: Option<(f64, f64)>, detected: Option<(f64, f64)>, to
     }
 }
 
-/// Intersection-over-union of two intervals; 0 when they don't overlap.
 fn interval_iou(gt: (f64, f64), det: (f64, f64)) -> f64 {
     let inter = (gt.1.min(det.1) - gt.0.max(det.0)).max(0.0);
     let union = (gt.1.max(det.1) - gt.0.min(det.0)).max(f64::EPSILON);
     inter / union
 }
 
-/// `(start_err, end_err, iou)` — signed edge errors (`detected − gt`, so a
-/// negative end error means the marker ends early) plus IoU. All `None` when
-/// either interval is missing.
+/// `(start_err, end_err, iou)` with signed edge errors (`detected − gt`); all
+/// `None` when either interval is missing.
 fn interval_metrics(
     expected: Option<(f64, f64)>,
     detected: Option<(f64, f64)>,
@@ -1008,7 +962,6 @@ fn interval_metrics(
     }
 }
 
-/// Signed seconds for the console delta columns ("+2" / "-9"/ "0" / "—").
 fn fmt_delta(d: Option<f64>) -> String {
     match d {
         Some(v) => format!("{v:+.0}"),
@@ -1016,12 +969,9 @@ fn fmt_delta(d: Option<f64>) -> String {
     }
 }
 
-/// Count one episode's contribution to a class bucket at one tolerance.
-/// A missing expected marker counts as a clean pass (`tp`) for the
-/// `:none` classes — otherwise the FP-guard class could never show a
-/// "correctly nothing" result (Example Title E02's no-outro). The `:none` buckets
-/// are excluded from the kind totals (recall/precision there stay about
-/// EXPECTED markers only).
+/// Count one episode into a class bucket at one tolerance. A missing marker counts
+/// as a clean pass so a `:none` class can show "correctly nothing"; those buckets
+/// are excluded from the kind totals, which stay about expected markers.
 fn update_score(
     score: &mut Score,
     expected: Option<(f64, f64)>,
@@ -1138,10 +1088,8 @@ fn print_episode_table(scan: &SeasonScan, report: &SeasonReport) {
     );
 }
 
-/// Compact "why no marker" lines — the corpus's five-second diagnosis: every
-/// episode missing a marker shows the gate that killed it (audio consensus
-/// reason / structural reason), so Example Title-class misses are visible without
-/// opening eval-report.json.
+/// Compact "why no marker" lines: every episode missing a marker shows the gate
+/// that killed it, so misses are visible without opening eval-report.json.
 fn print_rejections(report: &SeasonReport) {
     let rows: Vec<&EpisodeReport> = report
         .episodes
@@ -1216,13 +1164,10 @@ fn print_class_table(report: &SeasonReport) {
 }
 
 fn print_totals(report: &EvalReport) {
-    // Aggregate every class bucket across seasons, per kind and tolerance.
     let mut intro = (Score::default(), Score::default());
     let mut credits = (Score::default(), Score::default());
     for season in &report.seasons {
         for c in &season.classes {
-            // The `:none` classes measure the FP-guard (correct absence); the
-            // kind totals stay about EXPECTED markers, so they're excluded.
             if c.class.ends_with(":none") {
                 continue;
             }
@@ -1270,17 +1215,15 @@ fn print_totals(report: &EvalReport) {
     println!("\nextraction+fingerprint total: {ext:.1}s | detect total: {det:.3}s");
 }
 
-/// The production fingerprint (current 47-bit prototype, D-9).
+/// The production fingerprint.
 fn fingerprint(pcm: &[u8]) -> Vec<u64> {
     mariner_markers::fingerprint_pcm(pcm)
 }
 
-/// `--lab` mode (class-1 intro fix investigation, D-9): extract two windows,
-/// compute per-frame log band energies, then profile several prototype hash
-/// variants (current 47-bit vs spectral-only vs slope-both vs slope+delta)
-/// against each other — per-variant agreement at several tolerances AND a
-/// bit-flip profile split by half (spectral vs temporal) for the current
-/// hash, to locate WHERE the Example Title-class fragility lives.
+/// `--lab` mode: extract two windows, compute per-frame log band energies, then
+/// profile several prototype hash variants against each other — per-variant
+/// agreement at several tolerances plus a bit-flip profile split spectral vs
+/// temporal, to locate where the current hash is fragile.
 #[allow(clippy::needless_range_loop)] // indexes TWO arrays by a shifted offset
 async fn lab_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() < 4 {
@@ -1557,8 +1500,7 @@ fn hash_slope_both_temporal(frames: &[Vec<f64>]) -> Vec<u128> {
     hashes
 }
 
-/// Slope-back + curvature — both spectral-robust, 45 bits total (v5: the
-/// candidate production hash; the temporal half is the fragile one, B.11).
+/// Slope-back + curvature — both spectral-robust, 45 bits total.
 fn hash_slope_curvature(frames: &[Vec<f64>]) -> Vec<u128> {
     use mariner_markers::BAND_COUNT;
     frames
@@ -1582,8 +1524,8 @@ fn hash_slope_curvature(frames: &[Vec<f64>]) -> Vec<u128> {
         .collect()
 }
 
-/// Second-order: slope of the SLOPE — the sign of (l[b]−l[b−1]) vs
-/// (l[b+1]−l[b]) — curvature, invariant to per-band constant offsets.
+/// Second-order curvature — the sign of (l[b]−l[b−1]) vs (l[b+1]−l[b]), invariant
+/// to per-band constant offsets.
 fn hash_second_order(frames: &[Vec<f64>]) -> Vec<u128> {
     use mariner_markers::BAND_COUNT;
     frames
@@ -1602,16 +1544,14 @@ fn hash_second_order(frames: &[Vec<f64>]) -> Vec<u128> {
         .collect()
 }
 
-/// Per-frame log band energies — the shared grid all lab hash variants build
-/// on (D-9: the prototype hash is a swappable function of these).
+/// Per-frame log band energies — the shared grid every lab hash variant builds on.
 fn energies(pcm: &[u8]) -> Vec<Vec<f64>> {
     mariner_markers::frame_log_energies(pcm)
 }
 
-/// `--offsets` mode (B.11 alignment diagnosis): print the pairwise alignment
-/// matrix for a season's opening windows — best offset (longest-run scoring,
-/// the production criterion), its longest run and total matches — so
-/// misaligned episode pairs are visible instead of hidden inside consensus.
+/// `--offsets` mode: print the pairwise alignment matrix for a season's opening
+/// windows — best offset (longest-run scoring, the production criterion), its
+/// longest run and total matches — so misaligned pairs are visible.
 #[allow(clippy::needless_range_loop)] // indexes TWO arrays by a shifted offset
 async fn offsets_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let dir = PathBuf::from(&args[0]);
@@ -1703,21 +1643,19 @@ async fn offsets_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
-/// Popcount of the XOR of two hashes (lab variants are u128 — the 70-bit
-/// slope+temporal grid exceeds u64).
+/// Popcount of the XOR of two u128 hashes (the 70-bit lab grid exceeds u64).
 fn hamming128(a: u128, b: u128) -> u32 {
     (a ^ b).count_ones()
 }
 
-/// Popcount of the XOR of two 47-bit hashes — how many fingerprint bits
-/// disagree between two seconds of audio.
+/// How many fingerprint bits disagree between two seconds of audio.
 fn hamming(a: u64, b: u64) -> u32 {
     (a ^ b).count_ones()
 }
 
-/// `--pair` mode: fingerprint two files' windows and show whether the
-/// shared content exists and how close the hashes get.
-/// Optional args: `[window_seconds] [offset_a] [offset_b] [search_range]`.
+/// `--pair` mode: fingerprint two files' windows and show whether shared content
+/// exists and how close the hashes get. Args: `[window] [offset_a] [offset_b]
+/// [search_range]`.
 async fn pair_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() < 2 {
         eprintln!(
@@ -1746,8 +1684,8 @@ async fn pair_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let fb = fingerprint(&runner.extract_window(&b, offset_b, window, None).await?);
     println!("hashes: {} vs {}", fa.len(), fb.len());
 
-    // Popcount distribution — degenerate (mostly-zero) hashes would inflate
-    // the tolerant-match baseline with quietness, not content.
+    // Degenerate mostly-zero hashes would inflate the tolerant-match baseline with
+    // quietness rather than content.
     let popcount_stats = |v: &[u64]| {
         let counts: Vec<u32> = v.iter().map(|h| h.count_ones()).collect();
         let mean = counts.iter().sum::<u32>() as f64 / v.len().max(1) as f64;
@@ -1761,7 +1699,6 @@ async fn pair_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         "popcount: a mean={ma:.1} max={maxa} zero-hashes={za} | b mean={mb:.1} max={maxb} zero-hashes={zb}"
     );
 
-    // Per-offset exact + tolerant match counts over the overlap.
     let n = fa.len().min(fb.len());
     println!(
         "\n{:>4} {:>10} {:>10} {:>10} {:>10} {:>10}",
@@ -1796,7 +1733,6 @@ async fn pair_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // At the best tolerant offset, find the longest run of close hashes.
     let mut best_d = 0i64;
     let mut best_close = 0usize;
     for d in -search_range..=search_range {
@@ -1839,8 +1775,8 @@ async fn pair_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         best_run.1,
         best_run.1 - best_run.0 + 1
     );
-    // All runs ≥ 3 s at the best offset — clusters that a short intro would
-    // leave behind even when the longest run is below MIN_RUN_LEN.
+    // All ≥3 s runs at the best offset: clusters a short intro leaves behind even
+    // when the longest run is below MIN_RUN_LEN.
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut cur: Option<(usize, usize)> = None;
     for (t, &ha) in fa.iter().enumerate().take(n) {
@@ -1903,10 +1839,8 @@ fn episode_rank(path: &Path) -> (String, u64) {
     (name, 0)
 }
 
-/// The episode NUMBER alone (`SxxEyy` / `Eyy` / trailing digits) — the
-/// filename-independent identity the --eval matcher falls back to, so GT
-/// entries still match when naming differs from the files on disk
-/// ("Example Title S01E01.mkv" vs "11.22.63.S01E01.mp4").
+/// The episode number alone, used by the `--eval` matcher when GT file naming
+/// differs from what is on disk.
 fn episode_number(path: &Path) -> Option<u64> {
     let name = path
         .file_stem()
@@ -1940,8 +1874,8 @@ fn digit_runs(s: &str) -> Vec<(usize, u64)> {
     runs
 }
 
-/// Per-second RMS loudness of s16le mono PCM (the same format the runner
-/// extracts) — encoding-robust: energy envelopes survive re-encoding.
+/// Per-second RMS loudness of s16le mono PCM — an encoding-robust envelope that
+/// survives re-encoding.
 fn rms_per_second(pcm: &[u8]) -> Vec<f64> {
     let samples: Vec<i16> = pcm
         .as_chunks::<2>()
@@ -1958,7 +1892,6 @@ fn rms_per_second(pcm: &[u8]) -> Vec<f64> {
         .collect()
 }
 
-/// Pearson correlation of two equal-length sequences.
 fn pearson(a: &[f64], b: &[f64]) -> f64 {
     let n = a.len();
     let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
@@ -1976,7 +1909,6 @@ fn pearson(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// `--energy` mode: cross-correlate per-second loudness envelopes.
-/// Optional 4th arg = extraction offset seconds (probe closing windows).
 async fn energy_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if args.len() < 2 {
         eprintln!(
@@ -2036,14 +1968,13 @@ async fn energy_probe(args: &[String]) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
-/// `--credits-scan` mode (addendum corpus validation, B.3): run the real
-/// structural pipeline — silence hint + blackdetect — over every episode's
-/// credits window and print the detected runs + wall time. Ground-truth
-/// timestamps (owner-provided) live in the plan doc B.9.5.
+/// `--credits-scan` mode: run the real structural pipeline (silence hint +
+/// blackdetect) over every episode's credits window and print detected runs and
+/// wall time.
 async fn credits_scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let dir = PathBuf::from(&args[0]);
-    // Optional tuning: [pic_th] [pix_th] [min_run] [end_anchor] — defaults
-    // match the config (corpus pass, addendum B.3/B.12.5).
+    // Optional tuning: [pic_th] [pix_th] [min_run] [end_anchor]; defaults match
+    // the config.
     let pic_th: f64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.90);
     let pix_th: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.10);
     let min_run: f64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(25.0);
@@ -2086,9 +2017,8 @@ async fn credits_scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>>
         .1;
         let offset = (duration - credits_window as f64).max(0.0);
         let started = Instant::now();
-        // Silence hint OFF — matches the config default (it never fired on the
-        // ~120-episode corpus; the end-anchored scan + end-anchor gate make it
-        // redundant, and dropping it is the biggest runtime win).
+        // Silence hint OFF (config default): the end-anchored scan and its gate make
+        // it redundant, and dropping it is the biggest runtime win.
         let search_start = 0.0f64;
         let remaining = credits_window;
         let run = runner

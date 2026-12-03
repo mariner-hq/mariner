@@ -17,7 +17,6 @@ fn now() -> i64 {
 
 static NEXT_ITEM_ID: AtomicU64 = AtomicU64::new(0);
 
-/// Helper: insert a media item in a temporary library and return its id.
 async fn insert_test_media_item(handle: &WriteActorHandle, t: i64) -> ItemId {
     let lib = test_support::seed_library(
         handle,
@@ -440,7 +439,7 @@ async fn count_items_by_genre_respects_content_restriction() {
         .expect("tag item");
     }
 
-    // Give the restricted item an R rating; leave the other unrated.
+    // Only the restricted item gets an R rating.
     test_support::insert_media_metadata(
         &db.handle,
         &NewMediaMetadata::builder()
@@ -549,9 +548,9 @@ async fn find_items_by_genre_paginates_correctly() {
     .expect("page 4");
     assert!(page4.is_empty());
 
-    // Pages are disjoint and cover exactly the 5 tagged items. Ids are UUIDs
-    // now, so the ordering is arbitrary — only the pagination contract
-    // (sizes, disjointness, completeness) is pinned here.
+    // Pages must be disjoint and cover exactly the 5 tagged items; ids are
+    // UUIDs, so only the pagination contract (sizes, disjointness,
+    // completeness) is pinned.
     let mut seen: Vec<ItemId> = page1
         .into_iter()
         .chain(page2)
@@ -637,7 +636,6 @@ async fn deleting_genre_cascades_its_tags() {
         .expect_err("genre deleted");
     assert!(matches!(&err, ModelError::GenreNotFound(_)));
 
-    // The item should still exist (media_item not cascade-deleted).
     let item = media_item::find_by_id(&pool, item_id.clone())
         .await
         .expect("media item still exists");
@@ -675,7 +673,6 @@ async fn find_by_names_returns_existing_genres() {
     let names: Vec<String> = vec!["action".into(), "comedy".into(), "drama".into()];
     let found = find_by_names(&pool, &names).await.expect("batch lookup");
 
-    // Only "action" and "drama" exist; "comedy" is silently omitted.
     assert_eq!(found.len(), 2);
     let found_names: Vec<&str> = found.iter().map(|g| g.name.as_str()).collect();
     assert!(found_names.contains(&"action"));
@@ -796,15 +793,13 @@ async fn tag_items_batch_empty_input_is_noop() {
 
 #[tokio::test]
 async fn full_batch_write_cycle_clear_insert_tag() {
-    // Simulate what write_genres_in_tx does: clear -> batch lookup ->
-    // batch insert new -> batch tag. Proves the whole cycle is coherent.
+    // The full write cycle: clear, batch lookup, batch insert, batch tag.
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
     let t = now();
 
     let item_id = insert_test_media_item(&db.handle, t).await;
 
-    // Pre-populate a stale genre tag.
     let stale = test_support::insert_genre(
         &db.handle,
         &NewGenre {

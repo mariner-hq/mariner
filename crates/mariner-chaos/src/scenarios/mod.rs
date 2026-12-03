@@ -1,8 +1,8 @@
 //! Deterministic fault-injection scenarios.
 //!
-//! Each module is one row of the R5 matrix in `docs/chaos.md`. A scenario is
-//! self-contained: it creates its tempdir, fake ffmpeg, and service, asserts
-//! the lifecycle contract, and returns `Err` on a violation.
+//! A scenario is self-contained: it creates its tempdir, fake ffmpeg and service,
+//! asserts the lifecycle contract, and returns `Err` on a violation. The matrix
+//! and its gaps live in `docs/chaos.md`.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -21,13 +21,11 @@ pub mod stalled_reader;
 /// A boxed scenario future (the registry stays object-safe and simple).
 pub type ScenarioFuture = Pin<Box<dyn Future<Output = ChaosResult<()>> + Send>>;
 
-/// One runnable scenario.
 pub struct Scenario {
     /// Stable CLI/test name.
     pub name: &'static str,
     /// One-line description shown by `--list`.
     pub description: &'static str,
-    /// The scenario entry point.
     pub run: fn() -> ScenarioFuture,
 }
 

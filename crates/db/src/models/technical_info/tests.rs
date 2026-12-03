@@ -121,7 +121,6 @@ async fn store_probe_result_populates_all_three_tables() {
     assert_eq!(stored.audio_sample_rate, Some(48000));
     assert_eq!(stored.created_at, info.created_at);
 
-    // Both audio tracks stored, ordered by track index.
     let audio = find_audio_tracks_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find audio tracks");

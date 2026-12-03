@@ -2,9 +2,8 @@
 
 use crate::{DeviceId, UserId};
 
-/// A client device — one browser installation (or, later, a native app)
-/// belonging to a user. Its opaque `token` is server-issued and groups every
-/// session from that installation.
+/// A client device — one browser installation (or, later, a native app). Its
+/// server-issued opaque `token` groups every session from that installation.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Device {
     pub id: DeviceId,
@@ -23,7 +22,6 @@ pub struct Device {
     pub updated_at: i64,
 }
 
-/// Fields for the first insert of a device.
 #[derive(Debug, Clone)]
 pub struct NewDevice {
     pub id: DeviceId,
@@ -38,10 +36,8 @@ pub struct NewDevice {
     pub last_seen_at: i64,
 }
 
-/// A device with its session counts — the self-service device list.
-///
-/// Devices that were merged into another are hidden from the list, so a
-/// merge removes a duplicate entry without destroying history.
+/// Merged devices are hidden from the list, so a merge removes a duplicate entry
+/// without destroying history.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct DeviceWithCounts {
     pub id: DeviceId,

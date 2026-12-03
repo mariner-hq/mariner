@@ -1,5 +1,3 @@
-//! WriteActor handlers — linkage.
-
 use super::*;
 
 impl WriteActor {
@@ -114,7 +112,7 @@ impl WriteActor {
                 let now = crate::util::now_secs().map_err(|e| {
                     WriteError::Repository(ModelError::DatabaseError(e.to_string()))
                 })?;
-                // Inline link_to_season — the actor doesn't create nested transactions.
+                // Inlined: the actor doesn't create nested transactions.
                 sqlx::query(
                     "UPDATE media_items SET season_id = ?1, episode_number = ?2, updated_at = ?3 WHERE id = ?4",
                 )
@@ -211,7 +209,7 @@ impl WriteActor {
                     .updated_at(now)
                     .build()
                     .map_err(WriteError::Repository)?;
-                // Inline album insert — the actor doesn't create nested transactions.
+                // Inlined: the actor doesn't create nested transactions.
                 let album_id = AlbumId::new();
                 sqlx::query(
                     "INSERT INTO albums (id, artist_id, title, year, provider_id, created_at, updated_at) \
@@ -226,7 +224,6 @@ impl WriteActor {
                 .bind(album.updated_at())
                 .execute(&mut self.conn)
                 .await?;
-                // Return a simple struct with the id for further use.
                 crate::models::album::Album {
                     id: album_id,
                     artist_id: album.artist_id().clone(),
@@ -242,7 +239,7 @@ impl WriteActor {
         if let Some(track_number) = parsed.track_number {
             let now = crate::util::now_secs()
                 .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
-            // Inline link_to_album — the actor doesn't create nested transactions.
+            // Inlined: the actor doesn't create nested transactions.
             sqlx::query(
                 "UPDATE media_items SET album_id = ?1, track_number = ?2, updated_at = ?3 WHERE id = ?4",
             )
@@ -256,13 +253,9 @@ impl WriteActor {
 
         Ok(())
     }
-    /// Write a movie/episode's genre tags, reconciling each genre to a `genres`
-    /// row **by provider id** (id-first, then new) and recording observed genre
-    /// provider ids in `provider_ids`. TMDb/TVDb use different genre numberings
-    /// so cross-provider id-changing is rare — but same-provider id-reuse and
-    /// per-provider id provenance still apply. When id-first misses, the
-    /// normalized name ([`normalize_genre_name`]) dedups cross-provider
-    /// spellings ("Science Fiction" ≡ "Science-Fiction") onto one row.
+    /// Reconcile each genre to a `genres` row by provider id (id-first, then
+    /// new), then dedup cross-provider spellings by normalized name so
+    /// "Science Fiction" and "Science-Fiction" share one row.
     pub(super) async fn write_genres(
         &mut self,
         item_id: ItemId,
@@ -304,10 +297,9 @@ impl WriteActor {
 
         Ok(())
     }
-    /// Write a movie/episode's cast credits, reconciling each person to a
-    /// `people` row **by provider id** (id-first, then new) and recording every
-    /// observed person id in `provider_ids`. Re-runs of the same provider or a
-    /// different provider carrying the same IMDb id reuse the same person row.
+    /// Reconcile each person to a `people` row by provider id (id-first, then
+    /// new), seeding every observed id in `provider_ids`, so the same IMDb id
+    /// from another provider reuses the row.
     pub(super) async fn write_cast(
         &mut self,
         item_id: ItemId,
@@ -328,8 +320,7 @@ impl WriteActor {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
-        // Reconcile each cast member to a person id (id-first, then new),
-        // preserving member order so billing_order stays correct.
+        // Order preserved so each member's billing_order stays correct.
         let members: Vec<PersonMember<'_>> = cast
             .iter()
             .map(|c| {
@@ -343,7 +334,6 @@ impl WriteActor {
             .collect();
         let person_ids = self.reconcile_people(provider, &members).await?;
 
-        // Tag the item in a single multi-row statement, preserving billing order.
         let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
             "INSERT OR IGNORE INTO media_item_cast \
                  (id, media_item_id, person_id, character_name, billing_order, created_at) ",
@@ -363,9 +353,7 @@ impl WriteActor {
 
         Ok(())
     }
-    /// Write a movie/episode's crew credits, reconciling each person to a
-    /// `people` row **by provider id** (id-first, then new) and recording every
-    /// observed person id in `provider_ids`. See [`Self::reconcile_people`].
+    /// Same reconciliation as cast; see [`Self::reconcile_people`].
     pub(super) async fn write_crew(
         &mut self,
         item_id: ItemId,
@@ -418,16 +406,12 @@ impl WriteActor {
         Ok(())
     }
 
-    // ── Provider-id reconcile helpers (id-first, no name matching) ────────
-    /// Reconcile a batch of people (distilled to [`PersonMember`]) to
-    /// `people` row ids **by provider id**, then new. For each
-    /// distinct person: ask the `provider_ids` registry (own provider id + any
-    /// remote ids, e.g. the shared IMDb id) whether an existing `people` row
-    /// already claims any of them; reuse that row — a human appearing under two
-    /// spellings from two providers sharing an IMDb id collapses to one row.
-    /// Only when no id matches do we insert a NEW person, and afterwards every
-    /// observed id is seeded into the registry under the resolved row. Returns
-    /// one `PersonId` per input element, in order.
+    /// Reconcile a batch of people to `people` row ids by provider id first
+    /// (their own id or any remote id already in the registry), so one human
+    /// under two spellings from providers sharing an IMDb id collapses to one
+    /// row. Only when no id matches is a person inserted, and every observed id
+    /// is then seeded under the resolved row; returns one `PersonId` per input,
+    /// in order.
     pub(super) async fn reconcile_people(
         &mut self,
         provider: &str,
@@ -436,10 +420,8 @@ impl WriteActor {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
-        // One batched registry lookup for the whole batch — instead of a
-        // per-member OR-chain query — covering every candidate id across all
-        // members, mapped back by (provider, key). Provider sources are
-        // lowercased to match the insert-side normalization (H1).
+        // One batched registry lookup instead of a per-member OR-chain;
+        // sources are lowercased to match the insert-side normalization.
         let mut all_candidates: Vec<(String, String)> = Vec::new();
         for (_, pid, _, remote_ids) in members {
             if let Some(p) = pid {
@@ -464,9 +446,9 @@ impl WriteActor {
         for (i, (name, pid, image, remote_ids)) in members.iter().enumerate() {
             let key: String = match pid {
                 Some(p) => (*p).to_owned(),
-                // Unkeyed member: the batch-relative index keeps the lookup key
-                // unique within THIS batch, but it is not stable across runs —
-                // two same-name cast members with no id each get their own row.
+                // Unkeyed member: the batch index keeps the key unique here but
+                // is not stable across runs, so two same-name cast members with
+                // no id each get their own row.
                 None => format!("anon-{i}"),
             };
             let resolved = if let Some(existing) = id_by_key.get(&key) {
@@ -479,8 +461,8 @@ impl WriteActor {
                 for r in *remote_ids {
                     candidates.push((r.source.to_ascii_lowercase(), r.id.clone()));
                 }
-                // Reuse the first row that already claims any of the candidate
-                // ids (deterministic — the batched lookup is ORDER BY entity_id).
+                // Reuse the first row claiming any candidate id (deterministic:
+                // the batched lookup is ORDER BY entity_id).
                 let existing_id = candidates
                     .iter()
                     .find_map(|(p, k)| claimed.get(&(p.clone(), k.clone())).cloned());
@@ -530,14 +512,9 @@ impl WriteActor {
             qb.build().execute(&mut self.conn).await?;
         }
 
-        // Headshot rows + the people fast-path column:
-        // every member that carries an image URL gets a `people_images` row —
-        // the cache index for the people headshot route — and
-        // `people.headshot_url` is refreshed, including REUSED people, whose
-        // rows the new-person insert above never touches (a person can gain
-        // a headshot on a later enrichment from another provider). Prune the
-        // stale rows, then one insert + one refresh statement, skipped when
-        // no member has an image.
+        // Every member carrying an image URL gets a `people_images` row, and
+        // `people.headshot_url` is refreshed for reused people too (a person can
+        // gain a headshot on a later enrichment from another provider).
         let headshots: Vec<(PersonId, &str)> = members
             .iter()
             .zip(&person_ids)
@@ -546,15 +523,12 @@ impl WriteActor {
             })
             .collect();
         if !headshots.is_empty() {
-            // Replace-per-person semantics for the single headshot kind: prune
-            // rows whose URL is NOT in this harvest BEFORE the upsert below, so
-            // `find_best_person_kind` can never keep serving an outdated photo
-            // while `people.headshot_url` points at the new one — the cache
-            // route and the DTO fast-path must agree. Rows whose URL is
-            // unchanged survive, preserving their row id + cached bytes (and
-            // pre-existing duplicates from older runs self-heal). One statement
-            // via a VALUES CTE + EXISTS (no UPDATE... FROM, so it runs on
-            // SQLite < 3.33 too).
+            // Replace-per-person: prune rows whose URL is not in this harvest
+            // before the upsert, so `find_best_person_kind` can never serve an
+            // outdated photo while `people.headshot_url` points at the new one.
+            // Unchanged URLs keep their row id and cached bytes; older duplicates
+            // self-heal. One statement via a VALUES CTE + EXISTS, which also runs
+            // on SQLite < 3.33.
             let mut prune = sqlx::QueryBuilder::<sqlx::Sqlite>::new("WITH nh(person_id, url) AS (");
             prune.push_values(headshots.iter(), |mut b, (person_id, url)| {
                 b.push_bind(person_id.as_str()).push_bind(*url);
@@ -584,21 +558,17 @@ impl WriteActor {
 
         Ok(person_ids)
     }
-    /// Refresh `people.headshot_url` (the DTO's read fast-path) for the
-    /// headshotted persons above. One statement via a VALUES CTE; the
-    /// `updated_at` guard skips rows whose value is unchanged, so
-    /// re-enrichment never churns `updated_at` on no-op runs. Uses a scalar
-    /// subquery instead of `UPDATE... FROM`, so it runs on system-linked
-    /// SQLite < 3.33 too.
+    /// One statement via a VALUES CTE; the `updated_at` guard skips rows whose
+    /// value is unchanged, so re-enrichment never churns timestamps. Scalar
+    /// subquery instead of `UPDATE... FROM` for SQLite < 3.33.
     pub(super) async fn refresh_person_headshot_urls(
         &mut self,
         headshots: &[(PersonId, &str)],
     ) -> Result<(), WriteError> {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
-        // `push_values` emits the `VALUES` keyword + rows, so the prefix ends
-        // at the CTE's open paren. `push_bind` appends its own `?`, so the
-        // `updated_at` placeholder comes from the bind, not the raw SQL.
+        // The prefix ends at the CTE's open paren because `push_values` emits
+        // `VALUES` itself; the `updated_at` placeholder comes from the bind.
         let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("WITH nh(id, url) AS (");
         qb.push_values(headshots.iter(), |mut b, (person_id, url)| {
             b.push_bind(person_id.as_str()).push_bind(*url);
@@ -618,14 +588,11 @@ impl WriteActor {
         qb.build().execute(&mut self.conn).await?;
         Ok(())
     }
-    /// Reconcile a batch of genres to `genres` rows by provider id (see
-    /// [`Self::reconcile_people`]), falling back to the DB-enforced unique genre
-    /// **name** only when the id doesn't match. Unlike people/movies — where two
-    /// entities can legitimately share a name — the `genres.name` column is
-    /// UNIQUE, so reusing by name is safe and correct there. The fallback
-    /// matches by **normalized** name ([`normalize_genre_name`]): TMDb and TVDb
-    /// spell the same genre differently, so exact-name reuse alone would create
-    /// duplicate genre rows across providers.
+    /// Reconcile genres by provider id (see [`Self::reconcile_people`]),
+    /// falling back to the unique genre name only when the id misses. People and
+    /// movies can legitimately share a name, but `genres.name` is UNIQUE, so name
+    /// reuse is safe here — and the match is normalized because TMDb and TVDb
+    /// spell the same genre differently, which would otherwise duplicate rows.
     pub(super) async fn reconcile_genres(
         &mut self,
         provider: &str,
@@ -634,8 +601,6 @@ impl WriteActor {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
-        // One batched registry lookup for the whole batch (see
-        // [`Self::reconcile_people`]).
         let mut all_candidates: Vec<(String, String)> = Vec::new();
         for (_, gid, remote_ids) in genres {
             if let Some(g) = gid {
@@ -655,13 +620,11 @@ impl WriteActor {
         let mut genre_ids: Vec<GenreId> = Vec::with_capacity(genres.len());
         let mut id_by_key: std::collections::HashMap<String, GenreId> =
             std::collections::HashMap::new();
-        // Genres resolved so far in this batch, keyed by normalized name — the
-        // cross-provider dedup path (see the doc comment).
+        // Resolved so far in this batch, by normalized name.
         let mut id_by_norm: std::collections::HashMap<String, GenreId> =
             std::collections::HashMap::new();
-        // Lazily loaded (id, name) of every existing genre: the table is small
-        // (hundreds of rows), so one full read per batch beats N exact-name
-        // queries and lets the normalized match run in Rust.
+        // One full read per batch beats N exact-name queries (the table is small)
+        // and lets the normalized match run in Rust.
         let mut db_norm: Option<std::collections::HashMap<String, GenreId>> = None;
         let mut new_rows: Vec<(GenreId, String)> = Vec::new();
 
@@ -686,12 +649,10 @@ impl WriteActor {
                 let resolved = match existing_id {
                     Some(id) => GenreId::parse_str(&id)?,
                     None => {
-                        // Id-first missed: reuse by normalized name (the column
-                        // is UNIQUE, so this is unambiguous) — either one seen
-                        // earlier in this batch or already in the DB. TMDb and
-                        // TVDb spell the same genre differently ("Science
-                        // Fiction" vs "Science-Fiction"), so exact-name reuse
-                        // alone would duplicate genres across providers.
+                        // Id-first missed: reuse by normalized name — either one
+                        // seen earlier in this batch or already in the DB. TMDb and
+                        // TVDb spell the same genre differently, so exact-name
+                        // reuse alone would duplicate rows.
                         let norm = normalize_genre_name(name);
                         let by_norm = match id_by_norm.get(&norm) {
                             Some(g) => Some(g.clone()),
@@ -757,9 +718,8 @@ impl WriteActor {
 
         Ok(genre_ids)
     }
-    /// Reconcile a batch of companies to `companies` rows by provider id
-    /// (id-first, then new), seeding `provider_ids`. Returns one `CompanyId` per
-    /// input element in order.
+    /// Reconcile companies by provider id (id-first, then new), seeding
+    /// `provider_ids`; one `CompanyId` per input in order.
     pub(super) async fn reconcile_companies(
         &mut self,
         provider: &str,
@@ -768,11 +728,10 @@ impl WriteActor {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
-        // One batched registry lookup for the whole batch (see
-        // [`Self::reconcile_people`]). Companies have no cross-provider id, so
-        // the only candidate is the provider's own company id; a provider that
-        // omits it gets a fresh row per run (deliberate — `companies.name` is
-        // NOT unique, so name reuse could merge two different companies).
+        // Companies have no cross-provider id, so the only candidate is the
+        // provider's own id; a provider that omits it gets a fresh row per run,
+        // because `companies.name` is not unique and name reuse could merge two
+        // different companies.
         let mut all_candidates: Vec<(String, String)> = Vec::new();
         for (_, cid, _) in companies {
             if let Some(c) = cid {
@@ -855,9 +814,8 @@ impl WriteActor {
 
         Ok(company_ids)
     }
-    /// Write a movie/episode's production companies, reconciling each to a
-    /// `companies` row by provider id and recording the provider id in
-    /// `provider_ids`. Seed first-class company storage instead of dropping it.
+    /// Seed first-class company storage instead of dropping it, reconciling each
+    /// company by provider id and recording that id in `provider_ids`.
     pub(super) async fn write_companies(
         &mut self,
         item_id: ItemId,
@@ -898,6 +856,4 @@ impl WriteActor {
 
         Ok(())
     }
-
-    // ── Reply helpers ──────────────────────────────────────────────────────
 }

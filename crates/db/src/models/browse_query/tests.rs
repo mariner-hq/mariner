@@ -68,8 +68,7 @@ async fn seed_rated_movie(
     item.id
 }
 
-/// give an item a real metadata row so a show rolls up as
-/// presentable (episodes/tests that only exercise scope/collapse).
+/// Give an item a metadata row so its show rolls up as presentable.
 async fn give_metadata(db: &TestDb, item_id: &ItemId, title: &str) {
     test_support::seed_media_metadata(&db.handle, item_id, title).await;
 }
@@ -366,8 +365,7 @@ async fn content_restriction_excludes_rated_content() {
     let db = test_support::test_db().await;
     let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
     // Unrated content passes (nothing to enforce); a stored rating below the
-    // ceiling passes regardless of its case; an unknown or above-ceiling
-    // rating is hidden (the conservative default).
+    // ceiling passes regardless of case; unknown/above-ceiling is hidden.
     let family = seed_movie(&db, &lib.id, "/movies/family.mkv", "Family", None, None).await;
     let lowercase = seed_rated_movie(&db, &lib.id, "/movies/pg13.mkv", "Lowercase", "pg-13").await;
     let regional = seed_rated_movie(&db, &lib.id, "/movies/fsk16.mkv", "Regional", "FSK 16").await;
@@ -948,7 +946,7 @@ fn mariner_score_sort_tokens_parse() {
             direction: SortDirection::Desc,
         })
     );
-    // The legacy popularity token and the explicit mariner alias are one key.
+    // The popularity token and the explicit mariner alias are one key.
     assert_eq!(
         parse_sort_key("mariner_popularity_asc").map(|k| k.field),
         Some(SortField::MarinerPopularity)
@@ -965,7 +963,6 @@ fn mariner_score_sort_tokens_parse() {
 #[test]
 fn provider_score_clause_requires_a_valid_threshold() {
     use crate::models::provider_score::ScoreMetric;
-    // A valid threshold passes.
     assert!(
         validate_clause(
             FilterField::ProviderScore,
@@ -1059,10 +1056,6 @@ async fn provider_score_filter_reads_the_normalized_registry() {
     assert_eq!(hits[0].id(), high.to_string());
     let _ = low;
 }
-
-// ---------------------------------------------------------------------------
-// Keyset (cursor) pagination
-// ---------------------------------------------------------------------------
 
 /// Viewer-free params for one query — the keyset tests never vary visibility.
 fn keyset_params<'a>(query: &'a BrowseQuery) -> BrowseParams<'a> {
@@ -1232,8 +1225,8 @@ async fn keyset_walk_over_null_sort_values_is_gap_free() {
     assert_eq!(walked, expected);
 }
 
-/// A cursor takes precedence over `offset`, and offset-only paging still
-/// returns the legacy window.
+/// A cursor takes precedence over `offset`, and offset-only paging still returns
+/// the plain window.
 #[tokio::test]
 async fn cursor_takes_precedence_over_offset_and_offset_still_works() {
     let db = test_support::test_db().await;

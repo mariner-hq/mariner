@@ -1,9 +1,6 @@
 use super::*;
 
-/// Seed an embedded subtitle track (e.g. probed from the container).
-///
-/// `forced` and `is_default` default to `false`. `converted_path` defaults
-/// to `None`.
+/// `forced`, `is_default` and `converted_path` stay at their defaults.
 pub async fn seed_subtitle_embedded(
     handle: &crate::write_actor::WriteActorHandle,
     pool: &SqlitePool,
@@ -36,8 +33,7 @@ pub async fn seed_subtitle_embedded(
     .await
     .expect("seed_subtitle_embedded: insert_or_ignore must succeed");
 
-    // `insert_or_ignore` does not return the row. Query back by the known
-    // (item, source, track_index) tuple to return the full entity.
+    // `insert_or_ignore` returns no row, so query back by (item, track_index).
     let rows = subtitle::find_by_media_item_id(pool, item_id.clone())
         .await
         .expect("seed_subtitle_embedded: find_by_media_item_id must succeed");
@@ -46,10 +42,7 @@ pub async fn seed_subtitle_embedded(
         .expect("seed_subtitle_embedded: row must exist after insert")
 }
 
-/// Seed an external subtitle sidecar file.
-///
-/// `forced` and `is_default` default to `false`. `converted_path` defaults
-/// to `None`.
+/// `forced`, `is_default` and `converted_path` stay at their defaults.
 pub async fn seed_subtitle_external(
     handle: &crate::write_actor::WriteActorHandle,
     pool: &SqlitePool,
@@ -83,8 +76,7 @@ pub async fn seed_subtitle_external(
     .await
     .expect("seed_subtitle_external: insert_or_ignore must succeed");
 
-    // `insert_or_ignore` does not return the row. Query back by the known
-    // (item, file_path) to return the full entity.
+    // `insert_or_ignore` returns no row, so query back by (item, file_path).
     let rows = subtitle::find_by_media_item_id(pool, item_id.clone())
         .await
         .expect("seed_subtitle_external: find_by_media_item_id must succeed");

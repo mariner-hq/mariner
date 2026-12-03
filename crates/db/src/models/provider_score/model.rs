@@ -1,17 +1,14 @@
-//! Provider score model — the cross-provider score vocabulary and the pure
-//! normalization/aggregation behind the Mariner score.
-//!
-//! Every provider reports quality/attention on its own scale; this module maps
-//! a native value onto a common 0..100 axis and blends all of an entity's
-//! samples into the two aggregate columns the browse engine reads. Nothing
-//! here touches the database — it is pure and unit-tested.
+//! Provider score vocabulary and the pure normalization/aggregation behind the
+//! Mariner score: each provider's native value is mapped onto a common 0..100
+//! axis and blended into the two aggregate columns the browse engine reads.
+//! Nothing here touches the database.
 
 use serde::{Deserialize, Serialize};
 
 use crate::models::error::ModelError;
 
-/// The entity a score attaches to — the scoreable subset of
-/// [`ProviderIdEntity`](crate::models::provider_id::ProviderIdEntity).
+/// The scoreable entity kinds — the subset of provider-id entities whose scores
+/// are tracked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScoreEntity {
     Movie,
@@ -41,13 +38,10 @@ impl ScoreEntity {
     }
 }
 
-/// A provider score metric.
-///
-/// `user_rating`/`critic_rating` are quality signals that feed the Mariner
-/// score; `popularity` is the attention signal that feeds the Mariner
-/// popularity. A provider contributes only the metrics it actually reports.
-/// A rating's vote count is a sample size, carried on that row's
-/// [`sample_size`](NewProviderScore::sample_size), never a metric of its own.
+/// `user_rating`/`critic_rating` are quality signals feeding `mariner_score`;
+/// `popularity` is the attention signal feeding `mariner_popularity`. A
+/// provider contributes only the metrics it reports, and a rating's vote count
+/// travels as `sample_size` on the row, never as a metric of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScoreMetric {
@@ -74,19 +68,17 @@ impl ScoreMetric {
         }
     }
 
-    /// Whether this metric is a quality signal (feeds `mariner_score`).
     pub fn is_quality(self) -> bool {
         matches!(self, ScoreMetric::UserRating | ScoreMetric::CriticRating)
     }
 
-    /// Whether this metric is an attention signal (feeds `mariner_popularity`).
     pub fn is_attention(self) -> bool {
         matches!(self, ScoreMetric::Popularity)
     }
 }
 
-/// A not-yet-persisted score row. `normalized()` derives the 0..100 value the
-/// repository stores, so callers never compute it by hand.
+/// A score row not yet persisted; `normalized()` derives the stored 0..100 value
+/// so callers never compute it by hand.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewProviderScore {
     pub entity: ScoreEntity,
@@ -102,8 +94,8 @@ pub struct NewProviderScore {
 }
 
 impl NewProviderScore {
-    /// The native value mapped onto 0..100 (see [`normalize`]), rounded to two
-    /// decimals so persisted values are stable and byte-comparable.
+    /// The native value mapped onto 0..100, rounded to two decimals so persisted
+    /// values are stable and byte-comparable.
     pub fn normalized(&self) -> f64 {
         round2(normalize(
             self.metric,
@@ -114,7 +106,6 @@ impl NewProviderScore {
     }
 }
 
-/// A persisted score row, as read back from `provider_scores`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderScore {
     pub id: String,
@@ -130,7 +121,6 @@ pub struct ProviderScore {
     pub updated_at: i64,
 }
 
-/// One normalized sample — the input to [`aggregate`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScoreSample {
     pub provider: String,
@@ -141,10 +131,9 @@ pub struct ScoreSample {
 
 /// Map a provider-native value onto 0..100.
 ///
-/// Ratings scale linearly across the declared `[scale_min, scale_max]`.
-/// The attention signal (`popularity`) is unbounded and heavy-tailed, so it
-/// uses `log1p` compression with `scale_max` as the 100 anchor. The result is
-/// always clamped to 0..100.
+/// Ratings scale linearly across `[scale_min, scale_max]`. Popularity is
+/// unbounded and heavy-tailed, so it is `log1p`-compressed with `scale_max` as
+/// the 100 anchor. The result is always clamped to 0..100.
 pub fn normalize(metric: ScoreMetric, value: f64, scale_min: f64, scale_max: f64) -> f64 {
     match metric {
         ScoreMetric::UserRating | ScoreMetric::CriticRating => {
@@ -166,12 +155,9 @@ pub fn normalize(metric: ScoreMetric, value: f64, scale_min: f64, scale_max: f64
     }
 }
 
-/// The native scale for a `(provider, metric)` pair.
-///
-/// These are the anchors the normalizer trusts; they are tuning constants, not
-/// external API contracts. Unknown providers fall back to a 0–10 rating scale
-/// (the most common rating axis). TVDb's raw relevance `score` is the one
-/// documented 0–100 000 axis (`crates/providers/src/providers/tvdb.rs`).
+/// The native scale for a `(provider, metric)` pair — tuning constants, not
+/// external API contracts. Unknown providers fall back to a 0–10 rating axis;
+/// TVDb's relevance `score` is the one documented 0–100 000 axis.
 pub fn provider_scale(provider: &str, metric: ScoreMetric) -> (f64, f64) {
     let p = provider.to_ascii_lowercase();
     match metric {
@@ -187,9 +173,8 @@ pub fn provider_scale(provider: &str, metric: ScoreMetric) -> (f64, f64) {
     }
 }
 
-/// Provider credibility weight. TVDb's relevance-derived signals are
-/// down-weighted to 0.8; every other source weighs 1.0. The hook exists so a
-/// known-noisy source can be tuned without touching call sites.
+/// Provider credibility weight: TVDb's relevance-derived signals are
+/// down-weighted to 0.8, every other source weighs 1.0.
 pub fn provider_weight(provider: &str) -> f64 {
     match provider.to_ascii_lowercase().as_str() {
         "tvdb" => 0.8,
@@ -197,18 +182,17 @@ pub fn provider_weight(provider: &str) -> f64 {
     }
 }
 
-/// The rule that turns one sample into its aggregation weight: provider
-/// credibility × sample-size confidence (a rating with five votes must not
-/// outrank one with 300 000). The `1.0 +` floor keeps a zero-sample rating
-/// from being discarded entirely.
+/// Provider credibility × sample-size confidence, so a five-vote rating cannot
+/// outrank a 300 000-vote one; the `1.0 +` keeps a zero-sample rating from being
+/// discarded entirely.
 fn sample_weight(sample: &ScoreSample) -> f64 {
     let votes = sample.sample_size.unwrap_or(0).max(0) as f64;
     provider_weight(&sample.provider) * (1.0 + votes.ln_1p())
 }
 
-/// Blend an entity's samples into `(mariner_score, mariner_popularity)`, each
-/// `None` when no sample of that kind exists. Values are rounded to two
-/// decimals so equal inputs always produce byte-identical columns.
+/// Blend the samples into `(mariner_score, mariner_popularity)`, each `None`
+/// when no sample of that kind exists. Rounded to two decimals so equal inputs
+/// produce byte-identical columns.
 pub fn aggregate(samples: &[ScoreSample]) -> (Option<f64>, Option<f64>) {
     let blended = |predicate: fn(ScoreMetric) -> bool| -> Option<f64> {
         let mut weighted_sum = 0.0;
@@ -230,11 +214,9 @@ fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
-/// Build the score rows one provider's fetched metadata contributes.
-///
-/// `vote_average` is a user rating, `vote_count` is its sample size, and
-/// `score` is the provider's popularity/relevance signal. Empty values
-/// contribute nothing — a provider that reports no score adds no row.
+/// Build the score rows one provider's fetched metadata contributes:
+/// `vote_average` becomes a user rating (with `vote_count` as its sample size)
+/// and `score` becomes popularity. A missing value adds no row.
 pub fn scores_from_provider_metadata(
     entity: ScoreEntity,
     entity_id: &str,
@@ -275,9 +257,8 @@ pub fn scores_from_provider_metadata(
     rows
 }
 
-/// Validate a score row before it is persisted — the invariants that make the
-/// normalization meaningful (a non-finite value or an inverted scale is a bug,
-/// not data).
+/// Reject the invariants that make normalization meaningful — a non-finite
+/// value or an inverted scale is a bug, not data.
 pub fn validate_score(score: &NewProviderScore) -> Result<(), ModelError> {
     if !score.value.is_finite() {
         return Err(ModelError::InvalidModel("score value must be finite"));

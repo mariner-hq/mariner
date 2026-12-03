@@ -5,16 +5,9 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
-/// Conditionally push `LEFT JOIN media_metadata mm` — a no-op when the user
-/// is unrestricted. Must be called after the FROM clause and
-/// before any WHERE conditions that reference `mm` columns.
-///
-/// `join_column` is the right-hand side of the JOIN, e.g. `"mi.id"` for
-/// `media_items`, `"ci.media_item_id"` for `collection_items`.
-///
-/// Lives here (rather than in each listing repo) alongside
-/// [`push_content_rating_filter`] — the single source of truth for the
-/// enforcement predicate and its supporting JOIN.
+/// Conditionally push `LEFT JOIN media_metadata mm` (no-op when unrestricted);
+/// must come after the FROM clause and before any WHERE referencing `mm`.
+/// `join_column` is the right-hand side of the JOIN, e.g. `"mi.id"`.
 pub fn push_content_rating_join(
     builder: &mut QueryBuilder<Sqlite>,
     restriction: Option<&ContentRestriction>,
@@ -26,19 +19,10 @@ pub fn push_content_rating_join(
     }
 }
 
-/// Append the parental-controls predicate to an item-listing query.
-///
-/// `media_metadata.content_rating` is free text; the restriction's
-/// allow-list is derived from the curated severity table in
-/// [`crate::parental`]. Items with no rating pass (nothing to enforce);
-/// items whose rating is a known string at or below the max pass; unknown or
-/// above-max ratings are excluded (conservative default).
-///
-/// Push the restriction predicate for a caller-supplied rating column
-/// expression (e.g. `mm.content_rating` or `ts.content_rating`). `column` is
-/// internal SQL — callers pass a hardcoded expression that the query already
-/// has in scope. Lives here as the single source of truth for the
-/// enforcement predicate.
+/// Append the parental-controls predicate for a caller-supplied rating column
+/// (e.g. `mm.content_rating` or `ts.content_rating`): unrated rows pass, a known
+/// rating at or below the max passes, and unknown/above-max is excluded. `column`
+/// is internal SQL the query already has in scope.
 pub fn push_content_rating_filter_on(
     builder: &mut QueryBuilder<Sqlite>,
     restriction: Option<&ContentRestriction>,
@@ -59,11 +43,8 @@ pub fn push_content_rating_filter_on(
     builder.push("))");
 }
 
-/// Push the restriction predicate against `media_metadata.content_rating`.
-///
-/// Must be called after the query already joins/aliases `media_metadata` as
-/// `mm` (either via [`push_content_rating_join`] or a pre-existing JOIN for
-/// other purposes like search/smart-playlists).
+/// Push the restriction predicate against `media_metadata.content_rating`; the
+/// query must already join/alias it as `mm`.
 pub fn push_content_rating_filter(
     builder: &mut QueryBuilder<Sqlite>,
     restriction: Option<&ContentRestriction>,
@@ -71,14 +52,10 @@ pub fn push_content_rating_filter(
     push_content_rating_filter_on(builder, restriction, "mm.content_rating");
 }
 
-/// Conditionally push the `media_items` → `tv_seasons` → `tv_shows` chain so a
-/// listing of episodes can enforce the SHOW's rating: series are rated at the
-/// show level, so the item-level predicate alone lets a restricted show's
-/// episodes through. `item_column` is the item id the chain starts from,
-/// `alias` prefixes the three joined tables; callers follow with
-/// [`push_content_rating_filter_on`] against `"{alias}_show.content_rating"`.
-/// Same placement contract as [`push_content_rating_join`]; no-op when
-/// unrestricted.
+/// Conditionally push the `media_items` → `tv_seasons` → `tv_shows` chain so an
+/// episode listing enforces the SHOW's rating (series are rated at show level).
+/// Callers follow with [`push_content_rating_filter_on`] against
+/// `"{alias}_show.content_rating"`; no-op when unrestricted.
 pub fn push_episode_show_rating_join(
     builder: &mut QueryBuilder<Sqlite>,
     restriction: Option<&ContentRestriction>,
@@ -129,10 +106,8 @@ pub async fn find_by_media_item_id(
     .ok_or_else(|| ModelError::MediaMetadataNotFound(media_item_id.to_string()))
 }
 
-/// Find media metadata by media item id, returning `None` if absent.
-///
-/// This is the cache-check function: callers can use it to decide whether
-/// to hit a provider without treating "not found" as an error condition.
+/// Find metadata by media item id, `None` if absent — the cache-check path that
+/// decides whether to hit a provider without treating "not found" as an error.
 pub async fn find_optional_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -149,9 +124,8 @@ pub async fn find_optional_by_media_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find all metadata rows for the given media item IDs in a single query.
-///
-/// Returns an empty `Vec` when `ids` is empty — no query is executed.
+/// All metadata rows for the given media item ids in one query; empty `ids` skips
+/// the query.
 pub async fn find_by_media_item_ids(
     pool: &SqlitePool,
     ids: &[ItemId],
@@ -179,10 +153,8 @@ pub async fn find_by_media_item_ids(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count non-episode metadata rows flagged `needs_review` — the admin health
-/// check's needs-review media-items bucket. Episodes (rows whose `media_items`
-/// row has a `season_id`) are excluded; TV shows roll up separately via
-/// [`crate::models::tv_show::count_needs_review_shows`].
+/// Count non-episode metadata rows flagged `needs_review`; episodes roll up into
+/// their show instead.
 pub async fn count_needs_review(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM media_metadata mm \
@@ -195,11 +167,8 @@ pub async fn count_needs_review(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
-/// Count non-episode metadata rows written as a filename-title fallback
-/// (`provider = 'fallback'`) — items a failed enrichment left with a bare
-/// title, surfaced in the admin health check so they can be re-matched.
-/// Episodes are excluded; TV shows roll up separately via
-/// [`crate::models::tv_show::count_fallback_shows`].
+/// Count non-episode metadata rows written as a filename-title fallback — items a
+/// failed enrichment left with a bare title; episodes roll up into their show.
 pub async fn count_fallback_metadata(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM media_metadata mm \
@@ -212,8 +181,7 @@ pub async fn count_fallback_metadata(pool: &SqlitePool) -> Result<i64, ModelErro
     Ok(row.0)
 }
 
-/// Delete media metadata by media item id. Idempotent — returns `Ok()`
-/// even if no row exists.
+/// Delete metadata by media item id; idempotent — `Ok` even if no row exists.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(

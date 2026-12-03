@@ -1,7 +1,5 @@
 //! Provider traits: [`MatchProvider`], [`FieldEnricher`], [`ArtworkFetcher`].
-//!
-//! Each provider implements one or more of these traits. The gateway
-//! dispatches calls to the appropriate trait method based on the operation.
+//! The gateway dispatches each operation to the matching trait method.
 
 use async_trait::async_trait;
 use std::time::Duration;
@@ -13,9 +11,7 @@ use mariner_types::LibraryType;
 /// Per-provider rate limit configuration.
 #[derive(Debug, Clone)]
 pub struct RateLimit {
-    /// Maximum number of requests allowed in the window.
     pub requests: u64,
-    /// The time window for the request limit.
     pub window: Duration,
     /// Human-readable source of this limit (e.g. "TMDb API docs").
     pub source: &'static str,
@@ -27,26 +23,22 @@ pub trait MatchProvider: Send + Sync {
     /// Human-readable name of this provider (e.g. "TMDb", "MusicBrainz").
     fn name(&self) -> &'static str;
 
-    /// Search for media matching `query`, scoped to the given `library_type`.
     async fn search(
         &self,
         query: &str,
         library_type: &LibraryType,
     ) -> Result<Vec<ProviderSearchResult>, ProviderError>;
 
-    /// Fetch full metadata for the item identified by `provider_id`.
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError>;
 
     /// Return `id` in canonical scoped form for this provider — e.g. TMDB
-    /// returns `tmdb-movie-<id>` for a movie library. If `id` already carries
-    /// this provider's prefix(es) for any media type, it is returned unchanged
-    /// (a scoped id is unambiguous). Providers without a per-media-type prefix
-    /// keep the default identity implementation.
+    /// returns `tmdb-movie-<id>` for a movie library. An id already carrying
+    /// this provider's prefix is returned unchanged, since a scoped id is
+    /// unambiguous regardless of library type.
     fn canonical_provider_id(&self, id: &str, _library_type: &LibraryType) -> String {
         id.to_owned()
     }
 
-    /// Optional rate limit for this provider.
     fn rate_limit(&self) -> Option<RateLimit> {
         None
     }
@@ -58,26 +50,21 @@ pub trait FieldEnricher: Send + Sync {
     /// Human-readable name of this provider (e.g. "Wikipedia").
     fn name(&self) -> &'static str;
 
-    /// Whether this enricher has work to do for the given metadata.
-    ///
-    /// The gateway skips pacing and calling entirely when this returns
-    /// `false` — a rate-limited enricher must not tax items it would skip
-    /// anyway (e.g. Wikipedia when the match provider already supplied an
-    /// overview), because its pace would serialize the whole enrichment
-    /// pipeline at the enricher's rate. Must mirror the conditions under
-    /// which [`enrich`](Self::enrich) does real work.
+    /// Whether this enricher has work to do for the given metadata. The
+    /// gateway skips pacing *and* calling when this is `false`: a rate-limited
+    /// enricher must not tax items it would skip anyway, or its pace would
+    /// serialize the whole enrichment pipeline. Must mirror the conditions
+    /// under which [`enrich`](Self::enrich) does real work.
     fn needs_enrichment(&self, _metadata: &ProviderMetadata, _library_type: &LibraryType) -> bool {
         true
     }
 
-    /// Enrich the given `metadata` in-place with additional data.
     async fn enrich(
         &self,
         metadata: &mut ProviderMetadata,
         library_type: &LibraryType,
     ) -> Result<(), ProviderError>;
 
-    /// Optional rate limit for this provider.
     fn rate_limit(&self) -> Option<RateLimit> {
         None
     }
@@ -89,10 +76,8 @@ pub trait ArtworkFetcher: Send + Sync {
     /// Human-readable name of this provider (e.g. "Fanart.tv").
     fn name(&self) -> &'static str;
 
-    /// Fetch artwork images for the item identified by `provider_id`.
     async fn fetch_artwork(&self, provider_id: &str) -> Result<Vec<ArtworkResult>, ProviderError>;
 
-    /// Optional rate limit for this provider.
     fn rate_limit(&self) -> Option<RateLimit> {
         None
     }

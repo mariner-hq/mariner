@@ -1,14 +1,6 @@
-//! Browse query compiler — turns a [`BrowseQuery`] into one items ∪ shows
-//! statement.
-//!
-//! The two branches (non-episode media items, TV shows) select the same sort
-//! columns under the same aliases, union, and order — so a page and its count
-//! are driven by one predicate and can never disagree. Episodes never surface:
-//! a show matches through its episodes' genres/credits and rolls up.
-//!
-//! Sort/filter expressions read **effective** metadata where a manual override
-//! exists (title, year, runtime), so a listing agrees with the detail page the
-//! user actually sees rather than the stale provider row.
+//! Browse query compiler: one items ∪ shows statement. Episodes never surface
+//! directly — a show matches through its episodes and rolls up — and sort/filter
+//! expressions read effective metadata where a manual override exists.
 
 use super::filters::{push_item_filter, push_show_filter};
 use super::keyset::{
@@ -30,27 +22,23 @@ use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 pub use super::keyset::BrowsePage;
 
-/// Query-layer inputs the compiler needs alongside the query itself.
 pub struct BrowseParams<'a> {
     pub query: &'a BrowseQuery,
     pub restriction: Option<&'a ContentRestriction>,
     /// Granted libraries; `None` is unrestricted (admin). An empty slice hides
     /// everything.
     pub allowed: Option<&'a [LibraryId]>,
-    /// The account whose viewer-state filters (`watched`) evaluate. `None`
+    /// The account whose viewer-state filters (`watched`) evaluate; `None`
     /// (guest) matches no watched content.
     pub viewer: Option<&'a UserId>,
-    /// Reference "now" (unix seconds) for the sliding `added_within_days`
-    /// window — caller-supplied so tests pin time.
+    /// Reference "now" (unix seconds) for `added_within_days`, caller-supplied
+    /// so tests pin time.
     pub now: i64,
 }
 
 impl<'a> BrowseParams<'a> {
-    /// Assemble the viewer-scoped parameters every compiled query needs.
-    ///
-    /// Takes the three filter axes directly (not the service-layer `Viewer`)
-    /// so the query layer has no dependency on core; the caller maps its
-    /// viewer into them.
+    /// Assemble the viewer-scoped parameters; takes the filter axes directly so
+    /// the query layer has no dependency on core's `Viewer`.
     pub fn new(
         query: &'a BrowseQuery,
         restriction: Option<&'a ContentRestriction>,
@@ -83,10 +71,7 @@ impl OverridableFields {
     }
 }
 
-/// One page of browse matches, ordered by the query's sort keys.
-///
-/// A convenience wrapper over [`browse_page`] for callers that do not continue
-/// with a cursor.
+/// One page of browse matches for callers that do not continue with a cursor.
 pub async fn browse_matches(
     pool: &SqlitePool,
     params: &BrowseParams<'_>,
@@ -94,12 +79,9 @@ pub async fn browse_matches(
     Ok(browse_page(pool, params).await?.matches)
 }
 
-/// One page of browse matches plus its continuation cursor.
-///
-/// Keyset path: when `query.cursor` is set, the single-key sort is validated
-/// against the cursor and each union branch is seeked past the last row and
-/// capped at `limit` rows, so paging never materializes or sorts the whole
-/// union. Offset path: no cursor (or a fallback sort) — the existing
+/// One page of browse matches plus its continuation cursor. With a cursor,
+/// each union branch is seeked past the last row and capped at `limit`, so
+/// paging never materializes or sorts the whole union; otherwise plain
 /// `ORDER BY … LIMIT/OFFSET`.
 pub async fn browse_page(
     pool: &SqlitePool,
@@ -115,15 +97,14 @@ pub async fn browse_page(
 
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT * FROM (");
     push_union(&mut builder, params, &sorts, fields, true, keyset.as_ref())?;
-    // The union is wrapped so ORDER BY can reference the sort aliases as real
-    // columns (SQLite does not resolve output aliases inside ORDER BY
-    // expressions such as `sort_0 IS NULL`).
+    // The union is wrapped because SQLite does not resolve output aliases
+    // inside ORDER BY expressions such as `sort_0 IS NULL`.
     builder.push(") ORDER BY ");
     push_order_by(&mut builder, &sorts);
     builder.push(" LIMIT ");
     builder.push_bind(params.query.limit);
-    // A cursor already skipped every row up to and including the previous
-    // page's last row, so it takes precedence over the client's offset.
+    // A cursor already skipped up to and including the previous page's last
+    // row, so it takes precedence over the client's offset.
     builder.push(" OFFSET ");
     builder.push_bind(if keyset.is_some() {
         0
@@ -135,8 +116,8 @@ pub async fn browse_page(
     build_page(rows, &sorts, keyset_sort, params.query.limit)
 }
 
-/// Total number of matching entries across the two branches — the paged
-/// listing's own predicate, so the count can never drift from the page.
+/// Total number of matching entries — the paged listing's own predicate, so the
+/// count can never drift from the page.
 pub async fn count_browse_matches(
     pool: &SqlitePool,
     params: &BrowseParams<'_>,
@@ -155,12 +136,9 @@ pub async fn count_browse_matches(
     Ok(row.0)
 }
 
-/// One page of the viewer's favorited media items, ordered by the query's sort
-/// keys.
-///
-/// Favorites are file-level: an episode is a first-class entry here (the
-/// deliberate exception to the show-rollup rule), so this reads `media_items`
-/// directly instead of the items ∪ shows union.
+/// One page of the viewer's favorited items. Favorites are file-level — an
+/// episode is a first-class entry (the exception to the show-rollup rule) — so
+/// this reads `media_items` directly instead of the union.
 pub async fn browse_favorite_matches(
     pool: &SqlitePool,
     params: &BrowseParams<'_>,
@@ -169,7 +147,6 @@ pub async fn browse_favorite_matches(
     Ok(browse_favorite_page(pool, params, user_id).await?.matches)
 }
 
-/// [`browse_favorite_matches`] with its continuation cursor.
 pub async fn browse_favorite_page(
     pool: &SqlitePool,
     params: &BrowseParams<'_>,
@@ -220,8 +197,7 @@ pub async fn browse_favorite_page(
     build_page(rows, &sorts, keyset_sort, params.query.limit)
 }
 
-/// Total favorited items matching the query — [`browse_favorite_matches`]'s
-/// pagination total.
+/// Total favorited items matching the query — the favorites listing's total.
 pub async fn count_favorite_matches(
     pool: &SqlitePool,
     params: &BrowseParams<'_>,
@@ -241,7 +217,6 @@ pub async fn count_favorite_matches(
     Ok(row.0)
 }
 
-/// The flat favorites base select — item rows only, no show branch.
 fn push_favorites_base(
     b: &mut QueryBuilder<Sqlite>,
     params: &BrowseParams<'_>,
@@ -272,8 +247,7 @@ fn push_favorites_base(
     Ok(())
 }
 
-/// The sort keys actually applied: the caller's, or title ascending by
-/// default. A stable `result_kind, result_id` tiebreak is always appended.
+/// The sorts actually applied: the caller's, or title ascending by default.
 fn effective_sorts(query: &BrowseQuery) -> Vec<SortKey> {
     if query.sorts.is_empty() {
         vec![SortKey {
@@ -317,12 +291,9 @@ fn visit_filter_fields(node: &FilterNode, fields: &mut OverridableFields) {
     }
 }
 
-/// Push the two-branch union. `select_sorts` adds the sort columns (needed for
-/// the paged query, unnecessary for the count).
-///
-/// On the keyset path each branch is additionally seeked past the cursor and
-/// capped at one page, so the outer sort only merges at most two pages instead
-/// of materializing the whole union.
+/// Push the two-branch union; `select_sorts` adds the sort columns (needed for
+/// the page, not the count). On the keyset path each branch is seeked past the
+/// cursor and capped at one page so the outer sort merges at most two pages.
 fn push_union(
     b: &mut QueryBuilder<Sqlite>,
     params: &BrowseParams<'_>,
@@ -367,8 +338,8 @@ fn push_union(
     Ok(())
 }
 
-/// Append a branch's keyset predicate and, on the keyset path, its per-branch
-/// order + page cap.
+/// Append a branch's keyset predicate and, on the keyset path, its order and
+/// page cap.
 fn push_branch_keyset(
     b: &mut QueryBuilder<Sqlite>,
     keyset: Option<&KeysetPlan<'_>>,
@@ -389,11 +360,9 @@ fn push_branch_keyset(
     b.push(")");
 }
 
-/// Push the viewer's library + rating predicates for the item branch.
-///
-/// Takes the two filter axes directly (rather than [`BrowseParams`]) so the
-/// per-collection count batch can reuse the exact predicate without inventing
-/// a throwaway [`BrowseQuery`].
+/// Push the viewer's library + rating predicates for the item branch. Takes the
+/// axes directly so the per-collection count batch can reuse it without a
+/// throwaway [`BrowseQuery`].
 pub(super) fn push_visibility_item(
     b: &mut QueryBuilder<Sqlite>,
     allowed: Option<&[LibraryId]>,
@@ -404,7 +373,6 @@ pub(super) fn push_visibility_item(
     push_metadata_present_item(b);
 }
 
-/// Push the viewer's library + rating predicates for the show branch.
 pub(super) fn push_visibility_show(
     b: &mut QueryBuilder<Sqlite>,
     allowed: Option<&[LibraryId]>,
@@ -415,7 +383,6 @@ pub(super) fn push_visibility_show(
     push_metadata_present_show(b);
 }
 
-/// Which branch a sort/filter expression is being built for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Branch {
     Item,
@@ -454,9 +421,8 @@ fn push_order_by(b: &mut QueryBuilder<Sqlite>, sorts: &[SortKey]) {
             SortDirection::Desc => " DESC",
         });
     }
-    // Stable pagination under ties: the id tiebreak follows the primary key's
-    // direction, so a "newest first" listing still reads newest-first when two
-    // rows share a timestamp — ids are UUIDv7, i.e. time-ordered.
+    // Stable pagination under ties: the id tiebreak follows the primary
+    // direction and ids are UUIDv7 (time-ordered), so ties stay newest-first.
     let direction = sorts
         .first()
         .map(|key| key.direction)
@@ -535,7 +501,7 @@ fn push_override_joins(b: &mut QueryBuilder<Sqlite>, fields: OverridableFields) 
     }
 }
 
-/// Push the scope predicate for the item branch (non-episode items).
+/// Push the item branch's scope predicate (non-episode items).
 fn push_scope_item(b: &mut QueryBuilder<Sqlite>, scope: &BrowseScope) {
     match scope {
         BrowseScope::Library(id) => {
@@ -573,7 +539,6 @@ fn push_scope_item(b: &mut QueryBuilder<Sqlite>, scope: &BrowseScope) {
     }
 }
 
-/// Push the scope predicate for the show branch (rolls up episodes).
 fn push_scope_show(b: &mut QueryBuilder<Sqlite>, scope: &BrowseScope) {
     match scope {
         BrowseScope::Library(id) => {
@@ -608,8 +573,8 @@ fn push_scope_show(b: &mut QueryBuilder<Sqlite>, scope: &BrowseScope) {
             b.push("))");
         }
         BrowseScope::Collection(id) => {
-            // A show is in a collection when it is a direct member **or** any
-            // of its episodes is — collections accept both membership kinds.
+            // A show is in a collection when it is a direct member or any of its
+            // episodes is — collections accept both membership kinds.
             b.push(
                 " AND (EXISTS (SELECT 1 FROM collection_items ci \
                   WHERE ci.show_id = ts.id AND ci.collection_id = ",

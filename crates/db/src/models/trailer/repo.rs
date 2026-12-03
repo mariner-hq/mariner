@@ -3,7 +3,6 @@ use crate::models::error::ModelError;
 use crate::{ItemId, SeasonId, ShowId};
 use sqlx::SqlitePool;
 
-/// Trailers attached to a media item (movies and episode files).
 pub async fn find_by_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -20,7 +19,6 @@ pub async fn find_by_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Trailers attached to a show.
 pub async fn find_by_show_id(
     pool: &SqlitePool,
     show_id: ShowId,
@@ -37,7 +35,6 @@ pub async fn find_by_show_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Trailers attached to a season.
 pub async fn find_by_season_id(
     pool: &SqlitePool,
     season_id: SeasonId,

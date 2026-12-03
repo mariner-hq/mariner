@@ -8,11 +8,7 @@ use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 
-/// Find a single favorite row by its (user, item) pair, if it exists.
-///
-/// The pair is unique (`UNIQUE(user_id, media_item_id)`), so this returns
-/// at most one row. Used by [`is_favorited`] and as the fallback read in
-/// [`add`] when a duplicate pair triggers the UNIQUE constraint.
+/// The unique (user, item) pair, if present. Also the fallback read in [`add`].
 async fn find_by_user_and_item(
     pool: &SqlitePool,
     user_id: UserId,
@@ -29,23 +25,9 @@ async fn find_by_user_and_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Add a (user, media item) pair to the user's watchlist.
-///
-/// Idempotent: if the pair is already favorited, the existing row is
-/// returned unchanged instead of erroring. The no-op was chosen over a
-/// duplicate rejection because the watchlist button is a toggle — adding
-/// something twice is not an error — and the schema's
-/// `UNIQUE(user_id, media_item_id)` constraint still guarantees a single
-/// row per pair.
-///
-/// `created_at` is bound by the repository via `now_secs`, matching the
-/// pattern used by `metadata_override::apply_override`.
-///
-/// The write goes through the single-writer `WriteActor` as a plain
-/// `GenericInsert` (no `OR IGNORE`), so a duplicate pair surfaces as a
-/// `UNIQUE` constraint error; we catch that and read the existing row back
-/// via [`find_by_user_and_item`]. A FOREIGN KEY violation (unknown user or
-/// media item) still surfaces as `DatabaseError`.
+/// Add a pair to the watchlist. Idempotent: a duplicate returns the existing row
+/// rather than erroring, because the button is a toggle — a UNIQUE violation is
+/// caught and re-read, while a FOREIGN KEY violation still surfaces.
 pub async fn add(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -80,9 +62,7 @@ pub async fn add(
         }),
         Ok(Err(e)) => {
             if e.is_unique_violation() {
-                // Duplicate pair — the plain INSERT hit the
-                // UNIQUE(user_id, media_item_id) constraint. Return the
-                // pre-existing row instead of erroring (toggle no-op).
+                // Duplicate pair: return the pre-existing row (toggle no-op).
                 find_by_user_and_item(pool, user_id.clone(), media_item_id.clone())
                     .await?
                     .ok_or_else(|| {
@@ -98,9 +78,7 @@ pub async fn add(
     }
 }
 
-/// Remove a (user, media item) pair from the user's watchlist.
-///
-/// Idempotent — returns `Ok()` even if the pair was never favorited.
+/// Remove a pair from the watchlist. Idempotent.
 pub async fn remove(
     write_actor: &WriteActorHandle,
     user_id: UserId,
@@ -125,10 +103,8 @@ pub async fn remove(
     Ok(())
 }
 
-/// List all of a user's favorites, most recently added first.
-///
-/// Rows created within the same second are ordered by their (arbitrary)
-/// UUID — the relative order of same-second favorites is unspecified.
+/// A user's favorites, newest first; rows created in the same second come back
+/// in unspecified order.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn list_for_user(
@@ -146,7 +122,6 @@ pub async fn list_for_user(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Whether the given (user, media item) pair is currently favorited.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn is_favorited(
@@ -159,8 +134,8 @@ pub async fn is_favorited(
         .map(|favorite| favorite.is_some())
 }
 
-/// Count the number of favorites a user has.
-/// `restriction` optionally excludes restricted items.
+/// Count a user's favorites, excluding restricted items when `restriction` is
+/// set.
 pub async fn count_by_user_id(
     pool: &SqlitePool,
     user_id: UserId,
@@ -184,16 +159,14 @@ pub async fn count_by_user_id(
     Ok(row.0)
 }
 
-/// Join the favorited item's row so the viewer's library grants and the
-/// presentability predicate can filter it. Always joined (an
-/// unscoped/admin viewer still needs `mi` for presentability).
+/// Join the favorited item's row so library grants and presentability can filter
+/// it. Always joined, because an unscoped viewer still needs `mi`.
 fn push_present_join(builder: &mut QueryBuilder<Sqlite>) {
     builder.push(" JOIN media_items mi ON mi.id = f.media_item_id");
 }
 
-/// List a user's favorites, most recently added first, with offset/limit
-/// pagination — used when the watchlist may be large. `restriction`
-/// optionally excludes restricted items at the query layer.
+/// A user's favorites, newest first, paginated; `restriction` filters at the
+/// query layer.
 pub async fn list_for_user_paginated(
     pool: &SqlitePool,
     user_id: UserId,
@@ -225,11 +198,8 @@ pub async fn list_for_user_paginated(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Return the subset of `item_ids` that the user has favorited.
-///
-/// One bounded `IN` query instead of loading the user's entire watchlist per
-/// item listing — the batch companion to [`is_favorited`] used by the shared
-/// item-enrichment path to stamp `ItemResponse.favorited`.
+/// The subset of `item_ids` the user has favorited — one bounded IN query
+/// instead of loading the whole watchlist for every item listing.
 pub async fn find_favorited_item_ids(
     pool: &SqlitePool,
     user_id: UserId,

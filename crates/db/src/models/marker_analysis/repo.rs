@@ -4,8 +4,8 @@ use crate::models::error::ModelError;
 use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
-/// One (show, season) row for the 2B status route: failed analyses with the
-/// names needed to make the failure actionable for an admin.
+/// One (show, season) row for the status route: failed analyses with the names
+/// that make the failure actionable for an admin.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct FailedAnalysisRow {
     pub show_id: crate::ShowId,
@@ -18,8 +18,7 @@ pub struct FailedAnalysisRow {
     pub analyzed_at: Option<i64>,
 }
 
-/// Failed analysis rows of a TV library, newest first — the status route's
-/// "failed counts per show/season" (plan B.3.3).
+/// Failed analysis rows of a TV library, newest first.
 pub async fn find_failed_by_library_id(
     pool: &SqlitePool,
     library_id: crate::LibraryId,
@@ -42,8 +41,8 @@ pub async fn find_failed_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find the analysis row for a season, if any. Absence is the "never
-/// analyzed" state (D-7) — the enqueue predicate's starting point.
+/// Absence is the "never analyzed" state — the enqueue predicate's starting
+/// point.
 pub async fn find_by_season(
     pool: &SqlitePool,
     season_id: SeasonId,
@@ -60,12 +59,11 @@ pub async fn find_by_season(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Mark a season as enqueued (`pending`) — written when a task is accepted
-/// by the worker pool so a crash leaves a durable `pending` row the next
-/// trigger re-enqueues (D-7 DB-as-queue). `attempt` decides how the stored
-/// `attempt_count` is treated: a fresh run (new evidence / admin force)
-/// resets it; a re-enqueue of an unchanged-evidence `failed`/`pending` row
-/// (due retry / crash recovery) must preserve it so the ceiling engages.
+/// Mark a season as enqueued (`pending`), written when a task is accepted so a
+/// crash leaves a durable `pending` row that the next trigger re-enqueues (the DB
+/// is the queue). `attempt` decides the stored count: a fresh run (new evidence
+/// or admin force) resets it, while a re-enqueue of unchanged evidence preserves
+/// it so the ceiling engages.
 pub async fn mark_pending(
     write_actor: &WriteActorHandle,
     show_id: &crate::ShowId,
@@ -102,7 +100,7 @@ pub async fn mark_pending(
 }
 
 /// Record a failed attempt: bump `attempt_count`, set `last_error` and
-/// `analyzed_at` (backoff anchor) — never conflated with "nothing found".
+/// `analyzed_at` (the backoff anchor) — never conflated with "nothing found".
 pub async fn mark_failed(
     write_actor: &WriteActorHandle,
     show_id: &crate::ShowId,

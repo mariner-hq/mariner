@@ -1,11 +1,8 @@
 use crate::models::error::ModelError;
 use crate::{AlbumId, ArtistId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId};
 
-/// An individual media file discovered during a scan.
-/// Links to a library via `library_id`.
-///
-/// For TV episodes, `season_id` and `episode_number` are populated.
-/// Movies and music items keep both `NULL` — the schema enforces this with a
+/// An individual media file discovered during a scan. TV episodes carry
+/// `season_id`/`episode_number`; movies and music keep both NULL, enforced by a
 /// partial unique index on `(season_id, episode_number)`.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MediaItem {
@@ -14,27 +11,19 @@ pub struct MediaItem {
     pub path: String,
     pub size: i64,
     pub mtime: i64,
-    /// `NULL` if the file is present on disk; a Unix timestamp if the file
-    /// was found missing during a scan. Set by the scanner; never hard-deleted.
+    /// `NULL` if the file is present on disk; a Unix timestamp if the file was
+    /// found missing during a scan. Set by the scanner; never hard-deleted.
     pub missing_since: Option<i64>,
-    /// `NULL` for movies/music; the TV season this episode belongs to.
     pub season_id: Option<SeasonId>,
-    /// `NULL` for movies/music; the episode number within its season.
     pub episode_number: Option<i64>,
-    /// `NULL` for movies/TV; the album this track belongs to.
     pub album_id: Option<AlbumId>,
-    /// `NULL` for movies/TV; the track number within its album.
     pub track_number: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
-/// Fields needed to create a new media item row.
-///
-/// Fields are private and the only construction path is
-/// [`NewMediaItem::builder`], which requires every non-optional field and
-/// rejects an empty `path`. The repository layer reads fields through the
-/// `pub` accessors below.
+/// Fields needed to create a new media item row. Private fields force the
+/// builder, which requires every non-optional field and rejects an empty path.
 #[derive(Debug, Clone)]
 pub struct NewMediaItem {
     library_id: LibraryId,
@@ -88,11 +77,8 @@ impl NewMediaItem {
     }
 }
 
-/// Builder for [`NewMediaItem`].
-///
-/// Every non-optional field must be set before [`build`](Self::build) succeeds;
-/// the optional TV/music linkage fields (`season_id`, `episode_number`,
-/// `album_id`, `track_number`) default to `None`.
+/// Builder for [`NewMediaItem`]; every non-optional field must be set before
+/// `build`, while the TV/music linkage fields default to `None`.
 #[derive(Debug, Clone, Default)]
 pub struct NewMediaItemBuilder {
     library_id: Option<LibraryId>,
@@ -182,22 +168,16 @@ impl NewMediaItemBuilder {
     }
 }
 
-/// Which side of the items ∪ shows union a listing row matched.
-///
-/// Decoded from the SQL literal each branch selects (`'item'` / `'show'`),
-/// the union's one non-id column, so a new branch cannot be added without
-/// teaching this enum about it.
+/// Which side of the items ∪ shows union a listing row matched, decoded from
+/// the SQL literal each branch selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultKind {
-    /// A `media_items` row (movie, episode, or music track).
     Item,
-    /// A `tv_shows` row.
     Show,
 }
 
 impl ResultKind {
-    /// The SQL/debug string for this kind.
     pub fn as_str(&self) -> &'static str {
         match self {
             ResultKind::Item => "item",
@@ -235,21 +215,15 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for ResultKind {
     }
 }
 
-/// One row of a listing union: which table matched and the id that matched.
-///
-/// The typed successor to the raw `result_kind`/`result_id` string pair — the
-/// id is parsed into its newtype once, at the repository boundary, so every
-/// consumer matches on the variant instead of comparing strings.
+/// One row of a listing union: which table matched and the id that matched,
+/// with the id parsed into its newtype once at the repository boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SearchMatch {
-    /// A `media_items` row matched.
     Item(ItemId),
-    /// A `tv_shows` row matched.
     Show(ShowId),
 }
 
 impl SearchMatch {
-    /// Which side of the union this match names.
     pub fn kind(&self) -> ResultKind {
         match self {
             SearchMatch::Item(_) => ResultKind::Item,
@@ -266,8 +240,7 @@ impl SearchMatch {
     }
 }
 
-/// A media item joined with its library data.
-/// Flat struct for `sqlx::FromRow` compatibility with a JOIN query.
+/// A media item joined with its library data; flat for `sqlx::FromRow`.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MediaItemWithLibrary {
     pub id: ItemId,
@@ -285,8 +258,8 @@ pub struct MediaItemWithLibrary {
     pub library_type: String,
 }
 
-/// Thin struct for the scanner's preload step — carries the fields needed
-/// to detect changes without fetching the full row.
+/// The scanner's preload row — just the fields needed to detect changes
+/// without fetching the full row.
 #[derive(Debug, Clone)]
 pub struct ScanPreload {
     pub id: ItemId,
@@ -296,7 +269,6 @@ pub struct ScanPreload {
     pub missing_since: Option<i64>,
 }
 
-/// Parameters for finding media items tagged with a given genre, paginated.
 #[derive(Debug, Clone)]
 pub struct FindByGenrePaginated {
     pub genre_id: GenreId,
@@ -304,7 +276,6 @@ pub struct FindByGenrePaginated {
     pub limit: i64,
 }
 
-/// Parameters for finding media items a person is credited in, paginated.
 #[derive(Debug, Clone)]
 pub struct FindByPersonPaginated {
     pub person_id: PersonId,
@@ -312,35 +283,30 @@ pub struct FindByPersonPaginated {
     pub limit: i64,
 }
 
-/// Pagination parameters for the episodes of a single TV season.
 pub struct FindBySeasonIdPaginated {
     pub season_id: SeasonId,
     pub offset: i64,
     pub limit: i64,
 }
 
-/// Pagination parameters for all episodes of a TV show.
 pub struct FindByShowIdPaginated {
     pub show_id: ShowId,
     pub offset: i64,
     pub limit: i64,
 }
 
-/// Pagination parameters for the tracks of a single album.
 pub struct FindByAlbumIdPaginated {
     pub album_id: AlbumId,
     pub offset: i64,
     pub limit: i64,
 }
 
-/// Pagination parameters for all tracks of an artist, across albums.
 pub struct FindByArtistIdPaginated {
     pub artist_id: ArtistId,
     pub offset: i64,
     pub limit: i64,
 }
 
-/// Parameters for title-based search.
 #[derive(Debug, Clone)]
 pub struct SearchByTitle<'a> {
     pub query: &'a str,
@@ -349,7 +315,6 @@ pub struct SearchByTitle<'a> {
     pub limit: i64,
 }
 
-/// Parameters for updating size and mtime of a media item.
 #[derive(Debug, Clone)]
 pub struct UpdateSizeMtime {
     pub id: ItemId,
@@ -357,7 +322,6 @@ pub struct UpdateSizeMtime {
     pub mtime: i64,
 }
 
-/// Parameters for updating a media item's path/size/mtime.
 #[derive(Debug, Clone)]
 pub struct UpdateMediaItem {
     pub id: ItemId,
@@ -366,35 +330,25 @@ pub struct UpdateMediaItem {
     pub mtime: i64,
 }
 
-/// Parameters for resolving the next episode after a given (season,
-/// episode) point within a show.
 #[derive(Debug, Clone)]
 pub struct NextEpisodeParams {
-    /// The show whose episode sequence to walk.
     pub show_id: ShowId,
-    /// Season number of the just-watched episode.
+    /// Season and episode number of the just-watched episode.
     pub season_number: i64,
-    /// Episode number of the just-watched episode.
     pub episode_number: i64,
 }
 
-/// Parameters for linking a media item to a TV season.
+/// `season_id` must reference a valid `tv_seasons` row.
 #[derive(Debug, Clone)]
 pub struct LinkToSeasonParams {
-    /// The media item to link.
     pub id: ItemId,
-    /// The target season (must reference a valid tv_seasons row).
     pub season_id: SeasonId,
-    /// The episode number within the season.
     pub episode_number: i64,
 }
 
-/// Parameters for linking a media item to an album.
 pub struct LinkToAlbumParams {
-    /// The media item to link.
     pub id: ItemId,
-    /// The target album (must reference a valid albums row).
+    /// Must reference a valid `albums` row.
     pub album_id: AlbumId,
-    /// The track number within the album.
     pub track_number: i64,
 }

@@ -1,9 +1,7 @@
 //! Smart playlist model and repository.
 //!
-//! A smart playlist is a saved query: a flat AND-combined list of
-//! `{field, operator, value}` rules evaluated at read time against the
-//! current DB state — never materialized. Types live in [`model`], the
-//! repository in [`repo`].
+//! A smart playlist is a saved query — a filtered subtree plus sort keys,
+//! evaluated at read time against the current DB state and never materialized.
 
 mod model;
 mod repo;

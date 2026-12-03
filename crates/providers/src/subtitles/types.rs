@@ -7,67 +7,47 @@ use std::path::Path;
 /// a provider uses the strongest ids it supports and falls back to title.
 #[derive(Debug, Clone, Default)]
 pub struct SubtitleQuery {
-    /// IMDb id of the top-level title: the movie's id, or — when
-    /// `season`/`episode` are set — the parent **show's** id (providers that
-    /// need the show id send it under `parent_imdb_id`).
+    /// IMDb id of the top-level title: the movie's id, or the parent show's id
+    /// when `season`/`episode` are set.
     pub imdb_id: Option<String>,
-    /// TMDb id of the top-level title: the movie's id, or the parent show's id
-    /// for an episode.
+    /// TMDb id of the top-level title (the parent show's id for an episode).
     pub tmdb_id: Option<String>,
-    /// Title fallback (the show title for an episode).
     pub title: Option<String>,
-    /// Release year (movies) or first-air year (shows).
     pub year: Option<i64>,
-    /// Season number (TV).
     pub season: Option<i64>,
-    /// Episode number (TV).
     pub episode: Option<i64>,
-    /// Preferred ISO 639-1 languages.
     pub languages: Vec<String>,
     /// OpenSubtitles/SubDB file hash of the media file.
     pub file_hash: Option<String>,
-    /// Media file size in bytes (paired with `file_hash`).
+    /// Media file size in bytes, paired with `file_hash`.
     pub file_size: Option<i64>,
 }
 
-/// One candidate returned by a provider search — a ranked result the user
-/// picks from. Nothing is downloaded until [`download`](super::traits::SubtitleProvider::download).
+/// One candidate returned by a provider search; nothing is downloaded until the
+/// user picks one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SubtitleCandidate {
-    /// Provider name (matches [`SubtitleProvider::name`](super::traits::SubtitleProvider::name)).
     pub provider: String,
     /// Provider-side file id, used to download and to dedupe stored rows.
     pub provider_file_id: String,
-    /// ISO 639-1 language, when the provider reports one.
     pub language: Option<String>,
-    /// Format hint (`srt`/`ass`/`vtt`) when the provider reports one.
     pub format: Option<String>,
-    /// Display title / release name.
     pub title: Option<String>,
-    /// Provider release name (for display alongside the matched filename).
     pub release_name: Option<String>,
-    /// Hearing-impaired / SDH release.
     pub hearing_impaired: bool,
-    /// Forced / foreign-parts-only release.
     pub forced: bool,
     /// Download count (ranking signal), when reported.
     pub downloads: Option<i64>,
-    /// Frame rate the subtitle is timed for (e.g. 23.976), when reported.
     pub fps: Option<f64>,
-    /// Uploader/author name, when reported.
     pub uploader: Option<String>,
-    /// The release year the provider matched, when reported.
     pub year: Option<i64>,
 }
 
 const HASH_CHUNK: usize = 64 * 1024;
 
-/// Compute the OpenSubtitles / SubDB 64-bit file hash (the well-known
-/// "moviehash").
-///
-/// `hash = file_size + Σ u64_le(first 64 KiB) + Σ u64_le(last 64 KiB)`, with
-/// the whole file summed when it is smaller than two chunks. Returns the
-/// 16-hex-digit lowercase form.
+/// Compute the OpenSubtitles / SubDB 64-bit "moviehash":
+/// `file_size + Σ u64_le(first 64 KiB) + Σ u64_le(last 64 KiB)`, summing the
+/// whole file when it is smaller than two chunks. Returns 16 lowercase hex digits.
 pub fn opensubtitles_hash(path: &Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let size = file.metadata()?.len();

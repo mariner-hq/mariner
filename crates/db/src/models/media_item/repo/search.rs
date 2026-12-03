@@ -1,10 +1,7 @@
-//! MediaItem repository — search.
-
 use super::*;
 
-/// Caps that bound the SQL/CPU a single search request can drive. Input is
-/// free-form user text; without these a very long token would build a
-/// many-thousand-term `MATCH`/`instr` statement and an unbounded rerank.
+// Caps that bound the SQL/CPU one free-form search can drive; without them a
+// long token would build a many-thousand-term MATCH/instr statement.
 const MAX_FTS_TOKENS: usize = 16;
 const MAX_FUZZY_BIGRAMS: usize = 12;
 const MAX_FUZZY_CANDIDATES: i64 = 2_000;
@@ -18,12 +15,9 @@ const FUZZY_STOPWORDS: &[&str] = &[
     "with", "from",
 ];
 
-/// Build a safe FTS5 `MATCH` string from free user input.
-///
-/// Input is split on non-alphanumeric boundaries so no FTS operator or quote
-/// in the query can reach the parser; every token is quoted, and the final
-/// token gets a `*` prefix so as-you-type matches partial words. Returns `None`
-/// for input with no usable tokens (the caller treats that as "no results").
+/// Build a safe FTS5 `MATCH` string from free user input. Input is split on
+/// non-alphanumeric boundaries so no FTS operator or quote reaches the parser;
+/// tokens are quoted and the last gets a `*` for as-you-type. `None` = no tokens.
 pub fn fts_query(input: &str) -> Option<String> {
     let mut tokens: Vec<String> = input
         .split(|c: char| !c.is_alphanumeric())
@@ -50,14 +44,13 @@ pub fn fts_query(input: &str) -> Option<String> {
     Some(parts.join(" "))
 }
 
-/// The distinct character bigrams of a token (lowercased alphanumerics).
 fn bigrams(token: &str) -> Vec<String> {
     let chars: Vec<char> = token.chars().flat_map(char::to_lowercase).collect();
     chars.windows(2).map(|pair| pair.iter().collect()).collect()
 }
 
-/// Damerau-Levenshtein (optimal string alignment) edit distance, in characters —
-/// a transposition counts as one edit, so `aavtra`/`avatar` is distance 2.
+/// Damerau-Levenshtein (optimal string alignment) distance in characters — a
+/// transposition counts as one edit, so `aavtra`/`avatar` is distance 2.
 pub fn edit_distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().flat_map(char::to_lowercase).collect();
     let b: Vec<char> = b.chars().flat_map(char::to_lowercase).collect();
@@ -82,9 +75,8 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
     d[a.len()][b.len()]
 }
 
-/// The alphanumeric runs of a query with their byte spans. The spans let a
-/// correction replace exactly one token and leave the rest of the phrase —
-/// including punctuation such as `can't` — untouched.
+/// The alphanumeric runs of a query with their byte spans, so a correction can
+/// replace exactly one token and leave the rest of the phrase untouched.
 fn token_spans(query: &str) -> Vec<(usize, usize, &str)> {
     let mut spans = Vec::new();
     let mut start = None;
@@ -101,9 +93,9 @@ fn token_spans(query: &str) -> Vec<(usize, usize, &str)> {
     spans
 }
 
-/// The closest vocabulary term to one token: length-bounded candidates sharing
-/// a bigram, reranked by edit distance. `None` when the token is itself a
-/// vocabulary term (a real word, not a typo) or nothing is close enough.
+/// The closest vocabulary term to one token: length-bounded candidates sharing a
+/// bigram, reranked by edit distance. `None` when the token is itself a real
+/// vocabulary term or nothing is close enough.
 async fn correction_for_token(
     pool: &SqlitePool,
     token: &str,
@@ -114,8 +106,8 @@ async fn correction_for_token(
         return Ok(None);
     }
 
-    // Candidates: same-ish length and sharing at least one bigram. This keeps
-    // the vocabulary scan small and rejects most terms before the Rust rerank.
+    // Candidates: same-ish length sharing at least one bigram, which keeps the
+    // vocabulary scan small and rejects most terms before the Rust rerank.
     let mut builder =
         QueryBuilder::<Sqlite>::new("SELECT term FROM search_vocab WHERE length(term) BETWEEN ");
     builder.push_bind((length as i64 - 2).max(1));
@@ -140,8 +132,7 @@ async fn correction_for_token(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     // A token that is itself a vocabulary term is a real word — never a typo.
-    // (Real-word mistakes like "night" for "knight" are context problems this
-    // fallback deliberately does not attempt.)
+    // (Real-word mistakes like "night"/"knight" are deliberately not attempted.)
     if terms.iter().any(|(term,)| term.as_str() == token) {
         return Ok(None);
     }
@@ -161,15 +152,11 @@ async fn correction_for_token(
     Ok(best)
 }
 
-/// A "did you mean" correction for a query that matched nothing.
-///
-/// The query is split into alphanumeric runs; each token long enough to carry
-/// signal (and not a stopword) is offered the closest vocabulary term, and the
-/// **longest** such token is rewritten in place — the rest of the phrase is
-/// preserved, so `can't copkmlain` becomes `can't complain`. Preferring the
-/// longest unknown token keeps the correction on the content word rather than
-/// a short function word that merely resembles a different word. `None` when
-/// no token is close enough.
+/// A "did you mean" correction for a query that matched nothing. Each long-enough
+/// non-stopword token is offered its closest vocabulary term, and the **longest**
+/// such token is rewritten in place, so `can't copkmlain` becomes `can't complain`.
+/// Preferring the longest keeps the fix on the content word, not a short function
+/// word. `None` when no token is close enough.
 pub async fn fuzzy_suggest(pool: &SqlitePool, query: &str) -> Result<Option<String>, ModelError> {
     let mut best: Option<(usize, usize, usize, usize, String)> = None;
 
@@ -203,17 +190,9 @@ pub async fn fuzzy_suggest(pool: &SqlitePool, query: &str) -> Result<Option<Stri
     Ok(Some(corrected))
 }
 
-/// Matches the effective metadata title (not the raw filename) **or** any
-/// cast/crew member whose name contains the query. Episodes are excluded —
-/// TV search results surface as shows (see [`search_matches`]). The
-/// items-only branch spec mirror; production search uses the FTS5 engine
-/// ([`search_matches`]).
-/// `restriction` optionally filters by content rating. `allowed` restricts to
-/// the viewer's granted libraries — `None` (admins) is unrestricted.
-///
-/// Items-only legacy path: production search runs the union in
-/// [`search_matches`] (items + shows); this fn is kept as the items-branch
-/// spec mirror, covered by its unit tests only.
+/// Items-only spec mirror: effective title (or a cast/crew name) substring match.
+/// Production search is the items ∪ shows union in [`search_matches`]; this is the
+/// items-branch spec mirror, covered by unit tests only.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn search_by_title(
@@ -265,9 +244,8 @@ pub async fn search_by_title(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count non-episode media items matching a title or person-name search,
-/// optionally filtered by library type. `allowed` restricts to the viewer's
-/// granted libraries.
+/// Count non-episode items matching a title or person-name search; `allowed`
+/// restricts to the viewer's granted libraries.
 pub async fn count_search_by_title(
     pool: &SqlitePool,
     query: &str,
@@ -317,7 +295,6 @@ pub async fn count_search_by_title(
     Ok(row.0)
 }
 
-/// Run a union query and decode its rows into typed matches.
 pub async fn fetch_matches(
     pool: &SqlitePool,
     mut builder: QueryBuilder<Sqlite>,
@@ -330,20 +307,14 @@ pub async fn fetch_matches(
     rows.into_iter().map(SearchMatch::try_from).collect()
 }
 
-/// One page of search matches across non-episode media items and TV shows,
-/// ordered by title — the unified search results list.
+/// One page of unified search across non-episode items and TV shows, ordered by
+/// relevance. Episodes never surface directly: a TV hit surfaces as its show (the
+/// show matches when its own title, or any episode's title/cast/crew, matches).
+/// The `type` filter applies per branch and `restriction` per branch rating column.
 ///
-/// Episodes are never returned directly: a TV hit surfaces as its show (the
-/// show matches when its own title, or any episode's title/cast/crew, matches
-/// the query). The `type` filter applies to each branch (`movie`/`music` →
-/// items, `tv` → shows, omitted → both). `restriction` filters each branch on
-/// its own rating column (`mm.content_rating` for items, `ts.content_rating`
-/// for shows).
-///
-/// The items branch's WHERE must stay identical to [`count_search_by_title`]
-/// and the shows branch's to `tv_show::count_search_shows` — the totals they
-/// return drive this list's pagination. `allowed` restricts to the viewer's
-/// granted libraries — `None` (admins) is unrestricted.
+/// The items branch's WHERE must stay identical to [`count_search_by_title`] and
+/// the shows branch's to `tv_show::count_search_shows` — those totals drive this
+/// list's pagination.
 pub async fn search_matches(
     pool: &SqlitePool,
     query: &str,
@@ -356,9 +327,8 @@ pub async fn search_matches(
     let Some(match_query) = fts_query(query) else {
         return Ok(Vec::new());
     };
-    // bm25 column weights: title 8, overview 2 — a title hit outranks an
-    // overview hit. The UNINDEXED payload columns keep the default 1.0 and
-    // contribute nothing. A stable id tiebreak follows the rank.
+    // bm25 column weights: title 8, overview 2, so a title hit outranks an
+    // overview hit; a stable id tiebreak follows the rank.
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT * FROM (WITH item_fts AS \
              (SELECT entity_id, bm25(search_index, 8.0, 2.0) AS rank FROM search_index \
@@ -440,8 +410,7 @@ pub async fn search_matches(
     fetch_matches(pool, builder).await
 }
 
-/// The raw `result_kind`/`result_id` row shape every union query selects,
-/// decoded in [`fetch_matches`] into the typed [`SearchMatch`].
+/// The raw `result_kind`/`result_id` row shape, decoded into [`SearchMatch`].
 #[derive(sqlx::FromRow)]
 struct UnionRow {
     result_kind: ResultKind,
@@ -492,8 +461,6 @@ mod tests {
         assert_eq!(edit_distance("av", "avatar"), 4);
     }
 
-    // ---- Property tests: untrusted search text ----
-
     use proptest::prelude::*;
     use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 
@@ -513,10 +480,8 @@ mod tests {
             .expect("property must hold for every generated search query");
     }
 
-    /// A `MATCH` string is canonical when it is nothing but space-separated
-    /// double-quoted tokens, with at most the final token carrying the prefix
-    /// `*`. No unquoted FTS operator or stray quote can survive that form, so
-    /// the generated query can never reach the FTS5 parser as syntax.
+    /// A `MATCH` string is canonical when it is only space-separated quoted tokens,
+    /// with at most the final one carrying `*` — no unquoted FTS operator survives.
     fn assert_canonical_match(query: &str) {
         let parts: Vec<&str> = query.split(' ').collect();
         assert!(!parts.is_empty(), "a match string is never empty");
@@ -562,7 +527,7 @@ mod tests {
     }
 
     /// Arbitrary user text never panics and either yields a canonical, fully
-    /// quoted `MATCH` string or a clean `None` rejection.
+    /// quoted `MATCH` string or a clean `None`.
     #[test]
     fn arbitrary_search_text_yields_a_canonical_match_or_none() {
         assert_property(arbitrary_search_text(), |input| {
@@ -573,11 +538,9 @@ mod tests {
         });
     }
 
-    /// The builder's output is its own canonical form: feeding it back through
-    /// the builder returns the identical string. Restricted to ASCII because
-    /// lowercasing some Unicode code points (e.g. `İ` → `i̇`) introduces a
-    /// combining mark that the tokenizer would split on a second pass — the
-    /// safety property above still covers those inputs.
+    /// The builder's output is its own canonical form: feeding it back in returns
+    /// the same string. ASCII-only because lowercasing some code points (e.g. `İ`)
+    /// adds a combining mark the tokenizer would split on a second pass.
     #[test]
     fn ascii_match_strings_are_idempotent() {
         let ascii = proptest::collection::vec(0u8..128, 0..80)

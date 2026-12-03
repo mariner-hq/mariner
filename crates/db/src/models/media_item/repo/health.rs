@@ -1,8 +1,5 @@
-//! MediaItem repository — health.
-
 use super::*;
 
-/// Present items whose file disappeared from disk (`missing_since` set).
 pub async fn find_missing(pool: &SqlitePool, limit: i64) -> Result<Vec<HealthItem>, ModelError> {
     sqlx::query_as::<_, HealthItem>(
         "SELECT mi.id AS id, mm.title AS title, mi.path AS path, \
@@ -18,9 +15,8 @@ pub async fn find_missing(pool: &SqlitePool, limit: i64) -> Result<Vec<HealthIte
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Non-episode items whose provider metadata was flagged `needs_review`. TV
-/// episodes are excluded — they roll up into their show (see
-/// [`crate::models::tv_show::find_needs_review_shows`]).
+/// Non-episode items whose provider metadata is flagged `needs_review`; episodes
+/// roll up into their show instead.
 pub async fn find_needs_review(
     pool: &SqlitePool,
     limit: i64,
@@ -39,12 +35,9 @@ pub async fn find_needs_review(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Non-episode items currently stuck with a filename-title fallback row
-/// (`provider = 'fallback'`) — enrichment failed and they were given a bare
-/// title until a later successful enrich replaces it. The admin health page
-/// surfaces these so an admin can manually re-match them. TV episodes are
-/// excluded — they roll up into their show (see
-/// [`crate::models::tv_show::find_fallback_shows`]).
+/// Non-episode items stuck on a filename-title fallback row (`provider =
+/// 'fallback'`) — enrichment failed and a later enrich has not replaced it. Episodes
+/// roll up into their show instead.
 pub async fn find_fallback_metadata(
     pool: &SqlitePool,
     limit: i64,
@@ -63,10 +56,8 @@ pub async fn find_fallback_metadata(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count present media items in movie-type libraries (the overview's "Movies"
-/// tile). Movies are defined by their library type, not by row shape — music
-/// items also have `season_id`/`album_id` NULL, so a shape-based query would
-/// miscount them.
+/// Present items in movie-type libraries (the overview's "Movies" tile). Defined
+/// by library type, not row shape — music items also have NULL season/album.
 pub async fn count_movies(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM media_items mi \
@@ -79,11 +70,8 @@ pub async fn count_movies(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
-/// Count present non-episode media items with **no** provider-metadata row —
-/// the overview's "Missing metadata" tile and the health page's media-items
-/// bucket. Unenriched items (the post-scan state) count as missing metadata.
-/// TV episodes are excluded — they roll up into their show (see
-/// [`crate::models::tv_show::count_missing_metadata`]).
+/// Count present non-episode items with **no** provider-metadata row (unenriched
+/// items count as missing); episodes roll up into their show.
 pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM media_items mi \
@@ -96,9 +84,8 @@ pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError
     Ok(row.0)
 }
 
-/// Present non-episode items with no provider-metadata row, newest first — the
-/// health page's media-items bucket (capped like the other buckets). TV
-/// episodes are excluded — they roll up into their show.
+/// Present non-episode items with no metadata row, newest first (the health
+/// page's media-items bucket); episodes roll up into their show.
 pub async fn find_missing_metadata(
     pool: &SqlitePool,
     limit: i64,
@@ -117,11 +104,9 @@ pub async fn find_missing_metadata(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count present items in MOVIE-type libraries that still need a metadata
-/// match — the unified needs-review union: flagged `needs_review`, stuck on a
-/// filename-title fallback row, or never enriched (no metadata row at all).
-/// Scoped by library type so TV-library standalone files (extras, unparseable)
-/// never leak into the movie count — they roll up into their parent show.
+/// Count present items in MOVIE-type libraries that still need a metadata match —
+/// flagged `needs_review`, stuck on a fallback row, or never enriched. Scoped by
+/// library type so TV-library standalone files never leak into the movie count.
 pub async fn count_needs_review_movies(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM media_items mi \
@@ -136,9 +121,8 @@ pub async fn count_needs_review_movies(pool: &SqlitePool) -> Result<i64, ModelEr
     Ok(row.0)
 }
 
-/// Present items in MOVIE-type libraries that still need a metadata match —
-/// the unified needs-review list (see [`count_needs_review_movies`]).
-/// Paginated; each row carries its bucket reason. Ordered newest first.
+/// Present items in MOVIE-type libraries that still need a metadata match, with
+/// their bucket reason; paginated, newest first.
 pub async fn find_needs_review_movies(
     pool: &SqlitePool,
     limit: i64,
@@ -164,11 +148,9 @@ pub async fn find_needs_review_movies(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Standalone items (no season) in TV-type libraries still needing a metadata
-/// match — the extras roll-up source. These are unparseable TV-library files
-/// (DVD extras, one-offs) that must never render as individual needs-review
-/// rows; the service attributes them to their parent show folder (path prefix)
-/// and surfaces them as badges / an aggregated info line instead.
+/// Standalone items (no season) in TV-type libraries that still need a metadata
+/// match — the extras roll-up source. The service attributes these to their parent
+/// show folder rather than rendering them as individual needs-review rows.
 pub async fn find_tv_library_standalone_issues(
     pool: &SqlitePool,
 ) -> Result<Vec<HealthItem>, ModelError> {
@@ -190,7 +172,6 @@ pub async fn find_tv_library_standalone_issues(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// A health-check row: an item needing attention.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct HealthItem {
     pub id: ItemId,
@@ -199,9 +180,8 @@ pub struct HealthItem {
     /// Whether the row is a music track (has an album) vs a movie — lets the
     /// manual-resolve dialog pick the right default provider for it.
     pub is_track: bool,
-    /// Why the item is in its bucket — `needs_review` | `fallback` | `missing`.
-    /// Populated by the needs-review (unified) queries only; other queries
-    /// leave it at its default (`None`).
+    /// Why the item is in its bucket — `needs_review` | `fallback` | `missing`;
+    /// only the needs-review queries populate it.
     #[sqlx(default)]
     pub reason: Option<String>,
 }

@@ -57,8 +57,7 @@ async fn insert_test_item(
     .expect("insert item")
 }
 
-/// Give an item a title row — the credits listing (and therefore the visible
-/// credit count) only surfaces items with metadata.
+/// Give an item a metadata row — credits listings only surface items with one.
 async fn insert_test_metadata(handle: &WriteActorHandle, item_id: ItemId, title: &str) {
     let t = now();
     test_support::insert_media_metadata(
@@ -75,8 +74,7 @@ async fn insert_test_metadata(handle: &WriteActorHandle, item_id: ItemId, title:
     .expect("insert metadata");
 }
 
-/// Seed a TV library, show, season, and an episode — the fixture the
-/// aggregation tests roll up.
+/// Seed a TV library, show, season, and one episode.
 async fn seed_tv_episode(
     handle: &WriteActorHandle,
     library_id: LibraryId,
@@ -105,9 +103,8 @@ async fn seed_tv_episode(
     .expect("insert episode")
 }
 
-/// The show/season cast+crew rollup: cast is
-/// deduped by person and ordered by episode-appearance count with distinct
-/// character names merged; crew is deduped by (person, job).
+/// The show/season rollup: cast deduped by person and ordered by episode count
+/// with character names merged; crew deduped by (person, job).
 #[tokio::test]
 async fn aggregated_cast_and_crew_for_show_dedup_and_order_by_appearances() {
     let db = test_support::test_db().await;
@@ -158,7 +155,6 @@ async fn aggregated_cast_and_crew_for_show_dedup_and_order_by_appearances() {
     let keanu = test_support::seed_person(handle, "Keanu Reeves").await;
     let lauren = test_support::seed_person(handle, "Lauren Hill").await;
 
-    // Keanu on both episodes (different characters), Lauren on one.
     test_support::credit_as_cast(
         handle,
         &crate::models::person::NewMediaItemCast {
@@ -207,14 +203,12 @@ async fn aggregated_cast_and_crew_for_show_dedup_and_order_by_appearances() {
     assert_eq!(cast[1].person_id, lauren.id);
     assert_eq!(cast[1].appearances, 1);
 
-    // The season-scoped rollup matches here (one season, all episodes).
     let season_cast = find_aggregated_cast_for_season(&db.pool, season.id.clone())
         .await
         .expect("season cast");
     assert_eq!(season_cast.len(), 2);
     assert_eq!(season_cast[0].person_id, keanu.id);
 
-    // Crew: Keanu directs both episodes and produces one — two deduped rows.
     for ep in [&ep1, &ep2] {
         test_support::credit_as_crew(
             handle,
@@ -435,7 +429,6 @@ async fn cast_ordered_by_billing_order() {
 
     let person2 = test_support::seed_person(&db.handle, "Carrie-Anne Moss").await;
 
-    // Insert out of billing order.
     test_support::credit_as_cast(
         &db.handle,
         &NewMediaItemCast {
@@ -583,7 +576,6 @@ async fn null_billing_order_sorts_last() {
 
     let person2 = test_support::seed_person(&db.handle, "Keanu Reeves").await;
 
-    // Extra with no billing order (NULL).
     test_support::credit_as_cast(
         &db.handle,
         &NewMediaItemCast {
@@ -612,7 +604,6 @@ async fn null_billing_order_sorts_last() {
 
     let cast = find_cast_for_item(&pool, item.id).await.expect("find cast");
     assert_eq!(cast.len(), 2);
-    // Keanu (billing_order=1) should come first, NULL last.
     assert_eq!(cast[0].name, "Keanu Reeves");
     assert_eq!(cast[1].name, "Extra Actor");
     assert!(cast[1].billing_order.is_none());
@@ -720,9 +711,9 @@ async fn uncredit_cast_with_null_character_name() {
 
 #[tokio::test]
 async fn uncredit_cast_with_null_only_removes_one_when_duplicates_exist() {
-    // SQLite UNIQUE treats NULLs as distinct, so two credit_as_cast calls
-    // with character_name=None for the same (media_item_id, person_id) both
-    // succeed. uncredit_cast must only remove one row (LIMIT 1 guard).
+    // SQLite UNIQUE treats NULLs as distinct, so two credit_as_cast calls with
+    // character_name=None for one (item, person) both succeed; uncredit must
+    // remove only one row (the LIMIT 1 guard).
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
     let lib = insert_test_library(&db.handle).await;
@@ -731,7 +722,6 @@ async fn uncredit_cast_with_null_only_removes_one_when_duplicates_exist() {
 
     let person = test_support::seed_person(&db.handle, "Extra").await;
 
-    // Insert two NULL-character credits (both succeed due to SQLite NULL behavior).
     test_support::credit_as_cast(
         &db.handle,
         &NewMediaItemCast {
@@ -767,7 +757,6 @@ async fn uncredit_cast_with_null_only_removes_one_when_duplicates_exist() {
         "both NULL-character credits should exist"
     );
 
-    // Uncredit — should only remove one.
     let removed = test_support::uncredit_cast(
         &db.handle,
         &pool,
@@ -984,11 +973,9 @@ async fn deleting_media_item_removes_cast_credits_but_not_person() {
         .await
         .expect("delete item");
 
-    // Cast credits should be gone.
     let cast = find_cast_for_item(&pool, item.id).await.expect("find cast");
     assert!(cast.is_empty());
 
-    // Person should still exist.
     let found = find_by_id(&pool, person.id).await.expect("find person");
     assert_eq!(found.name, "Keanu Reeves");
 }
@@ -1030,11 +1017,9 @@ async fn deleting_person_cascades_cast_and_crew_credits() {
 
     delete(&db.handle, person.id).await.expect("delete person");
 
-    // Item should still exist.
     let found_item = media_item::find_by_id(&pool, item.id.clone()).await;
     assert!(found_item.is_ok());
 
-    // Cast should be gone.
     let cast = find_cast_for_item(&pool, item.id).await.expect("find cast");
     assert!(cast.is_empty());
 }
@@ -1124,7 +1109,7 @@ async fn count_unique_credits_counts_cast_and_crew_once_per_title() {
     .await
     .expect("crew");
 
-    // Actor AND producer on one movie is still one title, not two credits.
+    // Actor AND producer on one movie still counts one title.
     let count = count_unique_credits(&pool, person.id, None, None)
         .await
         .expect("count");
@@ -1170,7 +1155,6 @@ async fn count_people_with_credits_skips_people_without_visible_credits() {
     .await
     .expect("credit");
 
-    // Only the credited person is counted; the creditless one is not a row.
     let total = count_people_with_credits(&pool, None, None, &[])
         .await
         .expect("count people");
@@ -1372,7 +1356,6 @@ async fn find_paginated_by_credit_count_honours_each_sort_order() {
 
     let zoe = test_support::seed_person(&db.handle, "Zoe Saldana").await;
     let al = test_support::seed_person(&db.handle, "Al Pacino").await;
-    // Zoe: one title. Al: two titles (he sorts first alphabetically anyway).
     test_support::credit_as_cast(
         &db.handle,
         &NewMediaItemCast {
@@ -1501,9 +1484,9 @@ async fn role_filter_narrows_people_to_a_matching_credit() {
     );
 }
 
-/// A credit the viewer cannot open must not satisfy the role filter: the
-/// person's only *visible* credit is crew work, so `roles = ["actor"]` must
-/// skip them even though an actor credit exists in an ungranted library.
+/// A credit the viewer cannot open must not satisfy the role filter: the only
+/// visible credit is crew work, so `roles = ["actor"]` skips this person even
+/// though an actor credit exists in an ungranted library.
 #[tokio::test]
 async fn role_filter_ignores_credits_outside_the_viewers_grants() {
     let db = test_support::test_db().await;
@@ -1595,7 +1578,7 @@ async fn role_filter_ignores_credits_outside_the_viewers_grants() {
     );
 }
 
-/// "Recently credited" must be driven by the newest *visible* credit: a newer
+/// "Recently credited" is driven by the newest visible credit, so a newer
 /// credit in an ungranted library cannot float a person up the list.
 #[tokio::test]
 async fn recent_sort_ignores_credits_outside_the_viewers_grants() {

@@ -3,13 +3,10 @@
 use super::*;
 
 impl WriteActor {
-    /// Merge `from` into `into` atomically: re-point the source's sessions,
-    /// flatten any device already merged into the source (so a merge chain
-    /// never outlives the merge), mark the source merged, and advance the
-    /// target's `last_seen_at`. One command → one savepoint, so a failure
-    /// cannot leave sessions on a device that is still presented as live.
-    ///
-    /// Returns the number of sessions re-pointed.
+    /// Re-point the source's sessions, flatten any device already merged into
+    /// the source (so a merge chain never outlives the merge), mark it merged,
+    /// and advance the target's `last_seen_at`. One command → one savepoint, so
+    /// a failure cannot leave sessions on a device still presented as live.
     pub(super) async fn execute_merge_devices(
         &mut self,
         from: &DeviceId,
@@ -45,10 +42,8 @@ impl WriteActor {
         Ok(sessions.rows_affected())
     }
 
-    /// Revoke a device: end every session on it, then delete the device and
-    /// every device merged into it. One command → one savepoint, so an emptied
-    /// device can never be left behind by a partial failure. Returns the number
-    /// of sessions revoked.
+    /// End every session, then delete the device and every device merged into
+    /// it; one savepoint, so an emptied device can never be left behind.
     pub(super) async fn execute_revoke_device(&mut self, id: &DeviceId) -> Result<u64, WriteError> {
         let sessions = sqlx::query("DELETE FROM sessions WHERE device_id = ?1")
             .bind(id)

@@ -3,23 +3,17 @@
 use super::*;
 
 impl WriteActor {
-    /// Atomic playback-position upsert that also maintains the
-    /// completed-viewing counter.
-    ///
     /// One statement, so a concurrent position update can never clobber a
-    /// completion or its `play_count` increment (a read-modify-write in the
-    /// repository could). `play_count` increments exactly when a completion
-    /// lands on a row that was not already completed, and a fresh row inserts
-    /// with `play_count = completed` (so a first-watch completion is 1 and an
-    /// in-progress insert is 0). A duplicate end-of-item report while still
-    /// completed leaves the counter untouched.
+    /// completion or its `play_count` increment (a repository read-modify-write
+    /// could). `play_count` increments only when a completion lands on a row not
+    /// already completed, and a fresh row inserts with `play_count = completed`.
     pub(super) async fn execute_upsert_playback_state(
         &mut self,
         id: &PlaybackStateId,
         params: &UpsertPlaybackState,
     ) -> Result<u64, WriteError> {
-        // Bound once and reused for `play_count` on insert and `updated_at` /
-        // `created_at`.
+        // Bound once and reused for `play_count` on insert and for
+        // `updated_at`/`created_at`.
         let completed = i64::from(params.completed);
         let r = sqlx::query(
             "INSERT INTO playback_state \

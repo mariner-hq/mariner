@@ -1,5 +1,3 @@
-//! MediaItem repository — relations.
-
 use super::*;
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -18,17 +16,9 @@ pub async fn find_by_season_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find all media items belonging to episodes across all seasons of a show.
-///
-/// Joins through `tv_seasons` to resolve the show → seasons → episodes
-/// relationship. Ordered by season_number, then episode_number.
-///
-/// Only returns episodes that have been linked to a season — items with
-/// `season_id = NULL` (unlinked files) are excluded.
-///
-/// Loads every episode for every season without pagination — fine for repository
-/// callers but a production TV-browsing endpoint should use a paginated variant
-/// (to be added when TV endpoints are built).
+/// All episodes across a show's seasons, ordered by season then episode number.
+/// Only season-linked items are returned; this loads every row (browsing should
+/// use [`find_by_show_id_paginated`]).
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_show_id(
@@ -51,15 +41,9 @@ pub async fn find_by_show_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find every episode across all seasons of a set of shows.
-///
-/// Joins through `tv_seasons` to resolve show → seasons → episodes, ordered
-/// by season number then episode number. Only episodes linked to a season
-/// (`season_id` set) are returned. Used to hydrate the season → episode subtree
-/// of every show in a browse page in one round-trip; the caller groups the
-/// returned rows by `season_id`.
-///
-/// Returns an empty `Vec` when `show_ids` is empty — no query is executed.
+/// Every episode across a set of shows, ordered by season then episode number.
+/// Hydrates a browse page's season → episode subtree in one round-trip (caller
+/// groups by `season_id`); empty `show_ids` skips the query.
 pub async fn find_episodes_by_show_ids(
     pool: &SqlitePool,
     show_ids: &[ShowId],
@@ -89,20 +73,9 @@ pub async fn find_episodes_by_show_ids(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
-/// filename-title fallback (`provider = 'fallback'`), or a review flag. Used
-/// by the admin "enrich this show" flow, which enqueues every incomplete
-/// episode of a show through the enrichment pool. Scoped via `tv_seasons`, so
-/// only present episodes of the given show are considered. Mirrors
-/// [`find_enrichable_by_library_id`](Self::find_enrichable_by_library_id) but
-/// adds `needs_review` so an admin re-enrich also retries flagged episodes.
-/// Find a show's present episodes that still need enrichment: no metadata
-/// row, a bare fallback title, or a `needs_review` flag. Used by tests (the
-/// admin show flow now enqueues a single Show task, so the production caller
-/// is gone).
 // Used by tests via the test-utils feature.
-/// Find all media items (episodes) belonging to a season, paginated and
-/// ordered by episode number — the TV-browsing variant of
-/// [`find_by_season_id`]. `restriction` optionally filters by content rating.
+/// Episodes of one season, paginated and ordered by episode number; `restriction`
+/// optionally filters by content rating.
 pub async fn find_by_season_id_paginated(
     pool: &SqlitePool,
     params: &FindBySeasonIdPaginated,
@@ -130,8 +103,8 @@ pub async fn find_by_season_id_paginated(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count episodes linked to a season.
-/// `restriction` optionally filters by content rating.
+/// Number of episodes linked to a season; `restriction` optionally filters by
+/// content rating.
 pub async fn count_by_season_id(
     pool: &SqlitePool,
     season_id: SeasonId,
@@ -151,9 +124,8 @@ pub async fn count_by_season_id(
     Ok(row.0)
 }
 
-/// Find all episodes across every season of a show, paginated and ordered by
-/// season number then episode number — the TV-browsing variant of
-/// [`find_by_show_id`]. `restriction` optionally filters by content rating.
+/// Episodes across every season of a show, paginated and ordered by season then
+/// episode number; `restriction` optionally filters by content rating.
 pub async fn find_by_show_id_paginated(
     pool: &SqlitePool,
     params: &FindByShowIdPaginated,
@@ -183,8 +155,8 @@ pub async fn find_by_show_id_paginated(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count episodes across every season of a show.
-/// `restriction` optionally filters by content rating.
+/// Count episodes across every season of a show; `restriction` optionally filters
+/// by content rating.
 pub async fn count_by_show_id(
     pool: &SqlitePool,
     show_id: ShowId,
@@ -207,9 +179,8 @@ pub async fn count_by_show_id(
     Ok(row.0)
 }
 
-/// Find all tracks of an album, paginated and ordered by track number — the
-/// music-browsing surface. `restriction` optionally filters by content rating
-/// (music ratings are always NULL, so this is a no-op for music in practice).
+/// Tracks of an album, paginated and ordered by track number; `restriction`
+/// filters by content rating (a no-op for music, whose ratings are always NULL).
 pub async fn find_by_album_id_paginated(
     pool: &SqlitePool,
     params: &FindByAlbumIdPaginated,
@@ -239,9 +210,8 @@ pub async fn find_by_album_id_paginated(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count tracks in an album.
-/// `restriction` optionally filters by content rating. `allowed` restricts to
-/// the viewer's granted libraries.
+/// Count tracks in an album; `restriction` filters by content rating and `allowed`
+/// restricts to the viewer's granted libraries.
 pub async fn count_by_album_id(
     pool: &SqlitePool,
     album_id: AlbumId,
@@ -263,9 +233,8 @@ pub async fn count_by_album_id(
     Ok(row.0)
 }
 
-/// Find all tracks by an artist (across albums), paginated and ordered by
-/// album then track number — the music-browsing surface.
-/// `restriction` optionally filters by content rating.
+/// Tracks by an artist across albums, paginated and ordered by album then track
+/// number; `restriction` filters by content rating.
 pub async fn find_by_artist_id_paginated(
     pool: &SqlitePool,
     params: &FindByArtistIdPaginated,
@@ -297,9 +266,8 @@ pub async fn find_by_artist_id_paginated(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count all tracks by an artist (across albums).
-/// `restriction` optionally filters by content rating. `allowed` restricts to
-/// the viewer's granted libraries.
+/// Count all tracks by an artist; `restriction` filters by content rating and
+/// `allowed` restricts to the viewer's granted libraries.
 pub async fn count_by_artist_id(
     pool: &SqlitePool,
     artist_id: ArtistId,
