@@ -5182,8 +5182,8 @@ export interface components {
         /** @enum {string} */
         MotionMode: "full" | "reduced";
         /**
-         * @description The closed layout vocabulary. The enums make an invalid token a parse
-         *     error instead of a runtime string check.
+         * @description The closed layout vocabulary: an invalid token is a parse error rather than a
+         *     runtime string check.
          * @enum {string}
          */
         NavRole: "rail" | "top" | "tiles" | "bottom";
@@ -5499,10 +5499,8 @@ export interface components {
             preferences: components["schemas"]["PreferenceValueResponse"][];
         };
         /**
-         * @description Names of presence hints delivered on the viewer stream.
-         *
-         *     `party.ended` is also a room-channel event; this union is for the
-         *     viewer-scoped discovery hints (the generated names the web hook uses).
+         * @description Names of presence hints delivered on the viewer stream. `party.ended` is also
+         *     a room-channel event; this enum covers only the viewer-scoped hints.
          * @enum {string}
          */
         PresenceEventName: "party.created" | "party.ended";
@@ -6222,9 +6220,8 @@ export interface components {
             enabled: boolean;
         };
         /**
-         * @description A partial layout, exactly as a package authors it. Missing roles inherit
-         *     from the parent package (or the defaults), which is what the client
-         *     resolver previews.
+         * @description A partial layout, exactly as a package authors it. Missing roles inherit from
+         *     the parent package or the defaults.
          */
         ThemeLayoutPatch: {
             cards?: null | components["schemas"]["CardShape"];

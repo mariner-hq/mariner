@@ -15320,7 +15320,7 @@
       },
       "NavRole": {
         "type": "string",
-        "description": "The closed layout vocabulary. The enums make an invalid token a parse\nerror instead of a runtime string check.",
+        "description": "The closed layout vocabulary: an invalid token is a parse error rather than a\nruntime string check.",
         "enum": [
           "rail",
           "top",
@@ -16073,7 +16073,7 @@
       },
       "PresenceEventName": {
         "type": "string",
-        "description": "Names of presence hints delivered on the viewer stream.\n\n`party.ended` is also a room-channel event; this union is for the\nviewer-scoped discovery hints (the generated names the web hook uses).",
+        "description": "Names of presence hints delivered on the viewer stream. `party.ended` is also\na room-channel event; this enum covers only the viewer-scoped hints.",
         "enum": [
           "party.created",
           "party.ended"
@@ -17969,7 +17969,7 @@
       },
       "ThemeLayoutPatch": {
         "type": "object",
-        "description": "A partial layout, exactly as a package authors it. Missing roles inherit\nfrom the parent package (or the defaults), which is what the client\nresolver previews.",
+        "description": "A partial layout, exactly as a package authors it. Missing roles inherit from\nthe parent package or the defaults.",
         "properties": {
           "cards": {
             "oneOf": [
