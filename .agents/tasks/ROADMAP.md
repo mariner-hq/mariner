@@ -86,10 +86,10 @@ TV/DVR, backup/restore depth, and hardware-probe recovery.
 
 ## Release 0.1.0
 0.1.0 shipped on 2026-12-03 (tag `v0.1.0`, image
-`ghcr.io/mariner-hq/mariner-app:0.1.0`). Its gate was the release headlines —
-the SQL migration consolidation (MAR-131), the final cleanup/debt
-pass (MAR-147, MAR-162; the backend half landed), the pre-release streaming
-environment gate (MAR-157; the matrix artifact shipped) and onboarding polish
-(MAR-166) — alongside the production-excellence program on the backend/
-reliability half. What stays for 0.2.0: the real-device validation runs,
-onboarding polish, and the web cleanup.
+`ghcr.io/mariner-hq/mariner-app:0.1.0`). The gate was the release headlines —
+the SQL migration consolidation (MAR-131), the final cleanup/debt pass
+(MAR-147, MAR-162; the backend half landed), the pre-release streaming
+environment gate (MAR-157; the matrix artifact shipped) — alongside the
+production-excellence program on the backend/reliability half. What stays for
+0.2.0: the real-device validation runs, onboarding polish (MAR-166), and the
+web cleanup (per-feature hooks, SearchPage dialog).
