@@ -21,7 +21,7 @@ permissions:
 jobs:
   advisories:
     name: Advisories — Rust + web
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -45,7 +45,7 @@ jobs:
 
   container:
     name: Container — OS package CVE scan
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     steps:
       - uses: actions/checkout@v7
       - name: Set up Docker Buildx
@@ -75,7 +75,7 @@ jobs:
     name: Report failure as an issue
     needs: [advisories, container]
     if: failure()
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     permissions:
       contents: read
       issues: write

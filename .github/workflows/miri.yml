@@ -44,7 +44,7 @@ env:
 jobs:
   miri:
     name: Miri — ${{ matrix.crate }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
