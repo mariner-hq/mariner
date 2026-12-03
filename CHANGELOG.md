@@ -8,32 +8,35 @@ The publish workflow (`.github/workflows/publish.yml`) uses the section for a
 tag as the GitHub release body, so the heading must read exactly
 `## [<version>]` — an optional ` — YYYY-MM-DD` may follow. A tag without a
 matching section falls back to GitHub's generated notes instead of failing;
-the section is still expected to exist before the tag is cut
-(`docs/deployment.md` §"Building a release").
+the section is still expected to exist before the tag is cut (see the
+"Building a release" section in `docs/deployment.md`).
 
 ## [Unreleased]
 
+## [0.1.0] — 2026-12-03
+
+First release: a self-hosted media server for movies, TV, and music.
+
 ### Added
 
-- Release integrity in CI (ADR-104): CycloneDX SBOMs for the shipped binary
-  and every workspace member (`scripts/sbom.sh`), attached to each release; a
-  trivy CVE gate on the pushed image digest; cosign **keyless** image
-  signatures plus an SBOM attestation; SHA-256 checksums and keyless blob
-  signatures for the released files.
-- Secret scanning (gitleaks, full history) and SAST (semgrep) jobs in CI,
-  observe-only for their first cycle, with the allowlist policy documented in
-  `docs/deployment.md` §"Supply-chain gates".
+- Media libraries with scanning, incremental rescans, NFO import/export, and
+  metadata from TMDb, TVDb, MusicBrainz, iTunes, and Wikipedia.
+- Playback: direct play, remux, and HLS transcoding with hardware
+  encode/decode (VAAPI, QSV, NVENC), subtitles, trickplay previews, and
+  intro/credits markers.
+- Accounts and access: profiles, parental controls, guest sharing, and
+  per-library permissions.
+- Downloads, watch parties, themes, collections, smart playlists, and search.
+- Administration: library management, metadata edits, duplicate review,
+  scheduled tasks, a live job queue, backups and restore, an activity feed,
+  and settings.
+- Release integrity: CycloneDX SBOMs, container vulnerability scanning,
+  keyless image signatures, SHA-256 checksums, and signed release files.
+- Secret scanning and static analysis in CI.
+- Rust edition 2024 across the workspace.
 
-### Changed
+### Notes
 
-- The workspace is on Rust **edition 2024** (ADR-000): `edition = "2024"` in
-  `[workspace.package]`, inherited by every crate. The migration also pulls
-  the 2024 rustfmt style edition, so the whole tree is reformatted by
-  `cargo fmt --all`.
-
-### Fixed
-
-## [0.1.0] — unreleased
-
-First public release. Not tagged yet; this section is filled in from the
-`Unreleased` entries when `v0.1.0` is cut.
+- This is the first release. Pre-release development databases are not a
+  supported upgrade path; start from a fresh database or a verified backup.
+- The published container image is linux/amd64.
