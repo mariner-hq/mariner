@@ -93,12 +93,11 @@ jobs:
           # Always: <sha> + latest.
           TAGS="$BASE_IMAGE:$COMMIT_SHA,$BASE_IMAGE:latest"
 
-          # On a semver tag (vX.Y.Z) publish the version consumers pin:
-          # 0.1.0 (without the leading v) plus the v0.1.0 alias.
+          # On a semver tag (vX.Y.Z) also publish the version consumers pin,
+          # without the leading v: :0.1.0.
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            GIT_TAG="${GITHUB_REF#refs/tags/}"
-            VERSION="${GIT_TAG#v}"
-            TAGS="$TAGS,$BASE_IMAGE:$VERSION,$BASE_IMAGE:$GIT_TAG"
+            VERSION="${GITHUB_REF#refs/tags/v}"
+            TAGS="$TAGS,$BASE_IMAGE:$VERSION"
           fi
 
           echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
