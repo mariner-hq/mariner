@@ -7,4 +7,5 @@ hits="$(grep -rInE '^[[:space:]]*(///|//!|//|/\*|\{/\*).*(ADR-[0-9]{3}|MAR-[0-9]
 hits="$(grep -rInE '^[[:space:]]*(///|//|/\*|\{/\*|\*).*(ADR-[0-9]{3}|MAR-[0-9]{3})' web/src 2>/dev/null | grep -v 'types/api.ts' || true)"
 [ -z "$hits" ] || fail "ADR-/MAR- references in web comments:$'\n'$hits"
 python3 scripts/adr/check-docs-index.py
-ok "comment citations + docs index"
+python3 scripts/adr/plan-id-scan.py
+ok "comment citations + dangling plan ids + docs index"
