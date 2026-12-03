@@ -7,24 +7,11 @@ import { INITIAL_SCAN_STATE, scanReducer, type ScanProgressState } from "@/hooks
 import { loadScanProgress, saveScanProgress } from "@/hooks/scan-persistence";
 
 /**
- * Live scan-pipeline hooks.
- *
- * With the async pool architecture the scan completes immediately after the
- * filesystem walk. Enrichment (metadata) and probing (ffprobe) run as
- * independent background pools and publish their own SSE events — the scan
- * is already "complete" while those still run. Trickplay generation is
- * deliberately NOT part of this pipeline (user decision 2026-08-30): it is
- * fed on-demand and by the manual admin pass, never by scans.
- *
- * Events: `scan.started` → `scan.walk_progress` → `scan.completed` (seconds),
- * then `enrichment.progress` / `probe.batch_progress` in parallel (minutes
- * to hours).
- *
- * The pure state machinery (reducer, aggregation, persistence) lives in
- * `scan-state.ts` / `scan-persistence.ts`; this module only owns the hooks.
+ * Live scan-pipeline hooks. The scan completes right after the filesystem walk
+ * while enrichment and probe run as parallel background pools with their own
+ * SSE events; trickplay is never fed by scans.
  */
 
-/** Event names the scan pipeline and background pools emit. */
 export const SCAN_EVENT_NAMES = [
   "scan.started",
   "scan.walk_progress",
@@ -33,15 +20,9 @@ export const SCAN_EVENT_NAMES = [
   "scan.completed",
 ] as const;
 
-/** Live scan progress for one library; `undefined` until the first event.
- *
- * Pure in-memory SSE ticker — the API is the source of truth for the admin
- * cards (phase + terminal counters come from `library.enrichment_status` /
- * `library.probe_status` on mount and on every refetch/invalidation).
- * localStorage is gone from this path (Step 9): a stale snapshot can no
- * longer freeze a card, and a missed final event is healed by the final-event
- * invalidation below. The wizard keeps its own localStorage-backed hook
- * ([`useScansProgress`]). */
+/** Live in-memory scan progress for one library, `undefined` until the first
+ *  event; the API stays the source of truth, so a missed final event is healed
+ *  by the invalidation below. */
 export function useScanProgress(libraryId: string): ScanProgressState | undefined {
   const queryClient = useQueryClient();
   const [state, setState] = useState<typeof INITIAL_SCAN_STATE | undefined>(undefined);
@@ -50,12 +31,9 @@ export function useScanProgress(libraryId: string): ScanProgressState | undefine
     if (payload.library_id !== libraryId) return;
     setState((prev) => scanReducer(prev ?? INITIAL_SCAN_STATE, payload));
 
-    // Reconverge with the server: a final enrichment/probe event means the
-    // server has (or is about to write) status='done' with the terminal
-    // counters — the card must flip from the API, never from the ticker.
-    // scan.completed does the same for last_scan_at / walk completion.
-    // `run_complete` is the precise terminal marker; the done>=total fallback
-    // covers probe (and item runs whose final tick predates the marker).
+    // On a final pool event or `scan.completed`, flip the card from the API
+    // rather than the ticker: `run_complete` is precise, done>=total covers
+    // probes whose last tick predates that marker.
     const finalPoolEvent =
       (payload.event === "enrichment.progress" ||
         payload.event === "probe.batch_progress") &&
@@ -64,19 +42,15 @@ export function useScanProgress(libraryId: string): ScanProgressState | undefine
           typeof payload.total === "number" &&
           payload.done >= payload.total));
     if (finalPoolEvent || payload.event === "scan.completed") {
-      // `libraryKeys.detail` is a prefix of `libraryKeys.all`, so the single
-      // `all` invalidation reaches every library-scoped query — a separate
-      // detail invalidation here would double-fire for nothing (N12).
+      // One `all` invalidation also covers `libraryKeys.detail` (a prefix).
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
-      // The library grid reads a browse query: without this a finished scan
-      // leaves the grid showing the pre-scan state.
+      // The library grid is a browse query; without this it keeps pre-scan state.
       void queryClient.invalidateQueries({
         queryKey: browseKeys.scope("library", libraryId),
       });
     }
   }, () => {
-    // A reconnect is a recovery point: events missed while the stream was
-    // down are healed by re-reading the persisted library snapshot.
+    // On reconnect, re-read the persisted library snapshot to heal missed events.
     void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
     void queryClient.invalidateQueries({ queryKey: browseKeys.scope("library", libraryId) });
   });
@@ -84,22 +58,18 @@ export function useScanProgress(libraryId: string): ScanProgressState | undefine
   return state;
 }
 
-/** Throttle window for the wizard's localStorage persistence — SSE progress
- *  events can arrive many times per second; each one used to run a
- *  synchronous stringify + `setItem`. At most one write per window, with a
- *  leading write and a trailing flush so the latest state always lands. */
+/** SSE progress can arrive many times per second, so persistence is throttled
+ *  to one write per window (leading write + trailing flush). */
 const PERSIST_THROTTLE_MS = 2_000;
 
 /**
- * Scan progress across several libraries at once (wizard step 3).
- * Seeds from localStorage on mount and persists every SSE update itself,
- * so the wizard survives a refresh mid-scan.
+ * Scan progress across several libraries for the wizard: seeds from
+ * localStorage on mount and persists updates so a mid-scan refresh survives.
  */
 export function useScansProgress(
   libraryIds: readonly string[],
 ): Partial<Record<string, ScanProgressState>> {
   const queryClient = useQueryClient();
-  // Seed from localStorage on mount (survives refresh).
   const [state, setState] = useState<Record<string, ScanProgressState>>(() => {
     const seed: Record<string, ScanProgressState> = {};
     for (const id of libraryIds) {
@@ -108,15 +78,12 @@ export function useScansProgress(
     }
     return seed;
   });
-  // Mirror of `state` kept in sync by the SSE handler — the handler's only
-  // writer. The next state is computed from it outside the `setState`
-  // updater, so persistence never runs inside a React updater.
+  // Mirror of `state`, written only by the SSE handler, so the next state is
+  // computed outside the `setState` updater and persistence never runs in one.
   const stateRef = useRef(state);
 
-  // Throttled persistence: events stage the newest state per library here;
-  // the flush writes at most once per window. The trailing timer and the
-  // unmount flush guarantee the latest state survives a refresh mid-scan
-  // even if the stream goes quiet (or the tab closes) inside a window.
+  // Events stage the newest state per library here; the flush writes at most
+  // once per window. The trailing timer and unmount flush keep the latest state.
   const pendingWrites = useRef(new Map<string, ScanProgressState>());
   const lastFlushAt = useRef(0);
   const flushTimer = useRef<number | null>(null);
@@ -135,15 +102,14 @@ export function useScansProgress(
     if (flushTimer.current !== null) return;
     const delay = Math.max(0, PERSIST_THROTTLE_MS - (Date.now() - lastFlushAt.current));
     if (delay === 0) {
-      // Leading edge: nothing written in this window yet — persist now.
+      // Leading edge: nothing written in this window yet.
       flushPending();
       return;
     }
     flushTimer.current = window.setTimeout(flushPending, delay);
   }, [flushPending]);
 
-  // Unmount (refresh, wizard step change): clear the pending timer and write
-  // the staged window now, so the next mount seeds the latest state.
+  // Unmount (refresh, step change): flush the staged window so the next mount seeds it.
   useEffect(() => {
     return () => {
       if (flushTimer.current !== null) window.clearTimeout(flushTimer.current);
@@ -161,8 +127,7 @@ export function useScansProgress(
     pendingWrites.current.set(libraryId, next);
     scheduleFlush();
     if (payload.event === "scan.completed") {
-      // `libraryKeys.all` covers `libraryKeys.detail` (prefix) — one
-      // invalidation, not two (N12).
+      // One `all` invalidation also covers `libraryKeys.detail` (a prefix).
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
       void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
       // The grid for this library is a browse query of its own.
@@ -170,10 +135,8 @@ export function useScansProgress(
         queryKey: browseKeys.scope("library", libraryId),
       });
     }
-    // A terminal enrichment tick (run_complete) means the run's final
-    // counters just landed — heal any stale library status the same way the
-    // admin card does, so a TV (show-first) run can flip to done without
-    // relying on the item counters (which stay 0/0).
+    // A terminal enrichment tick lands the run's final counters: heal stale
+    // library status so a show-first run flips to done despite 0/0 items.
     if (payload.event === "enrichment.progress" && payload.run_complete === true) {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
       void queryClient.invalidateQueries({
@@ -181,8 +144,7 @@ export function useScansProgress(
       });
     }
   }, () => {
-    // Reconnect recovery: re-read every library snapshot and the grids the
-    // wizard may be showing. The persisted status is authoritative.
+    // Reconnect: the persisted status is authoritative, so re-read it and the grids.
     void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
     void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
     for (const id of libraryIds) {

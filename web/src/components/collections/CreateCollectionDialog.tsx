@@ -9,17 +9,14 @@ import { strings } from "@/lib/strings";
 export interface CreateCollectionDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Called with the new collection's id once the server confirms. */
   onCreated: (id: string) => void;
 }
 
-/** Create-collection modal — one name field, then the detail page. */
 export function CreateCollectionDialog({ open, onOpenChange, onCreated }: CreateCollectionDialogProps) {
   const createCollection = useCreateCollection();
   const [name, setName] = useState("");
 
-  // Fresh form per open: a stale name from a previous create must not
-  // reappear when the dialog reopens.
+  // Reset on open so a stale name from a previous create can't reappear.
   useEffect(() => {
     if (open) setName("");
   }, [open]);

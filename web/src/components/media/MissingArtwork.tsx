@@ -2,16 +2,11 @@ import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { cn } from "@/lib/utils";
 
 export interface MissingArtworkProps {
-  /** Frame sizing/aspect classes — e.g. `h-full w-full` inside the 2:3
-   *  poster frame, or `h-14 w-10` for a compact list-row thumb. */
   className?: string;
 }
 
-/** Artwork fallback for items and shows without a poster: the Mariner mark
- *  centered on the surface gradient. Shared by the movie and TV grids so a
- *  missing poster reads as a deliberate empty-state card, never a broken
- *  glyph. Decorative — hidden from the a11y tree, since the title renders
- *  beside/below the frame. */
+/** Artwork fallback: the Mariner mark centered on the surface gradient. Decorative — the
+ *  title renders beside/below the frame, so it is hidden from the a11y tree. */
 export function MissingArtwork({ className }: MissingArtworkProps) {
   return (
     <div

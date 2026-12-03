@@ -4,7 +4,7 @@ import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { WavePattern } from "@/components/WavePattern";
 import { strings } from "@/lib/strings";
 
-/** Full-bleed error/offline backdrop shared by the 4xx/5xx pages (16). */
+/** Full-bleed error/offline backdrop shared by every error page. */
 export function ErrorLayout({
   icon,
   title,
@@ -35,7 +35,6 @@ export function ErrorLayout({
   );
 }
 
-/** Brand mark used on error pages. */
 export function ErrorBrand() {
   return (
     <span className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
@@ -45,7 +44,6 @@ export function ErrorBrand() {
   );
 }
 
-/** Quiet "back home" link used across error pages. */
 export function BackHomeLink() {
   return (
     <Link to="/login" className="rounded-lg bg-accent-sea-glass px-5 py-2.5 text-label-md uppercase tracking-wider text-on-primary transition-colors hover:bg-accent-sea-glass/90">

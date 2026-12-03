@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 
-// ---- Mock infrastructure (imports are safe — no @/lib/client dependency) ----
+// Imports are safe here: no @/lib/client dependency.
 
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { FakeEventSource } from "@/test/mocks/event-source";
@@ -9,7 +9,7 @@ import { makeLibrary, makeDetectedFolder } from "@/test/factories";
 import { authSession, noSession } from "@/test/mocks/auth";
 import type * as TanStackRouter from "@tanstack/react-router";
 
-// ---- vi.mock calls (must come before module imports) ----
+// vi.mock calls must come before the module imports below.
 
 vi.mock("@/hooks/use-auth", () => ({
   useCurrentUser: vi.fn(),
@@ -30,8 +30,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
   const actual = await importOriginal<typeof TanStackRouter>();
   return { ...actual, useNavigate: () => navigateMock };
 });
-
-// ---- Module imports after mocks are registered ----
 
 import { SetupWizardPage } from "../SetupWizardPage";
 import { renderWithProvider } from "@/test/render-page";
@@ -261,7 +259,7 @@ describe("SetupWizardPage", () => {
       screen.getByText(strings.setup.enrichFailuresSummary(2)),
     ).toBeInTheDocument();
 
-    // Hovering reveals the failed filenames (extracted from paths).
+    // Hovering reveals the failed filenames, extracted from the paths.
     const failureText = screen.getByText(strings.setup.enrichFailuresSummary(2));
     fireEvent.mouseOver(failureText);
     expect(await screen.findByText("Bad Rip.mp4")).toBeInTheDocument();
@@ -283,12 +281,10 @@ describe("SetupWizardPage", () => {
       scan: { files_inserted: 120, issues: [] },
     });
 
-    // No enrichment, probe, or trickplay events — all lines should be hidden.
     expect(screen.queryByText(/Metadata/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Codec info/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Seek previews/)).not.toBeInTheDocument();
 
-    // Continue button should still be visible.
     expect(screen.getByRole("button", { name: strings.setup.continue })).toBeInTheDocument();
   });
 
@@ -306,7 +302,6 @@ describe("SetupWizardPage", () => {
       duration_secs: 2,
       scan: { files_inserted: 120, issues: [] },
     });
-    // Only enrichment events arrive.
     emitScan("enrichment.progress", {
       library_id: "lib-1",
       done: 5,
@@ -406,18 +401,15 @@ describe("SetupWizardPage", () => {
     view = renderWithProvider(<SetupWizardPage />);
     await goToScan();
 
-    // Simulate the scan completing before the user clicks continue.
     emitScan("scan.completed", {
       library_id: "lib-1",
       duration_secs: 3,
       scan: { issues: [], files_inserted: 10 },
     });
 
-    // The Continue button should appear now — click it.
     fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
 
-    // Cancel should never be called; the wizard goes straight home — the
-    // scan step is its last step.
+    // The scan step is the last one, so no cancel ever fires.
     expect(mocks("libraries.scan.cancel.post")).not.toHaveBeenCalled();
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
   });

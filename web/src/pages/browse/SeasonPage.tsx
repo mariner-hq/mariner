@@ -20,18 +20,16 @@ export function SeasonPage() {
   const navigate = useNavigate();
   const { data, isLoading } = useSeason(id);
   const { data: episodePage } = useSeasonItems(id);
-  // The season DTO only carries the show's id/title — fetch the show for its
-  // poster so a season without art of its own can fall back to the show's.
+  // The season DTO only carries the show's id/title — fetch the show for a fallback poster.
   const { data: showDetail } = useShow(data?.show.id ?? "");
-  // Seasons recommend shows, same as the show page (the current show is
-  // excluded via its id — a season's own show must not appear in the row).
+  // Seasons recommend shows like the show page; the current show is excluded by id so it never
+  // appears in its own row.
   const { related } = useRelatedShows(showDetail?.show.library_id ?? "", showDetail?.show.id ?? "");
   const pinPoster = usePosterPin();
 
   const seasonArt: string | null =
     data != null ? (data.season.poster_url ?? showDetail?.show.poster_url ?? null) : null;
-  // The wash prefers landscape: the season's own backdrop, else the show's,
-  // else the resolved poster.
+  // The wash prefers the season's own backdrop, then the show's, then the resolved poster.
   const seasonBackdrop: string | null =
     data != null
       ? (data.season.backdrop_url ?? showDetail?.show.backdrop_url ?? seasonArt)

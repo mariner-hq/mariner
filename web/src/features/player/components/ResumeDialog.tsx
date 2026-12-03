@@ -13,7 +13,6 @@ export interface ResumeDialogProps {
   onRestart: () => void;
 }
 
-/** Welcome-back resume prompt (07 resume dialog). */
 export const ResumeDialog = memo(function ResumeDialog({ open, onOpenChange, resumeAt, onResume, onRestart }: ResumeDialogProps) {
   // One formatted string shared by the description and the button label.
   const resumeLabel = strings.player.resumeFrom(formatTime(resumeAt));

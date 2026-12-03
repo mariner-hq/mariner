@@ -5,17 +5,10 @@ type SubtitleResponse = components["schemas"]["SubtitleResponse"];
 export type SubtitlePreferenceMode = "off" | "always" | "foreign_audio";
 
 /**
- * Pure subtitle-track resolver. Given the profile's subtitle
- * preferences and the item's audio language, pick the initial track:
- *
- * - `off` → no track.
- * - `foreign_audio` → only when a preferred language is set and differs from
- *   the audio language; otherwise fall back to the container default.
- * - `always` → the preferred language match (forced preferred when set),
- *   else the container default, else the first servable track.
- *
- * Only servable formats (srt/ass/vtt) are considered. A `null` language is
- * treated as a miss, so an unrecognised preference falls back to `is_default`.
+ * Pure resolver. `foreign_audio` picks a track only when the preferred language
+ * is set and differs from the audio; `always` prefers that language (forced
+ * first when requested), then the container default, then the first servable
+ * track. Only servable formats (srt/ass/vtt) count, and a `null` language is a miss.
  */
 export function selectSubtitleTrack(
   tracks: SubtitleResponse[],

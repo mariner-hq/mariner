@@ -1,10 +1,6 @@
-/** Apply a resolved theme to the document root.
- *
- * Only CSS custom properties are written (the sanctioned design-system
- * carve-out), never inline layout properties. Components read the tokens
- * through the existing Tailwind utilities; the layout roles are `data-*`
- * attributes.
- */
+/** Apply a resolved theme to the document root. Only CSS custom properties are
+ *  written (the sanctioned carve-out), never inline layout; layout roles are
+ *  `data-*` attributes. */
 
 import type { ResolvedTheme } from "@/features/theming/lib/schema";
 
@@ -32,8 +28,7 @@ export function applyTheme(
   root.dataset.typeScale = theme.layout.typeScale;
 
   // Drop tokens from the previous package so a leaner theme cannot inherit a
-  // stale value. Component-owned variables (--fill, --preview-*, …) are left
-  // alone.
+  // stale value. Component-owned variables (--fill, --preview-*, …) are left alone.
   const stale: string[] = [];
   for (let index = 0; index < root.style.length; index += 1) {
     const property = root.style.item(index);

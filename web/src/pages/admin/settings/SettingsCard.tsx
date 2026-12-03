@@ -23,17 +23,15 @@ import type { components } from "@/types/api";
 
 type SettingValueResponse = components["schemas"]["SettingValueResponse"];
 
-/** Select options for `hls.output_video_codec` — the registry kind is plain
- *  String, but the valid values are fixed (WI-7), so a dropdown beats a text
- *  input. */
+/** Select options for `hls.output_video_codec` — the registry kind is String but
+ *  the valid values are fixed, so a dropdown beats a text input. */
 const HLS_OUTPUT_CODEC_OPTIONS: readonly SelectOption[] = [
   { value: "h264", label: "h264" },
   { value: "hevc", label: "hevc" },
   { value: "av1", label: "av1" },
 ];
 
-/** Dependent fields hidden until their parent toggle is on (the same reveal
- *  behavior as the Hardware driver rows). */
+/** Dependent fields hidden until their parent toggle is on. */
 const REVEAL_TOGGLE: Record<string, string | undefined> = {
   "providers.tmdb.key": "providers.tmdb.enabled",
   "providers.tvdb.key": "providers.tvdb.enabled",
@@ -41,7 +39,6 @@ const REVEAL_TOGGLE: Record<string, string | undefined> = {
   "subtitles.subdl.api_key": "subtitles.subdl.enabled",
 };
 
-/** Parent toggle key → its revealed child key (inverse of `REVEAL_TOGGLE`). */
 const PARENT_TO_CHILD: Record<string, string | undefined> = Object.entries(REVEAL_TOGGLE).reduce(
   (acc, [child, parent]) => {
     if (parent) acc[parent] = child;
@@ -55,25 +52,19 @@ function errorMessage(error: unknown): string {
 }
 
 export interface SettingsCardProps {
-  /** Card title — rendered in the icon header (e.g. "Server"). */
   title: string;
   icon: LucideIcon;
-  /** The editable settings this card owns, in display order. */
   settings: SettingValueResponse[];
-  /** Detected acceleration devices (the `hardware.devices` read-only value) —
-   *  drives the Hardware card's driver dropdowns. */
+  /** Detected acceleration devices — drives the Hardware driver dropdowns. */
   hardwareDevices?: HardwareDevice[];
-  /** Lay fields one-per-row instead of the two-up grid. The Hardware card
-   *  sets this: its toggle → driver rows must stay vertically stable when a
-   *  driver dropdown appears, never reflowing into a second line. */
+  /** Lay fields one-per-row. The Hardware card sets this so its toggle → driver
+   *  rows never reflow when a dropdown appears. */
   stacked?: boolean;
-  /** Extra content rendered below the fields (read-only rows, danger zones…). */
   children?: ReactNode;
 }
 
 /** One settings card — icon header, labeled fields, and a footer Save/Reset
- *  that commits every dirty field in the card (matches the general-settings
- *  screen export: Server / Session / Sign-in / Logging cards). */
+ *  that commits every dirty field in the card. */
 export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, stacked, children }: SettingsCardProps) {
   const updateSetting = useUpdateSetting();
   const resetSetting = useResetSetting();
@@ -82,15 +73,12 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
-  // True after a successful save that included at least one restart-required
-  // field — the card footer shows a single "Restart required" badge next to
-  // "All changes are saved" until the user edits or resets something.
+  // True after a save that included a restart-required field — shows one badge
+  // until the user edits or resets.
   const [justSavedRestartRequired, setJustSavedRestartRequired] = useState(false);
 
-  // The drafts track the effective values: after a save/reset the snapshot
-  // refetches and untouched drafts re-sync. A touched draft is never
-  // clobbered by another card's refetch (any card's save invalidates the
-  // whole settings snapshot).
+  // Drafts track effective values: a save/reset re-syncs untouched drafts, while
+  // a touched draft survives another card's refetch (a save invalidates all).
   useEffect(() => {
     setDrafts((prev) => {
       const next: Record<string, unknown> = { ...prev };
@@ -104,8 +92,8 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
   const dirty = settings.filter((setting) => {
     if (!touched[setting.key]) return false;
     if (valueString(drafts[setting.key]) !== valueString(setting.value)) return true;
-    // A stored secret is never echoed (snapshot value is null), so clearing it
-    // must count as a change even though "" === "" textually.
+    // A stored secret is never echoed (snapshot is null), so clearing it counts
+    // as a change even though "" === "".
     return setting.kind === "secret" && setting.is_set && valueString(drafts[setting.key]) === "";
   });
   const numericEmpty = settings.some(
@@ -116,10 +104,8 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
   );
   const busy = saving || resetting;
 
-  // Cards with many fields (Playback: 9 trickplay knobs, Enrichment: 6)
-  // lay fields out two-up so the card stays compact; small cards keep the
-  // stacked form look. A `stacked` card (Hardware) never uses the grid — the
-  // toggle → driver rows must not reflow when a driver dropdown appears.
+  // Cards with many fields lay them out two-up; a `stacked` card (Hardware)
+  // never uses the grid so toggle → driver rows don't reflow.
   const fieldsClass = stacked
     ? "space-y-5"
     : settings.length > 3
@@ -161,8 +147,7 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
     if (busy) return;
     setResetting(true);
     setErrors({});
-    // Remove every DB override in the card and drop the dirty drafts; the
-    // refetched snapshot re-syncs the fields to file/env/default values.
+    // Remove every DB override; the refetched snapshot re-syncs the fields.
     const overridden = settings.filter((setting) => setting.source === "db");
     const nextErrors: Record<string, string> = {};
     let ok = true;
@@ -183,13 +168,11 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
     setResetting(false);
   }
 
-  /** The current value of a toggle key (draft first, else snapshot). */
   function toggleOn(key: string): boolean {
     const value = key in drafts ? drafts[key] : settings.find((entry) => entry.key === key)?.value;
     return value === true;
   }
 
-  /** Render one field (label, hint, source badge, control). */
   function renderField(setting: SettingValueResponse) {
     const key = setting.key;
     const label = settingLabel(key);
@@ -230,16 +213,13 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
         <div className={fieldsClass}>
           {settings.map((setting) => {
             const key = setting.key;
-            // A revealed child (provider API key) renders inside its parent
-            // toggle's row, never as its own grid cell.
+            // A revealed child (provider API key) renders inside its parent row.
             if (REVEAL_TOGGLE[key] !== undefined) return null;
             const childKey = PARENT_TO_CHILD[key];
             if (childKey !== undefined) {
               const childSetting = settings.find((entry) => entry.key === childKey);
-              // A provider occupies a full row: toggle in the left column, its
-              // API key in the right column (aligned with the card's grid).
-              // Toggle off → only the toggle shows; the next provider starts a
-              // fresh row.
+              // A provider occupies a full row: toggle left, API key right.
+              // Toggle off → only the toggle shows.
               return (
                 <div
                   key={key}

@@ -113,8 +113,8 @@ describe("formatRelativeTime", () => {
   });
 
   it("renders the current moment as now", () => {
-    // Fixed reference time — the old test compared two Date.now() calls and
-    // flaked whenever they straddled a second boundary.
+    // Fixed reference time — comparing two Date.now() calls flaked whenever
+    // they straddled a second boundary.
     expect(formatRelativeTime(1_700_000_000, "en", 1_700_000_000_000)).toBe("now");
   });
 
@@ -123,7 +123,7 @@ describe("formatRelativeTime", () => {
   });
 
   it("renders future timestamps as 'in …', never 'now'", () => {
-    // 24 hours ahead — the download-expiry case that used to show "now".
+    // 24 hours ahead — the download-expiry case.
     expect(formatRelativeTime(1_700_086_400, "en", 1_700_000_000_000)).toBe("tomorrow");
     expect(formatRelativeTime(1_700_007_200, "en", 1_700_000_000_000)).toBe("in 2 hours");
   });

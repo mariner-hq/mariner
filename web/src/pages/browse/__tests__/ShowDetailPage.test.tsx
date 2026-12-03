@@ -85,11 +85,10 @@ describe("ShowDetailPage", () => {
     expect(await screen.findByRole("heading", { name: "The Expanse" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.collections.addToCollection })).toBeInTheDocument();
     expect(screen.getByText(SHOW.overview)).toBeInTheDocument();
-    // Meta line shows the season count; `episode_count` no longer lives on
-    // ShowResponse (the show detail endpoint returns season summaries only).
+    // Meta line shows the season count; the detail endpoint returns season
+    // summaries, not an episode count.
     expect(screen.getByText(/2 Seasons/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.show.seasonsLabel })).toBeInTheDocument();
-    // Named season uses its name; unnamed falls back to "Season N".
     expect(screen.getByText("Season One")).toBeInTheDocument();
     expect(screen.getByText("The first season.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.show.seasonMeta(2) })).toBeInTheDocument();
@@ -133,7 +132,7 @@ describe("ShowDetailPage", () => {
     renderShowDetailPage();
 
     // Wallpaper + side poster + one img per season card (the seasons have no
-    // art). Decorative imgs have alt="" so query the DOM, not the a11y tree.
+    // art); decorative imgs have alt="" so query the DOM, not the a11y tree.
     await vi.waitFor(() => {
       expect(
         Array.from(document.querySelectorAll("img")).filter(
@@ -157,7 +156,6 @@ describe("ShowDetailPage", () => {
     expect(await screen.findByRole("heading", { name: strings.detail.related })).toBeInTheDocument();
     // The title renders both in the hover overlay and under the art.
     expect(screen.getAllByText("Another Show").length).toBeGreaterThan(0);
-    // The current show appears only once — in the hero, not in the row.
     expect(screen.getAllByText("The Expanse").length).toBe(1);
   });
 

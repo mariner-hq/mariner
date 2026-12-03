@@ -21,7 +21,6 @@ import type { components } from "@/types/api";
 
 type UserResponse = components["schemas"]["UserResponse"];
 
-/** Admin user list — roles, content limits, edit/delete. */
 export function AdminUsersPage() {
   const { data: users = [], isPending, isError, refetch } = useAdminUsers();
   const { data: currentUser } = useCurrentUser();
@@ -33,10 +32,9 @@ export function AdminUsersPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(false);
 
-  // Fresh form whenever the Add button is clicked — a dismissed draft must
-  // not stick. The reset is user intent, so it lives in the click handler, not
-  // an [open]-driven effect; a key bump remounts the dialog's form
-  // state with the same effect.
+  // Bump the key so every Add click starts a fresh form; a dismissed draft must
+  // not stick. The reset is user intent, so it lives in the click handler rather
+  // than an [open]-driven effect.
   function openAddDialog() {
     setAddFormKey((key) => key + 1);
     setAddOpen(true);
@@ -101,8 +99,8 @@ export function AdminUsersPage() {
           </TableHeader>
           <TableBody>
             {users.map((user) => {
-              // Delete-self guard: an admin must never remove the account they
-              // are signed in as (the last admin lockout would strand the server).
+              // Delete-self guard: an admin must never remove the account they are
+              // signed in as (the last-admin lockout would strand the server).
               const isSelf = user.id === currentUser?.id;
               const lastActive = lastActiveByUser.get(user.id);
               return (

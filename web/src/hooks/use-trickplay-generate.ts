@@ -6,12 +6,9 @@ import type { components } from "@/types/api";
 
 type TrickplayGenerateResponse = components["schemas"]["TrickplayGenerateResponse"];
 
-/** Trigger the admin "generate thumbnails now" pass — optionally scoped to one
- *  library (`libraryId` undefined = every library). The server enqueues
- *  non-blockingly through the worker pool and returns the accepted batch
- *  (`total_pending` / `enqueued` / `dropped`); the DB is the queue, so repeated
- *  passes are idempotent. The per-library status query is invalidated on
- *  success so the Scan page's chip polls the new queue to done. */
+/** Triggers an admin thumbnail pass (every library when `libraryId` is
+ *  undefined). Repeated passes are idempotent because the DB is the queue;
+ *  success invalidates the per-library status query. */
 export function useGenerateTrickplay(libraryId?: string) {
   const queryClient = useQueryClient();
   return useMutation<TrickplayGenerateResponse, unknown, void>({

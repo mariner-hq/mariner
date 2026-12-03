@@ -1,8 +1,7 @@
 import { cn } from "@/lib/utils";
 
-/** Skeleton grid matching the standard poster grids — the loading face every
- *  browse surface shares (library, search, genre, person, favorites), so no
- *  page flashes a spinner or empty state while its items are in flight. */
+/** Skeleton grid matching the standard poster grids — the shared loading face
+ *  so no page flashes a spinner or empty state while items are in flight. */
 export function PosterGridSkeleton({
   count = 10,
   heading = false,

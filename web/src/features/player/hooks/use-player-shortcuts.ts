@@ -15,18 +15,9 @@ export interface PlayerShortcutHandlers {
   skip: () => void;
 }
 
-/**
- * Global player keyboard shortcuts (design 07 P7.1 — they exist, they are
- * never rendered as UI clutter). Ignored while an interactive control has
- * focus so native behavior (space on a button, arrows on the seek bar or the
- * volume slider) wins instead of double-firing.
- *
- * `active` gates the whole listener: while nothing is playing, the window
- * handler must not swallow Space/arrows — keyboard scrolling and page-down
- * keep their native behavior on every page (the provider is mounted at the
- * auth-guard level, so without this gate it would hijack the app's keyboard
- * even when no player is open — ).
- */
+/** Global player keyboard shortcuts. The listener is skipped while an
+ *  interactive control has focus (native space/arrow behavior wins) and is
+ *  gated by `active`, since it is mounted at auth-guard level, not per player. */
 export function usePlayerShortcuts(handlers: PlayerShortcutHandlers, active: boolean) {
   const handlersRef = useRef(handlers);
   useEffect(() => {

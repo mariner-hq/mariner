@@ -24,7 +24,6 @@ describe("Tooltip", () => {
       </Tooltip>,
     );
     fireEvent.mouseEnter(screen.getByText("Target"));
-    // The tooltip content div itself has the positioning class.
     expect(screen.getByText("Bottom").className).toContain("top-full");
   });
 
@@ -36,8 +35,7 @@ describe("Tooltip", () => {
     );
     fireEvent.mouseEnter(screen.getByText("Target"));
     const bubble = screen.getByText("Shrink to fit");
-    // Short text stays on one line (w-max) instead of stacking into a tall
-    // narrow column; long explanations wrap only at the max-w-md cap.
+    // w-max keeps short text on one line; max-w-md caps long explanations.
     expect(bubble.className).toContain("w-max");
     expect(bubble.className).toContain("max-w-md");
   });
@@ -66,8 +64,6 @@ describe("Tooltip", () => {
     fireEvent.mouseEnter(trigger);
     const bubble = screen.getByRole("tooltip");
     expect(bubble).toHaveTextContent("Accessible help");
-    // The trigger references the bubble while it is open, so screen readers
-    // announce the content on focus; closing removes the reference.
     expect(trigger).toHaveAttribute("aria-describedby", bubble.id);
 
     fireEvent.mouseLeave(trigger);

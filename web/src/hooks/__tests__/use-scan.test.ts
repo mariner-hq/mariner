@@ -73,10 +73,8 @@ describe("scanReducer", () => {
   });
 
   it("handles a page-refresh scenario where scan.completed was missed", () => {
-    // On page refresh, localStorage restores the state from before the
-    // refresh. SSE events resume, but scan.completed was already published
-    // and won't be replayed. Phase should already be "complete" from
-    // the persisted state, and pool events just update counters.
+    // On refresh, localStorage restores the pre-refresh state; scan.completed
+    // was already published and won't be replayed, so the phase stays complete.
     const freshState = {
       phase: "complete" as const,
       itemsAdded: 17,
@@ -86,7 +84,6 @@ describe("scanReducer", () => {
       probeDone: 12,
     };
 
-    // A probe event arrives post-refresh — should not change phase.
     const afterProbe = scanReducer(freshState, {
       event: "probe.batch_progress",
       done: 13,
@@ -95,7 +92,6 @@ describe("scanReducer", () => {
     expect(afterProbe.phase).toBe("complete");
     expect(afterProbe.probeDone).toBe(13);
 
-    // An enrichment event arrives — same.
     const afterEnrich = scanReducer(afterProbe, {
       event: "enrichment.progress",
       done: 14,
@@ -106,7 +102,6 @@ describe("scanReducer", () => {
   });
 
   it("resets all pool counters on scan.started for a fresh scan", () => {
-    // Simulate a previous scan that left counters.
     const afterFirst = scanReducer(INITIAL_SCAN_STATE, {
       event: "scan.completed",
       scan: { issues: [], files_inserted: 17 },
@@ -120,7 +115,6 @@ describe("scanReducer", () => {
     expect(withProgress.enrichDone).toBe(10);
     expect(withProgress.enrichFailed).toBe(2);
 
-    // A new scan starts — counters must reset.
     const fresh = scanReducer(withProgress, { event: "scan.started" });
     expect(fresh.phase).toBe("walk");
     expect(fresh.enrichDone).toBeUndefined();
@@ -169,8 +163,8 @@ describe("scanReducer", () => {
   });
 
   it("captures episodes_written from a show-first (TV) run and leaves item counters at 0", () => {
-    // D7: a TV library enqueues zero episode Item tasks, so a progress tick
-    // carries done=0/total=0 with the episodes-written count as the signal.
+    // A TV library enqueues zero episode tasks, so done/total stay 0 and the
+    // episodes-written count is the run's signal.
     const state = scanReducer(INITIAL_SCAN_STATE, {
       event: "enrichment.progress",
       done: 0,
@@ -184,8 +178,7 @@ describe("scanReducer", () => {
   });
 
   it("captures shows_done and shows_failed from a show-first run (Issue 4)", () => {
-    // A TV run's real failure rate lives on the show counters, not the item
-    // counters (which stay 0 for a show-first run).
+    // A TV run's failures live on the show counters; item counters stay 0.
     const state = scanReducer(INITIAL_SCAN_STATE, {
       event: "enrichment.progress",
       done: 0,
@@ -221,7 +214,6 @@ describe("scanReducer", () => {
       run_complete: true,
     });
     expect(state.enrichRunComplete).toBe(true);
-    // A later scan resets the marker along with every other counter.
     const restarted = scanReducer(state, { event: "scan.started" });
     expect(restarted.enrichRunComplete).toBeUndefined();
     expect(restarted.enrichEpisodesWritten).toBeUndefined();
@@ -255,7 +247,6 @@ describe("scanReducer", () => {
     });
     expect(secondProbe.probeStartedAt).toBe(probeStart);
 
-    // Enrichment gets its own independent start.
     const withEnrich = scanReducer(INITIAL_SCAN_STATE, {
       event: "enrichment.progress",
       done: 1,
@@ -329,9 +320,8 @@ describe("isBackgroundProcessing", () => {
   });
 
   it("is true for a show-first (TV) run that has reported episodes written", () => {
-    // A TV library enqueues one Show task per show and zero episode Item
-    // tasks, so enrichTotal stays 0 — the episodes-written count is the run's
-    // only signal (D7). A reported count means the run is still active.
+    // A TV library enqueues Show tasks and zero episode tasks, so enrichTotal
+    // stays 0 and a reported episodes-written count means the run is active.
     expect(
       isBackgroundProcessing({
         phase: "complete",
@@ -343,9 +333,8 @@ describe("isBackgroundProcessing", () => {
   });
 
   it("is false for a show-first run once its terminal tick arrives", () => {
-    // `run_complete` is the terminal marker: without it, the show-first gate
-    // above would treat the run as active forever (the item counters stay
-    // 0/0, so done>=total can never flip it).
+    // `run_complete` is the terminal marker: without it the show-first gate
+    // above treats the run as active forever (done>=total can never flip 0/0).
     expect(
       isBackgroundProcessing({
         phase: "complete",
@@ -358,9 +347,8 @@ describe("isBackgroundProcessing", () => {
   });
 
   it("is false before a show-first run has reported any episodes", () => {
-    // No episodes written yet (or an all-already-fresh re-scan that enqueued
-    // zero work): the library row's status is the API authority, not the
-    // ticker.
+    // No episodes yet (or an all-fresh re-scan): the library row's status is
+    // the API authority, not the ticker.
     expect(isBackgroundProcessing({ phase: "complete", enrichTotal: 0 })).toBe(false);
   });
 });
@@ -428,8 +416,8 @@ describe("useScanProgress (API-first ticker, Step 9)", () => {
   });
 
   it("starts empty and never seeds from a stale localStorage snapshot", () => {
-    // A pre-fix localStorage entry ("13 done, 17 total, complete") must be
-    // inert: the card converges from the API, never from the ticker seed.
+    // A stale localStorage snapshot must be inert: the card converges from the
+    // API, never from the ticker seed.
     FakeLocalStorage.reset();
     vi.stubGlobal("localStorage", FakeLocalStorage);
     localStorage.setItem(
@@ -462,7 +450,6 @@ describe("useScanProgress (API-first ticker, Step 9)", () => {
 
     await waitFor(() => expect(listGetMock).toHaveBeenCalledTimes(1));
 
-    // Final enrichment event (done >= total) → invalidate → refetch.
     act(() => {
       FakeEventSource.instances[0].emit("enrichment.progress", {
         library_id: "lib-1",
@@ -482,7 +469,7 @@ describe("useScanProgress (API-first ticker, Step 9)", () => {
 
     renderHookWithProvider(() => {
       // The library grid reads a browse query, not the legacy library key —
-      // this is the query a finished scan must refresh.
+      // the query a finished scan must refresh.
       useQuery({
         queryKey: browseKeys.entries("library", "lib-1", "added_desc", {}),
         queryFn: () => browseMock(),
@@ -562,8 +549,7 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
   });
 
   it("loadScanProgress returns undefined for valid JSON with the wrong shape", () => {
-    // A valid-JSON-wrong-shape payload must not flow into scan state — the
-    // runtime guard rejects it before the cast.
+    // A valid-JSON-wrong-shape payload must be rejected before the cast.
     localStorage.setItem("mariner:scan:bad-shape", JSON.stringify({ phase: 42 }));
     expect(loadScanProgress("bad-shape")).toBeUndefined();
 
@@ -591,7 +577,6 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
   });
 
   it("isBackgroundProcessing returns false when all pools complete — triggers localStorage cleanup", () => {
-    // This is the state that causes the cleanup branch in useScanProgress.
     const fullyDone = {
       phase: "complete" as const,
       enrichDone: 17,
@@ -603,20 +588,17 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
   });
 
   it("scanReducer produces a state where isBackgroundProcessing returns false after all pools finish", () => {
-    // Simulate the full lifecycle: walk → complete → pool events → all done.
     let state = scanReducer(INITIAL_SCAN_STATE, { event: "scan.started" });
     state = scanReducer(state, {
       event: "scan.completed",
       scan: { files_inserted: 17, issues: [] },
     });
-    // Enrichment done.
     state = scanReducer(state, {
       event: "enrichment.progress",
       done: 17,
       total: 17,
       failed: 2,
     });
-    // Probe done.
     state = scanReducer(state, {
       event: "probe.batch_progress",
       done: 15,
@@ -638,7 +620,6 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
       }),
     ).toBe(true);
 
-    // Enrichment finishes — all done.
     expect(
       isBackgroundProcessing({
         phase: "complete",
@@ -690,15 +671,14 @@ describe("useScansProgress (wizard persistence throttle)", () => {
       expect(result.current["lib-1"]?.phase).toBe("walk");
       expect(result.current["lib-1"]?.filesFound).toBe(2);
 
-      // Leading-edge write from the first event; the two follow-ups inside
-      // the window are staged, not written.
+      // Leading-edge write from the first event; follow-ups in the window are staged.
       expect(setItemSpy).toHaveBeenCalledTimes(1);
 
       act(() => {
         vi.advanceTimersByTime(2_000);
       });
-      // Trailing flush wrote the latest staged state — a refresh at this
-      // point restores filesFound 2, not the stale leading write.
+      // Trailing flush wrote the latest staged state (filesFound 2, not the
+      // stale leading write).
       expect(setItemSpy).toHaveBeenCalledTimes(2);
       const stored = JSON.parse(FakeLocalStorage.getItem("mariner:scan:lib-1")!);
       expect(stored.filesFound).toBe(2);
@@ -716,14 +696,12 @@ describe("useScansProgress (wizard persistence throttle)", () => {
         FakeEventSource.instances[0].emit("scan.started", { library_id: "lib-1" });
         FakeEventSource.instances[0].emit("scan.walk_progress", { library_id: "lib-1", files_found: 7 });
       });
-      // Leading write from scan.started; the walk_progress is staged behind
-      // a trailing timer that must not fire (we unmount first).
+      // Leading write from scan.started; walk_progress is staged behind a timer.
       expect(setItemSpy).toHaveBeenCalledTimes(1);
       expect(JSON.parse(FakeLocalStorage.getItem("mariner:scan:lib-1")!).filesFound).toBeUndefined();
 
       unmount();
 
-      // Unmount flush persists the staged latest state.
       expect(setItemSpy).toHaveBeenCalledTimes(2);
       expect(JSON.parse(FakeLocalStorage.getItem("mariner:scan:lib-1")!).filesFound).toBe(7);
     } finally {

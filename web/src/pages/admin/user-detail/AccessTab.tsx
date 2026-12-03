@@ -18,12 +18,9 @@ export interface AccessTabProps {
   user: UserResponse;
 }
 
-/** Library-access tab — which libraries the user can see. Libraries come from
- *  `useLibraries` (real), the current grants from `GET /users/{id}/libraries`,
- *  and the save replaces them via `PUT /users/{id}/libraries`.
- *
- *  Admin accounts always see every library — the toggle list is replaced by a
- *  note (grants only restrict standard accounts). */
+/** Library-access tab: the user's grants from `GET /users/{id}/libraries`,
+ *  replaced via PUT. Admins see every library, so grants only restrict standard
+ *  accounts. */
 export function AccessTab({ userId, user }: AccessTabProps) {
   const { data: libraries = [], isPending: librariesPending, isError: librariesError, refetch } = useLibraries();
   const { data: grants } = useUserLibraries(userId);
@@ -33,10 +30,8 @@ export function AccessTab({ userId, user }: AccessTabProps) {
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Seed the draft from the server grants when they arrive — but only while
-  // the draft is untouched. Once the admin edits, an in-flight save's refetch
-  // must never clobber the switches mid-edit (: no prop-sync effects
-  // for editable state).
+  // Seed the draft from the server grants only while it is untouched — once the
+  // admin edits, an in-flight save's refetch must never clobber the switches.
   useEffect(() => {
     if (grants && !dirty) setLibraryIds(grants);
   }, [grants, dirty]);
@@ -72,7 +67,7 @@ export function AccessTab({ userId, user }: AccessTabProps) {
   }
 
   // Admins bypass grants — show the explanation instead of a non-functional
-  // toggle list (the confusion the original UI caused when editing an admin).
+  // toggle list, which only caused confusion.
   if (user.is_admin) {
     return (
       <section aria-label={strings.admin.users.libraryAccess}>

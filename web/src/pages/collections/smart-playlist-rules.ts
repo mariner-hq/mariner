@@ -1,9 +1,6 @@
-/**
- * Smart-playlist rule model — a two-level AND/OR tree built from the shared
- * browse clause vocabulary. The builder edits a draft; saving compiles it
- * to the same `FilterNode` a live browse sends, so a playlist and a live
- * listing can express exactly the same query.
- */
+/** Smart-playlist rule model — a two-level AND/OR tree over the shared browse
+ *  clause vocabulary; saving compiles to the same `FilterNode` a live browse
+ *  sends. */
 
 import { LIBRARY_TYPE_LABELS } from "@/lib/constants";
 import { strings } from "@/lib/strings";
@@ -19,20 +16,17 @@ import type {
 
 export type Conjunction = "and" | "or";
 
-/** One group of clauses combined by `conjunction`. */
 export interface RuleGroup {
   id: string;
   conjunction: Conjunction;
   clauses: FilterClause[];
 }
 
-/** The builder's draft: groups combined by the top-level conjunction. */
 export interface RuleDraft {
   conjunction: Conjunction;
   groups: RuleGroup[];
 }
 
-/** How a field's value is edited. */
 export type FilterControl =
   | "text"
   | "number"
@@ -50,12 +44,8 @@ interface FieldSpec {
   operators: FilterOperator[];
 }
 
-/**
- * The operators each field may use. A field offers the criterion that means
- * what a user expects and nothing more: numeric fields are inclusive
- * bounds ("at least" / "at most"), so `year > 2000` vs `year >= 2000` is not
- * a choice anyone should have to reason about.
- */
+/** The operators each field may use. Numeric fields offer inclusive bounds
+ *  ("at least" / "at most"), so `year > 2000` vs `year >= 2000` is never a choice. */
 const FIELD_SPECS: readonly FieldSpec[] = [
   {
     field: "title",
@@ -163,9 +153,8 @@ export function fieldSpec(field: FilterField): FieldSpec {
 
 export const RULE_FIELD_OPTIONS = FIELD_SPECS.map((spec) => ({ value: spec.field, label: spec.label }));
 
-/** A fresh clause for a field, with its default operator and empty value.
- *  Each clause gets its own identity — two rules on the same field must never
- *  share one, or editing one would edit both. */
+/** A fresh clause for a field, with its default operator and empty value. Each
+ *  gets its own id — two rules on the same field must never share one. */
 export function makeClause(field: FilterField = "genre"): FilterClause {
   const spec = fieldSpec(field);
   return {
@@ -176,7 +165,6 @@ export function makeClause(field: FilterField = "genre"): FilterClause {
   };
 }
 
-/** Re-clause when the field changes — operator and value reset together. */
 export function changeClauseField(clause: FilterClause, field: FilterField): FilterClause {
   return { ...makeClause(field), id: clause.id };
 }
@@ -196,7 +184,6 @@ function emptyValue(control: FilterControl): FilterValue {
     case "person":
       return { type: "text_list", value: [] };
     case "provider_score":
-      // Empty threshold is `NaN` (an untouched rule contributes nothing).
       return {
         type: "provider_score",
         value: {
@@ -210,7 +197,6 @@ function emptyValue(control: FilterControl): FilterValue {
   }
 }
 
-/** Whether a clause is complete enough to contribute to the query. */
 function clauseHasValue(clause: FilterClause): boolean {
   switch (clause.value.type) {
     case "text":
@@ -232,21 +218,17 @@ function clauseHasValue(clause: FilterClause): boolean {
 }
 
 let groupSeed = 0;
-/** A stable group id. */
 export function groupId(): string {
   groupSeed += 1;
   return `group-${groupSeed}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-/** A fresh draft with one empty group. */
 export function emptyDraft(): RuleDraft {
   return { conjunction: "and", groups: [{ id: groupId(), conjunction: "and", clauses: [makeClause()] }] };
 }
 
-/**
- * Compile the draft into the API's `FilterNode`. Empty clauses are dropped;
- * a draft with nothing usable returns `null` (match everything).
- */
+/** Compile the draft into the API's `FilterNode`. Empty clauses are dropped; a
+ *  draft with nothing usable returns `null` (match everything). */
 export function draftToFilterNode(draft: RuleDraft): SmartPlaylistRules {
   const groups = draft.groups
     .map((group) => ({ ...group, clauses: group.clauses.filter(clauseHasValue) }))
@@ -268,16 +250,13 @@ export function draftToFilterNode(draft: RuleDraft): SmartPlaylistRules {
   };
 }
 
-/** The display label for a stored field name (falls back to the raw string). */
 function storedFieldLabel(field: string): string {
   const labels: Record<string, string | undefined> = strings.collections.ruleFieldLabels;
   return labels[field] ?? field;
 }
 
-/**
- * The stored values of a list clause, as a reader recognizes them: genres are
- * stored as ids and types as tokens, so both are resolved for display.
- */
+/** The stored list values as a reader recognizes them: genres are ids and types
+ *  are tokens, so both are resolved for display. */
 function storedListValues(field: string, values: string[], lookups: FilterLookups): string[] {
   if (field === "genre") return values.map((id) => lookups.genreName?.(id) ?? id);
   if (field === "library") return values.map((id) => lookups.libraryName?.(id) ?? id);
@@ -338,13 +317,9 @@ function summarizeClause(
   }
 }
 
-/**
- * A stored `FilterNode` tree → a readable summary. Clause text joins with the
- * group's conjunction (`and`/`or`), so nested groups read as sentences.
- *
- * Values that are stored as ids (genres) or tokens (library types) are
- * resolved through `lookups` — a stored rule must never read as a UUID.
- */
+/** A stored `FilterNode` tree → a readable summary; clause text joins with the
+ *  group's conjunction. Ids/tokens are resolved through `lookups` — a stored
+ *  rule must never read as a UUID. */
 export function summarizeFilterNode(node: unknown, lookups: FilterLookups = {}): string {
   if (node === null || node === undefined) return strings.collections.matchesEverything;
   if (typeof node !== "object") return "";
@@ -364,12 +339,9 @@ export function summarizeFilterNode(node: unknown, lookups: FilterLookups = {}):
   return "";
 }
 
-/**
- * Rebuild an editable draft from a stored rule tree — the inverse of
- * `draftToFilterNode`. Stored rules are untyped JSON, so every node is parsed
- * defensively; an unreadable node is dropped rather than corrupting the draft.
- * Used when editing an existing playlist (the builder hydrates from it).
- */
+/** Rebuild an editable draft from a stored tree — the inverse of
+ *  `draftToFilterNode`. Stored rules are untyped JSON, so unreadable nodes are
+ *  dropped rather than corrupting the draft. */
 export function filterNodeToDraft(node: SmartPlaylistRules): RuleDraft {
   const root = asRecord(node);
   if (!root || root.kind !== "group") return emptyDraft();
@@ -420,11 +392,9 @@ function toClauses(value: unknown): FilterClause[] {
   return clauses;
 }
 
-/**
- * Whether a stored tree fits the two-level builder (root → groups → clauses).
- * A deeper tree has boolean structure the builder cannot render; editing it
- * would flatten a nested operator, so the edit page refuses instead.
- */
+/** Whether a stored tree fits the two-level builder (root → groups → clauses).
+ *  A deeper tree has boolean structure the builder cannot render, so editing it
+ *  would flatten a nested operator. */
 export function isEditableFilterNode(node: SmartPlaylistRules): boolean {
   const root = asRecord(node);
   if (!root || root.kind !== "group") return false;
@@ -433,8 +403,7 @@ export function isEditableFilterNode(node: SmartPlaylistRules): boolean {
     const record = asRecord(child);
     if (!record) return false;
     // A root-level clause is representable (the builder wraps it in a group),
-    // but only when it parses — otherwise `filterNodeToDraft` would drop it and
-    // a save would silently truncate the stored rule set.
+    // but only when it parses — else a save would silently truncate the rules.
     if (record.kind === "clause") return toClause(record) !== null;
     if (record.kind !== "group") return false;
     const grandchildren = Array.isArray(record.children) ? record.children : [];
@@ -445,8 +414,6 @@ export function isEditableFilterNode(node: SmartPlaylistRules): boolean {
   });
 }
 
-/** The person ids a stored rule tree references — resolved to names for display
- *  by the summary and the edit builder. */
 export function personIdsInFilterNode(node: unknown): string[] {
   const ids = new Set<string>();
   const walk = (value: unknown): void => {

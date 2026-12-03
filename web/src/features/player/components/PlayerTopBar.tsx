@@ -11,28 +11,20 @@ import { strings } from "@/lib/strings";
 export interface PlayerTopBarProps {
   /** Primary title — the movie name, or the SHOW name for a TV episode. */
   title: string;
-  /** Season/episode ref (`S1E1`) for TV episodes; empty for movies. */
+  /** Season/episode ref for TV episodes; empty for movies. */
   episodeLabel: string;
-  /** Episode name for TV episodes (empty for movies) — shown after the ref:
-   *  `Show (S1E1): Episode`. */
   episodeName: string;
   /** Chrome fade — mirrors the bottom controls' auto-hide state. */
   chromeVisible: boolean;
   onBack: () => void;
   onClose: () => void;
-  /** Party mode: the presence cluster next to Close — who's
-   *  watching (avatar stack + count) and the synced state while playing. When
-   *  present, Close acts as Leave (the page leaves the party before
-   *  navigating), so the button's accessible label says so. */
+  /** Party presence cluster; when present, Close acts as Leave and says so. */
   party?: { seats: PartySeat[]; playing: boolean } | undefined;
-  /** Live-room chat affordance (between the presence cluster and Close). */
   chat?: { partyId: string; open: boolean; onOpen: () => void } | undefined;
 }
 
-/** Player top bar — back, title + episode label, device line, close (07).
- *  The device line is local-browser playback only until real device
- *  discovery exists; the cast surface is kept in the repo,
- *  unrendered, for when it lands. */
+/** Player top bar: back, title + episode label, device line, close. The device
+ *  line is local-browser playback only until real device discovery exists. */
 export const PlayerTopBar = memo(function PlayerTopBar({
   title,
   episodeLabel,
@@ -73,10 +65,9 @@ export const PlayerTopBar = memo(function PlayerTopBar({
         </div>
       </div>
       <div className="flex items-center gap-1 md:gap-2.5">
-        {/* Watch-together presence: seat avatars + count on the same
-            line as Close (never a row under the bar), with the synced state
-            while the room plays. Purely presentational — nothing here is
-            interactive. */}
+        {/* Watch-together presence: seat avatars + count on the Close line
+            (never a row under the bar), plus the synced badge while playing.
+            Purely presentational — nothing here is interactive. */}
         {party && (
           <div className="flex items-center gap-1.5">
             {party.playing && (
@@ -104,8 +95,8 @@ export const PlayerTopBar = memo(function PlayerTopBar({
             </span>
           </div>
         )}
-        {/* Room chat (party-live only) — between presence and Close. The
-            trigger self-subscribes to the chat cache for its unread dot. */}
+        {/* Room chat (party-live only); the trigger self-subscribes to the chat
+            cache for its unread dot. */}
         {chat && <PartyChatTrigger partyId={chat.partyId} open={chat.open} onOpen={chat.onOpen} />}
         <button
           type="button"

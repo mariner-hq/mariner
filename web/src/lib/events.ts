@@ -1,16 +1,12 @@
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
-/**
- * Human-readable labels for domain event names (the admin overview's recent
- * activity and the webhook event picker). The backend's stable event names
- * (mirrored from `crates/core/src/events.rs`) are mapped here — one source
- * of truth so the activity list and the webhook chips can never drift.
- */
+/** Human-readable labels for domain event names, keyed by the backend's stable
+ *  names from `crates/core/src/events.rs` — one source for the activity list and
+ *  the webhook picker. */
 
-/** Every event name the backend can publish (see `crates/core/src/events.rs`).
- *  The generated union is authoritative; the array is the runtime iteration
- *  order for the webhook picker. */
+/** Every event name the backend can publish; the generated union is
+ *  authoritative, and the array is the webhook picker's iteration order. */
 export const EVENT_NAMES = [
   "library.scanned",
   "settings.updated",
@@ -35,7 +31,6 @@ export const EVENT_NAMES = [
 
 export type EventName = components["schemas"]["DomainEventName"];
 
-/** Human-readable labels keyed by the stable event name (i18n-ready). */
 export const EVENT_LABELS: Record<EventName, string> = {
   "library.scanned": strings.admin.events.libraryScanned,
   "settings.updated": strings.admin.events.settingsUpdated,
@@ -58,8 +53,8 @@ export const EVENT_LABELS: Record<EventName, string> = {
   "trickplay.batch_progress": strings.admin.events.trickplayBatchProgress,
 };
 
-/** Resolve a human-readable label for an event name — unknown names fall
- *  back to the raw value so future backend events stay visible, not blank. */
+/** Unknown names fall back to the raw value so future backend events stay
+ *  visible, not blank. */
 export function eventLabel(name: string): string {
   return EVENT_LABELS[name as EventName] ?? name;
 }

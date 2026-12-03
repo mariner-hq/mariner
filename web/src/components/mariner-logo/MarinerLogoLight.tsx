@@ -3,13 +3,9 @@ import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 export interface MarinerLogoLightProps extends SVGProps<SVGSVGElement> {
-  /** Size in pixels (applies to width and height) */
   size?: number;
-  /** Whether to render the 'MARINER' typography below the mark */
   showText?: boolean;
-  /** Primary accent color replacement (defaults to light sea-glass #0D9488) */
   accentColor?: string;
-  /** Canvas background fill (pass 'transparent' for navbar overlay) */
   bgFill?: string;
 }
 
@@ -21,9 +17,8 @@ export function MarinerLogoLight({
   className = "",
   ...props
 }: MarinerLogoLightProps) {
-  // Unique id prefix per instance — the shell mounts the top-bar and rail
-  // logos at the same time, so static ids would collide (the second instance
-  // would resolve url(#…) to the first instance's gradients).
+  // Unique id prefix per instance — the shell mounts the top-bar and rail logos at
+  // the same time, so static ids would collide and resolve to the first instance's gradients.
   const uid = useId();
   const viewBox = showText ? "0 0 500 500" : "100 80 300 250";
 

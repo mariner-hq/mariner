@@ -1,8 +1,7 @@
 import { strings } from "@/lib/strings";
 
-/** Human labels for the editable registry keys (crates/core/config.rs
- *  `EDITABLE_SETTINGS`) — every registry key has one; unknown keys fall back
- *  to the dotted key itself. */
+/** Human labels for the editable registry keys (`EDITABLE_SETTINGS` in
+ *  crates/core/config.rs); unknown keys fall back to the dotted key itself. */
 export const SETTING_LABELS: Record<string, string> = {
   "server.name": strings.settings.serverName,
   "oidc.auto_provision": strings.settings.settings.autoProvision,
@@ -70,7 +69,6 @@ export const SETTING_LABELS: Record<string, string> = {
   "subtitles.download.languages": strings.settings.settings.subtitlesLanguages,
 };
 
-/** The human label for an editable setting key (search + field headings). */
 export function settingLabel(key: string): string {
   return key in SETTING_LABELS ? SETTING_LABELS[key] : key;
 }
@@ -132,7 +130,6 @@ export const SETTING_HINTS: Record<string, string> = {
   "subtitles.subdl.api_key": strings.settings.settings.subtitlesSubdlApiKeyHint,
 };
 
-/** Provenance label for the `source` field ("default" | "file" | "env" | "db"). */
 export const SOURCE_LABELS: Record<string, string> = {
   default: strings.settings.settings.sourceDefault,
   file: strings.settings.settings.sourceFile,

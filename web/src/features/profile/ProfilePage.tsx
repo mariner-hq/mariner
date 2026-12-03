@@ -43,7 +43,6 @@ function groupBySection(preferences: Preference[]): Array<[string, Preference[]]
   return [...groups.entries()];
 }
 
-/** The account owner's profile page: identity, preferences, and security. */
 export function ProfilePage() {
   const { data: user, isLoading } = useCurrentUser();
   const updateProfile = useUpdateProfile();
@@ -66,14 +65,13 @@ export function ProfilePage() {
   const groups = groupBySection(preferences ?? []);
   const updateProfileMutate = updateProfile.mutate;
 
-  /* The wait-before-next-episode control only means something when autoplay is
-     on — disable it (without touching its stored value) while autoplay is off. */
+  /* The wait-before-next-episode control is meaningless while autoplay is off —
+     disable it without touching its stored value. */
   const autoplayOff =
     preferences?.find((preference) => preference.key === "playback.autoplay_next")?.value === false;
 
-  /* Auto-save the display name, debounced — the same "edit and it saves"
-     model as the preferences. Skips the initial/unchanged value and an empty
-     name. */
+  /* Auto-save the display name, debounced; skips the initial/unchanged value
+     and an empty name. */
   useEffect(() => {
     if (name === null || name.trim() === "" || user === undefined) return;
     if (name === user.profile.display_name) return;

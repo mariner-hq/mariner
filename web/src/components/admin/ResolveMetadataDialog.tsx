@@ -20,30 +20,23 @@ import type { components } from "@/types/api";
 type MetadataCandidateResponse = components["schemas"]["MetadataCandidateResponse"];
 type ApplyShowMetadataResponse = components["schemas"]["ApplyShowMetadataResponse"];
 
-/** The target of a manual metadata resolve — either a media item or a whole
- *  TV show. `kind` selects the API family (item vs show endpoints). */
+/** `kind` selects the API family (item vs show endpoints). */
 export interface ResolveTarget {
   id: string;
-  /** Display label shown in the dialog header. */
   label: string;
   kind: "item" | "show";
-  /** Media/library type for item rows (e.g. "movie", "music") — used to pick
-   *  the default provider. Shows are always "tv". Item rows default to "movie". */
+  /** Used to pick the default provider; shows are always "tv" and item rows
+   *  default to "movie". */
   libraryType?: "movie" | "tv" | "music";
 }
 
-/** Manual metadata resolve (the Health page's shared "Fix metadata" action
- *  for BOTH media items and TV shows).
- *
- *  The admin picks a provider, then either searches it (results are listed
- *  and one is selected) or types a provider id directly. "Apply metadata"
- *  fetches the entry by id on the backend and persists it — clearing
- *  `needs_review` for items — so the target leaves its health bucket. */
+/** Manual metadata resolve for items and shows: search a provider or type its id,
+ *  then apply; the backend persists the entry so the target leaves its health
+ *  bucket. */
 export function ResolveMetadataDialog({
   item,
   onClose,
 }: {
-  /** The target being fixed — a media-item or TV-show id plus its label. */
   item: ResolveTarget;
   onClose: () => void;
 }) {
@@ -65,12 +58,11 @@ export function ResolveMetadataDialog({
   const [providerId, setProviderId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [applied, setApplied] = useState(false);
-  /** The apply response for shows (A3b) — remaining gaps, when any. */
+  /** The apply response for shows — remaining gaps, when any. */
   const [applyResult, setApplyResult] = useState<ApplyShowMetadataResponse | null>(null);
 
   // Preselect the default provider for this media type once the list arrives
-  // (never hardcoded — read from the API's per-type defaults). Fall back to
-  // the first configured provider when no explicit default is set.
+  // (read from the API's per-type defaults), falling back to the first.
   useEffect(() => {
     if (!provider && providers && providers.names.length > 0) {
       const defaults = providers.defaults;
@@ -117,7 +109,7 @@ export function ResolveMetadataDialog({
       setApplied(true);
       setApplyResult(data ?? null);
     };
-    // : apply failure is distinct from a failed search — its own copy.
+    // Apply failure is distinct from a failed search — its own copy.
     const onError = () => setError(strings.admin.healthReal.applyFailedBody);
     if (item.kind === "show") {
       applyShow.mutate(

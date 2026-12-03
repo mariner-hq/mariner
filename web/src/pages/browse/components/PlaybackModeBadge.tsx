@@ -9,8 +9,7 @@ import type { components } from "@/types/api";
 type TechnicalSummary = components["schemas"]["TechnicalSummaryResponse"];
 
 /** A detached <video> probes codec support the same way the player's element
- *  does (`canPlayType` is element-independent). Module-level so the badge never
- *  builds one per render. */
+ *  does; module-level so the badge never builds one per render. */
 let probe: HTMLVideoElement | null = null;
 function capabilityProbe(): HTMLVideoElement | null {
   if (typeof document === "undefined") return null;
@@ -18,8 +17,8 @@ function capabilityProbe(): HTMLVideoElement | null {
   return probe;
 }
 
-/** Pre-play hint of how this item will play on the current device, with the
- *  reason behind it. Renders nothing until the item is probed. */
+/** Pre-play hint of how this item will play on this device; renders nothing
+ *  until the item is probed. */
 export function PlaybackModeBadge({ summary }: { summary: TechnicalSummary | null }) {
   const explanation = summary ? explainPlaybackMode(capabilityProbe(), summary) : null;
   if (!explanation) return null;

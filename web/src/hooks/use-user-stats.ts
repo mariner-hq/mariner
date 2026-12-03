@@ -3,8 +3,7 @@ import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { userStatsKeys } from "@/lib/query-keys";
 
-/** Per-user watch totals — `GET /api/v1/users/{id}/stats` (admin only). Used
- *  by the user-detail Stats tab. */
+/** Per-user watch totals (admin only), used by the user-detail Stats tab. */
 export function useUserStats(id: string) {
   return useQuery({
     queryKey: userStatsKeys.detail(id),

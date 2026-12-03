@@ -12,11 +12,9 @@ export interface PreferenceRowProps {
   onChange: (key: string, value: unknown) => void;
   onReset: (key: string) => void;
   disabled?: boolean;
-  /** Save/reset failure for this row (surfaced under the controls). */
   error?: string | null;
 }
 
-/** One preference: label, hint, source, control, and reset. */
 export function PreferenceRow({ preference, onChange, onReset, disabled, error }: PreferenceRowProps) {
   const label = preferenceLabel(preference.key);
   const hint = preferenceHint(preference.key);

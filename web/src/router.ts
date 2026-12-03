@@ -15,7 +15,7 @@ import { profileRoute } from "@/routes/profile.routes";
 import { favoritesRoute, genreRoute, genresListRoute, homeRoute, itemRoute, libraryRoute, personRoute, peopleListRoute, searchRoute, seasonRoute, showRoute } from "@/routes/browse.routes";
 
 // Route definitions live per user flow in routes/*.routes.ts; this file only
-// composes them into the tree. Code-based routing — no routeTree.gen.ts codegen.
+// composes them (code-based routing, no routeTree.gen.ts codegen).
 const routeTree = rootRoute.addChildren([
   authGuardRoute.addChildren([
     shellRoute.addChildren([
@@ -85,8 +85,7 @@ const routeTree = rootRoute.addChildren([
 
 export const router = createRouter({ routeTree, parseSearch, stringifySearch });
 
-// Typed navigation: registers the router instance so `to: "/login"` etc. are
-// compile-checked against the actual route tree.
+// Registers the router so `to: "/login"` etc. are compile-checked.
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;

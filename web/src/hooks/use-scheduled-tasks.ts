@@ -7,12 +7,9 @@ import type { components } from "@/types/api";
 
 type ScheduleSpec = components["schemas"]["ScheduleSpecDto"];
 
-/** Every scheduled task (admin).
- *
- * Live-updates on the server's `scheduled_task.updated` event — the engine
- * publishes it after a create/edit/delete *and* after each completed run, so a
- * "Run now" flips the Last-run badge without a manual refresh (the HTTP call
- * itself is fire-and-forget and returns before the run finishes). */
+/** Every scheduled task (admin). Live-updates on `scheduled_task.updated`, which
+ *  the engine publishes after each edit *and* each completed run — the HTTP call
+ *  is fire-and-forget and returns before the run finishes. */
 export function useScheduledTasks() {
   const queryClient = useQueryClient();
   useSseEvents(
@@ -31,7 +28,6 @@ export function useScheduledTasks() {
   });
 }
 
-/** The registered task kinds (for the create dropdown). */
 export function useJobKinds() {
   return useQuery({
     queryKey: scheduledTaskKeys.kinds,
@@ -40,7 +36,6 @@ export function useJobKinds() {
   });
 }
 
-/** A task's recent runs. */
 export function useTaskRuns(id: string | null) {
   return useQuery({
     queryKey: scheduledTaskKeys.runs(id ?? ""),
@@ -56,7 +51,6 @@ function invalidate(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: scheduledTaskKeys.all });
 }
 
-/** Create a scheduled task. */
 export function useCreateScheduledTask() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -69,7 +63,6 @@ export function useCreateScheduledTask() {
   });
 }
 
-/** Edit a task's schedule and enabled flag. */
 export function useUpdateScheduledTask() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -89,7 +82,6 @@ export function useUpdateScheduledTask() {
   });
 }
 
-/** Run a task immediately. */
 export function useRunScheduledTask() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -101,7 +93,6 @@ export function useRunScheduledTask() {
   });
 }
 
-/** Delete a task. */
 export function useDeleteScheduledTask() {
   const queryClient = useQueryClient();
   return useMutation({

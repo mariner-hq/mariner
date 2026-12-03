@@ -137,8 +137,7 @@ function setupApi() {
   return api;
 }
 
-/** Renders the provider with a player route, mirrors the real layout, and
- *  lets the test drive the player through the context actions. */
+/** Renders the provider with a player route and a harness that drives the player through context actions. */
 function renderWithPlayer() {
   const resultRef: { current: PlayerContextValue | null } = { current: null };
   function Harness() {
@@ -189,7 +188,6 @@ describe("MiniPlayer", () => {
       resultRef.current?.actions.enterMini();
     });
 
-    // The card is a small overlay, not a fullscreen stage.
     const stage = document.querySelector('[data-testid="player-stage"]');
     expect(stage).not.toBeNull();
     expect(stage?.className).toContain("bottom-4");

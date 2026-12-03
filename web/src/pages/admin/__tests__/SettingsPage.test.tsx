@@ -121,7 +121,6 @@ describe("SettingsPage", () => {
     renderSettings();
 
     expect(await screen.findByRole("heading", { name: strings.settings.title })).toBeInTheDocument();
-    // Wait for the snapshot so the cards mount.
     await screen.findByText(strings.settings.serverName);
     for (const card of [
       CARD_SERVER,
@@ -160,7 +159,6 @@ describe("SettingsPage", () => {
     expect(screen.getByText(`${strings.settings.settings.source}: ${strings.settings.settings.sourceEnv}`)).toBeInTheDocument();
     // Restart badges only appear after a save — none should show on mount.
     expect(screen.queryByText(strings.settings.settings.restartRequired)).not.toBeInTheDocument();
-    // Streaming + enrichment cards render their new settings.
     expect(screen.getByLabelText(strings.settings.settings.hlsTtl)).toBeInTheDocument();
     expect(screen.getByLabelText(strings.settings.settings.hlsMaxConcurrentSessions)).toBeInTheDocument();
     expect(screen.getByLabelText(strings.settings.settings.enrichmentMaxConcurrent)).toBeInTheDocument();
@@ -299,7 +297,6 @@ describe("SettingsPage", () => {
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
 
-    // The simple page swaps the card grid + search box for plain sections.
     expect(await screen.findByRole("heading", { name: strings.settings.simple.movies })).toBeInTheDocument();
     expect(screen.queryByLabelText(strings.settings.searchPlaceholder)).not.toBeInTheDocument();
   });

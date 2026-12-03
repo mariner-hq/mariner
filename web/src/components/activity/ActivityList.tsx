@@ -20,8 +20,7 @@ export interface ActivityListProps {
   className?: string;
 }
 
-/** Activity feed list — icon, title, detail, relative time (09). Shared by
- *  the feed page and the top-bar bell dropdown. */
+/** Shared by the feed page and the top-bar bell dropdown. */
 export function ActivityList({ entries, onMarkRead, showHeader = true, className }: ActivityListProps) {
   return (
     <div className={cn("flex flex-col", className)}>

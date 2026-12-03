@@ -10,9 +10,8 @@ import { useGenres } from "@/hooks/use-genres";
 import { titleCase } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
-/** All genres the library knows about, each with its item count and a
- *  representative poster — browsing by genre taxonomy (the "Genres" nav
- *  destination). */
+/** All genres the library knows, each with its item count and a representative
+ *  poster. */
 export function GenresListPage() {
   const navigate = useNavigate();
   const {

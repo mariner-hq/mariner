@@ -14,21 +14,17 @@ interface PositionPersistenceParams {
   totalDurationRef: RefObject<number>;
   wasPlayingRef: RefObject<boolean>;
   unmountRef: RefObject<{ itemId: string; duration: number; startSeconds: number }>;
-  /** The provider's playback-state mutation — its `mutate` is identity-stable. */
+  /** The playback-state mutation — its `mutate` is identity-stable. */
   savePosition: UseMutationResult<void, Error, { positionSeconds: number; durationSeconds: number }>;
   queryClient: QueryClient;
-  /** True while an item is open (direct or HLS) — the pagehide save/end only fires then. */
+  /** True while an item is open — the pagehide save/end only fires then. */
   itemActive: boolean;
   endSession: () => void;
   playing: boolean;
 }
 
-/**
- * Position persistence: the 10s tick, the pause/ended save, the unmount save
- * (refresh/close) and the pagehide save+session-end. All values are read from
- * refs so the latest position and the correct content-time offset are used
- * even when the component unmounts mid-frame.
- */
+/** Position persistence: the 10s tick, pause/ended, unmount and pagehide saves.
+ *  Values come from refs so the latest position survives a mid-frame unmount. */
 export function usePositionPersistence({
   videoRef,
   liveRef,
@@ -42,11 +38,8 @@ export function usePositionPersistence({
   endSession,
   playing,
 }: PositionPersistenceParams) {
-  /* ---- Save the current position immediately — used when the player
-     closes (mini-player close, leaving the page without pausing) or the tab
-     hides, so the resume point is never older than the last 10s tick. Also
-     invalidates continue-watching so the home screen picks up the new
-     position without a manual refresh. ---- */
+  /* ---- Save immediately on close/tab-hide so the resume point is never older
+     than the last 10s tick; also invalidates continue-watching. ---- */
   const persistNow = useCallback(() => {
     const { itemId, totalDuration, startSeconds } = liveRef.current;
     const pos = (videoRef.current?.currentTime ?? positionRef.current) + startSeconds;
@@ -58,17 +51,15 @@ export function usePositionPersistence({
           { keepalive: true },
         )
         .catch(() => {
-          // Position lost for this session — acceptable for v1.
+          // Position lost for this session — acceptable.
         });
     }
     void queryClient.invalidateQueries({ queryKey: itemKeys.continueWatching });
   }, [queryClient, liveRef, positionRef, videoRef]);
 
-  /* ---- Persist + end the session on pagehide (refresh / tab close). Fires
-     for BOTH playback modes: React cleanup does not run on tab close, so a
-     direct-mode tab drop would lose its final position without this listener
-     (the 10s tick is the only other save). `endSession` is a no-op in direct
-     mode (no HLS session exists). ---- */
+  /* ---- Persist + end the session on pagehide. React cleanup does not run on
+     tab close, so direct mode would lose its final position (`endSession` is a
+     no-op there). ---- */
   useEffect(() => {
     if (!itemActive) return;
     const onPageHide = () => {
@@ -79,7 +70,6 @@ export function usePositionPersistence({
     return () => window.removeEventListener("pagehide", onPageHide);
   }, [itemActive, endSession, persistNow]);
 
-  /* ---- Persist position every 10s while playing. ---- */
   useEffect(() => {
     if (!playing || totalDurationRef.current <= 0) return;
     const interval = setInterval(() => {
@@ -91,7 +81,7 @@ export function usePositionPersistence({
     return () => clearInterval(interval);
   }, [playing, savePosition, liveRef, positionRef, totalDurationRef]);
 
-  /* ---- Persist on pause / ended (playing → paused transition only). ---- */
+  /* ---- Persist on pause / ended. ---- */
   useEffect(() => {
     if (
       wasPlayingRef.current &&
@@ -107,26 +97,22 @@ export function usePositionPersistence({
     wasPlayingRef.current = playing;
   }, [playing, savePosition, liveRef, positionRef, totalDurationRef, wasPlayingRef]);
 
-  /* ---- Persist on real unmount (refresh/close — fire-and-forget, cleanup
-     can't await). Values are read from refs so the latest position and the
-     correct content-time offset are used. ---- */
+  /* ---- Persist on real unmount — fire-and-forget, cleanup can't await. ---- */
   useEffect(() => {
     const video = videoRef.current;
-    // Copy the ref OBJECTS (not their values): the cleanup must read the
-    // latest position/duration at unmount — capturing the values here would
-    // freeze them at mount time.
+    // Copy the ref objects, not their values: cleanup reads the latest position
+    // at unmount.
     const unmount = unmountRef;
     const position = positionRef;
     return () => {
       const { itemId: id, duration: dur, startSeconds: start } = unmount.current;
       const pos = (video?.currentTime ?? position.current) + start;
       if (pos > 0 && dur > 0) {
-        // keepalive: the browser cancels plain fetches during pagehide/close;
-        // without it the final position delta is dropped on refresh.
+        // keepalive: the browser cancels plain fetches on pagehide/close.
         void client.playback.items.playback_state
           .put(id, { position_seconds: pos, duration_seconds: dur }, { keepalive: true })
           .catch(() => {
-            // Position lost for this session — acceptable for v1.
+            // Position lost for this session — acceptable.
           });
       }
     };

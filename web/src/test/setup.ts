@@ -8,19 +8,15 @@ Object.defineProperty(window, "scrollTo", {
   writable: true,
 });
 
-// jsdom has no media playback — the player's reset path calls load()
-// defensively; stub it so the not-implemented warning doesn't spam every
-// player test (play()/pause() are stubbed per-test where their behavior is
-// under assertion).
+// jsdom has no media playback — stub load() so the player's reset path doesn't
+// spam warnings; play()/pause() are stubbed per-test where asserted.
 Object.defineProperty(HTMLMediaElement.prototype, "load", {
   value: () => {},
   writable: true,
 });
 
-// jsdom (v25) doesn't implement PointerEvent. The seek bar's drag handling
-// uses pointer events (the modern cross-browser standard); without this
-// polyfill, fireEvent.pointer* falls back to a plain Event and loses its
-// coordinates.
+// jsdom (v25) lacks PointerEvent; without this polyfill fireEvent.pointer*
+// falls back to a plain Event and loses its coordinates.
 if (typeof window.PointerEvent === "undefined") {
   class PointerEventPolyfill extends MouseEvent {
     pointerId: number;
@@ -40,8 +36,8 @@ if (typeof window.PointerEvent === "undefined") {
   });
 }
 
-// jsdom also lacks pointer capture, which the seek bar uses so a drag keeps
-// tracking outside the track. No-op stubs keep the handlers happy in tests.
+// jsdom lacks pointer capture, which the seek bar's drag uses to keep tracking
+// outside the track.
 if (typeof Element.prototype.setPointerCapture === "undefined") {
   Object.defineProperty(Element.prototype, "setPointerCapture", {
     value: () => {},
@@ -53,8 +49,7 @@ if (typeof Element.prototype.setPointerCapture === "undefined") {
   });
 }
 
-// vitest globals are off, so RTL's auto-cleanup can't self-register — do it
-// explicitly or rendered DOM leaks between tests in a file.
+// vitest globals are off, so RTL's auto-cleanup can't self-register.
 afterEach(() => {
   cleanup();
 });

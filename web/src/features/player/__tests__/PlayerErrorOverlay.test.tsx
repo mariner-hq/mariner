@@ -7,9 +7,6 @@ describe("PlayerErrorOverlay", () => {
   it("renders only the branded loader for buffering (no visible copy)", () => {
     const { container } = render(<PlayerErrorOverlay variant="buffering" />);
 
-    // The status region announces itself to screen readers (role="status" = a
-    // polite live region) and keeps an aria-label, but the visible copy is
-    // gone — only the branded spinner shows.
     expect(screen.getByRole("status")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveAttribute("aria-label", strings.player.buffering);
     expect(container.querySelector("p")).toBeNull();

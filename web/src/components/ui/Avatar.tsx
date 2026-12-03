@@ -2,9 +2,8 @@ import { ArtImage } from "@/components/ui/ArtImage";
 import { cn } from "@/lib/utils";
 
 export interface AvatarProps {
-  /** Photo URL; when missing/errored the initials fallback renders. */
+  /** Photo URL; when missing or errored the initials fallback renders. */
   src?: string | null;
-  /** Name used for the initials fallback and the accessible label. */
   name: string;
   size?: "sm" | "md" | "lg" | "xl";
   className?: string;
@@ -17,9 +16,8 @@ const SIZES = {
   xl: "h-24 w-24 text-3xl",
 } as const;
 
-/** Photo-first circular avatar with initials fallback (§9/§7). The container
- *  carries one accessible name in every state — the initials and image are
- *  presentational (role="img" makes children presentational). */
+/** Photo-first circular avatar with initials fallback; the container carries the
+ *  only accessible name (`role="img"` makes the children presentational). */
 export function Avatar({ src, name, size = "md", className }: AvatarProps) {
   const initials = name
     .split(/\s+/)

@@ -20,7 +20,6 @@ const mocks = createClientMocksFromRef(clientRef);
 
 const enrichMock = mocks("enrichment.items.enrich.post");
 
-/** Wrapper exposing the QueryClient so invalidation can be asserted. */
 function createWrapper(queryClient: QueryClient) {
   return ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client: queryClient }, children);

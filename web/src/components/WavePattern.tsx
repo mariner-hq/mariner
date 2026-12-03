@@ -1,4 +1,4 @@
-/** The recurring brand glyph — auth backdrops, empty states, placeholders (§7). */
+/** The recurring brand glyph — auth backdrops, empty states, placeholders. */
 export function WavePattern({ className, fill = false }: { className?: string; fill?: boolean }) {
   return (
     <svg

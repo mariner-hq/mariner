@@ -13,14 +13,12 @@ export interface ArtPickerDialogProps {
   itemId: string;
   open: boolean;
   onClose: () => void;
-  /** The item's display title — the dialog's accessible description. */
+  /** The item's display title; also the dialog's accessible description. */
   itemTitle: string;
 }
 
-/** One kind's grid: title, variant thumbnails (the selected variant gets a
- *  highlight ring + checkmark), a subtle note when a user override leaves
- *  every variant unselected, and a placeholder frame when the kind has no
- *  variants at all. */
+/** One kind's grid: thumbnails with the selected variant ringed and checked, a note
+ *  when an override leaves none selected, and a placeholder frame when empty. */
 function ArtPickerSection({
   title,
   variants,
@@ -87,12 +85,10 @@ function ArtPickerSection({
   );
 }
 
-/** The art picker: every artwork variant of one item, split
- *  into Posters and Backdrops. Selecting a variant PUTs the override and the
- *  dialog stays open — the refetched list moves the highlight. */
+/** Every artwork variant of one item, split into Posters and Backdrops. Selecting
+ *  PUTs the override and the dialog stays open; the refetch moves the highlight. */
 export function ArtPickerDialog({ itemId, open, onClose, itemTitle }: ArtPickerDialogProps) {
-  // The fetch is gated on `open` — a detail page that never opens the picker
-  // makes no images request.
+  // Gated on `open`, so a detail page that never opens the picker makes no request.
   const { data: variants = [], isPending, isError } = useItemImages(itemId, open);
   const selectImage = useSelectItemImage();
 

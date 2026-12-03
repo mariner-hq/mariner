@@ -12,8 +12,7 @@ export interface CollectionCardProps {
   onClick: () => void;
 }
 
-/** Collection grid card — icon, name, count, smart badge (08). Props only:
- *  no API coupling. */
+/** Collection grid card; presentational only, so it has no API coupling. */
 export function CollectionCard({ name, itemCount, kind, onClick }: CollectionCardProps) {
   const isSmart = kind === "smart";
   return (

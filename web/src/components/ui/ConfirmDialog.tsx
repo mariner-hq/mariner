@@ -7,21 +7,17 @@ export interface ConfirmDialogProps {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
-  /** Destructive-action copy; `busyLabel` replaces it while the mutation runs. */
   confirmLabel: string;
   busyLabel: string;
   busy: boolean;
-  /** Set to show the inline mutation-failure note. Optional — a confirm whose
-   *  action cannot fail (e.g. a client-side best-effort departure) omits it. */
+  /** Only needed when the action can fail — a best-effort confirm omits it. */
   error?: boolean;
   errorMessage?: string;
   onConfirm: () => void;
 }
 
 /** Confirm-then-act dialog for destructive actions: title/description, an
- *  inline failure note, and cancel + busy-aware destructive confirm. The
- *  admin confirmation flows (revoke/delete share token, delete user) share
- *  this exact shape. */
+ *  inline failure note, and cancel + busy-aware destructive confirm. */
 export function ConfirmDialog({
   open,
   onOpenChange,

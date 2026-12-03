@@ -21,16 +21,12 @@ type TechnicalInfoResponse = components["schemas"]["TechnicalInfoResponse"];
 type HlsSessionResponse = components["schemas"]["HlsSessionResponse"];
 type SubtitleResponse = components["schemas"]["SubtitleResponse"];
 
-/** Page size for the guest browse lists (the API caps at 100). */
 const GUEST_PAGE_SIZE = 50;
 
-/** Guest data is browse-stable for a viewing session; refetching every loaded
- *  page on window focus (the React Query default) would re-run queries for no
- *  benefit, and for the HLS session would mint a new transcode. */
+/** Guest data is stable for a viewing session; the default refetch-on-focus
+ *  would re-run every loaded page and, for HLS, mint a new transcode. */
 const GUEST_QUERY_OPTIONS = { refetchOnWindowFocus: false } as const;
 
-/** Resolve a share token's scope: the shared library, item, or the full
- *  server. The page branches on `scope_type`. */
 export function useGuestScope(token: string): UseQueryResult<GuestShareResponse, unknown> {
   return useQuery({
     queryKey: guestKeys.scope(token),
@@ -45,8 +41,6 @@ export function useGuestScope(token: string): UseQueryResult<GuestShareResponse,
   });
 }
 
-/** A shared library's items, paged for "load more". `libraryId` selects which
- *  library a server-scoped token browses; `q` is an optional title search. */
 export function useGuestLibraryItems(
   token: string,
   libraryId: string | null,
@@ -86,7 +80,6 @@ export function useGuestLibraryItems(
   });
 }
 
-/** One item's detail through a token. */
 export function useGuestItem(
   token: string,
   id: string,
@@ -100,7 +93,6 @@ export function useGuestItem(
   });
 }
 
-/** One show with its seasons through a token. */
 export function useGuestShow(
   token: string,
   id: string,
@@ -120,7 +112,6 @@ export function useGuestShow(
   });
 }
 
-/** A season's episodes through a token, paged for "load more". */
 export function useGuestSeasonItems(
   token: string,
   seasonId: string,
@@ -147,7 +138,6 @@ export function useGuestSeasonItems(
   });
 }
 
-/** An item's subtitle tracks through a token. */
 export function useGuestSubtitles(
   token: string,
   id: string,
@@ -160,7 +150,7 @@ export function useGuestSubtitles(
   });
 }
 
-/** Cached probe data for a guest item (empty shape when unprobed). */
+/** Cached probe data; empty shape when unprobed. */
 export function useGuestTechnicalInfo(
   token: string,
   id: string,
@@ -173,8 +163,8 @@ export function useGuestTechnicalInfo(
   });
 }
 
-/** Mint a guest HLS session for an item. `startSeconds` is the requested
- *  anchor; the caller passes `null` until the anchor is known. */
+/** Mint a guest HLS session; the query stays disabled until the caller knows the
+ *  `startSeconds` anchor. */
 export function useGuestHls(
   token: string,
   id: string,

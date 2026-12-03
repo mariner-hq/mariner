@@ -15,11 +15,8 @@ import { ScanStep } from "./ScanStep";
 const TOTAL_STEPS = 3;
 
 /**
- * First-run setup wizard — welcome → folders → scan. The scan
- * step is the finish line: once it completes, the wizard lands straight on
- * the home page. Coordinates hooks and mutations; delegates each step's UI to
- * a dedicated component under `./components/` and each step's state to a
- * dedicated hook (`use-wizard-folders` / `use-wizard-scan`).
+ * First-run setup wizard: welcome → folders → scan, then home. Step state lives in
+ * `use-wizard-folders` / `use-wizard-scan`; each step's UI is a component under `./components/`.
  */
 export function SetupWizardPage() {
   const navigate = useNavigate();
@@ -32,11 +29,9 @@ export function SetupWizardPage() {
     useWizardFolders(detectedFolders);
   const { scanState, startFailureMessages, cancelling, addScans, cancelScans } = useWizardScan(libraries);
 
-  // First-run gate (P15.1): the wizard is the zero-libraries on-ramp. A
-  // standard-user session goes home; an admin arriving with libraries already
-  // configured is past first run — the admin "Add library" form is the ongoing
-  // process. The `step === 1` guard keeps the gate entry-only: the wizard
-  // itself creates libraries mid-flow without tripping it.
+  // The wizard is the zero-libraries on-ramp: a standard user goes home, and so does an admin whose
+  // libraries are already configured. The `step === 1` guard keeps the gate entry-only, since the
+  // wizard creates libraries mid-flow.
   useEffect(() => {
     if (sessionLoading || librariesLoading) return;
     if ((currentUser && !currentUser.is_admin) || (libraries.length > 0 && step === 1)) {
@@ -44,17 +39,13 @@ export function SetupWizardPage() {
     }
   }, [sessionLoading, librariesLoading, currentUser, libraries, step, navigate]);
 
-  // Loading state: hold null while queries resolve — prevents the wizard
-  // chrome from flashing for a frame before the redirect kicks in.
+  // Hold null while queries resolve so the wizard chrome can't flash before the redirect.
   if (sessionLoading || librariesLoading) return null;
 
-  // Everything below this gate is presentation — all hooks ran above. The
-  // gate mirrors the redirect effect (non-admin, or first run already done).
+  // Mirrors the redirect effect: non-admin, or first run already done.
   if ((currentUser && !currentUser.is_admin) || (libraries.length > 0 && step === 1)) return null;
 
-  /** Create a library per not-yet-created folder, then advance to the scan
-   *  step — but only when every folder row resolved. Failed rows stay visible
-   *  with their server message inline; retry skips the already-created ones. */
+  /** Create a library per folder, then advance to the scan step only when every row resolved; failed rows stay visible with their server message. */
   async function handleContinue() {
     const { createdIds, allCreated } = await createPendingLibraries();
     if (!allCreated) return;
@@ -62,10 +53,7 @@ export function SetupWizardPage() {
     addScans(createdIds);
   }
 
-  /** Cancel only libraries that are still scanning — completed scans
-   *  are skipped (the hook reports nothing left to cancel). With the scan
-   *  step the wizard's last, nothing-left-to-cancel means the run is over:
-   *  go straight home. */
+  /** Cancel only libraries that are still scanning; nothing-left-to-cancel means the run is over, so go home. */
   function handleCancelScans() {
     if (!cancelScans()) void navigate({ to: "/" });
   }
@@ -127,7 +115,6 @@ export function SetupWizardPage() {
           />
         )}
 
-        {/* P15.1: the wizard is skippable to the app at any step. */}
         <button
           type="button"
           onClick={() => void navigate({ to: "/" })}

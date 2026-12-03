@@ -12,10 +12,8 @@ export type TourIllustrationVariant =
   | "navigate"
   | "profile";
 
-/** The highlight ring applied to the region the current step talks about. */
 const RING = "ring-2 ring-accent-sea-glass ring-offset-2 ring-offset-surface-container-low";
 
-/** Grey filler bar for faux text. */
 function Bar({ className }: { className?: string }) {
   return <span className={cn("block h-1.5 rounded-full bg-on-surface-variant/25", className)} />;
 }
@@ -28,7 +26,7 @@ function Poster({ className }: { className?: string }) {
 const RAIL_ICONS = [Home, Film, Tags, Library, Heart] as const;
 
 /** Faux top bar matching the shell: real logo left, centred search, actions
- *  right. `focus="profile"` highlights the account avatar. */
+ *  right; `focus="profile"` highlights the account avatar. */
 function TopBar({ focus }: { focus?: "profile" }) {
   return (
     <div className="flex items-center gap-2 border-b border-outline-variant/30 px-3 py-2">
@@ -47,7 +45,6 @@ function TopBar({ focus }: { focus?: "profile" }) {
   );
 }
 
-/** Faux desktop rail using the app's real nav icons. */
 function Rail({ focus }: { focus?: boolean }) {
   return (
     <div
@@ -86,7 +83,6 @@ function Rows({ count = 4 }: { count?: number }) {
   );
 }
 
-/** One row of the faux account dropdown — real icon + real label. */
 function MenuItem({ icon: Icon, children }: { icon: typeof User; children: ReactNode }) {
   return (
     <div className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-on-surface">
@@ -96,7 +92,6 @@ function MenuItem({ icon: Icon, children }: { icon: typeof User; children: React
   );
 }
 
-/** Faux account dropdown matching the shell capsule menu. */
 function ProfileMenu() {
   return (
     <div className={cn("w-48 rounded-lg border border-outline-variant bg-surface-container-high p-1.5 shadow-2xl", RING)}>
@@ -112,7 +107,6 @@ function ProfileMenu() {
   );
 }
 
-/** Full-screen quick-search palette matching the `/search` overlay. */
 function SearchPalette() {
   const tabs = [
     strings.search.filterAll,
@@ -197,12 +191,8 @@ function PlayGlyph() {
   );
 }
 
-/**
- * A self-contained illustration of the app for a tour step. It is a decorative
- * mock — no live data and no real DOM anchoring — so the tour works even on an
- * empty library and never fights the app's layout. The search step is drawn as
- * the full-screen quick-search overlay, not inside the app frame.
- */
+/** A decorative mock of the app for a tour step — no live data or DOM anchoring,
+ *  so it works on an empty library. The search step draws the full-screen overlay. */
 export function TourIllustration({ variant }: { variant: TourIllustrationVariant }) {
   if (variant === "search") {
     return (

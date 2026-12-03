@@ -16,7 +16,6 @@ describe("PosterHoverProvider", () => {
     );
 
     expect(screen.getByText("content")).toBeInTheDocument();
-    // The ambient layer is decorative and holds an <img> (transparent while idle).
     expect(container.querySelector("[aria-hidden='true'] img")).not.toBeNull();
   });
 
@@ -126,10 +125,8 @@ describe("PosterHoverProvider", () => {
     const img = container.querySelector("[aria-hidden='true'] img");
     expect(img?.getAttribute("src")).toBe("https://example.com/pinned.jpg");
 
-    // A hover after pinning must not override the pinned backdrop. Re-query
-    // the DOM here: the ambient img is keyed by src, so a pin regression that
-    // lets the hover repaint would remount it and the node captured above
-    // would keep reporting the pinned src forever.
+    // A hover after pinning must not override the pinned backdrop. Re-query the DOM:
+    // the ambient img is keyed by src, so a repaint remounts it and a stale node would hide the regression.
     fireEvent.mouseEnter(screen.getByText("hover me"));
     expect(container.querySelector("[aria-hidden='true'] img")?.getAttribute("src")).toBe(
       "https://example.com/pinned.jpg",
@@ -157,17 +154,14 @@ describe("PosterHoverProvider", () => {
       </PosterHoverProvider>,
     );
 
-    // Nothing hovered yet — the registered default keeps the layer alive.
     expect(container.querySelector("[aria-hidden='true'] img")?.getAttribute("src")).toBe("https://default.jpg");
 
-    // Hovering a card overrides the default…
     const hoverMe = screen.getByText("hover me");
     fireEvent.mouseEnter(hoverMe);
     expect(container.querySelector("[aria-hidden='true'] img")?.getAttribute("src")).toBe(
       "https://example.com/poster.jpg",
     );
 
-    // …and mouse-leave restores it.
     fireEvent.mouseLeave(hoverMe);
     expect(container.querySelector("[aria-hidden='true'] img")?.getAttribute("src")).toBe("https://default.jpg");
   });
@@ -196,8 +190,6 @@ describe("PosterHoverProvider", () => {
   });
 
   it("keeps the last registered default when a page has no art (null is a no-op)", () => {
-    // Two "pages": the first registers real art, the second is an empty list
-    // (favorites with nothing in it) that has no art to register.
     function WithArt() {
       usePosterDefault("https://first.jpg");
       return <p>first page</p>;

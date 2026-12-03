@@ -5,16 +5,13 @@ import { cn } from "@/lib/utils";
 export interface ErrorStateProps {
   title: string;
   body?: string;
-  /** One next step (retry, back, reload…) — design-system.md §10. */
   action?: ReactNode;
-  /** Announced on render; pages with a non-urgent inline error may pass "status". */
+  /** Announced on render; non-urgent inline errors may pass "status". */
   role?: "alert" | "status";
   className?: string;
 }
 
-/** Content error state (design-system.md §10): a plain sentence plus one next
- *  step — never an error code. Shared so pages don't invent per-page error
- *  UIs during the API swap. */
+/** Content error state: a plain sentence plus one next step, never an error code. */
 export function ErrorState({ title, body, action, role = "alert", className }: ErrorStateProps) {
   return (
     <div

@@ -9,10 +9,8 @@ export interface EmptyStateProps {
   className?: string;
 }
 
-/** Illustrated empty state — the Mariner mark + headline + one action. One
- *  vertical treatment everywhere (full pages, admin sections, deferred
- *  panels): the same min-height + centering so empty and "not available"
- *  states read identically and only the copy differs. */
+/** The one empty-state treatment (mark + headline + action) used everywhere, so
+ *  empty and "not available" states differ only in copy. */
 export function EmptyState({ title, body, action, className }: EmptyStateProps) {
   return (
     <div

@@ -15,8 +15,7 @@ function makeHandlers(): PlayerShortcutHandlers & Record<string, ReturnType<type
   };
 }
 
-/** Dispatch a keydown on the window and return the event so the test can
- *  assert on `defaultPrevented`. */
+/** Dispatch a keydown on window and return it so tests can check `defaultPrevented`. */
 function press(key: string): KeyboardEvent {
   const event = new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true });
   window.dispatchEvent(event);
@@ -28,9 +27,8 @@ describe("usePlayerShortcuts", () => {
     const handlers = makeHandlers();
     renderHook(() => usePlayerShortcuts(handlers, false));
 
-    // The provider is mounted at the auth-guard level, so an inactive player
-    // must leave native Space/arrow behavior (scrolling) untouched — this is
-    // the regression guard.
+    // The provider mounts at auth-guard level, so an inactive player must leave
+    // native Space/arrow scrolling untouched — this is the regression guard.
     const events = [" ", "k", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "m", "f", "p", "s", "Escape"].map(press);
 
     expect(handlers.togglePlay).not.toHaveBeenCalled();

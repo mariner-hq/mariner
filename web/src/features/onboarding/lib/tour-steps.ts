@@ -1,9 +1,8 @@
 import { strings } from "@/lib/strings";
 import type { TourIllustrationVariant } from "../components/TourIllustration";
 
-/** One stop on the guided tour: a mock-UI illustration plus its copy. Order is
- *  the presentation order. The tour is self-contained — steps reference a mock
- *  illustration variant, not a live DOM element. */
+/** One stop on the guided tour: a mock-illustration variant plus its copy, in
+ *  presentation order. The tour is self-contained — it never targets live DOM. */
 export interface TourStep {
   key: TourIllustrationVariant;
   title: string;

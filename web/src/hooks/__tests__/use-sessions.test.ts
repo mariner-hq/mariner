@@ -47,8 +47,7 @@ const SESSIONS: SessionResponse[] = [
 beforeEach(() => {
   sessionsMock.mockReset();
   revokeMock.mockReset();
-  // `useSessions` subscribes to the SSE feed for live refresh; jsdom has no
-  // EventSource.
+  // `useSessions` subscribes to the SSE feed; jsdom has no EventSource.
   FakeEventSource.instances = [];
   vi.stubGlobal("EventSource", FakeEventSource);
 });

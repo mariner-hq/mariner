@@ -37,7 +37,6 @@ describe("PartyChatToast", () => {
     const queryClient = new QueryClient();
     renderToast(queryClient);
 
-    // A message arrives while the member watches with the chat closed.
     await act(async () => {
       queryClient.setQueryData<PartyChatMessage[]>(partyKeys.chat("p-1"), [textMessage(1, "بحبك ❤️")]);
       await vi.advanceTimersByTimeAsync(1);
@@ -45,7 +44,6 @@ describe("PartyChatToast", () => {
     const pill = screen.getByText(strings.party.chat.preview("Bob", "بحبك ❤️"));
     expect(pill).toBeInTheDocument();
 
-    // Auto-dismiss after the preview window.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(PARTY_MESSAGE_TOAST_MS);
     });
@@ -106,7 +104,7 @@ describe("PartyChatToast", () => {
     });
     expect(screen.getByText(first)).toBeInTheDocument();
 
-    // Message two lands at t=2s — BOTH are up (newest never replaces).
+    // Both pills are up — the newest never replaces the previous one.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2_000);
       queryClient.setQueryData<PartyChatMessage[]>(partyKeys.chat("p-1"), [
@@ -118,14 +116,12 @@ describe("PartyChatToast", () => {
     expect(screen.getByText(first)).toBeInTheDocument();
     expect(screen.getByText(second)).toBeInTheDocument();
 
-    // The first pill's 5 s timer expires at t=5s — the second is untouched.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3_000);
     });
     expect(screen.queryByText(first)).not.toBeInTheDocument();
     expect(screen.getByText(second)).toBeInTheDocument();
 
-    // The second pill expires on ITS own timer at t=7s.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2_000);
     });
@@ -136,7 +132,7 @@ describe("PartyChatToast", () => {
     const queryClient = new QueryClient();
     renderToast(queryClient);
 
-    // A burst of six messages arrives back-to-back.
+    // A burst of messages arrives back-to-back.
     for (let i = 1; i <= 6; i++) {
       await act(async () => {
         const history = Array.from({ length: i }, (_, idx) => textMessage(idx + 1, `m${idx + 1}`));
@@ -146,7 +142,6 @@ describe("PartyChatToast", () => {
     }
     const buttons = screen.getAllByRole("button");
     expect(buttons).toHaveLength(PARTY_MESSAGE_TOAST_MAX);
-    // The oldest arrivals dropped; the newest is up.
     expect(screen.queryByText(strings.party.chat.preview("Bob", "m1"))).not.toBeInTheDocument();
     expect(screen.queryByText(strings.party.chat.preview("Bob", "m2"))).not.toBeInTheDocument();
     expect(screen.getByText(strings.party.chat.preview("Bob", "m6"))).toBeInTheDocument();

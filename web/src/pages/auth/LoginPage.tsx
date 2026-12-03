@@ -17,8 +17,7 @@ export function LoginPage() {
   const navigate = useNavigate();
   const { data: user, isLoading: userLoading, error: userError } = useCurrentUser();
   const registration = useRegistrationOpen();
-  // Validated by loginRoute's validateSearch: `redirect` is a same-origin
-  // path only before it reaches the page (or window.location).
+  // `redirect` is validated as a same-origin path before it reaches the page.
   const search = useSearch({ from: "/login" });
   const sessionExpired = search.reason === "expired";
 
@@ -29,7 +28,6 @@ export function LoginPage() {
     }
   }, [registration.data, navigate]);
 
-  // Already signed in (e.g. revisited /login with a live session) — go home.
   useEffect(() => {
     if (!userLoading && user && !userError) {
       void navigate({ to: "/" });
@@ -40,8 +38,7 @@ export function LoginPage() {
     event.preventDefault();
     try {
       await login.mutateAsync({ username, password });
-      // Session-expired redirects carry the original target — send the user
-      // back there instead of the home screen (P1.5).
+      // Session-expired redirects carry the original target — send the user back there.
       if (search.redirect && isSafeRedirectPath(search.redirect)) {
         assignDocument(search.redirect);
       } else {
@@ -58,8 +55,8 @@ export function LoginPage() {
       : strings.auth.invalidCredentials
     : null;
 
-  // Hold the screen until both gates settle: the first-run check decides
-  // which screen this is at all, and the session check decides where to go.
+  // Hold the screen until both gates settle: first-run picks the screen,
+  // session picks where to go.
   if (userLoading || registration.isLoading) {
     return (
       <AuthLayout>

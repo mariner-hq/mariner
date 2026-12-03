@@ -10,18 +10,14 @@ export interface StatsTabProps {
   userId: string;
 }
 
-/** Short month label from a "YYYY-MM" month key ("2026-07" → "Jul"), via
- *  Intl per the `formatDate` convention. Unparsable server values fall back
- *  to the raw key. */
+/** Short month label from a "YYYY-MM" key ("2026-07" → "Jul"); unparsable
+ *  server values fall back to the raw key. */
 function monthLabel(month: string, locale = "en"): string {
   const [year, monthIndex] = month.split("-").map(Number);
   if (!year || !monthIndex || monthIndex < 1 || monthIndex > 12) return month;
   return new Intl.DateTimeFormat(locale, { month: "short" }).format(new Date(year, monthIndex - 1, 1));
 }
 
-/** Watch-stats tab — lifetime totals, completion, a monthly chart, a
- *  per-library breakdown, and the most-watched titles, all from the backend's
- *  `GET /users/{id}/stats`. */
 export function StatsTab({ userId }: StatsTabProps) {
   const { data: stats, isPending, isError, refetch } = useUserStats(userId);
 

@@ -25,9 +25,8 @@ export interface SettingsPanelProps {
   onQualityChange: (id: string) => void;
   /** False on direct and Safari-native HLS — the ladder renders disabled. */
   qualityControllable: boolean;
-  /** How this item is playing and why — decided under the hood; the quality
-   *  tab reads it to describe the experience honestly without exposing the
-   *  direct/remux/HLS mechanics. `null` = undecided. */
+  /** How this item is playing and why; the quality tab describes the
+   *  experience without exposing direct/remux/HLS mechanics. `null` = undecided. */
   explanation: PlaybackExplanation | null;
   audioTracks: AudioTrackOption[];
   activeAudio: string | null;
@@ -38,7 +37,6 @@ export interface SettingsPanelProps {
   /** Manual subtitle sync offset in seconds (positive = subtitles early). */
   subtitleOffset: number;
   onSubtitleOffsetChange: (seconds: number) => void;
-  /** Subtitle appearance (settings → subtitles → style). */
   subtitleStyle: SubtitleStyle;
   onSubtitleStyleChange: (style: SubtitleStyle) => void;
   /** Embedded chapters — the Chapters tab renders only when non-empty. */
@@ -46,7 +44,7 @@ export interface SettingsPanelProps {
   onChapterSelect: (startSeconds: number) => void;
 }
 
-/** Player settings drawer — Quality / Audio / Subtitles tabs (07). */
+/** Player settings drawer — Quality / Audio / Subtitles tabs. */
 export const SettingsPanel = memo(function SettingsPanel({
   open,
   onClose,
@@ -70,8 +68,8 @@ export const SettingsPanel = memo(function SettingsPanel({
   onChapterSelect,
 }: SettingsPanelProps) {
   // The drawer renders `null` while closed but stays mounted, so local tab
-  // state would otherwise survive close/reopen and the requested tab
-  // (e.g. the CC button's subtitles tab) would never apply. Sync it.
+  // state would otherwise survive close/reopen and the requested tab (e.g. the
+  // CC button's subtitles tab) would never apply. Sync it.
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   useEffect(() => setTab(initialTab), [initialTab]);
 
@@ -82,8 +80,7 @@ export const SettingsPanel = memo(function SettingsPanel({
         value={tab}
         tabs={[
           { id: "quality", label: strings.player.quality },
-          // No alternate audio tracks today (the HLS ladder muxes one shared
-          // audio stream) — hide the tab instead of shipping a dead section.
+          // The HLS ladder muxes one shared audio stream — hide the tab when empty.
           ...(audioTracks.length > 0 ? [{ id: "audio" as const, label: strings.player.audio }] : []),
           { id: "subtitles", label: strings.player.subtitles },
           ...(chapters.length > 0 ? [{ id: "chapters" as const, label: strings.player.chapters }] : []),

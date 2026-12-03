@@ -41,7 +41,7 @@ const SHOW = makeTvEntry({ show: makeShow({ id: "show-1", title: "The Expanse" }
 const PAGE_SIZE = BROWSE_PAGE_SIZE;
 
 /** Silences the harness's "no notFoundComponent" warning when a test
- *  navigates to a route that isn't in the mini route tree. */
+ *  navigates outside the mini route tree. */
 const NotFoundStub = () => null;
 
 beforeEach(() => {
@@ -55,8 +55,7 @@ beforeEach(() => {
   browseListMock.mockResolvedValue(apiOk({ items: [MOVIE, SHOW], total: 2, offset: 0, limit: PAGE_SIZE }));
 });
 
-// Mirrors the app's route nesting (router.ts): auth-guard → shell → collections/$id,
-// so the page's `useParams({ from: "/auth-guard/shell/collections/$id" })` resolves.
+// Mirrors the app's route nesting so `useParams({ from: "/auth-guard/shell/collections/$id" })` resolves.
 function renderCollectionDetailPage(id = "col-1") {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });

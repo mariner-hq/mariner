@@ -62,7 +62,6 @@ export function LibraryPage() {
   // The ambient backdrop echoes the first entry with art.
   usePosterDefault(entries.map(entryPosterCard).find((entry) => entry.poster_url)?.poster_url ?? null);
 
-  /** Navigate with the browse state merged over the current URL state. */
   function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
     const merged = mergeBrowseState({ sort, view, filters }, next);
     void navigate({
@@ -76,8 +75,7 @@ export function LibraryPage() {
     });
   }
 
-  /** Route a tagged entry by kind — shows open their show page, playable
-   *  items their item page. */
+  /** Route a tagged entry by kind — shows to their show page, items to their item page. */
   function goToEntry(entry: LibraryItemResponse) {
     const route = entryRoute(entry);
     void navigate({ to: route.to, params: { id: route.id } });
@@ -98,13 +96,12 @@ export function LibraryPage() {
     </div>
   );
 
-  // The library list itself is still loading.
   if (librariesLoading && !current) {
     return skeleton;
   }
 
-  // The list failed to load — never fall through to the empty state (which
-  // would read as "no libraries" on a flaky network).
+  // The list failed to load — never fall through to the empty state, which would
+  // read as "no libraries" on a flaky network.
   if (librariesError) {
     return (
       <ErrorState
@@ -119,9 +116,8 @@ export function LibraryPage() {
     );
   }
 
-  // No accessible libraries — a standard account with no grants, or a server
-  // without libraries. Role-aware empty state, HomePage parity: the skeleton
-  // must never render forever for an empty list.
+  // No accessible libraries — a standard account with no grants, or a server with
+  // none. Role-aware empty state (HomePage parity); the skeleton must not hang.
   if (!current) {
     const isAdmin = user?.is_admin === true;
     return (
@@ -139,14 +135,10 @@ export function LibraryPage() {
     );
   }
 
-  // The selected library's content is still loading — a fresh fetch, a
-  // refetch from a warm cache, or a just-arrived page that has not merged
-  // into the accumulator yet (that merge runs in an effect after the query
-  // resolves, so there is a render where the query is settled but the list is
-  // still empty). Only a settled, genuinely-empty series may show the empty
-  // state — never a flash of it while items may still land.
-  // The grid's own loading state never replaces the page: tearing the toolbar
-  // down would close an open filter popover mid-edit.
+  // Only a settled, genuinely-empty series may show the empty state — a
+  // just-arrived page merges into the accumulator in an effect, so there is a
+  // render where the query is settled but the list is empty. The grid's loading
+  // state never replaces the page: that would close an open filter popover.
   const contentLoading = gridIsLoading(entries.length, { isLoading, isFetching, total });
 
   const countLabel =

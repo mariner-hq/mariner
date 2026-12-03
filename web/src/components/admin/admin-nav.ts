@@ -25,12 +25,12 @@ export interface AdminNavItem {
   to: string;
   label: string;
   icon: LucideIcon;
-  /** True when only the exact path matches (the Overview entry); all other
-   *  items match by prefix so detail routes stay highlighted. */
+  /** True when only the exact path matches (the Overview entry); the rest
+   *  match by prefix so detail routes stay highlighted. */
   exact?: boolean;
 }
 
-/** Overview entry — sits above the grouped sections in the admin rail. */
+/** Overview entry, above the grouped sections in the admin rail. */
 export const ADMIN_NAV_OVERVIEW: AdminNavItem = {
   to: "/admin",
   label: strings.admin.nav.overview,
@@ -38,9 +38,8 @@ export const ADMIN_NAV_OVERVIEW: AdminNavItem = {
   exact: true,
 };
 
-/** Grouped admin destinations — the desktop rail's source of truth. The
- *  mobile pill bar derives its flat list from the same groups (below), so
- *  labels/icons/link targets can never drift between the two surfaces. */
+/** Grouped destinations; the rail and the mobile pill bar both derive from
+ *  these groups, so labels, icons and targets cannot drift. */
 export const ADMIN_NAV_GROUPS: { label: string; items: AdminNavItem[] }[] = [
   {
     label: strings.admin.navGroups.management,
@@ -81,7 +80,6 @@ export const ADMIN_NAV_GROUPS: { label: string; items: AdminNavItem[] }[] = [
   },
 ];
 
-/** Flat admin list for the mobile pill bar — one source, same items. */
 export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   ADMIN_NAV_OVERVIEW,
   ...ADMIN_NAV_GROUPS.flatMap((group) => group.items),

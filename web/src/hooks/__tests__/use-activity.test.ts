@@ -86,8 +86,7 @@ describe("use-activity hooks", () => {
     expect(result.current.data).toEqual(items);
 
     // The query key includes the limit — changing 5→10 is a separate cache
-    // entry, so the new limit issues its own request instead of reusing the
-    // 5-item payload.
+    // entry, so the new limit issues its own request.
     rerender({ limit: 10 });
     await vi.waitFor(() => expect(result.current.data).toEqual(items));
     expect(activityFeedMock).toHaveBeenCalledWith({ per_page: 10 });
@@ -103,7 +102,7 @@ describe("use-activity hooks", () => {
         createElement(QueryClientProvider, { client: queryClient }, children),
     });
 
-    // The shared stream is open; a terminal/admin event lands.
+    // A terminal/admin event lands on the shared stream.
     FakeEventSource.instances[0].emit("library.scanned", { library_id: "lib-1" });
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["activity", "recent"] });

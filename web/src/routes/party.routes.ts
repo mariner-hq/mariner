@@ -2,8 +2,7 @@ import { createRoute } from "@tanstack/react-router";
 import { lazyPage } from "@/lib/lazy";
 import { authGuardRoute, shellRoute } from "./layout.routes";
 
-// Watch-together lobby: the ready room for one
-// item. Lazy-loaded — rarely visited, like the player.
+// Watch-together lobby: the ready room for one item; lazy-loaded like the player.
 const PartyLobbyPage = lazyPage(() =>
   import("@/features/party/PartyLobbyPage").then((m) => ({ default: m.PartyLobbyPage })),
 );

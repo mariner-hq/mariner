@@ -6,12 +6,10 @@ import { smartPlaylistKeys } from "@/lib/query-keys";
 import type { LibraryItemResponse } from "@/lib/library-item";
 import type { components } from "@/types/api";
 
-/** The generated request body for creating/updating a playlist. */
 export type SmartPlaylistRequest = components["schemas"]["SmartPlaylistRequest"];
 /** The stored rule tree the builder compiles (the API models it as JSON). */
 export type SmartPlaylistRules = SmartPlaylistRequest["rules"];
 
-/** Page size for the evaluated playlist grid. */
 const ITEMS_PER_PAGE = 24;
 
 export function useSmartPlaylists() {
@@ -29,9 +27,8 @@ export function useSmartPlaylist(id: string) {
   });
 }
 
-/** Items and shows matching a playlist's saved filter, server-paginated with
- *  local offset accumulation ("Load more" appends) — episodes never appear,
- *  they collapse into their show. */
+/** Items and shows matching a saved filter, server-paginated with offset accumulation
+ *  ("Load more" appends); episodes collapse into their show. */
 export function useSmartPlaylistItems(id: string) {
   return usePaginatedQuery<LibraryItemResponse>({
     queryKey: smartPlaylistKeys.items(id),
@@ -45,9 +42,8 @@ export function useSmartPlaylistItems(id: string) {
 }
 
 /**
- * Live match count for a draft playlist — one `POST /browse` with `limit: 1`,
- * reading only the total. The builder debounces the draft before calling so
- * typing does not fire a request per keystroke.
+ * Live match count for a draft playlist — one `POST /browse` with `limit: 1`, reading
+ * only the total. The builder debounces the draft so typing doesn't fire per keystroke.
  */
 export function useSmartPlaylistPreview(filter: SmartPlaylistRules, sorts: string[]) {
   return useQuery({

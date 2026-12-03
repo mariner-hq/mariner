@@ -4,7 +4,7 @@ import { ErrorBrand, ErrorLayout } from "@/components/errors/ErrorLayout";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
-/** Interface-language showcase — i18n-ready strings module is the swap point (16). */
+/** Interface-language showcase: the strings module is the i18n swap point. */
 export function LanguagePage() {
   const [language, setLanguage] = useState("English");
 

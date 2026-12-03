@@ -22,8 +22,6 @@ export interface PlayerPreferences {
   /** Seconds to wait before the next episode auto-plays; 0 = immediately. */
   nextUpWait: number;
   resumeBehaviour: "ask" | "resume" | "restart";
-  /** What to do when a movie or the last episode ends: stay on the last
-   *  frame, go home, or open the item's detail page. */
   onFinish: OnFinishBehaviour;
   subtitleMode: SubtitlePreferenceMode;
   preferredLanguage: string;
@@ -33,10 +31,9 @@ export interface PlayerPreferences {
 }
 
 /**
- * The player's read/write view of the profile preference registry. Reads ride
- * the shared preferences query; writes are optimistic through the same hook.
- * Defaults mirror the registry so the player is correct before the query
- * resolves.
+ * The player's read/write view of the profile preference registry: reads ride the
+ * shared preferences query, writes are optimistic. Defaults mirror the registry so
+ * the player is correct before the query resolves.
  */
 export function usePlayerPreferences(): PlayerPreferences {
   const { data } = usePreferences();

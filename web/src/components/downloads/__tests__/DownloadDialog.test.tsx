@@ -49,7 +49,6 @@ describe("DownloadDialog", () => {
     renderWithProvider(<DownloadDialog item={mockItems[0]} onClose={() => {}} />);
 
     expect(screen.getByText("The Silent Void")).toBeInTheDocument();
-    // Wait for the tiers to load (the Start button enables once they do).
     const start = await screen.findByRole("button", { name: "Start download" });
     await vi.waitFor(() => expect(start).toBeEnabled());
     fireEvent.click(start);

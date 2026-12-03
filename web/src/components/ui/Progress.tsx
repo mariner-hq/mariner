@@ -4,13 +4,12 @@ export interface ProgressProps {
   /** 0–100. Ignored while `indeterminate`. */
   value: number;
   variant?: "accent" | "neutral" | "destructive";
-  /** True when the total is unknown (e.g. the scan file-walk phase) — an
-   *  animated sweep instead of a measured fill. */
+  /** True when the total is unknown (e.g. the scan file-walk phase) — an animated sweep. */
   indeterminate?: boolean;
   className?: string;
 }
 
-/** Progress / seek bar — buffered segments, storage, watched (§9). */
+/** Progress / seek bar. */
 export function Progress({ value, variant = "accent", indeterminate = false, className }: ProgressProps) {
   const clamped = Math.min(100, Math.max(0, value));
   return (

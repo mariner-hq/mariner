@@ -29,16 +29,12 @@ import { strings } from "@/lib/strings";
 
 const NOOP = () => {};
 /** Stable empty props for the memoized SettingsPanel (guest has no alternate
- *  audio tracks, chapters, or per-user state). */
+ *  tracks, chapters, or per-user state). */
 const NO_AUDIO_TRACKS: never[] = [];
 const NO_CHAPTERS: never[] = [];
 
-/**
- * The guest player: the Mariner player chrome (top bar, seek/transport,
- * buffering/failure overlays, settings drawer, subtitle overlay) driven by a
- * guest playback engine. No account, no resume/next-up/markers/party, no
- * per-user state — but the same look and progress behavior as the real player.
- */
+/** The guest player: the Mariner player chrome driven by a guest playback
+ *  engine — no account, resume/next-up/markers/party, or per-user state. */
 export function GuestPlayer() {
   const { token, id } = useParams({ from: "/share/$token/watch/$id" });
   const navigate = useNavigate();
@@ -54,8 +50,7 @@ export function GuestPlayer() {
   const [subtitleOffset, setSubtitleOffset] = useState(0);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(DEFAULT_SUBTITLE_STYLE);
 
-  // The guest VTT source (token-scoped) — stable so the subtitle effect
-  // doesn't refetch on every render.
+  // The token-scoped VTT source — stable so the subtitle effect doesn't refetch.
   const fetchGuestTrack = useCallback(
     async (itemId: string, trackId: string): Promise<string> => {
       const res = await client.share.items.subtitles.getById.get(token, itemId, trackId, {

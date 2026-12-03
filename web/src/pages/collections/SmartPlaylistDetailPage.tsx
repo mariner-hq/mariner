@@ -26,9 +26,8 @@ import { useLibraries } from "@/hooks/use-libraries";
 import { usePersonNames } from "@/hooks/use-people";
 import { personIdsInFilterNode, summarizeFilterNode } from "./smart-playlist-rules";
 
-/** Smart playlist detail — name, auto-updating badge, filter summary, and the
- *  evaluated listing (08, P8.5). The saved filter and sort define the result
- *  set; the only override here is the grid/list view. */
+/** Smart playlist detail: badge, filter summary, and the evaluated listing.
+ *  The saved filter and sort define the result set; only the view is a URL override. */
 export function SmartPlaylistDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/smart-playlists/$id" });
   const search = useSearch({ from: "/auth-guard/shell/smart-playlists/$id" });
@@ -43,15 +42,13 @@ export function SmartPlaylistDetailPage() {
   const { data: libraries = [] } = useLibraries();
   const personNames = usePersonNames(personIdsInFilterNode(playlist?.rules));
 
-  // The ambient backdrop echoes the first matching item with art.
   usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
   function navigateView(next: ViewMode) {
     void navigate({
       to: "/smart-playlists/$id",
       params: { id },
-      // A playlist's ordering comes from its saved sorts; only the view is
-      // a URL concern here.
+      // Ordering comes from the saved sorts; only the view is a URL concern here.
       search: { view: next },
     });
   }

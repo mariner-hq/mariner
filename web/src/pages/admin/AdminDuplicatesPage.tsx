@@ -22,7 +22,7 @@ type DuplicateGroupResponse = components["schemas"]["DuplicateGroupResponse"];
 
 const EMPTY_SELECTION: ReadonlySet<string> = new Set();
 
-/** A human label for a resolved group key (`identity:<provider>:<id>` or
+/** Human label for a resolved group key (`identity:<provider>:<id>` or
  *  `size:<size>:<duration>`) — never render the raw machine token. */
 function humanizeGroupKey(groupKey: string): string {
   const parts = groupKey.split(":");
@@ -40,10 +40,9 @@ function humanizeGroupKey(groupKey: string): string {
 }
 
 /**
- * Duplicate review — identity-first groups with a single persisted Resolve
- * action. Resolving (acknowledge or remove) dismisses the group for good; a
- * subtle Resolved section lets an admin undo. Removal never touches the file
- * on disk.
+ * Duplicate review — identity-first groups with one persisted Resolve action
+ * (acknowledge or remove); a Resolved section can undo it. Removal never touches
+ * the file on disk.
  */
 export function AdminDuplicatesPage() {
   const { data: duplicates = [], isPending, isError, refetch } = useDuplicates();

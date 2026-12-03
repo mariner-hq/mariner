@@ -1,17 +1,14 @@
 import { createContext } from "react";
 import type { ResolvedTheme } from "@/features/theming/lib/schema";
 
-/** The appearance shared by the whole app. `theme` is what should render now
- *  (a preview wins); `preview` is the admin override, if any. */
+/** Theme that renders now (a preview wins); `preview` is the admin override. */
 export interface ThemeContextValue {
   theme: ResolvedTheme | null;
   preview: ResolvedTheme | null;
   isPreviewing: boolean;
-  /** False when an operator disabled the engine; the boot payload is the
-   *  built-in default for everyone. */
+  /** False when an operator disabled the engine; everyone gets the built-in default. */
   engineEnabled: boolean;
-  /** Apply an admin preview, or `null` to restore the boot theme. No-op
-   *  outside the provider (tests and isolated component renders). */
+  /** Apply an admin preview, or `null` to restore; no-op outside the provider. */
   setPreview: (theme: ResolvedTheme | null) => void;
 }
 

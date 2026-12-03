@@ -35,21 +35,18 @@ export function ItemDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/item/$id" });
   const navigate = useNavigate();
   const { data: item, isLoading } = useItem(id);
-  // The library type is the authoritative "can this item have subtitles?" —
-  // albums/track numbers are unreliable (a loose song has no album). Only
-  // movie/TV libraries carry video with subtitle tracks.
+  // The library type is authoritative for "can this item have subtitles?" —
+  // album/track numbers are unreliable and songs have no video tracks.
   const { data: library } = useLibrary(item?.library_id ?? "");
   const canHaveSubtitles = library?.type === "movie" || library?.type === "tv";
   const { data: currentUser } = useCurrentUser();
   const showRating = useShowRating();
-  // Art curation and per-field metadata overrides are admin-only (the server
-  // refuses both for non-admins).
+  // Art curation and per-field metadata overrides are admin-only (the server refuses both).
   const isAdmin = currentUser?.is_admin === true;
   const progressMap = useProgressMap();
   const { data: technical } = useTechnicalInfo(id);
   const { related: relatedItems } = useRelatedItems(item);
-  // Episodes recommend shows; the containing show is excluded by resolving it
-  // through the season (the item itself only knows its season_id).
+  // Episodes recommend shows; the containing show is excluded (resolved via its season).
   const { data: seasonData } = useSeason(item?.season_id ?? "");
   const { related: relatedShows } = useRelatedShows(
     item?.season_id ? item.library_id : "",
@@ -62,13 +59,12 @@ export function ItemDetailPage() {
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const pinPoster = usePosterPin();
-  // The continue-watching row (if any) — powers the Resume button's launch
-  // hint. Called unconditionally (hooks must not follow early returns).
+  // The continue-watching row powers the Resume launch hint; called unconditionally
+  // because hooks must not follow early returns.
   const resume = useResumeRow(item?.id ?? "");
 
-  // The item's own art is always the ambient backdrop here — card hovers in
-  // the related row must not repaint it. Episodes without art fall back to
-  // the season, then the show (UI-only — the season page uses the same chain).
+  // The item's own art is always the ambient backdrop here — card hovers in the
+  // related row must not repaint it. Missing art falls back to season, then show.
   const { poster: heroPoster, backdrop: heroBackdrop } = useEpisodeArt(item ?? {});
   useEffect(() => {
     pinPoster(heroPoster);
@@ -84,8 +80,7 @@ export function ItemDetailPage() {
     );
   }
 
-  // The file is the source of truth for runtime: probe duration when the item
-  // has been probed, falling back to nothing (not the metadata value).
+  // Runtime comes from the probe, not the metadata value — the file is the truth.
   const runtimeMinutes =
     technical?.summary?.duration_seconds != null ? Math.round(technical.summary.duration_seconds / 60) : null;
   const effectiveYear = item.year ?? extractYear(item.release_date);
@@ -97,8 +92,7 @@ export function ItemDetailPage() {
     ? relatedShows
     : relatedItems.map(entryPosterCard);
   const seasonId = item.season_id;
-  // Episodes lead with the show anchor (`Brooklyn Nine-Nine (S2E5): …`),
-  // matching the player — never a bare episode title. Movies keep their title.
+  // Episodes lead with the show anchor (matching the player), never a bare title.
   const episodeLabel =
     seasonData && item.episode_number != null
       ? strings.detail.episodeNumber(seasonData.season.season_number, item.episode_number)
@@ -123,8 +117,7 @@ export function ItemDetailPage() {
       </button>
     ) : null;
 
-  // Pre-play playback hint — video items only, and only once the item is
-  // probed; null otherwise so an empty chips row is never rendered.
+  // Pre-play hint: video items only, once probed; null keeps the chips row empty.
   const playbackBadge =
     item.album_id == null && technical?.summary ? (
       <PlaybackModeBadge summary={technical.summary} />
@@ -174,9 +167,8 @@ export function ItemDetailPage() {
               variant="accent"
               className="gap-2"
               onClick={() => {
-                // The Resume button hands the saved position to the player as
-                // a launch hint — opening the player must resume, not depend
-                // on a second round-trip that can disagree with the row.
+                // Hand the saved position to the player as a launch hint, so opening
+                // resumes without a round-trip that could disagree with the row.
                 if (resume) setPlaybackLaunch(item.id, resume.positionSeconds, resume.durationSeconds);
                 void navigate({ to: "/player/$id", params: { id: item.id } });
               }}
@@ -184,12 +176,10 @@ export function ItemDetailPage() {
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
               {typeof progress === "number" && progress > 0 ? strings.detail.resume : strings.detail.play}
             </Button>
-            {/* Watch together — video items only (music tracks can't
-                be watched in a shared session server-side). */}
+            {/* Watch together — video items only (music tracks can't join a shared session). */}
             {item.album_id == null && <WatchTogetherButton itemId={item.id} />}
-            {/* Subtitle picker — movie/TV libraries only (a loose song has no
-                album, so the library type is the honest gate); download is a
-                user action, playback selection stays in the player. */}
+            {/* Movie/TV libraries only (a loose song has no album). Download is a user
+                action; playback selection stays in the player. */}
             {canHaveSubtitles && (
               <>
                 <Button
@@ -222,11 +212,9 @@ export function ItemDetailPage() {
             )}
             <FavoriteButton item={item} />
             {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
-            {/* Trailer sits in the actions row, next to Play. */}
             <TrailersSection trailers={item.trailers} />
-            {/* Art picker + metadata editor — admin-only: both write metadata
-                overrides, which the server refuses for non-admins. Every item,
-                not just movies: episodes carry stills/overrides. */}
+            {/* Admin-only: both write metadata overrides the server refuses for
+                non-admins. Episodes carry stills/overrides too, not just movies. */}
             {isAdmin && (
               <>
                 <Button

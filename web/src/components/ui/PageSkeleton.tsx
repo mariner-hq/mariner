@@ -2,22 +2,12 @@ import type { ReactNode } from "react";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { cn } from "@/lib/utils";
 
-/**
- * One skeleton mechanism for the admin area (design-system.md §8: skeletons,
- * never spinners). `shape` picks the archetype closest to the page being
- * loaded — table / cards / list / form / settings / dashboard — so the
- * loading face previews the real layout instead of a generic spinner. The
- * Suspense fallback uses the generic default with `showTitle`.
- *
- * No per-page skeleton files: a page passes its shape to this one component,
- * and the route-level fallback shares the same look.
- */
+/** One skeleton mechanism for the admin area (skeletons, never spinners):
+ *  `shape` picks the archetype so the loading face previews the real layout. */
 export type PageSkeletonShape = "table" | "cards" | "list" | "form" | "settings" | "dashboard";
 
 export interface PageSkeletonProps {
-  /** Content archetype to mimic — defaults to generic content blocks. */
   shape?: PageSkeletonShape;
-  /** Render a title block too (pages whose real header is also pending). */
   showTitle?: boolean;
   className?: string;
 }
@@ -38,7 +28,6 @@ function TitleBlock() {
 function shapeContent(shape: PageSkeletonShape | undefined): ReactNode {
   switch (shape) {
     case "table":
-      // Header row + body rows (users, backups, devices, shares, webhooks).
       return (
         <div className="space-y-2">
           <Skeleton className="h-10 w-full" />
@@ -48,7 +37,6 @@ function shapeContent(shape: PageSkeletonShape | undefined): ReactNode {
         </div>
       );
     case "cards":
-      // Card grid (libraries).
       return (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {repeat(6, (index) => (
@@ -57,7 +45,6 @@ function shapeContent(shape: PageSkeletonShape | undefined): ReactNode {
         </div>
       );
     case "list":
-      // Stacked rows with trailing actions (scan, health, duplicates).
       return (
         <div className="space-y-3">
           {repeat(5, (index) => (
@@ -66,7 +53,6 @@ function shapeContent(shape: PageSkeletonShape | undefined): ReactNode {
         </div>
       );
     case "form":
-      // Label + input lines with a trailing button (user detail, library form).
       return (
         <div className="max-w-xl space-y-4">
           {repeat(4, (index) => (
@@ -79,7 +65,6 @@ function shapeContent(shape: PageSkeletonShape | undefined): ReactNode {
         </div>
       );
     case "settings":
-      // Stacked setting cards (label + control per card).
       return (
         <div className="max-w-2xl space-y-4">
           {repeat(4, (index) => (
@@ -88,7 +73,6 @@ function shapeContent(shape: PageSkeletonShape | undefined): ReactNode {
         </div>
       );
     case "dashboard":
-      // Stat tiles + wide cards (overview, storage).
       return (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -103,7 +87,6 @@ function shapeContent(shape: PageSkeletonShape | undefined): ReactNode {
         </div>
       );
     default:
-      // Generic content blocks (route-level Suspense fallback).
       return (
         <div className="space-y-3">
           {repeat(4, (index) => (

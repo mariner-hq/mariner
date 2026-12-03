@@ -1,18 +1,15 @@
 import type { SelectOption } from "@/components/ui/Select";
 import { strings } from "@/lib/strings";
 
-/** One detected acceleration device (from the `hardware.devices` read-only
- *  setting) — the entries in the Hardware card's driver dropdowns. */
+/** One detected acceleration device from the `hardware.devices` read-only setting. */
 export interface HardwareDevice {
   /** Stable id stored in config: "<mechanism>:<index>" (e.g. "nvenc:0"). */
   id: string;
-  /** Mechanism label ("nvenc", "vaapi", …). */
   mechanism: string;
   /** Device index within the mechanism — resolved by Mariner, never shown. */
   index: number;
-  /** Human-readable name (e.g. "NVIDIA GeForce RTX 3060"). */
   name: string;
-  /** Whether the device is currently usable (its node exists). */
+  /** Whether the device node currently exists on the host. */
   available: boolean;
 }
 
@@ -47,7 +44,6 @@ export function parseHardwareDevices(value: unknown): HardwareDevice[] | null {
   return devices;
 }
 
-/** Display names for the mechanism labels the backend emits. */
 export const MECHANISM_LABELS: Record<string, string> = {
   nvenc: "NVENC",
   vaapi: "VAAPI",
@@ -67,10 +63,9 @@ export const AUTO_DETECT_OPTION: SelectOption = {
   label: strings.settings.settings.hardwareAutoDetect,
 };
 
-/** The driver dropdown options for one direction: auto-detect first, then
- *  every detected device with its name, mechanism, and availability. The
- *  current value is appended when it isn't in the list (e.g. a device id set
- *  via TOML that isn't detected right now), so the select never shows blank. */
+/** Dropdown options for one direction: auto-detect first, then each detected
+ *  device. A current value missing from the list (e.g. a TOML-set device not
+ *  detected right now) is appended so the select never renders blank. */
 export function hardwareDriverOptions(devices: HardwareDevice[], current: string): SelectOption[] {
   const options: SelectOption[] = [AUTO_DETECT_OPTION];
   for (const device of devices) {
@@ -88,14 +83,12 @@ export function hardwareDriverOptions(devices: HardwareDevice[], current: string
   return options;
 }
 
-/** The editable registry keys that hold a hardware device id. */
 export function isHardwareDriverKey(key: string): boolean {
   return key === "hardware.encoding.device" || key === "hardware.decoding.device";
 }
 
-/** The enabled-toggle key paired with a driver key ("hardware.encoding.device"
- *  → "hardware.encoding.enabled") — the driver row only shows while its toggle
- *  is on. */
+/** The enabled-toggle key paired with a driver key ("…device" → "…enabled");
+ *  the driver row only shows while its toggle is on. */
 export function hardwareDriverToggleKey(key: string): string | null {
   if (key === "hardware.encoding.device") return "hardware.encoding.enabled";
   if (key === "hardware.decoding.device") return "hardware.decoding.enabled";

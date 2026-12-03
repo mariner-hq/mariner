@@ -107,15 +107,14 @@ describe("draft compilation", () => {
   });
 
   it("drops a numeric bound the user has not typed yet", () => {
-    // A fresh numeric rule is an empty input, not `year >= 0`: an untouched
-    // rule must not contribute a condition nobody asked for.
+    // A fresh numeric rule is an empty input, not `year >= 0`: an untouched rule
+    // must not contribute a condition nobody asked for.
     const draft: RuleDraft = {
       conjunction: "and",
       groups: [{ id: "group-1", conjunction: "and", clauses: [makeClause("year")] }],
     };
     expect(draftToFilterNode(draft)).toBeNull();
 
-    // Once a value is entered it compiles at that value.
     const typed: RuleDraft = {
       conjunction: "and",
       groups: [

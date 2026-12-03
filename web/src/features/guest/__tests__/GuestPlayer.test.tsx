@@ -88,8 +88,8 @@ describe("GuestPlayer", () => {
 
     const video = container.querySelector("video");
     expect(video).not.toBeNull();
-    // Simulate a media failure after the link was revoked (the segment/stream
-    // 401 path). The player must re-validate and show the honest copy.
+    // Simulate a media failure after the link was revoked (the segment 401
+    // path); the player must re-validate and show the honest copy.
     fireEvent(video!, new Event("error"));
 
     expect(await screen.findByText(strings.guest.revoked)).toBeInTheDocument();

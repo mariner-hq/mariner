@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 
-/** The value after it has stopped changing for `delayMs`. The returned value
- *  starts equal to `value`, so the first render is not artificially delayed. */
+/** The value after it has stopped changing for `delayMs`; starts equal so the first render isn't delayed. */
 export function useDebouncedValue<T>(value: T, delayMs = 300): T {
   const [debounced, setDebounced] = useState(value);
 

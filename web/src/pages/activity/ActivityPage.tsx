@@ -3,10 +3,8 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { useActivityEntries } from "@/hooks/use-activity";
 import { strings } from "@/lib/strings";
 
-/** Full activity feed page (09). */
 export function ActivityPage() {
-  // Read state lives in the query cache (useActivityEntries) — the bell and
-  // this page share one "mark all read" source and can't diverge.
+  // Read state lives in the query cache so the bell and this page can't diverge.
   const { entries, markAllRead } = useActivityEntries();
 
   return (

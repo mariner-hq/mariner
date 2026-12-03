@@ -1,11 +1,6 @@
 /**
- * Auth-hook return-value factories. Use inside vi.mock("@/hooks/use-auth") to
- * avoid writing the same { data, error, isLoading } shape in every test.
- *
- *   vi.mock("@/hooks/use-auth", () => ({
- *     useCurrentUser: vi.fn(() => authSession()),
- *     useLogin: () => ({ mutateAsync: vi.fn(), isPending: false, error: null }),
- *   }));
+ * Auth-hook return-value factories for `vi.mock("@/hooks/use-auth")` — avoids
+ * repeating the `{ data, error, isLoading }` shape in every test.
  */
 
 interface SessionOverrides {
@@ -13,13 +8,11 @@ interface SessionOverrides {
   username?: string;
   display_name?: string;
   is_admin?: boolean;
-  /** Persona kind for the embedded profile; defaults to "standard". */
   kind?: string;
   avatar_key?: string | null;
   theme_id?: string | null;
 }
 
-/** An authenticated admin session (default: id "u1", username "admin"). */
 export function authSession(overrides: SessionOverrides = {}) {
   const { kind = "standard", avatar_key = null, theme_id = null, ...user } = overrides;
   return {

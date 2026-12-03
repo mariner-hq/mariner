@@ -3,8 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useRemuxFinalizePoll } from "@/features/player/hooks/use-remux-finalize";
 
-/** The hook polls HEAD on the remux URL; `fetch` is stubbed to serve headers
- *  from this mutable map so each test controls the growing→finalized flip. */
+/** Stubbed `fetch` serves HEAD headers from a mutable map, flipping growing→finalized. */
 function headResponse(headers: Record<string, string>): Response {
   return new Response(null, { status: 200, headers });
 }
@@ -38,14 +37,13 @@ describe("useRemuxFinalizePoll (WI-5 v2)", () => {
   it("fires onFinalize with wasGrowing=true on the growing → finalized transition", async () => {
     const { fetchMock, onFinalize, headers } = setup({ "accept-ranges": "none" });
 
-    // First poll (after half the interval) sees the growing state.
+    // First poll sees the growing state.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
     expect(onFinalize).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // Keep polling while growing.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2_000);
     });
@@ -58,7 +56,6 @@ describe("useRemuxFinalizePoll (WI-5 v2)", () => {
     });
     expect(onFinalize).toHaveBeenCalledTimes(1);
     expect(onFinalize).toHaveBeenCalledWith(true);
-    // Polling stops once finalized.
     const calls = fetchMock.mock.calls.length;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
@@ -77,7 +74,6 @@ describe("useRemuxFinalizePoll (WI-5 v2)", () => {
     expect(onFinalize).toHaveBeenCalledTimes(1);
     expect(onFinalize).toHaveBeenCalledWith(false);
 
-    // And polling stops (nothing to wait for).
     const calls = fetchMock.mock.calls.length;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000);
@@ -96,9 +92,8 @@ describe("useRemuxFinalizePoll (WI-5 v2)", () => {
   });
 
   it("stops polling on a transcode-fallback serve-mode signal (M3)", async () => {
-    // A transcode fallback under a remux request is protocol-identical to a
-    // growing remux (chunked, Accept-Ranges: none) but never finalizes — the
-    // poll must stop and re-enable seeking instead of running forever.
+    // A transcode fallback is protocol-identical to a growing remux but never
+    // finalizes, so the poll must stop and re-enable seeking instead of looping.
     const { fetchMock, onFinalize } = setup({
       "accept-ranges": "none",
       "x-mariner-serve-mode": "transcode",

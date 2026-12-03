@@ -7,9 +7,8 @@ import type { components } from "@/types/api";
 type ShareTokenResponse = components["schemas"]["ShareTokenResponse"];
 type CreateShareTokenRequest = components["schemas"]["CreateShareTokenRequest"];
 
-/** The admin's share tokens, newest first — `GET /api/v1/share-tokens`
- *  (admin only). Includes revoked and expired tokens so outstanding share
- *  links stay visible. */
+/** The admin's share tokens, newest first (admin only), including revoked and
+ *  expired ones so outstanding share links stay visible. */
 export function useShareTokens() {
   return useQuery({
     queryKey: shareTokenKeys.all,
@@ -40,8 +39,8 @@ export function useRevokeShareToken() {
   });
 }
 
-/** Hard-delete a share token — removes the row entirely (revocation keeps it
- *  with `revoked_at` set; purge forgets the link ever existed). */
+/** Hard-delete a share token: the row is removed entirely (revoke keeps it with
+ *  `revoked_at` set). */
 export function useDeleteShareToken() {
   const queryClient = useQueryClient();
   return useMutation<void, ApiErrorBody, string>({
@@ -55,14 +54,10 @@ export function useDeleteShareToken() {
   });
 }
 
-/** Title-sorted items of one library for the create-share item picker —
- *  `GET /api/v1/libraries/{id}/items?sort=title&limit=100` (limit 100 is the
- *  v1 cap for the picker; the grid paginates with its own limits). The picker
- *  only shares playable media items — never a whole show — so the tagged
- *  entries are unwrapped to their playable `ItemResponse`. Lives on its own
- *  `shareTokenKeys.items` root — the picker stores a bare `ItemResponse[]`
- *  while the grid's `libraryKeys.items` entries hold a paginated page, so
- *  sharing a key prefix would corrupt both caches. */
+/** Title-sorted playable items of one library for the create-share picker (100 is
+ *  the v1 cap). It sits on its own `shareTokenKeys.items` root: the picker stores a
+ *  bare array while the grid's `libraryKeys.items` holds a paginated page, so a
+ *  shared key prefix would corrupt both caches. */
 export function useLibraryShareItems(libraryId: string) {
   return useQuery<components["schemas"]["ItemResponse"][]>({
     queryKey: shareTokenKeys.items(libraryId),

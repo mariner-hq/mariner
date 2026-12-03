@@ -5,7 +5,6 @@ import { client } from "@/lib/client";
 import { useSseEvents } from "@/hooks/use-event-source";
 import { deviceKeys } from "@/lib/query-keys";
 
-/** The caller's own devices — `/api/v1/me/devices`. */
 export function useOwnDevices() {
   return useQuery({
     queryKey: deviceKeys.own,
@@ -13,7 +12,6 @@ export function useOwnDevices() {
   });
 }
 
-/** Rename one of the caller's devices. */
 export function useRenameDevice() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -27,7 +25,6 @@ export function useRenameDevice() {
   });
 }
 
-/** Revoke every session on one of the caller's devices. */
 export function useRevokeDevice() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -55,13 +52,8 @@ export function useMergeDevice() {
   });
 }
 
-/** Every device with its owner — the admin Devices page.
- *
- * Live-updates on the server's `session.revoked` event (device session counts
- * shrink with it) and on every SSE (re)connect. That event is `Admin`-
- * audience, so this admin view is the only one that receives it; a standard
- * user's own device list (`useOwnDevices`) still relies on its normal
- * refetch. */
+/** Every device with its owner for the admin Devices page. Live-updates on
+ *  `session.revoked` (an Admin-audience event) and on every SSE reconnect. */
 export function useAdminDevices() {
   const queryClient = useQueryClient();
   const invalidate = useCallback(() => {

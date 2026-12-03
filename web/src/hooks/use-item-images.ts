@@ -3,9 +3,8 @@ import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { itemKeys } from "@/lib/query-keys";
 
-/** All artwork variants (posters, backdrops, stills) for one item — the art
- *  picker's grid. The dialog passes `enabled = open` so a
- *  detail page that never opens the picker makes no images request. */
+/** All artwork variants for one item — the picker's grid. Callers pass
+ *  `enabled = open` so a closed picker makes no request. */
 export function useItemImages(itemId: string, enabled = true) {
   return useQuery({
     queryKey: itemKeys.images(itemId),
@@ -14,9 +13,8 @@ export function useItemImages(itemId: string, enabled = true) {
   });
 }
 
-/** Promote one variant to the item's effective art for its kind — writes a
- *  metadata override, then refetches the variant list and the item detail so
- *  the picker's highlight and the hero art agree. */
+/** Promote a variant to the item's effective art: write the override, then refetch
+ *  the variant list and detail so the picker highlight and hero agree. */
 export function useSelectItemImage() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -25,9 +23,8 @@ export function useSelectItemImage() {
       if (result.error) throw result.error;
     },
     onSuccess: (_data, { itemId }) => {
-      // The images key is a child of the detail key, so the detail
-      // invalidation would reach it anyway — both are explicit so the picker
-      // never depends on that prefix relation.
+      // Both are explicit though the images key is a child of the detail key, so
+      // the picker never depends on that prefix relation.
       void queryClient.invalidateQueries({ queryKey: itemKeys.images(itemId) });
       void queryClient.invalidateQueries({ queryKey: itemKeys.detail(itemId) });
     },

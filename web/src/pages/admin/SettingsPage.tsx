@@ -21,13 +21,10 @@ import type { components } from "@/types/api";
 type SettingValueResponse = components["schemas"]["SettingValueResponse"];
 type ReadOnlySettingResponse = components["schemas"]["ReadOnlySettingResponse"];
 
-/** Stable empty snapshots — `data?.editable ?? …` must not mint a new array
- *  per render or the card-filter useMemo churns. */
+/** Stable empty snapshots — a fresh `[]` per render would churn the card-filter useMemo. */
 const NO_EDITABLE: SettingValueResponse[] = [];
 const NO_READ_ONLY: ReadOnlySettingResponse[] = [];
 
-/** Which editable keys each settings card owns — the cards mirror the
- *  general-settings screen export (Server / Session / Sign-in / Logging). */
 const SERVER_CARD_KEYS = ["server.name"];
 const SIGNIN_CARD_KEYS = ["oidc.auto_provision"];
 const SESSION_CARD_KEYS = ["auth.session_expiry_hours"];
@@ -105,7 +102,6 @@ const SUBTITLES_CARD_KEYS = [
   "subtitles.subdl.api_key",
 ];
 
-/** Pick the card's settings from the snapshot, preserving registry order. */
 function pickSettings(editable: SettingValueResponse[], keys: readonly string[]): SettingValueResponse[] {
   const byKey = new Map(editable.map((setting) => [setting.key, setting]));
   const picked: SettingValueResponse[] = [];
@@ -116,8 +112,8 @@ function pickSettings(editable: SettingValueResponse[], keys: readonly string[])
   return picked;
 }
 
-/** The `keys` for every card, in display order — powers the search filter.
- *  Hardware sits right before Playback: the unified acceleration block. */
+/** Every card's keys in display order — powers the search filter; hardware sits
+ *  right before playback as the unified acceleration block. */
 const CARD_DEFINITIONS = [
   { titleKey: "serverCard", icon: Server, keys: SERVER_CARD_KEYS },
   { titleKey: "session", icon: Timer, keys: SESSION_CARD_KEYS },
@@ -156,8 +152,6 @@ const CARD_TITLES: Record<CardTitleKey, string> = {
   events: strings.settings.settings.events,
 };
 
-/** Does a card match the search query? Matches the card title and every
- *  editable key it owns (label + dotted key). */
 function cardMatchesQuery(def: (typeof CARD_DEFINITIONS)[number], editable: SettingValueResponse[], query: string): boolean {
   const q = query.trim().toLowerCase();
   if (q === "") return true;
@@ -169,8 +163,8 @@ function cardMatchesQuery(def: (typeof CARD_DEFINITIONS)[number], editable: Sett
   });
 }
 
-/** Settings hub — one card per config section, a search box, and the
- *  read-only server context. Cards match the general-settings screen export. */
+/** Settings hub: one card per config section, a search box, and the read-only
+ *  server context. Cards match the general-settings screen export. */
 export function SettingsPage() {
   const { data, isPending, isError, refetch } = useSettings();
   const [query, setQuery] = useState("");
@@ -178,8 +172,7 @@ export function SettingsPage() {
   const editable = data?.editable ?? NO_EDITABLE;
   const readOnly = data?.read_only ?? NO_READ_ONLY;
 
-  // The detected acceleration devices drive the Hardware card's driver
-  // dropdowns (read-only value; null when the shape doesn't match).
+  // The detected acceleration devices drive the Hardware card's driver dropdowns.
   const devicesEntry = readOnly.find((entry) => entry.key === "hardware.devices");
   const hardwareDevices: HardwareDevice[] | null =
     devicesEntry !== undefined ? parseHardwareDevices(devicesEntry.value) : null;
@@ -237,8 +230,7 @@ export function SettingsPage() {
                 );
               })}
 
-              {/* Deferred sections — equal-height panels, so they share a row
-                  without the height-mismatch the setting cards would have. */}
+              {/* Deferred sections share a row so their heights match the setting cards'. */}
               <div className="grid gap-6 lg:grid-cols-2">
                 <SettingsCard title={strings.settings.bandwidth} icon={Gauge} settings={[]}>
                   <ComingSoonPanel />

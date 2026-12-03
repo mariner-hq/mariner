@@ -11,53 +11,39 @@ import { itemDisplayTitle } from "@/lib/item-title";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-/** The artwork-card surface — the subset of an entry the card renders. Both
- *  `ItemResponse` (movies/music) and `ShowResponse` (TV) satisfy it
- *  structurally, so the same card serves every library grid. */
+/** Artwork-card surface: the subset of an entry the card renders. Both
+ *  `ItemResponse` and `ShowResponse` satisfy it structurally. */
 export interface PosterCardData {
   id: string;
   title: string | null;
-  /** Short synopsis — shown in the hover overlay when present. */
   overview?: string | null;
   poster_url?: string | null;
-  /** Server-side art-resolution marker (home-feed payloads): the episode →
-   *  season → show poster chain was already walked, so card artwork is final
-   *  and the client never opens a follow-up season/show request. */
+  /** Home-feed marker: the episode → season → show art chain was already
+   *  walked server-side, so the card must not open a follow-up request. */
   art_chain_resolved?: boolean;
-  /** Release year — the default meta line when `meta` is not given. */
   year?: number | null;
-  /** Corner favorite state (movies only). */
   favorited?: boolean;
-  /** TV/music markers driving the poster aspect (episodes/albums). */
   season_id?: string | null;
   album_id?: string | null;
-  /** Episode number — drives the localized "Episode N" fallback for
-   *  unnamed episodes (empty-title marker). */
+  /** Drives the localized "Episode N" fallback for unnamed episodes. */
   episode_number?: number | null;
 }
 
 export interface PosterCardProps {
   item: PosterCardData;
-  /** Watched fraction 0–1; renders the progress bar under the art. */
+  /** Watched fraction 0–1. */
   progress?: number;
-  /** Custom meta line (defaults to the release year). */
   meta?: string;
-  /** Override the poster aspect ratio (defaults to `itemPosterAspect(item)`,
-   *  which is 2:3, 16:9, or 1:1 by media kind). A mixed grid that wants a
-   *  uniform look (e.g. favorites mixing movies and TV episodes) can force one
-   *  aspect for every card. */
+  /** Overrides `itemPosterAspect(item)` so a mixed grid (movies + TV episodes)
+   *  can force one uniform aspect on every card. */
   aspect?: string;
   onClick?: () => void;
   onPlay?: () => void;
   onFavorite?: () => void;
-  /** Overflow-menu content (e.g. <ItemActionMenu/>); renders the "⋯" trigger. */
   menuContent?: ReactNode;
   className?: string;
-  /** Eagerly load + synchronously decode the poster. Horizontal strips set
-   *  this: Chromium can leave lazy, async-decoded images inside `overflow-x`
-   *  strips unpainted (a black frame) until the next repaint — fetching
-   *  eagerly and decoding synchronously removes that race for strip artwork
-   *  (grids keep lazy/async; see MediaRow). */
+  /** Eager load + sync decode. Chromium can leave lazy/async images inside
+   *  `overflow-x` strips unpainted (black frame) until the next repaint. */
   eager?: boolean;
 }
 
@@ -76,14 +62,13 @@ export function PosterCard({
   eager = false,
 }: PosterCardProps) {
   const setHoveredSrc = useSetPosterHover();
-  // Episodes without art fall back to the season, then the show (UI-only);
-  // movies/shows/albums have no season_id and short-circuit to their own art.
+  // Episodes without art fall back to season, then show; other kinds have no
+  // season_id and short-circuit to their own art.
   const posterUrl = useEpisodePoster(item);
   const posterAspect = aspect ?? itemPosterAspect(item);
   const metaText = meta ?? (item.year ? String(item.year) : undefined);
   const displayTitle = itemDisplayTitle(item);
-  // The whole-card button navigates to the detail page; the hover play button
-  // starts playback — they must not share an accessible name.
+  // The card button navigates, the hover play button plays — distinct names.
   const openLabel = strings.itemActions.openDetails(displayTitle ?? item.id);
   const playLabel = strings.itemActions.playTitle(displayTitle ?? item.id);
 
@@ -101,7 +86,6 @@ export function PosterCard({
   return (
     <div
       className={cn("group w-full cursor-pointer", className)}
-      // The shell's ambient backdrop echoes the art under the cursor.
       onMouseEnter={() => {
         if (posterUrl) setHoveredSrc(posterUrl);
       }}
@@ -121,15 +105,10 @@ export function PosterCard({
           art
         )}
 
-        {/* Hover overlay — the play affordance plus a title/overview summary.
-            visibility (not just opacity) gates it so hidden controls never
-            trap tab focus or catch clicks; on touch the card's tap navigates
-            to detail (design-system.md §13). Deliberately hover-only: a
-            focus-within reveal kept the overlay stuck after the corner "⋯"
-            menu closed (focus stayed inside the card), so the center overlay
-            no longer listens to focus. transition-fade-hide (index.css) is
-            the deliberate "fade, then hide" pattern — stock utilities can't
-            express it. */}
+        {/* Play affordance + title/overview. `visibility` (not just opacity)
+            gates it so hidden controls never trap tab focus or clicks; keep it
+            hover-only — a focus-within reveal stayed stuck after the "⋯" menu
+            closed. transition-fade-hide is the deliberate fade-then-hide. */}
         <div className="pointer-events-none invisible absolute inset-0 flex flex-col items-center justify-center gap-2 bg-overlay-scrim opacity-0 backdrop-blur-sm transition-fade-hide duration-150 group-hover:visible group-hover:opacity-100">
           {onPlay && (
             <button
@@ -152,8 +131,7 @@ export function PosterCard({
           )}
         </div>
 
-        {/* Corner actions — favorite + overflow menu. Always reachable on
-            touch; hover-revealed on desktop (and while the card has focus). */}
+        {/* Always visible on touch; hover/focus-revealed on desktop. */}
         {(onFavorite || menuContent) && (
           <div className="absolute right-2 top-2 flex flex-col gap-2 opacity-100 transition-fade-hide duration-150 lg:invisible lg:opacity-0 lg:group-hover:visible lg:group-hover:opacity-100 lg:group-focus-within:visible lg:group-focus-within:opacity-100">
             {onFavorite && (

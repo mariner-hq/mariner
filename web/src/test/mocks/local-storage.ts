@@ -1,15 +1,7 @@
 /**
- * Minimal localStorage stand-in: jsdom may not implement it in Vitest's
- * default configuration. Test files that need localStorage can import this
- * instead of copying an inline stub.
- *
- * Usage:
- *   import { FakeLocalStorage } from "@/test/mocks";
- *   beforeEach(() => {
- *     FakeLocalStorage.reset();
- *     vi.stubGlobal("localStorage", FakeLocalStorage);
- *   });
- *   afterEach(() => vi.unstubAllGlobals());
+ * Minimal localStorage stand-in: jsdom may not implement it in Vitest's default
+ * configuration. Stub it with `vi.stubGlobal("localStorage", FakeLocalStorage)`
+ * and reset it between tests.
  */
 
 export const FakeLocalStorage = {
@@ -39,7 +31,6 @@ export const FakeLocalStorage = {
     return [...FakeLocalStorage.store.keys()][index] ?? null;
   },
 
-  /** Reset store between tests. */
   reset(): void {
     FakeLocalStorage.store.clear();
   },

@@ -23,13 +23,8 @@ import { AdminAppearancePage } from "@/pages/admin/AdminAppearancePage";
 import { AdminSharesPage } from "@/pages/admin/AdminSharesPage";
 import { AdminRequestsPage } from "@/pages/admin/AdminRequestsPage";
 
-// Admin area (designs areas 10-12: users & parental, libraries & storage,
-// settings, webhooks, devices, shares, requests) — backend-gated.
-// Eagerly imported (intentional deviation from §8's code-split
-// default): each admin page renders its own shaped `PageSkeleton` while its
-// data loads, and an eager import removes the chunk-load Suspense fallback
-// that previously flashed a second, generic skeleton on top of it. The player
-// route stays lazy (full-screen, root Suspense fallback).
+// Admin area, backend-gated. Eagerly imported so each page's own shaped
+// PageSkeleton isn't undercut by a lazy chunk-load fallback; the player stays lazy.
 export const adminRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/admin",

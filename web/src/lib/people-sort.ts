@@ -1,8 +1,5 @@
-/**
- * People-list sort vocabulary — the `sort`/`direction` pair the people endpoint
- * accepts, expressed as the same `field_direction` tokens the media browse
- * uses so one control serves both.
- */
+/** People-list sort vocabulary — the `sort`/`direction` pair the people endpoint
+ *  accepts, as the same `field_direction` tokens media browse uses. */
 
 import { strings } from "@/lib/strings";
 import type { SortFieldOption } from "./browse-model";
@@ -32,10 +29,8 @@ export function peopleSortFieldLabel(field: string): string {
 /** The default people order — most credited first. */
 export const PEOPLE_DEFAULT_SORT = "credits_desc";
 
-/**
- * Split a serialized sort list into the endpoint's `sort` + `direction`
- * query pair, using only the primary key (the people endpoint is single-key).
- */
+/** Split a serialized sort list into the endpoint's `sort` + `direction` pair,
+ *  using only the primary key (the people endpoint is single-key). */
 export function peopleSortParams(sort: string): { sort: string; direction?: "asc" | "desc" } {
   const primary = sort.split(",")[0]?.trim() ?? "";
   const separator = primary.lastIndexOf("_");

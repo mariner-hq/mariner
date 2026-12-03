@@ -1,24 +1,16 @@
 import createClient from "openapi-fetch";
 import type { paths } from "@/types/api";
 
-// Typed API client generated from openapi/spec.json (see pnpm run codegen,
-// docs/plans/mar-074-web-ui.md). The spec paths are absolute (/api/v1/...) and
-// openapi-fetch concatenates baseUrl + path, so baseUrl stays empty. No
-// credentials config needed: the httpOnly session cookie from POST /auth/login
-// is sent automatically on same-origin requests.
+// Typed client generated from openapi/spec.json. Spec paths are absolute (/api/v1/...), so baseUrl
+// stays empty; the httpOnly session cookie rides along on same-origin requests.
 export const api = createClient<paths>({
   baseUrl: "",
 });
 
-// Session expiry: a 401 from any non-auth endpoint means the httpOnly
-// cookie is gone — send the user back to the login screen. /api/v1/auth/* is
-// exempt: /auth/me 401 is the normal logged-out baseline and login 401 is a
-// form error, both handled by the pages. /api/v1/share/* is exempt too: the
-// token IS the credential and a 401 there means unknown/expired/revoked, which
-// the guest page renders itself — redirecting a guest to /login would break
-// that UX. (Note `/api/v1/share-tokens` is admin, not guest: the trailing
-// slash keeps it out of this exemption.) Exported so the logic is unit-testable
-// without driving openapi-fetch through jsdom's URL parsing.
+// Session expiry: a 401 from any other endpoint means the httpOnly cookie is gone, so send the user
+// to login. /auth/* is exempt (a 401 there is the logged-out baseline or a form error) and so is
+// /share/* (the token is the credential; the guest page renders the 401 itself). The trailing slash
+// keeps admin `/api/v1/share-tokens` out of the exemption. Exported for unit tests.
 export const sessionExpiryMiddleware = {
   onResponse({ response }: { response: Response }): void {
     if (
@@ -26,25 +18,20 @@ export const sessionExpiryMiddleware = {
       !response.url.includes("/api/v1/auth/") &&
       !response.url.includes("/api/v1/share/")
     ) {
-      // Preserve where the user was so login can show the session-expired
-      // banner and send them back after signing in (P1.5).
+      // Preserve where the user was so login can offer a return after signing in.
       const current = window.location.pathname + window.location.search;
       window.location.assign(`/login?reason=expired&redirect=${encodeURIComponent(current)}`);
     }
   },
 };
 
-/** A same-origin path safe to send window.location to after login. The
- *  redirect param is attacker-controllable from the URL bar, so protocol-
- *  relative ("//host") and absolute URLs are rejected; backslashes are too,
- *  since browsers normalize "\" to "/" in URLs, and C0 control characters
- *  (tab/LF/CR) are stripped by the URL parser before it detects "//" —
- *  "/\n/evil.example" would otherwise normalize to "//evil.example". */
+/** A same-origin path safe to redirect to after login. The param is attacker-controllable: reject
+ *  protocol-relative ("//host") and absolute URLs, backslashes (browsers normalize "\" to "/"), and
+ *  C0 controls (the URL parser strips tab/LF/CR before detecting "//"). */
 export function isSafeRedirectPath(path: string): boolean {
   if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return false;
-  // Reject C0 controls (U+0000–U+001F) and DEL (U+007F) without a regex —
-  // eslint's no-control-regex exists because control chars in patterns are
-  // usually a mistake; here they are the point.
+  // Reject C0 controls and DEL without a regex: control chars in patterns are usually a mistake
+  // (no-control-regex), but here they are the point.
   for (let i = 0; i < path.length; i++) {
     const code = path.charCodeAt(i);
     if (code <= 0x1f || code === 0x7f) return false;
@@ -62,9 +49,8 @@ export interface ApiErrorBody {
   message: string;
 }
 
-/** Error with a stable machine-readable code and a real stack trace — thrown
- *  where no server error object exists (e.g. empty responses). `isApiError`
- *  accepts it, so every catch stays uniform without losing debuggability. */
+/** Error with a stable machine-readable code and a real stack trace, thrown where no server error
+ *  object exists; `isApiError` accepts it so every catch stays uniform. */
 export class ApiError extends Error {
   readonly code: string;
 
@@ -87,18 +73,15 @@ export function isApiError(error: unknown): error is ApiErrorBody {
 }
 
 /**
- * Unwrap an openapi-fetch result, throwing on error and asserting data is
- * present. openapi-fetch returns `{ data?: T; error?: E }` — TypeScript cannot
- * express the mutual-exclusion invariant, so this helper narrows cleanly
- * without a non-null assertion.
+ * Unwrap an openapi-fetch result. `{ data?: T; error?: E }` is mutual-exclusion at runtime but not in
+ * the type system, so this narrows without a non-null assertion.
  */
 export function assertOk<T>(
   result: { data?: T; error?: ApiErrorBody; response?: Response },
 ): T {
   if (result.error) throw result.error;
   if (result.data === undefined) {
-    // 204 is success with intentionally no body (every DELETE in the API).
-    // Do not turn a completed delete into a client-side error.
+    // 204 is success with intentionally no body (every DELETE) — not a client-side error.
     if (result.response?.status === 204) return undefined as T;
     throw new ApiError("no_data", "No data in response");
   }

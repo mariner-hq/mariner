@@ -33,10 +33,8 @@ describe("SeekBar", () => {
     vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
     fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
 
-    // The preview shows the sprite tile for the hovered second, plus the time.
     expect(screen.getByText("00:40")).toBeInTheDocument();
-    // The sprite is driven through custom properties — the
-    // preview element carries the sprite URL in --sprite-url, not inline styles.
+    // The sprite URL rides in --sprite-url, not an inline style.
     const preview = screen.getByText("00:40").parentElement?.querySelector("[style*='--sprite-url']");
     expect(preview).not.toBeNull();
   });
@@ -59,7 +57,7 @@ describe("SeekBar", () => {
     const slider = screen.getByRole("slider", { name: strings.player.seek });
     vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
 
-    // Pointer down + move + up = one drag gesture; the seek commits on release.
+    // The seek commits on release, not during the drag.
     fireEvent.pointerDown(slider, { clientX: 50, pointerId: 1 });
     fireEvent.pointerMove(slider, { clientX: 80, pointerId: 1 });
     expect(onSeek).not.toHaveBeenCalled();
@@ -72,8 +70,7 @@ describe("SeekBar", () => {
   it("starts the buffered fill at the session start", () => {
     render(<SeekBar duration={100} position={50} buffered={70} sessionStart={40} trickplay={null} onSeek={vi.fn()} />);
 
-    // The buffered region is [40, 70] in content time — its fill must be
-    // offset from the left edge, not cover [0, 70].
+    // The buffered region is [40, 70], so the fill is offset from the edge.
     const bufferedFill = document.querySelector("[style*='--fill-left']");
     expect(bufferedFill).not.toBeNull();
     expect((bufferedFill as HTMLElement).style.getPropertyValue("--fill-left")).toBe("40%");
@@ -83,9 +80,8 @@ describe("SeekBar", () => {
   it("renders the progress fill and thumb with the layout utilities", () => {
     render(<SeekBar duration={100} position={25} buffered={70} sessionStart={0} trickplay={null} onSeek={vi.fn()} />);
 
-    // The fill/thumb sizes come from the.w-fill/.l-fill utilities consuming
-    // the --fill custom property — without them the bar renders empty (the
-    // regression that made the progress invisible).
+    // .w-fill/.l-fill consume the --fill property; without them the bar
+    // renders empty (the regression that made progress invisible).
     expect(document.querySelector(".w-fill.bg-accent-sea-glass")).not.toBeNull();
     expect(document.querySelector(".l-fill.rounded-full.bg-accent-sea-glass")).not.toBeNull();
   });
@@ -97,8 +93,7 @@ describe("SeekBar", () => {
     vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
     fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
 
-    // The preview carries.l-fill (left: var(--fill)) — without it the box
-    // rendered pinned to the absolute left edge while the dot moved correctly.
+    // The preview needs .l-fill (left: var(--fill)) or it pins to the left edge.
     const preview = screen.getByText("00:40").parentElement;
     expect(preview?.className).toContain("l-fill");
     expect((preview as HTMLElement).style.getPropertyValue("--fill")).toBe("40%");
@@ -111,9 +106,8 @@ describe("SeekBar", () => {
     vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
     fireEvent.pointerMove(slider, { clientX: 90, pointerId: 1 });
 
-    // The preview box shows the hovered second…
     expect(screen.getByText("01:30")).toBeInTheDocument();
-    // …but the thumb stays at the real playhead (25%) — hover never moves it.
+    // The thumb stays at the real playhead (25%) — hover never moves it.
     const thumb = document.querySelector(".l-fill.rounded-full.bg-accent-sea-glass") as HTMLElement;
     expect(thumb.style.getPropertyValue("--fill")).toBe("25%");
   });
@@ -127,13 +121,11 @@ describe("SeekBar", () => {
     const slider = screen.getByRole("slider", { name: strings.player.seek });
     vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
 
-    // Drag + release must not seek; keyboard must not seek either.
     fireEvent.pointerDown(slider, { clientX: 50, pointerId: 1 });
     fireEvent.pointerMove(slider, { clientX: 80, pointerId: 1 });
     fireEvent.pointerUp(slider, { clientX: 80, pointerId: 1 });
     fireEvent.keyDown(slider, { key: "ArrowRight" });
     expect(onSeek).not.toHaveBeenCalled();
-    // Exposed as inert: removed from the tab order + announced as disabled.
     expect(slider).toHaveAttribute("aria-disabled", "true");
     expect(slider).toHaveAttribute("tabindex", "-1");
   });

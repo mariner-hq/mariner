@@ -1,7 +1,7 @@
 import type { HTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
-/** Chip / badge — genre chips, role badges, status pills (design-system.md §9). */
+/** Chip / badge with an optional leading status dot. */
 export function Badge({
   className,
   variant = "muted",

@@ -23,11 +23,8 @@ export interface LanguageSelectProps {
   className?: string;
 }
 
-/**
- * Multi-select language picker: a dropdown of common languages (flag + name +
- * code) so users pick a code instead of typing "arabic". The stored value is
- * the ISO 639-1 code list.
- */
+/** Multi-select language picker: a dropdown of common languages (flag + name +
+ *  code) so users pick a code instead of typing one. Value is the ISO list. */
 export function LanguageSelect({ id, value, onChange, className, ...rest }: LanguageSelectProps) {
   const [query, setQuery] = useState("");
   const ariaLabel = rest["aria-label"];

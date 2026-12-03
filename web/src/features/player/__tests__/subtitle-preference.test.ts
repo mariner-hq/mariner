@@ -58,23 +58,18 @@ describe("selectSubtitleTrack", () => {
 
   it("only adds subtitles for foreign audio in foreign_audio mode", () => {
     const en = track({ id: "en" });
-    // Same audio language → no subtitles needed; container default only.
     const defaultTrack = track({ id: "default", is_default: true });
     expect(selectSubtitleTrack([en, defaultTrack], "foreign_audio", "en", false, "en")?.id).toBe(
       "default",
     );
-    // Foreign audio → the preferred language is selected.
     expect(selectSubtitleTrack([en, defaultTrack], "foreign_audio", "en", false, "ja")?.id).toBe("en");
-    // No preference → container default.
     expect(selectSubtitleTrack([defaultTrack], "foreign_audio", "", false, "ja")?.id).toBe("default");
   });
 
   it("ignores non-servable formats", () => {
     const pgs = track({ id: "pgs", format: "hdmv_pgs_subtitle", is_default: true, servable: false });
     const vttDefault = track({ id: "vtt", format: "vtt", is_default: true });
-    // The only default track is unservable → nothing selectable.
     expect(selectSubtitleTrack([pgs], "always", "", false, null)).toBeNull();
-    // A servable default wins over an unservable one.
     expect(selectSubtitleTrack([pgs, vttDefault], "always", "", false, null)?.id).toBe("vtt");
   });
 });

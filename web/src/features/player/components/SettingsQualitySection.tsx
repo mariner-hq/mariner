@@ -7,22 +7,18 @@ import type { QualityOption } from "@/features/player/hooks/use-player";
 import type { PlaybackExplanation } from "@/features/player/lib/direct-play";
 
 export interface SettingsQualitySectionProps {
-  /** How this item is playing and why — decided under the hood; the tab reads
-   *  it to describe the experience honestly without exposing the
-   *  direct/remux/HLS mechanics. `null` = undecided. */
+  /** How this item is playing and why, in plain language; null = undecided. */
   explanation: PlaybackExplanation | null;
   /** Quality tiers from the parsed HLS renditions, Auto first. */
   qualities: QualityOption[];
   activeQuality: string;
   onQualityChange: (id: string) => void;
-  /** False when no hls.js instance drives playback (direct, or Safari's
-   *  native HLS where variant selection is the browser's job) — the ladder
-   *  renders disabled rather than presenting dead controls. */
+  /** False when no hls.js instance drives playback (direct, or Safari's native
+   *  HLS where the browser picks variants) — the ladder renders disabled. */
   controllable?: boolean;
 }
 
-/** The quality tab: a plain-language note about how this item is playing and
- *  the rendition ladder (HLS only — direct play has none). */
+/** The quality tab: a plain-language note about how the item plays plus the HLS ladder. */
 export function SettingsQualitySection({
   explanation,
   qualities,
@@ -37,9 +33,7 @@ export function SettingsQualitySection({
 
   return (
     <section aria-label={strings.player.quality}>
-      {/* Direct play and remux need no ladder — the note is plain-language
-          transparency, never a choice (design 07 P7.6). HLS always
-          transcodes with the fixed rendition ladder. */}
+      {/* Direct play and remux need no ladder; HLS always transcodes with a fixed ladder. */}
       <div className="mb-3 flex items-start gap-2 rounded-lg border border-outline-variant/40 bg-surface-container p-3 text-sm text-on-surface-variant">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent-sea-glass" aria-hidden="true" />
         <span>
@@ -74,8 +68,7 @@ export function SettingsQualitySection({
       )}
       {mode !== "direct" && mode !== "remux" && (
         <>
-          {/* Safari plays HLS natively — the browser picks the rendition; the
-              ladder below is for transparency, not interaction. */}
+          {/* Safari plays HLS natively — this ladder is transparency, not interaction. */}
           {!controllable && (
             <p className="mb-3 rounded-lg border border-outline-variant/40 bg-surface-container p-3 text-xs text-on-surface-variant">
               {strings.player.qualityAutoManaged}

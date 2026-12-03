@@ -46,9 +46,8 @@ describe("ActivityPage", () => {
     const markAllRead = await screen.findByRole("button", { name: strings.activity.markAllRead });
     fireEvent.click(markAllRead);
 
-    // The server has no read tracking — entries arrive unread-free and stay
-    // visible; markAllRead is the cache-level contract the planned
-    // per-profile read state will slot into.
+    // The server has no read tracking, so entries stay visible after mark-all-read;
+    // read state is the client-cache contract.
     expect(screen.getByText(eventLabel("stream.started"))).toBeInTheDocument();
   });
 });

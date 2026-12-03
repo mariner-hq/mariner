@@ -22,23 +22,18 @@ import type { components } from "@/types/api";
 
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 
-/** One library card: name, type badge, path, item count, and a status footer
- *  ([`ScanStatusSection`]). The footer is live-only: walk progress while
- *  scanning, additive background pool lines (enrichment/probe) while
- *  any is active — once everything is done it collapses to the relative-time
- *  last-scan summary. */
+/** One library card. Its footer is live-only: walk progress while scanning,
+ *  background pool lines while any is active, then the last-scan summary. */
 export function LibraryCard({ library, onDelete }: { library: LibraryResponse; onDelete: () => void }) {
   const navigate = useNavigate();
   const startScan = useStartScan();
   const ticker = useScanProgress(library.id);
   const [scanError, setScanError] = useState<string | null>(null);
 
-  // Walk vs background are distinct signals — never OR them together. The
-  // walk is the only exclusive branch; the pool lines are additive.
+  // Walk vs background are distinct signals — never OR them; the pool lines
+  // are additive.
   const scanning = library.scan_status === "scanning" || ticker?.phase === "walk";
-  // Scan button gating only: walk + API background phase + ticker-reported
-  // background work. NB: `ticker` is undefined on a fresh mount —
-  // never dereference it bare.
+  // Scan-button gating only; `ticker` is undefined on a fresh mount.
   const processing = library.enrichment_status === "running" || library.probe_status === "running";
   const busyForScan = scanning || processing || isBackgroundProcessing(ticker ?? {});
 
@@ -106,9 +101,7 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
   );
 }
 
-/** The card's status footer: walk progress while scanning, additive background
- *  pool lines (enrichment/probe) while any is active, otherwise the
- *  relative-time summary — plus the start-scan error line. */
+/** Footer: live walk/pool lines, otherwise the last-scan summary. */
 function ScanStatusSection({
   library,
   ticker,
@@ -122,27 +115,22 @@ function ScanStatusSection({
 }) {
   const walkPercent = scanning ? 0 : 100;
 
-  // Counters: the ticker refines while running; the API is the fallback and
-  // the authority once the run completes.
+  // The ticker refines while running; the API is the authority once complete.
   const enrichDone = ticker?.enrichDone ?? library.enrichment_done;
   const enrichTotal = ticker?.enrichTotal ?? library.enrichment_total;
   const enrichFailed = ticker?.enrichFailed ?? library.enrichment_failed;
   const probeDone = ticker?.probeDone ?? library.probe_done;
   const probeTotal = ticker?.probeTotal ?? library.probe_total;
 
-  // The API's persisted counters are the enqueue snapshot (done=0) while a
-  // run is in flight — rendering them before the first SSE progress tick
-  // would show a misleading "0 processed". Only render live numbers once the
-  // ticker has actually reported them. A show-first (TV) run reports the
-  // episodes-written count instead of item counters (D7).
+  // While a run is in flight the API counters are the enqueue snapshot (0), so
+  // render live numbers only once the ticker reports them. A show-first (TV)
+  // run reports episodes written instead of item counters.
   const enrichEpisodesWritten = ticker?.enrichEpisodesWritten;
   const showFirstRun = isShowFirstRun(ticker ?? {});
   const hasLiveEnrichment = ticker?.enrichTotal !== undefined || showFirstRun;
   const hasLiveProbe = ticker?.probeTotal !== undefined;
 
-  // Live elapsed per phase — honest timings, so the long tail is attributed
-  // to the right pool instead of looking like a slow probe/walk. Only
-  // rendered once a phase has begun.
+  // Live per-phase elapsed time, so the long tail is attributed to the right pool.
   const { enrichElapsed, probeElapsed } = phasesElapsed(ticker ?? {});
 
   const enrichmentLine =
@@ -165,9 +153,8 @@ function ScanStatusSection({
       </p>
     ) : null;
 
-  // A pool is "active" when it's still processing. Once none are active, the
-  // footer shows only the relative-time summary — the scan's stats lines are
-  // live-only (never a stuck ✓ Complete label or a post-scan recount).
+  // Once no pool is active the footer shows only the last-scan summary; the
+  // stats lines are live-only.
   const hasActivePool =
     library.enrichment_status === "running" || library.probe_status === "running";
 

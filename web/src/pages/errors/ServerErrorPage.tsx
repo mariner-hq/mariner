@@ -2,7 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { BackHomeLink, ErrorBrand, ErrorLayout } from "@/components/errors/ErrorLayout";
 import { strings } from "@/lib/strings";
 
-/** 500 — server error (16); also the route errorComponent. */
+/** 500 — server error; also the route errorComponent. */
 export function ServerErrorPage() {
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden">

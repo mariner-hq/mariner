@@ -10,17 +10,13 @@ type LibraryResponse = components["schemas"]["LibraryResponse"];
 type CreateLibraryRequest = components["schemas"]["CreateLibraryRequest"];
 type UpdateLibraryRequest = components["schemas"]["UpdateLibraryRequest"];
 
-/** Shape of the `refetchInterval` callback's query argument — the admin pages
- *  only need the resolved data to decide whether to keep polling. */
+/** The admin pages only need the resolved data to decide whether to keep polling. */
 type RefetchIntervalFn = (query: {
   state: { data?: LibraryResponse[] | undefined };
 }) => number | false;
 
-/** Library list (switcher, admin pages).
- *
- * `options.refetchInterval` is passed through to `useQuery` — the admin
- * pages use it to poll while a scan/background run is active (server
- * authority, scan-pipeline-status Step 9). */
+/** Library list; `options.refetchInterval` passes through so admin pages can poll
+ *  while a scan or background run is active. */
 export function useLibraries(options?: {
   refetchInterval?: number | false | RefetchIntervalFn;
 }) {
@@ -35,32 +31,26 @@ export function useLibrary(id: string) {
   return useQuery({
     queryKey: libraryKeys.detail(id),
     queryFn: async () => assertOk(await client.libraries.getById.get(id)),
-    // The library route defaults the search param to "" (= first library) —
-    // skip the fetch until the caller resolved a real id.
+    // The library route defaults the search param to "" (= first library), so skip
+    // the fetch until the caller resolved a real id.
     enabled: id.length > 0,
   });
 }
 
-/** Media folders detected for the setup wizard and the library form's
- *  "Detect folders" helper.
- *
- *  `path` (optional) scopes the probe to that folder's subdirectories — the
- *  library form passes the typed path so suggestions follow the entered
- *  location. Keyed by path so switching the typed path refetches. */
+/** Media folders detected for the setup wizard and the library form; `path` scopes
+ *  the probe to that folder and is part of the key so switching refetches. */
 export function useDetectedFolders(path?: string) {
   const trimmed = path?.trim();
   return useQuery({
     queryKey: libraryKeys.detectedFolders(trimmed ?? undefined),
     queryFn: async () => assertOk(await client.libraries.detect_folders.get({ path: trimmed ?? undefined })),
-    // Without an explicit path the probe walks the common media roots — that
-    // is the setup wizard's default surface, fetched on demand.
+    // Without a path the probe walks the common media roots — the wizard's default.
     enabled: true,
   });
 }
 
-/** A library mutation changes the counts/storage the admin overview renders
- *  (library count, media counts, missing-metadata/needs-review buckets, bytes)
- *  — invalidate those too, or the overview keeps stale numbers until refresh. */
+/** Library mutations change the admin overview's counts and bytes; invalidate or it
+ *  keeps stale numbers until refresh. */
 function invalidateOverviewData(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: systemKeys.info });
   void queryClient.invalidateQueries({ queryKey: systemKeys.storage });

@@ -13,18 +13,13 @@ const VIEW_ICONS: Record<ViewMode, LucideIcon> = {
   list: List,
 };
 
-/** Shared view-mode option set. Sort options are multi-key and backend-driven,
- *  so they live with the browse model in `@/lib/browse-model`. */
+/** Shared view-mode options; sort options are backend-driven and live in `@/lib/browse-model`. */
 export const VIEW_OPTIONS: readonly ViewOption<ViewMode>[] = VIEW_MODES.map((value) => ({
   value,
   label: VIEW_LABELS[value],
   icon: VIEW_ICONS[value],
 }));
 
-/**
- * One shape for every control in a browse toolbar row. The sort menu, the
- * filter sheet trigger, the view switcher, and any page action button all
- * render at the same height, so the row lines up instead of stepping.
- */
+/** One shape for every browse toolbar control, so the row lines up at a uniform height. */
 export const TOOLBAR_CONTROL_CLASSES =
   "inline-flex h-9 items-center gap-2 rounded-lg border border-outline-variant bg-surface-container-high px-3 text-label-md text-on-surface transition-colors hover:bg-surface-container";

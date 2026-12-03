@@ -5,7 +5,7 @@ import { strings } from "@/lib/strings";
 
 export interface SecretInputProps {
   id: string;
-  /** The draft value (empty when untouched — secrets are never echoed). */
+  /** Draft value; empty until the user types — secrets are never echoed. */
   value: string;
   onChange: (value: string) => void;
   "aria-label": string;
@@ -14,12 +14,8 @@ export interface SecretInputProps {
   className?: string;
 }
 
-/**
- * Masked secret field: hidden (`password`) by default, with an inline
- * show/hide toggle and a copy button on the trailing edge. The stored value is
- * never sent back by the API — `isSet` drives the placeholder, and typing
- * replaces the secret.
- */
+/** Masked secret field with an inline show/hide toggle and copy button. The API
+ *  never sends the stored value back: `isSet` drives the placeholder. */
 export function SecretInput({
   id,
   value,

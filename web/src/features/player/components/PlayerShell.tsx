@@ -22,28 +22,17 @@ import { strings } from "@/lib/strings";
 import type { AudioTrackOption } from "@/features/player/lib/settings-options";
 import { useCurrentUser } from "@/hooks/use-auth";
 
-/** The HLS ladder muxes one shared audio stream — no alternate tracks today.
- *  Module-level so the memoized SettingsPanel doesn't see a fresh array
- *  identity every render (a literal would defeat the memo). */
+/** The HLS ladder muxes one shared audio stream — no alternate tracks.
+ *  Module-level so the memoized SettingsPanel sees a stable array identity. */
 const NO_AUDIO_TRACKS: AudioTrackOption[] = [];
 
-/** Stable no-op for the (currently) non-interactive audio tab — a fresh arrow
- *  each render would defeat `SettingsPanel`'s memo. */
+/** Stable no-op; a fresh arrow each render would defeat SettingsPanel's memo. */
 const NOOP = () => {};
 
 /**
- * Full-bleed player chrome (07): the top bar, transport, seek bar, overlays,
- * dialogs, and settings drawer that sit on top of the provider-owned video
- * stage. Rendered by `PlayerProvider` (not the player route) so it lives
- * inside the fullscreen stage together with the video.
- *
- * The root is pointer-transparent: clicks on the empty picture area must
- * reach the `<video>` (toggle play/pause); each interactive piece opts back
- * in with `pointer-events-auto`.
- *
- * Memoized: the provider re-renders on every position tick, and this chrome
- * reads no per-tick values (the seek bar subscribes itself via
- * `usePlayerPosition`) — so the whole shell bails out of the 4 Hz path.
+ * Full-bleed player chrome over the provider-owned video stage. The root is
+ * pointer-transparent so clicks reach the `<video>` (each control opts back in),
+ * and the shell is memoized to bail out of the provider's 4 Hz position ticks.
  */
 export const PlayerShell = memo(function PlayerShell() {
   const navigate = useNavigate();
@@ -96,21 +85,14 @@ export const PlayerShell = memo(function PlayerShell() {
   } = actions;
 
   // Episode labels need the season number, which the item response never
-  // carries — the season query is already cached from the detail page. The
-  // season endpoint returns `{ season, show }`, so the number AND the show
-  // title sit one level down. The top bar leads with the SHOW for episodes
-  // (`13 Reasons Why (S1E1): Tape 1, Side A`) — never a bare episode title,
-  // which left the player without any show or season context.
+  // carries; the cached season query returns `{ season, show }`.
   const episodeLabel =
     item?.season_id != null && item.episode_number != null && season
       ? strings.detail.episodeNumber(season.season.season_number, item.episode_number)
       : "";
   const itemDisplayName = item ? (itemDisplayTitle(item) ?? "") : "";
-  // Party mode: the server-composed label (`party.item_title` — the service's
-  // `party_item_label`) is the single title source — it carries show + season
-  // context even when this season query misses, and it never fabricates an
-  // "Episode N" for unnamed episodes (itemDisplayTitle's fallback), so the
-  // top bar cannot read differently from the lobby/nav it sits beside.
+  // In party mode the server-composed label is the single title source: it
+  // carries show/season context even when this season query misses.
   const partyTitle = party?.itemTitle ?? null;
   const topBarTitle =
     partyTitle ??
@@ -127,8 +109,7 @@ export const PlayerShell = memo(function PlayerShell() {
 
   const exitToItem = useItemExit();
   const onBack = useCallback(() => {
-    // Episodes belong to a season page, not an item page — the browse flow's
-    // canonical parent.
+    // Episodes belong to a season page, not an item page.
     if (item?.season_id) {
       void navigate({ to: "/season/$id", params: { id: item.season_id } });
     } else {
@@ -138,8 +119,7 @@ export const PlayerShell = memo(function PlayerShell() {
   const onClose = useCallback(() => void navigate({ to: "/" }), [navigate]);
   const onPartyExit = useCallback(() => exitToItem(item?.id), [exitToItem, item?.id]);
 
-  // In party mode Back/Close confirm the leave first; a terminal room has
-  // nothing to leave and navigates plainly.
+  // In party mode Back/Close confirm the leave first; a dead room navigates plainly.
   const handleBack = useCallback(() => {
     if (party?.active && !party.failureMessage) {
       requestPartyLeave(onPartyExit);
@@ -164,9 +144,8 @@ export const PlayerShell = memo(function PlayerShell() {
   );
   const handleCloseNextUp = useCallback(() => setNextUpVisible(false), [setNextUpVisible]);
 
-  /* Autoplay with a zero wait means "no card at all": the next episode starts
-     the instant the current one ends. Any non-zero wait keeps the card, which
-     counts down the chosen number of seconds. */
+  /* Autoplay with a zero wait means no card at all — the next episode starts
+     the instant this one ends; any non-zero wait keeps the countdown card. */
   const nextUpWait = state.nextUpWait;
   const advanceImmediately = state.autoplayNext && nextUpWait === 0;
   useEffect(() => {
@@ -174,8 +153,7 @@ export const PlayerShell = memo(function PlayerShell() {
     handlePlayNext();
   }, [advanceImmediately, state.nextUpVisible, nextUp?.id, handlePlayNext]);
 
-  /* The resume dialog appears before any playback starts; dismissing it
-     without choosing starts from the beginning (design 07 P7.2). */
+  /* Dismissing the resume dialog without choosing starts from the beginning. */
   const handleResumeOpenChange = useCallback(
     (open: boolean) => {
       if (!open) resumeFromPosition(0);
@@ -187,9 +165,8 @@ export const PlayerShell = memo(function PlayerShell() {
   }, [resumePosition, resumeFromPosition]);
   const handleRestart = useCallback(() => resumeFromPosition(0), [resumeFromPosition]);
 
-  // PiP = the whole player minimizes into a floating card while the rest of
-  // Mariner stays browsable. The provider navigates away from the player
-  // page; leaving keeps the session alive (mini mode).
+  // PiP minimizes the whole player into a floating card while Mariner stays
+  // browsable; leaving the player page keeps the session alive (mini mode).
   const handleTogglePip = useCallback(() => {
     togglePip();
   }, [togglePip]);
@@ -197,18 +174,14 @@ export const PlayerShell = memo(function PlayerShell() {
   const pausedBy = party?.pausedBy;
   const chatOpen = state.chatOpen;
   const myUserId = me?.id ?? "";
-  // A paused room is ROOM state, not this member's media state: while a
-  // participant paused, the pause card must show even when THIS member is
-  // still attaching to the shared window (a far-seek re-mint / live join
-  // buffers before its first frame). Gating it behind the local player's
-  // ready state made one member see "X paused" while the other — mid
-  // re-anchor after a near-end seek — stared at a loading spinner instead.
+  // A paused room is ROOM state, not this member's media state: the card must
+  // show even while this member is still buffering the shared window, so it is
+  // not gated behind the local player's ready state.
   const partyPaused = party?.active === true && party.live && pausedBy != null;
 
   const overlay = (() => {
     // Party terminal states own the overlay: a dead room must not offer the
-    // solo retry (which would silently remint a solo session), and an evicted
-    // viewer gets rejoin copy instead of an infinite spinner.
+    // solo retry, and an evicted viewer gets rejoin copy, not a spinner.
     if (party?.failureMessage) {
       return (
         <PlayerErrorOverlay variant="failure" message={party.failureMessage}>
@@ -233,12 +206,10 @@ export const PlayerShell = memo(function PlayerShell() {
     }
     if (state.loading || (state.buffering && !state.resumeOpen)) {
       // A paused room replaces the spinner with the pause card below — the
-      // room cannot progress until someone resumes, so the card (with its
-      // Resume CTA) is the honest foreground for a member still loading.
+      // room cannot progress until someone resumes.
       if (partyPaused) return null;
-      // The resume dialog is the foreground state — no playback has started
-      // (buffering is still the initial value), so a spinner behind the prompt
-      // would just be noise.
+      // No playback has started while the resume dialog is up, so a spinner
+      // behind the prompt would just be noise.
       return (
         <PlayerErrorOverlay variant="buffering" />
       );
@@ -247,11 +218,8 @@ export const PlayerShell = memo(function PlayerShell() {
   })();
 
   // Stable array identity so the memoized SettingsPanel can bail out of the
-  // 4 Hz position-tick re-renders (the mapping is derived from subtitleTracks).
-  //
-  // Every track is listed — unservable bitmap tracks become disabled rows
-  // rather than silently vanishing (the resolver still auto-selects servable
-  // formats only). `servable`/`hearing_impaired` come straight from the DTO.
+  // 4 Hz ticks. Unservable bitmap tracks are listed but disabled rather than
+  // silently dropped; the resolver still only auto-selects servable formats.
   const subtitleOptions = useMemo(
     () =>
       subtitleTracks.map((track) => {
@@ -270,8 +238,7 @@ export const PlayerShell = memo(function PlayerShell() {
     [subtitleTracks],
   );
 
-  // Center-slot visibility — shared by the plain play button and the party
-  // pause card (same exclusions; exactly one of them may render).
+  // Shared by the plain play button and the party pause card — exactly one renders.
   const centerIdle =
     !state.playing &&
     !state.nextUpVisible &&
@@ -284,8 +251,7 @@ export const PlayerShell = memo(function PlayerShell() {
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
-      {/* Chrome scrim. Gated on `showChrome` like every other chrome piece —
-          always-on it dims the top/bottom of every frame for the whole session. */}
+      {/* Chrome scrim, gated on `showChrome` — always-on it dims every frame. */}
       <div
         data-testid="player-scrim"
         className={cn(
@@ -296,7 +262,6 @@ export const PlayerShell = memo(function PlayerShell() {
 
       {overlay}
 
-      {/* Top bar */}
       <PlayerTopBar
         title={topBarTitle}
         episodeLabel={topBarEpisodeLabel}
@@ -314,12 +279,8 @@ export const PlayerShell = memo(function PlayerShell() {
         }
       />
 
-      {/* Central play/pause — while a participant paused the room the party
-          pause card REPLACES the plain play button (one control, not a button
-          plus a separate bottom pill); solo playback keeps the plain button.
-          The card also shows while this member is still loading/buffering the
-          window (see `partyPaused` above) — solo's centerIdle gate would hide
-          it behind the spinner otherwise. */}
+      {/* While a participant paused the room, the party pause card REPLACES the
+          plain play button; it also shows while this member is still buffering. */}
       {partyPaused &&
       !state.nextUpVisible &&
       !state.videoError &&
@@ -343,8 +304,7 @@ export const PlayerShell = memo(function PlayerShell() {
         />
       ) : null}
 
-      {/* Bottom controls — inert when hidden, mirroring the top bar, so the
-          invisible seek bar and transport buttons leave the tab order. */}
+      {/* Inert when hidden so the invisible seek bar and buttons leave the tab order. */}
       <div
         inert={!derived.showChrome}
         className={cn(
@@ -371,13 +331,10 @@ export const PlayerShell = memo(function PlayerShell() {
         />
       </div>
 
-      {/* Skip intro/credits pill (P7.7) — keyed by item so a new episode
-          starts with fresh one-shot suppression state. Independent of the
-          chrome idle timer: it is its own attention-grab with its own
-          countdown. */}
+      {/* Keyed by item so a new episode starts with fresh one-shot suppression;
+          it has its own countdown and ignores the chrome idle timer. */}
       <SkipMarkerPill key={item?.id ?? "none"} />
 
-      {/* Overlays */}
       {shouldOfferResume && resumePosition != null && (
         <ResumeDialog
           open={state.resumeOpen}
@@ -387,10 +344,8 @@ export const PlayerShell = memo(function PlayerShell() {
           onRestart={handleRestart}
         />
       )}
-      {/* Up next — never in party mode: a party is single-item, and
-          a member must not be offered a solo advance to the next episode (the
-          shared room has no queue). The fetch is disabled in party mode too;
-          this gate also covers a stale solo cache for the same item. */}
+      {/* Never in party mode: the room is single-item and has no queue, and the
+          fetch is disabled there too — this also covers a stale solo cache. */}
       {!party?.active && state.nextUpVisible && nextUp && !advanceImmediately && (
         <NextUpCard
           title={nextUpSeason ? nextUpSeason.show.title : nextUpDisplayName}
@@ -429,9 +384,7 @@ export const PlayerShell = memo(function PlayerShell() {
         chapters={chapters}
         onChapterSelect={handleChapterSelect}
       />
-      {/* Party chat (drawer) + fly reactions — player surface, live rooms
-          only. Throw-away: chat dies with the room; it lives on its own chat
-          cache (written by usePartyRoom) and never touches the detail row. */}
+      {/* Party chat drawer + fly reactions — live rooms only; chat dies with the room. */}
       {party?.active && party.live && party.id && (
         <PartyChatPanel
           partyId={party.id}
@@ -448,7 +401,6 @@ export const PlayerShell = memo(function PlayerShell() {
   );
 });
 
-/** Small shared action affordance for the failure overlays. */
 function RetryButton({ onRetry, label = strings.player.retry }: { onRetry: () => void; label?: string }) {
   return (
     <button

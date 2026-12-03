@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
- * Open/close + dismissal logic shared by the overlay primitives (DropdownMenu,
- * Popover): click-outside closes, Escape closes and restores focus to the
- * trigger, and the trigger toggles. `close` restores focus; outside clicks
- * close without moving focus (the click target keeps it).
+ * Open/close + dismissal logic shared by DropdownMenu and Popover: click-outside
+ * closes, Escape closes and restores focus to the trigger, and the trigger toggles.
+ * Outside clicks keep focus where they land.
  */
 export function usePopover() {
   const [open, setOpen] = useState(false);

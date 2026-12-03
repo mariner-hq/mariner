@@ -7,14 +7,9 @@ import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
 /**
- * Honest deferral panel for admin destinations whose feature was never built.
- *
- * Replaces every fake timer / local-state wizard (import, sync, requests,
- * bandwidth, power, screen-time): a real "not available in this build" state
- * with one CTA to the roadmap — never fabricated rows or progress. The roadmap
- * opens in a modal (not a page) so the admin stays in context. Renders through
- * the shared `EmptyState` so it looks identical to a regular empty state; only
- * the message differs.
+ * Honest "not available in this build" state with one CTA to the roadmap —
+ * never fabricated rows or progress. The roadmap opens in a modal so the admin
+ * stays in context.
  */
 export function ComingSoonPanel({ className }: { className?: string }) {
   const [roadmapOpen, setRoadmapOpen] = useState(false);

@@ -9,7 +9,6 @@ type ImportThemeRequest = components["schemas"]["ImportThemeRequest"];
 type SetThemeEngineRequest = components["schemas"]["SetThemeEngineRequest"];
 type ThemeEngineResponse = components["schemas"]["ThemeEngineResponse"];
 
-/** The theme catalog (admin Appearance page). */
 export function useThemes() {
   return useQuery({
     queryKey: themeKeys.all,
@@ -18,7 +17,7 @@ export function useThemes() {
   });
 }
 
-/** The admin kill switch (pins every viewer to the built-in default). */
+/** Admin kill switch: pins every viewer to the built-in default. */
 export function useThemeEngine() {
   return useQuery({
     queryKey: themeKeys.engine,
@@ -26,7 +25,6 @@ export function useThemeEngine() {
   });
 }
 
-/** Toggle the kill switch. */
 export function useSetThemeEngine() {
   const queryClient = useQueryClient();
   return useMutation<ThemeEngineResponse, unknown, SetThemeEngineRequest>({
@@ -38,7 +36,6 @@ export function useSetThemeEngine() {
   });
 }
 
-/** Import or replace an uploaded theme package. */
 export function useImportTheme() {
   const queryClient = useQueryClient();
   return useMutation<ThemeSummary, unknown, ImportThemeRequest>({
@@ -49,7 +46,6 @@ export function useImportTheme() {
   });
 }
 
-/** Activate one package server-wide. */
 export function useActivateTheme() {
   const queryClient = useQueryClient();
   return useMutation<void, unknown, string>({
@@ -62,7 +58,7 @@ export function useActivateTheme() {
   });
 }
 
-/** Delete an uploaded package (built-ins and the active package are refused). */
+/** The server refuses built-ins and the active package. */
 export function useDeleteTheme() {
   const queryClient = useQueryClient();
   return useMutation<void, unknown, string>({

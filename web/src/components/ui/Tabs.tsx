@@ -7,9 +7,9 @@ export interface TabItem<T extends string = string> {
   count?: number;
 }
 
-/** Tab bar — seasons, quality, settings sections (§9). Controlled; the page
- *  owns `value` and renders the content below. WAI-ARIA tabs pattern: roving
- *  tabindex, Arrow/Home/End move selection and focus together. */
+/** Controlled tab bar; the page owns `value` and renders the content below.
+ *  WAI-ARIA tabs pattern: roving tabindex, Arrow/Home/End move selection and
+ *  focus together. */
 export function Tabs<T extends string>({
   tabs,
   value,
@@ -46,7 +46,6 @@ export function Tabs<T extends string>({
     }
     event.preventDefault();
     onValueChange(ids[next]);
-    // Move focus with the selection (roving tabindex).
     tablistRef.current?.querySelectorAll<HTMLButtonElement>("[role='tab']")[next]?.focus();
   }
 

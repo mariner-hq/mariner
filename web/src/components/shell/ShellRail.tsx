@@ -8,12 +8,9 @@ import { useTheme } from "@/features/theming/hooks/use-theme";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-/** Desktop left rail — a full-height glass dock beside the top bar (it starts
- *  at the viewport top, never below the header). The brand row shares the top
- *  bar's 4rem line, the nav scrolls beneath it, and the admin entry stays
- *  pinned at the foot. `collapsed` shrinks the rail to an icon dock — the
- *  header offset and the content column follow the same width (AppShell owns
- *  the single source of truth), so all three surfaces animate in sync (11). */
+/** Desktop left rail — a full-height glass dock starting at the viewport top.
+ *  `collapsed` shrinks it to an icon dock; AppShell owns the shared width, so
+ *  the header offset and content column animate in sync. */
 export const ShellRail = memo(function ShellRail({
   isAdmin,
   collapsed,
@@ -32,10 +29,8 @@ export const ShellRail = memo(function ShellRail({
       id="shell-rail"
       className="shell-rail chrome-border fixed bottom-0 left-0 top-0 z-40 hidden flex-col border-r chrome-scrim backdrop-blur-xl transition-width duration-300 ease-out lg:flex"
     >
-      {/* Brand lockup — the rail's own header row. The mark is oversized on
-          purpose (roughly double the pre-revamp size) with a taller row so
-          the doubled mark keeps decent margins; the wordmark drops in the
-          dock, where the logo centers to line up with the icon column. */}
+      {/* Brand lockup — the rail's own header row. The mark is oversized to
+          keep decent margins in the taller row; the wordmark drops in the dock. */}
       <Link
         to="/"
         aria-label={collapsed ? strings.brand.name : undefined}

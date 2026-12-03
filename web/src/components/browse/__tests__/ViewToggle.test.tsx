@@ -29,8 +29,7 @@ describe("ViewToggle", () => {
   it("matches the toolbar's shared control height", () => {
     render(<ViewToggle label="View" value="grid" options={OPTIONS} onChange={vi.fn()} />);
 
-    // 36px box with 28px buttons — the same h-9 the sort menu and filter
-    // trigger render at, so the toolbar row does not step.
+    // 36px box with 28px buttons — matches the sort menu's h-9 so the row doesn't step.
     expect(screen.getByRole("group", { name: "View" })).toHaveClass("h-9");
     expect(screen.getByRole("button", { name: "Grid View" })).toHaveClass("h-7", "w-7");
   });

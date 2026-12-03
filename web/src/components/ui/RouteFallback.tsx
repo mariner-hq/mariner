@@ -1,8 +1,7 @@
 import { Skeleton } from "@/components/ui/Skeleton";
 import { POSTER_ASPECTS } from "@/lib/constants";
 
-/** Suspense fallback while a lazy route chunk loads.
- *  Skeletons, never spinners (design-system.md §8). */
+/** Suspense fallback while a lazy route chunk loads; skeletons, never spinners. */
 export function RouteFallback() {
   return (
     <div className="space-y-8 py-4" aria-busy="true" role="status">

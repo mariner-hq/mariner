@@ -7,8 +7,7 @@ import { strings } from "@/lib/strings";
 import type { CinemaHeroSlide } from "@/components/media/CinemaHero";
 
 /** The `simple` hero role: one static spotlight instead of the auto-advancing
- *  cinema carousel. Same data, calmer shape — selected by the theme's
- *  `data-hero` role, never by a component fork on a theme id. */
+ *  carousel, selected by the theme's `data-hero` role rather than a theme id. */
 export function SimpleHero({
   slide,
   onOpen,

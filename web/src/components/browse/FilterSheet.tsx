@@ -21,7 +21,6 @@ import {
   type FilterParams,
 } from "@/lib/browse-model";
 
-/** The filter fields the sheet can edit; each has one clause identity. */
 const LIST_FIELDS = ["kind", "genre", "content_rating"] as const;
 
 function toggleValue(values: string[], value: string): string[] {
@@ -51,7 +50,6 @@ function textValue(
   return clause && clause.value.type === "text" ? clause.value.value : "";
 }
 
-/** The per-provider score clause's editable value (provider/metric/threshold). */
 function providerScoreValue(clauses: FilterClause[]): {
   provider: string;
   metric: string;
@@ -69,7 +67,6 @@ function providerScoreValue(clauses: FilterClause[]): {
   return { ...DEFAULT_PROVIDER_SCORE, threshold: "" };
 }
 
-/** The studio/origin text filters — one clause identity each. */
 const TEXT_FIELDS = [
   {
     field: "company",
@@ -109,9 +106,8 @@ interface FilterSheetProps {
 }
 
 /**
- * Compound filter editor — a Popover of typed controls that upserts one clause
- * per field+operator. Genre options come from the viewer-scoped genre list, so
- * the picker can never offer a genre with no visible content.
+ * Filter editor popover — upserts one clause per field+operator. Genre options are
+ * viewer-scoped, so the picker never offers a genre with no visible content.
  */
 export function FilterSheet({ filters, onChange }: FilterSheetProps) {
   const clauses = filterClauses(filters);

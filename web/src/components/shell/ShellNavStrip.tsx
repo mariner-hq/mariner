@@ -6,10 +6,8 @@ import { useTheme } from "@/features/theming/hooks/use-theme";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-/** Header navigation for the `top` and `tiles` layout roles. One component,
- *  two densities — the theme's `data-nav` value picks it; no component forks
- *  on a persona or theme id. `targets: large` grows every link, not just the
- *  mobile bar. */
+/** Header navigation for the `top` and `tiles` roles: one component, two densities,
+ *  chosen from the theme's `data-nav`; `targets: large` grows every link. */
 export const ShellNavStrip = memo(function ShellNavStrip({
   variant,
   isAdmin,

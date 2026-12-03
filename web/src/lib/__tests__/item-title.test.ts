@@ -30,8 +30,8 @@ describe("episodeContextLabel", () => {
   });
 
   it("returns null unless the payload carries the whole context", () => {
-    // Only the home feed's up-next rail sets these fields; a partially-set
-    // payload must fall back to the card's own meta line, never a half label.
+    // A partially-set payload must fall back to the card's own meta line, never
+    // a half label.
     expect(episodeContextLabel({})).toBeNull();
     expect(episodeContextLabel({ show_title: "Breaking Bad" })).toBeNull();
     expect(

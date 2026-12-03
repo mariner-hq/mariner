@@ -57,7 +57,7 @@ const STATUS_VARIANTS: Record<
   cancelled: "muted",
 };
 
-/** The job's human status: the parked label beats "running" for a waiting job. */
+/** The parked label beats "running" for a waiting job. */
 function statusLabel(job: JobRow): string {
   if (job.waiting_reason != null) {
     return strings.admin.queue.waiting;
@@ -78,12 +78,10 @@ function isActive(job: JobRow): boolean {
   return job.status === "queued" || job.status === "running";
 }
 
-/** The kind's icon — downloads read as downloads even though they are jobs. */
 function kindIcon(kind: string): LucideIcon {
   return kind === "download_transcode" ? Download : ListChecks;
 }
 
-/** One progress unit in human terms (microseconds → duration, bytes → size). */
 function formatUnit(value: number, unit: string): string {
   switch (unit) {
     case "us":
@@ -135,15 +133,13 @@ function ProgressCell({ job }: { job: JobRow }) {
   );
 }
 
-/** Elapsed wall-clock for a started job (live while running). */
 function elapsed(job: JobRow): string | null {
   if (job.started_at == null) return null;
   const end = job.finished_at ?? Math.floor(Date.now() / 1000);
   return formatDuration(Math.max(0, end - job.started_at));
 }
 
-/** When it started, plus how long it ran (or has been running). The second
- *  line is explicitly labelled so it never reads as a duplicate timestamp. */
+/** The duration line is labelled so it never reads as a duplicate timestamp. */
 function TimingCell({ job }: { job: JobRow }) {
   if (job.started_at == null) {
     return <span className="text-on-surface-variant">{strings.common.none}</span>;
@@ -163,7 +159,6 @@ function TimingCell({ job }: { job: JobRow }) {
   );
 }
 
-/** One header statistic. */
 function StatCard({
   label,
   value,
@@ -272,7 +267,6 @@ function SummaryRow({
   );
 }
 
-/** The kind's display title with the subject one line beneath it. */
 function JobCell({ job }: { job: JobRow }) {
   const Icon = kindIcon(job.kind);
   const subject = job.subject;
@@ -305,7 +299,6 @@ function JobCell({ job }: { job: JobRow }) {
   );
 }
 
-/** Attempts, with interruptions called out when the process lost one. */
 function AttemptsCell({ job }: { job: JobRow }) {
   const attempts =
     job.max_attempts > 0
@@ -323,7 +316,6 @@ function AttemptsCell({ job }: { job: JobRow }) {
   );
 }
 
-/** One row of the attempt-history dialog. */
 function RunRow({ run }: { run: JobRun }) {
   const duration =
     run.finished_at == null ? null : formatDuration(Math.max(0, run.finished_at - run.started_at));
@@ -370,10 +362,8 @@ function RunRow({ run }: { run: JobRun }) {
 }
 
 /**
- * Admin job queue — every one-off job the server has run, with live totals,
- * filters, pagination, progress, cancellation, retry and attempt history.
- * Downloads enqueue here; this is the operator's view of what the server is
- * actually doing.
+ * Admin job queue: live totals, filters, progress, cancel/retry and attempt
+ * history for every one-off job the server has run. Downloads enqueue here.
  */
 export function AdminQueuePage() {
   const [status, setStatus] = useState("all");

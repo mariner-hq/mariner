@@ -10,8 +10,7 @@ import { assignDocument } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
-/** Password strength tiers (P1.3): 8 chars is the server floor, 12+ reads as
- *  strong — same thresholds as the first-run screen export. */
+/** Password strength tiers: 8 chars is the server floor, 12+ reads as strong. */
 type PasswordStrength = "none" | "weak" | "fair" | "strong";
 
 function passwordStrength(password: string): PasswordStrength {
@@ -40,8 +39,8 @@ export function RegisterPage() {
     event.preventDefault();
     try {
       await register.mutateAsync({ username, password, display_name: displayName || null });
-      // Registration only succeeds when no users exist (first-run only). A full
-      // load lets the boot payload resolve the new session's theme before paint.
+      // Registration only succeeds when no users exist (first-run); a full load resolves the new
+      // session's theme from the boot payload before paint.
       assignDocument("/setup");
     } catch {
       // error surfaced in the banner below

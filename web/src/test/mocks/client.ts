@@ -1,16 +1,8 @@
 import { vi } from "vitest";
 
 /**
- * Client mock shape and accessor.
- *
- *   const { clientRef } = vi.hoisted(() => ({ clientRef: { current: null } }));
- *   vi.mock("@/lib/client", () => {
- *     const shape = createClientMockShape();
- *     clientRef.current = shape;
- *     return { client: shape };
- *   });
- *   const mocks = createClientMocks(clientRef.current!);
- *   mocks("libraries.list.get").mockResolvedValue(apiOk([...]));
+ * Mock shape and accessor for `@/lib/client`: build the shape inside `vi.mock`,
+ * then resolve leaves by dot-path with `createClientMocks`.
  */
 
 /** Fresh vi.fn() tree — call inside vi.mock so vi.fn() runs at the right time. */
@@ -335,13 +327,11 @@ export function createClientMockShape() {
   };
 }
 
-/** The mock tree's type — mirrors the shape of `createClientMockShape()` so
- *  path lookups stay typed at the leaf. */
+/** Mirrors the shape of `createClientMockShape()` so path lookups stay typed. */
 type ClientShape = ReturnType<typeof createClientMockShape>;
 
 const pathCache = new Map<string, ReturnType<typeof vi.fn>>();
 
-/** Resolve mock functions by dot-path from the shape returned by createClientMockShape. */
 export function createClientMocks(shape: ClientShape) {
   return function resolve(path: string): ReturnType<typeof vi.fn> {
     const cached = pathCache.get(path);
@@ -358,8 +348,7 @@ export function createClientMocks(shape: ClientShape) {
   };
 }
 
-/** Resolve the mock tree from the hoisted `clientRef` used by the standard
- *  `vi.mock("@/lib/client")` block — fails loudly when the mock wasn't
+/** Resolve from the hoisted `clientRef`; fails loudly when the mock wasn't
  *  installed, so callers never need a non-null assertion. */
 export function createClientMocksFromRef(clientRef: { current: ClientShape | null }) {
   const shape = clientRef.current;

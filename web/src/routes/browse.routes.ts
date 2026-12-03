@@ -16,7 +16,6 @@ import { browseSearchDefaults, validateBrowseSearch } from "@/lib/browse-search"
 import { RECENT_SORT, DEFAULT_SORT } from "@/lib/browse-model";
 import { PEOPLE_DEFAULT_SORT } from "@/lib/people-sort";
 
-// Browsing flows (designs areas 03-06: home, library & browse, item detail, search).
 export const homeRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/",
@@ -27,9 +26,8 @@ export const libraryRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/library",
   validateSearch: (search: Record<string, unknown>) => ({
-    // Empty default = "the first library" — the page resolves libraries[0]
-    // (never a fixture id baked into the router, so the swap can't point at
-    // a library that no longer exists).
+    // Empty default = "the first library" — the page resolves libraries[0], never
+    // a fixture id baked into the router that could point at a deleted library.
     library: typeof search.library === "string" ? search.library : "",
     ...validateBrowseSearch(search, RECENT_SORT),
   }),

@@ -10,9 +10,8 @@ import {
   type ReactNode,
 } from "react";
 
-/** localStorage key for the per-browser Easy Reading preference. It is a
- *  rendering aid, not a server preference: it must apply before any network
- *  round-trip and survive the profile API being unavailable. */
+/** localStorage key for the per-browser Easy Reading flag — a rendering aid, not a
+ *  server preference: it must apply before any network round-trip. */
 export const EASY_READING_KEY = "mariner.easy-reading";
 
 interface EasyReadingValue {
@@ -21,9 +20,8 @@ interface EasyReadingValue {
   toggle: () => void;
 }
 
-/** Single owner of the Easy Reading flag: one provider so the shell toggle and
- *  the profile page switch can never disagree. The default is inert
- *  so a component rendered outside the provider (tests) never crashes. */
+/** Single owner of the flag: the shell toggle and the profile switch read one
+ *  context; the default is inert so rendering outside the provider (tests) works. */
 const EasyReadingContext = createContext<EasyReadingValue>({
   enabled: false,
   setEnabled: () => {},
@@ -39,8 +37,8 @@ function readInitial(): boolean {
   }
 }
 
-/** Owns the flag, its localStorage persistence, and the global
- *  `data-reading` attribute (so every consumer observes one value). */
+/** Owns the flag, its localStorage persistence, and the global `data-reading`
+ *  attribute so every consumer observes one value. */
 export function EasyReadingProvider({ children }: { children: ReactNode }) {
   const [enabled, setEnabledState] = useState(readInitial);
 
@@ -69,7 +67,6 @@ export function EasyReadingProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** Easy Reading state shared by the shell toggle and the profile page. */
 export function useEasyReading(): EasyReadingValue {
   return useContext(EasyReadingContext);
 }

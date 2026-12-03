@@ -12,7 +12,7 @@ interface VideoEventsParams {
   videoRef: RefObject<HTMLVideoElement | null>;
   /** Only dep that changes with the item — re-wires the listeners per item. */
   activeItemId: string;
-  /** Identity-stable mutation fn (the provider's `savePosition.mutate`). */
+  /** Identity-stable (the provider's `savePosition.mutate`), so it never re-wires. */
   persistPosition: (vars: { positionSeconds: number; durationSeconds: number }) => void;
   dispatch: MediaDispatch;
   volumeRef: RefObject<number>;
@@ -24,23 +24,19 @@ interface VideoEventsParams {
   pendingSeekRef: RefObject<number | null>;
   autoPlayRef: RefObject<boolean>;
   setNextUpVisible: (value: boolean) => void;
-  /** Runs once when playback ends with no next episode (movie / last episode).
-   *  The provider owns the profile `on_finish` routing. */
+  /** Runs once when playback ends with no next episode; the provider owns the
+   *  profile `on_finish` routing. */
   onFinished: () => void;
-  /** Party-mode optimistic seek hold: while set, the published
-   *  position stays at the held target until the element lands there (or the
-   *  hold expires) — see `PlayerProvider`'s `sendPartySeek`. */
+  /** Party-mode optimistic seek hold: while set, the published position stays at
+   *  the held target until the element lands there or the hold expires. */
   seekHoldRef: RefObject<number | null>;
   seekHoldUntilRef: RefObject<number>;
 }
 
 /**
- * Binds the <video> element's media events to the media state machine. The
- * element only exists while an item is active (it mounts with the stage), so
- * the effect re-runs per item; the handlers read values they need from refs
- * so they stay fresh. The volume/mute the element starts with are read from
- * refs (synced each render) so changing the volume slider never re-wires the
- * listeners.
+ * Binds the <video> element's media events to the media state machine; the element
+ * mounts per item so the effect re-runs per item. Volume/mute are read from refs at
+ * bind time so changing the slider never re-wires the listeners.
  */
 export function useVideoEvents({
   videoRef,
@@ -60,8 +56,8 @@ export function useVideoEvents({
   seekHoldRef,
   seekHoldUntilRef,
 }: VideoEventsParams) {
-  // Latest-value ref (assigned during render, like the provider) so a
-  // preference change never re-wires the media listeners.
+  // Latest-value ref (assigned during render, like the provider) so a preference
+  // change never re-wires the media listeners.
   const onFinishedRef = useRef(onFinished);
   onFinishedRef.current = onFinished;
 
@@ -79,20 +75,16 @@ export function useVideoEvents({
       const contentPosition = video.currentTime + liveRef.current.startSeconds;
       const hold = seekHoldRef.current;
       if (hold != null && Math.abs(contentPosition - hold) > PARTY_SEEK_LAND_BAND_SECONDS) {
-        // A party far-seek is in flight: the server is re-minting/transcoding
-        // the new window and the element hasn't moved yet — keep the scrubber
-        // at the click target instead of letting the old playhead's timeupdate
-        // drag it back (the transport snaps the element when the window is
-        // ready; the hold ends when it lands or expires).
+        // A party far-seek is in flight: the server is re-minting the new window and
+        // the element hasn't moved, so keep the scrubber at the click target instead
+        // of letting the old playhead drag it back.
         if (performance.now() < seekHoldUntilRef.current) {
           dispatch({ type: "position", position: hold });
           return;
         }
-        // The hold expired without landing (the seek was declined, failed, or
-        // superseded by another member's seek) — resume live tracking.
+        // The hold expired without landing — resume live tracking.
         seekHoldRef.current = null;
       } else if (hold != null) {
-        // The element landed at (or within the band of) the target.
         seekHoldRef.current = null;
       }
       dispatch({ type: "position", position: contentPosition });
@@ -101,8 +93,7 @@ export function useVideoEvents({
       const d = video.duration;
       if (Number.isFinite(d) && d > 0) {
         liveRef.current.mediaWindowEnd = d;
-        // No probed total (direct play, or an unprobed item) → the real
-        // duration comes from the element itself.
+        // No probed total (direct play, or an unprobed item) → the element's duration wins.
         if (totalDurationRef.current <= 0) {
           totalDurationRef.current = d;
           dispatch({ type: "duration", duration: liveRef.current.startSeconds + d });
@@ -121,9 +112,8 @@ export function useVideoEvents({
     const onSeeked = () => dispatch({ type: "ready" });
     const onCanPlay = () => {
       dispatch({ type: "ready" });
-      // Direct play and remux: apply the resume position once metadata is
-      // here (HLS sessions already start at the right place) and start
-      // playback.
+      // Direct play/remux apply the resume position once metadata is here (HLS
+      // already starts at the right place), then start playback.
       if (modeRef.current === "direct" || modeRef.current === "remux") {
         if (pendingSeekRef.current != null) {
           video.currentTime = pendingSeekRef.current;
@@ -151,9 +141,8 @@ export function useVideoEvents({
         });
       }
       setNextUpVisible(Boolean(liveRef.current.nextUp));
-      // Only route to a finish action once the up-next lookup has settled —
-      // `nextUp === null` while the query is still in flight is not "no next
-      // episode".
+      // Only finish once the up-next lookup has settled — `nextUp === null` mid-flight
+      // is not "no next episode".
       if (liveRef.current.nextUpFetched && !liveRef.current.nextUp) onFinishedRef.current();
     };
     const onError = () => dispatch({ type: "error", message: strings.player.streamError });

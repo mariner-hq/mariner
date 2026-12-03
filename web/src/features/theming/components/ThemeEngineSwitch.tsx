@@ -3,8 +3,7 @@ import { useSetThemeEngine, useThemeEngine } from "@/features/theming/hooks/use-
 import { reloadDocument } from "@/lib/navigation";
 import { strings } from "@/lib/strings";
 
-/** Admin kill switch: off pins every viewer to the built-in default and
- *  ignores persona/user packages. */
+/** Admin kill switch: off pins every viewer to the built-in default and ignores packages. */
 export function ThemeEngineSwitch() {
   const engine = useThemeEngine();
   const setEngine = useSetThemeEngine();

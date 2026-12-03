@@ -411,8 +411,8 @@ describe("built-in contrast", () => {
           `${pkg.id}: ${fg} on ${bg}`,
         ).toBeGreaterThanOrEqual(4.5);
       }
-      // Non-text control boundaries need 3:1; alpha and art overlays are out of
-      // scope, but the resting input border must stay visible on light packs.
+      // Non-text control boundaries need 3:1; the resting input border must stay
+      // visible on light packs (alpha and art overlays are out of scope).
       if (tokens["color-scheme"] === "light") {
         const input = tokens.input;
         const surface = tokens.surface;

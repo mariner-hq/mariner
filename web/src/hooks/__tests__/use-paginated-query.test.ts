@@ -33,9 +33,8 @@ describe("usePaginatedQuery", () => {
     act(() => result.current.loadMore());
     await waitFor(() => expect(result.current.items).toEqual(["a", "b", "c", "d"]));
 
-    // A refetch (window focus after the staleTime, retries) hands
-    // `query.data` a new reference — the append effect must not re-append
-    // the already-loaded page.
+    // A refetch (window focus after the staleTime, retries) hands `query.data`
+    // a new reference — the append effect must not re-append the loaded page.
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: [...KEY, 2] });
     });
@@ -43,10 +42,8 @@ describe("usePaginatedQuery", () => {
     expect(result.current.items).toEqual(["a", "b", "c", "d"]);
   });
 
-  // Issue 11: a remount with a warm cache must render the cached items on the
-  // FIRST render — not a frame of empty state (the page's loading gate keys on
-  // the query status, which resolves instantly from cache, so an unseeded
-  // accumulator flashes the empty grid before the merge effect fills it).
+  // A warm-cache remount must render the cached items on the FIRST render, or the
+  // loading gate flashes an empty grid before the merge effect fills it.
   it("seeds the accumulator from cached page 0 so a remount skips the empty flash", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) =>
@@ -56,9 +53,8 @@ describe("usePaginatedQuery", () => {
       Promise.resolve(
         offset === 0 ? { items: ["a", "b"], total: 2, offset, limit: 2 } : { items: ["c", "d"], total: 4, offset, limit: 2 },
       );
-    // A `use*` name so react-hooks/rules-of-hooks accepts the hook call (a
-    // plain lowercase function calling a hook is flagged); the same instance
-    // is mounted twice to prove the warm-cache remount path.
+    // A `use*` name so react-hooks/rules-of-hooks accepts the call; mounted
+    // twice to prove the warm-cache remount path.
     const usePage = () =>
       usePaginatedQuery<string>({
         queryKey: KEY,
@@ -71,8 +67,8 @@ describe("usePaginatedQuery", () => {
     await waitFor(() => expect(first.result.current.items).toEqual(["a", "b"]));
     first.unmount();
 
-    // Remount with the same key — cache is warm. `items` must be populated
-    // synchronously (no await, no act): the lazy initializer reads the cache.
+    // Remount with the same key — the lazy initializer must read the warm cache
+    // synchronously (no await, no act).
     const second = renderHook(usePage, { wrapper });
     expect(second.result.current.items).toEqual(["a", "b"]);
     expect(second.result.current.isLoading).toBe(false);
@@ -102,8 +98,7 @@ describe("usePaginatedQuery", () => {
 
     await waitFor(() => expect(result.current.items).toEqual(["a", "b"]));
 
-    // An item was added to the collection elsewhere — page 0's refetch is
-    // the fresh truth and must replace the stale list, not be discarded.
+    // Page 0's refetch is the fresh truth and must replace the stale list.
     items = ["a", "b", "x"];
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: [...KEY, 0] });
