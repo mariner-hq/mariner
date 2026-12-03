@@ -1,7 +1,4 @@
 //! Database lifecycle: pool creation, migration application.
-//!
-//! On startup the binary calls `init_pool` with the path from `Config`,
-//! which opens/creates the SQLite file and applies pending migrations.
 
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -13,20 +10,16 @@ use tracing::warn;
 #[cfg(test)]
 use crate::{ArtistId, LibraryId, models};
 
-/// Migrations embedded at compile time. The path is relative to the crate
-/// root (`crates/mariner/`), so `../../migrations` reaches the workspace-root
-/// `migrations/` directory.
+/// Embedded at compile time; the path is relative to the crate root, so
+/// `../../migrations` reaches the workspace-root `migrations/` directory.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
-/// Errors that can occur during database initialization.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum DbError {
-    /// The pool could not be created (filesystem issue, bad path, etc.).
     #[error("failed to create database pool: {0}")]
     PoolError(#[from] sqlx::Error),
 
-    /// One or more migrations failed to apply.
     #[error("migration failed: {0}")]
     MigrationError(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
@@ -35,20 +28,15 @@ pub enum DbError {
 ///
 /// The pool is a **read** budget: every write goes through the single-writer
 /// `WriteActor`, which owns its own connection. A small pool bounds per-thread
-/// SQLite page caches and glibc allocator arena growth, but it only stays
-/// healthy if request-level read fan-out respects it — services must never
-/// issue more than two concurrent pool queries per request.
+/// SQLite page caches and allocator growth, but only stays healthy if services
+/// issue at most two concurrent pool queries per request.
 #[derive(Debug, Clone)]
 pub struct PoolConfig {
-    /// Upper bound on simultaneously checked-out read connections.
     pub max_connections: u32,
-    /// Connections kept warm. `0` lets the pool shrink to nothing when idle.
+    /// `0` lets the pool shrink to nothing when idle.
     pub min_connections: u32,
-    /// How long an idle connection is kept before it is closed.
     pub idle_timeout: Duration,
-    /// How long a caller waits for a connection before failing.
     pub acquire_timeout: Duration,
-    /// Log a warning when an acquire takes longer than this.
     pub slow_acquire_threshold: Duration,
 }
 
@@ -76,16 +64,12 @@ impl PoolConfig {
     }
 }
 
-/// Open (or create) the SQLite database at `path` and apply all pending
-/// migrations from the `migrations/` directory.
-///
-/// The returned pool is ready for querying — callers should hold it for
-/// the lifetime of the application (or pass it via Axum state).
+/// Open (or create) the database at `path` and apply all pending migrations.
+/// Callers hold the returned pool for the lifetime of the application.
 pub async fn init_pool(path: &Path) -> Result<SqlitePool, DbError> {
     init_pool_with(path, &PoolConfig::default()).await
 }
 
-/// [`init_pool`] with an explicit [`PoolConfig`].
 pub async fn init_pool_with(path: &Path, config: &PoolConfig) -> Result<SqlitePool, DbError> {
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent)
@@ -111,23 +95,14 @@ pub async fn init_pool_with(path: &Path, config: &PoolConfig) -> Result<SqlitePo
     Ok(pool)
 }
 
-/// Open (or create) the activity-feed / events SQLite database.
+/// Open (or create) the activity-feed database.
 ///
-/// This is a standalone database with no migrations — `init_event_pool` is
-/// the schema source of truth for its single `activity_feed` table and runs
-/// idempotently: it creates the table on fresh files and upgrades
-/// pre-existing files in place. It lives in its own file (`events.db`) so
-/// the most frequent writer in the system does not contend with the main
-/// database.
-///
-/// New `activity_feed` columns MUST be added here — in the `CREATE TABLE`
-/// (fresh files) AND in the guarded `ALTER TABLE` below (pre-existing
-/// files). sqlx migrations never run against this database, so a migration
-/// alone is not enough (regression 2026-08-17: `user_id` was added by
-/// migration only and existing `events.db` files 500'd with
-/// "no such column: user_id").
-///
-/// See `docs/plans/write-actor.md` §7 for rationale.
+/// It lives in its own file (`events.db`) so the most frequent writer in the
+/// system does not contend with the main database, and no sqlx migration ever
+/// runs against it — this function is the schema source of truth and must be
+/// idempotent. New `activity_feed` columns therefore belong in BOTH the
+/// `CREATE TABLE` and the guarded `ALTER TABLE` below, or existing files 500
+/// with "no such column".
 pub async fn init_event_pool(path: &Path) -> Result<SqlitePool, DbError> {
     init_event_pool_with(
         path,
@@ -174,9 +149,8 @@ pub async fn init_event_pool_with(path: &Path, config: &PoolConfig) -> Result<Sq
     .await
     .map_err(DbError::PoolError)?;
 
-    // Pre-existing events.db files predate per-user feed scoping and lack
-    // `user_id`; `CREATE TABLE IF NOT EXISTS` is a no-op for them and SQLite
-    // has no `ADD COLUMN IF NOT EXISTS` — upgrade conditionally.
+    // Pre-existing events.db files predate per-user scoping and lack `user_id`;
+    // SQLite has no `ADD COLUMN IF NOT EXISTS`, so upgrade conditionally.
     let user_id_exists: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM pragma_table_info('activity_feed') WHERE name = 'user_id'",
     )
@@ -190,8 +164,8 @@ pub async fn init_event_pool_with(path: &Path, config: &PoolConfig) -> Result<Sq
             .map_err(DbError::PoolError)?;
     }
 
-    // The migration declares this index but never runs against events.db;
-    // without it the hourly prune and the newest-first list full-scan.
+    // The migration declares this index but never runs here; without it the
+    // hourly prune and the newest-first list full-scan.
     sqlx::query(
         "CREATE INDEX IF NOT EXISTS idx_activity_feed_created_at ON activity_feed(created_at)",
     )
@@ -207,8 +181,8 @@ async fn run_migrations(pool: &SqlitePool) -> Result<(), DbError> {
     match MIGRATOR.run(pool).await {
         Ok(()) => Ok(()),
         Err(e) => {
-            // A checksum mismatch means the schema was rewritten in place; pre-alpha
-            // has no deployed databases, so the fix is to delete and recreate.
+            // A checksum mismatch means the schema was rewritten in place; with no
+            // deployed databases the fix is to delete and recreate.
             if let sqlx::migrate::MigrateError::VersionMismatch(_) = &e {
                 warn!(
                     "migration checksum mismatch — the schema was rewritten in place. \
@@ -263,13 +237,11 @@ mod tests {
             .expect("count libraries");
         assert_eq!(count, 0, "fresh database should have zero libraries");
 
-        // Verify TV-show tables were created and are queryable.
         let shows = models::tv_show::find_by_library_id(&pool, LibraryId::new())
             .await
             .expect("tv_shows table exists and is queryable");
         assert!(shows.is_empty(), "no shows in fresh database");
 
-        // Verify artist/album tables were created and are queryable.
         let artist = models::artist::find_by_name(&pool, "nonexistent")
             .await
             .expect("artists table exists and is queryable");
@@ -328,7 +300,7 @@ mod tests {
         let pool1 = init_pool(&db_path).await.expect("first init_pool");
         pool1.close().await;
 
-        // Second call against the same file: should succeed (migrations already applied).
+        // Second call against the same file: migrations are already applied.
         let pool2 = init_pool(&db_path).await.expect("second init_pool");
 
         let count = models::library::count(&pool2)
@@ -354,9 +326,8 @@ mod tests {
             .expect("activity_feed count");
         assert_eq!(count, 0, "fresh events DB should have zero feed entries");
 
-        // Per-user scoping column exists on fresh files (regression guard:
-        // `user_id` was once added by migration only, which never runs
-        // against events.db).
+        // Per-user scoping column exists on fresh files (regression guard: it must
+        // not be reachable via migration only, which never runs here).
         let user_id = crate::UserId::new();
         let scoped = crate::models::activity_feed::count(&pool, Some(&user_id))
             .await
@@ -409,12 +380,8 @@ mod tests {
         pool.close().await;
     }
 
-    // ── Cross-table integration test ──────────────────────────────────────────
-    //
-    // This test spans four tables (libraries, media_items, media_metadata,
-    // metadata_overrides) and validates the "no silent overwrite" contract.
-    // It lives here (the binary crate, not core's models/) as an explicit
-    // exception to both "tests in model files" and "db.rs lifecycle-only".
+    // Cross-table integration test: four tables, validating the "no silent
+    // overwrite" contract.
     #[tokio::test]
     async fn metadata_override_does_not_destroy_provider_values() {
         let db = crate::test_support::test_db().await;
@@ -434,14 +401,12 @@ mod tests {
             crate::test_support::seed_metadata_override(&handle, &item.id, "title", "Edited Title")
                 .await;
 
-        // Verify the original provider value is still intact.
         let meta = models::media_metadata::find_by_media_item_id(&pool, item.id.clone())
             .await
             .expect("query original metadata");
 
         assert_eq!(meta.title, "Original Title");
 
-        // Verify the override exists.
         let overrides = models::metadata_override::find_by_media_item_id(&pool, item.id)
             .await
             .expect("query overrides");
@@ -451,12 +416,8 @@ mod tests {
         assert_eq!(overrides[0].override_value, "Edited Title");
     }
 
-    // ── TV hierarchy integration test ─────────────────────────────────────────
-    //
-    // Validates the full 4-table chain: libraries → tv_shows → tv_seasons →
-    // media_items (with season_id/episode_number populated). Catches regressions
-    // where a migration breaks the FK graph or a future task drops the partial
-    // unique index.
+    // Full 4-table chain: libraries → tv_shows → tv_seasons → media_items, plus
+    // the FK RESTRICT that stops a show being deleted while seasons exist.
     #[tokio::test]
     async fn tv_hierarchy_chain_round_trips() {
         let db = crate::test_support::test_db().await;

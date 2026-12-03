@@ -1,19 +1,16 @@
-//! Subtitle format enum and pure format helpers.
-//!
-//! These are shared by the probe/write path (db) and the ffmpeg layer (media),
-//! so they live in the interchange tier with the other pure helpers.
+//! Subtitle format enum and pure format helpers, shared by the probe/write path
+//! and the ffmpeg layer so they live in the interchange tier.
 
 /// Normalized subtitle format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubtitleFormat {
     /// SubRip (and `mov_text`) — convertible to WebVTT.
     Srt,
-    /// Advanced SubStation Alpha (`ass`/`ssa`) — convertible to WebVTT
-    /// (styling is lossy).
+    /// Advanced SubStation Alpha (`ass`/`ssa`) — convertible to WebVTT, lossily.
     Ass,
     /// WebVTT — servable as-is.
     Vtt,
-    /// Anything else (e.g. `hdmv_pgs_subtitle` bitmap subs) — listed but not
+    /// Anything else (bitmap subs like `hdmv_pgs_subtitle`) — listed but not
     /// servable as WebVTT.
     Unsupported,
 }
@@ -21,8 +18,8 @@ pub enum SubtitleFormat {
 /// Map an ffprobe subtitle codec name to its normalized format.
 pub fn format_from_codec(codec: &str) -> SubtitleFormat {
     match codec.to_lowercase().as_str() {
-        // "subrip" is SRT; "mov_text" is the MP4 text codec — both convert
-        // to WebVTT via the SRT path.
+        // "subrip" is SRT and "mov_text" is the MP4 text codec; both convert via
+        // the SRT path.
         "subrip" | "mov_text" => SubtitleFormat::Srt,
         "ass" | "ssa" => SubtitleFormat::Ass,
         "webvtt" => SubtitleFormat::Vtt,
@@ -40,10 +37,8 @@ pub fn format_from_extension(ext: &str) -> SubtitleFormat {
     }
 }
 
-/// Parse a `subtitles.format` column value back into a format.
-///
-/// The column stores normalized names ("srt"/"ass"/"vtt") for known formats
-/// and the raw codec for unsupported ones — anything unrecognized is
+/// Parse a `subtitles.format` value: known formats store normalized names and
+/// unsupported ones the raw codec. Anything unrecognized maps to
 /// [`SubtitleFormat::Unsupported`].
 pub fn format_from_string(s: &str) -> SubtitleFormat {
     match s.to_lowercase().as_str() {
@@ -54,10 +49,8 @@ pub fn format_from_string(s: &str) -> SubtitleFormat {
     }
 }
 
-/// The label stored in the `subtitles.format` column.
-///
-/// Known formats store their normalized name; unsupported formats store the
-/// raw codec (so the list response tells the client what it is).
+/// The label stored in `subtitles.format`: known formats use their normalized
+/// name, unsupported ones the raw codec so clients can see what it is.
 pub fn format_label(format: SubtitleFormat, raw: Option<&str>) -> String {
     match format {
         SubtitleFormat::Srt => "srt".to_owned(),
@@ -77,9 +70,9 @@ pub fn native_extension(format: SubtitleFormat) -> Option<&'static str> {
     }
 }
 
-/// Normalize a user-supplied language (an ISO 639 code or a common English
-/// name) to a lowercase ISO 639-1 two-letter code, e.g. `"Arabic"` / `"ara"` /
-/// `"AR"` → `"ar"`. Returns `None` for anything unrecognized (never guessed).
+/// Normalize a user-supplied language (an ISO 639 code or common English name)
+/// to a lowercase ISO 639-1 code, e.g. `"Arabic"`/`"ara"`/`"AR"` → `"ar"`.
+/// Unknown input returns `None` — never a guess.
 pub fn normalize_language(input: &str) -> Option<String> {
     let s = input.trim().to_lowercase();
     if s.len() == 2 && ISO_639_1_CODES.contains(&s.as_str()) {
@@ -94,7 +87,7 @@ pub fn normalize_language(input: &str) -> Option<String> {
     None
 }
 
-/// ISO 639-1 alpha-2 codes (the full 184-entry standard set). Shared with the
+/// ISO 639-1 alpha-2 codes (the full standard set), shared with the
 /// sidecar/stream language parser in `mariner-media`.
 pub const ISO_639_1_CODES: &[&str] = &[
     "aa", "ab", "ae", "af", "ak", "am", "an", "ar", "as", "av", "ay", "az", "ba", "be", "bg", "bh",
@@ -111,8 +104,8 @@ pub const ISO_639_1_CODES: &[&str] = &[
     "wa", "wo", "xh", "yi", "yo", "za", "zh", "zu",
 ];
 
-/// Common ISO 639-2/3 → ISO 639-1 mappings (the spellings seen in filenames
-/// and provider payloads).
+/// ISO 639-2/3 → ISO 639-1 mappings, the spellings seen in filenames and
+/// provider payloads.
 const THREE_TO_TWO: &[(&str, &str)] = &[
     ("ara", "ar"),
     ("chi", "zh"),

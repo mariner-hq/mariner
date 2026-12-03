@@ -5,8 +5,8 @@ mod repo;
 
 pub use model::*;
 
-// Repo functions are crate-internal: re-exported `pub` in production
-// builds and `pub` under the `test-utils` feature for cross-crate tests.
+// Repo functions are pub in production and pub under `test-utils` for
+// cross-crate tests.
 pub use repo::*;
 
 #[cfg(test)]

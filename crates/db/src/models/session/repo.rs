@@ -7,9 +7,8 @@ use crate::{DeviceId, ProfileId, SessionId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
-/// Insert a new session. The token must be unique (UNIQUE in the table).
-/// New sessions never carry a PIN override — the column defaults
-/// to NULL and is only set by [`activate_pin_override`].
+/// Insert a session; the token must be unique. New sessions never carry a PIN
+/// override — only [`activate_pin_override`] sets it.
 pub async fn insert(
     write_actor: &WriteActorHandle,
     new: &NewSession,
@@ -54,8 +53,8 @@ pub async fn insert(
     })
 }
 
-/// Find a session by its token. Returns `Ok(None)` if the session does not
-/// exist or has expired — callers should treat both cases the same way.
+/// The session for a token, excluding expired ones — callers treat unknown and
+/// expired alike.
 pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<Session>, ModelError> {
     sqlx::query_as::<_, SessionRow>(
         "SELECT id, token, user_id, device_id, last_seen_at, created_at, expires_at, \
@@ -69,11 +68,10 @@ pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<Sess
     .map(|opt| opt.map(|r| r.into()))
 }
 
-/// Every session row with its owning user's name, newest first.
+/// Every session with its user's name, newest first.
 ///
-/// Admin device list: expired rows are included so the UI can badge them
-/// (revoking an expired row is an idempotent no-op). The raw token is
-/// selected for the `is_current` cookie comparison but never serialized.
+/// Expired rows are included so the admin list can badge them; the raw token is
+/// selected for the `is_current` comparison but never serialized.
 pub async fn list_all(pool: &SqlitePool) -> Result<Vec<SessionWithUser>, ModelError> {
     sqlx::query_as::<_, SessionWithUser>(
         "SELECT s.id, s.token, s.user_id, u.username, u.display_name, \
@@ -89,8 +87,8 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<SessionWithUser>, ModelEr
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Every session belonging to one user, newest first. Expired rows are
-/// included so the owner's device list can badge them.
+/// One user's sessions, newest first; expired rows included so the owner's
+/// device list can badge them.
 pub async fn list_for_user(
     pool: &SqlitePool,
     user_id: UserId,
@@ -111,7 +109,7 @@ pub async fn list_for_user(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find a session by its opaque id (the admin revoke path).
+/// The session with this opaque id — the admin revoke path.
 pub async fn find_by_id(pool: &SqlitePool, id: SessionId) -> Result<Option<Session>, ModelError> {
     sqlx::query_as::<_, SessionRow>(
         "SELECT id, token, user_id, device_id, last_seen_at, created_at, expires_at, \
@@ -125,10 +123,9 @@ pub async fn find_by_id(pool: &SqlitePool, id: SessionId) -> Result<Option<Sessi
     .map(|opt| opt.map(Into::into))
 }
 
-/// A validated session JOINed with the user row and profile the middleware
-/// needs — the single-lookup hot path for every authenticated request.
-/// `password_hash` and PIN state are deliberately excluded (see
-/// `AuthService::validate_session`).
+/// The validated session joined with its user and profile — the single-lookup
+/// hot path for every authenticated request. `password_hash` and PIN state are
+/// deliberately excluded.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ValidatedSessionRow {
     pub id: UserId,
@@ -151,9 +148,8 @@ pub struct ValidatedSessionRow {
     pub last_seen_at: i64,
 }
 
-/// Find the session's user and profile by bearer token (single JOIN),
-/// excluding expired sessions. `Ok(None)` when the token is unknown or
-/// expired — callers treat both as invalid credentials.
+/// The user and profile for a bearer token, excluding expired sessions;
+/// `Ok(None)` means invalid credentials.
 pub async fn find_valid_with_user(
     pool: &SqlitePool,
     token: &str,
@@ -180,8 +176,7 @@ pub async fn find_valid_with_user(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Delete a session by its opaque id. Idempotent — returns `Ok()` even if
-/// the session did not exist.
+/// Delete a session by id. Idempotent.
 pub async fn delete_by_id(write_actor: &WriteActorHandle, id: SessionId) -> Result<(), ModelError> {
     let (tx, rx) = oneshot::channel();
     write_actor
@@ -199,7 +194,6 @@ pub async fn delete_by_id(write_actor: &WriteActorHandle, id: SessionId) -> Resu
     Ok(())
 }
 
-/// Count non-expired sessions (across all users).
 pub async fn count_active(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM sessions WHERE expires_at > unixepoch()")
@@ -209,12 +203,9 @@ pub async fn count_active(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
-/// Activate the session-scoped PIN override: `pin_override_expires_at`
-/// is set to the session's own `expires_at`, so the override lasts for the
-/// remainder of the session and dies with it.
-///
-/// Returns the override expiry timestamp, or `InvalidCredentials` when the
-/// session is missing or already expired.
+/// Set `pin_override_expires_at` to the session's own `expires_at`, so the
+/// override lasts the remainder of the session and dies with it. Returns
+/// `InvalidCredentials` when the session is missing or already expired.
 pub async fn activate_pin_override(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -237,8 +228,7 @@ pub async fn activate_pin_override(
         return Err(ModelError::InvalidCredentials);
     }
 
-    // Read back the updated row — the actor returns rows_affected, not the
-    // new `pin_override_expires_at` value.
+    // Read back the row — the actor returns rows affected, not the new value.
     let session = find_by_token(pool, token)
         .await?
         .ok_or(ModelError::InvalidCredentials)?;
@@ -247,8 +237,7 @@ pub async fn activate_pin_override(
         .ok_or(ModelError::InvalidCredentials)
 }
 
-/// Delete a session by token. Idempotent — returns `Ok()` even if the
-/// session did not exist.
+/// Delete a session by token. Idempotent.
 pub async fn delete(write_actor: &WriteActorHandle, token: &str) -> Result<(), ModelError> {
     let (tx, rx) = oneshot::channel();
     write_actor
@@ -266,7 +255,7 @@ pub async fn delete(write_actor: &WriteActorHandle, token: &str) -> Result<(), M
     Ok(())
 }
 
-/// Delete all expired sessions. Returns the number of rows removed.
+/// Delete all expired sessions; returns rows removed.
 pub async fn delete_expired(write_actor: &WriteActorHandle) -> Result<u64, ModelError> {
     let (tx, rx) = oneshot::channel();
     write_actor
@@ -278,8 +267,8 @@ pub async fn delete_expired(write_actor: &WriteActorHandle) -> Result<u64, Model
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Revoke every session except the one bearing `keep_token` (the caller's
-/// own device survives a mass sign-out). Returns the number of rows removed.
+/// Revoke every session except the one bearing `keep_token`, so the caller's own
+/// device survives a mass sign-out.
 pub async fn delete_all_except(
     write_actor: &WriteActorHandle,
     keep_token: &str,
@@ -297,8 +286,8 @@ pub async fn delete_all_except(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Revoke one user's sessions except the one bearing `keep_token` — scoped to
-/// that account, so a self-service password change never touches anyone else.
+/// Revoke one user's sessions except the one bearing `keep_token`, so a
+/// self-service password change never touches anyone else.
 pub async fn delete_for_user_except(
     write_actor: &WriteActorHandle,
     user_id: UserId,
@@ -318,8 +307,7 @@ pub async fn delete_for_user_except(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Delete all sessions for a given user (e.g. on password change or account
-/// deletion). Returns the number of rows removed.
+/// Delete all sessions for a user; returns rows removed.
 pub async fn delete_by_user(
     write_actor: &WriteActorHandle,
     user_id: UserId,
@@ -339,7 +327,7 @@ pub async fn delete_by_user(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Link a session to its device — set once immediately after insert.
+/// Link a session to its device — set once, right after insert.
 pub async fn set_device(
     write_actor: &WriteActorHandle,
     id: &SessionId,
@@ -359,8 +347,8 @@ pub async fn set_device(
     Ok(())
 }
 
-/// Bump a session's `last_seen_at`. The middleware calls this only when the
-/// stored value is stale, so the write lane stays quiet.
+/// Bump `last_seen_at`. The middleware only calls this when the stored value is
+/// stale, so the write lane stays quiet.
 pub async fn touch(
     write_actor: &WriteActorHandle,
     id: &SessionId,

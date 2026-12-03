@@ -1,10 +1,8 @@
 use super::*;
 
-/// Seed a user with sensible defaults.
-///
-/// `display_name` defaults to `username`. `password_hash` is a hardcoded PHC
-/// hash for the string "password" (only meaningful for Argon2id verification
-/// tests — most tests treat the hash as an opaque blob).
+/// `display_name` defaults to `username`. `password_hash` is a hardcoded PHC hash
+/// for the string "password" — only meaningful for Argon2id verification tests;
+/// most tests treat it as an opaque blob.
 pub async fn seed_user(
     handle: &crate::write_actor::WriteActorHandle,
     username: &str,
@@ -27,10 +25,7 @@ pub async fn seed_user(
     .expect("seed_user: insert must succeed")
 }
 
-/// Seed an authentication session for a user.
-///
-/// `token` defaults to a fresh UUID v4 string. `created_at` defaults to
-/// `now_secs`. `expires_at` defaults to `created_at + 86400` (24 hours).
+/// A fresh UUID v4 token, expiring 24 hours from now.
 pub async fn seed_session(
     handle: &crate::write_actor::WriteActorHandle,
     user_id: &UserId,
@@ -76,10 +71,7 @@ pub async fn seed_device(
     .expect("seed_device: insert must succeed")
 }
 
-/// Seed a library-scoped share token.
-///
-/// `token` defaults to a fresh UUID v4 string. `expires_at` and `revoked_at`
-/// default to `None`.
+/// A fresh token; `expires_at` and `revoked_at` default to `None`.
 pub async fn seed_share_token_library(
     handle: &crate::write_actor::WriteActorHandle,
     library_id: &LibraryId,
@@ -102,10 +94,7 @@ pub async fn seed_share_token_library(
     .expect("seed_share_token_library: insert must succeed")
 }
 
-/// Seed an item-scoped share token.
-///
-/// `token` defaults to a fresh UUID v4 string. `expires_at` and `revoked_at`
-/// default to `None`.
+/// A fresh token; `expires_at` and `revoked_at` default to `None`.
 pub async fn seed_share_token_item(
     handle: &crate::write_actor::WriteActorHandle,
     item_id: &ItemId,
@@ -128,7 +117,7 @@ pub async fn seed_share_token_item(
     .expect("seed_share_token_item: insert must succeed")
 }
 
-/// Seed a server-scoped share token (grants every library).
+/// Server scope grants every library.
 pub async fn seed_share_token_server(
     handle: &crate::write_actor::WriteActorHandle,
     created_by: &UserId,

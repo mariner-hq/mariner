@@ -1,11 +1,8 @@
-//! Data types for smart playlists; the repository lives in the sibling [`repo`]
-//! module.
+//! Data types for smart playlists.
 //!
-//! A smart playlist is a saved [`BrowseQuery`](crate::models::browse_query):
-//! a name, a filtered subtree (the shared `FilterNode` vocabulary), and an
-//! ordered sort-key list. It is evaluated against the current DB state on every
-//! read (never materialized) through the same engine every live listing uses,
-//! so a playlist can express everything a live browse can.
+//! A smart playlist is a saved [`BrowseQuery`](crate::models::browse_query): a
+//! name, a filtered subtree and a sort-key list, evaluated on every read by the
+//! same engine a live browse uses.
 
 use crate::models::browse_query::{FilterNode, SortKeys};
 use crate::models::error::ModelError;
@@ -21,23 +18,17 @@ pub struct SmartPlaylist {
     pub name: String,
     /// The saved filter tree, or `None` for a match-everything playlist.
     ///
-    /// The column stores the JSON text and `json_valid(rules)` is enforced at
-    /// the schema level; `sqlx` decodes it to a typed [`FilterNode`] here, so
-    /// readers never re-parse the stored blob.
+    /// `json_valid(rules)` is enforced at the schema level and `sqlx` decodes
+    /// the stored JSON to a typed [`FilterNode`] here, so readers never re-parse.
     pub rules: Json<Option<FilterNode>>,
-    /// Ordered sort keys, decoded from the canonical token list at the DB
-    /// boundary; `None` means the engine default (title ascending).
+    /// `None` means the engine default (title ascending).
     pub sorts: Option<SortKeys>,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
-/// Fields needed to create a new smart playlist row.
-///
-/// Fields are private and the only construction path is
-/// [`NewSmartPlaylist::builder`], which requires the non-optional fields and
-/// rejects an empty `name`. `rules` absent means a match-everything playlist.
-/// The repository layer reads fields through the `pub` accessors below.
+/// Fields are private; [`NewSmartPlaylist::builder`] is the only construction
+/// path. `rules` absent means a match-everything playlist.
 #[derive(Debug, Clone)]
 pub struct NewSmartPlaylist {
     owner_user_id: UserId,
@@ -54,7 +45,6 @@ impl NewSmartPlaylist {
         NewSmartPlaylistBuilder::default()
     }
 
-    // Accessors used by the repository layer when binding INSERT parameters.
     pub fn owner_user_id(&self) -> UserId {
         self.owner_user_id.clone()
     }

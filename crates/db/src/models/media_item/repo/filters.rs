@@ -1,14 +1,8 @@
-//! MediaItem repository — filters.
-
 use super::*;
 
-/// Push a grant filter for the given table alias:
-/// `AND {alias}.library_id IN (…)`. Pushes nothing for `None` (admins) and
-/// `AND {alias}.library_id IN (SELECT 1 WHERE 0)` for an empty grant set (a
-/// standard user with no grants sees nothing).
-///
-/// Shared by every cross-library content query (search/genre/person) so the
-/// grant filter is applied once, consistently.
+/// Push `AND {alias}.library_id IN (…)`; nothing for `None` (admins) and
+/// `IN (SELECT 1 WHERE 0)` for an empty grant set (a user with no grants sees
+/// nothing). Shared by every cross-library content query.
 pub fn push_library_filter(
     builder: &mut QueryBuilder<Sqlite>,
     allowed: Option<&[LibraryId]>,
@@ -22,8 +16,8 @@ pub fn push_library_filter(
     builder.push(")");
 }
 
-/// Push `?, ?, …` (or `SELECT 1 WHERE 0` for the empty set) — the id-list
-/// body shared by [`push_library_filter`] and [`push_show_library_filter`].
+/// Push `?, ?, …` (or `SELECT 1 WHERE 0` for the empty set) — the id-list body
+/// shared by the library filters.
 pub fn push_id_list(builder: &mut QueryBuilder<Sqlite>, ids: &[LibraryId]) {
     if ids.is_empty() {
         builder.push("SELECT 1 WHERE 0");
@@ -37,9 +31,8 @@ pub fn push_id_list(builder: &mut QueryBuilder<Sqlite>, ids: &[LibraryId]) {
     }
 }
 
-/// Push a grant filter for a TV-show query: `AND ts.library_id IN (…)`
-/// — `tv_shows` carries its `library_id` directly, so a show is visible when
-/// its own library is granted.
+/// Push a grant filter for a TV-show query: `tv_shows` carries its `library_id`
+/// directly, so a show is visible when its own library is granted.
 pub fn push_show_library_filter(builder: &mut QueryBuilder<Sqlite>, allowed: Option<&[LibraryId]>) {
     let Some(ids) = allowed else { return };
     builder.push(" AND ts.library_id IN (");
@@ -47,15 +40,9 @@ pub fn push_show_library_filter(builder: &mut QueryBuilder<Sqlite>, allowed: Opt
     builder.push(")");
 }
 
-/// Presentability predicate for a media-item query: an item is presentable
-/// when its effective title is usable — a non-empty `media_metadata.title`
-/// (a real provider match or a filename-derived fallback), or a title override
-/// that rescues an otherwise-empty row. Non-presentable items are hidden from
-/// every user-facing listing. Mirrors `EnrichedItem::metadata_presentable`.
-///
-/// Self-contained — it only needs the item alias `mi`, so callers need not
-/// have joined `media_metadata` themselves. The nested `EXISTS` runs against
-/// the `media_metadata(media_item_id)` unique index.
+/// Presentability predicate for a media-item query: the effective title must be
+/// usable — a non-empty `media_metadata.title` or a title override. Non-presentable
+/// items are hidden from every user-facing listing. Needs only the `mi` alias.
 pub fn push_metadata_present_item(builder: &mut QueryBuilder<Sqlite>) {
     builder.push(
         " AND (\
@@ -72,12 +59,10 @@ pub fn push_metadata_present_item(builder: &mut QueryBuilder<Sqlite>) {
     );
 }
 
-/// Presentability predicate for a TV-show query: the show itself carries a
-/// provider match with a non-empty title, or at least one present episode has a
-/// usable effective title (a non-empty provider/fallback title, or a title
-/// override). A missing episode never hides a show that otherwise has metadata.
-///
-/// Self-contained — it only needs the show alias `ts`.
+/// Presentability predicate for a TV-show query: the show carries a provider
+/// match with a non-empty title, or at least one present episode has a usable
+/// effective title. A missing episode never hides an otherwise-metadata'd show;
+/// needs only the `ts` alias.
 pub fn push_metadata_present_show(builder: &mut QueryBuilder<Sqlite>) {
     builder.push(
         " AND (\

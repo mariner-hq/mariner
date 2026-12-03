@@ -1,11 +1,8 @@
-//! WriteActor handlers — Mariner score persistence.
-//!
-//! The write half of the cross-provider score registry: persist the rows one
-//! provider's fetched metadata contributes, then recompute the entity's
-//! normalized `mariner_score` / `mariner_popularity` aggregates from every row
-//! on record. All arithmetic lives in the pure [`crate::models::provider_score`]
-//! model; this module only performs the writes, inside the actor's serialized
-//! connection.
+//! The write half of the cross-provider score registry: persist one provider's
+//! rows, then recompute the entity's normalized `mariner_score` /
+//! `mariner_popularity` from every row on record. The arithmetic lives in the
+//! pure `provider_score` model; this module only writes, on the actor's
+//! serialized connection.
 
 use super::*;
 use crate::models::provider_score::{
@@ -14,18 +11,16 @@ use crate::models::provider_score::{
 };
 
 impl WriteActor {
-    /// Persist the score rows one provider's fetched metadata contributes, then
-    /// recompute the entity's normalized Mariner aggregates from every row on
-    /// record. A provider with no name (NFO import) contributes nothing.
+    /// Persist one provider's rows, then recompute the aggregates from every row
+    /// on record; a provider with no name (NFO import) contributes nothing.
     pub(super) async fn persist_scores(
         &mut self,
         entity: ScoreEntity,
         entity_id: &str,
         metadata: &ProviderMetadata,
     ) -> Result<(), WriteError> {
-        // A named provider contributes score rows; an NFO import (no provider)
-        // does not — but the aggregate is still refreshed so a provider-less
-        // re-import cannot leave a stale Mariner score behind.
+        // A provider-less re-import writes no rows, but it still refreshes the
+        // aggregate so it cannot leave a stale Mariner score behind.
         if !metadata.provider.trim().is_empty() {
             let rows = scores_from_provider_metadata(
                 entity,
@@ -42,8 +37,8 @@ impl WriteActor {
         self.refresh_mariner_scores(entity, entity_id).await
     }
 
-    /// Upsert score rows (conflict on entity/provider/metric), exactly as the
-    /// registry's uniqueness requires.
+    /// Conflict on (entity, provider, metric), as the registry's uniqueness
+    /// requires.
     async fn upsert_provider_scores(
         &mut self,
         rows: &[NewProviderScore],
@@ -79,8 +74,8 @@ impl WriteActor {
         Ok(())
     }
 
-    /// Recompute `(mariner_score, mariner_popularity)` for an entity from all
-    /// its persisted score rows and write them onto the content row.
+    /// Recompute the aggregates from all persisted rows and write them onto the
+    /// content row.
     async fn refresh_mariner_scores(
         &mut self,
         entity: ScoreEntity,
@@ -108,8 +103,8 @@ impl WriteActor {
         let (score, popularity) = aggregate(&samples);
         match entity {
             ScoreEntity::Movie | ScoreEntity::Episode => {
-                // Guarded: only write when the aggregate actually changes
-                // (`IS NOT` handles NULLs), so a no-op refresh is free.
+                // Only write when the aggregate actually changes (`IS NOT` handles
+                // NULLs), so a no-op refresh is free.
                 sqlx::query(
                     "UPDATE media_metadata SET mariner_score = ?1, mariner_popularity = ?2 \
                      WHERE media_item_id = ?3 \

@@ -1,14 +1,9 @@
-//! Subtitle providers — the second provider family beside metadata.
+//! Subtitle providers — the second provider family beside metadata, mirroring
+//! [`crate::providers`]. Core composes the gateway and owns the download use
+//! case; this module only talks to the network.
 //!
-//! Mirrors [`crate::providers`]: one [`SubtitleProvider`] trait, a gateway
-//! that walks the configured providers, plain data types, and a shared error
-//! taxonomy. `mariner-core` composes the gateway and owns the download use
-//! case; this crate only talks to the network.
-//!
-//! **Verification status:** OpenSubtitles search/download/preview were manually
-//! validated against the live service (happy path); SubDL follows its published
-//! API docs; Podnapisi is unverified against the live service. See
-//! `docs/features/subtitles.md` and `docs/metadata-provider.md`.
+//! OpenSubtitles is manually validated against the live service on the happy
+//! path, SubDL follows its published docs, and Podnapisi is unverified.
 
 pub mod error;
 pub mod gateway;

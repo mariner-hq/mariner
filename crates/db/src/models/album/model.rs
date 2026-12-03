@@ -1,15 +1,13 @@
-//! Data types for albums; the repository lives in the sibling [`repo`] module.
+//! Data types for albums.
 
 use crate::models::error::ModelError;
 use crate::{AlbumId, ArtistId};
 
-/// An album belonging to an artist.
-/// Links to an artist via `artist_id`. Albums are populated by the enrichment
-/// pipeline, not by the scanner.
+/// An album belonging to an artist, populated by the enrichment pipeline rather
+/// than the scanner.
 ///
-/// **Known simplification:** No disc-number support in v1. Multi-disc albums
-/// with colliding track numbers (e.g. two discs each with "track 1") are not
-/// handled — revisit if it matters in practice.
+/// **Known simplification:** no disc-number support, so multi-disc albums with
+/// colliding track numbers (two discs each with "track 1") are not handled.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Album {
     pub id: AlbumId,
@@ -21,11 +19,8 @@ pub struct Album {
     pub updated_at: i64,
 }
 
-/// Fields needed to create a new album row.
-///
-/// Fields are private and the only construction path is [`NewAlbum::builder`],
-/// which requires every non-optional field and rejects an empty `title`. The
-/// repository layer reads fields through the `pub` accessors below.
+/// Fields are private; [`NewAlbum::builder`] is the only construction path and
+/// requires every non-optional field.
 #[derive(Debug, Clone)]
 pub struct NewAlbum {
     artist_id: ArtistId,
@@ -42,7 +37,6 @@ impl NewAlbum {
         NewAlbumBuilder::default()
     }
 
-    // Accessors used by the repository layer when binding INSERT parameters.
     pub fn artist_id(&self) -> ArtistId {
         self.artist_id.clone()
     }
@@ -63,11 +57,8 @@ impl NewAlbum {
     }
 }
 
-/// Builder for [`NewAlbum`].
-///
 /// Every non-optional field (`artist_id`, `title`, `created_at`, `updated_at`)
-/// must be set before [`build`](Self::build) succeeds, and `title` must not be
-/// empty.
+/// must be set, and `title` must not be empty.
 #[derive(Debug, Clone, Default)]
 pub struct NewAlbumBuilder {
     artist_id: Option<ArtistId>,
@@ -104,7 +95,6 @@ impl NewAlbumBuilder {
         self
     }
 
-    /// Build the album, rejecting missing fields and an empty title.
     pub fn build(self) -> Result<NewAlbum, ModelError> {
         let title = self
             .title

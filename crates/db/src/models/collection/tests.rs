@@ -10,8 +10,8 @@ use sqlx::SqlitePool;
 use super::*;
 use crate::test_support;
 
-/// The collection's members through the shared browse engine — the same
-/// predicate `GET /collections/{id}/items` and `POST /browse` page over.
+/// The collection's members through the shared browse engine, which backs both
+/// `GET /collections/{id}/items` and `POST /browse`.
 async fn collection_entries(
     pool: &SqlitePool,
     id: CollectionId,
@@ -68,7 +68,6 @@ async fn setup() -> TestContext {
     }
 }
 
-/// Helper: insert a library and a media item, returning the media_item_id.
 async fn insert_test_media_item(
     handle: &crate::write_actor::WriteActorHandle,
     t: i64,
@@ -104,8 +103,8 @@ async fn insert_test_media_item(
     item.id
 }
 
-/// a media item is hidden from listings until it has usable metadata.
-/// Collection tests exercise scope/collapse, so give their items a real row.
+/// Items stay hidden from listings until they have a metadata row; the
+/// collection tests exercise scope/collapse, so give their items one.
 async fn give_metadata(
     handle: &crate::write_actor::WriteActorHandle,
     item_id: ItemId,
@@ -114,10 +113,6 @@ async fn give_metadata(
 ) {
     test_support::seed_media_metadata(handle, &item_id, title).await;
 }
-
-// -----------------------------------------------------------------------
-// Collection tests
-// -----------------------------------------------------------------------
 
 #[tokio::test]
 async fn create_collection_round_trips() {
@@ -199,7 +194,6 @@ async fn find_collections_by_owner_id() {
         .expect("find_by_owner_id");
 
     assert_eq!(all.len(), 2);
-    // Ordered by name.
     assert_eq!(all[0].name, "A List");
     assert_eq!(all[1].name, "B List");
 }
@@ -241,9 +235,7 @@ async fn update_collection_name() {
     assert_eq!(updated.id, col.id);
     assert_eq!(updated.name, "New Name");
     assert_eq!(updated.owner_user_id, ctx.user_id);
-    // created_at preserved.
     assert_eq!(updated.created_at, col.created_at);
-    // updated_at advanced.
     assert!(
         updated.updated_at > col.updated_at,
         "updated_at should advance"
@@ -571,7 +563,6 @@ async fn remove_item_idempotent() {
     .await
     .expect("insert collection");
 
-    // Removing a non-existent item should not error.
     let result = remove_item(&ctx.handle, col.id, ItemId::new()).await;
     assert!(
         result.is_ok(),
@@ -686,7 +677,7 @@ async fn collection_items_respect_content_restriction() {
         .expect("add item");
     }
 
-    // The restricted item carries an R rating; the other has none.
+    // Only the restricted item gets an R rating.
     test_support::insert_media_metadata(
         &ctx.handle,
         &crate::models::NewMediaMetadata::builder()
@@ -745,7 +736,6 @@ async fn deleting_media_item_cascades_from_collection_items() {
     .await
     .expect("add item");
 
-    // Delete the media item — the membership row should cascade.
     crate::models::media_item::delete(&ctx.handle, media_item_id.clone())
         .await
         .expect("delete media item");
@@ -755,7 +745,6 @@ async fn deleting_media_item_cascades_from_collection_items() {
         .expect("collection should survive");
     assert_eq!(found.name, "Cascade Test");
 
-    // The collection should now be empty (membership row cascaded).
     let items = find_items_by_collection_id(&ctx.pool, col.id)
         .await
         .expect("find items");
@@ -795,12 +784,10 @@ async fn deleting_collection_cascades_its_items() {
     .await
     .expect("add item");
 
-    // Delete the collection — its items should cascade away.
     delete(&ctx.handle, col.id.clone())
         .await
         .expect("delete collection");
 
-    // The media item should still exist (independent of the collection).
     let item = crate::models::media_item::find_by_id(&ctx.pool, media_item_id.clone())
         .await
         .expect("media item should survive");
@@ -824,7 +811,7 @@ async fn deleting_user_with_collections_rejected() {
     .await
     .expect("insert collection");
 
-    // The delete should fail on the foreign-key constraint (RESTRICT).
+    // The delete fails on the foreign-key constraint (RESTRICT on the owner).
     let err = crate::models::user::delete(&ctx.handle, ctx.user_id)
         .await
         .expect_err("delete user should fail");

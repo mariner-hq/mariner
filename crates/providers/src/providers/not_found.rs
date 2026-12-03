@@ -1,8 +1,7 @@
-//! A metadata provider that always returns NotFound — reusable placeholder
-//! for when a provider is not configured or unavailable.
+//! A metadata provider that always returns NotFound — reusable placeholder for
+//! an unconfigured or unavailable provider, and for benchmarks.
 //!
-//! Part of the public API so both the binary crate and benchmarks can use it
-//! without duplicating the implementation.
+//! Part of the public API so the binary crate and benchmarks can share it.
 
 use async_trait::async_trait;
 
@@ -11,16 +10,13 @@ use crate::traits::MatchProvider;
 use crate::types::{ProviderMetadata, ProviderSearchResult};
 use mariner_types::LibraryType;
 
-/// A metadata provider that always returns [`ProviderError::NotFound`].
-///
-/// Useful as a placeholder when a provider type is not configured (e.g.,
-/// no TMDb access token available), or when a benchmark wants a provider
-/// that simulates "not found" without network calls.
+/// A provider that always returns [`ProviderError::NotFound`] without a network
+/// call — a placeholder when a provider type is not configured (e.g. no TMDb
+/// token), or a "not found" simulator for benchmarks.
 #[derive(Debug, Clone, Default)]
 pub struct NotFoundProvider;
 
 impl NotFoundProvider {
-    /// Create a new `NotFoundProvider`.
     pub fn new() -> Self {
         Self
     }

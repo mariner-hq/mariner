@@ -1,10 +1,7 @@
 use super::*;
 
-/// Seed a TV show linked to a library with sensible defaults.
-///
-/// `provider_id` and `provider` default to `None`; `content_rating` is
-/// `None` unless given (used by parental-control tests to seed a restricted
-/// show).
+/// `provider_id`/`provider` stay `None`; `content_rating` is set only when given
+/// (parental-control tests seed a restricted show).
 pub async fn seed_tv_show(
     handle: &crate::write_actor::WriteActorHandle,
     library_id: &LibraryId,
@@ -75,8 +72,8 @@ pub async fn seed_tv_show(
     }
 }
 
-/// Seed a TV show carrying real provider metadata, so it passes the presentability rule
-/// presentability predicate without needing any enriched episodes.
+/// Carries real provider metadata, so it passes the presentability predicate
+/// without any enriched episodes.
 pub async fn seed_enriched_tv_show(
     handle: &crate::write_actor::WriteActorHandle,
     library_id: &LibraryId,
@@ -103,9 +100,7 @@ pub async fn seed_enriched_tv_show(
     show
 }
 
-/// Seed a TV season belonging to a show with sensible defaults.
-///
-/// `provider_id` defaults to `None`.
+/// `provider_id` stays `None`.
 pub async fn seed_tv_season(
     handle: &crate::write_actor::WriteActorHandle,
     show_id: &ShowId,

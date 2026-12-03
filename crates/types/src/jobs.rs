@@ -1,20 +1,16 @@
-//! On-demand job vocabulary for the queue and its durable run history.
-//!
-//! Two engines share one job catalog: the recurring scheduler
-//! (`scheduled_tasks`) and the on-demand queue (`jobs`). These enums are the
-//! persisted/interchange vocabulary for the queue, so they live in
-//! `mariner-types` and are the only place a token string is spelled out.
+//! On-demand job vocabulary for the queue and its durable run history. The
+//! recurring scheduler and the on-demand queue share this catalog, so these
+//! enums are the persisted/interchange vocabulary and the only place a token is
+//! spelled out.
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// Declare a string-backed enum whose SQL/JSON token is explicit.
-///
-/// The token is spelled once per variant and used by [`as_str`], the SQLite
-/// `Encode`/`Decode` bridge, and serde — so a stored value and a serialized
-/// value can never drift. Unknown stored tokens are rejected, never silently
-/// coerced (a corrupt row must fail loud).
+/// Declare a string-backed enum whose SQL/JSON token is explicit. Each token is
+/// spelled once and used by [`as_str`], the SQLite bridge and serde, so stored
+/// and serialized values cannot drift; unknown stored tokens are rejected rather
+/// than silently coerced.
 macro_rules! str_enum {
     (
         $(#[$meta:meta])*
@@ -39,7 +35,7 @@ macro_rules! str_enum {
                 }
             }
 
-            /// Parse a stored or wire token. Unknown values are rejected.
+            /// Parse a stored or wire token; unknown values are rejected.
             pub fn parse(value: &str) -> Option<Self> {
                 match value {
                     $($text => Some(Self::$variant),)+
@@ -93,10 +89,8 @@ macro_rules! str_enum {
 }
 
 str_enum!(
-    /// Lifecycle state of one on-demand job.
-    ///
-    /// `queued` and `running` are the only active states; the dedupe partial
-    /// unique index and the dispatcher's claim both scope to them.
+    /// Lifecycle state of one on-demand job. `queued` and `running` are the only
+    /// active states; the dedupe index and the dispatcher's claim scope to them.
     JobStatus {
         Queued => "queued",
         Running => "running",
@@ -119,12 +113,9 @@ impl JobStatus {
 }
 
 str_enum!(
-    /// Unit of a job's progress counters.
-    ///
-    /// `us` is microseconds of media processed (ffmpeg's `out_time`) — the
-    /// download worker reports it against the probed duration so the UI can
-    /// derive a percentage and an ETA without any server-side string
-    /// formatting.
+    /// Unit of a job's progress counters. `us` is microseconds of media processed
+    /// (ffmpeg's `out_time`, reported against the probed duration), letting the
+    /// UI derive a percentage and ETA without server-side formatting.
     ProgressUnit {
         Microseconds => "us",
         Bytes => "bytes",
@@ -134,11 +125,8 @@ str_enum!(
 );
 
 str_enum!(
-    /// Why a `queued` job is deliberately not being claimed yet.
-    ///
-    /// Orthogonal to [`JobStatus`]: a parked job holds no worker slot and is
-    /// still `queued`. Extend here (e.g. an encoder-busy reason) rather than
-    /// inventing per-kind strings.
+    /// Why a `queued` job is deliberately not claimed yet. Orthogonal to
+    /// [`JobStatus`]: a parked job holds no worker slot and is still `queued`.
     WaitingReason {
         PlaybackActive => "playback_active",
     }

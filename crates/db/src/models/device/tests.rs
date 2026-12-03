@@ -65,7 +65,7 @@ async fn revoke_kills_sessions_and_removes_the_device() {
 
     let revoked = revoke(&db.handle, &device.id).await.expect("revoke");
     assert_eq!(revoked, 1);
-    // The session and the device row are both gone — no zero-session entry.
+    // No zero-session entry survives.
     assert!(
         session::find_by_id(&db.pool, session.id)
             .await

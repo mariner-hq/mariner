@@ -1,6 +1,5 @@
 use super::*;
 
-/// Seed a genre with sensible defaults.
 pub async fn seed_genre(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Genre {
     let now = now_secs();
     let id = GenreId::new();
@@ -26,7 +25,6 @@ pub async fn seed_genre(handle: &crate::write_actor::WriteActorHandle, name: &st
     }
 }
 
-/// Seed a company with sensible defaults.
 pub async fn seed_company(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Company {
     let now = now_secs();
     let id = CompanyId::new();
@@ -63,7 +61,6 @@ pub async fn seed_company(handle: &crate::write_actor::WriteActorHandle, name: &
     }
 }
 
-/// Seed a media-item/company join row with sensible defaults.
 pub async fn seed_media_item_company(
     handle: &crate::write_actor::WriteActorHandle,
     media_item_id: &ItemId,

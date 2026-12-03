@@ -1,12 +1,9 @@
-//! R5-3 — the source vanishes while a session is running.
+//! The source vanishes while a session is running.
 //!
-//! The fake ffmpeg holds the output open and watches the path it was given as
-//! its input. Removing the source mid-run makes the child exit non-zero; the
-//! remux service must fail the job cleanly (partial removed, `.failed`
-//! tombstone, in-flight entry cleared) and the harness process must not
-//! crash. The real HLS service has the same observable contract through its
-//! periodic `SourceIdentity` fingerprint check (R3d); this scenario covers the
-//! shared remux lifecycle without needing a real mount.
+//! The fake ffmpeg watches its input path, so removing the source makes the child
+//! exit non-zero. The remux service must fail the job cleanly: partial removed,
+//! `.failed` tombstone written, in-flight entry cleared, and no crash. HLS covers
+//! the same observable contract through its `SourceIdentity` fingerprint check.
 
 use std::sync::Arc;
 use std::time::Duration;

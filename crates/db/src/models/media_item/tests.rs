@@ -105,9 +105,8 @@ async fn find_probe_needing_filters_by_freshness() {
     assert_eq!(needing.len(), 1, "stale item must need probing");
 }
 
-/// Probe an item through the write actor (fresh probe, updated_at = now).
-/// `video_codec` is `None` for audio-only items (music) — trickplay must
-/// never target those, since a sprite requires a video stream.
+/// Probe an item through the write actor; `video_codec` is `None` for audio-only
+/// items, which trickplay must never target.
 async fn probe_item(
     handle: &WriteActorHandle,
     lib_id: &LibraryId,
@@ -298,9 +297,8 @@ async fn nonexistent_library_id_is_rejected() {
     );
 }
 
-/// Two different libraries scanning the same path should each get their
-/// own independent `media_items` row (the UNIQUE constraint is on
-/// `(library_id, path)`, not `path` alone).
+/// Same path in two libraries yields two independent rows (the UNIQUE constraint
+/// is on `(library_id, path)`, not `path`).
 #[tokio::test]
 async fn same_path_different_libraries_dont_conflict() {
     let db = test_support::test_db().await;
@@ -348,6 +346,7 @@ async fn same_path_different_libraries_dont_conflict() {
     .await
     .expect("insert in library B");
 
+    // Same path in two libraries yields two rows; each library lists only its own.
     // Each item has its own id.
     assert_ne!(
         item_a.id, item_b.id,
@@ -358,7 +357,6 @@ async fn same_path_different_libraries_dont_conflict() {
     assert_eq!(item_a.library_id, lib_a.id);
     assert_eq!(item_b.library_id, lib_b.id);
 
-    // Each library's item list is independent.
     let items_a = find_by_library_id(&db.pool, lib_a.id)
         .await
         .expect("library A items");
@@ -1095,11 +1093,9 @@ async fn seed_parental_library(handle: &WriteActorHandle) -> crate::models::Libr
 }
 
 #[tokio::test]
-/// The genre-detail browse count must restrict each branch on its OWN rating
-/// column, mirroring `genre_matches` — so it agrees with the genre-items
-/// list. A show is hidden only when the SHOW's rating is above the max, never
-/// because a single genre-tagged episode carries a harsher rating; a movie is
-/// filtered on its own metadata rating.
+/// The genre-detail count must restrict each branch on its OWN rating column,
+/// mirroring the genre list: a show is hidden only when the show's rating exceeds
+/// the max, never because one tagged episode is harsher.
 async fn genre_browse_count_restricts_shows_and_items_on_their_own_rating() {
     let db = test_support::test_db().await;
     let tv_lib = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
@@ -1500,7 +1496,7 @@ async fn find_fallback_metadata_finds_filename_title_fallback_rows() {
     let enriched = seed_probed_item(&db, &lib, "/movies/good.mkv", 1, 1.0).await;
     test_support::seed_media_metadata(&db.handle, &enriched, "Good (2020)").await;
 
-    // An AMBIGUOUS item (A1: fallback row + needs_review) belongs to the
+    // An AMBIGUOUS item (fallback row + needs_review) belongs to the
     // needs-review bucket only — the fallback bucket excludes it so the same
     // item isn't listed (and counted) in two health sections.
     let ambiguous = seed_probed_item(&db, &lib, "/movies/ambiguous.mkv", 1, 1.0).await;

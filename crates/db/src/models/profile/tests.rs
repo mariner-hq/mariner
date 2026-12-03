@@ -59,7 +59,7 @@ async fn find_by_id_for_user_hides_foreign_profiles() {
             .is_ok()
     );
 
-    // Another account gets the same not-found error as a nonexistent id.
+    // Same not-found error as a nonexistent id, so existence never leaks.
     let err = find_by_id_for_user(&db.pool, profile.id, other.id)
         .await
         .expect_err("foreign profile must not be readable");

@@ -1,34 +1,15 @@
-//! Wikipedia/Wikidata field enricher.
+//! Wikipedia field enricher ([`FieldEnricher`]) — fills `overview` and never
+//! overwrites a field the match provider already set.
 //!
-//! Implements [`FieldEnricher`] — fills `overview` and `genres` for items
-//! that were matched by another provider. Never overwrites existing fields.
+//! **Movies/TV:** search the title + year + kind on the MediaWiki Action API and
+//! take the first paragraph of the matching article. The Wikipedia language
+//! subdomain comes from `metadata_language` ("fr-FR" → "fr.wikipedia.org").
+//! **Music:** a no-op until a Wikidata Q-ID source exists; the Wikidata SPARQL
+//! genre query needs one.
 //!
-//! # Strategy
-//!
-//! - **Movies/TV:** Use the MediaWiki Action API to search for the title +
-//!   year and fetch the first paragraph of the matching article as overview.
-//!   The Wikipedia language subdomain is derived from the configured
-//!   `metadata_language` (e.g. "fr-FR" → "fr.wikipedia.org").
-//! - **Music:** Use Wikidata SPARQL to query genre tags for the matched
-//!   artist (requires a Wikidata Q-ID; MusicBrainz provides this via
-//!   cross-references in a future enhancement). If no Q-ID is available,
-//!   the enricher skips music items.
-//!
-//! # Rate limiting
-//!
-//! MediaWiki: 1 req/s (etiquette, not a hard limit).
-//! WDQS SPARQL: serial only (max 5 parallel per IP, but we use 1 to be safe).
+//! MediaWiki asks for 1 req/s by etiquette (not a hard limit), and Wikimedia
+//! requires a descriptive `User-Agent` with contact info.
 //! Source: <https://www.mediawiki.org/wiki/API:Etiquette>
-//!
-//! # User-Agent
-//!
-//! Wikimedia requires a descriptive User-Agent with contact info:
-//! `Mariner/0.1.0 (https://github.com/nouralhadi/mariner)`
-//!
-//! # Merge contract
-//!
-//! This enricher MUST NOT overwrite fields already set by the match provider.
-//! It checks `is_none` / `is_empty` before setting any field.
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -39,8 +20,6 @@ use crate::http_client::{HttpClient, build_http_client};
 use crate::traits::{FieldEnricher, RateLimit};
 use crate::types::ProviderMetadata;
 use mariner_types::LibraryType;
-
-// ── Response types ──────────────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize)]
 struct SearchResponse {
@@ -72,8 +51,6 @@ struct ExtractPage {
     extract: Option<String>,
 }
 
-// ── Provider ────────────────────────────────────────────────────────────────
-
 pub struct WikipediaEnricher {
     client: HttpClient,
     base_url: String,
@@ -81,12 +58,9 @@ pub struct WikipediaEnricher {
 }
 
 impl WikipediaEnricher {
-    /// `public_url` is the server's externally-visible URL (from config).
-    /// Pass `None` to use a global default contact URL.
-    ///
-    /// `language` is a BCP 47 language tag (e.g. "en-US", "fr-FR").
-    /// The Wikipedia language subdomain is derived from the primary language
-    /// component ("en-US" → "en", "fr-FR" → "fr"). Pass `None` for "en".
+    /// `public_url` is the server's externally visible URL, used as the
+    /// `User-Agent` contact (a global default when `None`). `language` is a BCP
+    /// 47 tag whose primary component picks the subdomain ("fr-FR" → "fr").
     pub fn new(public_url: Option<&str>, language: Option<&str>) -> Result<Self, ProviderError> {
         let client = build_http_client()
             .map_err(|e| ProviderError::ProviderFailure(format!("http client: {e}")))?;
@@ -124,12 +98,9 @@ impl FieldEnricher for WikipediaEnricher {
         })
     }
 
-    /// Only movies/TV with a missing overview actually hit the network —
-    /// the merge contract never overwrites a match-provider overview, and the
-    /// music branch is a no-op (no Wikidata Q-ID source yet). The gateway
-    /// uses this to skip the 1 req/s pace for items this enricher would
-    /// skip anyway (without it, every matched item pays a 1s Wikipedia wait
-    /// and the whole pipeline serializes at ~1 item/s).
+    /// Only movies/TV missing an overview hit the network; the music branch is
+    /// a no-op. Without this gate every matched item would pay the 1 req/s
+    /// pace and the pipeline would serialize at ~1 item/s.
     fn needs_enrichment(&self, metadata: &ProviderMetadata, library_type: &LibraryType) -> bool {
         match library_type {
             LibraryType::Movie | LibraryType::Tv => metadata.overview.is_none(),
@@ -147,10 +118,8 @@ impl FieldEnricher for WikipediaEnricher {
                 self.enrich_overview(metadata, library_type).await
             }
             LibraryType::Music => {
-                // Music genre enrichment via Wikidata SPARQL requires a
-                // Wikidata Q-ID from the match provider. Not yet implemented —
-                // MusicBrainz cross-references will provide this in a future
-                // enhancement.
+                // Needs a Wikidata Q-ID for the SPARQL genre query, which no
+                // match provider supplies yet.
                 Ok(())
             }
             _ => Ok(()),
@@ -165,12 +134,11 @@ impl WikipediaEnricher {
         metadata: &mut ProviderMetadata,
         library_type: &LibraryType,
     ) -> Result<(), ProviderError> {
-        // Merge contract: never overwrite existing overview
+        // Merge contract: never overwrite an existing overview.
         if metadata.overview.is_some() {
             return Ok(());
         }
 
-        // Build search query
         let media_kind = match library_type {
             LibraryType::Movie => "film",
             LibraryType::Tv => "tv series",
@@ -183,14 +151,12 @@ impl WikipediaEnricher {
             format!("{} {}", metadata.title, media_kind)
         };
 
-        // Phase 1: Search for the article
         let pageid = match self.search_wikipedia(&search_term).await {
             Ok(Some(id)) => id,
             Ok(None) => return Ok(()), // no match — not an error
             Err(_) => return Ok(()),   // API error — best-effort
         };
 
-        // Phase 2: Fetch the extract
         let extract = match self.fetch_extract(pageid).await {
             Ok(Some(text)) => text,
             Ok(None) => return Ok(()),
@@ -266,8 +232,6 @@ impl WikipediaEnricher {
 
 use super::urlencoding;
 
-// ── Tests ───────────────────────────────────────────────────────────────────
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,7 +265,6 @@ mod tests {
             artist_credits: vec![],
             ..Default::default()
         };
-        // Should return Ok without modifying the overview
         let result = e.enrich(&mut meta, &LibraryType::Movie).await;
         assert!(result.is_ok());
         assert_eq!(meta.overview, Some("Already has overview".into()));
@@ -312,8 +275,6 @@ mod tests {
         let encoded = urlencoding("hello world & film");
         assert_eq!(encoded, "hello+world+%26+film");
     }
-
-    // ── Wiremock tests ───────────────────────────────────────────────────
 
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -405,8 +366,7 @@ mod tests {
     async fn wikipedia_does_not_overwrite_existing_overview() {
         let (_server, enricher) = mock_setup().await;
 
-        // Don't mount any mocks — if the enricher calls the API, the test will fail
-        // because no mock matches. The enricher should return early.
+        // No mocks mounted: the test fails if the enricher calls the API.
 
         let mut meta = ProviderMetadata {
             provider_id: "test".into(),
@@ -467,7 +427,6 @@ mod tests {
             ..Default::default()
         };
 
-        // Should NOT panic or error — enrichers are best-effort.
         let result = enricher.enrich(&mut meta, &LibraryType::Movie).await;
         assert!(result.is_ok());
         assert!(meta.overview.is_none());

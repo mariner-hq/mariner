@@ -1,14 +1,6 @@
-//! Browse query model — the compound filter + multi-key sort vocabulary.
-//!
-//! A query names a [`BrowseScope`] (which universe of entries), an optional
-//! [`FilterNode`] tree, and an ordered list of [`SortKey`]s. The repository
-//! compiles the whole thing into one items ∪ shows statement, so a listing and
-//! its total can never drift apart. Smart playlists reuse the same types as
-//! their stored rule shape.
-//!
-//! The default scope is deliberately narrow (content + library + person
-//! dimensions); richer film-metadata and viewer-state dimensions layer on
-//! without changing the wire shape.
+//! Browse query vocabulary: a [`BrowseScope`], an optional [`FilterNode`] tree,
+//! and an ordered [`SortKey`] list, compiled into one items ∪ shows statement
+//! so a listing and its total cannot drift. Smart playlists reuse these types.
 
 use super::cursor::BrowseCursor;
 use crate::{CollectionId, GenreId, LibraryId, PersonId};
@@ -73,7 +65,6 @@ pub enum BrowseScope {
     All,
 }
 
-/// Sort direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SortDirection {
@@ -81,8 +72,8 @@ pub enum SortDirection {
     Desc,
 }
 
-/// A field the result set can be ordered by. Each branch (item/show) maps the
-/// field to its own expression in the repository.
+/// A field the result set can be ordered by; each branch (item/show) maps it to
+/// its own expression in the repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SortField {
@@ -92,16 +83,13 @@ pub enum SortField {
     Added,
     /// Date the metadata was last refreshed.
     Updated,
-    /// Release year.
     Year,
     /// Release / first-air date (unix seconds).
     ReleaseDate,
-    /// Provider rating.
     Rating,
-    /// Normalized Mariner attention score (0–100) — the `popularity`/
+    /// Normalized Mariner attention score (0–100); the `popularity` /
     /// `mariner_popularity` tokens both resolve here.
     MarinerPopularity,
-    /// Normalized Mariner quality score (0–100).
     MarinerScore,
     /// Runtime in minutes (shows: average episode runtime).
     Runtime,
@@ -117,13 +105,9 @@ pub enum SortField {
 
 impl SortField {
     /// True when a single-key sort on this field can be served by keyset
-    /// pagination.
-    ///
-    /// Every field maps to a row-local expression (a column or a `COALESCE`
-    /// over one) except the per-show aggregate sorts — `size` (a `SUM`
-    /// subquery), `episode_count` and `season_count` — where a keyset
-    /// predicate would re-evaluate the correlated subquery for every candidate
-    /// row. Those sorts page with `OFFSET` instead.
+    /// pagination. The per-show aggregate sorts (`size`, `episode_count`,
+    /// `season_count`) map to correlated subqueries that a keyset predicate
+    /// would re-evaluate per candidate row, so they page with `OFFSET`.
     pub fn supports_keyset(self) -> bool {
         !matches!(
             self,
@@ -132,27 +116,18 @@ impl SortField {
     }
 
     /// True when the field's sort expression can never be SQL NULL on either
-    /// branch.
-    ///
-    /// Used to skip the trailing-NULL machinery: `sort_0 IS NULL` is always
-    /// false for these fields, and leaving the term out keeps a keyset branch
-    /// index-ordered instead of forcing a sorter. `Updated` is deliberately not
-    /// in this set: an item rescued by a title override can be visible without
-    /// a `media_metadata` row, so `mm.updated_at` is NULL for it.
+    /// branch, so the `sort_0 IS NULL` term is omitted and a keyset branch stays
+    /// index-ordered. `Updated` is excluded: a title-rescued item can be visible
+    /// without a `media_metadata` row, so `mm.updated_at` is NULL for it.
     pub fn is_non_nullable(self) -> bool {
         matches!(self, SortField::Title | SortField::Added)
     }
 
-    /// True when the sort expression yields a numeric SQLite value
-    /// (`INTEGER` or `REAL`) rather than `TEXT`.
-    ///
-    /// Drives cursor value-type validation: a cursor minted for a numeric sort
-    /// must carry a number, never a string.
+    /// True when the sort expression yields a numeric SQLite value rather than
+    /// `TEXT`; drives cursor value-type validation.
     pub fn is_numeric(self) -> bool {
         // Exhaustive on purpose: a new sort field must choose its cursor value
-        // type explicitly rather than inheriting "numeric" by accident. The
-        // matching SQL expression lives in `repo::sort_expr`; every branch
-        // there is numeric except the two Title branches.
+        // type explicitly; the matching SQL lives in `repo::sort_expr`.
         match self {
             SortField::Title => false,
             SortField::Added
@@ -171,14 +146,12 @@ impl SortField {
     }
 }
 
-/// One ordered sort key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SortKey {
     pub field: SortField,
     pub direction: SortDirection,
 }
 
-/// How a [`FilterNode::Group`]'s children combine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Conjunction {
@@ -186,24 +159,20 @@ pub enum Conjunction {
     Or,
 }
 
-/// A node in the filter tree — a single clause or a nested group.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FilterNode {
-    /// One `{field, operator, value}` predicate.
     Clause {
         field: FilterField,
         operator: FilterOperator,
         value: FilterValue,
     },
-    /// A nested AND/OR group.
     Group {
         conjunction: Conjunction,
         children: Vec<FilterNode>,
     },
 }
 
-/// A filterable field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FilterField {
@@ -213,11 +182,8 @@ pub enum FilterField {
     Kind,
     /// Genre membership by genre id.
     Genre,
-    /// Release year.
     Year,
-    /// Provider rating.
     Rating,
-    /// Runtime in minutes.
     Runtime,
     /// Date added to the library (unix seconds).
     Added,
@@ -238,15 +204,12 @@ pub enum FilterField {
     Company,
     /// A TV show's original network (case-insensitive substring).
     Network,
-    /// Original language code (e.g. `en`).
     OriginalLanguage,
-    /// Country of origin.
     Country,
     /// Normalized Mariner quality score (0–100).
     MarinerScore,
-    /// A specific provider's score metric, filtered by its normalized 0–100
-    /// value (e.g. a Rotten Tomatoes critic score). The provider/metric pair
-    /// lives in the clause's [`FilterValue::ProviderScore`].
+    /// A specific provider's normalized (0–100) score metric, e.g. a Rotten
+    /// Tomatoes critic score; the provider/metric pair lives in the value.
     ProviderScore,
 }
 
@@ -269,7 +232,6 @@ pub enum FilterOperator {
     Contains,
 }
 
-/// A typed filter value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum FilterValue {
@@ -278,8 +240,8 @@ pub enum FilterValue {
     Float(f64),
     Bool(bool),
     TextList(Vec<String>),
-    /// A per-provider score threshold: the provider's native metric normalized
-    /// to 0–100. Only valid on [`FilterField::ProviderScore`].
+    /// A per-provider score threshold normalized to 0–100; only valid on
+    /// [`FilterField::ProviderScore`].
     ProviderScore {
         provider: String,
         metric: ScoreMetric,
@@ -288,7 +250,6 @@ pub enum FilterValue {
 }
 
 impl FilterNode {
-    /// A single clause node — the common case for live browsing.
     pub fn clause(field: FilterField, operator: FilterOperator, value: FilterValue) -> Self {
         FilterNode::Clause {
             field,
@@ -303,15 +264,13 @@ impl FilterNode {
 pub struct BrowseQuery {
     pub scope: BrowseScope,
     pub filter: Option<FilterNode>,
-    /// Ordered sort keys — primary first. An empty list means title ascending.
+    /// Ordered sort keys — primary first; empty means title ascending.
     pub sorts: Vec<SortKey>,
-    /// Rows to skip. Used only when [`Self::cursor`] is `None` (cursor
-    /// pagination takes precedence).
+    /// Rows to skip; used only when [`Self::cursor`] is `None`.
     pub offset: i64,
     pub limit: i64,
     /// Opaque keyset position from a previous page's `next_cursor`. When set,
-    /// the repository seeks past that row instead of offsetting, and `offset`
-    /// is ignored.
+    /// the repository seeks past that row and `offset` is ignored.
     pub cursor: Option<BrowseCursor>,
 }
 
@@ -335,7 +294,6 @@ impl BrowseQuery {
     }
 }
 
-/// Serialize an ordered sort list to the comma-separated token form.
 pub fn serialize_sort_keys(keys: &[SortKey]) -> String {
     keys.iter()
         .map(|key| sort_token(*key))
@@ -357,38 +315,29 @@ pub fn parse_sort_keys(value: &str) -> Option<Vec<SortKey>> {
     Some(keys)
 }
 
-/// An ordered sort-key list, as persisted — a newtype over the parsed keys.
-///
-/// Stored smart playlists keep their sorts in one TEXT column in the canonical
-/// token form ([`serialize_sort_keys`]). The newtype decodes that column once,
-/// at the database boundary (see the `sqlx` impls below), so readers receive
-/// the typed list instead of re-parsing a string on every evaluation. An empty
-/// list means "engine default" (title ascending).
+/// An ordered sort-key list as persisted: a newtype over the parsed keys. The
+/// `sqlx` impls decode the stored TEXT token column once at the database
+/// boundary so readers never re-parse; an empty list means title ascending.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SortKeys(Vec<SortKey>);
 
 impl SortKeys {
-    /// Wrap an already-parsed sort list.
     pub fn new(keys: Vec<SortKey>) -> Self {
         Self(keys)
     }
 
-    /// The keys in order.
     pub fn as_slice(&self) -> &[SortKey] {
         &self.0
     }
 
-    /// Consume the newtype, yielding the ordered keys.
     pub fn into_inner(self) -> Vec<SortKey> {
         self.0
     }
 
-    /// True when the list is empty (the engine's title-ascending default).
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    /// Parse the canonical token form; `None` when any token is unknown.
     pub fn parse(value: &str) -> Option<Self> {
         parse_sort_keys(value).map(Self)
     }
@@ -418,8 +367,8 @@ impl std::fmt::Display for SortKeys {
     }
 }
 
-// SQLite TEXT <-> newtype delegation: the column holds the canonical token
-// list, so decoding is where an unknown token becomes a clean row error.
+// SQLite TEXT <-> newtype delegation: decoding is where an unknown token
+// becomes a clean row error.
 impl sqlx::Type<sqlx::Sqlite> for SortKeys {
     fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
         <String as sqlx::Type<sqlx::Sqlite>>::type_info()
@@ -456,7 +405,6 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for SortKeys {
     }
 }
 
-/// The serialized token for one sort key (`rating_desc`).
 pub fn sort_token(key: SortKey) -> String {
     let field = match key.field {
         SortField::Title => "title",
@@ -480,10 +428,8 @@ pub fn sort_token(key: SortKey) -> String {
     format!("{field}_{direction}")
 }
 
-/// Parse a compact sort token like `rating_desc` / `title_asc` into a key.
-///
-/// Returns `None` for an unknown field or direction — the API rejects those
-/// with a 422 rather than silently falling back.
+/// Parse a compact sort token like `rating_desc`; `None` for an unknown field
+/// or direction (the API rejects those with a 422 rather than falling back).
 pub fn parse_sort_key(token: &str) -> Option<SortKey> {
     let (field, direction) = token.rsplit_once('_')?;
     let field = match field {
@@ -510,14 +456,9 @@ pub fn parse_sort_key(token: &str) -> Option<SortKey> {
     Some(SortKey { field, direction })
 }
 
-/// Validate one clause without compiling it.
-///
-/// The vocabulary's *rules* live with the vocabulary: which operators a field
-/// accepts, which value type each field carries, and how deep a tree may nest.
-/// The compiler calls this before emitting SQL and the smart-playlist service
-/// calls it at create/update time, so a bad rule is rejected before it is ever
-/// stored (/022 — a repository builds queries, it does not own domain
-/// invariants).
+/// Validate one clause without compiling it: the rules (operator set, value
+/// type) live with the vocabulary, so a bad rule is rejected before it reaches
+/// SQL or a stored smart playlist.
 pub fn validate_clause(
     field: FilterField,
     operator: FilterOperator,
@@ -628,7 +569,6 @@ pub fn validate_clause(
                 // A rating is a 0-10 score and keeps its fraction.
                 (FilterField::Rating, FilterValue::Float(_)) => {}
                 (FilterField::Rating, FilterValue::Number(_)) => {}
-                // Every other numeric field is a whole number.
                 (_, FilterValue::Number(_)) => {}
                 _ => {
                     return Err(ModelError::InvalidModel(
@@ -702,20 +642,18 @@ pub fn validate_clause(
     Ok(())
 }
 
-/// The deepest a filter tree may nest. Deep nesting is always a mistake (the
-/// live toolbar is one flat AND group; a saved playlist is two levels) and an
-/// unbounded walk over client-supplied JSON is cost the caller controls.
+/// The deepest a filter tree may nest — an unbounded walk over client-supplied
+/// JSON is cost the caller controls.
 pub const MAX_FILTER_DEPTH: usize = 8;
 
-/// The most children one group may hold — bounds the emitted SQL's size (and
-/// its bound-parameter count) for a hand-written body.
+/// The most children one group may hold, bounding the emitted SQL and its
+/// bound-parameter count.
 pub const MAX_FILTER_CHILDREN: usize = 256;
 
-/// Maximum values in one `in`/`not_in` list. Mirrors the generic `IN` chunking
+/// Maximum values in one `in`/`not_in` list; mirrors the generic `IN` chunking
 /// ceiling so a hand-written filter cannot build an unbounded bind list.
 pub const MAX_FILTER_LIST_VALUES: usize = 500;
 
-/// Validate a whole filter tree (see [`validate_clause`]).
 pub fn validate_filter_node(node: &FilterNode) -> Result<(), ModelError> {
     validate_filter_node_at(node, 0)
 }
@@ -799,8 +737,6 @@ mod tests {
         let parsed: FilterNode = serde_json::from_value(json).expect("deserialize");
         assert_eq!(parsed, node);
     }
-
-    // ---- Property tests: untrusted filter trees ----
 
     use proptest::prelude::*;
     use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
@@ -905,8 +841,8 @@ mod tests {
         })
     }
 
-    /// Any tree that serialized must deserialize back to the identical value —
-    /// saved smart playlists are stored and reloaded as JSON.
+    /// Any tree that serialized must deserialize back identically — saved smart
+    /// playlists are stored and reloaded as JSON.
     #[test]
     fn arbitrary_filter_nodes_round_trip_through_json() {
         assert_property(arb_filter_node(), |node| {
@@ -917,10 +853,8 @@ mod tests {
         });
     }
 
-    /// Validation is a total function over arbitrary client-supplied trees: it
-    /// may reject, never panic. Validation is monotonic — a validated tree's
-    /// children (and their children) must validate too, so a caller can never
-    /// accept a parent while one subtree is invalid.
+    /// Validation is total over arbitrary client-supplied trees: it may reject,
+    /// never panic, and a validated group's children must validate too.
     #[test]
     fn validation_never_panics_and_is_monotonic() {
         assert_property(arb_filter_node(), |node| {
@@ -938,8 +872,8 @@ mod tests {
         });
     }
 
-    /// Depth and width limits reject at the exact boundary instead of
-    /// recursing unboundedly or panicking.
+    /// Depth and width limits reject at the exact boundary, never recursing
+    /// unboundedly or panicking.
     #[test]
     fn depth_and_width_limits_reject_at_the_boundary() {
         fn wrap(depth: usize) -> FilterNode {

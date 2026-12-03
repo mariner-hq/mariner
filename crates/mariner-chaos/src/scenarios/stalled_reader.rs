@@ -1,10 +1,9 @@
-//! R5-4 — one stalled reader must not affect another reader or the producer.
+//! One stalled reader must not affect another reader or the producer.
 //!
-//! A remux job is streamed through two independent [`GrowingRemux`] handles.
-//! One client never polls and is dropped while the producer is still writing;
-//! the other client must still receive every byte. The producer is
-//! file-backed and bounded (the stream's channel is capacity 8), so a stalled
-//! consumer applies backpressure only to its own spawned reader task.
+//! A remux is streamed through two independent `GrowingRemux` handles. One client
+//! never polls and is dropped while the producer is still writing; the other must
+//! still receive every byte. The producer is file-backed and the stream channel is
+//! capacity 8, so a stalled consumer backpressures only its own reader task.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +20,6 @@ use crate::{ChaosError, ChaosResult};
 const FIRST_CHUNK: usize = 262_144;
 /// Second chunk written after the stalled reader is dropped (bytes).
 const SECOND_CHUNK: usize = 1_048_576;
-/// Exact final output size.
 const EXPECTED: usize = FIRST_CHUNK + SECOND_CHUNK;
 
 pub async fn run() -> ChaosResult<()> {
@@ -71,7 +69,6 @@ pub async fn run() -> ChaosResult<()> {
     // channel at EOF, and is then abandoned without ever being polled.
     let stalled = handle.clone().into_stream();
 
-    // A second, healthy client consumes concurrently from the same producer.
     let healthy_handle = handle.clone();
     let healthy = tokio::spawn(async move {
         let mut stream = healthy_handle.into_stream();

@@ -1,9 +1,7 @@
 use super::*;
 
-/// Seed a smart playlist owned by a user with sensible defaults.
-///
-/// Both `rules` and `sorts` default to `None` (match everything, engine-default
-/// sort order).
+/// Owned by a user, with `rules` and `sorts` left `None` (match everything,
+/// engine-default sort).
 pub async fn seed_smart_playlist(
     handle: &crate::write_actor::WriteActorHandle,
     name: &str,

@@ -1,7 +1,7 @@
 use super::*;
 
-/// Insert a `people_images` headshot row through the write actor —
-/// idempotent on `ON CONFLICT(person_id, kind, url)`. Returns the row's id.
+/// Insert a `people_images` headshot row, idempotent on
+/// `(person_id, kind, url)`; returns the row's id.
 pub async fn seed_person_image(
     handle: &crate::write_actor::WriteActorHandle,
     person_id: &PersonId,
@@ -39,8 +39,7 @@ pub async fn seed_person_image(
     id.to_string()
 }
 
-/// Insert a `media_item_images` row through the write actor — idempotent on
-/// `ON CONFLICT(media_item_id, kind, url)`. Returns the row's id.
+/// Insert a `media_item_images` row, idempotent on `(media_item_id, kind, url)`.
 pub async fn seed_item_image(
     handle: &crate::write_actor::WriteActorHandle,
     item_id: &ItemId,
@@ -79,8 +78,8 @@ pub async fn seed_item_image(
     id.to_string()
 }
 
-/// Same as [`seed_item_image`] but with an explicit score — lets tests choose
-/// which row is best-of-kind regardless of insertion order.
+/// With an explicit score, so tests can choose the best-of-kind row regardless of
+/// insertion order.
 pub async fn seed_item_image_scored(
     handle: &crate::write_actor::WriteActorHandle,
     item_id: &ItemId,

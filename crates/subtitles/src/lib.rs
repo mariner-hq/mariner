@@ -1,14 +1,10 @@
-//! Native subtitle handling — pure text conversion to WebVTT.
+//! Native subtitle handling — pure text conversion to WebVTT, with no network,
+//! database or subprocess. Converts SRT and ASS/SSA and normalizes WebVTT; core
+//! uses this for file-based text subtitles and falls back to ffmpeg for container
+//! extraction and anything unsupported.
 //!
-//! No network, no database, no subprocess. Converts SubRip (SRT) and
-//! SubStation Alpha (ASS/SSA) text to WebVTT, and normalizes WebVTT input.
-//! `mariner-core` uses this first for file-based text subtitles and falls back
-//! to ffmpeg (`mariner-media`) for container extraction and anything
-//! unsupported.
-//!
-//! ASS styling is not preserved — the renderer only consumes plain cue text,
-//! matching the existing lossy ffmpeg behavior. Override tags (`{...}`) are
-//! stripped and `\N` line breaks are honored.
+//! ASS styling is not preserved: override tags (`{...}`) are stripped and `\N`
+//! line breaks are honoured.
 
 #![cfg_attr(test, allow(clippy::panic))]
 pub mod convert;

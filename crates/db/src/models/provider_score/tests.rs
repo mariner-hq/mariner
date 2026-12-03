@@ -1,4 +1,4 @@
-//! Provider score tests — pure normalization/aggregation plus the registry
+//! Provider score tests: pure normalization/aggregation plus the registry
 //! round-trip through the WriteActor.
 
 use super::*;
@@ -24,19 +24,16 @@ fn rating_normalization_maps_each_scale_to_percent() {
     assert_eq!(normalize(ScoreMetric::UserRating, 8.0, 0.0, 10.0), 80.0);
     // Rotten Tomatoes / Metacritic are 0..100.
     assert_eq!(normalize(ScoreMetric::CriticRating, 73.0, 0.0, 100.0), 73.0);
-    // Clamped at the edges.
     assert_eq!(normalize(ScoreMetric::UserRating, 12.0, 0.0, 10.0), 100.0);
     assert_eq!(normalize(ScoreMetric::UserRating, -1.0, 0.0, 10.0), 0.0);
 }
 
 #[test]
 fn popularity_normalization_is_log_compressed() {
-    // Monotonic and bounded.
     let low = normalize(ScoreMetric::Popularity, 10.0, 0.0, 100_000.0);
     let high = normalize(ScoreMetric::Popularity, 90_000.0, 0.0, 100_000.0);
     assert!(low < high, "more popularity must normalize higher");
     assert!((0.0..=100.0).contains(&low) && (0.0..=100.0).contains(&high));
-    // At the anchor it reaches 100.
     assert_eq!(
         normalize(ScoreMetric::Popularity, 100_000.0, 0.0, 100_000.0),
         100.0
@@ -61,7 +58,6 @@ fn aggregate_blends_quality_separately_from_attention() {
 #[test]
 fn aggregate_returns_none_without_samples() {
     assert_eq!(aggregate(&[]), (None, None));
-    // Only attention present → no quality score.
     assert_eq!(
         aggregate(&[sample("tmdb", ScoreMetric::Popularity, 40.0, None)]),
         (None, Some(40.0))
@@ -70,7 +66,6 @@ fn aggregate_returns_none_without_samples() {
 
 #[test]
 fn only_popularity_is_an_attention_signal() {
-    // Quality feeds `mariner_score`; popularity alone feeds `mariner_popularity`.
     assert!(ScoreMetric::Popularity.is_attention());
     assert!(!ScoreMetric::UserRating.is_attention());
     assert!(!ScoreMetric::CriticRating.is_attention());
@@ -81,8 +76,8 @@ fn only_popularity_is_an_attention_signal() {
 
 #[test]
 fn sample_size_confidence_breaks_a_tie_toward_the_bigger_sample() {
-    // A lone rt rating of 100 vs. a tmdb rating of 0 with a huge sample: the
-    // large sample must dominate, not the scale of the rating.
+    // A lone 100 critic score vs. a 0 user score with a huge sample: the large
+    // sample must dominate, not the magnitude of the rating.
     let (score, _) = aggregate(&[
         sample("rt", ScoreMetric::CriticRating, 100.0, None),
         sample("tmdb", ScoreMetric::UserRating, 0.0, Some(1_000_000)),

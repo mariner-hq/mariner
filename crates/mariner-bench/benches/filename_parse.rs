@@ -1,20 +1,14 @@
 //! Criterion micro-benchmarks for the filename parser (`mariner-naming`).
 //!
-//! Report-only: these measurements are evidence for a perf-sensitive change
-//! and a trend signal, never a merge gate. There is no timing assertion here
-//! and no threshold in CI; a human reads the comparison against the previous
-//! baseline. See docs/testing.md §"Criterion micro-benchmarks" for the baseline
-//! commands and where numbers are recorded.
+//! Report-only: evidence for a perf-sensitive change and a trend signal, never a
+//! merge gate — no timing assertion, no CI threshold. Run with
+//! `cargo bench -p mariner-bench --bench filename_parse`, adding
+//! `--save-baseline`/`--baseline` to compare against a previous run (see
+//! `docs/testing.md`).
 //!
-//! Run:
-//!
-//!   cargo bench -p mariner-bench --bench filename_parse
-//!   cargo bench -p mariner-bench --bench filename_parse -- --save-baseline main
-//!   cargo bench -p mariner-bench --bench filename_parse -- --baseline main
-//!
-//! The parser is the first step of enrichment and runs once per scanned file,
-//! so it is the representative hot path: pure, allocation-happy string work
-//! with no I/O, which makes it stable enough to benchmark on a shared runner.
+//! The parser is the first step of enrichment and runs once per scanned file, so
+//! it is the representative hot path: pure, allocation-happy string work with no
+//! I/O, stable enough to benchmark on a shared runner.
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use mariner_naming::parse_filename;
@@ -23,8 +17,7 @@ use std::hint::black_box;
 use std::path::Path;
 
 /// One representative input per library type, covering the shapes the parser
-/// special-cases: scene-release quality tokens, year-in-parent-directory, a
-/// nested `Season N` directory, and a music track number.
+/// special-cases: scene tokens, year-in-parent, nested `Season N`, track numbers.
 const CASES: &[(&str, &str, LibraryType)] = &[
     (
         "movie/scene-release",

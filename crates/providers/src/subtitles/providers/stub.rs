@@ -14,7 +14,6 @@ pub struct StubSubtitleProvider {
 }
 
 impl StubSubtitleProvider {
-    /// A provider that returns `candidates` from search.
     pub fn with_candidates(candidates: Vec<SubtitleCandidate>) -> Self {
         Self {
             candidates,
@@ -22,7 +21,6 @@ impl StubSubtitleProvider {
         }
     }
 
-    /// Override the bytes returned by download.
     pub fn with_payload(mut self, payload: impl Into<Vec<u8>>) -> Self {
         self.payload = payload.into();
         self

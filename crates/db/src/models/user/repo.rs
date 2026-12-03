@@ -7,10 +7,8 @@ use mariner_types::ProfileKind;
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
-/// Insert a new account together with its default profile.
-///
-/// Every account has exactly one profile, so this creates both; the profile
-/// starts as `standard` with no avatar or content ceiling.
+/// Insert a new account with its default `standard` profile (no avatar or
+/// content ceiling).
 pub async fn insert(write_actor: &WriteActorHandle, new: &NewUser) -> Result<User, ModelError> {
     let display_name = new
         .display_name
@@ -21,11 +19,9 @@ pub async fn insert(write_actor: &WriteActorHandle, new: &NewUser) -> Result<Use
     Ok(user)
 }
 
-/// Create an account and its profile in one transaction, returning both.
-///
-/// The pair is created together so an account can never exist without a
-/// profile. `profile_display_name` is the viewer name (the caller falls back
-/// to the username when the account has no display name).
+/// Create an account and its profile in one transaction, so an account can
+/// never exist without a profile. Callers fall back to the username when there
+/// is no display name.
 pub async fn insert_with_profile(
     write_actor: &WriteActorHandle,
     new: &NewUser,
@@ -92,7 +88,6 @@ pub async fn insert_with_profile(
     Ok((user, profile))
 }
 
-/// Find a user by username.
 pub async fn find_by_username(pool: &SqlitePool, username: &str) -> Result<User, ModelError> {
     sqlx::query_as::<_, User>(
         "SELECT id, username, password_hash, display_name, is_admin, \
@@ -107,8 +102,6 @@ pub async fn find_by_username(pool: &SqlitePool, username: &str) -> Result<User,
     .ok_or_else(|| ModelError::UserNotFound(username.to_owned()))
 }
 
-/// Find a user by their id.
-///
 /// Compile-time checked against the checked-in `.sqlx` offline metadata.
 pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> Result<User, ModelError> {
     sqlx::query_as!(
@@ -132,11 +125,9 @@ pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> Result<User, ModelErro
     .ok_or_else(|| ModelError::UserNotFound(id.to_string()))
 }
 
-/// Load public account identities (id, username, display name) by id.
-///
-/// Returns an empty `Vec` when `ids` is empty — no query is executed. Used by
-/// read-only surfaces (admin diagnostics) that need the owner's name but must
-/// not load credential material.
+/// Load public account identities by id; read-only surfaces use this when they
+/// need the owner's name but must not load credential material. An empty `ids`
+/// returns an empty `Vec` without querying.
 pub async fn find_identities_by_ids(
     pool: &SqlitePool,
     ids: &[UserId],
@@ -203,8 +194,8 @@ pub async fn update_with_profile(
     Ok(())
 }
 
-/// Update only a user's password hash. Used by the self-service password
-/// change, which must not touch the account's other fields.
+/// Update only the password hash; the self-service change must not touch the
+/// account's other fields.
 pub async fn update_password(
     write_actor: &WriteActorHandle,
     id: UserId,
@@ -233,8 +224,8 @@ pub async fn update_password(
     Ok(())
 }
 
-/// Count the total number of users. Used by the first-run registration check:
-/// when count is zero, the first admin can be created without auth.
+/// Count the total number of users. Zero means the first admin may register
+/// without auth (the first-run check).
 pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
         .fetch_one(pool)
@@ -243,8 +234,8 @@ pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
-/// Count admin accounts — the last-admin guard (demote/delete refused when
-/// this would drop the count to zero).
+/// Count admin accounts — the last-admin guard refuses a demote/delete that
+/// would drop this to zero.
 pub async fn count_admins(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users WHERE is_admin = 1")
         .fetch_one(pool)
@@ -253,7 +244,6 @@ pub async fn count_admins(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
-/// Return every user, ordered by username.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<User>, ModelError> {
     sqlx::query_as::<_, User>(
         "SELECT id, username, password_hash, display_name, is_admin, \
@@ -266,8 +256,7 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<User>, ModelError> {
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Delete a user by id.
-/// Idempotent — returns `Ok()` even if the user does not exist.
+/// Delete a user by id; idempotent — a missing user is still `Ok`.
 pub async fn delete(write_actor: &WriteActorHandle, id: UserId) -> Result<(), ModelError> {
     let (tx, rx) = oneshot::channel();
     write_actor
@@ -285,7 +274,6 @@ pub async fn delete(write_actor: &WriteActorHandle, id: UserId) -> Result<(), Mo
     Ok(())
 }
 
-/// Find a user by their OIDC (issuer, subject) identity.
 pub async fn find_by_oidc(
     pool: &SqlitePool,
     issuer: &str,
@@ -331,11 +319,9 @@ pub async fn link_oidc(
 }
 
 /// Increment the consecutive-failed-PIN-attempts counter and return the new
-/// count. The caller decides whether the new count crosses the lockout
-/// threshold and calls [`set_pin_locked`] accordingly.
-///
-/// Reads the current value, increments it, then writes back. The WriteActor
-/// serializes all writes, so there is no race window.
+/// count; the caller decides whether it crosses the lockout threshold and calls
+/// [`set_pin_locked`]. The WriteActor serialises all writes, so the
+/// read-then-write has no race window.
 pub async fn record_pin_failure(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -363,8 +349,8 @@ pub async fn record_pin_failure(
     Ok(new_count)
 }
 
-/// Lock the PIN override until `locked_until` (unix seconds), resetting the
-/// attempt counter. A `None` value unlocks.
+/// Lock the PIN override until `locked_until` (unix seconds) and reset the
+/// attempt counter; `None` unlocks.
 pub async fn set_pin_locked(
     write_actor: &WriteActorHandle,
     user_id: UserId,

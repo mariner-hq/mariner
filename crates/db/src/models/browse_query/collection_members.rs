@@ -1,9 +1,5 @@
-//! Grouped per-collection member counts.
-//!
-//! A collection card's count must be the count of the page it opens, so this
-//! module reuses the [`super::repo`] visibility helpers rather than
-//! re-deriving the predicate. It lives beside the compiler (rather than in the
-//! collection repo) to make that coupling explicit.
+//! Per-collection member counts, reusing the browse repo's visibility helpers
+//! so a collection card's count matches the page it opens.
 
 use super::repo::{push_visibility_item, push_visibility_show};
 use crate::models::error::ModelError;
@@ -12,22 +8,9 @@ use mariner_types::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use std::collections::HashMap;
 
-/// Per-collection member counts for many collections in one grouped query.
-///
-/// The predicate is assembled from the very same visibility helpers
-/// [`super::repo::count_browse_matches`] uses (`push_library_filter`,
-/// `push_content_rating_filter`, `push_metadata_present_item`, and
-/// [`push_visibility_show`]) and mirrors the `BrowseScope::Collection` scope
-/// exactly: a collection's members are its non-episode media items plus its
-/// shows — direct show members and shows reached through a member episode —
-/// deduplicated per collection. **Invariant: this predicate must stay in
-/// lockstep with `push_visibility_item` / `push_visibility_show` /
-/// `push_scope_*` in [`super::repo`]; changing one without the other lets a
-/// collection card's count drift from the page it opens.**
-///
-/// Only collections with at least one visible member appear in the result;
-/// callers treat a missing id as zero. `allowed`/`restriction` are the
-/// viewer's grant and parental-ceiling axes (`None` = unrestricted).
+/// Counts visible members per collection. Must stay in lockstep with
+/// `push_visibility_*` in `super::repo` or the card's count drifts from the
+/// page it opens; a collection with no visible member is absent (count zero).
 pub async fn count_collection_members(
     pool: &SqlitePool,
     collection_ids: &[CollectionId],
@@ -41,7 +24,6 @@ pub async fn count_collection_members(
     let mut builder =
         QueryBuilder::<Sqlite>::new("SELECT collection_id, COUNT(*) AS member_count FROM (");
 
-    // Items branch: non-episode media items, exactly the union's item branch.
     builder.push(
         "SELECT ci.collection_id AS collection_id, 'item' AS kind, mi.id AS member_id \
          FROM collection_items ci \
@@ -53,9 +35,8 @@ pub async fn count_collection_members(
     push_visibility_item(&mut builder, allowed, restriction);
     push_collection_id_filter(&mut builder, collection_ids);
 
-    // Shows branch, direct membership: `collection_items.show_id` names the
-    // show itself. Both show sub-branches skip episode membership because an
-    // episode is never a first-class collection entry.
+    // Both show sub-branches skip episode membership: an episode is never a
+    // first-class collection entry.
     builder.push(
         " UNION SELECT ci.collection_id AS collection_id, 'show' AS kind, ts.id AS member_id \
           FROM collection_items ci \
@@ -66,9 +47,8 @@ pub async fn count_collection_members(
     push_visibility_show(&mut builder, allowed, restriction);
     push_collection_id_filter(&mut builder, collection_ids);
 
-    // Shows branch, episode membership: a show is a member when any of its
-    // episodes is. UNION (not UNION ALL) dedupes a show that is also a direct
-    // member or has several member episodes.
+    // UNION (not UNION ALL) dedupes a show that is also a direct member or has
+    // several member episodes.
     builder.push(
         " UNION SELECT ci.collection_id AS collection_id, 'show' AS kind, ts.id AS member_id \
           FROM collection_items ci \
@@ -91,8 +71,7 @@ pub async fn count_collection_members(
     Ok(rows.into_iter().collect())
 }
 
-/// `AND ci.collection_id IN (…)` — the per-branch restriction to the batch of
-/// collections being counted.
+/// Restricts each branch to the batch of collections being counted.
 fn push_collection_id_filter(builder: &mut QueryBuilder<Sqlite>, collection_ids: &[CollectionId]) {
     builder.push(" AND ci.collection_id IN (");
     let mut separated = builder.separated(", ");

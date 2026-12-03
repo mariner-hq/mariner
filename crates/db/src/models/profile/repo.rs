@@ -5,7 +5,7 @@ use crate::{ProfileId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
-/// Insert a profile and return the full row with its generated id.
+/// Insert a profile with a generated id and return the full row.
 pub async fn insert(
     write_actor: &WriteActorHandle,
     new: &NewProfile,
@@ -64,7 +64,6 @@ pub async fn insert(
     })
 }
 
-/// Find a profile by id.
 pub async fn find_by_id(pool: &SqlitePool, id: ProfileId) -> Result<Profile, ModelError> {
     sqlx::query_as::<_, ProfileRow>(
         "SELECT id, user_id, display_name, kind, avatar_key, theme_id, max_content_rating, \
@@ -79,7 +78,6 @@ pub async fn find_by_id(pool: &SqlitePool, id: ProfileId) -> Result<Profile, Mod
     .ok_or_else(|| ModelError::ProfileNotFound(id.to_string()))
 }
 
-/// Every profile.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Profile>, ModelError> {
     sqlx::query_as::<_, ProfileRow>(
         "SELECT id, user_id, display_name, kind, avatar_key, theme_id, max_content_rating, \
@@ -92,7 +90,6 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Profile>, ModelError> {
     .map(|rows| rows.into_iter().map(Profile::from).collect())
 }
 
-/// Find the profile owned by an account.
 pub async fn find_by_user_id(pool: &SqlitePool, user_id: UserId) -> Result<Profile, ModelError> {
     sqlx::query_as::<_, ProfileRow>(
         "SELECT id, user_id, display_name, kind, avatar_key, theme_id, max_content_rating, \
@@ -107,9 +104,8 @@ pub async fn find_by_user_id(pool: &SqlitePool, user_id: UserId) -> Result<Profi
     .ok_or_else(|| ModelError::ProfileNotFound(user_id.to_string()))
 }
 
-/// Find a profile by id, scoped to its owner. A foreign id resolves to
-/// `ProfileNotFound` — not a distinct authorization error, so a caller cannot
-/// probe which profile ids exist.
+/// A foreign id resolves to `ProfileNotFound`, not a distinct authorization
+/// error, so a caller cannot probe which profile ids exist.
 pub async fn find_by_id_for_user(
     pool: &SqlitePool,
     id: ProfileId,
@@ -129,7 +125,6 @@ pub async fn find_by_id_for_user(
     .ok_or_else(|| ModelError::ProfileNotFound(id.to_string()))
 }
 
-/// Update the owner-writable fields of a profile.
 pub async fn update(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -164,7 +159,7 @@ pub async fn update(
     find_by_id(pool, id).await
 }
 
-/// Set or clear the per-user theme override (`None` = system default).
+/// `None` clears the override (system default).
 pub async fn update_theme(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -198,11 +193,8 @@ pub async fn update_theme(
     find_by_id(pool, id).await
 }
 
-/// Clear the theme override on every profile that still names `theme_id`.
-///
 /// Called when a package is deleted: the pointer has no foreign key (built-in
-/// ids are not rows), so the delete path normalizes it explicitly. Returns the
-/// number of affected profiles.
+/// ids are not rows), so the delete path normalizes it explicitly.
 pub async fn clear_theme(
     write_actor: &WriteActorHandle,
     theme_id: &str,
@@ -225,7 +217,7 @@ pub async fn clear_theme(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Update the admin-controlled fields of a profile (full replace).
+/// Full replace of the admin-controlled fields.
 pub async fn update_admin(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -287,8 +279,8 @@ impl From<ProfileRow> for Profile {
             id: r.id,
             user_id: r.user_id,
             display_name: r.display_name,
-            // Stored tokens are written only through `ProfileKind::as_str`, so
-            // an unrecognised value is schema corruption — logged, not guessed.
+            // Stored tokens are written only through `ProfileKind::as_str`, so an
+            // unrecognised value is schema corruption — logged, not guessed.
             kind: crate::profile::parse_stored_kind(&r.kind),
             avatar_key: r.avatar_key,
             theme_id: r.theme_id,

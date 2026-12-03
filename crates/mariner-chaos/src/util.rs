@@ -5,11 +5,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::{ChaosError, ChaosResult};
 
-/// Return `Err(ChaosError::Contract)` unless `condition` holds.
-///
-/// Scenarios use this instead of `assert!` so the binary reports a failed
-/// scenario rather than panicking (and so clippy's no-panic rule stays green
-/// outside tests).
+/// Return `Err(ChaosError::Contract)` unless `condition` holds. Scenarios use this
+/// instead of `assert!` so the binary reports a failed scenario rather than
+/// panicking (and clippy's no-panic rule stays green outside tests).
 pub fn ensure(condition: bool, message: impl Into<String>) -> ChaosResult<()> {
     if condition {
         Ok(())
@@ -18,7 +16,6 @@ pub fn ensure(condition: bool, message: impl Into<String>) -> ChaosResult<()> {
     }
 }
 
-/// Poll `predicate` until it returns `true` or `timeout` elapses.
 pub async fn wait_until<F, Fut>(timeout: Duration, mut predicate: F) -> ChaosResult<()>
 where
     F: FnMut() -> Fut,
@@ -39,7 +36,6 @@ where
     }
 }
 
-/// Wait until `path` exists.
 pub async fn wait_for_path(path: &Path, timeout: Duration) -> ChaosResult<()> {
     let owned = path.to_path_buf();
     wait_until(timeout, || {
@@ -65,7 +61,6 @@ pub fn pid_alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as i32, 0) == 0 }
 }
 
-/// Poll until the kernel reports `pid` gone.
 pub async fn wait_for_pid_gone(pid: u32, timeout: Duration) -> ChaosResult<()> {
     wait_until(timeout, || {
         let alive = pid_alive(pid);
@@ -80,7 +75,6 @@ pub async fn wait_for_pid_gone(pid: u32, timeout: Duration) -> ChaosResult<()> {
     })
 }
 
-/// Read a pid file written by a fake ffmpeg script.
 pub fn read_pid(path: &Path) -> ChaosResult<u32> {
     let raw = std::fs::read_to_string(path)?;
     raw.trim().parse::<u32>().map_err(|error| {
@@ -88,7 +82,6 @@ pub fn read_pid(path: &Path) -> ChaosResult<u32> {
     })
 }
 
-/// Number of file descriptors the process currently holds (Linux `/proc`).
 pub fn count_open_fds() -> ChaosResult<usize> {
     let entries = std::fs::read_dir("/proc/self/fd")?;
     Ok(entries.filter_map(Result::ok).count())

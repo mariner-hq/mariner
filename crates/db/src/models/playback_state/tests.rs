@@ -28,7 +28,6 @@ async fn setup() -> TestContext {
     }
 }
 
-/// Helper: insert a library and a media item, returning the media_item_id.
 async fn insert_test_media_item(
     handle: &crate::write_actor::WriteActorHandle,
     t: i64,
@@ -64,8 +63,7 @@ async fn insert_test_media_item(
     item.id
 }
 
-/// Helper: upsert a state row with an explicit timestamp (caller controls
-/// time so ordering tests are deterministic).
+/// Upsert with an explicit timestamp, so ordering tests are deterministic.
 #[allow(clippy::too_many_arguments)]
 async fn upsert_at(
     pool: &SqlitePool,
@@ -119,7 +117,6 @@ async fn upsert_inserts_new_row() {
     assert_eq!(row.position_seconds, 120.5);
     assert_eq!(row.duration_seconds, 3600.0);
     assert!(!row.completed);
-    // A fresh insert binds the same timestamp for created_at and updated_at.
     assert_eq!(row.created_at, ctx.t);
     assert_eq!(row.updated_at, ctx.t);
 }
@@ -161,7 +158,6 @@ async fn upsert_updates_existing_row_and_preserves_created_at() {
         "created_at must be preserved across updates (original first-seen)"
     );
 
-    // Still exactly one row per (user, item) pair.
     let all = find_continue_watching(&ctx.pool, ctx.user_id, 0.05, None)
         .await
         .expect("find_continue_watching");
@@ -295,7 +291,6 @@ async fn find_by_user_and_item_returns_saved_row() {
         .expect("row exists");
     assert_eq!(found.position_seconds, 42.0);
 
-    // Other users do not see this user's row.
     let other_user = test_support::seed_user(&ctx._db.handle, "otheruser", false).await;
     let other_user_id = other_user.id;
     let not_found = find_by_user_and_item(&ctx.pool, other_user_id, item_id)
@@ -385,8 +380,8 @@ async fn continue_watching_orders_most_recently_updated_first() {
     let item_a = insert_test_media_item(&ctx.handle, ctx.t, "order_a").await;
     let item_b = insert_test_media_item(&ctx.handle, ctx.t, "order_b").await;
 
-    // A updated first (t), B updated later (t+100) — explicit timestamps
-    // keep the ordering assertion deterministic.
+    // A updated at t, B at t+100 — explicit timestamps keep the ordering
+    // assertion deterministic.
     upsert_at(
         &ctx.pool,
         &ctx.handle,
@@ -449,7 +444,6 @@ async fn deleting_media_item_cascades_playback_state_rows() {
         "playback_state row must cascade away with its media item"
     );
 
-    // The user is independent of the media item and survives.
     let user = crate::models::user::find_by_id(&ctx.pool, ctx.user_id.clone())
         .await
         .expect("user survives");
@@ -487,7 +481,6 @@ async fn deleting_user_cascades_playback_state_rows() {
         "playback_state row must cascade away with its user"
     );
 
-    // The media item is independent of the user and survives.
     let item = crate::models::media_item::find_by_id(&ctx.pool, item_id.clone())
         .await
         .expect("media item survives");

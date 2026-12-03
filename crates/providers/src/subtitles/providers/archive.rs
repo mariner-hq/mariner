@@ -1,18 +1,15 @@
-//! Extract the first subtitle file from a provider ZIP archive.
-//!
-//! SubDL and Podnapisi hand back single-file ZIPs. The extraction is
-//! size-capped (a hostile archive must not expand unbounded) — the caller has
-//! already capped the compressed bytes. Inflating a 10 MiB payload is
-//! CPU-bound, so callers run this on the blocking pool (`spawn_blocking`).
+//! Extract the first subtitle file from a provider ZIP archive. The decompressed
+//! size is capped so a hostile archive cannot expand unbounded (the caller already
+//! caps the compressed bytes), and inflation is CPU-bound so callers run this on
+//! the blocking pool.
 
 use std::io::{Cursor, Read};
 
-/// Hard cap on the decompressed subtitle size (10 MiB — same as the download
-/// cap in the OpenSubtitles provider).
+/// Hard cap on the decompressed subtitle size: 10 MiB, matching the download cap.
 const MAX_EXTRACTED_BYTES: u64 = 10 * 1024 * 1024;
 
-/// Read the first **regular file** entry of a ZIP archive as bytes. Directory
-/// entries are skipped (a pack can list a directory first).
+/// Read the first regular-file entry, skipping directories (a pack can list one
+/// first).
 pub(crate) fn first_file_from_zip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut archive =
         zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("bad zip: {e}"))?;
@@ -32,9 +29,9 @@ pub(crate) fn first_file_from_zip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let file = archive
         .by_index(index)
         .map_err(|e| format!("zip entry read failed: {e}"))?;
-    // Pre-size from the header (capped — a lying header cannot over-allocate),
-    // then read one byte past the cap so an oversized entry is an error, not a
-    // silently truncated (corrupt) subtitle.
+    // Pre-size from the header, capped so a lying header cannot over-allocate, then
+    // read one byte past the cap so an oversized entry errors instead of being
+    // silently truncated.
     let mut out = Vec::with_capacity(file.size().min(MAX_EXTRACTED_BYTES) as usize);
     file.take(MAX_EXTRACTED_BYTES + 1)
         .read_to_end(&mut out)

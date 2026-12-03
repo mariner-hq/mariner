@@ -15,8 +15,8 @@ async fn seed_artist(handle: &crate::write_actor::WriteActorHandle) -> ArtistId 
     test_support::seed_artist(handle, "Radiohead").await.id
 }
 
-/// Seed an album for `artist_id` with a single track in `library_id`, so the
-/// album's viewer visibility can be derived from that track.
+/// Seed an album for `artist_id` with a single track in `library_id`, so its
+/// viewer visibility can be derived from that track.
 async fn seed_album_with_track(
     db: &test_support::TestDb,
     artist_id: &ArtistId,

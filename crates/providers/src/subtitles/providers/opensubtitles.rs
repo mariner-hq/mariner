@@ -1,16 +1,10 @@
-//! OpenSubtitles provider.
+//! OpenSubtitles provider. The request/response shape follows the public
+//! OpenSubtitles.com REST v1 convention (`GET {base}/subtitles`, `POST
+//! {base}/download`) and the canonical episode form (`parent_imdb_id` /
+//! `parent_tmdb_id` plus season and episode numbers).
 //!
-//! Request/response shape follows the public OpenSubtitles.com REST v1
-//! convention (`GET {base}/subtitles`, `POST {base}/download`) and the
-//! canonical episode form (`parent_imdb_id`/`parent_tmdb_id` +
-//! `season_number`/`episode_number`). Search, preview and download were
-//! manually validated against the live service (happy path), and the shape is
-//! cross-checked against the reference implementation in `subliminal`'s
-//! `opensubtitlescom` provider. Edge fields (error codes, quota tuning) may
-//! still need confirmation — see `docs/metadata-provider.md`.
-//!
-//! Tests exercise our own request construction against a mock; the live shape
-//! is a human confirmation pass.
+//! Search, preview and download were validated by hand against the live service
+//! on the happy path; error codes and quota tuning may still need confirmation.
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -27,10 +21,9 @@ const DEFAULT_BASE_URL: &str = "https://api.opensubtitles.com/api/v1";
 /// OpenSubtitles provider.
 #[derive(Clone)]
 pub struct OpenSubtitlesProvider {
-    /// API client (search / download-link). Normal transport.
     client: HttpClient,
-    /// Untrusted file-fetch client (redirects disabled, no proxy) — used only
-    /// for the provider-supplied download link.
+    /// Untrusted file-fetch client (redirects disabled, no proxy), used only for
+    /// the provider-supplied download link.
     download_client: HttpClient,
     base_url: String,
     api_key: String,
@@ -40,12 +33,10 @@ pub struct OpenSubtitlesProvider {
 }
 
 impl OpenSubtitlesProvider {
-    /// Build a provider with the default base URL.
     pub fn new(api_key: impl Into<String>) -> Result<Self, SubtitleProviderError> {
         Ok(Self {
             client: build_http_client()
                 .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?,
-            // Untrusted link fetch: redirects disabled + no proxy (SSRF).
             download_client: build_untrusted_download_client()
                 .map_err(|e| SubtitleProviderError::ProviderFailure(e.to_string()))?,
             base_url: DEFAULT_BASE_URL.to_owned(),
@@ -55,13 +46,12 @@ impl OpenSubtitlesProvider {
         })
     }
 
-    /// Override the base URL (tests / self-hosted compatible endpoints).
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into().trim_end_matches('/').to_owned();
         self
     }
 
-    /// Allow loopback/private download hosts (tests only).
+    /// Allow loopback and private download hosts (tests only).
     #[cfg(any(test, feature = "test-utils"))]
     pub fn allow_private_hosts(mut self) -> Self {
         self.allow_private_hosts = true;
@@ -98,13 +88,11 @@ impl SubtitleProvider for OpenSubtitlesProvider {
         if !query.languages.is_empty() {
             req = req.query(&[("languages", query.languages.join(","))]);
         }
-        // An episode searches its parent series: the show ids ride in
-        // `parent_imdb_id`/`parent_tmdb_id` alongside season/episode, whereas
-        // a movie uses `imdb_id`/`tmdb_id`. Prefer authoritative ids over a
-        // free-text query — only fall back to the title (the show title for an
-        // episode, set by the core anchor resolution) when no id is known. The
-        // file hash is deliberately NOT sent: it is a strict filter, so a file
-        // OpenSubtitles has never seen returns almost nothing.
+        // An episode searches its parent series, so the show ids ride in
+        // `parent_imdb_id`/`parent_tmdb_id` alongside season/episode; a movie uses
+        // `imdb_id`/`tmdb_id`. Ids beat free text and the title is the last resort.
+        // The file hash is deliberately not sent: it is a strict filter that finds
+        // almost nothing for files OpenSubtitles has never seen.
         let is_episode = query.season.is_some() || query.episode.is_some();
         let imdb_param = if is_episode {
             "parent_imdb_id"
@@ -220,9 +208,8 @@ impl SubtitleProvider for OpenSubtitlesProvider {
             )));
         }
         let bytes = super::body::read_capped(file, super::body::MAX_SUBTITLE_BYTES).await?;
-        // Some OpenSubtitles download links return a single-file ZIP — unpack
-        // it (on the blocking pool) so the caller never stores a corrupt
-        // "subtitle" that is really an archive.
+        // Some download links return a single-file ZIP; unpack it on the blocking
+        // pool so the caller never stores an archive as a subtitle.
         if bytes.starts_with(b"PK\x03\x04") {
             tokio::task::spawn_blocking(move || super::archive::first_file_from_zip(&bytes))
                 .await
@@ -236,12 +223,12 @@ impl SubtitleProvider for OpenSubtitlesProvider {
 
 fn map_reqwest(e: reqwest::Error) -> SubtitleProviderError {
     // Drop the URL from the error Display — provider URLs may carry credentials
-    // or be sensitive; never let them reach a log sink.
+    // and must never reach a log sink.
     SubtitleProviderError::ProviderFailure(e.without_url().to_string())
 }
 
-/// Normalize an IMDb/TMDb id to the numeric form OpenSubtitles expects: no
-/// `tt` prefix, no leading zeros (`tt0903747` → `0903747` → `903747`).
+/// Normalize an id to the numeric form OpenSubtitles expects: no `tt` prefix and
+/// no leading zeros (`tt0903747` → `903747`).
 fn sanitize_os_id(value: &str) -> String {
     let stripped = value.trim_start_matches("tt").trim_start_matches('0');
     if stripped.is_empty() {
@@ -251,14 +238,10 @@ fn sanitize_os_id(value: &str) -> String {
     }
 }
 
-/// Reject non-http(s), userinfo-bearing, or private/loopback download hosts
-/// unless explicitly allowed (tests).
-///
-/// This inspects the URL's literal host only — DNS is not resolved here, so a
-/// public hostname that resolves to a private address is not caught. The
-/// client is redirect-disabled and no-proxy (see `new`), which closes the
-/// redirect-based bypass; the residual DNS-rebinding surface is the provider's
-/// own domain, trusted by configuration.
+/// Reject non-http(s), userinfo-bearing or private/loopback download hosts unless
+/// explicitly allowed. Only the literal host is inspected — DNS is not resolved —
+/// so a public hostname resolving to a private address is not caught; the
+/// redirect-disabled, no-proxy client closes the redirect bypass.
 fn is_safe_download_url(raw: &str, allow_private: bool) -> bool {
     let Ok(url) = reqwest::Url::parse(raw) else {
         return false;
@@ -275,8 +258,8 @@ fn is_safe_download_url(raw: &str, allow_private: bool) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
-    // `host_str()` keeps the brackets on IPv6 literals; strip them before the
-    // IpAddr parse so `[::1]`/`[fc00::1]` are checked, not treated as hostnames.
+    // `host_str()` keeps the brackets on IPv6 literals; strip them so `[::1]`
+    // parses as an IP and is checked rather than treated as a hostname.
     let host = host.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         return !crate::net_safety::is_blocked_ip(ip);
@@ -338,8 +321,8 @@ struct Attributes {
     files: Vec<FileEntry>,
 }
 
-/// OpenSubtitles returns `uploader` as an object (with `name`) in v1; tolerate
-/// a bare string too so a shape change does not drop every candidate.
+/// v1 returns `uploader` as an object with `name`; a bare string is tolerated so a
+/// shape change does not drop every candidate.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Uploader {

@@ -2,11 +2,8 @@
 
 use crate::models::ModelError;
 
-/// Return the current Unix time in seconds.
-///
-/// Returns `ModelError::DatabaseError` if the system clock is before the Unix
-/// epoch. On any modern system this is effectively infallible, but we return a
-/// `Result` so callers in `core` don't need `.unwrap` / `.expect`.
+/// Returns a `Result` rather than panicking so callers in `core` need no
+/// `.unwrap`; it only fails if the system clock is before the Unix epoch.
 pub fn now_secs() -> Result<i64, ModelError> {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -14,15 +11,9 @@ pub fn now_secs() -> Result<i64, ModelError> {
         .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))
 }
 
-/// Normalize a genre name for cross-provider identity: lowercase, then
-/// collapse every non-alphanumeric run to a single space, then trim.
-/// "Science Fiction" and "Science-Fiction" both normalize to
-/// "science fiction" — TMDb and TVDb spell the same genre differently.
-///
-/// Shared by the genre write path (id-first reconcile falls back to a
-/// normalized-name match,) and smart-playlist genre rules (values are
-/// normalized at create time and resolved to genre ids by the same function at
-/// evaluation), so both sides always agree on what "the same genre" means.
+/// Lowercase, collapse each non-alphanumeric run to one space, then trim — so
+/// "Science Fiction" and "Science-Fiction" match. Shared by the genre write path
+/// and smart-playlist genre rules, so both agree on what "the same genre" means.
 pub fn normalize_genre_name(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     let mut pending_space = false;

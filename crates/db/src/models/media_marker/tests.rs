@@ -1,5 +1,4 @@
-//! Media marker repository tests — precedence ordering and the
-//! source-scoped layering of D-2.
+//! Media marker repository tests — precedence ordering and source-scoped layering.
 
 use super::model::{MarkerKind, MarkerSource, MediaMarker, NewMarker};
 use crate::ItemId;
@@ -55,9 +54,8 @@ async fn find_by_item_orders_manual_before_detection_before_embedded() {
     let db = test_db().await;
     let item = seed_item(&db.handle).await;
 
-    // Write the three layers for the same intro window — including identical
-    // start_seconds, which the (item, kind, source, start) unique index must
-    // allow (D-2 layering, R2.1).
+    // Write the three layers for the same intro window — identical start_seconds
+    // too, which the (item, kind, source, start) unique index must allow.
     let embedded = marker(MarkerKind::Intro, MarkerSource::Embedded, 60.0, Some(90.0));
     replace_kind(
         &db.handle,
@@ -184,7 +182,7 @@ async fn chapters_are_point_or_interval_markers_in_start_order() {
 
     let chapters = vec![
         marker(MarkerKind::Chapter, MarkerSource::Embedded, 0.0, Some(90.0)),
-        // A point-like chapter with no end (allowed for chapters, D-4).
+        // A point-like chapter with no end (allowed for chapters).
         marker(MarkerKind::Chapter, MarkerSource::Embedded, 90.0, None),
     ];
     replace_kind(

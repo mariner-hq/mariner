@@ -1,11 +1,11 @@
-//! R5-5 — a write burst is bounded by backpressure, not by memory growth.
+//! A write burst is bounded by backpressure, not by memory growth.
 //!
-//! The single-writer actor's background lane is a bounded channel: producers
-//! await the send. This scenario pushes far more commands than the lane can
-//! hold without spawning the actor, proves the producer blocks at a bounded
-//! depth (no unbounded queue, no OOM), then starts the actor and proves every
-//! command is still accepted. The commands are no-op `ClearMissingBatch`
-//! entries so the test measures queue depth, not SQLite throughput.
+//! The single-writer actor's lane is a bounded channel, so producers await the
+//! send. This pushes far more commands than the lane holds without spawning the
+//! actor, proves the producer blocks at a bounded depth (no unbounded queue, no
+//! OOM), then starts the actor and proves every command is still accepted. The
+//! commands are no-op `ClearMissingBatch` entries so the test measures queue
+//! depth, not SQLite throughput.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,8 +20,8 @@ use crate::util::ensure;
 
 /// More commands than the low-priority lane can hold (capacity is 8,192).
 const TOTAL: usize = 9_000;
-/// A hard, capacity-independent ceiling: if the lane accepted more than this
-/// before the actor ran, it is not the bounded queue the contract promises.
+/// Capacity-independent ceiling: more accepted than this before the actor ran
+/// means the queue is not bounded.
 const MAX_BOUNDED: usize = 16_384;
 
 pub async fn run() -> ChaosResult<()> {
@@ -59,8 +59,7 @@ pub async fn run() -> ChaosResult<()> {
         }
     });
 
-    // Give the producer ample time to run ahead. With no actor consuming, a
-    // bounded lane stops accepting at its capacity.
+    // With no actor consuming, a bounded lane stops accepting at its capacity.
     tokio::time::sleep(Duration::from_millis(250)).await;
     let queued = sent.load(Ordering::SeqCst);
     ensure(queued > 0, "the writer accepted no commands at all")?;
@@ -85,7 +84,7 @@ pub async fn run() -> ChaosResult<()> {
         ),
     )?;
 
-    // Start the actor: the blocked send must resume and the producer finish.
+    // The blocked send must resume once the actor consumes.
     let actor_task = actor.spawn();
     tokio::time::timeout(Duration::from_secs(20), producer)
         .await

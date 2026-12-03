@@ -1,34 +1,13 @@
-//! TMDb metadata provider.
+//! TMDb metadata provider ([`MatchProvider`] over The Movie Database v3 API).
 //!
-//! Implements [`MatchProvider`] against The Movie Database (TMDb) v3 API.
+//! Auth is an **API Read Access Token** sent as a `Bearer` header — one
+//! credential that works across v3 and v4, unlike the legacy `api_key` query
+//! parameter. Endpoints: `/3/search/{movie,tv}`, `/3/{movie,tv}/{id}`,
+//! `/3/movie/{id}/release_dates`, `/3/tv/{id}/content_ratings`, and
+//! `/3/tv/{id}/season/{n}` for episodes.
 //!
-//! # Authentication
-//!
-//! TMDb uses an **API Read Access Token** sent as a `Bearer` token in the
-//! `Authorization` header (the recommended default auth method per TMDb docs).
-//! A plain API key (v3 `api_key` query parameter) is also supported but not
-//! used here — the Bearer token is a single credential that works across both
-//! v3 and v4 endpoints.
-//!
-//! Source: <https://developer.themoviedb.org/docs/authentication-application>
-//!
-//! # Endpoints used
-//!
-//! | Operation | Endpoint |
-//! |---|---|
-//! | Search movies | `GET /3/search/movie?query={query}` |
-//! | Search TV | `GET /3/search/tv?query={query}` |
-//! | Movie details | `GET /3/movie/{movie_id}` |
-//! | TV details | `GET /3/tv/{series_id}` |
-//! | Movie content rating | `GET /3/movie/{movie_id}/release_dates` |
-//! | TV content rating | `GET /3/tv/{series_id}/content_ratings` |
-//!
-//! Source: <https://developer.themoviedb.org/reference/search-movie>
-//! Source: <https://developer.themoviedb.org/reference/search-tv>
-//! Source: <https://developer.themoviedb.org/reference/movie-details>
-//! Source: <https://developer.themoviedb.org/reference/tv-series-details>
-//! Source: <https://developer.themoviedb.org/reference/movie-release-dates>
-//! Source: <https://developer.themoviedb.org/reference/tv-series-content-ratings>
+//! Sources: <https://developer.themoviedb.org/docs/authentication-application>,
+//! <https://developer.themoviedb.org/reference/movie-details>
 
 use async_trait::async_trait;
 use futures_util::stream::{self, StreamExt};
@@ -47,32 +26,17 @@ use crate::types::{
 };
 use mariner_types::LibraryType;
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/// Base URL for the TMDb v3 API.
 const TMDB_API_BASE: &str = "https://api.themoviedb.org/3";
 
-/// Base URL for TMDb poster images (original size).
-///
-/// A `poster_path` from the API (e.g. `/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg`) is
-/// appended to this prefix to form a full URL.
+/// TMDb image paths (`poster_path`, `backdrop_path`, …) are relative to this
+/// prefix — the API never returns absolute artwork URLs.
 const TMDB_IMAGE_BASE: &str = "https://image.tmdb.org/t/p/original";
 
-/// Prefix for movie-type provider IDs stored internally.
-///
-/// Example: `tmdb-movie-550` represents TMDb movie ID 550 (Fight Club).
+/// Prefix that scopes movie ids, e.g. `tmdb-movie-550`.
 const PROVIDER_ID_MOVIE_PREFIX: &str = "tmdb-movie-";
 
-/// Prefix for TV-type provider IDs stored internally.
-///
-/// Example: `tmdb-tv-1396` represents TMDb TV series ID 1396 (Breaking Bad).
+/// Prefix that scopes TV ids, e.g. `tmdb-tv-1396`.
 const PROVIDER_ID_TV_PREFIX: &str = "tmdb-tv-";
-
-// ---------------------------------------------------------------------------
-// TMDb response types (v3 API shapes)
-// ---------------------------------------------------------------------------
 
 /// Top-level response for `/3/search/movie` and `/3/search/tv`.
 #[derive(Debug, Deserialize)]
@@ -80,18 +44,15 @@ struct TmdbSearchResponse {
     results: Vec<TmdbSearchResult>,
 }
 
-/// A single search result from either movie or TV search.
-///
-/// Only the fields needed for constructing a [`ProviderSearchResult`] are
-/// captured; the full TMDb response has more fields, but serde silently
-/// ignores unknown keys.
+/// A single search result from either movie or TV search. Unknown keys are
+/// ignored by serde, so only the fields needed for a [`ProviderSearchResult`]
+/// are captured.
 #[derive(Debug, Deserialize)]
 struct TmdbSearchResult {
     id: i64,
-    /// Movie title (present on movie results).
+    /// Movie results carry `title`; TV results carry `name` instead.
     #[serde(default)]
     title: Option<String>,
-    /// TV show name (present on TV results).
     #[serde(default)]
     name: Option<String>,
     /// Release date (movie) or first air date (TV) — ISO 8601.
@@ -101,9 +62,7 @@ struct TmdbSearchResult {
     first_air_date: Option<String>,
 }
 
-/// Response for `/3/movie/{movie_id}`.
-///
-/// The movie `id` is known from the URL path and not captured here.
+/// Response for `/3/movie/{movie_id}`; the id is known from the URL path.
 #[derive(Debug, Deserialize)]
 struct TmdbMovieDetail {
     #[serde(default)]
@@ -151,9 +110,7 @@ struct TmdbMovieDetail {
     content_ratings: Option<TmdbContentRatingsResponse>,
 }
 
-/// Response for `/3/tv/{series_id}`.
-///
-/// The series `id` is known from the URL path and not captured here.
+/// Response for `/3/tv/{series_id}`; the id is known from the URL path.
 #[derive(Debug, Deserialize)]
 struct TmdbTvDetail {
     #[serde(default)]
@@ -238,11 +195,9 @@ struct TmdbVideo {
     published_at: Option<String>,
 }
 
-/// Build the `images` variant list from the poster and backdrop URLs.
-///
-/// TMDb ships `backdrop_path` inside the very same detail payloads we already
-/// fetch — capturing it costs zero extra requests. Both variants are
-/// emitted when present; the poster is always the universal fallback.
+/// Build the `images` variant list from the poster and backdrop URLs. Both
+/// come from the detail payload already fetched, so the backdrop costs no extra
+/// request; the poster is the universal fallback.
 fn artwork_images(poster_url: Option<&str>, backdrop_url: Option<&str>) -> Vec<ProviderImage> {
     let mut images = Vec::with_capacity(2);
     if let Some(p) = poster_url {
@@ -254,7 +209,6 @@ fn artwork_images(poster_url: Option<&str>, backdrop_url: Option<&str>) -> Vec<P
     images
 }
 
-/// A production company / network.
 #[derive(Debug, Deserialize)]
 struct TmdbCompany {
     #[serde(default)]
@@ -263,9 +217,8 @@ struct TmdbCompany {
     name: Option<String>,
 }
 
-/// Response for `/3/movie/{movie_id}/release_dates`.
-///
-/// The US entry's `certification` (e.g. "PG-13") is used as the content rating.
+/// Response for `/3/movie/{movie_id}/release_dates`; the US entry's
+/// `certification` (e.g. "PG-13") is used as the content rating.
 /// Source: <https://developer.themoviedb.org/reference/movie-release-dates>
 #[derive(Debug, Deserialize)]
 struct TmdbReleaseDatesResponse {
@@ -287,9 +240,8 @@ struct TmdbReleaseDateEntry {
     certification: Option<String>,
 }
 
-/// Response for `/3/tv/{series_id}/content_ratings`.
-///
-/// The US entry's `rating` (e.g. "TV-MA") is used as the content rating.
+/// Response for `/3/tv/{series_id}/content_ratings`; the US entry's `rating`
+/// (e.g. "TV-MA") is used as the content rating.
 /// Source: <https://developer.themoviedb.org/reference/tv-series-content-ratings>
 #[derive(Debug, Deserialize)]
 struct TmdbContentRatingsResponse {
@@ -305,14 +257,12 @@ struct TmdbContentRatingEntry {
     rating: Option<String>,
 }
 
-/// A genre from TMDb (e.g. id=28, name="Action").
 #[derive(Debug, Deserialize)]
 struct TmdbGenre {
     id: i64,
     name: String,
 }
 
-/// A cast member credit from `/3/{movie|tv}/{id}/credits`.
 #[derive(Debug, Deserialize)]
 struct TmdbCastMember {
     id: i64,
@@ -325,7 +275,6 @@ struct TmdbCastMember {
     profile_path: Option<String>,
 }
 
-/// A crew member credit from `/3/{movie|tv}/{id}/credits`.
 #[derive(Debug, Deserialize)]
 struct TmdbCrewMember {
     id: i64,
@@ -335,7 +284,7 @@ struct TmdbCrewMember {
     profile_path: Option<String>,
 }
 
-/// Top-level response for `/3/{movie|tv}/{id}/credits` (nested via `append_to_response`).
+/// Top-level response for the credits block nested by `append_to_response`.
 #[derive(Debug, Deserialize)]
 struct TmdbCredits {
     #[serde(default)]
@@ -344,17 +293,14 @@ struct TmdbCredits {
     crew: Vec<TmdbCrewMember>,
 }
 
-/// A person from `GET /person/{id}`.
-///
-/// TMDb's own person id is a stable bridge within TMDb, but the cross-provider
-/// IMDb bridge lives on this record's `imdb_id` field (e.g. "tt0000111").
+/// A person from `GET /person/{id}`. TMDb's own person id is internal to TMDb;
+/// the cross-provider IMDb bridge lives on this record's `imdb_id`.
 #[derive(Debug, Deserialize)]
 struct TmdbPersonDetail {
     #[serde(rename = "imdb_id", default)]
     imdb_id: Option<String>,
 }
 
-/// A TV season from `/3/tv/{id}` (seasons array in the series details response).
 #[derive(Debug, Deserialize)]
 struct TmdbSeason {
     season_number: i64,
@@ -371,12 +317,10 @@ struct TmdbSeason {
     air_date: Option<String>,
 }
 
-/// A TV episode from `/3/tv/{id}/season/{n}` (`episodes[]`).
-///
-/// TMDb has NO single-call endpoint that returns every episode of a series
-/// (`append_to_response=episodes` is silently ignored), so the per-episode
-/// harvest requires a per-season detail request. Source:
-/// <https://developer.themoviedb.org/reference/tv-season-details>
+/// A TV episode from `/3/tv/{id}/season/{n}` (`episodes[]`). TMDb has NO
+/// single-call endpoint returning every episode of a series
+/// (`append_to_response=episodes` is silently ignored), so episodes require a
+/// per-season request. Source: <https://developer.themoviedb.org/reference/tv-season-details>
 #[derive(Debug, Deserialize)]
 struct TmdbEpisode {
     id: i64,
@@ -390,7 +334,6 @@ struct TmdbEpisode {
     still_path: Option<String>,
     #[serde(rename = "episode_number")]
     episode_number: i64,
-    /// This season's number (also on the parent detail; present per episode too).
     #[serde(rename = "season_number", default)]
     season_number: Option<i64>,
     #[serde(default)]
@@ -405,9 +348,8 @@ struct TmdbEpisode {
     production_code: Option<String>,
 }
 
-/// Top-level response for `/3/tv/{id}/season/{n}`. Only the pieces needed to
-/// populate [`ProviderSeason::episodes`] and [`ProviderSeason::trailers`] are
-/// captured (the season number itself comes from the series `seasons[]` array).
+/// Top-level response for `/3/tv/{id}/season/{n}`; only what populates
+/// [`ProviderSeason::episodes`] and [`ProviderSeason::trailers`] is captured.
 #[derive(Debug, Deserialize)]
 struct TmdbSeasonDetail {
     #[serde(default)]
@@ -417,7 +359,6 @@ struct TmdbSeasonDetail {
     videos: Option<TmdbVideos>,
 }
 
-/// TMDb error response body.
 #[derive(Debug, Deserialize)]
 struct TmdbErrorResponse {
     #[serde(default)]
@@ -425,10 +366,6 @@ struct TmdbErrorResponse {
     #[serde(default)]
     status_message: Option<String>,
 }
-
-// ---------------------------------------------------------------------------
-// TmdbProvider
-// ---------------------------------------------------------------------------
 
 /// A metadata provider that queries The Movie Database (TMDb) v3 API.
 ///
@@ -440,32 +377,25 @@ struct TmdbErrorResponse {
 /// let provider = TmdbProvider::new("your_access_token".into());
 /// ```
 pub struct TmdbProvider {
-    /// Reusable HTTP client with timeouts and connection pooling.
     client: HttpClient,
-    /// TMDb API Read Access Token (Bearer token). Not the v3 `api_key`.
+    /// TMDb API Read Access Token (Bearer token), not the v3 `api_key`.
     access_token: String,
-    /// Base URL for API requests. Defaults to `https://api.themoviedb.org/3`.
     /// Overridable in tests via `with_mock_base`.
     base_url: String,
-    /// Language tag for metadata (BCP 47, e.g. "en-US", "fr-FR").
-    /// Passed as the `language` query parameter to TMDb API calls.
+    /// BCP 47 language tag (e.g. "en-US") sent as the `language` parameter.
     language: String,
-    /// Per-process person-id → remote-ids cache. The IMDb bridge lives on a
-    /// dedicated `GET /person/{id}` call per distinct cast/crew member, and a
-    /// franchise's shared cast would otherwise be re-fetched for every enriched
-    /// item. Successes only — a failed fetch is retried next time (lenient).
+    /// Per-process person-id → remote-ids cache: the IMDb bridge is a dedicated
+    /// `GET /person/{id}` call per distinct cast/crew member, and a franchise's
+    /// shared cast would otherwise be re-fetched for every item. Successes
+    /// only, so a failed fetch is retried next time.
     person_ids_cache: std::sync::Mutex<std::collections::HashMap<i64, Vec<ProviderRemoteId>>>,
-    /// Shared per-provider pacer for the `person/{id}` harvest fan-out. The
-    /// gateway already paces search + details calls, but the person harvest
-    /// runs inside `people_remote_ids` with N enrichment workers × `FANOUT`
-    /// concurrent unpaced calls — which used to burst past TMDb's ~40 req/s
-    /// soft ceiling into 429s (Issue 5b).
+    /// Paces the `person/{id}` harvest fan-out: the gateway only paces search +
+    /// details, so N workers × `FANOUT` unpaced calls would burst past TMDb's
+    /// ~40 req/s soft ceiling into 429s.
     pacer: std::sync::Arc<RateLimiter>,
 }
 
 /// Configuration for constructing a [`TmdbProvider`] pointed at a mock server.
-///
-/// Only available in test builds.
 #[cfg(test)]
 pub struct MockBaseConfig {
     pub access_token: String,
@@ -474,9 +404,9 @@ pub struct MockBaseConfig {
     pub language: String,
 }
 
-/// Build the provider-id registry keys from a TMDb `external_ids` block.
-/// The IMDb id is the cross-provider bridge (used by TVDb too); TMDb's own
-/// `tvdb_id` proves the direct TVDb↔TMDb link for shows; wikidata is a bonus.
+/// Build the provider-id registry keys from a TMDb `external_ids` block. The
+/// IMDb id is the cross-provider bridge used by TVDb too; `tvdb_id` proves the
+/// direct TVDb↔TMDb link for shows.
 fn remote_ids_from_external(e: &TmdbExternalIds) -> Vec<ProviderRemoteId> {
     let mut ids = Vec::new();
     if let Some(imdb) = &e.imdb_id {
@@ -500,8 +430,7 @@ fn remote_ids_from_external(e: &TmdbExternalIds) -> Vec<ProviderRemoteId> {
     ids
 }
 
-/// Resolve a TMDb video `key`+`site` into a watchable URL (YouTube / Vimeo)
-/// so trailers survive the multi-value `videos.results[]` array.
+/// Resolve a TMDb video `key`+`site` into a watchable URL (YouTube / Vimeo).
 fn video_url(site: Option<&str>, key: &str) -> String {
     match site {
         Some("Vimeo") => format!("https://vimeo.com/{key}"),
@@ -509,8 +438,8 @@ fn video_url(site: Option<&str>, key: &str) -> String {
     }
 }
 
-/// Map a TMDb video object to a [`ProviderTrailer`], keeping the `site` and
-/// `published_at` the API returns (both have dedicated storage columns).
+/// Map a TMDb video object to a [`ProviderTrailer`], keeping `site` and
+/// `published_at` (both have dedicated storage columns).
 fn trailer_from_video(vid: &TmdbVideo) -> Option<ProviderTrailer> {
     let key = vid.key.as_ref()?;
     Some(ProviderTrailer {
@@ -528,8 +457,8 @@ fn trailer_from_video(vid: &TmdbVideo) -> Option<ProviderTrailer> {
 
 impl TmdbProvider {
     /// TMDb's documented rate limit — shared by the gateway-facing
-    /// [`rate_limit`](Self::rate_limit) and the provider's own person-harvest
-    /// pacer so they can never drift apart.
+    /// [`rate_limit`](Self::rate_limit) and the person-harvest pacer so the two
+    /// can never drift apart.
     fn rate_limit_config() -> RateLimit {
         RateLimit {
             requests: 40,
@@ -538,18 +467,14 @@ impl TmdbProvider {
         }
     }
 
-    /// Create a provider pointed at the live TMDb API.
-    ///
-    /// The `access_token` is a TMDb API Read Access Token (v4 auth), not a
-    /// legacy v3 `api_key`.
-    ///
-    /// `language` is a BCP 47 language tag (e.g. "en-US", "fr-FR").
-    /// Pass `None` for the default ("en-US").
+    /// Create a provider pointed at the live TMDb API. `access_token` is a
+    /// TMDb API Read Access Token (v4 auth), not a legacy v3 `api_key`;
+    /// `language` is a BCP 47 tag (defaults to "en-US").
     ///
     /// # Errors
     ///
-    /// Returns [`ProviderError::ProviderFailure`] if the HTTP client cannot
-    /// be initialised (e.g. TLS backend failure).
+    /// Returns [`ProviderError::ProviderFailure`] if the HTTP client cannot be
+    /// initialised.
     pub fn new(access_token: String, language: Option<String>) -> Result<Self, ProviderError> {
         let client = build_http_client()?;
         Ok(Self {
@@ -562,10 +487,7 @@ impl TmdbProvider {
         })
     }
 
-    /// Create a provider with a custom HTTP client.
-    ///
-    /// Useful when the caller manages its own client pool or wants custom
-    /// timeouts / TLS settings.
+    /// Create a provider with a custom HTTP client (own pool, timeouts, TLS).
     pub fn with_client(access_token: String, client: HttpClient, language: Option<String>) -> Self {
         Self {
             client,
@@ -577,10 +499,9 @@ impl TmdbProvider {
         }
     }
 
-    /// Create a provider pointed at a mock server (test-only).
-    ///
-    /// The `base_url` should include the mock server's URI *plus* `/3` so that
-    /// `api_url(\"search/movie\")` produces e.g. `http://127.0.0.1:12345/3/search/movie`.
+    /// Create a provider pointed at a mock server (test-only). `base_url` must
+    /// include the mock URI *plus* `/3` so `api_url("search/movie")` produces
+    /// e.g. `http://127.0.0.1:12345/3/search/movie`.
     #[cfg(test)]
     pub fn with_mock_base(config: MockBaseConfig) -> Self {
         Self {
@@ -595,8 +516,8 @@ impl TmdbProvider {
 
     /// Return the effective API base URL.
     fn api_base(&self) -> &str {
-        // During tests, a MockBaseConfig may have been used with an empty base_url;
-        // fall back to the real TMDb URL in that edge case.
+        // A MockBaseConfig may have been built with an empty base_url; fall
+        // back to the real TMDb URL rather than producing "/search/movie".
         if self.base_url.is_empty() {
             TMDB_API_BASE
         } else {
@@ -612,10 +533,8 @@ impl TmdbProvider {
         format!("Bearer {}", self.access_token)
     }
 
-    /// Build a full poster URL from a `poster_path`.
-    ///
-    /// If the path is `None` or empty, returns `None`. Otherwise prepends
-    /// `TMDB_IMAGE_BASE`.
+    /// Build a full poster URL from a relative `poster_path`; `None` (or an
+    /// empty path) yields `None`.
     fn poster_url(path: Option<&str>) -> Option<String> {
         let p = path?;
         if p.is_empty() {
@@ -625,12 +544,9 @@ impl TmdbProvider {
         }
     }
 
-    /// Pick the best content rating from a list of release-date results.
-    ///
-    /// Prefers the US certification; falls back to the first non-empty
-    /// certification from any country.
+    /// Pick the best content rating: the US certification, else the first
+    /// non-empty certification from any country.
     fn pick_certification(results: &[TmdbReleaseDatesResult]) -> Option<String> {
-        // First pass: look for a US entry with a non-empty certification.
         for entry in results {
             if entry.iso_3166_1.as_deref() == Some("US") {
                 for rd in &entry.release_dates {
@@ -655,11 +571,8 @@ impl TmdbProvider {
         None
     }
 
-    /// Pick the best TV content rating from a list of content-rating results.
-    ///
-    /// Same strategy as [`pick_certification`] — US preferred, fallback to any.
+    /// Pick the best TV content rating — US preferred, else any non-empty one.
     fn pick_tv_rating(results: &[TmdbContentRatingEntry]) -> Option<String> {
-        // First pass: look for a US entry with a non-empty rating.
         for entry in results {
             if entry.iso_3166_1.as_deref() == Some("US")
                 && let Some(ref rating) = entry.rating
@@ -668,7 +581,6 @@ impl TmdbProvider {
                 return Some(rating.clone());
             }
         }
-        // Fallback: any entry with a non-empty rating.
         for entry in results {
             if let Some(ref rating) = entry.rating
                 && !rating.is_empty()
@@ -680,18 +592,13 @@ impl TmdbProvider {
     }
 
     /// Fetch the movie's content rating from the release-dates endpoint.
-    ///
-    /// Lenient: any failure yields `None` — a missing/errored release-dates
-    /// response must not fail the whole details fetch.
+    /// Lenient: any failure yields `None` rather than failing the details fetch.
     async fn fetch_movie_content_rating(&self, rating_path: &str) -> Option<String> {
         let body: TmdbReleaseDatesResponse = self.get_json(rating_path, &[]).await.ok()?;
         Self::pick_certification(&body.results)
     }
 
-    /// Fetch the series' content rating from the content-ratings endpoint.
-    ///
-    /// Lenient: any failure yields `None` — a missing/errored content-ratings
-    /// response must not fail the whole details fetch.
+    /// Fetch the series' content rating — lenient, like the movie variant.
     async fn fetch_tv_content_rating(&self, content_ratings_path: &str) -> Option<String> {
         let body: TmdbContentRatingsResponse =
             self.get_json(content_ratings_path, &[]).await.ok()?;
@@ -699,22 +606,20 @@ impl TmdbProvider {
     }
 
     /// Startup credential probe — one authenticated request so a bad read
-    /// access token is caught at boot (Issue 1), not on the first enrichment
-    /// run. `InvalidCredentials` → the service builder disables the provider;
-    /// transient failures keep it (requests retry naturally).
+    /// access token is caught at boot. `InvalidCredentials` disables the
+    /// provider; transient failures keep it, since requests retry naturally.
     pub async fn validate_credentials(&self) -> Result<(), ProviderError> {
         self.get_json::<serde_json::Value>("configuration", &[])
             .await
             .map(|_| ())
     }
 
-    /// Send a GET request to TMDb, check for known error status codes, and
-    /// deserialize the response body.
+    /// Send a GET request, map the known error statuses, and deserialize.
     ///
-    /// Transient 429s (shared ~40 req/s soft ceiling) are retried up to 3
-    /// attempts (2 retries) with a short linear backoff before surfacing
-    /// [`ProviderError::RateLimited`] — a single burst from another consumer
-    /// must not fail the whole item.
+    /// Transient 429s (the shared ~40 req/s soft ceiling) are retried twice
+    /// with a short linear backoff before surfacing
+    /// [`ProviderError::RateLimited`], so one burst from another consumer does
+    /// not fail the whole item.
     async fn get_json<T: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
@@ -749,8 +654,8 @@ impl TmdbProvider {
             }
 
             if status == StatusCode::UNAUTHORIZED {
-                // Try to parse the error body for a better message; fall back to
-                // a sensible default if parsing fails.
+                // Parse the error body for a better message; fall back to a
+                // default if it is not JSON.
                 let body: TmdbErrorResponse = response.json().await.unwrap_or(TmdbErrorResponse {
                     status_code: Some(7),
                     status_message: Some("Invalid API key".into()),
@@ -763,10 +668,6 @@ impl TmdbProvider {
             }
 
             if status == StatusCode::NOT_FOUND {
-                // For search, the caller-visible message is the query string.
-                // For details, the provider_id is embedded in the URL path, but
-                // the caller passes it — we don't have it here. The caller
-                // handles the NotFound message wrapping.
                 return Err(ProviderError::NotFound(format!(
                     "TMDb returned 404 for {path}"
                 )));
@@ -787,32 +688,25 @@ impl TmdbProvider {
     /// Harvest the cross-provider `remote_ids` (the IMDb id) for each distinct
     /// person id seen in a credits block.
     ///
-    /// TMDb credits only carry TMDb's own person `id`; the IMDb bridge lives on
-    /// `GET /person/{id}`. The distinct ids are fetched **concurrently** with a
-    /// small bounded fan-out — a 30–60-person cast makes the IMDb harvest the
-    /// dominant per-item cost, and a serial loop cost every movie/show N
-    /// sequential round trips (a 40-person cast at ~300ms per call ≈ 12s per
-    /// item, which throttled whole-library enrichment to ~1 item/s). The bound
-    /// stays well under TMDb's ~40 req/s soft ceiling; failures are lenient.
-    /// Results are cached per person so a franchise's shared cast is fetched
-    /// once per process, not once per enriched item; on any error the person
-    /// simply yields no `remote_ids` rather than failing the whole fetch.
+    /// TMDb credits carry only TMDb's own person `id`, so the IMDb id needs one
+    /// `GET /person/{id}` per distinct person. Those calls run concurrently
+    /// under a small fan-out because a 30–60-person cast otherwise costs N
+    /// sequential round trips and dominates per-item latency; the bound keeps
+    /// the burst under TMDb's soft ceiling, and failures are lenient (a person
+    /// just yields no ids). Results are cached per person so a franchise's
+    /// shared cast is fetched once per process.
     async fn people_remote_ids(
         &self,
         person_ids: impl IntoIterator<Item = i64>,
         language: &str,
     ) -> std::collections::HashMap<i64, Vec<ProviderRemoteId>> {
-        /// Cap on concurrent `person/{id}` fetches per harvest call — polite
-        /// to TMDb (soft ceiling ~40 req/s) while still parallelizing the
-        /// dominant per-item latency.
+        /// Cap on concurrent `person/{id}` fetches per harvest call.
         const FANOUT: usize = 8;
 
         let mut ids_by_person: std::collections::HashMap<i64, Vec<ProviderRemoteId>> =
             std::collections::HashMap::new();
         let mut uncached: Vec<i64> = Vec::new();
         for id in person_ids {
-            // Cache hit: reuse the harvested ids (or the empty-ids entry) and
-            // skip the HTTP call entirely.
             if let Some(cached) = self
                 .person_ids_cache
                 .lock()
@@ -835,10 +729,9 @@ impl TmdbProvider {
                 .map(|id| {
                     let lang = lang.clone();
                     async move {
-                        // Pace the person harvest on the provider's own limiter —
-                        // the gateway's pacer only covers search + details calls,
-                        // so N workers × FANOUT would otherwise burst past TMDb's
-                        // soft ceiling into 429s (Issue 5b).
+                        // The gateway's pacer only covers search + details, so
+                        // N workers × FANOUT would burst past TMDb's soft
+                        // ceiling into 429s without this limiter.
                         self.pacer.acquire().await;
                         let detail = self
                             .get_json::<TmdbPersonDetail>(
@@ -874,10 +767,6 @@ impl TmdbProvider {
         ids_by_person
     }
 }
-
-// ---------------------------------------------------------------------------
-// Trait implementation
-// ---------------------------------------------------------------------------
 
 #[async_trait]
 impl MatchProvider for TmdbProvider {
@@ -932,9 +821,8 @@ impl MatchProvider for TmdbProvider {
             .collect();
 
         if results.is_empty() {
-            // Match the stub provider's contract: zero results = NotFound,
-            // so callers don't need to know which concrete provider they're
-            // talking to just to handle "nothing matched."
+            // Match the stub provider's contract: zero results = NotFound, so
+            // callers need not know which concrete provider they use.
             return Err(ProviderError::NotFound(query.to_string()));
         }
 
@@ -953,9 +841,9 @@ impl MatchProvider for TmdbProvider {
 
         match media_type {
             ProviderMediaType::Movie => {
-                // Fire the details and release-dates requests concurrently — the
-                // rating call only needs the TMDb ID, not the details response.
-                // `append_to_response=credits` nests cast + crew in the response.
+                // The rating call only needs the TMDb id, so it runs alongside
+                // the details call; `append_to_response=credits` nests cast +
+                // crew in the details response at no extra cost.
                 let details_path = format!("movie/{tmdb_id}");
                 let rating_path = format!("movie/{tmdb_id}/release_dates");
                 let lang = self.language.as_str();
@@ -996,8 +884,7 @@ impl MatchProvider for TmdbProvider {
                     .collect();
 
                 let (cast, crew) = if let Some(credits) = detail.credits {
-                    // Collect every distinct TMDb person id across cast + crew so
-                    // the lenient per-person IMDb harvest is fetched once each.
+                    // One harvest per distinct person, not per credit row.
                     let person_ids: std::collections::HashSet<i64> = credits
                         .cast
                         .iter()
@@ -1117,9 +1004,9 @@ impl MatchProvider for TmdbProvider {
                 })
             }
             ProviderMediaType::Tv => {
-                // Fire the details and content-ratings requests concurrently —
-                // same reasoning as the movie branch above.
-                // `append_to_response=credits` nests cast + crew in the response.
+                // Fire the details and content-ratings requests concurrently;
+                // `append_to_response=credits` nests cast + crew in the details
+                // response, so they cost no extra request.
                 let details_path = format!("tv/{tmdb_id}");
                 let rating_path = format!("tv/{tmdb_id}/content_ratings");
                 let lang = self.language.as_str();
@@ -1149,7 +1036,7 @@ impl MatchProvider for TmdbProvider {
                     .and_then(|d| d.split('-').next())
                     .and_then(|y| y.parse::<i64>().ok());
 
-                // Use the first episode runtime if available.
+                // Use the first entry of the runtimes array.
                 let runtime = detail.episode_run_time.first().copied().map(|r| r as i64);
 
                 let genres: Vec<ProviderGenre> = detail
@@ -1166,8 +1053,8 @@ impl MatchProvider for TmdbProvider {
                     let mut seasons: Vec<ProviderSeason> = Vec::new();
                     for s in detail.seasons {
                         // Skip the "Specials" season (0) for episode backfill,
-                        // matching the TVDb mapper — but keep the season's own
-                        // metadata surfaced in the list.
+                        // matching the TVDb mapper, but still surface its own
+                        // metadata in the list.
                         let mut provider_season = ProviderSeason {
                             season_number: s.season_number,
                             episode_count: s.episode_count,
@@ -1179,13 +1066,10 @@ impl MatchProvider for TmdbProvider {
                             ..Default::default()
                         };
                         if s.season_number != 0 {
-                            // TMDb has NO all-episodes endpoint (D9): one
-                            // `tv/{id}/season/{n}` call per season, serial
-                            // within the gateway-paced details fetch. Failures
-                            // are WARNed so an episode-less season is
-                            // distinguishable from a failed one (the D9
-                            // rate-tier gate is a documented deferral —
-                            // ).
+                            // TMDb has no all-episodes endpoint, so one
+                            // `tv/{id}/season/{n}` call per season. Failures are
+                            // WARNed so an episode-less season stays
+                            // distinguishable from a failed one.
                             let path = format!("tv/{tmdb_id}/season/{}", s.season_number);
                             match self
                                 .get_json::<TmdbSeasonDetail>(
@@ -1218,8 +1102,8 @@ impl MatchProvider for TmdbProvider {
                                             ..Default::default()
                                         })
                                         .collect();
-                                    // Season-level trailers/videos (same shape as the
-                                    // show/movie `videos` harvesting).
+                                    // Season-level trailers/videos — same shape
+                                    // as the show/movie harvest.
                                     provider_season.trailers = season_detail
                                         .videos
                                         .as_ref()
@@ -1246,8 +1130,7 @@ impl MatchProvider for TmdbProvider {
                 };
 
                 let (cast, crew) = if let Some(credits) = detail.credits {
-                    // Collect every distinct TMDb person id across cast + crew so
-                    // the lenient per-person IMDb harvest is fetched once each.
+                    // One harvest per distinct person, not per credit row.
                     let person_ids: std::collections::HashSet<i64> = credits
                         .cast
                         .iter()
@@ -1379,9 +1262,8 @@ impl MatchProvider for TmdbProvider {
                     ..Default::default()
                 })
             }
-            // Safety net — unreachable in practice (provider_id prefix parsing
-            // only yields Movie or Tv), but kept as an explicit error rather
-            // than a panic in case a future refactor introduces a new variant.
+            // Unreachable in practice (the prefix parse above only yields Movie
+            // or Tv), but an explicit error beats a panic if a variant is added.
             _ => Err(ProviderError::ProviderFailure(
                 "unsupported media type for TMDb details".into(),
             )),
@@ -1401,17 +1283,11 @@ impl MatchProvider for TmdbProvider {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    // -- canned fixtures ----------------------------------------------------
 
     fn inception_search_body() -> serde_json::Value {
         serde_json::json!({
@@ -1644,10 +1520,8 @@ mod tests {
         })
     }
 
-    /// Set up a mock server and a `TmdbProvider` pointed at it.
-    ///
-    /// The mock server URI is appended with `/3` so that `api_url("search/movie")`
-    /// produces a path of `/3/search/movie`, matching wiremock's path matchers.
+    /// Set up a mock server and a `TmdbProvider` pointed at it. The URI gets
+    /// `/3` appended so `api_url("search/movie")` matches wiremock's path.
     async fn mock_setup() -> (MockServer, TmdbProvider) {
         let server = MockServer::start().await;
         let client = crate::http_client::build_test_http_client();
@@ -1660,8 +1534,6 @@ mod tests {
         });
         (server, provider)
     }
-
-    // -- canonical provider id ---------------------------------------------
 
     #[tokio::test]
     async fn tmdb_canonical_provider_id_scopes_bare_ids_and_passes_through_scoped() {
@@ -1694,8 +1566,6 @@ mod tests {
             "12345"
         );
     }
-
-    // -- search tests -------------------------------------------------------
 
     #[tokio::test]
     async fn tmdb_search_movie_returns_expected_results() {
@@ -1814,9 +1684,9 @@ mod tests {
         );
     }
 
-    /// Issue 1: the startup credential probe hits a cheap authenticated
-    /// endpoint — a 401 must surface as InvalidCredentials so the service
-    /// builder can disable the provider at boot.
+    /// The startup credential probe hits a cheap authenticated endpoint, so a
+    /// 401 surfaces as InvalidCredentials and the service builder can disable
+    /// the provider at boot instead of failing on the first enrichment.
     #[tokio::test]
     async fn tmdb_validate_credentials_rejects_bad_token() {
         let (server, provider) = mock_setup().await;
@@ -1882,11 +1752,9 @@ mod tests {
     async fn tmdb_search_retries_429_then_succeeds() {
         let (server, provider) = mock_setup().await;
 
-        // First two attempts get a transient 429; the mock then expires
-        // (`up_to_n_times(2)`) and the success mock — mounted after, so it
-        // only wins ties once the 429 mock stops matching — answers the third
-        // attempt. `get_json`'s retry is what turns this into a success
-        // instead of `RateLimited`.
+        // Two transient 429s, then the 429 mock expires and the success mock
+        // answers the third attempt — the retry in `get_json` turns this into a
+        // success instead of `RateLimited`.
         Mock::given(method("GET"))
             .and(path("/3/search/movie"))
             .and(query_param("query", "Inception"))
@@ -1931,8 +1799,6 @@ mod tests {
         );
     }
 
-    // -- fetch_details tests ------------------------------------------------
-
     #[tokio::test]
     async fn tmdb_fetch_details_movie_returns_full_metadata() {
         let (server, provider) = mock_setup().await;
@@ -1972,8 +1838,7 @@ mod tests {
         assert!(poster.starts_with("https://image.tmdb.org/t/p/original"));
         assert!(poster.contains("oYuLEt3zVCKq57qu2F8dT7NIa6f"));
 
-        //  poster + backdrop artwork variants ride along in the same
-        // detail payload (`backdrop_path`) — zero extra requests.
+        // Both artwork variants come from the same detail payload.
         assert_eq!(
             meta.images,
             vec![
@@ -1988,7 +1853,8 @@ mod tests {
             ]
         );
 
-        // No-waste harvest: external_ids → remote_ids, companies, tagline, budget.
+        // external_ids → remote_ids, companies, tagline and budget all come from
+        // the details payload, with no extra requests.
         assert_eq!(
             meta.remote_ids,
             vec![
@@ -2010,7 +1876,7 @@ mod tests {
         );
         assert_eq!(meta.budget, Some(160000000));
         assert_eq!(meta.status.as_deref(), Some("Released"));
-        // Videos → trailers, with the YouTube URL resolved from key+site.
+        // Videos → trailers, with the URL resolved from key+site.
         assert_eq!(meta.trailers.len(), 1);
         assert_eq!(
             meta.trailers[0].url.as_deref(),
@@ -2039,7 +1905,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        // D9: per-season episode fan-out — `tv/{id}/season/1` returns episodes.
+        // Per-season fan-out — `tv/{id}/season/1` returns the episodes.
         Mock::given(method("GET"))
             .and(path("/3/tv/1396/season/1"))
             .and(query_param("language", "en-US"))
@@ -2066,7 +1932,7 @@ mod tests {
         assert_eq!(meta.vote_count, Some(11536));
         assert_eq!(meta.provider, "tmdb");
 
-        //  poster + backdrop artwork variants from the same payload.
+        // Both artwork variants from the same payload.
         assert_eq!(
             meta.images,
             vec![
@@ -2081,9 +1947,9 @@ mod tests {
             ]
         );
 
-        // D9: season 1 carries its two episodes; the Specials season (0) is
-        // surfaced with metadata but its episodes are not backfilled (parity
-        // with the TVDb mapper), and season ids are kept per provider.
+        // Season 1 carries its two episodes; the Specials season (0) is surfaced
+        // with metadata but its episodes are not backfilled, matching the TVDb
+        // mapper. Season ids are kept per provider.
         assert_eq!(meta.seasons.len(), 2, "season 1 + specials surfaced");
         let s1 = meta
             .seasons
@@ -2119,8 +1985,8 @@ mod tests {
             "specials episodes not backfilled"
         );
 
-        // Season-1 trailers harvested via `append_to_response=videos` on the
-        // per-season fan-out (seasons are first-class).
+        // Season trailers come from `append_to_response=videos` on the
+        // per-season call.
         assert_eq!(s1.trailers.len(), 1, "season 1 trailer populated");
         assert_eq!(s1.trailers[0].name.as_deref(), Some("Season 1 Trailer"));
         assert_eq!(
@@ -2219,8 +2085,6 @@ mod tests {
         );
     }
 
-    // -- content-rating selection unit tests ---------------------------------
-
     #[test]
     fn pick_certification_prefers_us_but_falls_back_when_us_has_none() {
         let results = vec![
@@ -2314,16 +2178,14 @@ mod tests {
             matches!(&err, ProviderError::NotFound(msg) if msg == "not-a-tmdb-id"),
             "expected NotFound, got {err:?}"
         );
-
-        // Verify no mock was hit (no mocks were mounted).
     }
 
     #[tokio::test]
     async fn tmdb_fetch_details_movie_harvests_people_remote_ids() {
         let (server, provider) = mock_setup().await;
 
-        // Movie with cast + crew; person id 1 appears twice (cast + a second
-        // cast entry) to prove the dedupe (one `/person/{id}` call each).
+        // Person id 1 appears twice to prove the dedupe (one `/person/{id}` call
+        // each).
         Mock::given(method("GET"))
             .and(path("/3/movie/27205"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -2344,7 +2206,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        // Person details carry the IMDb bridge for some, but not all, people.
+        // Person details carry the IMDb bridge for some people, not all.
         Mock::given(method("GET"))
             .and(path("/3/person/1"))
             .and(header("Authorization", "Bearer test-token"))
@@ -2363,8 +2225,7 @@ mod tests {
             })))
             .mount(&server)
             .await;
-        // Person 2 is NOT mocked → the lenient path leaves its ids empty.
-
+        // Person 2 is NOT mocked → its ids stay empty, no error.
         let meta = provider
             .fetch_details("tmdb-movie-27205")
             .await
@@ -2381,7 +2242,6 @@ mod tests {
         // Duplicate person id 1 got the same harvest; unmocked person 2 empty.
         assert_eq!(meta.cast[2].remote_ids, meta.cast[0].remote_ids);
         assert!(meta.cast[1].remote_ids.is_empty());
-        // Crew member also carries the IMDb bridge.
         assert_eq!(meta.crew.len(), 1);
         assert_eq!(
             meta.crew[0].remote_ids,
@@ -2398,11 +2258,9 @@ mod tests {
     async fn tmdb_person_harvest_is_concurrent_not_serial() {
         let (server, provider) = mock_setup().await;
 
-        // A movie with a large cast; every person endpoint sleeps 250ms. The
-        // old serial harvest took N sequential round trips (~4s for 16
-        // people); the bounded fan-out must finish in ~2 rounds (~500ms). The
-        // generous 2.5s bound keeps slow CI from flaking while still failing
-        // a serial regression (which would take ≥ 4s).
+        // A large cast where every person endpoint sleeps 250ms: the bounded
+        // fan-out must finish in ~2 rounds (~500ms). The generous 2.5s bound
+        // keeps slow CI from flaking while still failing a serial regression.
         let cast: Vec<serde_json::Value> = (0..16)
             .map(|i| {
                 serde_json::json!({
@@ -2453,8 +2311,6 @@ mod tests {
             "16 person fetches at 250ms each must run concurrently (bounded fan-out) — serial would take ~4s, took {elapsed:?}"
         );
     }
-
-    // -- trait-object tests -------------------------------------------------
 
     #[tokio::test]
     async fn tmdb_search_through_trait_object_works() {

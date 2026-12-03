@@ -107,7 +107,6 @@ pub async fn insert(
     })
 }
 
-/// Find one download by id.
 pub async fn find_by_id(pool: &SqlitePool, id: DownloadId) -> Result<Download, ModelError> {
     let mut query = sqlx::QueryBuilder::<Sqlite>::new("SELECT ");
     query.push(DOWNLOAD_COLUMNS);
@@ -184,9 +183,8 @@ pub async fn find_active_by_user(
 }
 
 /// Number of a user's copies currently being prepared (queued or running).
-///
-/// Failed/cancelled rows do not count: only work that is actually competing for
-/// the encode slot. Backs the per-user admission cap.
+/// Failed/cancelled rows do not count — only work competing for the encode
+/// slot. Backs the per-user admission cap.
 pub async fn count_in_flight_for_user(
     pool: &SqlitePool,
     user_id: &UserId,
@@ -230,7 +228,6 @@ pub async fn mark_ready(
     Ok(rows == 1)
 }
 
-/// Link the row to the queue job that prepares it.
 pub async fn set_job_id(
     write_actor: &WriteActorHandle,
     id: &DownloadId,
@@ -250,10 +247,9 @@ pub async fn set_job_id(
     Ok(rows == 1)
 }
 
-/// Bytes reserved by unfinished downloads (the admission ledger).
-///
-/// A terminal job can never produce an artifact, so its estimate is released
-/// immediately instead of squatting in the budget until `expires_at`.
+/// Bytes reserved by unfinished downloads (the admission ledger). A terminal job
+/// can never produce an artifact, so its estimate is released immediately
+/// instead of squatting in the budget until `expires_at`.
 pub async fn reserved_bytes(pool: &SqlitePool, now: i64) -> Result<i64, ModelError> {
     sqlx::query_scalar::<_, i64>(
         "SELECT COALESCE(SUM(d.estimated_bytes), 0) FROM downloads d \
@@ -267,7 +263,6 @@ pub async fn reserved_bytes(pool: &SqlitePool, now: i64) -> Result<i64, ModelErr
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Bytes already held by a user's ready artifacts.
 pub async fn ready_bytes_for_user(
     pool: &SqlitePool,
     user_id: &UserId,
@@ -295,7 +290,6 @@ pub async fn total_ready_bytes(pool: &SqlitePool) -> Result<i64, ModelError> {
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Estimated bytes a user's unfinished downloads have reserved.
 pub async fn reserved_bytes_for_user(
     pool: &SqlitePool,
     user_id: &UserId,

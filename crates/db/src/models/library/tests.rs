@@ -58,9 +58,8 @@ async fn insert_duplicate_name_is_rejected() {
 async fn insert_allows_same_path_under_different_names() {
     let db = test_support::test_db().await;
 
-    // The UNIQUE constraint is on name, not path — two libraries may point at
-    // the same folder (unusual, but the schema allows it and it must not
-    // break inserts).
+    // The UNIQUE constraint is on name, not path, so two libraries may point at
+    // the same folder.
     test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/media").await;
     test_support::seed_library(
         &db.handle,
@@ -132,7 +131,6 @@ async fn find_all_returns_all_libraries() {
     let all = find_all(&db.pool).await.expect("find_all");
     assert_eq!(all.len(), 2);
 
-    // Ordered by name.
     assert_eq!(all[0].name, "Movies");
     assert_eq!(all[1].name, "TV Shows");
 }
@@ -169,11 +167,8 @@ async fn update_library_name_and_type() {
     assert_eq!(updated.id, lib.id);
     assert_eq!(updated.name, "Films");
     assert_eq!(updated.r#type, LibraryType::Other, "");
-    // Path untouched when `path` is None.
     assert_eq!(updated.path, "/media/movies");
-    // created_at is preserved.
     assert_eq!(updated.created_at, lib.created_at);
-    // updated_at moved forward.
     assert!(
         updated.updated_at >= lib.updated_at,
         "updated_at should not have regressed"
@@ -253,8 +248,7 @@ async fn scan_status_functions_round_trip() {
 
 #[tokio::test]
 async fn insert_returns_idle_pipeline_status() {
-    // Fresh rows (and the hand-built insert literal) must read back the new
-    // columns as idle/0 — the default a new library starts from.
+    // Fresh rows must read back as idle/0 — the state a new library starts in.
     let db = test_support::test_db().await;
 
     let lib =
@@ -276,8 +270,6 @@ async fn insert_returns_idle_pipeline_status() {
 
 #[tokio::test]
 async fn pipeline_status_round_trips_via_generic_update() {
-    // Writes a 'running'/'done' status + counters through the WriteActor and
-    // reads them back through the model's sqlx Type/Decode glue.
     let db = test_support::test_db().await;
     let lib =
         test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
@@ -338,8 +330,7 @@ async fn pipeline_status_round_trips_via_generic_update() {
 
 #[tokio::test]
 async fn pipeline_status_decode_errors_on_unknown_value() {
-    // Corrupt status values must fail loudly (like ScanStatus), never decode
-    // to a silent Idle.
+    // Corrupt status values must fail loudly, never decode to a silent Idle.
     let db = test_support::test_db().await;
     let lib =
         test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
@@ -400,8 +391,8 @@ async fn delete_library_removes_items_and_dependents() {
     let lib =
         test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
 
-    // A media item with metadata + override + favorite + playback state, so
-    // every RESTRICT chain that would block a plain DELETE is exercised.
+    // An item with metadata + override + favorite + playback state, so every
+    // RESTRICT chain that would block a plain DELETE is exercised.
     let item = crate::models::media_item::insert(
         &db.handle,
         &NewMediaItem::builder()
@@ -423,7 +414,6 @@ async fn delete_library_removes_items_and_dependents() {
 
     let item_id = item.id.clone();
 
-    // A real user — favorites and share tokens FK to users.
     let user = test_support::seed_user(&db.handle, "owner", true).await;
 
     test_support::insert_media_metadata(
@@ -482,10 +472,9 @@ async fn delete_library_removes_items_and_dependents() {
     .await
     .expect("insert share token");
 
-    // A playback state row — one of the CASCADE children of the item that the
-    // explicit statement list does not touch. sqlx enables `PRAGMA
-    // foreign_keys = ON` by default, so deleting the item must cascade it
-    // away (a deleted library must not leave orphaned resume states).
+    // A CASCADE child the explicit delete statement list does not touch; sqlx
+    // enables `PRAGMA foreign_keys`, so it must go with the item — a deleted
+    // library must not leave orphaned resume states.
     crate::models::playback_state::upsert(
         &db.pool,
         &db.handle,
@@ -501,7 +490,6 @@ async fn delete_library_removes_items_and_dependents() {
     .await
     .expect("insert playback state");
 
-    // A cast credit and a genre tag — more CASCADE children of the item.
     let actor = test_support::seed_person(&db.handle, "Keanu Reeves").await;
     test_support::credit_as_cast(
         &db.handle,
@@ -527,8 +515,8 @@ async fn delete_library_removes_items_and_dependents() {
     .await
     .expect("tag genre");
 
-    // A media-item trailer — RESTRICT on media_items, cleared by the delete
-    // handler before the item itself is removed (otherwise the FK blocks it).
+    // A trailer RESTRICTs on the item, so the delete handler clears it before
+    // removing the item (otherwise the FK blocks it).
     db.handle
         .insert(
             crate::write_actor::WritePriority::Low,
@@ -566,7 +554,6 @@ async fn delete_library_removes_items_and_dependents() {
         .expect_err("library gone");
     assert!(matches!(&err, ModelError::LibraryNotFound(_)));
 
-    // The item and its dependents are gone (no orphaned rows).
     let item_rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items")
         .fetch_one(&db.pool)
         .await

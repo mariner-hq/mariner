@@ -1,9 +1,8 @@
 //! Mariner database layer: models, repositories, the single-writer actor, and
 //! pool initialization/migrations.
 //!
-//! The leaf below core in the graph. Repositories are `pub` here (the
-//! crate graph plus core's re-export allowlist is the enforcement); services
-//! are the only public entry point for most callers.
+//! The leaf below core in the graph: repositories are `pub`, and core's re-export
+//! allowlist is what limits which of them other crates can reach.
 
 #![cfg_attr(test, allow(clippy::panic))]
 pub mod db;

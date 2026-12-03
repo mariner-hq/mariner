@@ -4,18 +4,11 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use crate::{ItemId, SubtitleId};
 use tokio::sync::oneshot;
 
-/// Insert a subtitle track row, ignoring rows that would violate the
-/// `UNIQUE(media_item_id, source, track_index)` constraint.
+/// Insert a track, absorbing the `UNIQUE(media_item_id, source, track_index)`
+/// violation so re-discovery is idempotent.
 ///
-/// `INSERT OR IGNORE` makes re-discovery idempotent for embedded tracks
-/// (the same ffprobe stream re-probed twice inserts once). External rows
-/// carry `track_index = NULL`, which SQLite treats as distinct in UNIQUE
-/// indexes, so the constraint never dedupes sidecars — the discovery
-/// check-then-insert flow guards those.
-///
-/// The WriteActor's `GenericInsert` is a plain `INSERT`, so a UNIQUE
-/// constraint violation surfaces as an error; we treat that specific error
-/// as success to preserve the idempotent semantics.
+/// Sidecars carry `track_index = NULL`, which SQLite treats as distinct, so the
+/// constraint never dedupes them — discovery check-then-inserts those instead.
 pub async fn insert_or_ignore(
     write_actor: &WriteActorHandle,
     new: &NewSubtitle,
@@ -73,8 +66,8 @@ pub async fn insert_or_ignore(
     }
 }
 
-/// Delete a subtitle track row, scoped to its owning media item. Returns true
-/// when a row was removed.
+/// Delete a track scoped to its owning item; the bool reports whether a row was
+/// removed.
 pub async fn delete(
     write_actor: &WriteActorHandle,
     id: SubtitleId,
@@ -100,8 +93,8 @@ pub async fn delete(
     Ok(rows > 0)
 }
 
-/// Find all subtitle tracks for a media item — embedded first (by track
-/// index), then sidecars (by path).
+/// All tracks for an item: embedded first (by track index), then sidecars (by
+/// path).
 pub async fn find_by_media_item_id(
     pool: &sqlx::SqlitePool,
     media_item_id: ItemId,
@@ -120,8 +113,7 @@ pub async fn find_by_media_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find the embedded subtitle rows for an item (probe-discovered), ordered by
-/// track index. Backs the technical-info view.
+/// Embedded tracks only, by track index — backs the technical-info view.
 pub async fn find_embedded_by_media_item_id(
     pool: &sqlx::SqlitePool,
     media_item_id: ItemId,
@@ -139,9 +131,8 @@ pub async fn find_embedded_by_media_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find all subtitle tracks for a set of media items in one query, keyed by
-/// item. Batched counterpart of [`find_by_media_item_id`] — used by the
-/// background pre-extraction pass so it does not issue one query per item.
+/// Batch variant of [`find_by_media_item_id`], keyed by item, so the background
+/// pre-extraction pass issues one query instead of one per item.
 pub async fn find_by_media_item_ids(
     pool: &sqlx::SqlitePool,
     media_item_ids: &[ItemId],
@@ -176,8 +167,8 @@ pub async fn find_by_media_item_ids(
     Ok(by_item)
 }
 
-/// Count the provider-`downloaded` subtitle rows for an item. Bounds how many
-/// provider fetches a single item can accumulate (cache/abuse guard).
+/// How many provider-downloaded tracks an item has — the per-item cache/abuse
+/// guard on fetches.
 pub async fn count_downloaded_by_item(
     pool: &sqlx::SqlitePool,
     media_item_id: ItemId,
@@ -192,10 +183,8 @@ pub async fn count_downloaded_by_item(
     Ok(row)
 }
 
-/// Find a single subtitle track, scoped to its owning media item.
-///
-/// Used by the serve endpoint — a track id that exists but belongs to a
-/// different item must not be servable via another item's URL.
+/// The track, scoped to its owning item: a track id belonging to another item
+/// must not be servable through this item's URL.
 pub async fn find_by_id_and_item(
     pool: &sqlx::SqlitePool,
     track_id: SubtitleId,
@@ -214,9 +203,7 @@ pub async fn find_by_id_and_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Record the extracted standalone file for an embedded track. Extraction
-/// happens on the first serve request, then the path is cached in this row so
-/// later requests skip extraction.
+/// Cache the extracted file path so later serve requests skip extraction.
 pub async fn mark_extracted(
     write_actor: &WriteActorHandle,
     track_id: SubtitleId,
@@ -243,9 +230,7 @@ pub async fn mark_extracted(
     Ok(())
 }
 
-/// Record the converted WebVTT cache file for a track. Conversion happens on
-/// the first serve request, then the path is cached in this row so later
-/// requests skip conversion.
+/// Cache the converted WebVTT path so later serve requests skip conversion.
 pub async fn mark_converted(
     write_actor: &WriteActorHandle,
     track_id: SubtitleId,
@@ -272,11 +257,11 @@ pub async fn mark_converted(
     Ok(())
 }
 
-/// Find items with embedded text subtitle tracks that have not been
-/// materialized to WebVTT yet — the background pre-extraction work list.
+/// Items with embedded text tracks not yet converted to WebVTT — the background
+/// pre-extraction work list.
 ///
-/// Bounded by `limit`; the caller runs it repeatedly until it returns fewer
-/// than `limit` rows.
+/// Bounded by `limit`; the caller repeats until fewer than `limit` rows come
+/// back.
 pub async fn find_items_with_unconverted_embedded(
     pool: &sqlx::SqlitePool,
     limit: i64,

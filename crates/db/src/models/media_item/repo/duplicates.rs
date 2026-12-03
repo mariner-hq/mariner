@@ -1,14 +1,8 @@
-//! MediaItem repository — duplicate detection.
-
 use super::*;
 
-/// Probable duplicate detection. Identity-first:
-/// items sharing a real `(provider, provider_id)` are the same title encoded
-/// differently. Unenriched rows fall back to `(size, duration_seconds)`. Each
-/// group carries a canonical `group_key` (for durable resolution) and the
-/// `reason` tier that formed it. Groups the admin has resolved are excluded by
-/// an anti-join against `duplicate_resolutions`. Capped at `max_groups` /
-/// `max_items_per_group`.
+/// Probable duplicates, identity-first: items sharing a real `(provider,
+/// provider_id)` are one title encoded differently; unenriched rows fall back to
+/// `(size, duration_seconds)`. Resolved groups are anti-joined out.
 pub async fn find_duplicate_groups(
     pool: &SqlitePool,
     max_groups: i64,
@@ -29,8 +23,8 @@ pub async fn find_duplicate_groups(
     Ok(groups)
 }
 
-/// A duplicate group's member as fetched — one flat row per member. The group
-/// key and true `item_count` repeat across the members' rows.
+/// A duplicate group's member as fetched; the group key and `item_count` repeat
+/// across the members' rows.
 #[derive(Debug, sqlx::FromRow)]
 struct RankedDuplicateItem {
     id: ItemId,
@@ -43,8 +37,8 @@ struct RankedDuplicateItem {
     item_count: i64,
 }
 
-/// Re-group flat ranked rows into `(group, members)` pairs. The query orders
-/// each group's rows contiguously, so a single pass suffices.
+/// Re-group flat ranked rows into `(group, members)` pairs; the query orders each
+/// group contiguously, so one pass suffices.
 fn assemble_duplicate_groups(
     rows: Vec<RankedDuplicateItem>,
     reason: &str,
@@ -101,7 +95,6 @@ fn assemble_duplicate_groups(
     result
 }
 
-/// Push `AND mi.id NOT IN (<ids>)` for a non-empty item-id list.
 fn push_id_exclusion(builder: &mut QueryBuilder<Sqlite>, ids: &[ItemId]) {
     if ids.is_empty() {
         return;
@@ -114,7 +107,7 @@ fn push_id_exclusion(builder: &mut QueryBuilder<Sqlite>, ids: &[ItemId]) {
     separated.push_unseparated(")");
 }
 
-/// Tier 1: items sharing a real `(provider, provider_id)` — same title across
+/// Tier 1: items sharing a real `(provider, provider_id)` — the same title across
 /// encodes. `group_key` is `identity:<provider>:<provider_id>`.
 async fn find_identity_duplicate_groups(
     pool: &SqlitePool,
@@ -167,9 +160,8 @@ async fn find_identity_duplicate_groups(
 }
 
 /// Tier 2: present, probed, **unenriched** items sharing `(size,
-/// duration_seconds)`. Enriched items are covered by the identity tier, so they
-/// are excluded here even when they merely share size+duration. Resolved groups
-/// are excluded by the anti-join. `group_key` is `size:<size>:<duration>`.
+/// duration_seconds)`; enriched items are covered by tier 1. `group_key` is
+/// `size:<size>:<duration>`.
 async fn find_size_duration_duplicate_groups(
     pool: &SqlitePool,
     max_groups: i64,
@@ -231,9 +223,8 @@ async fn find_size_duration_duplicate_groups(
     Ok(assemble_duplicate_groups(rows, "size_duration"))
 }
 
-/// The member ids of the duplicate group named by its canonical `group_key`,
-/// without running the full detection scan. Parses the key
-/// (`identity:<provider>:<provider_id>` / `size:<size>:<duration>`).
+/// The member ids of the group named by its canonical `group_key`, without
+/// running the full detection scan; parses `identity:` / `size:` keys.
 pub async fn find_group_member_ids(
     pool: &SqlitePool,
     group_key: &str,
@@ -261,9 +252,9 @@ pub async fn find_group_member_ids(
         .map_err(|e| ModelError::DatabaseError(e.to_string()));
     }
     if group_key.starts_with("size:") {
-        // Compare the reconstructed key string rather than parsing the
-        // duration back to f64 — SQLite renders REAL to text with limited
-        // precision, so a round-tripped float would miss members.
+        // Compare the reconstructed key string, not a parsed f64: SQLite renders
+        // REAL to text with limited precision, so a round-tripped float would
+        // miss members.
         return sqlx::query_scalar::<_, ItemId>(
             "SELECT mi.id FROM media_items mi \
              JOIN media_technical_info ti ON ti.media_item_id = mi.id \
@@ -285,12 +276,12 @@ pub async fn find_group_member_ids(
     Err(ModelError::InvalidModel("unknown duplicate group key"))
 }
 
-/// A group of duplicate media items — same provider identity, or (for
-/// unenriched rows) the same probed duration and file size.
+/// A group of duplicate media items — same provider identity, or (for unenriched
+/// rows) the same probed duration and file size.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct DuplicateGroup {
-    /// Canonical identity: `identity:<provider>:<provider_id>` or
-    /// `size:<size>:<duration>`. Durable across rescans — the resolution key.
+    /// Canonical identity (`identity:...` / `size:...`), durable across rescans —
+    /// the key a resolution is recorded against.
     pub group_key: String,
     /// Which tier formed the group: `identity` or `size_duration`.
     pub reason: String,
@@ -299,7 +290,6 @@ pub struct DuplicateGroup {
     pub item_count: i64,
 }
 
-/// One member of a duplicate group.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct DuplicateItem {
     pub id: ItemId,

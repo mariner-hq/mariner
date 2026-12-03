@@ -1,12 +1,9 @@
-//! Scheduled-task repository — typed access to `scheduled_tasks`/`task_runs`.
-
 use super::model::{NewScheduledTask, NewTaskRun, ScheduledTask, TaskRun};
 use crate::ScheduledTaskId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
 
-/// One run's outcome, fed to [`mark_run`].
 #[derive(Debug, Clone)]
 pub struct RunOutcome {
     pub last_run_at: i64,
@@ -26,7 +23,6 @@ fn opt_text(value: Option<&str>) -> SqlValue {
     value.map_or(SqlValue::null(), SqlValue::text)
 }
 
-/// Insert a new scheduled task.
 pub async fn insert(
     write_actor: &WriteActorHandle,
     new: &NewScheduledTask,
@@ -79,7 +75,6 @@ pub async fn insert(
     })
 }
 
-/// Find a task by id.
 pub async fn find_by_id(
     pool: &SqlitePool,
     id: &ScheduledTaskId,
@@ -96,9 +91,9 @@ pub async fn find_by_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find a task by kind + subject (`None` matches globals). The two query
-/// shapes are distinct so each hits its partial unique index (`subject = ?` vs
-/// `subject IS NULL`) — a bound `IS ?` cannot use them.
+/// `None` matches globals. The two query shapes are distinct so each hits its
+/// partial unique index (`subject = ?` vs `subject IS NULL`) — a bound `IS ?`
+/// cannot use them.
 pub async fn find_by_kind_subject(
     pool: &SqlitePool,
     kind: &str,
@@ -127,7 +122,6 @@ pub async fn find_by_kind_subject(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Every task, kind-ordered.
 pub async fn list(pool: &SqlitePool) -> Result<Vec<ScheduledTask>, ModelError> {
     sqlx::query_as::<_, ScheduledTask>(
         "SELECT id, kind, subject, config, schedule, enabled, next_run_at, last_run_at, \
@@ -140,7 +134,6 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<ScheduledTask>, ModelError> {
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Every task of one kind.
 pub async fn list_kind(pool: &SqlitePool, kind: &str) -> Result<Vec<ScheduledTask>, ModelError> {
     sqlx::query_as::<_, ScheduledTask>(
         "SELECT id, kind, subject, config, schedule, enabled, next_run_at, last_run_at, \
@@ -169,7 +162,6 @@ pub async fn list_due(pool: &SqlitePool, now: i64) -> Result<Vec<ScheduledTask>,
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Replace a task's schedule/enabled/next-run (the admin edit path).
 pub async fn update_schedule(
     write_actor: &WriteActorHandle,
     id: &ScheduledTaskId,
@@ -197,7 +189,6 @@ pub async fn update_schedule(
     Ok(())
 }
 
-/// Record the outcome of one run: stamps, status, and failure counter.
 pub async fn mark_run(
     write_actor: &WriteActorHandle,
     id: &ScheduledTaskId,
@@ -233,7 +224,7 @@ pub async fn mark_run(
     Ok(())
 }
 
-/// Delete a task (its runs cascade).
+/// Deletes the task; its runs cascade.
 pub async fn delete(
     write_actor: &WriteActorHandle,
     id: &ScheduledTaskId,
@@ -250,8 +241,7 @@ pub async fn delete(
     Ok(())
 }
 
-/// Delete every task for a (kind, subject) — the service cascade on owner
-/// delete.
+/// Delete every task for a (kind, subject) — the service cascade on owner delete.
 pub async fn delete_by_kind_subject(
     write_actor: &WriteActorHandle,
     kind: &str,
@@ -269,7 +259,6 @@ pub async fn delete_by_kind_subject(
     Ok(())
 }
 
-/// Append a run-history row.
 pub async fn insert_run(
     write_actor: &WriteActorHandle,
     run: &NewTaskRun,
@@ -302,7 +291,6 @@ pub async fn insert_run(
     Ok(())
 }
 
-/// Keep only the newest `keep` runs of a task.
 pub async fn prune_runs(
     write_actor: &WriteActorHandle,
     task_id: &ScheduledTaskId,
@@ -314,7 +302,6 @@ pub async fn prune_runs(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// The most recent runs (newest first), optionally scoped to a task.
 pub async fn recent_runs(
     pool: &SqlitePool,
     task_id: &ScheduledTaskId,

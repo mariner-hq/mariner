@@ -1,7 +1,5 @@
-//! Trickplay scrubbing thumbnails model and repository.
-//!
-//! External modules import only the types re-exported here; the repository
-//! functions are crate-internal (see the cfg'd re-exports below).
+//! Trickplay scrubbing thumbnails: model and repository. External modules import
+//! only the re-exports; the query functions are crate-internal.
 
 mod model;
 mod repo;

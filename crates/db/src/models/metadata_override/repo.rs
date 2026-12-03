@@ -8,8 +8,7 @@ use crate::{ItemId, MetadataOverrideId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
-/// Validate that `field_name` is one of the supported override fields.
-/// Returns `InvalidFieldName` if the field is not in the known set.
+/// Reject any `field_name` not in [`OVERRIDE_FIELDS`].
 fn validate_field_name(field_name: &str) -> Result<(), ModelError> {
     if OVERRIDE_FIELDS.contains(&field_name) {
         Ok(())
@@ -18,10 +17,7 @@ fn validate_field_name(field_name: &str) -> Result<(), ModelError> {
     }
 }
 
-/// Validate that `override_value` has the correct shape for the given field.
-///
-/// `year` and `runtime` must parse as integers; other fields accept any
-/// non-empty string.
+/// `year` and `runtime` must parse as integers; every field must be non-empty.
 fn validate_override_value(field_name: &str, override_value: &str) -> Result<(), ModelError> {
     if override_value.is_empty() {
         return Err(ModelError::InvalidFieldValue {
@@ -45,7 +41,6 @@ fn validate_override_value(field_name: &str, override_value: &str) -> Result<(),
     Ok(())
 }
 
-/// Build an [`EffectiveMetadata`] from a provider metadata row and its overrides.
 fn build_effective(
     media_item_id: ItemId,
     provider: crate::models::media_metadata::MediaMetadata,
@@ -141,7 +136,7 @@ fn build_effective(
         .build()
 }
 
-/// Insert a new metadata override row and return the full row with its generated id.
+/// Insert a new override row and return the full row with its generated id.
 // Used by test_support and this crate's tests via the test-utils feature.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn insert(
@@ -187,7 +182,6 @@ pub async fn insert(
     })
 }
 
-/// Find a metadata override by media item id and field name.
 pub async fn find_by_media_item_id_and_field(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -208,7 +202,6 @@ pub async fn find_by_media_item_id_and_field(
     })
 }
 
-/// Find all metadata overrides for a given media item.
 pub async fn find_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -223,9 +216,8 @@ pub async fn find_by_media_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find all metadata overrides for the given media item IDs in a single query.
-///
-/// Returns an empty `Vec` when `ids` is empty — no query is executed.
+/// Batch read for the given media item IDs; returns an empty `Vec` without
+/// running a query when `ids` is empty.
 pub async fn find_by_media_item_ids(
     pool: &SqlitePool,
     ids: &[ItemId],
@@ -251,10 +243,8 @@ pub async fn find_by_media_item_ids(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Update the override value for an existing metadata override row.
-///
-/// Returns `MetadataOverrideNotFound` if no override exists for the given
-/// `media_item_id` and `field_name`.
+/// Update the override value for an existing row, or `MetadataOverrideNotFound`
+/// if no override exists for the pair.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn update(
@@ -297,13 +287,8 @@ pub async fn update(
     find_by_media_item_id_and_field(pool, params.media_item_id.clone(), &params.field_name).await
 }
 
-/// Apply a manual metadata override for a single field.
-///
-/// If an override already exists for this `media_item_id` + `field_name`, it is
-/// updated to the new value. Otherwise a new override row is inserted.
-///
-/// `field_name` must be one of the supported `OVERRIDE_FIELDS` or an
-/// `InvalidFieldName` error is returned.
+/// Upsert on (media_item_id, field_name): an existing override is updated,
+/// otherwise a row is inserted. `field_name` must be in `OVERRIDE_FIELDS`.
 pub async fn apply_override(
     write_actor: &WriteActorHandle,
     pool: &SqlitePool,
@@ -348,13 +333,8 @@ pub async fn apply_override(
     find_by_media_item_id_and_field(pool, params.media_item_id.clone(), &params.field_name).await
 }
 
-/// Clear (revert) a manual metadata override for a single field.
-///
-/// This deletes the override row so the effective value falls back to the
-/// provider-sourced value. Idempotent — succeeds even if no override exists.
-///
-/// `field_name` must be one of the supported `OVERRIDE_FIELDS` or an
-/// `InvalidFieldName` error is returned.
+/// Clear (revert) an override so the effective value falls back to the
+/// provider's. Idempotent; `field_name` must be in `OVERRIDE_FIELDS`.
 pub async fn clear_override(
     write_actor: &WriteActorHandle,
     media_item_id: ItemId,
@@ -384,12 +364,8 @@ fn build_effective_from_overrides_only(
     )
 }
 
-/// Read the effective metadata for a media item — provider values with
-/// overrides layered on top.
-///
-/// Returns `None` when no `media_metadata` row exists and no title override
-/// rescues the item. A title override on a provider-less item is synthesized so
-/// it is presentable (the admin-editor rescue path).
+/// Provider values with overrides layered on top; `None` when there is no
+/// metadata row and no title override to rescue the item.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn effective_metadata(
@@ -415,13 +391,8 @@ pub async fn effective_metadata(
     Ok(Some(build_effective(media_item_id, provider, &overrides)?))
 }
 
-/// Read effective metadata for multiple media items in a single round-trip.
-///
-/// Fetches all `media_metadata` rows and all `metadata_overrides` for the
-/// given IDs in 2 queries (not 2 × N). Items with neither a metadata row nor a
-/// title override are omitted from the returned map.
-///
-/// Returns an empty `HashMap` when `ids` is empty — no queries are executed.
+/// Two queries for all ids, not 2 × N. Items with neither a metadata row nor a
+/// title override are omitted; an empty `ids` runs no query.
 pub async fn effective_metadata_batch(
     pool: &SqlitePool,
     ids: &[ItemId],
@@ -462,8 +433,7 @@ pub async fn effective_metadata_batch(
     Ok(result)
 }
 
-/// Delete a metadata override row. Idempotent — returns `Ok()` even if
-/// the row does not exist.
+/// Delete an override row; idempotent — a missing row is still `Ok`.
 pub async fn delete(
     write_actor: &WriteActorHandle,
     media_item_id: ItemId,

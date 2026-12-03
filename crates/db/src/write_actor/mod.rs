@@ -1,8 +1,5 @@
-//! Single-writer architecture for SQLite — every write in the application
-//! goes through exactly one serial writer; nothing else ever opens a write
-//! transaction.
-//!
-//! See `docs/plans/archive/write-actor.md` for the full design rationale.
+//! Single-writer architecture for SQLite: every write in the application goes
+//! through exactly one serial writer, and nothing else opens a write transaction.
 
 use crate::models::{
     LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker, UpsertPlaybackState,
@@ -39,44 +36,35 @@ use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-/// A person descriptor distilled for id-reconciliation in the write path:
-/// `(name, provider_id, image_url, remote_ids)`.
+/// `(name, provider_id, image_url, remote_ids)` — the fields id-reconciliation needs.
 type PersonMember<'a> = (
     &'a str,
     Option<&'a str>,
     Option<&'a str>,
     &'a [ProviderRemoteId],
 );
-/// A genre descriptor distilled for id-reconciliation: `(name, provider_id, remote_ids)`.
+/// `(name, provider_id, remote_ids)`.
 type GenreMember<'a> = (&'a str, Option<&'a str>, &'a [ProviderRemoteId]);
-/// A company descriptor distilled for id-reconciliation: `(name, provider_id, slug)`.
+/// `(name, provider_id, slug)`.
 type CompanyMember<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
 
-// ---------------------------------------------------------------------------
-// Error type
-// ---------------------------------------------------------------------------
-
-/// Errors from the WriteActor.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum WriteError {
-    /// A repository/domain-model error.
     #[error(transparent)]
     Repository(#[from] ModelError),
 
-    /// The actor's connection failed (unrecoverable — the actor will stop).
+    /// Unrecoverable: the actor stops serving after this.
     #[error("database connection error: {0}")]
     Connection(#[from] sqlx::Error),
 
-    /// A command caused a panic inside the actor. The batch was rolled back.
+    /// A command panicked; only that command's savepoint was rolled back.
     #[error("write actor panicked while processing a command")]
     ActorPanicked,
 
-    /// The actor is not running (channel closed — shutdown or startup error).
     #[error("write actor is not running")]
     NotRunning,
 
-    /// A command was malformed (e.g., column/value length mismatch).
     #[error("invalid write command: {0}")]
     InvalidCommand(String),
 }
@@ -88,7 +76,6 @@ impl From<mariner_types::TypeError> for WriteError {
 }
 
 impl WriteError {
-    /// True if this error is a SQLite `UNIQUE` constraint violation.
     pub fn is_unique_violation(&self) -> bool {
         match self {
             WriteError::Connection(sqlx::Error::Database(db)) => {
@@ -101,26 +88,18 @@ impl WriteError {
 
 /// Priority lane for a write command.
 ///
-/// `High` is for user-initiated writes (a request the user is waiting on);
-/// `Low` is for background work (scan, enrichment, probe, trickplay, cleanup).
-/// The actor drains the high-priority channel before the low-priority one, so
-/// a user action never queues behind a library-wide scan.
+/// The actor drains `High` before `Low`, so a user-initiated write never queues
+/// behind a library-wide background scan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WritePriority {
     High,
     Low,
 }
 
-// ---------------------------------------------------------------------------
-// WriteActorHandle
-// ---------------------------------------------------------------------------
-
 /// A handle to the WriteActor — used by callers to send write commands.
 ///
-/// Both lanes are **bounded**; producers await the send, so a scan/enrichment
-/// burst applies backpressure instead of growing memory without bound. The
-/// high lane is for user-initiated work (a request is waiting), the low lane
-/// for background work.
+/// Both lanes are bounded and producers await the send, so a scan burst applies
+/// backpressure instead of growing memory without bound.
 #[derive(Clone, Debug)]
 pub struct WriteActorHandle {
     high_prio: mpsc::Sender<WriteCommand>,
@@ -128,13 +107,10 @@ pub struct WriteActorHandle {
     shutdown: CancellationToken,
 }
 
-/// High-priority (interactive) lane capacity.
 const HIGH_PRIORITY_CAPACITY: usize = 1_024;
-/// Low-priority (background) lane capacity.
 const LOW_PRIORITY_CAPACITY: usize = 8_192;
 
 impl WriteActorHandle {
-    /// Send a command through the high-priority channel (user actions).
     pub async fn send_high(&self, cmd: WriteCommand) -> Result<(), WriteError> {
         tokio::select! {
             biased;
@@ -143,7 +119,6 @@ impl WriteActorHandle {
         }
     }
 
-    /// Send a command through the low-priority channel (background work).
     pub async fn send_low(&self, cmd: WriteCommand) -> Result<(), WriteError> {
         tokio::select! {
             biased;
@@ -152,13 +127,11 @@ impl WriteActorHandle {
         }
     }
 
-    /// Stop accepting new writes. The actor drains the already-queued batch and
-    /// exits; callers awaiting a send see [`WriteError::NotRunning`].
+    /// Stop accepting new writes; queued commands still drain, and later sends
+    /// fail with [`WriteError::NotRunning`].
     pub fn shutdown(&self) {
         self.shutdown.cancel();
     }
-
-    // ── Convenience async senders (for service methods) ────────────────────
 
     /// Send a GenericInsert and await the result. Returns the number of rows affected.
     pub async fn insert(
@@ -182,7 +155,6 @@ impl WriteActorHandle {
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
-    /// Send a GenericUpdate and await the result. Returns the number of rows affected.
     pub async fn update(
         &self,
         priority: WritePriority,
@@ -208,7 +180,6 @@ impl WriteActorHandle {
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
-    /// Send a GenericDelete and await the result. Returns the number of rows affected.
     pub async fn delete(
         &self,
         priority: WritePriority,
@@ -230,7 +201,6 @@ impl WriteActorHandle {
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
-    /// Send a GenericUpsert and await the result. Returns the number of rows affected.
     pub async fn upsert(
         &self,
         priority: WritePriority,
@@ -256,7 +226,6 @@ impl WriteActorHandle {
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
-    /// Send a `DeleteItem` command and await the result.
     pub async fn delete_item(&self, item_id: ItemId) -> Result<(), WriteError> {
         let (tx, rx) = oneshot::channel();
         self.send_high(WriteCommand::DeleteItem { item_id, reply: tx })
@@ -265,8 +234,8 @@ impl WriteActorHandle {
         Ok(())
     }
 
-    /// Delete duplicate members and record their resolution in one savepoint —
-    /// the DB can never be left with members removed but no resolution.
+    /// Delete duplicate members and record their resolution in one savepoint, so
+    /// the DB can never show members removed without a resolution.
     pub async fn resolve_duplicates(
         &self,
         request: ResolveDuplicatesWrite,
@@ -278,8 +247,7 @@ impl WriteActorHandle {
         Ok(())
     }
 
-    /// Keep only the newest `keep` runs of one scheduled task. Background
-    /// housekeeping, so it uses the low-priority lane.
+    /// Background housekeeping, so it uses the low-priority lane.
     pub async fn prune_task_runs(&self, task_id: String, keep: i64) -> Result<u64, WriteError> {
         let (tx, rx) = oneshot::channel();
         self.send_low(WriteCommand::PruneTaskRuns {
@@ -291,7 +259,7 @@ impl WriteActorHandle {
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
-    /// Clear the parked reason for queued jobs of one kind (bulk, one write).
+    /// Clear the parked reason on every queued job of one kind in one statement.
     pub async fn clear_waiting_reason(&self, kind: String, now: i64) -> Result<u64, WriteError> {
         let (tx, rx) = oneshot::channel();
         self.send_low(WriteCommand::ClearWaitingReason {
@@ -303,7 +271,6 @@ impl WriteActorHandle {
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
-    /// Delete terminal jobs finished before `before`, bounded per pass.
     pub async fn prune_jobs_before(&self, before: i64, limit: i64) -> Result<u64, WriteError> {
         let (tx, rx) = oneshot::channel();
         self.send_low(WriteCommand::PruneJobsBefore {
@@ -315,7 +282,6 @@ impl WriteActorHandle {
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
-    /// Keep only the newest `keep` runs of one job.
     pub async fn prune_job_runs(&self, job_id: String, keep: i64) -> Result<u64, WriteError> {
         let (tx, rx) = oneshot::channel();
         self.send_low(WriteCommand::PruneJobRuns {
@@ -327,8 +293,8 @@ impl WriteActorHandle {
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
-    /// Send a `ScaffoldTvHierarchy` command and await the `(title, season) →
-    /// SeasonId` map. Background write (scan pipeline), so it uses `send_low`.
+    /// Returns the `(title, season) → SeasonId` map; background scan work, so it
+    /// uses `send_low`.
     pub async fn scaffold_tv_hierarchy(
         &self,
         library_id: LibraryId,
@@ -345,12 +311,8 @@ impl WriteActorHandle {
     }
 }
 
-// ---------------------------------------------------------------------------
-// WriteCommand enum
-// ---------------------------------------------------------------------------
-
-/// Cohesive inputs for a duplicate resolution write — the delete-members +
-/// record-resolution savepoint is one command.
+/// Delete-members + record-resolution is one command because it is one
+/// savepoint.
 #[derive(Debug)]
 pub struct ResolveDuplicatesWrite {
     pub id: DuplicateResolutionId,
@@ -378,27 +340,24 @@ pub enum WriteCommand {
         metadata: ProviderMetadata,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
-    /// Enrich a TV show AND its full season → episode subtree from one resolved
-    /// `ProviderMetadata` (which now carries episodes in `ProviderSeason`). Fills
-    /// show/season/episode metadata (NFO/override-preserving), records provider
-    /// ids, and persists trailers. Returns episode/season/show write counts.
+    /// Enrich a show and its full season → episode subtree from one resolved
+    /// payload, preserving NFO/overrides; returns per-level write counts.
     EnrichShowFull {
         show_id: ShowId,
         library_id: LibraryId,
         metadata: ProviderMetadata,
         reply: oneshot::Sender<Result<EnrichShowFullResult, WriteError>>,
     },
-    /// Enrich a single media item (movie/music, or a lone episode) with the
-    /// extended metadata + provider ids + trailers.
+    /// Enrich one movie/music item (or a lone episode) with the extended
+    /// metadata, provider ids and trailers.
     EnrichItemFull {
         item_id: ItemId,
         library_id: LibraryId,
         metadata: ProviderMetadata,
-        /// Registry entity type for this item ('movie' | 'episode'), resolved
-        /// by the service so the actor doesn't re-query the library type.
+        /// Resolved by the service so the actor doesn't re-query the library type.
         library_type: LibraryType,
-        /// Whether the match was auto-resolved from ambiguous search results
-        /// (manual applies pass `false`).
+        /// True when the match was auto-resolved from ambiguous results (manual
+        /// applies pass `false`).
         needs_review: bool,
         reply: oneshot::Sender<Result<EnrichItemFullResult, WriteError>>,
     },
@@ -408,8 +367,8 @@ pub enum WriteCommand {
         probed: Box<ProbedTechnicalInfo>,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
-    /// Replace all markers of one (item, kind, source) with `markers` — the
-    /// source-scoped write of D-2. An empty slice clears that layer's rows.
+    /// Replace all markers of one (item, kind, source); an empty slice clears
+    /// that layer's rows.
     ReplaceMarkers {
         item_id: ItemId,
         kind: MarkerKind,
@@ -417,16 +376,16 @@ pub enum WriteCommand {
         markers: Vec<NewMarker>,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
-    /// Delete every `manual` row of the kind — restore the automatic
-    /// (embedded/detection) markers without touching them (D-2).
+    /// Delete every `manual` row of the kind, restoring the automatic
+    /// (embedded/detection) markers without touching them.
     ClearManualMarkers {
         item_id: ItemId,
         kind: MarkerKind,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
-    /// Upsert the per-(show, season) analysis record (D-7). `attempt_count`
-    /// is an [`AttemptCountOp`]: the actor resolves the stored value for
-    /// `Preserve`/`Bump` on its own connection (single writer, no race).
+    /// Upsert the per-(show, season) analysis record. `attempt_count` is an
+    /// [`AttemptCountOp`]: the actor resolves `Preserve`/`Bump` on its own
+    /// connection, so there is no read-then-write race.
     UpsertMarkerAnalysis {
         show_id: ShowId,
         season_id: SeasonId,
@@ -479,28 +438,25 @@ pub enum WriteCommand {
         now: i64,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
-    /// Delete terminal jobs finished before `before` that no download still
-    /// references, bounded per pass.
+    /// Bounded per pass, and only for jobs no download still references.
     PruneJobsBefore {
         before: i64,
         limit: i64,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
-    /// Keep only the newest `keep` runs of one job.
     PruneJobRuns {
         job_id: String,
         keep: i64,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
-    /// Revoke every session except the one bearing `keep_token` — the
-    /// admin's own device survives a mass sign-out (settings page).
+    /// Revoke every session except the one bearing `keep_token`, so the admin's
+    /// own device survives a mass sign-out.
     DeleteAllSessionsExcept {
         keep_token: String,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
-    /// Revoke every session of one user except the one bearing `keep_token` —
-    /// a self-service password change evicting the caller's other devices,
-    /// scoped to that account only.
+    /// Revoke one account's sessions except `keep_token` — a self-service
+    /// password change evicting the caller's other devices.
     DeleteUserSessionsExcept {
         user_id: UserId,
         keep_token: String,
@@ -524,21 +480,18 @@ pub enum WriteCommand {
         library_id: LibraryId,
         /// Unique `(normalized_title, season_number, original_title)` triples.
         entries: Vec<(String, i64, String)>,
-        /// Typed reply: the `(normalized_title, season_number) → SeasonId` map.
         reply: oneshot::Sender<Result<ScaffoldMap, WriteError>>,
     },
-    /// Create an account and its profile together. Both inserts share one
-    /// savepoint, so a failure in either rolls back both — the "every account
-    /// has exactly one profile" invariant cannot be left half-applied.
+    /// Account and profile share one savepoint, so the "every account has
+    /// exactly one profile" invariant can never be half-applied.
     CreateUserWithProfile {
         user: NewUser,
         profile: NewProfile,
         profile_id: ProfileId,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
-    /// Update an account and its profile together. Both UPDATEs share one
-    /// savepoint, so a failure in either rolls back both — the admin
-    /// user+profile edit is a single atomic write.
+    /// Both UPDATEs share one savepoint, so the admin user+profile edit is a
+    /// single atomic write.
     UpdateUserWithProfile {
         user_id: UserId,
         display_name: Option<String>,
@@ -552,18 +505,16 @@ pub enum WriteCommand {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
-    /// Atomic playback-state upsert that also maintains the completed-viewing
-    /// counter — one statement, so a concurrent position update can never
-    /// clobber a completion or its `play_count` increment.
+    /// One statement, so a concurrent position update can never clobber a
+    /// completion or its `play_count` increment.
     UpsertPlaybackState {
         id: PlaybackStateId,
         params: UpsertPlaybackState,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
-    /// Merge one client device into another — atomic across `sessions` and
-    /// `devices`, so a failure can never leave sessions on a device still
-    /// presented as live.
+    /// Atomic across `sessions` and `devices`, so a failure can never leave
+    /// sessions on a device still presented as live.
     MergeDevices {
         from: DeviceId,
         into: DeviceId,
@@ -572,8 +523,8 @@ pub enum WriteCommand {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
-    /// End every session on a device and delete it (with every device merged
-    /// into it) — atomic, so a revoke never leaves an emptied device behind.
+    /// Atomic, so a revoke never leaves an emptied device behind (every device
+    /// merged into it is deleted too).
     RevokeDevice {
         id: DeviceId,
         reply: oneshot::Sender<Result<u64, WriteError>>,
@@ -584,7 +535,6 @@ pub enum WriteCommand {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
-    // ── Generic single-table commands (for repo migration) ────────────────
     GenericInsert {
         table: TableName,
         columns: Vec<&'static str>,
@@ -614,15 +564,13 @@ pub enum WriteCommand {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
-    /// Test-only: panics on execution to verify catch_unwind recovery.
-    /// Gated behind `test-utils` so it never ships in release builds.
+    /// Test-only: panics on execution to verify catch_unwind recovery; gated
+    /// behind `test-utils` so it never ships in release builds.
     #[cfg(any(test, feature = "test-utils"))]
     TestPanic {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 }
-
-// ── Generic command support types ──────────────────────────────────────────
 
 /// Named tables recognised by the WriteActor's generic commands.
 #[derive(Debug, Clone, Copy)]
@@ -780,16 +728,12 @@ impl SqlValue {
     }
 }
 
-// ---------------------------------------------------------------------------
-// WriteActor
-// ---------------------------------------------------------------------------
-
-/// Typed reply payload of `ScaffoldTvHierarchy`: a
-/// `(normalized_title, season_number) → SeasonId` map.
+/// `(normalized_title, season_number) → SeasonId` map returned by
+/// `ScaffoldTvHierarchy`.
 type ScaffoldMap = std::collections::HashMap<(String, i64), SeasonId>;
 
-/// Counts returned by `EnrichShowFull` — used to report progress without
-/// inflating the per-item ratio (decision D7).
+/// Counted per level so the per-item progress ratio isn't inflated by an
+/// episode-heavy show.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnrichShowFullResult {
     pub shows_updated: u64,
@@ -797,14 +741,12 @@ pub struct EnrichShowFullResult {
     pub episodes_written: u64,
 }
 
-/// Counts returned by `EnrichItemFull`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnrichItemFullResult {
     pub items_written: u64,
 }
 
-/// Result of a single `WriteCommand` execution: either a row-count (the
-/// common case) or a typed result (scaffold map / enrich counts).
+/// Either a row-count (the common case) or a typed result.
 enum CommandOutcome {
     Rows(u64),
     Scaffold(ScaffoldMap),
@@ -812,9 +754,6 @@ enum CommandOutcome {
     EnrichItem(EnrichItemFullResult),
 }
 
-/// Type-erased reply channel for a `WriteCommand`. Commands that return a
-/// typed value carry a different reply payload than the common
-/// `Result<u64, WriteError>`.
 enum ReplyChannel {
     Rows(oneshot::Sender<Result<u64, WriteError>>),
     Scaffold(oneshot::Sender<Result<ScaffoldMap, WriteError>>),
@@ -822,16 +761,14 @@ enum ReplyChannel {
     EnrichItem(oneshot::Sender<Result<EnrichItemFullResult, WriteError>>),
 }
 
-/// `Some(s)` when `s` is non-empty, else `None` — NFO-derived metadata carries
-/// an empty `provider_id`/`provider`, and an empty string must never be stored
-/// (or seeded into the `provider_ids` registry) as if it were a real id.
+/// Empty strings must never be stored (or seeded into the `provider_ids`
+/// registry) as if they were real ids — NFO metadata carries an empty
+/// `provider_id`/`provider`.
 fn non_empty(value: &str) -> Option<&str> {
     if value.is_empty() { None } else { Some(value) }
 }
 
-/// Total-ish ordering for optional `f64` values (f64 has no `Ord` — NaN-safe
-/// via `partial_cmp` with a fallback). `Some > None`; used by
-/// [`WriteActor::best_backdrop_url`] to pick the highest-scored backdrop.
+/// `Some > None`, NaN-safe (f64 has no `Ord`); picks the highest-scored backdrop.
 fn cmp_optional_f64(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
     match (a, b) {
         (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
@@ -841,7 +778,6 @@ fn cmp_optional_f64(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
     }
 }
 
-/// The single-writer actor.
 pub struct WriteActor {
     high_prio: mpsc::Receiver<WriteCommand>,
     low_prio: mpsc::Receiver<WriteCommand>,
@@ -856,7 +792,6 @@ fn intentional_test_panic() -> ! {
 }
 
 impl WriteActor {
-    /// Open a new write connection and return the actor + a handle for callers.
     pub async fn new(db_path: &std::path::Path) -> Result<(Self, WriteActorHandle), WriteError> {
         let conn = SqliteConnectOptions::new()
             .filename(db_path)
@@ -887,19 +822,16 @@ impl WriteActor {
 
         Ok((actor, handle))
     }
-    /// Spawn the actor's processing loop as a background task.
     pub fn spawn(mut self) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             self.run().await;
             tracing::info!("write actor stopped");
         })
     }
-    /// Main processing loop.
     async fn run(&mut self) {
         loop {
             let mut batch: Vec<WriteCommand> = Vec::with_capacity(64);
 
-            // Drain high-priority first, then low-priority.
             Self::drain_channel(&mut batch, &mut self.high_prio);
             Self::drain_channel(&mut batch, &mut self.low_prio);
 
@@ -920,7 +852,7 @@ impl WriteActor {
             }
         }
     }
-    /// Drain all available commands from a channel into the batch (up to 64).
+    /// Drain all immediately-available commands into the batch (cap 64).
     fn drain_channel(batch: &mut Vec<WriteCommand>, rx: &mut mpsc::Receiver<WriteCommand>) {
         while batch.len() < 64 {
             match rx.try_recv() {
@@ -929,18 +861,11 @@ impl WriteActor {
             }
         }
     }
-    /// Execute a batch of commands as one transaction for amortised fsync (D2).
-    /// Each command is wrapped in its own SAVEPOINT so a single failure only
-    /// rolls back that command — unrelated commands in the batch are unaffected.
-    ///
-    /// Commands execute in drain order (high-priority first, then low — D1).
-    ///
-    /// Panic recovery (D5): each command has its own `catch_unwind`. A panic
-    /// in one command rolls back to its savepoint, replies `ActorPanicked` to
-    /// that command's caller, and the loop continues. The outer `catch_unwind`
-    /// covers only infrastructure failures (SAVEPOINT/COMMIT connection loss).
+    /// Run a whole batch in one transaction so fsync is amortised. Each command
+    /// gets its own SAVEPOINT, so a failing or panicking command rolls back alone
+    /// (its caller gets the error) and the rest of the batch commits; only a
+    /// SAVEPOINT/COMMIT failure (connection loss) is treated as fatal.
     async fn execute_batch(&mut self, batch: Vec<WriteCommand>) -> bool {
-        // Outer catch_unwind: infrastructure-only (SAVEPOINT/COMMIT errors).
         let result = {
             let batch_ref = &batch;
             std::panic::AssertUnwindSafe(async {
@@ -953,17 +878,14 @@ impl WriteActor {
                     Vec::with_capacity(batch_ref.len());
 
                 for (i, cmd) in batch_ref.iter().enumerate() {
-                    // Savepoint names embed the command index — built directly
-                    // into the SQL (one allocation each) instead of allocating
-                    // an intermediate name string per command.
+                    // Savepoint name built straight into the SQL — no intermediate
+                    // String allocation per command.
                     sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("SAVEPOINT sp_{i}"))
                         .build()
                         .execute(&mut self.conn)
                         .await
                         .map_err(WriteError::Connection)?;
 
-                    // Per-command catch_unwind: a panic here only affects
-                    // this command's savepoint. Adjacent commands continue.
                     let r = std::panic::AssertUnwindSafe(self.execute_one(cmd))
                         .catch_unwind()
                         .await;
@@ -1021,8 +943,8 @@ impl WriteActor {
                 true
             }
             Ok(Err(e)) => {
-                // Infrastructure failure (BEGIN/SAVEPOINT/COMMIT) — the
-                // connection is unrecoverable. Roll back and stop the actor.
+                // BEGIN/SAVEPOINT/COMMIT failed: the connection is unrecoverable,
+                // so roll back and stop the actor.
                 let _ = sqlx::query("ROLLBACK").execute(&mut self.conn).await;
                 let msg = e.to_string();
                 for cmd in batch {
@@ -1034,7 +956,7 @@ impl WriteActor {
                 false
             }
             Err(_panic) => {
-                // Outer-loop panic — entire batch lost, but the actor continues (D5).
+                // An outer panic loses the whole batch, but the actor keeps running.
                 let _ = sqlx::query("ROLLBACK").execute(&mut self.conn).await;
                 for cmd in batch {
                     Self::reply_panicked(cmd);
@@ -1043,8 +965,6 @@ impl WriteActor {
             }
         }
     }
-    /// Execute a single command against the actor's connection.
-    /// Returns either a row-count or a typed `ScaffoldTvHierarchy` map.
     async fn execute_one(&mut self, cmd: &WriteCommand) -> Result<CommandOutcome, WriteError> {
         match cmd {
             WriteCommand::EnrichItem {
@@ -1325,7 +1245,6 @@ impl WriteActor {
         }
     }
 
-    // ── Command handlers ───────────────────────────────────────────────────
     fn reply_ok(cmd: WriteCommand, rows: u64) {
         match Self::extract_reply(cmd) {
             ReplyChannel::Rows(tx) => {
