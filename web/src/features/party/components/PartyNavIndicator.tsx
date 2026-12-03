@@ -8,10 +8,8 @@ import { useActiveParties } from "@/features/party/hooks/use-active-parties";
 import type { PartySummary } from "@/features/party/lib/party-types";
 import { strings } from "@/lib/strings";
 
-/** Round glass icon trigger matching ShellTopBar's IconTrigger. While any
- *  party is active the icon breathes toward sea-glass (party-breathe) — the
- *  only visual difference from the bell/settings triggers; hover keeps its
- *  background change (the color animation owns the text color). */
+/** Round glass icon trigger; while a party is active the icon breathes toward
+ *  sea-glass, the only visual difference from the bell/settings triggers. */
 function PartyIconTrigger({ children }: { children: ReactNode }) {
   return (
     <span className="party-breathe relative flex h-10 w-10 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors chrome-hover-border chrome-hover hover:text-on-surface">
@@ -56,13 +54,8 @@ function PartyRow({ party }: { party: PartySummary }) {
   );
 }
 
-/** Refetches the visible-party list each time the dropdown opens (the
- *  popover's content mounts on open). A freshly created room's row can be a
- *  beat stale otherwise: the presence event refetches the list the moment the
- *  room appears, when the creator's seat hasn't armed yet (its lobby SSE
- *  opens ~1 s later) — so the row shows "0 watching" until the next poll even
- *  though the lobby already shows the creator. An open dropdown should show
- *  the live number, not a snapshot from before the user looked. */
+/** Refetch the list on open: a freshly created room's row can be a beat stale,
+ *  showing 0 watching until the next poll. */
 function RefreshOnOpen({ refetch }: { refetch: () => Promise<unknown> }) {
   useEffect(() => {
     void refetch();
@@ -70,13 +63,6 @@ function RefreshOnOpen({ refetch }: { refetch: () => Promise<unknown> }) {
   return null;
 }
 
-/**
- * Nav-level party discovery (plan §10.4): a "watch together" indicator in the
- * shell top bar, listing every active party the caller can join (title, state,
- * seat count) and navigating to its lobby. Hidden entirely when no party is
- * active — the poll keeps running so a party appearing elsewhere shows up
- * within the interval (in-memory rooms; cheap).
- */
 export function PartyNavIndicator() {
   const { data: parties = [], refetch } = useActiveParties();
   if (parties.length === 0) return null;

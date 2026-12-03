@@ -8,12 +8,9 @@ import type { components } from "@/types/api";
 import type { PartyDetail } from "@/features/party/lib/party-types";
 
 /**
- * Party actions — create/join/ready/start/control/leave. Every
- * mutation that changes the room updates the shared detail cache row and
- * invalidates the visible-party list (nav dropdown + item-page affordance)
- * in one place. Transport control deliberately writes nothing to the cache:
- * the authoritative echo arrives over the room SSE (`party.transport`) — the
- * client never trusts its own write.
+ * Party actions. Mutations that change the room update the shared detail
+ * cache and invalidate the visible-party list; transport control deliberately
+ * writes nothing because the authoritative echo arrives over the SSE.
  */
 
 type ControlAction = components["schemas"]["ControlAction"];
@@ -47,7 +44,6 @@ export function usePartyJoin() {
   });
 }
 
-/** Flip the caller's ready state. */
 export function usePartyReady() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -71,7 +67,6 @@ export function usePartyStart() {
   });
 }
 
-/** Leave the party. */
 export function usePartyLeave() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -79,10 +74,8 @@ export function usePartyLeave() {
       await client.party.parties.leave.post(partyId);
     },
     onSettled: (_data, _error, partyId) => {
-      // The caller is leaving either way — drop the stale rows so a re-entry
-      // or the rejoin affordance fetches fresh (the room may still be live for
-      // others). Runs on failure too: a failed POST must not leave a dead
-      // room's detail cached.
+      // Drop the stale rows on success or failure so a re-entry or rejoin
+      // fetches fresh; the room may still be live for others.
       queryClient.removeQueries({ queryKey: partyKeys.detail(partyId) });
       queryClient.removeQueries({ queryKey: partyKeys.chat(partyId) });
       void queryClient.invalidateQueries({ queryKey: partyKeys.lists });
@@ -90,15 +83,13 @@ export function usePartyLeave() {
   });
 }
 
-/** The one way out of a room: best-effort departure POST, then the caller's
- *  navigation. Never blocks on the POST — closing the room stream is the
- *  authoritative departure, and a failed POST must not strand a member on a
- *  dead room. Every exit path (lobby Leave, player X/Back, mini close) uses
- *  this, so no exit can forget a bypass flag. */
+/** The one exit path: best-effort departure POST, then navigation. It never
+ *  blocks on the POST — closing the room stream is the authoritative
+ *  departure. */
 export function usePartyExit() {
   const { mutateAsync, isPending: leaving } = usePartyLeave();
-  // One departure per hook instance — a second call while the first is in
-  // flight (double-click, a caller racing the confirm dialog) is ignored.
+  // One departure per hook instance; a second call while the first is in
+  // flight is ignored.
   const inFlightRef = useRef(false);
   const leaveParty = useCallback(
     async (partyId: string, navigateAway?: () => void) => {
@@ -119,8 +110,7 @@ export function usePartyExit() {
   return { leaveParty, leaving };
 }
 
-/** Transport control — play/pause/seek intent. 204, no cache write (the
- *  authoritative transport echo arrives via the room SSE). */
+/** Play/pause/seek intent — 204, no cache write; the SSE echo is authoritative. */
 export function usePartyControl() {
   return useMutation({
     mutationFn: async ({ partyId, action }: { partyId: string; action: ControlAction }) => {
@@ -129,12 +119,9 @@ export function usePartyControl() {
   });
 }
 
-/** Room chat — a text message or a reaction emoji (player surface). 204, no
- *  cache write: the message echo arrives over the room SSE (`party.chat`) and
- *  the ring backfill on reconnect rides the detail refetch. A REJECTED send
- *  must surface (the panel restores the draft and shows why) so the error body
- *  is checked explicitly — NOTE: this endpoint is 204 (no body), so the
- *  shared `assertOk` helper must NOT be used (it throws on any empty body). */
+/** Chat send — 204, no cache write; the echo arrives over the SSE. A rejected
+ *  send must surface, and `assertOk` cannot be used because it throws on the
+ *  empty 204 body. */
 export function usePartyChatSend() {
   return useMutation({
     mutationFn: async ({

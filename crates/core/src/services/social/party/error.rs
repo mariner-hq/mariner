@@ -8,7 +8,7 @@ pub enum PartyError {
     #[error("party not found: {0}")]
     PartyNotFound(String),
     /// Item missing, restricted, or ungranted — same no-existence-leak stance
-    /// as the stream routes (404, generic message).
+    /// as the stream routes.
     #[error("item not available")]
     ItemUnavailable(String),
     #[error("you are not a participant in this party")]
@@ -35,13 +35,12 @@ pub enum PartyError {
     ChatThrottled,
     #[error("too many active parties — try again shortly")]
     RegistryFull,
-    /// The caller already holds the per-user seat bound
-    /// ([`PARTY_MAX_ACTIVE_ROOMS_PER_USER`]) — one user cannot squat the
-    /// registry alone (gauntlet M3).
+    /// The caller already holds the per-user seat bound; one user cannot squat
+    /// the registry alone.
     #[error("you already have too many active parties — finish or leave one first")]
     TooManyActiveParties,
-    /// The shared-HLS transcode slot is held (solo or another party) — the
-    /// API surfaces this as the same 503-with-retry solo players get.
+    /// The shared-HLS transcode slot is held; the API surfaces the same 503
+    /// with retry as solo playback.
     #[error("another stream is currently being transcoded")]
     Busy,
     #[error(transparent)]

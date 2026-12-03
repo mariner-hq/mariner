@@ -29,8 +29,7 @@ const api = createClientMocksFromRef(clientRef);
 
 const partyDetail = () => makePartyDetail();
 
-/** Real router (no `useNavigate` mock) so the leave and the resulting route
- *  are exercised end to end. */
+/** Real router so the leave and the resulting route are exercised end to end. */
 function renderLobby() {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });

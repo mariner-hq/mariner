@@ -1,28 +1,3 @@
-//! Server-authoritative watch-together parties.
-//!
-//! A party is an in-memory room: one item, a set of participant seats, and a
-//! server-owned playback timeline. The server is the clock — it broadcasts
-//! authoritative transport snapshots (play/pause/position) over a per-party
-//! broadcast channel, and every client is a view of that state, never a peer.
-//!
-//! Rooms are deliberately NOT persisted (same posture as the HLS session
-//! registry): a server restart drops them. The only collaborators crossing
-//! module boundaries are the HLS session machinery (mint/end/completion via
-//! [`PartySessionOps`]) and the item/user repositories used by the access
-//! checks every join/start performs.
-//!
-//! The room channel is deliberately NOT the viewer-scoped
-//! `EventBus`/SSE fan-out: that channel is filtered by `EventAudience`, but
-//! party transport state must reach only current participants (server-side
-//! membership, not UI filtering). HlsService reads participant membership
-//! through [`PartyRegistry`] so its serving gate can accept any current
-//! participant of a party-owned session without a core-service cycle.
-//! Presence-only lifecycle events (`party.created` / `party.ended`) DO ride
-//! the viewer-scoped `/api/v1/events` stream with an `Authenticated`
-//! audience — discovery is for non-members (the nav indicator / item-page
-//! join affordance), and the payloads carry party id/state only: never item
-//! identity or transport state.
-//!
 //! Lock discipline: the per-room [`Mutex`] is never held across an await of
 //! the session ops or a DB query. State-changing flows lock → validate +
 //! snapshot → unlock → await → re-lock → apply/broadcast — the room mutex
@@ -61,74 +36,56 @@ use mariner_db::models::{media_metadata, tv_season, tv_show, user};
 
 /// Maximum participant seats per party.
 pub const PARTY_MAX_PARTICIPANTS: usize = 8;
-/// Registry bound: guards creation abuse. Rooms are tiny, but unbounded
+/// Registry bound that guards creation abuse; rooms are tiny, but unbounded
 /// growth is still unbounded growth.
 pub const PARTY_MAX_ROOMS: usize = 64;
-/// Per-user bound on simultaneously-held seats across rooms (gauntlet M3):
-/// one user must not be able to fill the registry alone by opening a room
-/// per viewable item and holding each alive with an SSE connection. Rooms
-/// are per-item and seats die with their disconnect grace, so a family's
-/// real usage (one or two simultaneous watch-parties) never approaches this.
+/// Per-user bound on simultaneously-held seats: one user cannot fill the
+/// registry alone, while real family usage never approaches it.
 pub const PARTY_MAX_ACTIVE_ROOMS_PER_USER: usize = 3;
-/// Per-seat bound on concurrent party-SSE connections (gauntlet M3): a
-/// member's room events fan out once per open connection, so an unbounded
-/// open-connection loop multiplies every broadcast for everyone in the room.
-/// Legitimate multi-tab/multi-device viewing is a handful.
+/// Per-seat bound on concurrent party-SSE connections: each connection fans
+/// out every broadcast, so an open-connection loop multiplies work for the room.
 pub const PARTY_MAX_CONNECTIONS_PER_SEAT: u32 = 8;
-/// Room broadcast buffer — larger than 30 s of 1 Hz heartbeats, so a client
-/// that missed a window gets a lag error (and reconnects fresh) instead of
-/// silently losing transport state.
+/// Room broadcast buffer, larger than 30 s of heartbeats so a lagging client
+/// gets a lag error and reconnects instead of silently losing state.
 pub const PARTY_ROOM_CHANNEL_CAPACITY: usize = 256;
 /// Heartbeat cadence while a party is playing (the binary spawns the loop).
 pub const PARTY_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 /// Sweep cadence: seat-grace expiry, empty-room teardown, session health.
 pub const PARTY_SWEEP_INTERVAL: Duration = Duration::from_secs(15);
-/// How long a seat with zero live party-SSE connections is kept before the
-/// sweep evicts it. The grace absorbs wifi blips / laptop-lid closes
-/// (EventSource auto-reconnects — the recovery signal is the SSE connection
-/// itself, not a client POST).
+/// How long a seat with zero live connections is kept before eviction; the
+/// grace absorbs wifi blips and laptop-lid closes, since reconnect is the
+/// SSE connection itself.
 pub const PARTY_SEAT_DISCONNECT_GRACE: Duration = Duration::from_secs(30);
-/// Forward margin for the in-window seek rule: a seek beyond the live
-/// position plus this lead re-mints the shared session instead of making
-/// followers wait on a not-yet-encoded segment.
+/// Forward margin for the in-window seek rule: a seek past the live position
+/// plus this lead re-mints instead of waiting on a not-yet-encoded segment.
 pub const PARTY_SEEK_LEAD_SECONDS: f64 = 5.0;
-/// Minimum content a re-mint anchor must leave after it (s), mirroring the
-/// web player's solo far-seek cap (`HLS_END_RUNWAY_S`). A session anchored
-/// in the very last second of content produces no segments — the encoder
-/// hits EOF before the first — and "completes" instantly, leaving every
-/// member stuck at loading. Re-mint anchors are therefore capped at
-/// `duration − PARTY_MINT_END_RUNWAY_S` so the tail always has runway and
-/// plays out to `ended`.
+/// Minimum content left after a re-mint anchor. An anchor in the final second
+/// produces no segments and stalls every member, so re-mints cap at
+/// `duration − PARTY_MINT_END_RUNWAY_S`.
 pub const PARTY_MINT_END_RUNWAY_S: f64 = 1.0;
-/// How often the sweep re-validates a CONNECTED seat's ongoing access to the
-/// party item (library grant + rating, rebuilt from the member's current DB
-/// row). Mirrors the HLS serving gate's per-user grant window: revocation
-/// cuts a member's room powers within this interval, without a DB roundtrip
-/// on every sweep tick.
+/// How often the sweep re-validates a connected seat's ongoing access, so a
+/// revocation cuts room powers within this interval without a DB roundtrip
+/// every tick.
 pub const PARTY_ENTITLEMENT_RECHECK: Duration = Duration::from_secs(30);
 /// Re-mint attempts (session crashed/ended while seats remain) before the
 /// party ends with `stream_failed`.
 pub const PARTY_MINT_RETRY_CEILING: u32 = 3;
 
-/// Ring-buffer depth kept per room for chat backfill: a member who (re)joins
-/// or whose SSE lagged sees the room's last messages/reactions through the
-/// party detail's `recent_chat`. Bounded; dies with the room (throw-away by
-/// design — chat is never persisted).
+/// Ring depth kept per room for chat backfill: a (re)joining or lagging member
+/// sees the last messages through the detail's `recent_chat`; chat is never
+/// persisted and dies with the room.
 pub const PARTY_CHAT_RING_CAPACITY: usize = 50;
-/// Longest chat body in Unicode scalar values — ZWJ emoji sequences count a
-/// few scalars each, so a plain char cap stays generous and never splits an
-/// emoji.
+/// Longest chat body in Unicode scalar values, so a ZWJ emoji sequence is
+/// never split by the cap.
 pub const PARTY_CHAT_MAX_LEN: usize = 500;
-/// Minimum gap between one member's TEXT messages. A flood must not spam the
+/// Minimum gap between one member's text messages, so a flood cannot spam the
 /// room channel or every client's render path.
 pub const PARTY_CHAT_TEXT_COOLDOWN: Duration = Duration::from_millis(300);
-/// Minimum gap between one member's REACTIONS — a burst is capped visually
-/// client-side anyway; this keeps the channel quiet server-side.
+/// Minimum gap between one member's reactions; the client caps bursts
+/// visually, and this keeps the channel quiet server-side.
 pub const PARTY_CHAT_REACTION_COOLDOWN: Duration = Duration::from_secs(1);
-/// The reaction emoji set — the server-authoritative whitelist (a reaction
-/// body must be exactly one of these). Mirrored by the web preset strip
-/// (`party-constants.ts` `PARTY_REACTION_EMOJIS`); the server rejects
-/// anything not in this set.
+/// Server-authoritative reaction whitelist, mirrored by the web preset strip;
+/// the server rejects anything not in this set.
 pub const PARTY_CHAT_REACTION_EMOJIS: &[&str] =
     &["❤️", "🔥", "😂", "👍", "😮", "😢", "😍", "🙏", "🎉", "😅"];
 
@@ -145,14 +102,9 @@ fn map_hls_err(e: HlsServiceError) -> PartyError {
     }
 }
 
-/// Whether a char is a Unicode bidi override/embedding/isolate control — the
-/// Cf characters (`char::is_control` misses them) that let a message
-/// visually REORDER inside its `dir="auto"` bubble: spoofing a system line,
-/// another member's sender label, or hiding text inside benign-looking
-/// content (gauntlet L4). Stripped with the Cc controls at send time.
-/// Deliberately NOT stripping all Cf — ZWJ/joiner sequences are part of
-/// legitimate emoji and script rendering — only the explicit direction
-/// overrides (U+202A..E) and isolates (U+2066..9).
+/// Whether a char is a Unicode bidi override/isolate control — Cf characters
+/// `char::is_control` misses that could visually reorder a message inside its
+/// `dir="auto"` bubble. Legitimate Cf joiners used by emoji/scripts are kept.
 fn is_bidi_override(c: char) -> bool {
     matches!(
         c,

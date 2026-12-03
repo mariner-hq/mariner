@@ -1,12 +1,9 @@
 import type { components } from "@/types/api";
 
 /**
- * Typed views of the party room-channel SSE payloads (server → clients).
- *
- * Every message the room channel sends is `event: <name>` + `data: <json>`,
- * where the JSON embeds the same `event` name plus the payload (plan §8.6).
- * The payload shapes mirror the API DTOs (party.updated ≈ the detail body
- * minus item art); the generated API types are reused where they match.
+ * Typed views of the party room-channel SSE payloads (server → clients): each
+ * message is `event: <name>` + `data: <json>`, and the payload shapes mirror
+ * the generated API DTOs.
  */
 
 export type PartySeat = components["schemas"]["PartySeatDto"];
@@ -16,9 +13,7 @@ export type PartySessionInfo = components["schemas"]["PartySessionDto"];
 export type PartyDetail = components["schemas"]["PartyDetailResponse"];
 export type PartySummary = components["schemas"]["PartySummaryResponse"];
 
-/** One room-chat entry — the SSE `party.chat` payload shape (the generated
- *  `PartyChatMessageDto` is reused for the detail's `recent_chat` backfill,
- *  with `kind` narrowed here from `string`). */
+/** One room-chat entry; `kind` is narrowed from the generated DTO's string. */
 export interface PartyChatMessage {
   /** The room's monotonic counter — the single order source. */
   id: number;
@@ -34,13 +29,9 @@ export interface PartyChatMessage {
 /** Party `state` values as the server serializes them (snake_case). */
 export type PartyState = "lobby" | "live";
 
-/** Why a party ended. Under 1S the server no longer emits `party.ended`
- *  when the item plays out — the party ends by presence (last member
- *  leaves), so the room channel's terminal event is `stream_failed` (the
- *  shared stream died past the re-mint ceiling). `item_completed` survives
- *  only as the client-side label for the gone-room fallback (a seated
- *  member who discovers a torn-down room via 404 reads it as the item
- *  having played out, so the tail plays into the normal ended flow). */
+/** Why a party ended. `item_completed` is only a client-side label for the
+ *  gone-room fallback: the server ends the room by presence, so its terminal
+ *  event is `stream_failed`. */
 export type PartyEndReason = "item_completed" | "stream_failed";
 
 /** The five room-channel event names. The generated union is authoritative. */
@@ -80,13 +71,11 @@ export interface PartyLiveEvent {
   transport: PartyTransport;
 }
 
-/** A room-chat message or reaction (player surface). */
 export interface PartyChatEvent {
   event: "party.chat";
   message: PartyChatMessage;
 }
 
-/** The room ended. */
 export interface PartyEndedEvent {
   event: "party.ended";
   reason: PartyEndReason;
@@ -108,13 +97,8 @@ const isPartyState = (value: unknown): value is PartyState =>
 const isPartyEndReason = (value: unknown): value is PartyEndReason =>
   value === "item_completed" || value === "stream_failed";
 
-/**
- * Parse + structurally validate one room-channel payload. Returns null for
- * malformed payloads so the stream layer can drop them without throwing
- * (same best-effort stance as the global event source). Field presence is
- * checked shallowly — the transport/seat objects are cast to their DTO
- * types once the shape is recognizably right.
- */
+/** Parse and shallowly validate one room payload; malformed payloads return
+ *  null so the stream layer can drop them. */
 export function parsePartyRoomEvent(payload: unknown): PartyRoomEvent | null {
   if (!isRecord(payload)) return null;
   switch (payload.event) {
@@ -165,7 +149,6 @@ export function parsePartyRoomEvent(payload: unknown): PartyRoomEvent | null {
   }
 }
 
-/** The per-party SSE endpoint URL. */
 export function partyEventsUrl(partyId: string): string {
   return `/api/v1/parties/${partyId}/events`;
 }

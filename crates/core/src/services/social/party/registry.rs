@@ -2,20 +2,16 @@
 
 use super::*;
 
-/// Shared room map: `PartyService` mutates rooms, `HlsService` reads
-/// membership at serve time (no core-service cycle, plan §5.3).
+/// Shared room map: `PartyService` mutates rooms while `HlsService` reads
+/// membership at serve time, avoiding a service cycle.
 #[derive(Clone, Default)]
 pub struct PartyRegistry {
     pub(super) rooms: Arc<RwLock<HashMap<PartyId, Arc<Mutex<Party>>>>>,
 }
 
 impl PartyRegistry {
-    /// Drop every in-memory room (R2 startup reconciliation).
-    ///
-    /// Rooms are ephemeral: they live only in this process and are gone after
-    /// a restart. Clearing at boot is the explicit "no stale room survives"
-    /// step (a room's HLS session and transport state died with the previous
-    /// process too). Returns the number of rooms dropped; boot-only.
+    /// Drop every in-memory room at startup. Rooms are ephemeral, so clearing
+    /// at boot is the explicit "no stale room survives" step; returns the count.
     pub async fn clear(&self) -> usize {
         let mut rooms = self.rooms.write().await;
         let dropped = rooms.len();
@@ -23,18 +19,15 @@ impl PartyRegistry {
         dropped
     }
 
-    /// Whether the room currently exists — the HLS session task's idle-arm
-    /// liveness probe: a party-owned session is reaped only once its
-    /// room is gone, because presence supersedes the idle watchdog for the
-    /// session's whole life. Sync in-memory read, never held across an await
-    /// by callers.
+    /// Whether the room exists — the HLS idle-arm probe: a party-owned session
+    /// is reaped only once its room is gone, because presence supersedes the
+    /// idle watchdog for the session's life.
     pub async fn room_exists(&self, party_id: &PartyId) -> bool {
         self.rooms.read().await.contains_key(party_id)
     }
 
-    /// Whether `user_id` currently holds a seat — the HLS serving gate's
-    /// membership check for party-owned sessions (plan §6.2). Sync in-memory
-    /// read, never held across an await by callers.
+    /// Whether the user holds a seat — the HLS serving gate's membership check
+    /// for party-owned sessions.
     pub async fn contains_participant(&self, party_id: &PartyId, user_id: &UserId) -> bool {
         let rooms = self.rooms.read().await;
         let Some(room) = rooms.get(party_id) else {
@@ -44,14 +37,9 @@ impl PartyRegistry {
         party.seats.iter().any(|s| &s.user_id == user_id)
     }
 
-    /// Whether the room's timeline is currently playing — `Some(playing)`
-    /// once the room is Live with a shared session, `None` when the room is
-    /// gone or still in its Lobby. The HLS pause-watchdog resume gate
-    /// consults this: a PAUSED room's suspended transcode must stay
-    /// suspended even when segment requests arrive — a member joining a
-    /// paused party only renders the frozen frame from already-transcoded
-    /// segments, and waking the encoder for that is pure waste. Same sync
-    /// in-memory read discipline as [`Self::contains_participant`].
+    /// `Some(playing)` for a Live room with a session, `None` for a Lobby or
+    /// gone room. The HLS pause watchdog consults this so a paused room's
+    /// transcode stays suspended even when segment requests arrive.
     pub async fn transport_playing(&self, party_id: &PartyId) -> Option<bool> {
         let rooms = self.rooms.read().await;
         let room = rooms.get(party_id)?;
@@ -81,8 +69,7 @@ pub trait PartySessionOps: Send + Sync {
         is_admin: bool,
     ) -> BoxFuture<'a, Result<(), HlsServiceError>>;
     fn session_completed<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Option<bool>>;
-    /// Drop the per-user transcode permit the party's sessions held. Called
-    /// by teardown only (under the session-op lock, never followed by a
-    /// re-mint); implementations without a permit map no-op.
+    /// Drop the party-keyed transcode permit; called by teardown only, under
+    /// the session-op lock.
     fn prune_party_permit<'a>(&'a self, party_id: &'a PartyId) -> BoxFuture<'a, ()>;
 }

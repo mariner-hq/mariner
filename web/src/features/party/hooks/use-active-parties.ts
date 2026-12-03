@@ -6,22 +6,16 @@ import { partyKeys } from "@/lib/query-keys";
 import { PARTY_LIST_POLL_ACTIVE_MS, PARTY_LIST_POLL_MS } from "@/features/party/lib/party-constants";
 import type { PartySummary } from "@/features/party/lib/party-types";
 
-/**
- * Visible-party list queries — the nav dropdown and the item-page
- * "join" affordance. Polled while mounted (in-memory rooms; cheap), and the
- * poll is visibility-aware (TanStack pauses intervals for unfocused tabs).
- */
+/** Visible-party list queries for the nav dropdown and item-page join
+ *  affordance; polled while mounted (TanStack pauses unfocused tabs). */
 
 export function useActiveParties(options?: { refetchInterval?: number | false }) {
   return useQuery({
     queryKey: partyKeys.lists,
     queryFn: async (): Promise<PartySummary[]> =>
       assertOk(await client.party.parties.get()),
-    // Data-dependent cadence: 30 s while nothing is visible (discovery), 5 s
-    // while a party IS — a terminated room must disappear from the nav
-    // indicator and the item-page affordance promptly for users who have no
-    // event channel. Computed from the query state so every
-    // observer of the shared key agrees.
+    // 30 s when nothing is visible (discovery), 5 s while one is — a terminated
+    // room must disappear promptly for users with no event channel.
     refetchInterval:
       options?.refetchInterval ??
       ((query) =>
@@ -30,8 +24,7 @@ export function useActiveParties(options?: { refetchInterval?: number | false })
   });
 }
 
-/** Active party for one item, if any (the list carries item_id — the join
- *  affordance keys off it). */
+/** Active party for one item, keyed off the list's item_id. */
 export function usePartyForItem(itemId: string): PartySummary | null {
   const { data } = useActiveParties();
   if (!itemId) return null;

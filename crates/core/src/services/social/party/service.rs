@@ -8,24 +8,18 @@ pub struct PartyService {
     pub(super) pool: SqlitePool,
     pub(super) registry: PartyRegistry,
     pub(super) ops: Arc<dyn PartySessionOps>,
-    /// Presence-only lifecycle events on the viewer-scoped
-    /// `/api/v1/events` stream: `party.created` on create, `party.ended` on
-    /// every room removal. Discovery is for non-members — members have the
-    /// per-party room channel — so the payloads carry party id/state only,
-    /// never item identity or transport. `None` (default: tests, embedded
-    /// use) disables the events.
+    /// Presence-only lifecycle events on the viewer-scoped feed: `party.created`
+    /// on create and `party.ended` on removal, carrying party id/state only.
     pub(super) presence: Option<tokio::sync::broadcast::Sender<EventEnvelope>>,
-    /// Per-member chat cooldowns. Production uses the constants; the party
-    /// tests override them with a long value so the "too fast" throttle
-    /// assertion cannot race a slow or loaded runner.
+    /// Per-member chat cooldowns; tests override them with a long value so the
+    /// throttle assertion cannot race a loaded runner.
     pub(super) chat_text_cooldown: Duration,
     pub(super) chat_reaction_cooldown: Duration,
 }
 
 impl PartyService {
-    /// Create a party service. The default ops wrap a default `HlsService`;
-    /// the binary and tests override with `with_session_ops` (config-backed
-    /// instance / fake respectively).
+    /// Create a party service; the default ops wrap a default `HlsService`, and
+    /// the binary/tests override via `with_session_ops`.
     pub fn new(pool: SqlitePool, registry: PartyRegistry) -> Self {
         let default_hls = HlsService::new(PathBuf::from("./data/hls"), 3600, 1, 1);
         Self {
@@ -38,9 +32,8 @@ impl PartyService {
         }
     }
 
-    /// Override the per-member chat cooldowns. Tests pass a long value so the
-    /// `429` throttle assertion is deterministic instead of depending on how
-    /// fast the runner gets between two HTTP requests.
+    /// Override the chat cooldowns; tests pass a long value so the 429 assertion
+    /// is deterministic.
     pub fn with_chat_cooldowns(mut self, text: Duration, reaction: Duration) -> Self {
         self.chat_text_cooldown = text;
         self.chat_reaction_cooldown = reaction;
@@ -52,10 +45,7 @@ impl PartyService {
         self
     }
 
-    /// Publish presence events onto the given broadcast channel (the same
-    /// `EventEnvelope` shape the room channel and the viewer SSE fan-out
-    /// use). The binary wires the AppState `event_broadcast` sender here;
-    /// tests can wire a private channel and observe the events.
+    /// Wire the broadcast channel presence events publish to; tests can observe it.
     pub fn with_presence_events(
         mut self,
         tx: tokio::sync::broadcast::Sender<EventEnvelope>,
@@ -94,9 +84,8 @@ impl PartyService {
         })
     }
 
-    /// The seat stack as a view — shared by the full party view and the
-    /// `party.updated` event payload (which needs ONLY the seats, and must not
-    /// clone the chat ring to get them).
+    /// The seat stack as a view, shared by the full party view and the
+    /// `party.updated` payload (which needs only the seats).
     fn seat_views(party: &Party) -> Vec<PartySeatView> {
         party
             .seats
@@ -135,23 +124,18 @@ impl PartyService {
             item_id: party.item_id.clone(),
             item_title: party.item_title.clone(),
             state: party.state,
-            // "Watching" count for discovery surfaces (nav indicator, item-page
-            // join affordance): CONNECTED seats only. A seat is connected while
-            // its player's room SSE is open — members parked on a live room's
-            // lobby no longer arm it, so an away/limbo seat never
-            // inflates the number.
+            // "Watching" means connected seats only — a seat is connected while
+            // its player's room SSE is open, so a lobby viewer never inflates it.
             seat_count: party.seats.iter().filter(|s| s.connected()).count(),
             created_by_name: party.created_by_name.clone(),
             created_by_avatar_key: party.created_by_avatar_key.clone(),
         }
     }
 
-    /// Push one room event. The channel name rides alongside the payload (the
-    /// SSE route forwards both) and the payload embeds it too — same
-    /// redundancy as the global event fan-out, so clients can key off either.
+    /// Push one room event; the name rides alongside the payload, which embeds
+    /// it too so clients can key off either.
     fn broadcast(party: &Party, name: &'static str, payload: Value) {
-        // No receivers (a room between connects, or a create-time announce
-        // before any SSE opened): skip serialization + send entirely.
+        // No receivers: skip serialization and send entirely.
         if party.tx.receiver_count() == 0 {
             return;
         }
@@ -187,12 +171,9 @@ impl PartyService {
         json!({ "event": "party.ended", "reason": reason })
     }
 
-    /// Presence payload for the VIEWER-scoped `/api/v1/events` stream — party
-    /// id / state only. It deliberately omits `item_id`: non-members may
-    /// receive this event without holding a grant for the item, and the
-    /// grant-filtered party list remains the only source of item identity
-    /// (S5). Members get their state over the per-party room channel, so
-    /// transport never travels here either (design §5).
+    /// Presence payload for the viewer feed — party id/state only, deliberately
+    /// omitting item_id because non-members may not hold a grant. Members get
+    /// transport over the room channel, so it never travels here.
     fn presence_payload(event: &'static str, party: &Party) -> String {
         serde_json::to_string(&json!({
             "event": event,
@@ -202,9 +183,8 @@ impl PartyService {
         .unwrap_or_else(|_| "{}".into())
     }
 
-    /// Send one presence event (no-op without a wired channel). Best-effort:
-    /// a full channel or zero receivers drops the event — the web poll is the
-    /// backstop either way.
+    /// Send one presence event (no-op without a channel); a full channel or zero
+    /// receivers drops it, and the web poll is the backstop.
     async fn send_presence(&self, room: &Arc<Mutex<Party>>, event: &'static str) {
         let Some(tx) = &self.presence else {
             return;
@@ -222,11 +202,9 @@ impl PartyService {
 
     // -- Access ---------------------------------------------------------------
 
-    /// The shared single-item gate: exists + not missing + grant +
-    /// parental restriction — the same semantics the stream routes apply
-    /// (`resolve_metadata` minus the technical-info fetch parties don't
-    /// need). Restricted/ungranted/missing items report `ItemUnavailable`
-    /// (404, no existence leak).
+    /// The shared single-item gate: exists, not missing, granted, and not
+    /// restricted — the same semantics as the stream routes, with a 404 for
+    /// missing/ungranted items so existence never leaks.
     async fn ensure_visible(
         &self,
         item: &MediaItem,
@@ -262,15 +240,10 @@ impl PartyService {
             })
     }
 
-    /// The lobby/discovery label for a party's item, snapshotted at create.
-    /// Movies keep their plain title; a TV episode carries its SHOW and season
-    /// context — `Example Title (S1E1): Tape 1, Side A` — so the nav list,
-    /// the lobby and the player never show a bare episode title with no show
-    /// or season. The episode name rides the metadata row when one exists (no
-    /// provider-title file-stem fallback is composed in — that would read
-    /// `Show (S1E1): Example Title S01E01`); the label degrades to `Show
-    /// (S1E1)` otherwise. Missing season/show rows fall back to the plain
-    /// title rather than blocking a party.
+    /// The lobby/discovery label snapshotted at create: movies keep their plain
+    /// title, while a TV episode carries its show and season context so no
+    /// surface shows a bare episode title. Missing season/show rows fall back to
+    /// the plain title rather than blocking a party.
     async fn party_item_label(&self, item: &MediaItem) -> String {
         let (Some(season_id), Some(episode_number)) = (&item.season_id, item.episode_number) else {
             return self.item_title(item).await;
@@ -297,16 +270,10 @@ impl PartyService {
         }
     }
 
-    /// The ONE entitlement rule for room membership and powers (join, Start,
-    /// control, SSE connect, sweep — every seat gate in this module): rebuild
-    /// the member's admin/rating from their CURRENT DB row — a seat snapshots
-    /// only display_name, while grants and rating configs change — and re-run
-    /// the item gate. Deliberately DURABLE-ROW only: a PIN override is
-    /// per-device/session, and a shared room cannot rely on any one member's
-    /// session state (the same stance `start` documents for its bulk
-    /// pre-mint check). `Err` is either a clean "no longer allowed" verdict
-    /// or a transient DB problem; callers distinguish via
-    /// [`entitlement_check_transient`] so a DB blip never evicts a room.
+    /// The one entitlement rule for room membership and powers: rebuild the
+    /// member's admin/rating from their current DB row and re-run the item gate.
+    /// Only durable rows count — a PIN override is per-device and cannot govern
+    /// a shared room.
     async fn seat_still_entitled(
         &self,
         item: &MediaItem,
@@ -314,11 +281,8 @@ impl PartyService {
     ) -> Result<(), PartyError> {
         let row = match user::find_by_id(&self.pool, user_id.clone()).await {
             Ok(row) => row,
-            // A deleted account is a clean denial, NOT a transient DB
-            // problem: UserNotFound would otherwise land in `Internal` via
-            // `From` and ride the fail-open path forever — a ghost seat that
-            // can never be evicted and keeps its room (and transcode slot)
-            // alive.
+            // A deleted account is a clean denial, not a transient DB problem:
+            // otherwise the ghost seat rides the fail-open path forever.
             Err(ModelError::UserNotFound(_)) => {
                 return Err(PartyError::ParticipantLostAccess(user_id.to_string()));
             }
@@ -341,17 +305,14 @@ impl PartyService {
             .await
     }
 
-    /// Whether an entitlement-check failure is a transient DB problem (the
-    /// database blinked) rather than a clean denial — the sweep must not
-    /// mass-evict a room because of one.
+    /// Whether a check failure is a transient DB problem the sweep must not
+    /// mass-evict over.
     fn entitlement_check_transient(err: &PartyError) -> bool {
         matches!(err, PartyError::Database(_) | PartyError::Internal(_))
     }
 
-    /// Remove a seat and broadcast the room change; tears the room down when
-    /// the seat was the last. The connect gate's eviction shares this with
-    /// `leave`, minus its not-a-participant error (the sweep re-implements the
-    /// shape inline so one lock covers the whole room pass).
+    /// Remove a seat and broadcast the change, tearing the room down if it was
+    /// the last; the connect gate shares this with `leave`.
     async fn drop_seat(&self, party_id: &PartyId, user_id: &UserId) {
         let room = match self.room(party_id).await {
             Ok(room) => room,
@@ -362,9 +323,8 @@ impl PartyService {
             let before = party.seats.len();
             party.seats.retain(|s| &s.user_id != user_id);
             if party.seats.len() != before {
-                // The member's seat bookkeeping dies with the seat — including
-                // the chat anti-flood clock, so a fast re-join is never
-                // throttled by a ghost entry.
+                // The seat's bookkeeping dies with it, including the anti-flood
+                // clock, so a fast re-join is never throttled by a ghost entry.
                 party.chat_cooldowns.remove(user_id);
                 let now = Instant::now();
                 Self::broadcast(&party, "party.updated", Self::updated_payload(&party, now));
@@ -386,22 +346,16 @@ impl PartyService {
             .ok_or_else(|| PartyError::PartyNotFound(party_id.to_string()))
     }
 
-    /// The party's session-operation lock. Every flow that ends and/or mints
-    /// the shared session — Start, a control-driven re-mint, the sweep's
-    /// crashed-session recovery, and teardown — holds it across the ops
-    /// awaits. Serializing those flows keeps the ONE-session invariant: two
-    /// concurrent far-seeks can't both end the same old session and mint over
-    /// each other (the HLS same-client replacement would cancel one of the
-    /// new sessions, leaving `Party.session` pointing at a dead id), and a
-    /// teardown can't land between a re-mint's end and its apply to orphan
-    /// the freshly minted session.
+    /// The party's session-operation lock: every flow that ends or mints the
+    /// shared session holds it across the ops awaits. That keeps the one-session
+    /// invariant — concurrent re-mints cannot mint over each other, and a
+    /// teardown cannot land between a re-mint's end and its apply.
     async fn session_op(&self, room: &Arc<Mutex<Party>>) -> Arc<Mutex<()>> {
         room.lock().await.session_op.clone()
     }
 
     async fn remove(&self, party_id: &PartyId) {
-        // Snapshot the presence payload before removal — the event announces
-        // the room's disappearance to non-members on the global feed.
+        // Snapshot the presence payload before removal; it announces the disappearance.
         let presence = if self.presence.is_some() {
             let room = self.room(party_id).await.ok();
             match room {
@@ -431,12 +385,8 @@ impl PartyService {
         self.registry.rooms.read().await.keys().cloned().collect()
     }
 
-    /// Rooms in which `user_id` currently holds a seat — the per-user active
-    /// bound (gauntlet M3). Registry snapshot under its read lock, then one
-    /// room lock at a time in the module's registry→room order; no lock is
-    /// held across the pass, so this cannot deadlock with a room's own flows.
-    /// Best-effort at join (a concurrent join to another room can slip past);
-    /// the registry write-lock check in `create` is the strict gate.
+    /// Rooms where the user holds a seat — the per-user active bound. Best-effort
+    /// at join; the registry write-lock check in `create` is the strict gate.
     async fn seats_in_rooms(&self, user_id: &UserId) -> usize {
         let rooms: Vec<Arc<Mutex<Party>>> = {
             let rooms = self.registry.rooms.read().await;
@@ -452,12 +402,9 @@ impl PartyService {
         count
     }
 
-    /// End the shared session if one is live, then drop the room. Called when
-    /// the last seat leaves (explicit or sweep) — an abandoned stream must
-    /// not hold the transcode slot. Serialized against in-flight re-mints via
-    /// the session-op lock, so the teardown ends the session the room CURRENTLY
-    /// has (a re-mint that completed while we waited) and can't orphan one
-    /// that is mid-flight.
+    /// End the shared session if live, then drop the room. Serialized against
+    /// in-flight re-mints via the session-op lock, so it ends the session the
+    /// room currently has and cannot orphan a mid-flight mint.
     async fn teardown(&self, party_id: &PartyId) {
         let Ok(room) = self.room(party_id).await else {
             return;
@@ -479,19 +426,16 @@ impl PartyService {
         };
         if let Some((session_id, owner, is_admin)) = spec {
             let _ = self.ops.end_session(&session_id, &owner, is_admin).await;
-            // Party rooms churn: drop the per-user permit entry the session's
-            // key held (solo entries are bounded by the user table; party
-            // entries would otherwise accumulate forever). Safe here because
-            // the op lock serializes every mint/end for this room — no
-            // re-mint can re-acquire the key after this point (the prune race
-            // `cleanup_expired` documents needs a concurrent acquire).
+            // Party rooms churn; drop the party-keyed permit entry after ending
+            // the session. Safe here because the op lock means no re-mint can
+            // re-acquire it after this point.
             self.ops.prune_party_permit(party_id).await;
         }
         self.remove(party_id).await;
     }
 
-    /// Snapshot the data a mint needs, under the lock. The caller applies the
-    /// result after the ops await (re-locking to mutate/broadcast).
+    /// Snapshot what a mint needs under the lock; the caller applies it after the
+    /// ops await.
     async fn mint_spec(&self, party_id: &PartyId) -> Result<MintSpec, PartyError> {
         let room = self.room(party_id).await?;
         let party = room.lock().await;
@@ -505,19 +449,10 @@ impl PartyService {
         })
     }
 
-    /// Mint (or re-mint) the shared session at `start_seconds` and apply it to
-    /// the room. Runs the ops without the room lock; re-locks to apply. The
-    /// transport state (`playing`/`paused_by`) is read from the room's CURRENT
-    /// session AT APPLY TIME — never snapshotted before the ops await: a
-    /// play/pause landing while the mint runs mutates that object (the
-    /// control fast path does not take the session-op lock), and a stale
-    /// snapshot would overwrite the room with the pre-mint state (a pause
-    /// during crash recovery or a far-seek re-mint snapping the room back to
-    /// playing).
-    // (gauntlet M8: no such allowance exists — the stream routes'
-    // long signatures are Axum extractor contracts, not a private-service
-    // precedent; the collaborator trio is threaded as-is and kept honest by
-    // the module's own lock discipline).
+    /// Mint (or re-mint) the shared session and apply it to the room, running
+    /// the ops without the room lock. Transport state is read at apply time
+    /// because a play/pause during the mint mutates the current session and a
+    /// stale snapshot would overwrite it.
     async fn apply_mint(
         &self,
         party_id: &PartyId,
@@ -527,11 +462,9 @@ impl PartyService {
         events: &EventBus,
     ) -> Result<(), PartyError> {
         let spec = self.mint_spec(party_id).await?;
-        // Cap the mint anchor so the session always has content left (see
-        // `PARTY_MINT_END_RUNWAY_S`): a far-seek or crash recovery anchored
-        // in the final second would otherwise produce a zero-segment session
-        // and stall every member at loading. The first mint (Start) has no
-        // known duration yet and always starts at 0 — unaffected.
+        // Cap the anchor so the session leaves content: a re-mint in the final
+        // second produces no segments and stalls every member. The first mint
+        // starts at 0.
         let start_seconds = if spec.duration_seconds > 0.0 {
             start_seconds.clamp(
                 0.0,
@@ -560,8 +493,7 @@ impl PartyService {
         let room = self.room(party_id).await?;
         let party = room.lock().await;
         if party.state != PartyState::Live {
-            // The room ended (or was never Live) while we minted — compensate
-            // so the orphaned transcode doesn't hold the slot.
+            // The room ended while we minted — end the orphan so it releases the slot.
             drop(party);
             let _ = self
                 .ops
@@ -569,9 +501,8 @@ impl PartyService {
                 .await;
             return Err(PartyError::PartyEnded);
         }
-        // Last-writer-wins transport state: read from the session the room
-        // CURRENTLY has — a control that landed during the ops await above
-        // mutated it and must not be overwritten by a pre-await snapshot.
+        // Read transport state from the current session: a control during the
+        // ops await must not be overwritten by a pre-await snapshot.
         let (playing, paused_by) = party
             .session
             .as_ref()
@@ -605,21 +536,16 @@ impl PartyService {
 
     // -- Public use cases ------------------------------------------------------
 
-    /// Create a party for an item in a Lobby state — or return the EXISTING
-    /// room for the same item (: two people clicking "watch together"
-    /// on one item at the same time must end up in ONE room — the second
-    /// creator lands in the first room's lobby as a non-member and joins). No
-    /// HLS session is minted — minting is lazy at Start, so an open lobby
-    /// never holds a slot.
+    /// Create a party in Lobby state, or return the existing room for the same
+    /// item so two would-be creators end in one room. No HLS session is minted
+    /// until Start, so an open lobby holds no slot.
     pub async fn create(
         &self,
         actor: &PartyActor,
         item_id: ItemId,
     ) -> Result<PartyView, PartyError> {
-        // Visibility FIRST, kind gate second (gauntlet L7): a music item in a
-        // library the caller cannot see must read as the same 404 as a hidden
-        // movie — rejecting it as "not watchable together" (422) before the
-        // visibility gate would turn create into a hidden-library kind oracle.
+        // Visibility comes before the kind gate: rejecting a hidden music item
+        // as un-watchable would turn create into a hidden-library kind oracle.
         let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
         self.ensure_visible(
             &item,
@@ -629,7 +555,6 @@ impl PartyService {
         )
         .await?;
         if item.album_id.is_some() {
-            // Parties are for video.
             return Err(PartyError::InvalidItemKind);
         }
         let title = self.party_item_label(&item).await;
@@ -668,32 +593,22 @@ impl PartyService {
             created_at: Instant::now(),
             tx,
         }));
-        // The check-and-insert is ONE write-lock section: the room-cap bound
-        // and the one-room-per-item invariant must both be atomic under
-        // concurrent creators (a read-then-insert race would let concurrent
-        // creators all observe `MAX - 1` and overflow the bound, or mint two
-        // rooms for one item). Existing rooms are returned before the cap is
-        // consulted — a full registry must still surface an existing room for
-        // this item (join affordance) instead of failing the create.
+        // Check-and-insert under one write lock: the room cap and one-room-per-
+        // item invariant must hold under concurrent creators. Existing rooms are
+        // returned before the cap is consulted.
         {
             let mut rooms = self.registry.rooms.write().await;
-            // A create-or-return must never dedupe onto a room that is already
-            // EMPTY and mid-teardown (the last seat's leave/sweep leaves the
-            // room in the registry across the end-session ops await) — the
-            // creator's join would race the removal. Empty rooms are worthless
-            // to return: insert a fresh one (the doomed entry's removal is
-            // serialized under the same registry write lock).
+            // Never dedupe onto an empty room that is mid-teardown: the
+            // creator's join would race the removal. Insert a fresh one instead.
             let mut my_seats = 0usize;
             for existing in rooms.values() {
                 let party = existing.lock().await;
                 if party.item_id == item_id && !party.seats.is_empty() {
                     let mut view = Self::view(&party, Instant::now());
                     if !party.seats.iter().any(|s| s.user_id == actor.user_id) {
-                        // The dedupe return is NOT a seat grant — the caller
-                        // lands in the existing room's lobby as a viewer, so
-                        // the chat ring is seat-gated exactly as `get` does
-                        // (gauntlet M1): the response never carries a
-                        // conversation the caller is not part of.
+                        // A dedupe return is not a seat grant, so the chat ring
+                        // is seat-gated exactly as `get` does — the caller never
+                        // gets a conversation they are not in.
                         view.recent_chat = Vec::new();
                     }
                     return Ok(view);
@@ -702,10 +617,8 @@ impl PartyService {
                     my_seats += 1;
                 }
             }
-            // Per-user bound (gauntlet M3): the insert below seats the
-            // creator, so it must not push them past the cap — one user
-            // cannot fill the registry alone by opening a room per viewable
-            // item and holding each alive with an SSE connection.
+            // The insert seats the creator, so it must not push them past the
+            // per-user cap; one user cannot fill the registry alone.
             if my_seats >= PARTY_MAX_ACTIVE_ROOMS_PER_USER {
                 return Err(PartyError::TooManyActiveParties);
             }
@@ -722,23 +635,17 @@ impl PartyService {
             Self::updated_payload(&party, Instant::now()),
         );
         drop(party);
-        // Presence: a new room appeared for non-members (nav indicator /
-        // item-page join affordance) — the creator's own client already has
-        // the detail from the response.
+        // A new room appeared for non-members; the creator already has the detail.
         self.send_presence(&room, "party.created").await;
         Ok(view)
     }
 
-    /// Parties the actor may join — those whose item they can see. The access
-    /// filter runs server-side (the discoverable-join policy).
+    /// Parties the actor may join — those whose item they can see, filtered
+    /// server-side.
     pub async fn list(&self, actor: &PartyActor) -> Vec<PartySummary> {
-        // Snapshot every room under the registry read lock, then run the
-        // visibility filter in BATCHED DB passes — one item query and one
-        // grant query for the whole registry instead of an N+1 per room
-        // (gauntlet M5). Rooms are capped at PARTY_MAX_ROOMS, so the batch is
-        // bounded. A RESTRICTED actor's per-room rating probe (below) remains
-        // one metadata query per candidate room — bounded by the same cap at
-        // discovery-poll cadence; acceptable, documented (gauntlet L2).
+        // Snapshot the rooms, then filter visibility in batched DB passes (one
+        // item query, one grant query) instead of an N+1 per room; the registry
+        // is capped so the batch is bounded.
         let rooms: Vec<Arc<Mutex<Party>>> = {
             let rooms = self.registry.rooms.read().await;
             rooms.values().cloned().collect()
@@ -755,13 +662,11 @@ impl PartyService {
         let items: HashMap<ItemId, MediaItem> =
             match media_item::find_by_ids(&self.pool, &item_ids).await {
                 Ok(items) => items.into_iter().map(|i| (i.id.clone(), i)).collect(),
-                // The DB is unreachable — list nothing rather than a
-                // half-verified registry (same fail-closed stance as the
-                // serving gate).
+                // The DB is unreachable — list nothing rather than a half-verified registry.
                 Err(_) => return Vec::new(),
             };
-        // The actor's granted libraries, fetched once: the per-room gate then
-        // becomes set lookups. Admins are granted everything.
+        // The actor's granted libraries, fetched once so the per-room gate is a
+        // set lookup; admins are granted everything.
         let granted: HashSet<LibraryId> = if actor.is_admin {
             HashSet::new()
         } else {
@@ -794,8 +699,8 @@ impl PartyService {
         }
         let mut summaries = Vec::with_capacity(visible.len());
         for party_id in visible {
-            // Re-resolve at summary time: the room may have been torn down
-            // since the snapshot.
+            // Re-resolve at summary time: the room may have been torn down since
+            // the snapshot.
             let Ok(room) = self.room(&party_id).await else {
                 continue;
             };
@@ -806,19 +711,15 @@ impl PartyService {
         summaries
     }
 
-    /// Party detail for anyone who can see the item (the lobby is a view —
-    /// non-members may inspect and join it). Room chat is the exception: the
-    /// ring backfill (`recent_chat`) is seat-gated like the channel itself, so
-    /// a non-member inspecting the room never reads the members' chat.
+    /// Party detail for anyone who can see the item — the lobby is a view. Room
+    /// chat is seat-gated, so a non-member never reads the members' messages.
     pub async fn get(
         &self,
         actor: &PartyActor,
         party_id: &PartyId,
     ) -> Result<PartyView, PartyError> {
-        // Lock → snapshot → unlock → DB → re-lock (the module's lock
-        // discipline): the room mutex must never be held across a DB await,
-        // or a slow query stalls every SSE connect/disconnect, control,
-        // ready, and leave for the whole room.
+        // Lock, snapshot, unlock, DB, re-lock: holding the room mutex across a
+        // DB await would stall every SSE connect/disconnect and control.
         let room = self.room(party_id).await?;
         let item_id = room.lock().await.item_id.clone();
         drop(room);
@@ -834,9 +735,8 @@ impl PartyService {
         let party = room.lock().await;
         let mut view = Self::view(&party, Instant::now());
         if !party.seats.iter().any(|s| s.user_id == actor.user_id) {
-            // A seat is the chat's admission ticket (the same rule as the
-            // room-SSE delivery): a viewer who has not joined sees the room,
-            // never its messages.
+            // A seat is the chat's admission ticket: a viewer who has not joined
+            // sees the room, never its messages.
             view.recent_chat = Vec::new();
         }
         Ok(view)
@@ -848,23 +748,18 @@ impl PartyService {
         actor: &PartyActor,
         party_id: &PartyId,
     ) -> Result<PartyView, PartyError> {
-        // Snapshot the item under the lock, run the DB admission check
-        // lock-free, then re-lock to seat (re-validating — a concurrent join
-        // may have taken the seat or filled the room in the gap, and the room
-        // may have been torn down entirely). Admission uses the DURABLE row
-        // rule (same as control/connect/sweep/start): a PIN-override session
-        // can view the item alone, but a shared room is governed by the
-        // member's stored ceiling — a seat must never be granted and then
-        // instantly evicted by the connect gate it would have to pass.
+        // Snapshot the item, run the DB admission check lock-free, then re-lock
+        // to seat, re-validating because a concurrent join may have filled the
+        // room. Admission uses the durable row so a seat is not granted and then
+        // instantly evicted by the connect gate.
         let room = self.room(party_id).await?;
         let item_id = room.lock().await.item_id.clone();
         drop(room);
         let item = media_item::find_by_id(&self.pool, item_id).await?;
         self.seat_still_entitled(&item, &actor.user_id).await?;
         let room = self.room(party_id).await?;
-        // Per-user active-room bound (gauntlet M3), checked before this seat
-        // is added. Best-effort here (the strict gate is create's registry
-        // write-lock pass); the room caps + sweep bound the residual race.
+        // Per-user active-room bound, checked before this seat is added; create
+        // is the strict gate and the room caps bound the residual race.
         if self.seats_in_rooms(&actor.user_id).await >= PARTY_MAX_ACTIVE_ROOMS_PER_USER {
             return Err(PartyError::TooManyActiveParties);
         }
@@ -913,9 +808,8 @@ impl PartyService {
         Ok(view)
     }
 
-    /// Leave the party. Removing the last seat tears the room down (and, if
-    /// Live, ends the shared session) immediately — an explicit choice should
-    /// release the transcode slot at once, not wait for the sweep.
+    /// Leave the party. Removing the last seat tears the room down immediately,
+    /// releasing the transcode slot instead of waiting for the sweep.
     pub async fn leave(&self, actor: &PartyActor, party_id: &PartyId) -> Result<(), PartyError> {
         let room = self.room(party_id).await?;
         let empty = {
@@ -936,9 +830,8 @@ impl PartyService {
         Ok(())
     }
 
-    /// Start playback: bulk re-check every seat's durable access, mint the
-    /// shared HLS session, flip Lobby → Live. Any participant may start; the
-    /// starter becomes the technical owner.
+    /// Start playback: re-check every seat's access, mint the shared session,
+    /// and flip Lobby to Live. Any participant may start and becomes the owner.
     pub async fn start(
         &self,
         actor: &PartyActor,
@@ -963,11 +856,8 @@ impl PartyService {
                 .map(|s| (s.user_id.clone(), s.display_name.clone()))
                 .collect::<Vec<_>>()
         };
-        // Phase 2 (DB, no room lock): every seat's DURABLE access re-check —
-        // grants/ratings may have changed since join. PIN overrides are
-        // per-device and deliberately not modeled here: an override-lifted
-        // member would need their own device's session anyway, and the
-        // durable row is what the shared room can rely on.
+        // Phase 2 (DB, no room lock): re-check every seat's durable access; PIN
+        // overrides are per-device and deliberately not modeled here.
         let item = {
             let room = self.room(party_id).await?;
             let party = room.lock().await;
@@ -976,22 +866,16 @@ impl PartyService {
             media_item::find_by_id(&self.pool, item_id).await?
         };
         for (uid, name) in seats {
-            // The ONE entitlement predicate, with the seat's display name
-            // attached to its clean-denial verdict (gauntlet L1: `start` was
-            // the one seat gate that re-implemented the rule inline — and by
-            // wrapping EVERY error it also mislabeled a transient DB blip as
-            // a lost seat). A transient problem now propagates as-is so the
-            // starter can simply retry.
+            // Use the one entitlement predicate, attaching the seat's name to a
+            // clean denial; a transient DB problem propagates so the starter can
+            // retry.
             match self.seat_still_entitled(&item, &uid).await {
                 Ok(()) => {}
                 Err(e) => {
                     tracing::debug!(party_id = %party_id, user_id = %uid, error = %e, "start blocked: participant lost access");
                     return Err(match e {
-                        // Clean denials read as "this participant lost
-                        // access": the grant/rating was revoked or the
-                        // account is gone. A transient DB problem propagates
-                        // as-is (never a misleading lost-access verdict —
-                        // the starter simply retries).
+                        // Clean denials read as lost access; a transient DB
+                        // problem propagates as-is rather than a misleading verdict.
                         PartyError::ParticipantLostAccess(_) | PartyError::ItemUnavailable(_) => {
                             PartyError::ParticipantLostAccess(name)
                         }
@@ -1000,26 +884,16 @@ impl PartyService {
                 }
             }
         }
-        // Phase 3+4 (ops + apply): serialized against teardown via the
-        // session-op lock. Without it, a teardown racing between the mint
-        // below and the re-lock would remove the room and orphan the freshly
-        // minted session (a live transcode holding the slot, never ended).
-        // A concurrent Start is handled by phase 4's state re-check as before.
+        // Phase 3+4: serialize against teardown via the session-op lock, or a
+        // teardown between the mint and the re-lock would orphan a live session.
         let op = {
             let room = self.room(party_id).await?;
             self.session_op(&room).await
         };
         let _guard = op.lock().await;
-        // Re-check under the op lock (gauntlet H1): a teardown may have won
-        // the lock while phase 2's DB checks ran and removed the room — once
-        // we hold the op lock the room can no longer vanish, so this check
-        // happens BEFORE the mint. Without it, a start that minted into a
-        // just-removed room would orphan the session at phase 4 (nothing
-        // would end the fresh transcode — it holds the slot until the idle
-        // reaper and its party permit key is never pruned). Mirrors phase 1:
-        // still Lobby + the starter still seated. A concurrent Start that
-        // won while we waited shows as AlreadyStarted here, so no wasted
-        // session is minted and ended.
+        // Re-check under the op lock before minting: a teardown may have removed
+        // the room while the DB checks ran, and a concurrent Start that won shows
+        // as AlreadyStarted so no session is minted and immediately ended.
         {
             let room = self.room(party_id).await?; // room gone → PartyNotFound, nothing minted
             let party = room.lock().await;
@@ -1037,8 +911,8 @@ impl PartyService {
             owner: actor.user_id.clone(),
             owner_is_admin: actor.is_admin,
             owner_restriction: actor.restriction.clone(),
-            // Start always mints at 0 — no duration is known yet, so the
-            // end-runway cap (apply_mint) is a no-op here anyway.
+            // Start always mints at 0; no duration is known, so the runway cap
+            // is a no-op.
             duration_seconds: 0.0,
         };
         let started = self
@@ -1102,10 +976,9 @@ impl PartyService {
         Ok(view)
     }
 
-    /// Transport control from any participant — last writer wins. Applied to
-    /// the server timeline and broadcast; every client (including the actor)
-    /// applies the authoritative echo. A seek outside the current session's
-    /// window re-mints the shared session at the target.
+    /// Transport control, last writer wins: apply to the server timeline and
+    /// broadcast; every client, the actor included, applies the echo. A seek
+    /// outside the session window re-mints at the target.
     pub async fn control(
         &self,
         actor: &PartyActor,
@@ -1115,16 +988,10 @@ impl PartyService {
         playback: &PlaybackService,
         events: &EventBus,
     ) -> Result<(), PartyError> {
-        // Phase 0 (no room lock across awaits): a participant's ONGOING access
-        // is re-validated on every control — a grant/rating revoked mid-party
-        // must not leave room powers in the hands of a member the serving
-        // gate has cut off. The DURABLE-row rule (the same predicate
-        // join/connect/sweep/start use — a PIN override lifts a session's own
-        // viewing, not a shared room's ceiling) decides: a clean denial
-        // rejects the control (eviction is the sweep's job), a transient DB
-        // problem fails open so a blip can't freeze a live room. Only Live +
-        // seated, so the fast path below keeps its own error precedence
-        // (PartyEnded / NotAParticipant).
+        // Re-validate the participant's ongoing access on every control, so a
+        // revoked grant does not leave room powers behind. A clean denial rejects
+        // the control; a transient DB problem fails open so a blip cannot freeze
+        // a live room.
         {
             let room = self.room(party_id).await?;
             let (live, seated, item_id) = {
@@ -1162,8 +1029,7 @@ impl PartyService {
                 }
             }
         }
-        // Locked fast path: play/pause and in-window seeks never await the
-        // ops. Returns the seek target only when a re-mint is required.
+        // Locked fast path: play/pause and in-window seeks never await the ops.
         let remint: Option<f64> = {
             let room = self.room(party_id).await?;
             let mut party = room.lock().await;
@@ -1219,13 +1085,10 @@ impl PartyService {
                         {
                             let session = party.session.as_mut().ok_or(PartyError::PartyEnded)?;
                             session.recompute_base(now);
-                            // A target in the window but BEFORE the session's
-                            // start (the −1.0 tolerance spares a re-mint for
-                            // near-window backward nudges) has no encoded
-                            // content — clamp up to the window start so the
-                            // applied anchor is always playable and the
-                            // clients' media-time mapping never goes negative
-                            // (gauntlet M6).
+                            // A target in the window but before the session start
+                            // has no encoded content; clamp up to the window start
+                            // so the anchor is playable and media-time mapping
+                            // never goes negative.
                             session.base_seconds = target.max(session_start);
                         }
                         Self::broadcast(
@@ -1241,10 +1104,9 @@ impl PartyService {
             }
         };
         if let Some(target) = remint {
-            // Serialize session replacement: a concurrent far-seek may have
-            // re-anchored the window while this one waited, so re-evaluate
-            // against the CURRENT session under the op lock instead of blindly
-            // ending + minting over whatever is there now.
+            // Serialize replacement: another far seek may have re-anchored the
+            // window while this one waited, so re-evaluate against the current
+            // session.
             let op = {
                 let room = self.room(party_id).await?;
                 self.session_op(&room).await
@@ -1267,11 +1129,9 @@ impl PartyService {
                 let in_window = target >= session.session_start_seconds - 1.0
                     && target <= position_now + PARTY_SEEK_LEAD_SECONDS;
                 if in_window {
-                    // The window moved under us (another re-mint won) — this
-                    // seek is now a plain timeline update, not a re-mint.
+                    // The window moved under us — this is now a plain timeline update.
                     session.recompute_base(now);
-                    // Same clamp as the fast path: never anchor before the
-                    // window's start (gauntlet M6).
+                    // Clamp up to the window start, same as the fast path.
                     session.base_seconds = target.max(session.session_start_seconds);
                     Self::broadcast(
                         &party,
@@ -1284,8 +1144,8 @@ impl PartyService {
                 }
             };
             if let Some(old_session) = decision {
-                // End the old session first (its slot would deadlock the new
-                // mint), best-effort: an already-gone session is fine.
+                // End the old session first or its slot deadlocks the new mint;
+                // already-gone is fine.
                 let spec = self.mint_spec(party_id).await?;
                 let _ = self
                     .ops
@@ -1298,16 +1158,10 @@ impl PartyService {
         Ok(())
     }
 
-    /// A chat text message or reaction from any participant. Player-only
-    /// surface: Live rooms only (the lobby has no chat), seated members.
-    /// Throw-away by design — messages live in the room's ring buffer, ride
-    /// the room channel as `party.chat` events, and die with the party (the
-    /// in-memory posture of the room itself). Deliberately NOT the session-op
-    /// path: the room lock is the whole critical section (lock → validate +
-    /// stamp + append + broadcast, no await — the control fast path's
-    /// discipline), and there is no per-message entitlement DB probe — chat
-    /// is low-stakes and cooldown-throttled, and a revoked member is already
-    /// cut at the connect/sweep boundaries within the disconnect grace.
+    /// A chat text message or reaction from a seated participant in a Live room.
+    /// Chat is throw-away by design and has no per-message entitlement probe: it
+    /// is low-stakes and cooldown-throttled, and a revoked member is cut at the
+    /// connect/sweep boundaries within the grace.
     pub async fn send_chat(
         &self,
         actor: &PartyActor,
@@ -1315,12 +1169,10 @@ impl PartyService {
         kind: PartyChatKind,
         body: String,
     ) -> Result<(), PartyError> {
-        // Validation is pure — fail fast before the lock. Control characters
-        // are stripped (the input is single-line; the client never sends
-        // them, but the wire is not the client) — and so are the Unicode
-        // bidi override/isolate controls (Cf, missed by `is_control`), which
-        // could visually reorder a message inside its `dir="auto"` bubble
-        // (gauntlet L4). Legitimate Cf joiners (emoji/scripts) are kept.
+        // Validate before taking the lock. Strip control characters and the
+        // Unicode bidi overrides that could visually reorder a message in its
+        // `dir="auto"` bubble; legitimate Cf joiners used by emoji/scripts are
+        // kept.
         let body: String = body
             .trim()
             .chars()
@@ -1345,9 +1197,8 @@ impl PartyService {
             .iter()
             .find(|s| s.user_id == actor.user_id)
             .ok_or(PartyError::NotAParticipant)?;
-        // Per-member anti-flood clock (one field; the required gap is
-        // kind-specific). Reactions are throttled harder — a burst is capped
-        // visually client-side, and the channel stays quiet.
+        // Per-member anti-flood clock; the required gap is kind-specific, with
+        // reactions throttled harder.
         let cooldown = match kind {
             PartyChatKind::Text => self.chat_text_cooldown,
             PartyChatKind::Reaction => self.chat_reaction_cooldown,
@@ -1376,13 +1227,12 @@ impl PartyService {
         Ok(())
     }
 
-    /// A party-SSE connection established for a seated user — the seat's
-    /// reconnect signal (plan §7.6). Returns `false` (route 404s) when the
-    /// user has no seat, the room is gone, or their ongoing access lapsed — a
-    /// revoked member must not be able to re-arm their seat's liveness.
+    /// A party-SSE connection established for a seated user — the seat's reconnect
+    /// signal. Returns false (the route 404s) when the user has no seat, the room
+    /// is gone, or their ongoing access lapsed.
     pub async fn note_connect(&self, party_id: &PartyId, user_id: &UserId) -> bool {
-        // Snapshot under the lock (never await the DB with the room locked):
-        // seat presence and the party item the ongoing-access check needs.
+        // Snapshot seat presence and the item under the lock; never await the DB
+        // with the room locked.
         let (seated, item_id) = {
             let Ok(room) = self.room(party_id).await else {
                 return false;
@@ -1396,15 +1246,13 @@ impl PartyService {
         if !seated {
             return false;
         }
-        // Ongoing-access gate (gauntlet M1): a clean denial evicts the seat
-        // (the client's error-path refetch then surfaces the eviction); a
-        // transient DB problem fails open — the connection is the seat's
-        // liveness signal and must not die because the database blinked.
+        // A clean denial evicts the seat; a transient DB problem fails open,
+        // since the connection is the seat's liveness signal.
         let entitled = match media_item::find_by_id(&self.pool, item_id).await {
             Ok(item) => match self.seat_still_entitled(&item, user_id).await {
                 Ok(()) => true,
-                // Fail open ONLY on a transient DB problem; a clean denial
-                // (revoked grant / restricted item) refuses the connect.
+                // Fail open only on a transient problem; a clean denial refuses
+                // the connect.
                 Err(e) => Self::entitlement_check_transient(&e),
             },
             Err(e) => Self::entitlement_check_transient(&PartyError::from(e)),
@@ -1421,20 +1269,16 @@ impl PartyService {
             return false;
         };
         if seat.connections >= PARTY_MAX_CONNECTIONS_PER_SEAT {
-            // Per-seat connection bound (gauntlet M3): a member's room events
-            // are fanned out once per open connection, so an unbounded
-            // open-connection loop multiplies every broadcast for everyone.
-            // Legit multi-tab/multi-device viewing is a handful — beyond the
-            // cap is a broken client; refuse (the route 404s) rather than
-            // re-arm the seat for each excess connection.
+            // Per-seat connection bound: each open connection multiplies every
+            // broadcast for everyone, and legitimate multi-tab viewing is a handful.
             return false;
         }
         let was_connected = seat.connected();
         seat.connections = seat.connections.saturating_add(1);
         let now = Instant::now();
         seat.away_since = None;
-        // The connect-time check is a full re-validation — sync the sweep's
-        // throttle clock so a just-reconnected seat isn't probed next tick.
+        // A connect-time check is a full re-validation, so sync the sweep's
+        // throttle clock and avoid an immediate re-probe.
         seat.last_entitlement_check = Some(now);
         if !was_connected {
             Self::broadcast(&party, "party.updated", Self::updated_payload(&party, now));
@@ -1442,8 +1286,8 @@ impl PartyService {
         true
     }
 
-    /// A party-SSE connection ended — decrement the seat's counter; the grace
-    /// clock starts when it reaches zero. No-op when the seat/room is gone.
+    /// A party-SSE connection ended; the grace clock starts when the count hits
+    /// zero. No-op when the seat or room is gone.
     pub async fn note_disconnect(&self, party_id: &PartyId, user_id: &UserId) {
         let Ok(room) = self.room(party_id).await else {
             return;
@@ -1463,9 +1307,8 @@ impl PartyService {
         }
     }
 
-    /// Subscribe to a room's broadcast channel — the per-party SSE route
-    /// subscribes AFTER the membership connect, so a receiver is always a
-    /// current participant. `None` when the room is gone.
+    /// Subscribe to a room's broadcast channel; the SSE route subscribes after
+    /// the membership connect, so every receiver is a current participant.
     pub async fn room_receiver(
         &self,
         party_id: &PartyId,
@@ -1475,12 +1318,9 @@ impl PartyService {
         Some(party.tx.subscribe())
     }
 
-    /// Background sweep (the binary spawns a `tokio::time::interval` loop that
-    /// calls this): evict seats past the disconnect grace, evict CONNECTED
-    /// seats whose ongoing access lapsed, tear down empty rooms, and recover a
-    /// Live room's crashed shared session (re-mint; a completed session is a
-    /// NORMAL state under 1S — the room stays alive until the seats empty).
-    /// `now` is injectable for tests.
+    /// Background sweep: evict seats past the grace or whose access lapsed, tear
+    /// down empty rooms, and recover a Live room's crashed session. A completed
+    /// session is normal — the room stays alive until the seats empty.
     pub async fn sweep_tick(
         &self,
         now: Instant,
@@ -1520,13 +1360,9 @@ impl PartyService {
                 self.teardown(&id).await;
                 continue;
             }
-            // Ongoing-access pass (gauntlet M1): evict CONNECTED seats whose
-            // library grant/rating was revoked mid-party — a revoked member
-            // must not keep room powers (control) or an SSE seat. The HLS
-            // serving gate only re-checks grants while they keep requesting
-            // segments, so the sweep is the room's own cut. Throttled per
-            // seat; disconnected seats are the grace pass's job, and the
-            // connect gate re-validates on every (re)connect.
+            // Evict connected seats whose grant/rating was revoked mid-party; the
+            // HLS serving gate only re-checks when segments are requested.
+            // Throttled per seat; disconnected seats are the grace pass's job.
             let stale: Vec<UserId> = {
                 let party = room.lock().await;
                 party
@@ -1547,20 +1383,16 @@ impl PartyService {
                     party.item_id.clone()
                 };
                 let item = media_item::find_by_id(&self.pool, item_id).await.ok();
-                // An unloadable item (DB blip, row gone) skips the pass — a
-                // DB blip must not mass-evict a room, and a vanished item is
-                // already handled by the session-health path below.
+                // An unloadable item skips the pass: a DB blip must not mass-evict,
+                // and a vanished item is handled by the session-health path.
                 if let Some(item) = item {
                     let mut lapsed = Vec::new();
                     let mut entitled = Vec::new();
                     for uid in &stale {
                         match self.seat_still_entitled(&item, uid).await {
                             Ok(()) => entitled.push(uid.clone()),
-                            // Clean denial → evict. A transient DB problem
-                            // leaves the clock untouched (only `entitled`
-                            // seats are stamped below) so the next sweep
-                            // re-probes — a blip must not defer a revocation
-                            // by a full window.
+                            // A clean denial evicts; a transient DB problem leaves
+                            // the clock untouched so the next sweep re-probes.
                             Err(e) if !Self::entitlement_check_transient(&e) => {
                                 lapsed.push(uid.clone());
                             }
@@ -1612,16 +1444,13 @@ impl PartyService {
             };
             let Some(session_id) = health else { continue };
             match self.ops.session_completed(&session_id).await {
-                // End of item: the transcode finished, but the party is NOT
-                // over (1S — the party ends by presence, never by
-                // encoder exit). Members keep control (pause/resume/seek
-                // together) through the completed tail, served from disk, and
-                // each client's media `ended` fires normally into its own
-                // NextUp. The room dissolves only when the seats empty (the
-                // grace pass above → teardown) or the re-mint ceiling below.
+                // End of item: the transcode finished but the party is not over
+                // — the room ends by presence, so members keep control through the
+                // completed tail and each client's media ends normally. The room
+                // dissolves only when the seats empty or the re-mint ceiling hits.
                 Some(_) => {}
-                // Session gone (crash/admin kill/cleanup race) → re-mint at
-                // the current timeline position, bounded.
+                // Session gone (crash/admin kill/cleanup race) → re-mint at the
+                // current position, bounded.
                 None => {
                     self.recover_session(&room, &id, now, stream, playback, events)
                         .await
@@ -1630,15 +1459,9 @@ impl PartyService {
         }
     }
 
-    /// Recover a Live room whose shared session crashed: re-mint at the
-    /// current timeline position, bounded by [`PARTY_MINT_RETRY_CEILING`]. The
-    /// transport state (playing / paused_by — a paused party must recover
-    /// PAUSED, never silently playing) is preserved by the apply-time read in
-    /// [`Self::apply_mint`], which also makes a control landing mid-mint the
-    /// last writer. Serialized with every other session replacement via the
-    /// session-op lock; re-checks the CURRENT session after acquiring it,
-    /// because a control-driven re-mint may have healed the crash while this
-    /// sweep waited.
+    /// Recover a Live room whose shared session crashed: re-mint at the current
+    /// position, bounded by the retry ceiling. Transport state is preserved by
+    /// the apply-time read, so a paused party recovers paused.
     async fn recover_session(
         &self,
         room: &Arc<Mutex<Party>>,
@@ -1650,9 +1473,8 @@ impl PartyService {
     ) {
         let op = self.session_op(room).await;
         let _guard = op.lock().await;
-        // Re-read under the lock: the session may have been replaced (a
-        // remint that completed while we waited for the op) or the room may
-        // no longer be Live.
+        // Re-read under the lock: the session may have been replaced, or the
+        // room may no longer be Live.
         let snapshot = {
             let party = room.lock().await;
             if party.state != PartyState::Live {
@@ -1666,17 +1488,13 @@ impl PartyService {
         let Some((session_id, position)) = snapshot else {
             return; // nothing to recover (never minted — not Live with a session)
         };
-        // Healed while we waited? A live session for this id means another
-        // flow re-minted already — skip (its broadcast re-anchored everyone).
+        // A live session for this id means another flow already re-minted — skip.
         if self.ops.session_completed(&session_id).await.is_some() {
             return;
         }
-        // Attempt the re-mint at the current position. Only a GENUINE failure
-        // consumes the retry ceiling: `Busy` means the single transcode slot
-        // is held by another stream — it resolves by itself and needs no
-        // anchor change, so a room whose crash landed in a busy window must
-        // survive and retry on the next sweep (gauntlet M5). Success resets
-        // the counter inside `apply_mint`.
+        // Only a genuine failure consumes the retry ceiling: `Busy` means the slot
+        // is held by another stream, so the room survives and retries next sweep,
+        // and a success resets the counter inside `apply_mint`.
         if let Err(e) = self
             .apply_mint(party_id, position, stream, playback, events)
             .await
@@ -1695,17 +1513,16 @@ impl PartyService {
                 let party = room.lock().await;
                 Self::broadcast(&party, "party.ended", Self::ended_payload("stream_failed"));
                 drop(party);
-                // Room-end path: release the party-keyed transcode permit (the
-                // op lock is already held here — no re-mint can re-acquire it).
+                // Room-end path: release the party-keyed permit (the op lock is
+                // already held).
                 self.ops.prune_party_permit(party_id).await;
                 self.remove(party_id).await;
             }
         }
     }
 
-    /// 1 Hz transport heartbeat for Live, playing parties (the binary spawns
-    /// the loop). Paused parties are static — transitions already re-anchored
-    /// everyone — so they are skipped to keep the channel quiet.
+    /// 1 Hz heartbeat for Live, playing parties; paused rooms are static, so they
+    /// are skipped to keep the channel quiet.
     pub async fn heartbeat_tick(&self, now: Instant) {
         for id in self.room_ids().await {
             let Ok(room) = self.room(&id).await else {

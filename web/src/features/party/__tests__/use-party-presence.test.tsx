@@ -38,14 +38,12 @@ describe("usePartyPresenceSync", () => {
     const listGet = api("party.parties.get").mockResolvedValue(apiOk([]));
     const { wrapper } = sharedClient();
 
-    // The list observer (nav indicator / item-page affordance) and the
-    // presence listener run together in the shell.
+    // The list observer and presence listener run together in the shell.
     renderHook(() => {
       usePartyPresenceSync();
       useActiveParties();
     }, { wrapper });
 
-    // One shared global EventSource opened for the presence subscription.
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
     expect(FakeEventSource.instances[0].url).toBe("/api/v1/events");
     await waitFor(() => expect(listGet).toHaveBeenCalledTimes(1));
