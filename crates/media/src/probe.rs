@@ -1,26 +1,9 @@
 //! Technical media probing via `ffprobe`.
 //!
-//! Probes a media file on disk and parses ffprobe's JSON output into the
-//! schema-shaped [`ProbedTechnicalInfo`] struct consumed by the
-//! `models::technical_info` repository. This module only talks to the
-//! subprocess and parses its output — it has no database knowledge.
-//!
-//! # Host dependency
-//!
-//! `ffprobe` is a required host dependency. The binary is resolved from
-//! `PATH` by default; the executable path is injectable for tests.
-//!
-//! # Command safety
-//!
-//! The probe uses `tokio::process::Command` with explicit argument vectors —
-//! no shell, no string interpolation, the file path is passed as a single
-//! argument. This is the same command-construction rule the ffmpeg
-//! transcoding pipeline commits to.
-//!
-//! # Runtime safety
-//!
-//! `tokio::process::Command` is async, so it never blocks executor threads
-//! when called from async contexts.
+//! Parses `ffprobe`'s JSON into [`ProbedTechnicalInfo`], the shape the technical
+//! info repository consumes. Only the subprocess and its output live here — no
+//! database knowledge. The binary resolves from `PATH` (injectable for tests) and
+//! arguments are passed as vectors, never through a shell.
 
 use std::path::Path;
 use std::time::Duration;
@@ -33,15 +16,12 @@ use tokio_util::sync::CancellationToken;
 /// The ffprobe binary name resolved from `PATH` by default.
 pub const FFPROBE: &str = "ffprobe";
 
-// ---------------------------------------------------------------------------
-// Probe runner abstraction
-// ---------------------------------------------------------------------------
+// --- Probe runner abstraction ---
 
 /// Runs a technical probe for one file.
 ///
-/// Abstracted so the enrichment service (which owns probing) can be tested
-/// without a real `ffprobe` on `PATH` — the same injection style as metadata
-/// providers. The default implementation is [`FfprobeRunner`].
+/// Abstracted so the service that owns probing is testable without a real
+/// `ffprobe` on `PATH`.
 #[async_trait]
 pub trait ProbeRunner: Send + Sync {
     /// Probe `path` and return the parsed technical info.
@@ -49,12 +29,10 @@ pub trait ProbeRunner: Send + Sync {
 
     /// Time-bounded, cancellable probe used by the probe service.
     ///
-    /// The default implementation ignores both hints and delegates to
-    /// [`probe`](Self::probe) — correct for injected test doubles, which
-    /// return immediately. The real runner overrides it so a shutdown or a
-    /// timeout stops its `ffprobe` child with a bounded `SIGTERM`→`SIGKILL`
-    /// and reaps it, instead of relying on `kill_on_drop` when the future is
-    /// dropped.
+    /// The default ignores both hints and delegates to [`probe`](Self::probe),
+    /// which is correct for test doubles. The real runner overrides it so a
+    /// shutdown or timeout stops its `ffprobe` child with a bounded
+    /// `SIGTERM`→`SIGKILL` and reaps it, instead of leaving it to `kill_on_drop`.
     async fn probe_managed(
         &self,
         path: &Path,
@@ -93,12 +71,12 @@ pub use mariner_types::{
 
 /// Chapter-title classification — behavior, so it stays out of `mariner-types`.
 pub trait ProbedChapterExt {
-    /// Classify the chapter title as intro / credits per the D-3 phrase table.
+    /// Classify the chapter title as intro / credits.
     ///
-    /// Explicit phrase matching only — never substring semantics, and never a
-    /// position-based inference. Returns `None` (a plain chapter) for
-    /// non-matching titles and for chapters without an `end_time` (no skip
-    /// target). False negatives are fine (no pill); false positives are not.
+    /// Explicit phrase matching only — never substring semantics, never a
+    /// position-based inference. Returns `None` for non-matching titles and for
+    /// chapters without an `end_time` (no skip target): a false negative just
+    /// means no pill, a false positive would be wrong.
     fn classify(&self) -> Option<mariner_types::MarkerKind>;
 }
 
@@ -108,9 +86,7 @@ impl ProbedChapterExt for ProbedChapter {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Error type
-// ---------------------------------------------------------------------------
+// --- Error type ----------------------------------------------------------------
 
 /// Errors that can occur when probing a media file with ffprobe.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
@@ -126,7 +102,6 @@ pub enum ProbeError {
     FfprobeFailed {
         /// Exit status description, e.g. "exit status: 1".
         status: String,
-        /// ffprobe's stderr output (may be empty).
         stderr: String,
     },
 
@@ -143,21 +118,18 @@ pub enum ProbeError {
     Cancelled,
 }
 
-// ---------------------------------------------------------------------------
-// Probing
-// ---------------------------------------------------------------------------
+// --- Probing ---
 
 /// Probe a media file with `ffprobe` resolved from `PATH`.
 pub async fn probe_file(path: &Path) -> Result<ProbedTechnicalInfo, ProbeError> {
     probe_file_with_ffprobe(Path::new(FFPROBE), path).await
 }
 
-/// Probe with a bounded run and a cancellation signal (R1).
+/// Probe with a bounded run and a cancellation signal.
 ///
-/// The child is spawned explicitly (instead of `Command::output`) so the
-/// shutdown path can stop it with `SIGTERM` → bounded `SIGKILL` and reap it;
-/// the two pipes are drained concurrently so a verbose stderr can never
-/// deadlock ffprobe.
+/// The child is spawned explicitly (not `Command::output`) so shutdown can stop
+/// it with `SIGTERM` → bounded `SIGKILL` and reap it. Both pipes are drained
+/// concurrently so verbose stderr can never deadlock ffprobe.
 pub async fn probe_file_managed(
     ffprobe_path: &Path,
     path: &Path,
@@ -264,25 +236,20 @@ where
     bytes
 }
 
-/// Measure the duration of the file's FIRST video stream (seconds) — the
-/// amount of video an HLS transcode can actually encode. The stored probe's
-/// `duration_seconds` is the CONTAINER duration (`format.duration`), which
-/// can overstate the video end (a longer audio tail, muxer padding): an HLS
-/// session anchored between the true video end and the container end makes
-/// ffmpeg exit immediately with zero segments, "completing" instantly and
-/// stalling every client at loading. Near-end session anchors are bounded by
-/// this instead (see `services::hls`). `None` when the probe fails or the
-/// stream reports no duration — callers fall back to the container duration.
+/// Measure the duration of the file's FIRST video stream (seconds) — the amount
+/// of video an HLS transcode can actually encode. The stored probe's
+/// `duration_seconds` is the CONTAINER duration, which can overstate the video end
+/// (a longer audio tail, muxer padding); a session anchored between the true video
+/// end and the container end makes ffmpeg exit instantly with zero segments,
+/// stalling every client. `None` on a failed probe or a stream with no duration.
 pub async fn video_stream_duration(path: &Path) -> Option<f64> {
     video_stream_duration_with_ffprobe(Path::new(FFPROBE), path).await
 }
 
-/// [`video_stream_duration`] with an injectable ffprobe executable (tests
-/// substitute a stub binary; a real ffprobe may not exist in CI).
+/// [`video_stream_duration`] with an injectable ffprobe (tests substitute a stub).
 pub async fn video_stream_duration_with_ffprobe(ffprobe_path: &Path, path: &Path) -> Option<f64> {
-    // Bounded like the trickplay runner's `resolve_video_stream` probe — an
-    // unbounded subprocess here would hang the session-start request (and, on
-    // the near-end path, the retry holds the transcode slot while it waits).
+    // Bounded: an unbounded subprocess here would hang the session-start request,
+    // and on the near-end path the retry holds the transcode slot while it waits.
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(15),
         tokio::process::Command::new(ffprobe_path)
@@ -297,8 +264,8 @@ pub async fn video_stream_duration_with_ffprobe(ffprobe_path: &Path, path: &Path
                 "v:0",
             ])
             .arg(path)
-            // If the timeout fires, the output future is dropped: make the
-            // child die with it instead of surviving the session start.
+            // If the timeout fires the output future is dropped: make the child
+            // die with it instead of surviving the session start.
             .kill_on_drop(true)
             .output(),
     )
@@ -328,10 +295,8 @@ pub async fn video_stream_duration_with_ffprobe(ffprobe_path: &Path, path: &Path
         .filter(|d| *d > 0.0)
 }
 
-/// Probe a media file using a specific ffprobe executable.
-///
-/// `ffprobe_path` is injectable so tests can substitute a stub binary (a real
-/// ffprobe may not exist in CI). Production callers use [`probe_file`].
+/// Probe a media file using a specific ffprobe executable (tests substitute a
+/// stub; a real ffprobe may not exist in CI).
 pub async fn probe_file_with_ffprobe(
     ffprobe_path: &Path,
     path: &Path,
@@ -371,8 +336,8 @@ pub async fn probe_file_with_ffprobe(
 
 /// Parse ffprobe's `-show_format -show_streams` JSON output.
 ///
-/// Public so tests can exercise the parser directly with fixture output; the
-/// summary codec/resolution fields come from the first video/audio stream.
+/// The summary codec/resolution fields come from the first video and audio
+/// stream. Public so tests can exercise the parser with fixture output.
 pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError> {
     let output: FfprobeOutput =
         serde_json::from_str(json).map_err(|e| ProbeError::InvalidJson(e.to_string()))?;
@@ -392,8 +357,8 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
     let mut subtitle_tracks = Vec::new();
     let mut chapters = Vec::new();
 
-    // `stream` is borrowed from `output.streams`; its `String` fields cannot be
-    // moved out of the borrow, so each site clones them into the owned result.
+    // `stream` is borrowed from `output.streams` and its `String` fields cannot be
+    // moved out of the borrow, so each site clones into the owned result.
     for (ordinal, stream) in output.streams.iter().enumerate() {
         let index = stream.index.unwrap_or(ordinal as i64);
         match stream.codec_type.as_deref() {
@@ -439,8 +404,8 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
                     hearing_impaired: stream.disposition.hearing_impaired.unwrap_or(0) != 0,
                 });
             }
-            // Data/attachment/unknown streams carry no playback-relevant
-            // codec info for direct-play decisions — ignored.
+            // Data/attachment/unknown streams carry no playback-relevant codec
+            // info — ignored.
             _ => {}
         }
     }
@@ -455,8 +420,8 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
             .end_time
             .as_deref()
             .and_then(|t| t.parse::<f64>().ok());
-        // Chapters without a parseable start are unusable — skip them rather
-        // than emitting a bogus marker.
+        // Chapters without a parseable start are unusable — skip rather than emit
+        // a bogus marker.
         if let Some(start_seconds) = start_seconds {
             chapters.push(ProbedChapter {
                 start_seconds,
@@ -488,8 +453,8 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
     })
 }
 
-/// Parse an ffprobe rational frame rate (e.g. `"24000/1001"`) to a rounded
-/// f64. Returns `None` for `0/0`, non-positive, or implausible rates.
+/// Parse an ffprobe rational frame rate (e.g. `"24000/1001"`) to a rounded f64.
+/// `None` for `0/0`, non-positive, or implausible rates.
 fn parse_frame_rate(raw: &str) -> Option<f64> {
     let (num, den) = raw.split_once('/')?;
     let num: f64 = num.trim().parse().ok()?;
@@ -504,9 +469,7 @@ fn parse_frame_rate(raw: &str) -> Option<f64> {
     Some((fps * 1000.0).round() / 1000.0)
 }
 
-// ---------------------------------------------------------------------------
-// ffprobe JSON model — only the fields this module consumes
-// ---------------------------------------------------------------------------
+// --- ffprobe JSON model — only the fields this module consumes -----------------
 
 #[derive(Debug, Deserialize)]
 struct FfprobeOutput {
@@ -579,9 +542,7 @@ struct FfprobeChapterTags {
     title: Option<String>,
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+// --- Tests ---
 
 #[cfg(test)]
 mod tests {

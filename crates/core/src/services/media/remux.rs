@@ -1,35 +1,18 @@
-//! mkv→fMP4 remux (Direct Stream) capability.
+//! mkv→fMP4 remux (Direct Stream): when the browser can play the source's
+//! **codecs** but not its **container**, copy it into fragmented MP4 with
+//! `-c copy` and cache the result.
 //!
-//! One business capability: when the browser can play a source's **codecs**
-//! but not its **container** (e.g. h264/aac in matroska), remux the file into
-//! a fragmented MP4 with `-c copy` — no re-encode — cache it on disk, and
-//! serve it to the browser.
-//!
-//! The remux is a pure function of the source file and the playhead: the cache
-//! key is `(item_id, mtime, size, start_seconds)`
+//! The cache key is `(item_id, mtime, size, start_seconds)`
 //! (`<cache_dir>/<item_id>/<mtime>-<size>-<start_seconds>.mp4`), so a changed
-//! file produces a fresh key and a resume-anchored job is a distinct cache
-//! entry from a full play (WI-5 v2 — the agreed contract: `start_seconds`
-//! anchors the job via ffmpeg fast input seek so playback starts at the
-//! resume/far-seek target with no catch-up block). TTL cleanup is the
-//! second-line eviction that bounds disk growth (a remuxed fMP4 is ~1× the
-//! source size).
+//! source or a resume-anchored play is a distinct entry; TTL cleanup bounds
+//! the disk cost (~1× the source).
 //!
-//! Concurrency: a semaphore bounds parallel ffmpeg processes
-//! `remux.max_concurrent`); an in-flight map dedupes concurrent first-requests
-//! for the same target so two tabs on the same movie don't remux twice. A job
-//! spawns as a background task and returns a [`GrowingRemux`] handle
-//! immediately — the route streams the partial file while it writes and flips
-//! to Range serving once a `.done` marker appears (the completion signal the
-//! player polls). A new anchored request for the same item with a different
-//! target cancels the in-flight job (the re-anchor half of the v2 contract);
-//! a closed player does NOT cancel its job — it finishes and becomes a
-//! rewatch cache-hit (the hybrid half).
-//!
-//! Layer notes: the runner is injectable so tests substitute a stub without
-//! ffmpeg on `PATH` (the `TranscodeRunner`/`ProbeRunner` pattern). All file I/O
-//! is async. The ffmpeg subprocess writes a file (not a pipe), and
-//! stderr is captured for error reporting.
+//! A semaphore bounds parallel ffmpeg processes and an in-flight map dedupes
+//! requests for the same target, so two tabs don't remux twice. A job spawns
+//! as a background task and returns a [`GrowingRemux`] handle at once: the
+//! route streams the partial and flips to Range serving when `.done` appears.
+//! A new anchor for the same item cancels the old job; a closed player does
+//! not — it finishes and becomes a rewatch cache hit.
 
 use crate::ItemId;
 #[cfg(test)]
@@ -49,15 +32,12 @@ use tokio_util::sync::CancellationToken;
 // Error types
 // ---------------------------------------------------------------------------
 
-/// Errors from the remux service layer (wraps runner + fs errors).
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum RemuxError {
-    /// A filesystem operation failed (create dir, read dir, remove file).
     #[error("remux io error: {0}")]
     Io(String),
 
-    /// The ffmpeg remux subprocess failed.
     #[error(transparent)]
     Runner(#[from] RemuxRunError),
 
@@ -70,56 +50,44 @@ pub enum RemuxError {
 // RemuxService
 // ---------------------------------------------------------------------------
 
-/// Default remux cache TTL used by [`RemuxService::new`] before config is
-/// wired (mirrors the `remux.ttl_seconds` config default).
+/// Mirrors the `remux.ttl_seconds` config default.
 const DEFAULT_REMUX_TTL_SECONDS: u64 = 604_800;
 
-/// The completion marker's extension: `<cache file>.mp4.done`. Its existence
-/// next to the fMP4 is what flips the serving mode from "growing" (chunked
-/// stream) to "finalized" (Range-able) — the player polls HEAD for it.
+/// `<cache file>.mp4.done` — its existence flips the serving mode from growing
+/// (chunked stream) to finalized (Range-able); the player polls HEAD for it.
 const DONE_MARKER_SUFFIX: &str = ".done";
 
-/// The failure tombstone's extension: `<cache file>.mp4.failed`. Written when
-/// a remux job exits with an error (NOT a re-anchor cancellation); its
-/// existence routes subsequent requests to the transcode fallback instead of
-/// spawning a doomed job every time. Swept by the same TTL cleanup pass.
+/// `<cache file>.mp4.failed` — written when a job fails (not on a re-anchor
+/// cancellation), so later requests fall back to transcode instead of spawning
+/// a doomed job every time.
 const FAILED_MARKER_SUFFIX: &str = ".failed";
 
-/// The mkv→fMP4 remux capability.
-///
-/// Owns the on-disk cache (`<cache_dir>/<item_id>/<mtime>-<size>-<start>.mp4`
-/// plus a `.done` marker), the concurrency bounds (semaphore + per-target
-/// in-flight dedup), the cancellation handles (re-anchor), and the TTL
-/// cleanup pass.
+/// Owns the on-disk cache, the concurrency bounds (semaphore + per-target
+/// in-flight dedup), the re-anchor cancellation handles, and the TTL cleanup.
 #[derive(Clone)]
 pub struct RemuxService {
     cache_dir: PathBuf,
     runner: Arc<dyn RemuxRunner>,
     semaphore: Arc<Semaphore>,
     ttl: Duration,
-    /// Targets currently being remuxed — a concurrent request for the same
-    /// target gets a [`GrowingRemux`] handle for the same file instead of
-    /// starting a second ffmpeg. The handle also carries the cancellation
-    /// token a re-anchor fires.
+    /// Targets currently being remuxed; a concurrent request for one of them
+    /// shares this entry (and its cancel token) instead of starting a second
+    /// ffmpeg.
     in_flight: Arc<Mutex<HashMap<PathBuf, Arc<InFlightRemux>>>>,
-    /// Root shutdown signal + task registry (R1). Each job's token is a child
-    /// of the root token, so shutdown cancels every in-flight remux and the
-    /// coordinator awaits their run tasks.
+    /// Each job's token is a child of the root token, so shutdown cancels every
+    /// in-flight remux and the coordinator awaits their run tasks.
     shutdown: Option<crate::shutdown::ShutdownCoordinator>,
 }
 
-/// The state of an in-flight remux run: the completion signal (notify fires
-/// on EVERY exit path — the dedup waiters' wake-up), the outcome flags (the
-/// route's growing-stream reader polls them), and the cancellation handle
-/// (a re-anchor kills the previous job).
+/// One in-flight run: `notify` wakes the dedup waiters on every exit path, the
+/// flags let the growing stream observe the outcome, and `cancel` lets a
+/// re-anchor kill the job.
 struct InFlightRemux {
     notify: Arc<Notify>,
     exited: Arc<AtomicBool>,
     success: Arc<AtomicBool>,
     cancel: CancellationToken,
-    /// When the job was claimed — the admin diagnostics view's "started"
-    /// stamp (a remux has no finer activity signal). Nothing in the lifecycle
-    /// reads it.
+    /// Diagnostics stamp only; nothing in the lifecycle reads it.
     started_at: Instant,
 }
 
@@ -134,8 +102,7 @@ impl InFlightRemux {
         }
     }
 
-    /// A token that fires when this job is cancelled directly (a re-anchor)
-    /// or when the root shutdown signal fires.
+    /// Fires on a direct cancellation (re-anchor) or on root shutdown.
     fn job_cancel_token(
         shutdown: Option<&crate::shutdown::ShutdownCoordinator>,
     ) -> CancellationToken {
@@ -146,8 +113,7 @@ impl InFlightRemux {
     }
 }
 
-/// The identity components decoded back out of a remux cache path —
-/// `<cache_dir>/<item_id>/<mtime_secs>-<size>-<start_seconds>.mp4`.
+/// Identity components decoded back out of a cache path.
 #[derive(Debug, Clone, PartialEq)]
 struct RemuxKey {
     item_id: ItemId,
@@ -156,81 +122,66 @@ struct RemuxKey {
     start_seconds: f64,
 }
 
-/// A read-only snapshot of one in-flight remux job — the admin diagnostics
-/// view's remux input. Carries the cache key's identity (item, source
-/// revision, anchor) instead of the on-disk path.
+/// One in-flight job as the admin diagnostics view sees it — the cache key's
+/// identity rather than the on-disk path.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemuxJobSnapshot {
-    /// The item being remuxed (the cache key's item component).
     pub item_id: ItemId,
-    /// The source length in bytes (the cache key's identity component).
     pub source_size: u64,
-    /// The source modification time in seconds since the Unix epoch (the
-    /// cache key's identity component — the key is second-resolution).
+    /// Seconds since the Unix epoch; the cache key is second-resolution.
     pub source_mtime_unix_secs: i64,
-    /// The playback anchor the job fast-seeks to (seconds).
+    /// The anchor the job fast-seeks to (seconds).
     pub start_seconds: f64,
-    /// Whether the job has exited (success or failure). An exited job is
-    /// normally removed from the map in the same step; this covers the
-    /// settling window.
+    /// An exited job is normally removed from the map in the same step; this
+    /// covers the settling window.
     pub exited: bool,
-    /// Whether the job exited successfully (a `.done` marker was written).
     pub succeeded: bool,
-    /// When the job was claimed.
     pub started_at: Instant,
 }
 
 /// What a request for a remux target resolved to.
 #[derive(Debug)]
 pub enum RemuxTarget {
-    /// The fMP4 is complete on disk (file + `.done` marker) — serve it
-    /// through Range with a real Content-Length.
+    /// The fMP4 is complete on disk — serve it through Range with a real
+    /// Content-Length.
     Complete { path: PathBuf },
-    /// A job is running (or was just spawned) — the route streams the
-    /// growing file until the job exits.
+    /// A job is running: the route streams the growing file until it exits.
     Growing { handle: GrowingRemux },
 }
 
 /// A running remux job, as seen by the route's growing-file stream.
 #[derive(Debug, Clone)]
 pub struct GrowingRemux {
-    /// The partial fMP4 path (may not exist for the first ~100 ms after
-    /// spawn — the stream waits for it).
+    /// The partial path; it may not exist for the first ~100 ms after spawn.
     pub path: PathBuf,
     exited: Arc<AtomicBool>,
     success: Arc<AtomicBool>,
 }
 
 impl GrowingRemux {
-    /// Whether the job has exited (success or failure) — after this, no more
-    /// bytes will be written to `path` (on failure the partial is removed).
+    /// After this no more bytes land in `path` (on failure the partial is
+    /// removed).
     pub fn exited(&self) -> bool {
         self.exited.load(Ordering::Acquire)
     }
 
-    /// Whether the job exited successfully (a `.done` marker was written).
     pub fn succeeded(&self) -> bool {
         self.success.load(Ordering::Acquire)
     }
 
-    /// Stream the growing file's bytes as the job writes them.
+    /// Stream the growing file as the job writes it.
     ///
-    /// The returned stream reads whatever exists and, at the current EOF,
-    /// waits for the job to write more (or exit) instead of ending — the
-    /// stream-then-finalize contract (WI-5 v2). It ends when the job exits:
-    /// cleanly on success (all bytes were flushed), or with an `io::Error`
-    /// item on failure so the client's media element surfaces the retry
-    /// overlay instead of a silent stall. HTTP-agnostic (— no HTTP
-    /// types in core); the API layer wraps it in a response body.
+    /// At the current EOF it waits for more bytes instead of ending, and ends
+    /// with an `io::Error` item on failure so the player surfaces its retry
+    /// overlay rather than stalling. HTTP-agnostic; the API wraps it in a body.
     pub fn into_stream(
         self,
     ) -> impl futures_util::Stream<Item = Result<Vec<u8>, std::io::Error>> + Send + 'static {
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(8);
         let path = self.path.clone();
         tokio::spawn(async move {
-            // The job writes the fMP4 header within ~100 ms of spawning — wait
-            // for the file (bounded by the job's own lifetime: on failure the
-            // partial is removed and the job exits).
+            // The job writes the header within ~100 ms; on failure it removes the
+            // partial and exits, which bounds this wait.
             let mut file = loop {
                 match tokio::fs::File::open(&path).await {
                     Ok(f) => break f,
@@ -246,19 +197,18 @@ impl GrowingRemux {
                     Err(_) => return,
                 };
                 if n == 0 {
-                    // Current EOF. Regular-file reads re-check the size, so a
-                    // still-growing file yields more bytes on the next read —
-                    // only the job's exit ends the stream.
+                    // Current EOF: regular-file reads re-check the size, so a
+                    // growing file yields more next time; only the job's exit ends
+                    // the stream.
                     if self.exited() {
                         if !self.succeeded() {
                             let _ = tx.send(Err(std::io::Error::other("remux failed"))).await;
                         }
                         return;
                     }
-                    // While idling at EOF, a client disconnect is only
-                    // observable when we send — select on `tx.closed` so a
-                    // dropped receiver (disconnected client) frees the reader
-                    // task and its fd immediately instead of at job exit.
+                    // A disconnect is only observable on send, so select on
+                    // `tx.closed` too — a dropped receiver must free this task and
+                    // its fd now, not at job exit.
                     tokio::select! {
                         _ = tx.closed() => return,
                         _ = tokio::time::sleep(REMUX_GROW_POLL) => {}
@@ -274,21 +224,16 @@ impl GrowingRemux {
     }
 }
 
-/// The growing-file stream's EOF poll cadence. The remux outpaces playback
-/// 50–200×, so a 250 ms poll is far finer than the playback bitrate needs.
+/// The remux outpaces playback 50–200×, so a 250 ms poll is far finer than the
+/// bitrate needs.
 const REMUX_GROW_POLL: Duration = Duration::from_millis(250);
-/// Chunk size for the growing-file stream.
 const REMUX_GROW_CHUNK: usize = 64 * 1024;
-/// How many finalized anchors to keep per item (M4 — bounds the anchor-keyed
-/// cache's worst-case disk footprint).
+/// Bounds the anchor-keyed cache's worst-case disk footprint per item.
 const MAX_REMUX_ANCHORS_PER_ITEM: usize = 3;
-/// How long a `.failed` tombstone lives before the item retries the remux
-/// (L6 — a transient failure must not route to transcode for the whole TTL).
+/// A transient failure must not route an item to transcode for the whole TTL.
 const RETRY_FAILED_AFTER: Duration = Duration::from_secs(3600);
 
-/// The receiver half of [`GrowingRemux::into_stream`] — a thin wrapper so the
-/// spawned task owns all the file I/O and the poll loop (: no blocking
-/// in the poll path).
+/// Receiver half: the spawned task owns the file I/O so nothing blocks here.
 struct GrowingRemuxStream {
     rx: tokio::sync::mpsc::Receiver<Result<Vec<u8>, std::io::Error>>,
 }
@@ -305,11 +250,8 @@ impl futures_util::Stream for GrowingRemuxStream {
 }
 
 impl RemuxService {
-    /// Create a remux service with the default ffmpeg runner.
-    ///
-    /// `max_concurrent` bounds parallel remux subprocesses (config
-    /// `remux.max_concurrent`); `ttl_seconds` bounds cached-file age (config
-    /// `remux.ttl_seconds`, enforced by the background cleanup task).
+    /// `max_concurrent` bounds parallel subprocesses, `ttl_seconds` bounds
+    /// cached-file age (0 falls back to the config default).
     pub fn new(cache_dir: PathBuf, max_concurrent: usize, ttl_seconds: u64) -> Self {
         Self::with_runner(
             Arc::new(FfmpegRemuxRunner::new()),
@@ -319,7 +261,7 @@ impl RemuxService {
         )
     }
 
-    /// Create a remux service with an injected runner (tests use a stub).
+    /// With an injected runner (tests use a stub).
     pub fn with_runner(
         runner: Arc<dyn RemuxRunner>,
         cache_dir: PathBuf,
@@ -340,34 +282,29 @@ impl RemuxService {
         }
     }
 
-    /// Attach the root shutdown coordinator (R1): in-flight remuxes are
-    /// cancelled and their run tasks awaited at shutdown.
+    /// In-flight remuxes are cancelled and their run tasks awaited at shutdown.
     pub fn with_shutdown(mut self, coordinator: crate::shutdown::ShutdownCoordinator) -> Self {
         self.shutdown = Some(coordinator);
         self
     }
 
-    /// Access the cache directory (for the storage page / cleanup task).
     pub fn cache_dir(&self) -> &Path {
         &self.cache_dir
     }
 
-    /// Access the TTL (for the background cleanup task).
     pub fn ttl(&self) -> Duration {
         self.ttl
     }
 
-    /// How long a `.failed` tombstone lives before the item retries — the
-    /// same cadence [`Self::cleanup_expired`] applies at runtime, exposed so
-    /// startup reconciliation cannot drift from it.
+    /// The same cadence [`Self::cleanup_expired`] applies, exposed so startup
+    /// reconciliation cannot drift from it.
     pub fn retry_after(&self) -> Duration {
         RETRY_FAILED_AFTER
     }
 
-    /// The cached fMP4 path for an item+source+anchor identity — pure path
-    /// math, no I/O. The mtime+size key means a changed source file gets a
-    /// fresh path; the anchor (WI-5 v2) means a resume at 42 s and a full
-    /// play from 0 are distinct cache entries.
+    /// Pure path math, no I/O. mtime+size means a changed source gets a fresh
+    /// path; the anchor means a resume at 42 s and a play from 0 are distinct
+    /// entries.
     pub fn remux_path(
         &self,
         item_id: &ItemId,
@@ -380,12 +317,9 @@ impl RemuxService {
             .join(format!("{mtime_secs}-{size}-{start_seconds:.3}.mp4"))
     }
 
-    /// Decode a remux cache path back into its identity components.
-    ///
-    /// The inverse of [`Self::remux_path`] for the diagnostics view: the
-    /// in-flight map is keyed by target path, so reporting an item and
-    /// source revision means reading the key back. `None` for anything that
-    /// is not a path this service minted (defensive — never fabricate an id).
+    /// Inverse of [`Self::remux_path`] for the diagnostics view, which needs
+    /// identity rather than the path. `None` for anything this service did not
+    /// mint — never fabricate an id.
     fn remux_key_from_path(cache_dir: &Path, target: &Path) -> Option<RemuxKey> {
         let relative = target.strip_prefix(cache_dir).ok()?;
         let mut components = relative.components();
@@ -407,26 +341,23 @@ impl RemuxService {
         })
     }
 
-    /// The `.done` marker path for a cache file (its existence flips the
-    /// serving mode from growing to finalized).
+    /// Its existence flips the serving mode from growing to finalized.
     pub fn done_marker_for(target: &Path) -> PathBuf {
         let mut marker = target.as_os_str().to_owned();
         marker.push(DONE_MARKER_SUFFIX);
         PathBuf::from(marker)
     }
 
-    /// The `.failed` tombstone path for a cache file — written when a remux
-    /// job exits with an error, so the decision layer can fall back to
-    /// transcode instead of re-spawning a doomed job on every request.
+    /// Written when a job fails, so the decision layer falls back to transcode
+    /// instead of re-spawning a doomed job on every request.
     pub fn failed_marker_for(target: &Path) -> PathBuf {
         let mut marker = target.as_os_str().to_owned();
         marker.push(FAILED_MARKER_SUFFIX);
         PathBuf::from(marker)
     }
 
-    /// Whether a target is complete on disk: the fMP4 AND its `.done` marker
-    /// exist. A file without a marker is either a growing job or a stale
-    /// partial — never served as finalized.
+    /// Complete = the fMP4 AND its `.done` marker; a file without a marker is
+    /// a growing job or a stale partial, never served as finalized.
     pub async fn is_complete(&self, target: &Path) -> bool {
         if !file_exists(target).await {
             return false;
@@ -434,30 +365,23 @@ impl RemuxService {
         file_exists(&Self::done_marker_for(target)).await
     }
 
-    /// Whether a target's last remux attempt failed (a `.failed` tombstone
-    /// exists). The decision layer routes such targets to the transcode
-    /// fallback; the tombstone is swept by the TTL cleanup (and, on a shorter
-    /// cadence, by [`Self::cleanup_expired`] so a transient failure retries).
+    /// A `.failed` tombstone exists, so the decision layer routes to transcode.
+    /// Cleanup sweeps it on a shorter cadence than the TTL so transient
+    /// failures retry.
     pub async fn is_failed(&self, target: &Path) -> bool {
         file_exists(&Self::failed_marker_for(target)).await
     }
 
-    /// A stream handle for an already-running job on `target`, or `None` when
-    /// nothing is in flight. The guest share path uses this to SHARE a job a
-    /// privileged user started — never to spawn one (may_build = false).
+    /// A handle for an already-running job on `target`, or `None`. The guest
+    /// path uses this to SHARE a job, never to spawn one.
     pub async fn in_flight_handle(&self, target: &Path) -> Option<GrowingRemux> {
         let entry = self.in_flight.lock().await.get(target).cloned()?;
         Some(growing_handle(target.to_path_buf(), &entry))
     }
 
-    /// Read-only snapshots of every in-flight remux job — the admin
-    /// active-session diagnostics view's remux input.
-    ///
-    /// One map lock pass copies the handles, then each cache-key path is
-    /// decoded back into `(item, source revision, anchor)`. The on-disk path
-    /// never escapes the service, and nothing here allocates on a serving
-    /// path. Malformed keys (impossible from [`Self::remux_path`]) are
-    /// skipped rather than reported with a fabricated id.
+    /// Snapshots of every in-flight job for the diagnostics view: one lock pass
+    /// copies the handles, then each path is decoded to its identity. Malformed
+    /// keys are skipped rather than reported with a fabricated id.
     pub async fn in_flight_snapshots(&self) -> Vec<RemuxJobSnapshot> {
         let entries: Vec<(PathBuf, Arc<InFlightRemux>)> = {
             let map = self.in_flight.lock().await;
@@ -482,9 +406,7 @@ impl RemuxService {
             .collect()
     }
 
-    /// Test-only seam: register an in-flight remux job so the admin
-    /// diagnostics tests can exercise the view without ffmpeg. Never present
-    /// in a production build.
+    /// Test-only seam so diagnostics tests need no ffmpeg.
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn register_test_in_flight(
         &self,
@@ -500,18 +422,13 @@ impl RemuxService {
         );
     }
 
-    /// Ensure a remux exists for `source` anchored at `start_seconds`.
+    /// Ensure a remux exists for `source` anchored at `start_seconds`:
+    /// [`RemuxTarget::Complete`] when it is already cached (every play after
+    /// the first), [`RemuxTarget::Growing`] otherwise.
     ///
-    /// Returns [`RemuxTarget::Complete`] when the file is already on disk
-    /// (the common case — every play after the first is an instant cache
-    /// hit), or [`RemuxTarget::Growing`] with a running job otherwise.
-    ///
-    /// This never blocks on the job: a first play spawns the remux as a
-    /// background task and returns the growing handle immediately, so the
-    /// route can start streaming the partial file within ~1–2 s (the
-    /// stream-then-finalize contract, WI-5 v2). Concurrent requests for the
-    /// same target share the job; a stale partial (file, no marker, no job —
-    /// e.g. a crashed process) is deleted and re-run.
+    /// Never blocks — a first play spawns the job as a background task so the
+    /// route can stream the partial within ~1–2 s. Concurrent requests share
+    /// the job; a stale partial (file, no marker, no job) is deleted and re-run.
     pub async fn ensure_remuxed(
         &self,
         item_id: &ItemId,
@@ -520,8 +437,8 @@ impl RemuxService {
         mtime_secs: i64,
         start_seconds: f64,
     ) -> Result<RemuxTarget, RemuxError> {
-        // Refuse new work once the root shutdown has begun — the run task
-        // would be rejected by the coordinator after its entry was claimed.
+        // Refuse new work once shutdown began: the coordinator would reject the
+        // run task after its entry was claimed.
         if self
             .shutdown
             .as_ref()
@@ -531,7 +448,6 @@ impl RemuxService {
         }
         let target = self.remux_path(item_id, size, mtime_secs, start_seconds);
 
-        // Complete on disk — the common path.
         if self.is_complete(&target).await {
             return Ok(RemuxTarget::Complete { path: target });
         }
@@ -544,8 +460,7 @@ impl RemuxService {
             });
         }
 
-        // A file with no marker and no job is a stale partial (crashed
-        // process) — never stream or serve it.
+        // A file with no marker and no job is a stale partial — never serve it.
         if file_exists(&target).await {
             tracing::info!(
                 path = %target.display(),
@@ -563,10 +478,9 @@ impl RemuxService {
             .await
             .map_err(|_| RemuxError::Io("remux semaphore closed".into()))?;
 
-        // Leader: claim the run atomically — two requests that both passed the
-        // earlier checks must not both run; the loser shares the winner's entry.
-        // (The pre-claim complete/in-flight re-check is deliberately absent:
-        // the claim itself and the post-claim check below cover those races.)
+        // Claim the run atomically: two requests that both passed the earlier
+        // checks must not both run — the loser shares the winner's entry. The
+        // post-claim check below covers the remaining races.
         let entry = {
             let mut map = self.in_flight.lock().await;
             match map.get(&target) {
@@ -586,9 +500,7 @@ impl RemuxService {
         };
 
         // Final TOCTOU close: a leader that completed between the recheck and
-        // the claim has produced the file and removed its entry — claiming the
-        // run now would duplicate the work. Withdraw and serve the completed
-        // file instead.
+        // the claim already produced the file, so withdraw and serve it.
         if self.is_complete(&target).await {
             let mut map = self.in_flight.lock().await;
             if map
@@ -600,10 +512,9 @@ impl RemuxService {
             return Ok(RemuxTarget::Complete { path: target });
         }
 
-        // Re-anchor contract (WI-5 v2): a new anchored job for the same item
-        // cancels any in-flight job at a different anchor — the previous
-        // session's file is dead weight and its stream must stop. Same-target
-        // requests are excluded (they share this entry).
+        // A new anchored job for the same item cancels in-flight jobs at other
+        // anchors: that file is dead weight and its stream must stop. Same-target
+        // requests share this entry and are excluded.
         self.cancel_prior_for_item(item_id, &target).await;
 
         let handle = growing_handle(target.clone(), &entry);
@@ -624,10 +535,8 @@ impl RemuxService {
         Ok(RemuxTarget::Growing { handle })
     }
 
-    /// Cancel every in-flight remux job for `item_id` whose target differs
-    /// from `except_target`. The cancelled jobs kill ffmpeg and remove their
-    /// partials on exit (the re-anchor half of the v2 contract — "data
-    /// destroyed" when the user seeks away mid-growth).
+    /// Cancel in-flight jobs for `item_id` whose target differs from
+    /// `except_target`. Cancelled jobs kill ffmpeg and remove their partials.
     async fn cancel_prior_for_item(&self, item_id: &ItemId, except_target: &Path) {
         let prefix = self.cache_dir.join(item_id.to_string());
         let cancels: Vec<CancellationToken> = {
@@ -642,9 +551,8 @@ impl RemuxService {
         }
     }
 
-    /// Run the remux subprocess in the background, then settle the target:
-    /// write the `.done` marker on success, remove the partial on failure,
-    /// flag the outcome for the growing stream, and wake the dedup waiters.
+    /// Run the subprocess, then settle the target: `.done` on success, remove
+    /// the partial on failure, flag the outcome, wake the dedup waiters.
     async fn run_remux(
         &self,
         source: PathBuf,
@@ -682,10 +590,9 @@ impl RemuxService {
         drop(permit);
     }
 
-    /// Write the completion marker (success) or remove the partial (failure),
-    /// flag the outcome, then wake the dedup waiters and drop the in-flight
-    /// entry — on every exit path, so a leaked entry can never strand a
-    /// future request on a notify that never fires.
+    /// Settle on every exit path: write/remove the marker and drop the entry, so
+    /// a leaked entry can never strand a future request on a notify that never
+    /// fires.
     async fn settle_remux_run(
         &self,
         target: &Path,
@@ -694,9 +601,8 @@ impl RemuxService {
     ) {
         match &result {
             Ok(()) => {
-                // The marker must exist only after ffmpeg has closed the
-                // output — the growing stream uses it (via `exited`) to stop
-                // cleanly instead of truncating.
+                // The marker must appear only after ffmpeg closed the output —
+                // the growing stream uses it to stop cleanly, not truncate.
                 if let Err(e) = tokio::fs::write(Self::done_marker_for(target), b"").await {
                     tracing::error!(
                         path = %target.display(),
@@ -707,11 +613,9 @@ impl RemuxService {
                 entry.success.store(true, Ordering::Release);
             }
             Err(e) => {
-                // A partial fMP4 on disk would look like a cache hit on the
-                // next request — never leave one behind. A real failure (not
-                // a re-anchor cancellation) also leaves a tombstone so the
-                // decision layer falls back to transcode instead of spawning
-                // a doomed job on every request.
+                // A leftover partial would look like a cache hit on the next
+                // request. A real failure (not a re-anchor cancellation) also
+                // leaves a tombstone so the next request uses transcode.
                 let _ = tokio::fs::remove_file(target).await;
                 let _ = tokio::fs::remove_file(Self::done_marker_for(target)).await;
                 match e {
@@ -728,9 +632,8 @@ impl RemuxService {
         entry.exited.store(true, Ordering::Release);
 
         let mut map = self.in_flight.lock().await;
-        // Identity-guarded removal: a re-anchor may have already removed this
-        // entry (or a new run for the same target may have replaced it) — the
-        // old run must never delete a successor's entry.
+        // Identity-guarded: a re-anchor may have removed this entry, or a new run
+        // replaced it — an old run must never delete a successor's entry.
         if map
             .get(target)
             .is_some_and(|existing| Arc::ptr_eq(&existing.notify, &entry.notify))
@@ -740,13 +643,9 @@ impl RemuxService {
         entry.notify.notify_waiters();
     }
 
-    /// Drop the in-flight map (R2 startup reconciliation).
-    ///
-    /// A restarted process cannot have a live remux: the old map died with the
-    /// old process, so every on-disk partial without a `.done` marker is a
-    /// crash leftover. Clearing the map before serving makes that explicit and
-    /// guarantees no stale entry survives. Boot-only — clearing it while jobs
-    /// run would orphan their handles. Returns the number of entries dropped.
+    /// Drop the in-flight map at startup: a restarted process cannot have a live
+    /// remux, so any partial without a `.done` marker is a crash leftover.
+    /// Boot-only — clearing while jobs run would orphan their handles.
     pub async fn reset_ephemeral_registry(&self) -> usize {
         let mut in_flight = self.in_flight.lock().await;
         let dropped = in_flight.len();
@@ -754,21 +653,16 @@ impl RemuxService {
         dropped
     }
 
-    /// Remove cached remux files older than the TTL, then prune the item dirs
-    /// they emptied. Returns the number of files removed.
-    ///
-    /// Called periodically by the background cleanup task in the binary crate
-    /// (same cadence pattern as the HLS cleanup loop). Never touches files
-    /// under the configured TTL — a repeat play of a fresh cache hit stays
-    /// instant. `.done` markers are plain files in the same dirs, so the same
-    /// stale pass sweeps them.
+    /// Remove cache files older than the TTL and prune the item dirs they
+    /// emptied; markers sit in the same dirs, so the same pass sweeps them.
+    /// Files under the TTL are never touched, keeping a repeat play instant.
     pub async fn cleanup_expired(&self) -> Result<u64, RemuxError> {
         let cutoff = SystemTime::now()
             .checked_sub(self.ttl)
             .unwrap_or(UNIX_EPOCH);
         // Failed tombstones retry on a much shorter cadence than the TTL: a
-        // transient failure (disk full, momentary codec hiccup) must not
-        // route an item to the transcode fallback for the whole TTL (L6).
+        // transient failure must not route an item to transcode for the whole
+        // TTL.
         let retry_cutoff = SystemTime::now()
             .checked_sub(RETRY_FAILED_AFTER)
             .unwrap_or(UNIX_EPOCH);
@@ -790,8 +684,7 @@ impl RemuxService {
             .await
             .map_err(|e| RemuxError::Io(format!("failed to read remux cache entry: {e}")))?
         {
-            // Only item subdirectories (`<item_id>/`) hold cache files; the
-            // cache root holds nothing else.
+            // Only item subdirectories hold cache files.
             let Ok(ft) = entry.file_type().await else {
                 continue;
             };
@@ -845,13 +738,10 @@ impl RemuxService {
                 }
             }
 
-            // Per-item anchor cap (M4): the cache key carries the anchor (WI-5
-            // v2 contract), so a movie watched with N far-seeks accumulates N
-            // finalized fMP4s, each ~1× the source. Keep the newest
-            // MAX_REMUX_ANCHORS_PER_ITEM completed entries per item and drop
-            // the rest — disk growth is bounded by the cap, not by seek
-            // habits. Only finalized files (with a `.done` marker) count;
-            // growing partials belong to live jobs and are never touched.
+            // Because the cache key carries the anchor, N far-seeks leave N
+            // finalized fMP4s of ~1× the source each. Keep the newest
+            // MAX_REMUX_ANCHORS_PER_ITEM; growing partials belong to live jobs
+            // and are never touched.
             let mut completed: Vec<(SystemTime, PathBuf)> = Vec::new();
             let mut item_files = match tokio::fs::read_dir(&item_dir).await {
                 Ok(files) => files,
@@ -876,8 +766,8 @@ impl RemuxService {
                     .iter()
                     .take(completed.len() - MAX_REMUX_ANCHORS_PER_ITEM)
                 {
-                    // Count every file actually deleted (mp4 + markers), the
-                    // same accounting the stale pass uses.
+                    // Count every deleted file (mp4 + markers), like the stale
+                    // pass does.
                     for victim in [
                         path.clone(),
                         Self::done_marker_for(path),
@@ -890,8 +780,7 @@ impl RemuxService {
                 }
             }
 
-            // An item dir with no cache files left is pure overhead — remove
-            // it so the cache root only lists items with live entries.
+            // Remove an emptied item dir so the cache root only lists live items.
             let Ok(mut remaining) = tokio::fs::read_dir(&item_dir).await else {
                 continue;
             };
@@ -913,8 +802,7 @@ async fn file_exists(path: &Path) -> bool {
     tokio::fs::metadata(path).await.is_ok()
 }
 
-/// A [`GrowingRemux`] handle for a running job — the route's growing-stream
-/// reader consumes the outcome flags.
+/// A [`GrowingRemux`] handle for a running job.
 fn growing_handle(target: PathBuf, entry: &InFlightRemux) -> GrowingRemux {
     GrowingRemux {
         path: target,
@@ -929,8 +817,8 @@ mod tests {
     use crate::ItemId;
     use std::time::Duration;
 
-    /// A runner that copies the source to the output (no ffmpeg needed) after
-    /// a brief yield, so the spawned task and the test can interleave.
+    /// Copies the source to the output (no ffmpeg) after a brief yield, so the
+    /// spawned task and the test can interleave.
     #[derive(Debug, Default, Clone)]
     struct CopyRemuxRunner {
         calls: Arc<std::sync::atomic::AtomicUsize>,
@@ -957,8 +845,8 @@ mod tests {
                     .await
                     .map_err(|e| RemuxRunError::SpawnError(e.to_string()))?;
             }
-            // Yield so the service's Growing handle is returned and the
-            // partial can be observed mid-run by tests.
+            // Yield so the Growing handle is returned and the partial is
+            // observable mid-run.
             tokio::task::yield_now().await;
             tokio::fs::copy(input, output)
                 .await
@@ -987,9 +875,9 @@ mod tests {
         }
     }
 
-    /// A runner that blocks until released — the growing-phase stand-in.
-    /// `started` is a lossless channel: each run signals once (a Notify could
-    /// be missed by a late awaiter).
+    /// Blocks until released — the growing-phase stand-in. `started` is a
+    /// channel because each run must signal exactly once (a late awaiter can
+    /// miss a Notify).
     #[derive(Clone)]
     struct GatedRemuxRunner {
         started: tokio::sync::mpsc::Sender<()>,
@@ -1021,9 +909,8 @@ mod tests {
         ItemId::parse_str("0195a9f0-0000-7000-8000-000000000000").expect("valid item id")
     }
 
-    /// Build a service + a real source file. The source tempdir is returned
-    /// so it outlives the test's use of the path (dropping it would delete
-    /// the file the copy runner reads).
+    /// Build a service + a real source file. The source tempdir is returned so
+    /// it outlives the test (dropping it would delete the file the runner reads).
     async fn service_with(
         runner: Arc<dyn RemuxRunner>,
         cache_dir: &Path,
@@ -1088,7 +975,7 @@ mod tests {
         };
         settle(&handle).await;
 
-        // Same size, new mtime (an in-place rewrite) → a fresh key → re-run.
+        // Same size, new mtime (in-place rewrite) → a fresh key → re-run.
         let second = service
             .ensure_remuxed(&item_id(), &source, 12, 2, 0.0)
             .await
@@ -1109,7 +996,7 @@ mod tests {
         let runner = Arc::new(CopyRemuxRunner::default());
         let (service, source, _source_dir) = service_with(runner.clone(), cache.path()).await;
 
-        // Same source, different anchors → distinct cache entries (WI-5 v2).
+        // Same source, different anchors → distinct cache entries.
         let a = service
             .ensure_remuxed(&item_id(), &source, 12, 1, 754.0)
             .await
@@ -1196,10 +1083,10 @@ mod tests {
             }));
         }
         let results = futures_util::future::join_all(handles).await;
-        // Every caller gets a handle; the first two may be Growing, the rest
-        // resolve to whatever state the run reached — but exactly one job runs.
+        // Every caller gets a handle in whatever state the run reached, but
+        // exactly one job runs.
         assert_eq!(results.len(), 4);
-        // Settle: all four must eventually see a complete cache entry.
+        // All four must eventually see a complete cache entry.
         let service = service.clone();
         let mut spins = 0;
         loop {
@@ -1232,8 +1119,7 @@ mod tests {
         settle(&handle).await;
         assert!(!handle.succeeded());
 
-        // Nothing left behind — the next request retries instead of serving
-        // a truncated file.
+        // Nothing left behind, so the next request retries.
         let target = service.remux_path(&item_id(), 12, 1, 0.0);
         assert!(!file_exists(&target).await, "partial must be removed");
 
@@ -1337,27 +1223,24 @@ mod tests {
 
     #[tokio::test]
     async fn cleanup_caps_finalized_anchors_per_item() {
-        // M4: the anchor-keyed cache must not grow unboundedly with seek
-        // habits — only the newest MAX_REMUX_ANCHORS_PER_ITEM completed
-        // entries per item survive a cleanup pass; growing partials (no
-        // `.done` marker, owned by a live job) are never touched.
+        // Only the newest MAX_REMUX_ANCHORS_PER_ITEM completed entries survive;
+        // growing partials (no `.done` marker, owned by a live job) are untouched.
         let cache = tempfile::tempdir().expect("cache tempdir");
         let service = RemuxService::new(cache.path().to_path_buf(), 2, 3600);
         let id = item_id();
         let dir = cache.path().join(id.to_string());
         tokio::fs::create_dir_all(&dir).await.expect("item dir");
 
-        // Five completed anchors at staggered mtimes (i is both the mtime and
-        // the size so the filenames are unique). All within the TTL — only
-        // the per-item cap pass should reap the oldest two.
+        // Five completed anchors at staggered mtimes (i serves as mtime and size
+        // so the filenames are unique). All within the TTL, so only the cap pass
+        // reaps the oldest two.
         for i in 0..5u64 {
             let target = service.remux_path(&id, i, i as i64, 0.0);
             tokio::fs::write(&target, b"data").await.expect("write");
             tokio::fs::write(RemuxService::done_marker_for(&target), b"")
                 .await
                 .expect("marker");
-            // Stagger: i=0 oldest (600 s ago), i=4 newest (200 s ago) — all
-            // well inside the 1 h TTL.
+            // i=0 is oldest (600 s), i=4 newest (200 s) — all inside the 1 h TTL.
             let mtime = SystemTime::now() - Duration::from_secs(600 - i * 100);
             set_mtime(&target, mtime).await;
             set_mtime(&RemuxService::done_marker_for(&target), mtime).await;
@@ -1379,8 +1262,7 @@ mod tests {
             7,
             "3 newest anchors + 3 markers + the partial"
         );
-        // The newest three anchors survive (mtime-staggered 2,3,4); 0 and 1
-        // were reaped along with their markers.
+        // The newest three (2, 3, 4) survive; 0 and 1 went with their markers.
         for i in ["2-", "3-", "4-"] {
             assert!(
                 remaining.iter().any(|n| n.starts_with(i)),
@@ -1395,10 +1277,9 @@ mod tests {
 
     #[tokio::test]
     async fn cleanup_expires_failed_tombstones_on_the_retry_cadence() {
-        // L6: a transient remux failure (disk full, codec hiccup) must not
-        // route the item to the transcode fallback for the whole TTL — the
-        // `.failed` tombstone expires after RETRY_FAILED_AFTER so the remux
-        // retries.
+        // A transient failure (disk full, codec hiccup) must not route the item
+        // to transcode for the whole TTL: the tombstone expires after
+        // RETRY_FAILED_AFTER so the remux retries.
         let cache = tempfile::tempdir().expect("cache tempdir");
         let service = RemuxService::new(cache.path().to_path_buf(), 2, 3600);
         let dir = cache.path().join(item_id().to_string());
@@ -1420,7 +1301,7 @@ mod tests {
         assert!(file_exists(&fresh_marker).await, "fresh tombstone stays");
     }
 
-    /// R1: once shutdown starts, a new remux is refused before a run task (or
+    /// Once shutdown starts, a new remux is refused before a run task (or
     /// ffmpeg) is created.
     #[tokio::test]
     async fn remux_refuses_new_work_once_shutdown_began() {

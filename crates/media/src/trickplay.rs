@@ -1,25 +1,6 @@
-//! Trickplay thumbnail sprite generation via ffmpeg.
-//!
-//! Takes a video file, samples frames at a fixed interval, and composites
-//! them into a single JPEG sprite sheet using ffmpeg's `tile` filter. The
-//! per-frame manifest (timestamp → grid position) is computed mathematically
-//! from the generation parameters — no separate manifest file needed.
-//!
-//! # Host dependency
-//!
-//! `ffmpeg` is a required host dependency. The binary is resolved from
-//! `PATH` by default; the executable path is injectable for tests.
-//!
-//! # Command safety
-//!
-//! Uses `tokio::process::Command` with explicit argument vectors — no shell,
-//! no string interpolation. Same command-construction rule as [`crate::probe`],
-//! [`crate::subtitles`], and [`crate::transcode`].
-//!
-//! # Runtime safety
-//!
-//! `tokio::process::Command` is async, so it never blocks executor threads
-//! when called from async contexts.
+//! Trickplay thumbnail sprites: sample frames at a fixed interval and tile them
+//! into one JPEG with ffmpeg. The timestamp → grid position manifest is computed
+//! from the generation parameters, so no manifest file is needed.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,58 +10,33 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use thiserror::Error;
 
-/// Source of hot-reloadable trickplay overrides.
-///
-/// Implemented by the composition root so `mariner-media` never depends on
-/// the config store. Looked up on every access, so a hot-reloaded value takes
-/// effect on the next generation job without re-creating the runner.
+/// Source of hot-reloadable trickplay overrides, looked up per access so a changed
+/// value takes effect on the next generation job.
 pub trait TrickplayOverrideSource: Send + Sync {
-    /// The current override for one `trickplay.*` u32 key, if any.
     fn get_u32(&self, key: &str) -> Option<u32>;
 }
 
-/// The ffmpeg binary name resolved from `PATH` by default.
 pub const FFMPEG: &str = "ffmpeg";
 
-/// Circuit-breaker state values for `FfmpegTrickplayRunner::degraded`.
 const HW_GRADED: u8 = 0;
 const HW_DEGRADED: u8 = 1;
 
-/// Default per-generation hwaccel time budget (seconds). The observed
-/// AMD/VAAPI outage generates at ~100-200 s vs seconds for software keyframe
-/// decode, so 60 s is well clear of a healthy job while still catching the
-/// outage class. Overridable via `trickplay.hwaccel_time_budget_secs`.
+/// Per-job hwaccel time budget: the AMD/VAAPI outage takes 100-200 s vs seconds
+/// for software, so 60 s is well clear of a healthy job.
 const DEFAULT_HWACCEL_TIME_BUDGET_SECS: u64 = 60;
 
-/// Default auto-heal grace period (seconds) after a hwaccel degrade before
-/// the circuit-breaker re-probes and re-arms even with an unchanged device
-/// set (a transient driver/GPU hiccup must not stick the pipeline on
-/// software forever). 15 min: long enough that a genuinely broken GPU isn't
-/// hammered by a probe every few minutes, short enough that a one-off flake
-/// self-heals within a trickplay run. Overridable via
-/// `trickplay.hwaccel_recovery_grace_secs`; `0` disables auto-heal.
+/// How long the breaker stays degraded before re-probing even with an unchanged
+/// device set, so a transient hiccup cannot stick it on software forever. `0` disables.
 const DEFAULT_HWACCEL_RECOVERY_GRACE_SECS: u64 = 900;
 
-// ---------------------------------------------------------------------------
-// Hardware acceleration
-// ---------------------------------------------------------------------------
-
-/// Hardware acceleration mode for trickplay sprite generation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HwAccel {
-    /// Software decode (default) — no `-hwaccel` flag.
     None,
-    /// NVIDIA CUDA: `-hwaccel cuda`
     Nvenc,
-    /// Intel/AMD VAAPI: `-hwaccel vaapi -vaapi_device /dev/dri/renderD{N}`
     Vaapi,
-    /// macOS VideoToolbox: `-hwaccel videotoolbox`
     VideoToolbox,
-    /// Intel Quick Sync: `-hwaccel qsv`
     Qsv,
-    /// Vulkan (cross-platform): `-hwaccel vulkan`
     Vulkan,
-    /// V4L2 memory-to-memory (Raspberry Pi / ARM): `-hwaccel v4l2m2m`
     V4L2M2M,
 }
 
@@ -107,41 +63,22 @@ impl HwAccel {
         !matches!(self, HwAccel::None)
     }
 
-    /// Probe time cap, shared by the boot probe's encode + decode steps so a
-    /// hung GPU/driver can't stall startup (DoS-hardening, mirrors
-    /// [`crate::hardware::probe_ladder_encoder`]).
+    /// Probe cap for the encode + decode steps, so a hung GPU/driver cannot stall
+    /// startup.
     const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
-    /// Validate that the selected hwaccel is available on this machine by
-    /// decoding a *real encoded stream*, mirroring the runtime decode path
-    /// (demuxer + decoder packet path, where driver DRM-fd failures live).
-    ///
-    /// Two steps:
-    ///   1. **Encode** a tiny H.264 clip from `testsrc` with software
-    ///      `libx264`. The static ffmpeg artifact ships `libx264`, so the
-    ///      encode side is always available and only produces a source the
-    ///      demuxer/decoder can actually decode.
-    ///   2. **Decode** that file with the exact hwaccel flags the runtime
-    ///      generation uses (`-hwaccel` + `extra_flags(device)` +
-    ///      `-skip_frame nokey`), which is where the amdgpu
-    ///      `os_same_file_description` error manifests.
-    ///
-    /// This catches *stable* decode failure (GPU fully broken, driver
-    /// mismatch, missing passthrough) at boot and fails the pipeline closed
-    /// to software before any item work. Sporadic per-file failures (say, a
-    /// driver quirk that only hits certain files) cannot be predicted at boot
-    /// — the runtime circuit-breaker in [`FfmpegTrickplayRunner`] handles
-    /// those.
+    /// Validate the selected hwaccel by decoding a REAL encoded stream (the runtime
+    /// path, where driver DRM-fd failures live): encode a tiny H.264 clip with
+    /// libx264, then decode it with the exact runtime flags. Catches stable boot-time
+    /// failure and fails closed to software; per-file quirks are the runtime breaker's job.
     pub async fn validate(&self, ffmpeg: &str, device: u32) -> Result<(), String> {
         if matches!(self, HwAccel::None) {
             return Ok(());
         }
         let hwaccel_flag = self.ffmpeg_flag();
 
-        // Probe BOTH codecs: H.264 (the historical probe) and HEVC Main-10
-        // (the library's actual codec — the point of Fix C). A decoder that
-        // engages for H.264 but silently falls back on 10-bit HEVC must not
-        // let the pipeline claim hardware decode.
+        // Probe both H.264 and HEVC Main-10: a decoder that engages for H.264 but
+        // silently falls back on 10-bit HEVC must not claim hardware.
         let mut first_error: Option<String> = None;
         for (label, encoded) in [
             ("h264", encode_probe_clip(ffmpeg).await),
@@ -151,11 +88,8 @@ impl HwAccel {
                 Ok(clip) => clip,
                 Err(e) => {
                     if label == "hevc" {
-                        // The HEVC clip is encoded with software `libx265`,
-                        // which some static ffmpeg builds don't ship. A
-                        // missing encoder is an un-runnable arm, not a
-                        // hwaccel failure — skip it and let the H.264
-                        // verdict decide.
+                        // libx265 is missing from some static builds; a missing encoder is
+                        // un-runnable, not a hwaccel failure, so skip and let H.264 decide.
                         tracing::debug!(
                             codec = label,
                             error = %e,
@@ -188,18 +122,10 @@ impl HwAccel {
         }
     }
 
-    /// Probe whether this device can hardware-decode ONE specific codec,
-    /// using the same encode-clip + runtime-hwaccel-flags shape as
-    /// [`validate`](Self::validate). Unlike `validate` (whose h264/hevc arms
-    /// must ALL pass to claim hardware decode), this is a per-codec capability
-    /// question — a device that can't hw-decode AV1 (VCN-2) still gets the
-    /// h264/hevc verdict. Consumed by the HLS GPU-ladder gate: a codec the
-    /// device can't surface-decode must start on the CPU chain instead of
-    /// paying a guaranteed startup failure + fallback (Issue 19 follow-up).
-    ///
-    /// Returns `Ok()` when nothing is to probe (no mechanism) or the codec
-    /// decodes; a failed clip ENCODE (missing software encoder) is treated as
-    /// "cannot verify" — an un-runnable arm, conservative-false.
+    /// Probe whether this device can hardware-decode ONE codec, same shape as
+    /// `validate` but per codec: a device that cannot decode AV1 still gets the
+    /// h264/hevc verdict. The HLS GPU-ladder gate uses it. Returns `Ok` when there is
+    /// nothing to probe; a failed clip encode counts as "cannot verify" (false).
     pub async fn validate_codec(
         &self,
         ffmpeg: &str,
@@ -230,20 +156,10 @@ impl HwAccel {
         result
     }
 
-    /// Decode the given probe clip with this mechanism's runtime hwaccel
-    /// flags. Returns `Ok()` when the decode succeeds, else the trimmed
-    /// ffmpeg stderr.
-    ///
-    /// `hw_output` requests the device-surface shape
-    /// (`-hwaccel_output_format vaapi` on VAAPI): the decode must produce
-    /// device surfaces, so a codec the device can't surface-decode hard-fails
-    /// here instead of silently auto-downloading to CPU. The HLS GPU-ladder
-    /// gate ([`validate_codec`](Self::validate_codec)) probes this way — the
-    /// auto-download form false-positived for AV1 on VCN-2 (the boot probe
-    /// claimed `av1_hw_decode=true` while the real trickplay run then failed
-    /// with "hwaccel generation failed"). The boot [`validate`](Self::validate)
-    /// keeps the auto-download shape: trickplay's runtime filter chain
-    /// consumes CPU-side frames, and h264/hevc pass either way.
+    /// Decode the probe clip with this mechanism's runtime hwaccel flags; `Ok` or the
+    /// trimmed stderr. `hw_output` requests device surfaces (VAAPI), so a codec the
+    /// device cannot surface-decode hard-fails instead of silently auto-downloading:
+    /// the auto-download form false-positived for AV1 on VCN-2.
     async fn decode_probe_clip(
         &self,
         ffmpeg: &str,
@@ -264,11 +180,9 @@ impl HwAccel {
             args.push("-hwaccel_output_format".into());
             args.push(fmt.to_owned());
         }
-        // The probe clips are 1 s / 30-frame synthetic sources — there is no
-        // keyframe-skip perf win to mirror, and `-skip_frame nokey` is
-        // deliberately omitted: the static ffmpeg build decodes ZERO frames
-        // for AV1 with it (test-drive 6, NAS-verified), which would falsely
-        // fail the per-codec gate on devices that CAN hw-decode AV1.
+        // The clips are 1s synthetic sources, and `-skip_frame nokey` makes the
+        // static build decode ZERO AV1 frames (NAS-verified), which would falsely
+        // fail the gate.
         args.extend([
             "-i".into(),
             clip.to_string_lossy().into_owned(),
@@ -277,19 +191,15 @@ impl HwAccel {
             "-".into(),
         ]);
         match self {
-            // The engagement marker is verified for VAAPI (ffmpeg 9.0.1's
-            // `vaapi_decode.c`); the other mechanisms keep exit-0 semantics
-            // until their own markers are verified — the debug loglevel still
-            // surfaces their stderr on failure.
+            // The engagement marker is verified for VAAPI (ffmpeg 9.0.1); others keep
+            // exit-0 semantics until their markers are verified.
             HwAccel::Vaapi => run_decode_probe(ffmpeg, &args, Self::PROBE_TIMEOUT).await,
             _ => run_probe(ffmpeg, &args, Self::PROBE_TIMEOUT).await,
         }
     }
 
-    /// The `-hwaccel_output_format` value that keeps decoded frames on the
-    /// device, for mechanisms whose runtime shape is surface decode (VAAPI).
-    /// Other mechanisms keep the auto-download probe form until a verified
-    /// runtime shape exists.
+    /// The `-hwaccel_output_format` value that keeps frames on the device, where the
+    /// runtime shape is surface decode (VAAPI).
     fn hw_output_format(&self) -> Option<&str> {
         match self {
             HwAccel::Vaapi => Some("vaapi"),
@@ -297,7 +207,6 @@ impl HwAccel {
         }
     }
 
-    /// The ffmpeg `-hwaccel` flag value.
     fn ffmpeg_flag(&self) -> &str {
         match self {
             HwAccel::None => "",
@@ -310,13 +219,8 @@ impl HwAccel {
         }
     }
 
-    /// Additional ffmpeg args needed after `-hwaccel <flag>`.
-    ///
-    /// Note: we deliberately omit `-hwaccel_output_format` — trickplay's
-    /// filter chain (fps, scale, tile) expects CPU-side pixel formats, so
-    /// frames must be auto-downloaded after decode. The GPU still offloads
-    /// decode, which is the expensive part; filtering a few frames on CPU
-    /// is negligible.
+    /// Extra args after `-hwaccel <flag>`. No `-hwaccel_output_format`: the filter
+    /// chain expects CPU frames, so frames are auto-downloaded after decode.
     fn extra_flags(&self, device: u32) -> Vec<String> {
         match self {
             HwAccel::None
@@ -333,15 +237,8 @@ impl HwAccel {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Boot probe helpers
-// ---------------------------------------------------------------------------
-
-/// Encode the tiny H.264 probe clip to a unique temp path, then return it.
-///
-/// The clip is always encoded with software `libx264` regardless of the
-/// mechanism under test — the encode is just source preparation; the hwaccel
-/// is applied on decode. Mirrors `crate::hardware::probe_ladder_encoder`.
+/// Encode the tiny H.264 probe clip and return its path. Always software libx264;
+/// hwaccel applies on decode.
 async fn encode_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
     let clip = probe_clip_path();
     let mut args: Vec<String> = vec![
@@ -364,18 +261,15 @@ async fn encode_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
     match run_probe(ffmpeg, &args, HwAccel::PROBE_TIMEOUT).await {
         Ok(()) => Ok(clip),
         Err(e) => {
-            // A killed/hung encode can leave a partial.mp4 — remove it so a
-            // failed boot probe never leaks a stray file in the private dir.
+            // A killed encode can leave a partial file; remove it so a failed probe
+            // leaks nothing.
             let _ = tokio::fs::remove_file(&clip).await;
             Err(format!("failed to encode hwaccel probe clip: {e}"))
         }
     }
 }
 
-/// Encode the tiny HEVC Main-10 probe clip (10-bit `yuv420p10le` — the
-/// library's actual profile), then return it. Mirrors [`encode_probe_clip`]:
-/// the encode is software source preparation; the hwaccel is applied on
-/// decode.
+/// Encode the tiny HEVC Main-10 clip (10-bit yuv420p10le, the library's actual profile).
 async fn encode_hevc_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
     let clip = probe_clip_path();
     let mut args: Vec<String> = vec![
@@ -404,19 +298,10 @@ async fn encode_hevc_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// Encode the tiny AV1 probe clip (10-bit `yuv420p10le` via software
-/// `libaom-av1` at its fastest `-cpu-used 8`, the artifact's AV1 encode
-/// path), then return it. Mirrors [`encode_probe_clip`]: the encode is
-/// software source preparation; the hwaccel is applied on decode. Used by the
-/// per-codec GPU-ladder capability probe (Issue 19 follow-up).
-///
-/// The clip is 10-bit because that is the only AV1 content the ladder ever
-/// sees: the web client routes >8-bit sources to HLS and 8-bit AV1 direct-
-/// plays/remuxes, so an HLS AV1 session is always 10-bit. Probing 8-bit
-/// over-claimed on VCN-2 — the device surface-decodes 8-bit AV1 but fails
-/// 10-bit (trickplay on Doctor Strange: `hwaccel generation failed`), so
-/// `av1_hw_decode=true` wrongly armed the GPU ladder for every 10-bit AV1
-/// session, which then paid the startup-failure + fallback penalty.
+/// Encode the tiny 10-bit AV1 probe clip with software libaom-av1. It is 10-bit
+/// because HLS AV1 sessions are always 10-bit (the client routes >8-bit to HLS), and
+/// probing 8-bit over-claimed on VCN-2: it surface-decodes 8-bit but fails 10-bit,
+/// which armed the GPU ladder for every 10-bit session.
 async fn encode_av1_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
     let clip = probe_clip_path();
     let mut args: Vec<String> = vec![
@@ -449,25 +334,17 @@ async fn encode_av1_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// A unique temp clip path for one boot probe, under a private per-process
-/// directory (`0700`) so nothing else on the host can predict or pre-place a
-/// symlink at it (closes the local /tmp TOCTOU on the probe write). Never
-/// derived from user input — `probe_clip_path` only mixes the pid + a nanos,
-/// both server-generated.
-/// Monotonic counter so every probe clip filename in this process is unique,
-/// even when probe tests run concurrently (the boot probe itself is once, but
-/// tests and nested re-probes may race). Eliminates any same-tick filename
-/// collision on `SystemTime`.
+/// A unique temp clip path under a private per-process dir (0700), so no other host
+/// user can pre-place a symlink at it (closes the /tmp TOCTOU). The counter keeps
+/// names unique even when probe tests race on the same tick.
 static PROBE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn probe_clip_path() -> PathBuf {
     let root = std::env::temp_dir().join(format!("mariner-hwprobe-{}", std::process::id()));
-    // Create the private dir (idempotent). Best-effort: if creation fails the
-    // probe errors out via the caller anyway.
+    // Create the private dir (idempotent); failure surfaces through the caller.
     let _ = std::fs::create_dir_all(&root);
-    // 0700 so only this user can read/write inside — closes the cross-user
-    // /tmp TOCTOU where another local user could pre-place a symlink at the
-    // probe's output path. Unix-only; elsewhere the umbrella is best-effort.
+    // 0700 so only this user can write inside, closing the cross-user /tmp TOCTOU on
+    // the probe output path.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -486,8 +363,7 @@ fn probe_clip_path() -> PathBuf {
     root.join(format!("{nanos}-{seq}.mp4"))
 }
 
-/// Run one ffmpeg probe step with a timeout. Returns the trimmed stderr on a
-/// non-zero exit (or the spawn/timeout message).
+/// Run one probe step with a timeout; the trimmed stderr on non-zero exit.
 async fn run_probe(ffmpeg: &str, args: &[String], timeout: Duration) -> Result<(), String> {
     let mut cmd = tokio::process::Command::new(ffmpeg);
     cmd.arg("-hide_banner").arg("-loglevel").arg("error");
@@ -506,14 +382,8 @@ async fn run_probe(ffmpeg: &str, args: &[String], timeout: Duration) -> Result<(
 }
 
 /// Run a decode probe at `-loglevel debug` and require the hardware-engagement
-/// marker.
-///
-/// An ffmpeg decode probe that exits 0 proves nothing: a refused hardware
-/// decode silently falls back to the software decoder and still exits 0. The
-/// VAAPI decoder logs `Decode to surface` (AV_LOG_DEBUG) for every frame it
-/// actually decodes — its presence is the honest signal (verified against
-/// ffmpeg 9.0.1's `libavcodec/vaapi_decode.c`; the marker is VAAPI-specific,
-/// which is why `decode_probe_clip` only enforces it for VAAPI).
+/// marker: an ffmpeg that silently falls back still exits 0, while VAAPI logs
+/// `Decode to surface` for every frame it really decodes.
 async fn run_decode_probe(ffmpeg: &str, args: &[String], timeout: Duration) -> Result<(), String> {
     let mut cmd = tokio::process::Command::new(ffmpeg);
     cmd.arg("-hide_banner").arg("-loglevel").arg("debug");
@@ -538,27 +408,11 @@ async fn run_decode_probe(ffmpeg: &str, args: &[String], timeout: Duration) -> R
     }
 }
 
-// ---------------------------------------------------------------------------
-// Runner abstraction
-// ---------------------------------------------------------------------------
-
-/// Generates a trickplay sprite sheet for one video file.
-///
-/// Abstracted so the trickplay service can be tested without a real `ffmpeg`
-/// on `PATH` — the same injection style as metadata providers,
-/// [`crate::probe::ProbeRunner`], and [`crate::subtitles::SubtitleRunner`].
-/// The default implementation is [`FfmpegTrickplayRunner`].
+/// Generates a sprite sheet, abstracted so the service can be tested without ffmpeg on `PATH`.
 #[async_trait]
 pub trait TrickplayRunner: Send + Sync {
-    /// Generate a sprite sheet JPEG from a video file.
-    ///
-    /// `tile_rows` is the only per-item parameter — it depends on the
-    /// item's duration, which varies per file. All other config (interval,
-    /// thumb size, columns, quality, threads) is owned by the runner.
-    ///
-    /// Returns `Ok(true)` if hardware acceleration was used for this
-    /// generation, `Ok(false)` if software decode was used (or the runner
-    /// is not configured for hwaccel).
+    /// Generate a sprite; `tile_rows` is the only per-item parameter (it depends on
+    /// duration). Returns whether hardware decode was used.
     async fn generate_sprite(
         &self,
         input: &Path,
@@ -566,13 +420,9 @@ pub trait TrickplayRunner: Send + Sync {
         tile_rows: u32,
     ) -> Result<bool, TrickplayError>;
 
-    /// Generate a sprite with an explicit probed video codec. The default
-    /// implementation is plain [`generate_sprite`](Self::generate_sprite);
-    /// [`FfmpegTrickplayRunner`] overrides it to select the video stream
-    /// whose codec matches the probe — some files embed a still-image cover
-    /// (an MJPEG sprite sheet) as the FIRST video stream, and ffmpeg's
-    /// default "best video" selection (highest resolution) picks that over
-    /// the real movie track, silently producing an empty sprite.
+    /// Generate with an explicit probed codec. Needed because some files embed an MJPEG
+    /// cover as the first video stream, and ffmpeg's "best video" pick would produce an
+    /// empty sprite.
     async fn generate_sprite_with_codec(
         &self,
         input: &Path,
@@ -587,7 +437,6 @@ pub trait TrickplayRunner: Send + Sync {
     fn uses_hwaccel(&self) -> bool;
 }
 
-/// Default [`TrickplayRunner`]: resolves `ffmpeg` from `PATH`.
 #[derive(Clone)]
 pub struct FfmpegTrickplayRunner {
     ffmpeg: String,
@@ -600,40 +449,28 @@ pub struct FfmpegTrickplayRunner {
     filter_threads: u32,
     hwaccel: HwAccel,
     hwaccel_device: u32,
-    /// Number of concurrent sprite-generation jobs this runner participates
-    /// in (`trickplay.max_concurrent`). Used only to divide available CPU
-    /// cores when thread counts are left at auto (0) — prevents N concurrent
-    /// software decodes from each spawning a thread per core and thrashing
-    /// the host.
+    /// Concurrent jobs in the pool, used only to divide cores when thread counts are
+    /// auto (0), so N decodes do not each claim every core.
     pool_parallelism: usize,
-    /// Source of hot-reloadable overrides — when present, the hot
-    /// `trickplay.*` overrides are read for every generation job. Injected by
-    /// the composition root so media stays free of the config store.
+    /// Hot-reloadable overrides, injected by the composition root so media stays free
+    /// of the config store.
     overrides: Option<std::sync::Arc<dyn TrickplayOverrideSource>>,
-    /// Shared circuit-breaker state: `HW_GRADED` / `HW_DEGRADED`. Set once a
-    /// hwaccel job fails (or is pathologically slow) so every subsequent item
-    /// skips the hwaccel attempt and goes straight to software. Shared via
-    /// `Arc` so a clone cheaply references the same breaker.
+    /// Shared breaker state (`HW_GRADED` / `HW_DEGRADED`), so one hwaccel failure
+    /// sends every later item straight to software.
     degraded: Arc<AtomicU8>,
-    /// Device-set fingerprint captured when the breaker engaged, so a later
-    /// device hot-plug / substitution can be detected (and the breaker
-    /// re-armed) instead of staying stuck on software. Shared via `Arc`.
+    /// Device-set fingerprint at degrade time, so a hot-plug or substitution can
+    /// re-arm the breaker.
     degraded_device: Arc<std::sync::Mutex<String>>,
-    /// Monotonic timestamp of the degrade — the auto-heal window starts here:
-    /// after [`Self::hwaccel_recovery_grace`] the breaker re-probes and
-    /// re-arms even with an unchanged device set, so a transient driver/GPU
-    /// hiccup can't stick the pipeline on software forever.
+    /// When the degrade happened: after `hwaccel_recovery_grace` the breaker re-probes
+    /// even with an unchanged device set.
     degraded_at: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
-    /// Grace period after a degrade before the breaker auto-re-probes.
     hwaccel_recovery_grace: Duration,
-    /// Wall-clock budget for one hwaccel generation job. A job that completes
-    /// at or beyond this is treated as pathologically slow and degrades the
-    /// pipeline (the AMD/VAAPI case: 100-200 s hwaccel vs seconds software).
+    /// Per-job wall-clock budget; a job at or beyond it is pathologically slow and
+    /// degrades the pipeline.
     hwaccel_time_budget: Duration,
 }
 
 impl FfmpegTrickplayRunner {
-    /// Create a runner using the default `ffmpeg` binary from `PATH`.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         interval_seconds: u32,
@@ -668,8 +505,7 @@ impl FfmpegTrickplayRunner {
         }
     }
 
-    /// Attach the hot-override source — enables the hot jpeg-quality and
-    /// frame-geometry overrides. Called from the binary crate.
+    /// Attach the hot-override source, enabling the jpeg-quality and geometry overrides.
     pub fn with_overrides(
         mut self,
         overrides: std::sync::Arc<dyn TrickplayOverrideSource>,
@@ -678,9 +514,8 @@ impl FfmpegTrickplayRunner {
         self
     }
 
-    /// Set the hwaccel time budget for one generation job (from config). When
-    /// a hwaccel job takes this long or longer, the runner degrades to
-    /// software for the rest of the run. `0` disables the slowness guard.
+    /// Per-job hwaccel budget; a job at or beyond it degrades to software. `0`
+    /// disables the slowness guard.
     pub fn with_hwaccel_time_budget(mut self, secs: u64) -> Self {
         self.hwaccel_time_budget = if secs == 0 {
             // 0 = never degrade on slowness (still degrade on hard errors).
@@ -691,9 +526,8 @@ impl FfmpegTrickplayRunner {
         self
     }
 
-    /// Set the auto-heal grace period: how long the circuit-breaker stays
-    /// degraded before it re-probes and re-arms. `0` disables auto-heal
-    /// (device-change re-arming only, the original behavior).
+    /// How long the breaker stays degraded before re-probing and re-arming. `0`
+    /// disables auto-heal.
     pub fn with_hwaccel_recovery_grace(mut self, grace: Duration) -> Self {
         self.hwaccel_recovery_grace = grace;
         self
@@ -704,21 +538,16 @@ impl FfmpegTrickplayRunner {
         self.degraded.load(Ordering::Relaxed) == HW_DEGRADED
     }
 
-    /// Reset the circuit-breaker (e.g. on a config/device change). Returns the
-    /// prior state.
+    /// Reset the breaker; returns the prior state.
     pub fn reset_degraded(&self) -> bool {
         self.degraded
             .compare_exchange(HW_DEGRADED, HW_GRADED, Ordering::Relaxed, Ordering::Relaxed)
             .is_ok()
     }
 
-    /// Mark the pipeline degraded. Returns `true` (and logs a one-time warn)
-    /// only for the **first** degrade — subsequent items proceed silently.
-    /// Records the current device-set fingerprint (`fingerprint` — computed
-    /// by the async caller via [`crate::hardware::device_fingerprint`] so no
-    /// blocking `std::fs` runs on the async worker,) so a later
-    /// device change can be detected ([`Self::can_attempt_hw`]) and the
-    /// breaker re-armed instead of staying stuck on software.
+    /// Mark degraded: true (and a one-time warn) only for the first degrade. Records
+    /// the device fingerprint so a later device change re-arms the breaker (the async
+    /// caller computes it, so no blocking fs here).
     fn degrade(&self, cause: &str, fingerprint: &str) -> bool {
         let first = self
             .degraded
@@ -741,20 +570,15 @@ impl FfmpegTrickplayRunner {
         first
     }
 
-    /// Whether this item may attempt hardware decode (Part 2.2 — re-probe on
-    /// device change). When the breaker is open, compares the device-set
-    /// fingerprint recorded at degrade time against the live one; if the set
-    /// changed (GPU hot-plug / substitution / driver node reappearing), it
-    /// re-arms the breaker and re-runs the boot probe, then attempts hwaccel
-    /// for this item if the probe still passes. When the breaker is closed
-    /// (never degraded) it just returns `true`.
+    /// Whether this item may attempt hardware decode. With the breaker open, a changed
+    /// device fingerprint or the recovery grace re-arms and re-probes; otherwise stay
+    /// on software.
     async fn can_attempt_hw(&self) -> bool {
         if !self.is_degraded() {
             return true;
         }
-        // Degraded: re-check the device set cheaply (once per item while
-        // degraded, not per frame). If unchanged, stay on software. The live
-        // scan runs off the async executor.
+        // Degraded: re-check the device set once per item (not per frame), off the
+        // executor.
         let live = crate::hardware::device_fingerprint().await;
         let recorded = self
             .degraded_device
@@ -762,9 +586,8 @@ impl FfmpegTrickplayRunner {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         if !recorded.is_empty() && live == recorded {
-            // Device set unchanged — auto-heal: a transient driver/GPU
-            // hiccup must not stick the pipeline on software forever. Re-probe
-            // once the recovery grace has elapsed (0 grace = disabled).
+            // Unchanged device set: auto-heal after the recovery grace, so a transient
+            // hiccup does not stick on software.
             let grace_elapsed = self
                 .degraded_at
                 .lock()
@@ -774,11 +597,8 @@ impl FfmpegTrickplayRunner {
                 return false;
             }
         }
-        // Device set changed, or the recovery grace elapsed: re-arm and
-        // re-probe once. If the probe passes, this item retries hwaccel. A
-        // FAILED re-probe re-opens the breaker (restarting the grace window)
-        // so a genuinely broken GPU isn't re-probed on every item — the
-        // device-change path shares this guard.
+        // Changed device set or grace elapsed: re-arm and re-probe once. A failed
+        // re-probe re-opens the breaker and restarts the grace.
         let was_degraded = self.reset_degraded();
         let probe_ok = self
             .hwaccel
@@ -795,8 +615,7 @@ impl FfmpegTrickplayRunner {
         probe_ok
     }
 
-    /// The effective jpeg quality at this moment: the hot DB override when
-    /// present, otherwise the construction-time value.
+    /// Effective jpeg quality: hot override, else the construction-time value.
     pub fn effective_jpeg_quality(&self) -> u32 {
         if let Some(overrides) = &self.overrides
             && let Some(q) = overrides.get_u32("trickplay.jpeg_quality")
@@ -806,30 +625,24 @@ impl FfmpegTrickplayRunner {
         self.jpeg_quality
     }
 
-    /// The effective frame interval at this moment — hot DB override wins.
     pub fn effective_interval_seconds(&self) -> u32 {
         self.effective_u32("trickplay.interval_seconds", self.interval_seconds)
     }
 
-    /// The effective thumbnail width at this moment — hot DB override wins.
     pub fn effective_thumb_width(&self) -> u32 {
         self.effective_u32("trickplay.thumb_width", self.thumb_width)
     }
 
-    /// The effective thumbnail height at this moment — hot DB override wins.
     pub fn effective_thumb_height(&self) -> u32 {
         self.effective_u32("trickplay.thumb_height", self.thumb_height)
     }
 
-    /// The effective sprite tile-column count at this moment — hot override wins.
     pub fn effective_tile_columns(&self) -> u32 {
         self.effective_u32("trickplay.tile_columns", self.tile_columns)
     }
 
-    /// The effective ffmpeg decode-thread count at this moment. When the
-    /// config leaves it at 0 (auto), the host's cores are divided across the
-    /// concurrent generation jobs instead of letting every ffmpeg process
-    /// claim every core.
+    /// Effective decode thread count. Auto (0) divides the host's cores across
+    /// concurrent jobs instead of each claiming every core.
     pub fn effective_ffmpeg_threads(&self) -> u32 {
         let explicit = self.effective_u32("trickplay.ffmpeg_threads", self.ffmpeg_threads);
         if explicit > 0 {
@@ -839,10 +652,7 @@ impl FfmpegTrickplayRunner {
         }
     }
 
-    /// The effective ffmpeg filter-thread count at this moment. Same auto
-    /// resolution as [`effective_ffmpeg_threads`](Self::effective_ffmpeg_threads)
-    /// — the fps/scale/tile chain is tiny, so auto never exceeds the per-job
-    /// decode budget.
+    /// Effective filter thread count, same auto resolution — the filter chain is tiny.
     pub fn effective_filter_threads(&self) -> u32 {
         let explicit = self.effective_u32("trickplay.filter_threads", self.filter_threads);
         if explicit > 0 {
@@ -852,10 +662,8 @@ impl FfmpegTrickplayRunner {
         }
     }
 
-    /// Auto thread budget for one generation job: host cores divided across
-    /// the jobs that may run concurrently, floored at 1 and capped at 4.
-    /// Keeping the total (`jobs × per-job`) at or below the core count is
-    /// what stops a wide software-decode pool from thrashing the host.
+    /// Auto thread budget: cores divided across concurrent jobs, floored at 1 and
+    /// capped at 4, so jobs x threads stays within the host.
     fn effective_auto_threads(&self) -> u32 {
         let cores = std::thread::available_parallelism()
             .map(|n| n.get() as u32)
@@ -863,8 +671,7 @@ impl FfmpegTrickplayRunner {
         auto_threads_for(cores, self.pool_parallelism)
     }
 
-    /// Read one hot u32 override from the config store, falling back to the
-    /// construction-time value when the store is absent or the key unknown.
+    /// One hot u32 override, falling back to the construction-time value.
     fn effective_u32(&self, key: &str, fallback: u32) -> u32 {
         if let Some(overrides) = &self.overrides
             && let Some(v) = overrides.get_u32(key)
@@ -874,7 +681,6 @@ impl FfmpegTrickplayRunner {
         fallback
     }
 
-    /// Create a runner using a specific executable (for tests with stubs).
     #[allow(clippy::too_many_arguments)]
     pub fn with_executable(
         ffmpeg: impl Into<String>,
@@ -899,8 +705,7 @@ impl FfmpegTrickplayRunner {
             filter_threads,
             hwaccel,
             hwaccel_device,
-            // Test constructor: no call sites size a pool, so auto threading
-            // assumes a single job (full core budget, capped at 4).
+            // Test constructor: no pool sizing, so auto threading assumes one job.
             pool_parallelism: 1,
             overrides: None,
             degraded: Arc::new(AtomicU8::new(HW_GRADED)),
@@ -932,21 +737,15 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
         video_codec: Option<&str>,
     ) -> Result<bool, TrickplayError> {
         let stream_map = match video_codec {
-            // Resolve the video stream whose codec matches the probe — a
-            // still-image cover track (embedded MJPEG sprite) would otherwise
-            // win ffmpeg's default "best video" selection by resolution and
-            // yield an empty sprite (see `resolve_video_stream`).
+            // Map the stream matching the probe codec: an embedded MJPEG cover would
+            // win ffmpeg's "best video" pick and yield an empty sprite.
             Some(codec) => self.resolve_video_stream(input, codec).await,
             None => None,
         };
         let is_av1 = video_codec.is_some_and(|c| c.eq_ignore_ascii_case("av1"));
-        // Adaptive keyframe-skip fast path: `-skip_frame nokey` (keyframe-only
-        // decode, the 20-30x win) works on well-formed AV1, but some real-world
-        // AV1 files are keyframe-less — av1an chunk-concat remuxes (test-drive
-        // 7, Doctor Strange: every frame is INTER) make dav1d decode ZERO
-        // frames, ffmpeg exits 0 with no sprite. Retry those once with a full
-        // decode. Non-AV1 codecs keep the single fast attempt — they cannot be
-        // keyframe-less.
+        // Keyframe-only decode is the 20-30x win, but some AV1 files are keyframe-less
+        // (av1an remuxes): dav1d then decodes zero frames and exits 0 with no sprite,
+        // so retry once with a full decode. Non-AV1 keeps one attempt.
         let attempt = |skip_keyframes| {
             self.generate_sprite_impl(input, output_path, tile_rows, stream_map, skip_keyframes)
         };
@@ -970,9 +769,7 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
 }
 
 impl FfmpegTrickplayRunner {
-    /// The circuit-breaker + hwaccel/software fallback body shared by
-    /// [`generate_sprite`](TrickplayRunner::generate_sprite) and
-    /// [`generate_sprite_with_codec`](TrickplayRunner::generate_sprite_with_codec).
+    /// The breaker + hwaccel/software fallback body shared by both generate entry points.
     async fn generate_sprite_impl(
         &self,
         input: &Path,
@@ -981,11 +778,8 @@ impl FfmpegTrickplayRunner {
         stream_map: Option<usize>,
         skip_keyframes: bool,
     ) -> Result<bool, TrickplayError> {
-        // Circuit-breaker (Part 2): once degraded we skip the hwaccel attempt
-        // and go straight to software, UNLESS the device set changed — then we
-        // re-arm and re-probe once so a hot-plugged/replaced GPU isn't ignored
-        // for the rest of the run. The first degrade emits a one-time warn;
-        // subsequent items use software silently.
+        // Breaker: once degraded, skip hwaccel unless the device set changed (then
+        // re-arm and re-probe once). The first degrade warns; later items are silent.
         let try_hw = self.hwaccel.is_active() && self.can_attempt_hw().await;
         if try_hw {
             let start = Instant::now();
@@ -1000,19 +794,16 @@ impl FfmpegTrickplayRunner {
             .await
             {
                 Ok(()) => {
-                    // Pathological slowness guard: a hwaccel job that *succeeds*
-                    // but exceeds the budget is still a reason to fail closed —
-                    // the AMD/VAAPI case is unusably slow, not hard-failing.
+                    // A hwaccel job that succeeds but exceeds the budget is still
+                    // unusable (AMD/VAAPI), so fail closed.
                     if start.elapsed() >= self.hwaccel_time_budget {
                         self.degrade(
                             "hwaccel generation exceeded the time budget",
                             &crate::hardware::device_fingerprint().await,
                         );
                     }
-                    // The decode read the whole file in one pass — don't leave
-                    // its pages pinned in the cgroup's file cache (cgroup memory
-                    // accounting counts them; a full-library pass would otherwise
-                    // show as multi-GB "memory" long after the work finished).
+                    // The decode read the whole file; drop its pages so a full-library
+                    // pass does not leave multi-GB of counted cache.
                     crate::util::drop_file_page_cache(input);
                     return Ok(true);
                 }
@@ -1031,9 +822,7 @@ impl FfmpegTrickplayRunner {
                 }
             }
         }
-        // Software path (or a degraded/failed hwaccel fallback): create a
-        // software-only copy and run. `overrides` / `degraded` fields stay
-        // shared via the clone (Arc), so the breaker state is consistent.
+        // Software path: a clone keeps the shared breaker state.
         let sw_runner = Self {
             hwaccel: HwAccel::None,
             ..self.clone()
@@ -1047,22 +836,18 @@ impl FfmpegTrickplayRunner {
             skip_keyframes,
         )
         .await;
-        // Same one-pass full-file decode — drop the source's pages even when
-        // the software retry failed (it may have read most of the file before
-        // erroring). Best-effort: never masks the generation error.
+        // The failed software retry may still have read most of the file, so drop its
+        // pages too.
         crate::util::drop_file_page_cache(input);
         result?;
         Ok(false)
     }
 
-    /// Resolve the index of the video stream whose codec matches `codec`,
-    /// via a header-only ffprobe pass. Returns `None` when the probe fails
-    /// or no stream matches — the caller then falls back to ffmpeg's default
-    /// stream selection (status quo).
+    /// Header-only ffprobe for the video stream whose codec matches; `None` means
+    /// fall back to ffmpeg's default selection.
     async fn resolve_video_stream(&self, input: &Path, codec: &str) -> Option<usize> {
-        // The ffprobe binary next to this runner's ffmpeg (the mariner image
-        // ships both on PATH; a test stub path yields a missing ffprobe →
-        // `None` → no map, status quo).
+        // ffprobe sits next to this runner's ffmpeg; a test stub path yields `None`
+        // and no map.
         let ffprobe = self.ffmpeg.replacen("ffmpeg", "ffprobe", 1);
         let mut cmd = tokio::process::Command::new(&ffprobe);
         cmd.arg("-hide_banner")
@@ -1089,29 +874,10 @@ impl FfmpegTrickplayRunner {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Sprite generation
-// ---------------------------------------------------------------------------
-
-/// Run ffmpeg to produce a tiled sprite sheet.
-///
-/// Config (interval, thumb size, columns, quality, threads) lives on
-/// [`FfmpegTrickplayRunner`]. Only per-item params are passed here:
-/// `input`, `output_path`, and `tile_rows` (which depends on the
-/// item's duration).
-///
-/// ```text
-/// ffmpeg -hide_banner -loglevel error \
-///   -i "$INPUT" \
-///   -vf "fps=1/$INTERVAL,scale=${W}:${H},tile=${COLS}x${ROWS},format=yuvj420p" \
-///   -q:v $QUALITY -an -fps_mode vfr \
-///   "$OUTPUT"
-/// ```
-///
-/// `format=yuvj420p` forces a full-range JPEG pixel format: JPEG is full-range,
-/// and a limited-range source (e.g. AV1 decodes to `yuv420p`/`tv` range) trips
-/// the static ffmpeg artifact's mjpeg encoder with "Non full-range YUV is
-/// non-standard" / `strict_std_compliance`, leaving a zero-frame sprite.
+/// Run ffmpeg to produce a tiled sprite. Config lives on the runner; only `input`,
+/// `output_path`, and `tile_rows` vary per item. `format=yuvj420p` forces full-range
+/// JPEG: a limited-range source trips the mjpeg encoder with "Non full-range YUV"
+/// and leaves a zero-frame sprite.
 async fn generate_sprite_with_ffmpeg(
     runner: &FfmpegTrickplayRunner,
     input: &Path,
@@ -1120,9 +886,8 @@ async fn generate_sprite_with_ffmpeg(
     stream_map: Option<usize>,
     skip_keyframes: bool,
 ) -> Result<(), TrickplayError> {
-    // Build the filter graph: fps + scale + tile. Geometry is hot — read the
-    // effective values so a settings change applies to the next generation job
-    // (the service computes frame-count/manifest from the same values).
+    // Geometry is hot: read effective values so a settings change applies to the next
+    // job.
     let interval = runner.effective_interval_seconds();
     let width = runner.effective_thumb_width();
     let height = runner.effective_thumb_height();
@@ -1135,18 +900,10 @@ async fn generate_sprite_with_ffmpeg(
     let mut cmd = tokio::process::Command::new(&runner.ffmpeg);
     cmd.arg("-hide_banner").arg("-loglevel").arg("error");
 
-    // Decode only keyframes — the 20-30x speed win. `fps=1/N` in the filter
-    // graph discards most decoded frames, but ffmpeg still decodes and scales
-    // EVERY input frame to find them; for a 2h film that's ~200k frames just
-    // to keep ~600. Skipping non-keyframes cuts the decode set by 20-30x.
-    // (Note: `-skip_frame nokey` needs software decode — hardware hwaccel
-    // below degrades to this faster keyframe path.)
-    //
-    // AV1 is adaptive at the caller (`generate_sprite_with_codec`): the fast
-    // path is attempted first, but a keyframe-less AV1 stream (av1an
-    // chunk-concat remuxes — test-drive 7: Doctor Strange is all-INTER) makes
-    // dav1d decode ZERO frames, ffmpeg exits 0 with no sprite, and the item
-    // is retried once with a full decode.
+    // Keyframe-only decode is the 20-30x win: `fps=1/N` discards most frames, but
+    // ffmpeg still decodes and scales every input frame to find them. `-skip_frame
+    // nokey` needs software decode; AV1's keyframe-less fallback is handled by the
+    // caller.
     if skip_keyframes {
         cmd.arg("-skip_frame").arg("nokey");
     }
@@ -1161,18 +918,10 @@ async fn generate_sprite_with_ffmpeg(
 
     cmd.arg("-i").arg(input.as_os_str());
 
-    // Explicit stream selection (Issue 22): map the video stream the caller
-    // resolved (the one matching the probe's codec) instead of letting ffmpeg
-    // pick "best" by resolution — a still-image cover track (an embedded
-    // MJPEG sprite sheet at 0.0001 fps, first in the file) would win by
-    // resolution and decode to zero frames, an empty sprite, and a phantom
-    // DB row. The index is the stream's ABSOLUTE file index (ffprobe
-    // `stream=index`), so the map is `0:{idx}` — NOT the per-type `0:v:{idx}`
-    // ("the N-th video stream"), which matches nothing when the video is not
-    // among the first N streams and fails the whole run (`Stream map ''
-    // matches no streams` — the same absolute-vs-ordinal rule the subtitle
-    // extractor and the markers service document). `None` keeps the
-    // status-quo default selection.
+    // Map the video stream the caller resolved instead of letting ffmpeg pick "best"
+    // by resolution (a cover track would win and decode to nothing). The index is the
+    // stream's ABSOLUTE file index, so the map is `0:{idx}` — not the per-type
+    // `0:v:{idx}`, which matches nothing when the video is not among the first N streams.
     if let Some(idx) = stream_map {
         cmd.arg("-map").arg(format!("0:{idx}"));
     }
@@ -1209,13 +958,10 @@ async fn generate_sprite_with_ffmpeg(
         });
     }
 
-    // Guard (Issue 22): an exit-0 with no output file means the selected
-    // video stream yielded zero frames (a still/cover track, or a decoder
-    // that produced nothing) — fail loudly instead of storing a phantom row
-    // that 404s forever and re-triggers the self-heal. The hwaccel arm's
-    // failure here falls through to the software retry, which re-checks.
-    // Existence (not size) is the test: ffmpeg's image2 muxer never creates
-    // the file unless a frame arrives, so a present file means frames flowed.
+    // Exit 0 with no output file means the selected stream yielded zero frames (a
+    // still/cover track). Fail loudly instead of storing a phantom row that 404s and
+    // re-triggers self-heal; the hwaccel arm falls through to the software retry, which
+    // re-checks.
     if tokio::fs::metadata(output_path).await.is_err() {
         return Err(TrickplayError::GenerationFailed {
             path: input.display().to_string(),
@@ -1228,35 +974,18 @@ async fn generate_sprite_with_ffmpeg(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Manifest computation (pure, no I/O)
-// ---------------------------------------------------------------------------
-
-/// A single frame entry in the trickplay manifest.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TrickplayFrame {
-    /// Timestamp in seconds for this thumbnail.
     #[serde(rename = "t")]
     pub timestamp: f64,
-    /// X pixel offset of this frame in the sprite sheet.
     #[serde(rename = "x")]
     pub x: u32,
-    /// Y pixel offset of this frame in the sprite sheet.
     #[serde(rename = "y")]
     pub y: u32,
 }
 
-/// Build the manifest JSON from generation parameters.
-///
-/// Pure computation — no I/O. The manifest is a JSON array of
-/// `[{ "t": seconds, "x": px, "y": px },...]` mapping each frame index
-/// to its timestamp and grid position.
-///
-/// Parameters:
-/// - `frame_count` — total number of frames (from `ceil(duration / interval)`)
-/// - `interval_seconds` — seconds between frames
-/// - `thumb_width`, `thumb_height` — per-thumbnail pixel dimensions
-/// - `tile_columns` — number of columns in the grid
+/// Build the manifest JSON: a pure array of `{ t, x, y }` mapping each frame index to
+/// its timestamp and grid position. `frame_count` comes from `ceil(duration / interval)`.
 pub fn build_manifest(
     frame_count: u32,
     interval_seconds: u32,
@@ -1277,73 +1006,44 @@ pub fn build_manifest(
         .collect()
 }
 
-/// Serialize the manifest to a JSON string.
 pub fn manifest_to_json(frames: &[TrickplayFrame]) -> Result<String, TrickplayError> {
     serde_json::to_string(frames).map_err(|e| TrickplayError::ManifestError(e.to_string()))
 }
 
-// ---------------------------------------------------------------------------
-// Error type
-// ---------------------------------------------------------------------------
-
-/// Errors that can occur during trickplay sprite generation.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TrickplayError {
-    /// Failed to spawn the ffmpeg process.
     #[error("failed to spawn ffmpeg: {0}")]
     SpawnError(String),
 
-    /// ffmpeg ran but failed to produce a sprite.
     #[error("ffmpeg generation failed for {path}: {stderr}")]
     GenerationFailed {
         path: String,
         stderr: String,
-        /// Exit 0 but no sprite file was written (the selected stream decoded
-        /// zero frames). Distinct from a nonzero ffmpeg exit so callers can
-        /// retry the item differently — the AV1 keyframe-less fallback.
+        /// Exit 0 but no sprite: the stream decoded zero frames, distinct from a nonzero
+        /// exit so callers can retry differently.
         empty_output: bool,
     },
 
-    /// Failed to serialize the manifest JSON.
     #[error("manifest serialization error: {0}")]
     ManifestError(String),
 }
 
-// ---------------------------------------------------------------------------
-// Utility: compute tile rows
-// ---------------------------------------------------------------------------
-
-/// Compute the number of tile rows needed for a given frame count and column
-/// count, rounding up so a partial last row is still a whole row.
-///
-/// ```text
-/// tile_rows(72, 10) == 8   // 7 full rows + 2 spillover
-/// tile_rows(100, 10) == 10 // exactly full
-/// tile_rows(1, 10) == 1
-/// ```
+/// Rows needed for `frame_count` at `tile_columns`, rounding up so a partial last row
+/// still counts.
 pub fn tile_rows(frame_count: u32, tile_columns: u32) -> u32 {
     frame_count.div_ceil(tile_columns)
 }
 
-/// Per-job thread budget when threading is left at auto (0): host `cores`
-/// divided across the `jobs` that may run concurrently, floored at 1 and
-/// capped at 4. The cap keeps a single wide job from monopolizing the host
-/// and bounds memory (each decode thread carries frame buffers); users who
-/// want a higher per-job ceiling set `trickplay.ffmpeg_threads` explicitly.
+/// Per-job thread budget when auto (0): cores divided across concurrent jobs, floored
+/// at 1 and capped at 4 (bounds memory per decode thread).
 pub fn auto_threads_for(cores: u32, jobs: usize) -> u32 {
     (cores / jobs.max(1) as u32).clamp(1, 4)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // ── tile_rows ────────────────────────────────────────────────────────
 
     #[test]
     fn tile_rows_exact_fit() {
@@ -1366,12 +1066,9 @@ mod tests {
         assert_eq!(tile_rows(0, 10), 0);
     }
 
-    // ── auto_threads_for ───────────────────────────────────────────────────
-
     #[test]
     fn auto_threads_divides_cores_across_jobs() {
-        // 16 cores / 10 concurrent jobs = 1 thread per job — the reported
-        // outage config. Total (10 × 1) stays under the core count.
+        // The reported outage config: 16 cores / 10 jobs = 1 thread each.
         assert_eq!(auto_threads_for(16, 10), 1);
         assert_eq!(auto_threads_for(16, 2), 4);
         assert_eq!(auto_threads_for(16, 4), 4);
@@ -1387,8 +1084,6 @@ mod tests {
         // Zero jobs (defensive) behaves like one job.
         assert_eq!(auto_threads_for(8, 0), 4);
     }
-
-    // ── build_manifest ───────────────────────────────────────────────────
 
     #[test]
     fn manifest_one_frame() {
@@ -1441,12 +1136,8 @@ mod tests {
         assert_eq!(parsed[2].timestamp, 20.0);
     }
 
-    // ── Part 1: representative decode probe ────────────────────────────────
-
-    /// A unique per-call temp dir. Uses an atomic counter (not the thread
-    /// name, which the test harness may leave unset) so two tests can never
-    /// share a stub path — a shared path races `write` against a concurrent
-    /// `exec`, which the kernel rejects with `ETXTBSY`.
+    /// Unique per-call temp dir via an atomic counter (never the thread name, which
+    /// may be unset) so two tests cannot share a stub path and hit ETXTBSY.
     fn test_tmp(tag: &str) -> PathBuf {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1459,11 +1150,8 @@ mod tests {
         dir
     }
 
-    /// Write an executable stub ffmpeg. Every invocation appends to `log`; on
-    /// a `-hwaccel` invocation it behaves per `hwaccel_behavior`
-    /// ("fail" = decode error, "ok" = succeeds, "slow" = succeeds after 2 s),
-    /// otherwise (encode / software generation) it touches the last arg
-    /// (the output path) and exits 0.
+    /// Stub ffmpeg: logs every call, fails/succeeds/slows on `-hwaccel` per
+    /// `hwaccel_behavior`, and otherwise touches the output path.
     fn write_stub_ffmpeg(dir: &Path, log: &Path, hwaccel_behavior: &str) -> String {
         let script = format!(
             r#"#!/bin/sh
@@ -1506,10 +1194,8 @@ esac
             .collect()
     }
 
-    /// Write a stub ffmpeg that logs the FULL argument line of every
-    /// invocation and always succeeds — used to assert the probe arg shape
-    /// (`-hwaccel_output_format vaapi` on the codec probe, absent on the
-    /// boot validate).
+    /// Stub that logs the full argument line, for asserting the probe's arg shape
+    /// (surface format on the codec probe, absent on `validate`).
     fn write_args_logging_stub(dir: &Path, log: &Path) -> String {
         let script = format!(
             r#"#!/bin/sh
@@ -1548,8 +1234,7 @@ esac
             result.is_ok(),
             "healthy hwaccel should validate: {result:?}"
         );
-        // The probe must exercise both the encode (source prep) and decode
-        // (hwaccel) steps.
+        // The probe must exercise both the encode and decode steps.
         let calls = read_log(&log);
         assert!(
             calls.iter().any(|c| c == "other"),
@@ -1564,9 +1249,8 @@ esac
     #[tokio::test]
     async fn decode_probe_fails_closed_when_hwaccel_decode_fails() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
-        // The amdgpu `os_same_file_description` case: encode succeeds but the
-        // hwaccel decode fails → the probe must fail (so the pipeline fails
-        // closed to software before any item work).
+        // The amdgpu `os_same_file_description` case: the hwaccel decode fails, so the
+        // probe fails closed before any item work.
         let dir = test_tmp("probe_fail");
         let log = dir.join("log");
         let stub = write_stub_ffmpeg(&dir, &log, "fail");
@@ -1590,13 +1274,8 @@ esac
     #[tokio::test]
     async fn validate_codec_probes_surface_decode_shape_for_vaapi() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
-        // The HLS GPU-ladder gate must probe the device-surface shape
-        // (`-hwaccel_output_format vaapi`): the auto-download form
-        // false-positived for AV1 on VCN-2 (the boot probe claimed
-        // `av1_hw_decode=true` while the real trickplay run then failed with
-        // "hwaccel generation failed"). The boot `validate` (trickplay gate)
-        // keeps the auto-download shape — its runtime filter chain consumes
-        // CPU-side frames.
+        // The codec probe must request device surfaces (`-hwaccel_output_format
+        // vaapi`); the auto-download form false-positived for AV1 on VCN-2.
         let dir = test_tmp("probe_surface");
         let log = dir.join("log");
         let stub = write_args_logging_stub(&dir, &log);
@@ -1630,13 +1309,9 @@ esac
     #[tokio::test]
     async fn generate_sprite_with_codec_maps_the_probed_video_stream_by_absolute_index() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
-        // Cover-track file (a still MJPEG first, the real av1 later): ffmpeg's
-        // default "best video" selection (highest resolution) picks the cover
-        // and the sprite comes out EMPTY. The codec-aware runner must map the
-        // stream the probe identified — by its ABSOLUTE file index (`0:5`), not
-        // the per-type ordinal `0:v:5` ("the 6th video stream"), which matches
-        // nothing here and fails the run with `Stream map '' matches no
-        // streams` (the recurring `0:v:5` generation failure).
+        // A still MJPEG cover first: ffmpeg's "best video" pick would take it and
+        // produce an EMPTY sprite, so the runner maps the absolute file index (`0:5`),
+        // not the per-type `0:v:5`.
         let dir = test_tmp("cover_track");
         let log = dir.join("log");
         let script = format!(
@@ -1660,8 +1335,8 @@ esac
 "#,
             log = log.display()
         );
-        // The runner derives its ffprobe from the ffmpeg path ("ffmpeg" →
-        // "ffprobe"), so the stub must exist under both names.
+        // The runner derives ffprobe from the ffmpeg path, so the stub exists under
+        // both names.
         for name in ["ffmpeg-stub.sh", "ffprobe-stub.sh"] {
             let path = dir.join(name);
             std::fs::write(&path, &script).unwrap();
@@ -1704,9 +1379,7 @@ esac
     #[tokio::test]
     async fn av1_sprite_generation_tries_keyframe_fast_path_first() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
-        // Test-drive 7: `-skip_frame nokey` works on well-formed AV1, so the
-        // AV1 path must ATTEMPT the keyframe-only fast path first (instead of
-        // always decoding fully).
+        // The AV1 path must ATTEMPT keyframe-only decode first.
         let dir = test_tmp("skip_frame_av1_fast");
         let log = dir.join("log");
         let stub = write_args_logging_stub(&dir, &log);
@@ -1749,11 +1422,8 @@ esac
     #[tokio::test]
     async fn av1_sprite_generation_retries_full_decode_when_keyframe_skip_is_empty() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
-        // Test-drive 7 (NAS-verified): some real-world AV1 files are
-        // keyframe-less (av1an chunk-concat remuxes — Doctor Strange is
-        // all-INTER), so `-skip_frame nokey` decodes ZERO frames and ffmpeg
-        // exits 0 with no sprite. The AV1 path must retry the item once with a
-        // full decode. Non-AV1 codecs keep the single keyframe-only attempt.
+        // Some real AV1 files are keyframe-less (av1an remuxes), so keyframe-only
+        // decodes zero frames and exits 0; the AV1 path retries once with a full decode.
         let dir = test_tmp("skip_frame_av1_retry");
         let log = dir.join("log");
         let script = format!(
@@ -1849,14 +1519,9 @@ esac
     #[tokio::test]
     async fn empty_sprite_output_fails_instead_of_storing_a_phantom_row() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
-        // A successful exit that produces NO output file (the zero-frame case
-        // — e.g. a still cover track, or a keyframe-less stream on the
-        // keyframe path) must fail the generation — the post-exit guard turns
-        // the silent empty sprite into a logged failure instead of a DB row
-        // whose sprite.jpg 404s forever and re-triggers the self-heal (Issue
-        // 22). HEVC here: the AV1 empty-output retry is covered by
-        // `av1_sprite_generation_retries_full_decode_when_keyframe_skip_is_empty`,
-        // so this asserts the guard itself on a single attempt.
+        // Exit 0 with no output file (a still cover or a keyframe-less stream) must
+        // fail, so the silent empty sprite becomes a logged failure instead of a DB row
+        // that 404s forever.
         let dir = test_tmp("empty_sprite");
         let script = r#"#!/bin/sh
 case "$0" in
@@ -1896,8 +1561,6 @@ exit 0  # "successful" ffmpeg run that writes nothing
         );
     }
 
-    // ── Part 2: runtime circuit-breaker ───────────────────────────────────
-
     #[tokio::test]
     async fn runner_degrades_after_first_hwaccel_failure_and_skips_next() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
@@ -1931,8 +1594,7 @@ exit 0  # "successful" ffmpeg run that writes nothing
             "breaker flips after the first failure"
         );
 
-        // Second item: breaker is open → NO hwaccel attempt, straight to
-        // software.
+        // Second item: breaker open, so no hwaccel attempt.
         let out2 = dir.join("out2.jpg");
         let second = runner
             .generate_sprite(&input, &out2, 1)
@@ -1984,9 +1646,8 @@ exit 0  # "successful" ffmpeg run that writes nothing
     #[tokio::test]
     async fn slow_hwaccel_exceeding_budget_degrades_the_pipeline() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
-        // The pathological-slowness guard: a hwaccel job that *succeeds* but
-        // runs past the budget still fails closed (the AMD/VAAPI case —
-        // unusably slow, not hard-failing).
+        // A hwaccel job that succeeds but runs past the budget still fails closed
+        // (AMD/VAAPI is unusably slow).
         let dir = test_tmp("breaker_slow");
         let log = dir.join("log");
         // "slow" hwaccel sleeps 2s; a 1s budget is exceeded.
@@ -2022,9 +1683,7 @@ exit 0  # "successful" ffmpeg run that writes nothing
     #[tokio::test]
     async fn zero_budget_disables_the_slowness_guard() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
-        // `with_hwaccel_time_budget(0)` = "never degrade on slowness" — the
-        // slow hwaccel completes and, even past a would-be budget, the
-        // breaker must NOT flip (hard errors still degrade).
+        // Budget 0 = never degrade on slowness; hard errors still degrade.
         let dir = test_tmp("breaker_budget0");
         let log = dir.join("log");
         let stub = write_stub_ffmpeg(&dir, &log, "slow");
@@ -2059,12 +1718,8 @@ exit 0  # "successful" ffmpeg run that writes nothing
     #[tokio::test]
     async fn degraded_runner_stays_degraded_when_device_set_is_unchanged() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
-        // Part 2.2: a degraded breaker must NOT re-arm per item — it only
-        // re-probes when the device set actually changed. In this sandbox
-        // `/dev/dri` is absent and no NVIDIA device exists, so the live
-        // fingerprint equals the one recorded at degrade → the runner stays
-        // on software. (A real device change + successful re-probe needs a
-        // GPU and is covered by `can_attempt_hw`'s code path.)
+        // A degraded breaker must not re-arm per item: it re-probes only on a
+        // device-set change. This sandbox has no GPU, so the fingerprint is unchanged.
         let dir = test_tmp("breaker_device");
         let log = dir.join("log");
         let stub = write_stub_ffmpeg(&dir, &log, "fail");
@@ -2109,11 +1764,9 @@ exit 0  # "successful" ffmpeg run that writes nothing
     #[tokio::test]
     async fn auto_heal_reprobes_after_grace_even_with_unchanged_device() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
-        // B1: with the recovery grace configured, a degraded breaker re-probes
-        // after the grace elapses even when the device set never changed — so
-        // a one-off driver/GPU hiccup can't stick trickplay on software
-        // forever. The stub still fails, so the re-probe fails and the breaker
-        // re-opens (the grace window restarts).
+        // With a recovery grace, a degraded breaker re-probes after it even without a
+        // device change, so a one-off hiccup cannot stick on software; the stub still
+        // fails, so the breaker re-opens.
         let dir = test_tmp("breaker_autoheal");
         let log = dir.join("log");
         let stub = write_stub_ffmpeg(&dir, &log, "fail");
@@ -2169,10 +1822,8 @@ exit 0  # "successful" ffmpeg run that writes nothing
     #[tokio::test]
     async fn auto_heal_rearms_and_retries_hwaccel_after_grace() {
         let _guard = crate::SUBPROCESS_TEST_LOCK.lock().await;
-        // B1 happy path: a stub that fails the FIRST hwaccel call then
-        // succeeds. After the recovery grace, the runner re-probes, the probe
-        // passes, the breaker re-arms, and the next item runs on hwaccel
-        // again.
+        // Happy path: the stub fails the first hwaccel call then succeeds, so after the
+        // grace the probe passes and the breaker re-arms.
         let dir = test_tmp("breaker_autoheal_ok");
         let log = dir.join("log");
         let script = format!(

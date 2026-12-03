@@ -1,16 +1,9 @@
-//! Technical probing service — spawns ffprobe for media files in parallel.
+//! Technical probing: runs ffprobe per item in parallel and stores the results.
 //!
-//! Extracted from `enrichment` (one business capability per service). The
-//! enrichment orchestrator collects probe inputs during metadata processing,
-//! then hands them off as a batch for parallel execution. Each
-//! task independently checks freshness (mtime ≤ stored `updated_at`), spawns
-//! ffprobe only when needed, and stores results. A semaphore gates concurrent
-//! spawns — the default of 8 balances throughput with resource usage on typical
-//! consumer storage (SSD/HDD/NAS).
-//!
-//! Per-probe timeout (30 s) guards against hung NFS mounts or corrupt files
-//! without blocking the rest of the batch. Individual probe failures are
-//! counted but never propagated — probing is best-effort derived data.
+//! Each item independently checks freshness (mtime ≤ stored `updated_at`) before
+//! spawning ffprobe. A semaphore bounds concurrent spawns, and each probe has a
+//! timeout so a hung NFS mount can't block the batch. Failures are counted but
+//! never propagated — probing is best-effort derived data.
 
 use crate::events::{EventBus, ProbeBatchProgress};
 use crate::services::{EnqueueRequest, JobContext, JobError, JobOutcome, QueueError, QueueService};
@@ -26,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Semaphore, oneshot};
 
-/// Queue kind token for one item probe job.
+/// Queue kind for one item probe job.
 pub const JOB_KIND: &str = "probe";
 
 struct ProbeCounters {
@@ -36,8 +29,7 @@ struct ProbeCounters {
     already_fresh: AtomicU64,
     failed: AtomicU64,
     generation: AtomicU64,
-    /// Whether the current run has been stamped 'running' (via
-    /// [`ProbeService::note_run_started`]) and awaits finalization.
+    /// Set while a tracked run awaits its final 'done' write.
     run_active: AtomicBool,
 }
 
@@ -77,11 +69,6 @@ fn probe_counters_for(
         .clone()
 }
 
-// ---------------------------------------------------------------------------
-// Public types
-// ---------------------------------------------------------------------------
-
-/// Input for a single probe task submitted to [`ProbeService`].
 #[derive(Debug, Clone)]
 pub struct ProbeInput {
     pub library_id: LibraryId,
@@ -90,43 +77,27 @@ pub struct ProbeInput {
     pub mtime: i64,
 }
 
-/// Summary after a batch probe run.
 #[derive(Debug, Clone, Default)]
 pub struct ProbeBatchReport {
-    /// Items that were actually probed (ffprobe spawned + results stored).
     pub probed: usize,
-    /// Items that already had fresh probe data (skipped — no ffprobe spawn).
     pub already_fresh: usize,
-    /// Items whose probe or store failed.
     pub failed: usize,
-    /// Per-item failure details — which file failed and why, so operators can
-    /// find corrupt/unreadable files instead of seeing only a count.
+    /// Which files failed and why, so operators can find corrupt files.
     pub failures: Vec<ProbeFailure>,
 }
 
-/// Details about a single probe failure.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ProbeFailure {
-    /// The media item that failed to probe.
     pub item_id: ItemId,
-    /// The item's filesystem path.
     pub path: String,
-    /// Human-readable reason (ffprobe error, unreadable file, timeout, …).
     pub reason: String,
 }
 
-// ---------------------------------------------------------------------------
-// Background queue work
-// ---------------------------------------------------------------------------
-
-/// Shared completion write for probe runs — the probe analog of enrichment's
-/// `maybe_finalize`. Called after every task (success path) and in the panic
-/// handler so a run can never get stuck at 'running'.
-///
-/// Single-winner via `compare_exchange` on `run_active`; the `WHERE` guard
-/// (`status='running' AND probe_total=<run total>`) keeps the write
-/// idempotent. Probe has no show analog — `total_processed >= enqueued_total`
-/// is the only gate.
+/// Completion write for a probe run — the probe analog of enrichment's
+/// `maybe_finalize`. Called after every task and from the panic handler so a run
+/// never sticks at 'running'. Single-winner via `compare_exchange` on
+/// `run_active`, and the `probe_status='running'` guard keeps the write
+/// idempotent; `total_processed >= enqueued_total` is the only gate.
 async fn probe_maybe_finalize(
     counters: &Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
     lid: &LibraryId,
@@ -173,21 +144,7 @@ async fn probe_maybe_finalize(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Service
-// ---------------------------------------------------------------------------
-
 /// Runs technical probes for media items in parallel.
-///
-/// # Example
-///
-/// ```ignore
-/// let svc = ProbeService::new_for_test(pool, 8).await;
-/// let report = svc.probe_batch(&[
-///     ProbeInput { item_id: ItemId::new(), library_id: LibraryId::new(), path: "/mnt/media/movie.mkv".into(), mtime: 1722000000 },
-/// ]).await;
-/// assert_eq!(report.probed + report.already_fresh, 1);
-/// ```
 #[derive(Clone)]
 pub struct ProbeService {
     pool: SqlitePool,
@@ -195,16 +152,13 @@ pub struct ProbeService {
     max_concurrent: usize,
     per_probe_timeout: Duration,
     events: Option<EventBus>,
-    /// WriteActor handle — all probe writes go through the actor.
     write_actor: WriteActorHandle,
-    /// Shared, so a clone captured by the job registry sees the queue attached
-    /// later in boot (the queue needs the registry to exist first).
+    /// Shared so the executor captured by the job registry becomes queue-aware
+    /// once boot attaches the queue (the queue needs the registry first).
     queue: Arc<std::sync::OnceLock<QueueService>>,
-    /// Per-library run counters (status, progress, completion write).
     counters: Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
-    /// Root shutdown signal (R1). Cancels in-flight probes outside the job
-    /// queue (scan batches, on-demand singles); queued probe jobs use their
-    /// own job token.
+    /// Cancels probes outside the job queue (scan batches, on-demand singles);
+    /// queued jobs carry their own token.
     shutdown: Option<crate::shutdown::ShutdownCoordinator>,
 }
 
@@ -224,14 +178,12 @@ impl ProbeService {
         }
     }
 
-    /// Attach the root shutdown coordinator (R1): in-flight probes stop their
-    /// ffprobe child with a bounded `SIGTERM`→`SIGKILL` and are reaped.
+    /// In-flight probes stop their ffprobe child with a bounded `SIGTERM`→`SIGKILL`.
     pub fn with_shutdown(mut self, coordinator: crate::shutdown::ShutdownCoordinator) -> Self {
         self.shutdown = Some(coordinator);
         self
     }
 
-    /// The token non-jobbing callers pass to the probe runner.
     fn shutdown_token(&self) -> tokio_util::sync::CancellationToken {
         self.shutdown
             .as_ref()
@@ -248,36 +200,30 @@ impl ProbeService {
         Self::new(pool, max_concurrent, write_actor)
     }
 
-    /// Override the probe runner (e.g. a mock in tests).
+    /// Replace the runner, e.g. with a mock in tests.
     pub fn with_runner(mut self, runner: Arc<dyn ProbeRunner>) -> Self {
         self.runner = runner;
         self
     }
 
-    /// Attach an event bus for [`ProbeBatchProgress`] reporting.
     pub fn with_events(mut self, events: EventBus) -> Self {
         self.events = Some(events);
         self
     }
 
-    /// Override the per-probe timeout (default: 30s).
     pub fn with_per_probe_timeout(mut self, dur: Duration) -> Self {
         self.per_probe_timeout = dur;
         self
     }
 
-    /// Current per-probe timeout (for callers that need to preserve it
-    /// when rebuilding the service, e.g. `EnrichmentService::with_probe_max_concurrent`).
+    /// Rebuilders pass this back so the timeout survives a new service.
     pub fn per_probe_timeout(&self) -> Duration {
         self.per_probe_timeout
     }
 
-    /// Probe a single file. Respects the freshness guard (skips if stored
-    /// probe data is newer than the file's mtime). Returns the outcome.
-    ///
-    /// This is the per-item entry point used by the enrichment worker pool —
-    /// bulk callers should use [`probe_batch`](Self::probe_batch) for better
-    /// throughput via parallel spawn.
+    /// Probe one file, honouring the freshness guard. This is the per-item entry
+    /// point for the enrichment worker pool; bulk callers use
+    /// [`probe_batch`](Self::probe_batch) for parallel throughput.
     pub async fn probe_single(&self, input: &ProbeInput) -> ProbeOutcome {
         let cancel = self.shutdown_token();
         probe_one(
@@ -291,8 +237,8 @@ impl ProbeService {
         .await
     }
 
-    /// Attach the on-demand queue. Shared by every clone, so the executor
-    /// captured by the job registry becomes queue-aware once boot attaches it.
+    /// Shared by every clone, so the registry's executor sees the queue once boot
+    /// attaches it.
     pub fn with_queue(self, queue: QueueService) -> Self {
         let _ = self.queue.set(queue);
         self
@@ -303,23 +249,20 @@ impl ProbeService {
         self.max_concurrent
     }
 
-    /// Whether probes can be enqueued (a queue is attached).
     pub fn has_workers(&self) -> bool {
         self.queue.get().is_some()
     }
 
-    /// Begin a tracked scan-probe run: reset the per-library counters and mark
-    /// it active. **Owns the reset** — callers must not also call
-    /// [`reset_counters`](Self::reset_counters). Called by the orchestrator
-    /// when it writes `probe_status = 'running'`.
+    /// Begin a tracked scan-probe run: resets the counters and marks it active.
+    /// **Owns the reset** — callers must not also call
+    /// [`reset_counters`](Self::reset_counters).
     pub fn note_run_started(&self, library_id: &LibraryId) {
         let c = probe_counters_for(&self.counters, library_id);
         c.reset();
         c.run_active.store(true, Ordering::Relaxed);
     }
 
-    /// True while a tracked run is active and probes can drain it. The busy
-    /// gate for re-scan rejection.
+    /// True while a tracked run is active — the busy gate for re-scan rejection.
     pub fn active(&self, library_id: &LibraryId) -> bool {
         if !self.has_workers() {
             return false;
@@ -335,10 +278,9 @@ impl ProbeService {
         probe_counters_for(&self.counters, library_id).reset();
     }
 
-    /// Enqueue probe jobs for a batch of items. Returns the number of jobs
-    /// created (an item already queued/running coalesces on its dedupe key).
-    /// A full queue stops the batch — the remainder is covered by on-demand
-    /// requests or a later scan.
+    /// Enqueue one job per item, returning how many were created (an item already
+    /// queued coalesces on its dedupe key). A full queue stops the batch; the
+    /// remainder is covered by on-demand requests or a later scan.
     pub async fn enqueue_probes(&self, items: Vec<ProbeInput>) -> usize {
         let Some(queue) = self.queue.get() else {
             return 0;
@@ -391,7 +333,7 @@ impl ProbeService {
         let lid = item.library_id.clone();
         let c = probe_counters_for(&self.counters, &lid);
         if generation != c.generation.load(Ordering::Relaxed) {
-            // A new scan generation reset the counters; this job is stale.
+            // A newer scan reset the counters — this job is stale.
             return Ok(JobOutcome {
                 summary: Some("skipped — superseded by a newer scan".to_owned()),
             });
@@ -412,8 +354,7 @@ impl ProbeService {
             &cancel,
         )
         .await;
-        // A cancelled probe (shutdown / job cancel) is not a failure: the
-        // queue records the verdict and the item is retried by a later pass.
+        // A cancelled probe is not a failure: a later pass retries the item.
         if matches!(&outcome, ProbeOutcome::Cancelled) {
             return Ok(JobOutcome {
                 summary: Some("probe cancelled".to_owned()),
@@ -435,7 +376,7 @@ impl ProbeService {
                     "probe failed"
                 );
             }
-            // Handled by the early return above; kept for exhaustiveness.
+            // Unreachable (early return above); required for exhaustiveness.
             ProbeOutcome::Cancelled => {}
         }
 
@@ -472,16 +413,10 @@ impl ProbeService {
         }
     }
 
-    /// Probe a batch of items in parallel, skipping those whose stored probe
-    /// data is newer than the file's mtime (probe-if-missing guard).
-    ///
-    /// All items in the batch must belong to the same library — the published
-    /// [`ProbeBatchProgress`] events report the batch's `library_id` (taken
-    /// from the first input). `enrich_library` satisfies this by construction.
-    ///
-    /// Returns a report aggregated across all tasks. Individual probe or store
-    /// failures are counted but never propagated — probing is best-effort
-    /// derived data.
+    /// Probe a batch in parallel, skipping items whose stored probe data is newer
+    /// than the file's mtime. All items must belong to one library: progress
+    /// events report the first input's `library_id`. Failures are counted, never
+    /// propagated.
     pub async fn probe_batch(&self, items: &[ProbeInput]) -> ProbeBatchReport {
         if items.is_empty() {
             return ProbeBatchReport::default();
@@ -516,8 +451,7 @@ impl ProbeService {
 
         let mut report = ProbeBatchReport::default();
 
-        // Progress publishing: dynamic interval — per-item for small
-        // batches, throttled for larger ones.
+        // Per-item progress for small batches, throttled for larger ones.
         let mut done = 0usize;
 
         for (input, handle) in items.iter().zip(handles) {
@@ -534,11 +468,10 @@ impl ProbeService {
                     );
                     report.failures.push(f);
                 }
-                // Shutdown stopped this probe; the pass is ending anyway, so
-                // the item is neither probed nor failed.
+                // Shutdown stopped this probe: neither probed nor failed.
                 Ok(ProbeOutcome::Cancelled) => {}
                 Err(_) => {
-                    // Probe task panicked — report it with the input's identity.
+                    // Report the panic with the input's identity.
                     report.failed += 1;
                     tracing::warn!(
                         item_id = %input.item_id,
@@ -573,17 +506,12 @@ impl ProbeService {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
-
 /// Outcome of a single probe attempt.
 pub enum ProbeOutcome {
     Probed,
     AlreadyFresh,
     Failed(ProbeFailure),
-    /// Shutdown or a job cancel stopped the probe. Not a failure: the item is
-    /// retried by a later pass.
+    /// Shutdown or a job cancel stopped the probe; a later pass retries it.
     Cancelled,
 }
 
@@ -596,8 +524,7 @@ async fn probe_one(
     write_actor: &WriteActorHandle,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> ProbeOutcome {
-    // Freshness guard — skip if the stored probe row is newer than the file's
-    // mtime, meaning the file hasn't changed since it was last probed.
+    // The file hasn't changed since it was last probed — skip.
     if let Ok(Some(existing)) =
         models::technical_info::find_optional_by_media_item_id(pool, input.item_id.clone()).await
         && input.mtime <= existing.updated_at
@@ -605,9 +532,8 @@ async fn probe_one(
         return ProbeOutcome::AlreadyFresh;
     }
 
-    // The runner enforces `per_timeout` itself so it can stop and reap its
-    // child; this outer bound is a safety net for an injected runner that
-    // ignores the hint, and leaves room for the bounded stop.
+    // The runner enforces `per_timeout` itself so it can reap its child; this
+    // outer bound is a net for an injected runner that ignores the hint.
     let budget =
         per_timeout.saturating_add(mariner_media::process::DEFAULT_STOP_POLICY.worst_case());
     let probe_result = match tokio::time::timeout(
@@ -619,9 +545,8 @@ async fn probe_one(
         Ok(result) => result,
         Err(_) => Err(mariner_media::probe::ProbeError::TimedOut(per_timeout)),
     };
-    // ffprobe read the file (header/partial pass); drop its pages so a
-    // full-library probe pass doesn't leave file-backed cache behind in the
-    // cgroup (cgroup memory accounting counts it; see util::drop_file_page_cache).
+    // ffprobe leaves file-backed pages that cgroup memory accounting counts —
+    // drop them so a full-library pass doesn't inflate resident memory.
     mariner_media::util::drop_file_page_cache(Path::new(&input.path));
 
     match probe_result {
@@ -666,11 +591,9 @@ async fn probe_one(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Test doubles (shared with enrichment tests via pub(crate))
-// ---------------------------------------------------------------------------
-
-/// Probe runner that always succeeds with fixed technical data.
+/// Probe runners shared with enrichment tests via `pub(crate)`.
+///
+/// Always succeeds with fixed technical data.
 #[cfg(test)]
 pub(crate) struct OkProbeRunner {
     pub calls: std::sync::atomic::AtomicUsize,
@@ -728,10 +651,6 @@ impl ProbeRunner for FailingProbeRunner {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -745,8 +664,6 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
     use tempfile::TempDir;
-
-    // ---- helpers ----
 
     async fn setup_item(
         handle: &mariner_db::write_actor::WriteActorHandle,
@@ -793,8 +710,6 @@ mod tests {
 
         (lib.id, item)
     }
-
-    // ---- tests ----
 
     #[tokio::test]
     async fn empty_batch_returns_zeros() {
@@ -854,7 +769,6 @@ mod tests {
                 calls: AtomicUsize::new(0),
             }));
 
-        // First run: probe succeeds.
         let first = svc
             .probe_batch(&[ProbeInput {
                 library_id: lib_id.clone(),
@@ -865,7 +779,7 @@ mod tests {
             .await;
         assert_eq!(first.probed, 1);
 
-        // Second run: mtime unchanged — freshness guard skips.
+        // mtime unchanged — the freshness guard skips it.
         let second = svc
             .probe_batch(&[ProbeInput {
                 library_id: lib_id,
@@ -884,7 +798,7 @@ mod tests {
         use crate::events::{EventSubscriber, ProbeBatchProgress};
         use std::sync::Mutex;
 
-        // Recording subscriber: captures the final ProbeBatchProgress.
+        // Captures the final `ProbeBatchProgress`.
         #[derive(Clone)]
         struct Capture {
             last: Arc<Mutex<Option<ProbeBatchProgress>>>,
@@ -958,7 +872,6 @@ mod tests {
                 calls: AtomicUsize::new(0),
             }));
 
-        // First run: probe succeeds.
         svc.probe_batch(&[ProbeInput {
             library_id: lib_id.clone(),
             item_id: item.id.clone(),
@@ -970,7 +883,7 @@ mod tests {
         // Sleep so the new mtime is unambiguously later than the probe row.
         tokio::time::sleep(Duration::from_secs(2)).await;
 
-        // Touch the file and bump the DB mtime so the probe row is stale.
+        // Touch the file and bump the DB mtime so the probe row goes stale.
         std::fs::write(dir.path().join("movie.mkv"), b"changed").expect("touch");
         let new_meta = std::fs::metadata(dir.path().join("movie.mkv")).expect("meta");
         let new_mtime = new_meta
@@ -995,7 +908,6 @@ mod tests {
         .await
         .expect("update mtime");
 
-        // Second run: stale — ffprobe re-runs.
         let second = svc
             .probe_batch(&[ProbeInput {
                 library_id: lib_id,
@@ -1054,10 +966,10 @@ mod tests {
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
-        // Item A: will be probed (no prior data).
+        // A has no prior data and will be probed.
         let (lib_a, item_a) = setup_item(&handle, &dir, "a.mkv").await;
 
-        // Item B: probe it once so it's fresh, then include it.
+        // B is probed once first, so it comes back fresh.
         let (lib_b, item_b) = setup_item(&handle, &dir, "b.mkv").await;
         let svc = ProbeService::new_for_test(pool.clone(), 2, handle.clone())
             .await
@@ -1072,13 +984,12 @@ mod tests {
         }])
         .await;
 
-        // Item C: will fail (use FailingProbeRunner).
+        // C goes through the failing runner.
         let (lib_c, item_c) = setup_item(&handle, &dir, "c.mkv").await;
         let failing_svc = ProbeService::new_for_test(pool.clone(), 1, handle)
             .await
             .with_runner(Arc::new(FailingProbeRunner));
 
-        // Probe A + B with the real runner.
         let report_ab = svc
             .probe_batch(&[
                 ProbeInput {
@@ -1099,7 +1010,6 @@ mod tests {
         assert_eq!(report_ab.already_fresh, 1);
         assert_eq!(report_ab.failed, 0);
 
-        // Probe C with the failing runner.
         let report_c = failing_svc
             .probe_batch(&[ProbeInput {
                 library_id: lib_c,
@@ -1121,7 +1031,7 @@ mod tests {
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
-        // Create 4 items — each probe sleeps 100ms.
+        // 4 items, each probe sleeping 100ms.
         struct SlowProbeRunner;
         #[async_trait::async_trait]
         impl ProbeRunner for SlowProbeRunner {
@@ -1151,7 +1061,7 @@ mod tests {
             });
         }
 
-        // Serial: concurrency 1, 4 × 100ms ≈ 400ms.
+        // Concurrency 1: 4 × 100ms ≈ 400ms.
         let serial_svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
             .await
             .with_runner(Arc::new(SlowProbeRunner));
@@ -1164,7 +1074,7 @@ mod tests {
             serial_dur
         );
 
-        // Parallel: concurrency 4, 1 × 100ms ≈ 100ms.
+        // Concurrency 4: 1 × 100ms ≈ 100ms.
         let parallel_svc = ProbeService::new_for_test(pool.clone(), 4, handle)
             .await
             .with_runner(Arc::new(SlowProbeRunner));
@@ -1184,8 +1094,7 @@ mod tests {
         );
     }
 
-    /// Wire the real `probe` descriptor into a started queue; every service
-    /// clone shares the queue slot.
+    /// Wire the real `probe` job into a started queue (clones share the slot).
     async fn with_queue(
         db: &crate::test_support::TestDb,
         svc: ProbeService,
@@ -1225,8 +1134,7 @@ mod tests {
         }
     }
 
-    /// A tracked run completes: the libraries row lands on 'done' with the
-    /// final probe counters (success path).
+    /// A tracked run lands on 'done' with its final probe counters.
     #[tokio::test]
     async fn queue_stamps_probe_done_after_run() {
         let db = test_support::test_db().await;
@@ -1242,8 +1150,8 @@ mod tests {
             }));
         let (svc, _queue) = with_queue(&db, svc).await;
 
-        // The orchestrator's exact sequence: note_run_started → 'running'
-        // write (with the enqueue-snapshot item total) → enqueue.
+        // The orchestrator's sequence: note_run_started, 'running' write with the
+        // item total, then enqueue.
         svc.note_run_started(&lib_id);
         handle
             .update(
@@ -1393,8 +1301,7 @@ mod tests {
                 cancel: &tokio_util::sync::CancellationToken,
                 _timeout: Duration,
             ) -> Result<ProbedTechnicalInfo, ProbeError> {
-                // The service hands the runner its job token; honour it so a
-                // cancel unwinds instead of burning the shutdown grace.
+                // Honour the job token so a cancel unwinds promptly.
                 tokio::select! {
                     _ = cancel.cancelled() => Err(ProbeError::Cancelled),
                     result = self.probe(path) => result,
@@ -1455,8 +1362,7 @@ mod tests {
         });
         let _svc = svc.with_queue(queue.clone());
 
-        // Simulate a process that died mid-probe: insert the queue row and
-        // claim it (status running) before the queue starts.
+        // Simulate a crash mid-probe: claim the row before the queue starts.
         let now = test_support::now_secs();
         let job = job_repo::insert(
             &db.handle,
@@ -1496,9 +1402,8 @@ mod tests {
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        // The row can be written before the queue finalizes the job status;
-        // poll for the terminal status rather than assuming the two are
-        // synchronous.
+        // The row can land before the job status finalizes, so poll for the
+        // terminal status instead of assuming the two are synchronous.
         let recovered = loop {
             let row = queue.get(&job.id).await.expect("job row");
             if row.status == crate::JobStatus::Succeeded {

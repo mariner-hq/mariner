@@ -1,8 +1,7 @@
 //! `download_transcode` job handler: materialize one prepared copy.
 //!
-//! Writes to `{id}.part.{ext}` and renames on success, so a partial artifact is
-//! never servable. Cancellation/failure paths unlink the temp file when they
-//! can; a process kill is covered by the retention sweep in `cleanup_expired`.
+//! Writes `{id}.part.{ext}` and renames on success, so a partial artifact is
+//! never servable. A process kill is covered by the retention sweep.
 
 use super::{DownloadService, DownloadStatus};
 use crate::ProgressUnit;
@@ -21,11 +20,9 @@ use std::path::PathBuf;
 use tokio::sync::mpsc;
 
 impl DownloadService {
-    /// Execute one prepared copy. Returns the job outcome on success.
-    ///
-    /// Every exit that ends the preparation for good publishes an owner-scoped
-    /// `download.updated` hint: `ready` at the rename, `failed`/`cancelled`
-    /// after any error, and `preparing` before the first encode tick.
+    /// Execute one prepared copy. Every final exit publishes an owner-scoped
+    /// `download.updated` hint: `ready` at the rename, `failed`/`cancelled` after
+    /// an error, `preparing` before the first encode tick.
     pub async fn run_job(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
         let job_id = ctx
             .job_id()
@@ -51,9 +48,8 @@ impl DownloadService {
             .await
             .map_err(|e| internal_error("load download row", e))?;
         if row.job_id.is_none() {
-            // A crash between enqueue and the link leaves the row unlinked;
-            // repair it before working so retention never treats it as an
-            // orphan.
+            // A crash between enqueue and the link leaves the row unlinked; repair
+            // it first so retention never treats it as an orphan.
             if let Some(wa) = self.write_actor.as_ref()
                 && download_repo::set_job_id(wa, &download_id, &job_id)
                     .await
@@ -70,8 +66,7 @@ impl DownloadService {
 
         let result = self.prepare_copy(&ctx, &download_id, &row).await;
         if let Err(error) = &result {
-            // The queue records the verdict either way; this is the owner's
-            // live hint. A cancelled run reports `cancelled`, not `failed`.
+            // The owner's live hint only — the queue records the verdict.
             let status = if ctx.cancel.is_cancelled() {
                 DownloadStatus::Cancelled
             } else {
@@ -90,7 +85,6 @@ impl DownloadService {
         result
     }
 
-    /// Materialize the prepared copy for an already-loaded row.
     async fn prepare_copy(
         &self,
         ctx: &JobContext,
@@ -102,7 +96,7 @@ impl DownloadService {
             .map_err(|e| internal_error("load media item", e))?;
         let source = PathBuf::from(&item.path);
         if !tokio::fs::try_exists(&source).await.unwrap_or(false) {
-            // The owner gets a stable reason; the path stays in the log.
+            // Stable reason to the owner; the path goes to the log only.
             tracing::warn!(
                 download_id = %download_id,
                 path = %item.path,
@@ -111,8 +105,8 @@ impl DownloadService {
             return Err(JobError::new("the source file is no longer available"));
         }
 
-        // Encode exactly what was hashed and admitted at request time. The
-        // ladder may have changed since; the row is the snapshot.
+        // Encode exactly what was hashed and admitted at request time: the row is
+        // the snapshot, even if the ladder has changed since.
         let (Some(width), Some(height), Some(video_bitrate_kbps)) = (
             u32::try_from(row.width).ok().filter(|value| *value > 0),
             u32::try_from(row.height).ok().filter(|value| *value > 0),
@@ -125,8 +119,7 @@ impl DownloadService {
                 row.width, row.height, row.video_bitrate_kbps
             )));
         };
-        // The GPU encoder resolved at boot; software is the per-codec fallback
-        // when the mechanism has no encoder for it (or the probe rejected it).
+        // The GPU encoder resolved at boot; a codec it lacks falls back to software.
         const NO_FLAGS: &[String] = &[];
         let encoder = match self.encoders.get(&row.video_codec) {
             Some(resolved) => DownloadVideoEncoder {
@@ -181,13 +174,11 @@ impl DownloadService {
                 .and_then(|info| info.duration_seconds)
                 .map(|seconds| (seconds * 1_000_000.0) as i64);
 
-        // The queue's cancel token is the job's stop signal; the media layer
-        // hands it to the ffmpeg runner so a shutdown/cancel stops the child
-        // with a bounded SIGTERM→SIGKILL and a bounded reap.
+        // The job's stop signal: the media layer hands it to ffmpeg, which stops
+        // the child with a bounded SIGTERM→SIGKILL and reaps it.
         let cancel = ctx.cancel.cancellation_token();
         let mut used_hardware = encoder.hardware;
-        // The job is running now: flip the owner's view from queued/waiting to
-        // preparing without waiting for the first ffmpeg tick.
+        // Flip the owner's view to preparing without waiting for the first tick.
         self.announce_state(
             &row.user_id,
             download_id,
@@ -210,11 +201,10 @@ impl DownloadService {
                 &cancel,
             )
             .await;
-        // A hardware encode that fails on a real file falls back to software
-        // once, mirroring the HLS session fallback. The boot probe already
-        // filtered codec/device mismatches; this covers per-file failures
-        // (surfaces, profiles, driver hiccups). A missing software encoder
-        // leaves the original error intact.
+        // A hardware encode that fails on a real file retries in software once. The
+        // boot probe already filtered codec/device mismatches, so this covers
+        // per-file failures (surfaces, profiles, driver hiccups); with no software
+        // encoder the original error survives.
         let result = match result {
             Err(
                 error @ (TranscodeError::TranscodeFailed { .. } | TranscodeError::SpawnError(_)),
@@ -292,8 +282,8 @@ impl DownloadService {
         .await
         .map_err(|e| internal_error("record the finished artifact", e))?;
         if !linked {
-            // The row was deleted (or expired) while the encode ran; nothing
-            // references this artifact, so do not leave it behind.
+            // The row was deleted or expired during the encode — don't leave the
+            // artifact behind.
             let _ = tokio::fs::remove_file(&output).await;
             return Err(JobError::new(
                 "the download row was removed while preparing",
@@ -322,9 +312,7 @@ impl DownloadService {
 
 impl DownloadService {
     /// One transcode attempt, bridging `-progress` into the job reporter.
-    // One attempt's full context (source, temp target, rendition snapshot,
-    // optional burn-in, duration, cancel token) — a parameter object here
-    // would only wrap the same fields.
+    // A parameter object would only wrap these same fields.
     #[allow(clippy::too_many_arguments)]
     async fn transcode_attempt(
         &self,
@@ -340,9 +328,8 @@ impl DownloadService {
     ) -> Result<i64, TranscodeError> {
         let (progress_tx, mut progress_rx) = mpsc::channel::<TranscodeProgress>(8);
         let reporter = progress.clone();
-        // The live hint rides the same ticks that feed the persisted progress.
-        // It is coalesced to the queue's 1/s write cadence, never a second
-        // high-frequency source.
+        // The live hint rides the progress ticks, coalesced to 1/s so it never
+        // adds a second high-frequency source.
         let events = self.clone();
         let owner = owner.clone();
         let download_id = download_id.clone();
@@ -355,8 +342,7 @@ impl DownloadService {
                         done: tick.out_time_us,
                         total: total_us,
                         unit: ProgressUnit::Microseconds,
-                        // Media microseconds per wall-clock second: a
-                        // realtime multiplier (`2.5x`) in progress units.
+                        // Media µs per wall-clock second — a realtime multiplier.
                         rate,
                     })
                     .await;
@@ -391,8 +377,8 @@ impl DownloadService {
             threads,
             cancel,
             |tick| {
-                // Dropping a tick under backpressure is fine; the next one
-                // arrives in a few hundred milliseconds.
+                // Dropping a tick under backpressure is fine — the next one is
+                // a few hundred milliseconds away.
                 let _ = progress_tx.try_send(tick);
             },
         )
@@ -417,20 +403,15 @@ pub(super) fn effective_threads(configured: u32) -> u32 {
 /// Owner-visible reason for an internal preparation failure.
 const PREPARE_FAILED: &str = "the copy could not be prepared";
 
-/// Log an internal failure and return an opaque error.
-///
 /// `jobs.error` is copied into `DownloadResponse.error`, so it must never carry
-/// database text or filesystem paths. Those go to the log only.
+/// database text or filesystem paths — those go to the log only.
 fn internal_error(step: &'static str, error: impl std::fmt::Display) -> JobError {
     tracing::warn!(step, error = %error, "download: prepared-copy failure");
     JobError::new(PREPARE_FAILED)
 }
 
-/// Map an ffmpeg failure to a **user-facing** reason.
-///
-/// `jobs.error` is returned to the download's owner (and rendered in the UI),
-/// so it must not carry absolute server paths or encoder diagnostics. The
-/// detailed stderr goes to the log (and remains visible to operators there).
+/// `jobs.error` is rendered in the UI for the owner, so it must not carry server
+/// paths or encoder diagnostics; the detailed stderr goes to the log.
 fn map_transcode_error(error: TranscodeError) -> String {
     match error {
         TranscodeError::TranscoderNotFound(binary) => {
@@ -446,13 +427,11 @@ fn map_transcode_error(error: TranscodeError) -> String {
             "the copy could not be prepared".to_owned()
         }
         TranscodeError::Cancelled => {
-            // Shutdown or an explicit cancel: the queue records the verdict,
-            // so this text is only a placeholder for the row.
+            // The queue records the verdict; this text is a row placeholder.
             tracing::info!("download: copy cancelled");
             "the copy was cancelled".to_owned()
         }
-        // `TranscodeError` is `#[non_exhaustive]`; treat a future failure
-        // variant like any other preparation failure.
+        // `#[non_exhaustive]`: a future variant is just another failure.
         other => {
             tracing::warn!(error = %other, "download: unrecognized transcode failure");
             "the copy could not be prepared".to_owned()

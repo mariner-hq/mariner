@@ -11,19 +11,14 @@ struct DiscoveredSidecar {
 }
 
 impl SubtitleService {
-    /// List every discoverable subtitle track for a media item.
+    /// List the tracks for an item, running discovery (ffprobe plus a sidecar
+    /// scan) on the first request and reading the persisted rows after that. An
+    /// embedded discovery failure degrades to sidecar-only (warned, not failed)
+    /// because the file may be unprobeable while its sidecars still serve.
     ///
-    /// On the first request for an item this runs discovery (ffprobe for
-    /// embedded streams + a directory scan for sidecars) and persists the
-    /// rows; later requests read the cached rows. A discovery failure for
-    /// embedded streams degrades to sidecar-only (warned, not failed) — the
-    /// file may be unprobeable while its sidecars are still servable.
-    ///
-    /// Rejects items that are not found or marked missing by the scanner. A
-    /// `restriction` reports restricted items as not found. `viewer`/`is_admin`
-    /// enforce the grants model: an ungranted standard user gets the
-    /// same 404 as a missing item (`viewer` is `None` for guest share tokens,
-    /// which are authorized by their token scope).
+    /// A missing item, an ungranted one and a restricted one all surface as not
+    /// found; `viewer` is `None` for guest share tokens, which their token scope
+    /// already authorizes.
     pub async fn list(
         &self,
         item_id: ItemId,
@@ -34,12 +29,10 @@ impl SubtitleService {
             .authorize_present_item(&item_id, restriction, viewer)
             .await?;
 
-        // Serialize first-request discovery per item (see
-        // `acquire_discovery_lock`). Without this, concurrent list calls for
-        // an undiscovered item would all see "no rows" below and each spawn
-        // its own ffprobe + sidecar scan. `INSERT OR IGNORE` would dedupe
-        // the rows, but the subprocess work — the expensive part — must run
-        // exactly once. Already-discovered items pass through uncontended.
+        // Serialize first-request discovery: without the lock, concurrent list
+        // calls for an undiscovered item all see "no rows" and each spawn its own
+        // ffprobe. `INSERT OR IGNORE` dedupes rows, but the expensive subprocess
+        // work must run exactly once. Discovered items pass uncontended.
         let _discovery = self.acquire_discovery_lock(item_id.clone()).await;
 
         let existing = subtitle::find_by_media_item_id(&self.pool, item_id.clone()).await?;
@@ -57,9 +50,8 @@ impl SubtitleService {
         .map_err(SubtitleServiceError::from)?
         .is_some();
 
-        // Embedded tracks are owned by the probe write path (unified table).
-        // Fall back to the injected runner only when the item has not been
-        // probed and no embedded rows exist yet (tests / probe disabled).
+        // Embedded tracks are owned by the probe write path; use the injected
+        // runner only when the item is unprobed and has no embedded rows yet.
         let mut embedded = Vec::new();
         if !probed && !has_embedded {
             if let Some(probe) = &self.probe {
@@ -161,12 +153,9 @@ impl SubtitleService {
         Ok(rows)
     }
 
-    /// Scan the media file's parent directory for sidecar subtitle files
-    /// matching the media filename (exact stem or a language-suffixed stem).
-    ///
-    /// Unreadable directories and unreadable entries degrade to "no
-    /// sidecars" (warned, never failed) — a sidecar scan must not break the
-    /// whole listing.
+    /// Sidecars match the media filename by exact or language-suffixed stem.
+    /// Unreadable directories and entries degrade to "no sidecars" (warned, never
+    /// failed) — a sidecar scan must not break the listing.
     async fn discover_sidecars(media_path: &Path) -> Vec<DiscoveredSidecar> {
         let Some(dir) = media_path.parent() else {
             tracing::warn!(path = %media_path.display(), "media file has no parent directory — skipping sidecar discovery");
@@ -224,19 +213,12 @@ impl SubtitleService {
         out
     }
 
-    /// Acquire the per-item discovery lock for `item_id`.
+    /// The outer std `Mutex` guards the map and is never held across an await;
+    /// the inner tokio lock is held across the whole discovery and insert. A
+    /// poisoned outer lock is recovered rather than panicking.
     ///
-    /// Entry-locking scheme: the outer std `Mutex` guards a `HashMap` of
-    /// per-item tokio `Mutex`es. The outer lock is held only for the
-    /// lookup/insert — never across an await — then the inner tokio lock is
-    /// held across the whole discovery + insert. A poisoned outer lock is
-    /// recovered via `into_inner` rather than panicking (no panics outside
-    /// tests).
-    ///
-    /// Entries are never pruned: bounded by the number of items ever listed
-    /// (one small mutex per item — acceptable for a home server), and
-    /// pruning would reintroduce a remove-vs-new-entry race where a fresh
-    /// caller could create a second lock while a discovery is in flight.
+    /// Entries are never pruned — pruning would let a fresh caller create a second
+    /// lock while a discovery is in flight.
     async fn acquire_discovery_lock(&self, item_id: ItemId) -> tokio::sync::OwnedMutexGuard<()> {
         let lock = {
             let mut map = self
