@@ -12,7 +12,7 @@ import {
 } from "@/features/player/lib/direct-play";
 import { finishAction } from "@/features/player/lib/finish-routing";
 import { INITIAL_MEDIA, mediaReducer } from "@/features/player/lib/media-reducer";
-import { SESSION_KEEPALIVE_MS, HLS_END_RUNWAY_S } from "@/features/player/lib/player-constants";
+import { SESSION_KEEPALIVE_MS, HLS_END_RUNWAY_S, PROBE_DECISION_GRACE_MS } from "@/features/player/lib/player-constants";
 import { PARTY_SEEK_HOLD_MS } from "@/features/party/lib/party-constants";
 
 import {
@@ -109,6 +109,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     itemLoading,
     technicalInfo,
     technicalInfoError,
+    refetchTechnicalInfo,
     hlsSession,
     hlsLoading,
     hlsError,
@@ -486,6 +487,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (summary === null) return; // probe still running
     setPlayback(explainPlaybackMode(videoRef.current, summary));
   }, [activeItemId, mode, technicalInfo, technicalInfoError, partyActive]);
+
+  /* ---- A null summary must not strand playback: the probe may be slow, and
+     an unprobeable file never reports one at all. After the grace period,
+     transcode (always available) unless a decision already landed, and
+     refetch once so a replay or the detail page sees a finished probe. ---- */
+  useEffect(() => {
+    if (!activeItemId) return;
+    const timer = setTimeout(() => {
+      if (modeRef.current !== null) return;
+      setPlayback({ mode: "hls", reason: "probe_unavailable" });
+      void refetchTechnicalInfo();
+    }, PROBE_DECISION_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [activeItemId, refetchTechnicalInfo]);
 
   /* ---- Resume decision: honour the profile's resume_behaviour. `ask` (the
      default) shows the dialog before playback starts, so the server transcodes

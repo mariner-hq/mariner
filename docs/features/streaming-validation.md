@@ -74,13 +74,12 @@ unprobeable. Two causes, in general:
   `moov` atom** (an interrupted download that wrote `mdat` but never
   finalized the index — unplayable by any player, not a Mariner gap).
 
-**Web player behavior (known limitation):** the server's
-`can_direct_play(None)=true` fallback is unreachable from the web UI — a null
-technical summary leaves the player's playback mode undecided ("probe still
-running") with no refetch or timeout, showing a spinner instead of falling
-back. The on-demand probe enqueued by the technical-info endpoint only helps
-the *next* request. The intended fix is a short grace period followed by an
-HLS fallback plus one refetch.
+**Web player behavior (fixed in v0.1.1):** a null technical summary used to
+leave the playback mode undecided ("probe still running") with no refetch or
+timeout, so the player showed a spinner instead of falling back. The player now
+waits a short grace period, then streams via HLS and refetches the probe once.
+The server's `can_direct_play(None)=true` fallback is no longer relied on by
+the web UI.
 
 ## Container-vs-extension mismatches
 
@@ -98,8 +97,9 @@ tables cannot see these; probe-based classification can.
   populated, incl. 10 previously-unprobed 10-bit HEVC files now gated; the
   reference library's unknowns dropped to 5 (all unprobeable).
 - **Remux-whitelist extension to ac3/eac3** (~90 items in a typical library →
-  zero-CPU remux) and the **player fallback for null-summary items** (HLS
-  after a short grace + one refetch) remain the candidate improvements.
+  zero-CPU remux) remains a candidate improvement, but it needs per-client
+  capability gating: Chrome's MSE has no AC-3 decoder, so a blanket whitelist
+  would trade a transcode for silence.
 - **Real-device coverage** is now recordable: see the
   [device & client matrix](device-matrix.md) and its
   `scripts/record-device-result.sh` helper. No cell has been run yet; the

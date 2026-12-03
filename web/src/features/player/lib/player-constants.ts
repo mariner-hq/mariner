@@ -29,6 +29,13 @@ export const SEEK_EDGE_SLACK_S = 30;
  */
 export const HLS_END_RUNWAY_S = 1;
 
+/** How long the playback-mode decision waits for the probe before falling
+ *  back to HLS. A null summary means the probe is still running (or the file
+ *  is unprobeable); waiting forever leaves the player spinning, so transcode
+ *  after this grace and refetch the probe for the next decision. Long enough
+ *  for a slow disk, short enough that a stuck probe never looks hung. */
+export const PROBE_DECISION_GRACE_MS = 6_000;
+
 /** A manual quality switch waits up to this long for the target tier's
  *  segment at the current position before switching anyway (best effort —
  *  the current quality keeps playing meanwhile). */

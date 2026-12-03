@@ -1,6 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, act } from "@testing-library/react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -11,6 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { PlayerPage } from "@/features/player/PlayerPage";
 import { PlayerProvider } from "@/features/player/PlayerProvider";
+import { PROBE_DECISION_GRACE_MS } from "@/features/player/lib/player-constants";
 import { renderWithProvider } from "@/test/render-page";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -198,6 +199,10 @@ describe("PlayerPage", () => {
     hlsMockRef.current = null;
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("renders the video element and streams the HLS session", async () => {
@@ -548,5 +553,25 @@ describe("PlayerPage", () => {
     fireEvent(videoEl(), new Event("play"));
     fireEvent.click(videoEl());
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
+  });
+
+  it("falls back to HLS when the probe never reports a summary", async () => {
+    vi.useFakeTimers();
+    const api = setupMocks();
+    api("items.technical_info.get").mockResolvedValue({
+      data: { audio_tracks: [], subtitle_tracks: [], summary: null },
+      error: undefined,
+    });
+    renderPlayerPage();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PROBE_DECISION_GRACE_MS - 1);
+    });
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(api("streaming.items.hls.get")).toHaveBeenCalled();
   });
 });

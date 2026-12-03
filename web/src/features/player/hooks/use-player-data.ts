@@ -208,6 +208,7 @@ export function usePlayerData(
   const {
     data: technicalInfo,
     isError: technicalInfoError,
+    refetch: refetchTechnicalInfo,
   } = useTechnicalInfo(activeItemId);
   const {
     data: hlsSessionData,
@@ -278,6 +279,7 @@ export function usePlayerData(
     itemLoading,
     technicalInfo,
     technicalInfoError,
+    refetchTechnicalInfo,
     hlsSession,
     hlsLoading,
     hlsError,
