@@ -5,24 +5,19 @@ import { usePopover } from "@/lib/use-popover";
 import { cn } from "@/lib/utils";
 
 export interface PopoverProps {
-  /** Rendered as a button that toggles the popover. */
   trigger: ReactNode;
-  /** Popover content. */
   children: ReactNode;
-  /** Accessible name for the trigger button and the dialog region. */
+  /** Accessible name for both the trigger button and the dialog region. */
   label: string;
   align?: "left" | "right";
   className?: string;
   contentClassName?: string;
 }
 
-/** Lets content close the popover (e.g. a "view all" link navigating away). */
 const PopoverCloseContext = createContext<{ close: () => void } | null>(null);
 
-/** Non-menu popover for rich content (the activity bell): focus moves into
- *  the panel on open, Escape closes and returns focus to the trigger, Tab
- *  moves through the content naturally, and outside clicks close. Unlike
- *  DropdownMenu, the content is not restricted to menuitems. */
+/** Rich-content popover: focus moves into the panel on open, Escape closes and
+ *  returns focus to the trigger, and outside clicks close. */
 export function Popover({ trigger, children, label, align = "right", className, contentClassName }: PopoverProps) {
   const { open, toggle, close, rootRef, triggerRef } = usePopover();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -66,7 +61,6 @@ export function Popover({ trigger, children, label, align = "right", className, 
   );
 }
 
-/** Close the enclosing popover (used by content that navigates away). */
 export function usePopoverClose() {
   return useContext(PopoverCloseContext);
 }

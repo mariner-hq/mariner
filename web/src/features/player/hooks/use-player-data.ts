@@ -9,27 +9,18 @@ import type { PlaybackMode } from "@/features/player/lib/direct-play";
 import { itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
 import { useTechnicalInfo } from "@/hooks/use-items";
 
-/* ------------------------------------------------------------------ */
-/*  Player data-fetching hooks */
-/* ------------------------------------------------------------------ */
+/** Per-item data fetches (session, subtitles, trickplay, up-next, playback state);
+ *  split out so the provider owns the playback lifecycle, not the fetching. */
 
-/** The player's per-item data fetches — session minting, subtitle tracks,
- *  trickplay manifests, up-next and playback state. Split out of the provider
- *   so the provider owns the playback
- *  lifecycle, not the fetching. */
-
-/** Every player query is session-scoped: the player owns its session state,
- *  so tab refocus must not refetch (a refetch is pure waste at best, and for
- *  the HLS session it re-minted and seeked playback back — the bug this
- *  rule exists for). Spread into every query below. */
+/** Session-scoped: the player owns its session state, and a tab-refocus refetch
+ *  re-minted the HLS session and seeked playback back to the start. */
 const SESSION_SCOPED = { refetchOnWindowFocus: false } as const;
 
 export function useHlsSession(
   itemId: string,
   startSeconds: number | null,
   mode: PlaybackMode,
-  /** Party mode mints nothing: the shared session comes from the
-   *  room transport, not a per-client `/items/{id}/hls` call. */
+  /** Party mode mints nothing: the shared session comes from the room transport. */
   partyMode = false,
 ) {
   return useQuery({
@@ -41,20 +32,14 @@ export function useHlsSession(
           client_session_id: clientSessionId(),
         }),
       ),
-    // Sessions expire server-side — reopening the player must re-mint one.
-    // Direct play mints nothing: only run the query in HLS mode once the
-    // playback mode has been decided.
+    // Sessions expire server-side, so reopening the player must re-mint; run only
+    // in HLS mode, once the playback mode has been decided.
     enabled: itemId.length > 0 && startSeconds !== null && mode === "hls" && !partyMode,
     staleTime: 0,
-    // A session is a LIVE server resource: refocusing the tab must NOT
-    // re-mint it. The default refetchOnWindowFocus would fetch a new session
-    // on every return to the tab, re-attaching the video at the session start
-    // and seeking playback back to the resume/seek target.
     ...SESSION_SCOPED,
-    // A 503 means the transcode slot is momentarily held by another session
-    // (e.g. another tab under the concurrency cap) — the server frees it
-    // when that session ends, so wait it out instead of surfacing the
-    // failure overlay. Other errors keep the single retry.
+    // A 503 means another session holds the transcode slot (e.g. a tab at the cap)
+    // and frees it when done, so wait it out rather than surfacing the failure
+    // overlay; other errors keep the single retry.
     retry: (failureCount, error) =>
       isApiError(error) && error.code === "service_unavailable" ? failureCount < 5 : failureCount < 1,
     retryDelay: (attempt) => 1_000 + attempt * 1_500,
@@ -77,12 +62,9 @@ export function useTrickplayManifest(itemId: string) {
     queryKey: playerKeys.trickplay(itemId),
     queryFn: async () => assertOk(await client.items.trickplay.get(itemId)),
     enabled: itemId.length > 0,
-    // A 404 kicks off on-demand generation server-side (~10s on hardware
-    // decode). Poll every 5 seconds (12 attempts ≈ 1 minute of coverage) so
-    // the preview appears DURING the first watch — generation is item-aware
-    // and runs even while this item plays, and per-item dedup makes each
-    // extra 404 a cheap no-op (never a duplicate full-file decode). Then give
-    // up quietly (slow/software-decode boxes); the preview simply hides.
+    // A 404 kicks off on-demand generation (~10s on hardware decode), so poll every
+    // 5s for ~1 minute so the preview can appear during the first watch; per-item
+    // dedup keeps the extra 404s cheap. Then give up quietly.
     staleTime: 5 * 60_000,
     retry: 12,
     retryDelay: 5_000,
@@ -90,26 +72,16 @@ export function useTrickplayManifest(itemId: string) {
   });
 }
 
-/** Skip intro/credits markers for the current item. Always 200 (possibly
- *  empty) — an error is treated as "no markers" and the pill hides quietly.
- *  Trickplay parity: the server enqueues background detection on first read
- *  (single enqueue path, D-10); while the season is unanalyzed/pending we
- *  poll every 5 s across a ~1-minute elapsed window so a first-watch pill
- *  can appear mid-episode, then give up quietly — completed/failed stop the
- *  polling. The markers query itself is otherwise 5-min stale like trickplay's
- *  manifest. */
+/** Skip intro/credits markers for the current item; errors mean "no markers" and
+ *  the pill hides. The server enqueues detection on first read, so while analysis
+ *  is pending we poll every 5s for ~1 minute, then give up quietly. */
 const MARKER_POLL_SECONDS = 5_000;
 const MARKER_POLL_ATTEMPTS = 12;
-// The elapsed-window give-up: ~1 minute of coverage, keyed by item id. (An
-// attempt counter drifted for long-lived sessions; a wall-clock window is
-// mount-independent, so re-mounting the query doesn't restart the clock.)
+// A wall-clock window, not an attempt counter, so a re-mount doesn't restart the clock.
 const MARKER_POLL_WINDOW_MS = MARKER_POLL_SECONDS * MARKER_POLL_ATTEMPTS;
 
-/** When the current item's poll window opened (Date.now()), so a long-lived
- *  player session doesn't poll forever for a season that never resolves
- *  (analysis disabled, or a permanently failed row). The window opens the
- *  first time the interval callback sees the item in a polling state, and
- *  resets when the item changes. */
+/** Item's poll-window start, so a long-lived session doesn't poll forever for a season
+ *  that never resolves; resets when the item changes. */
 let markerPoll = { itemId: "", pollStartedAt: 0 };
 
 export function useMarkers(itemId: string) {
@@ -127,11 +99,8 @@ export function useMarkers(itemId: string) {
     staleTime: 5 * 60_000,
     refetchInterval: (query) => {
       const status = query.state.data?.analysis_status;
-      // Terminal (or a failed fetch → no data) is not polling: never open the
-      // clock for it, and never schedule another poll.
+      // Terminal (or a failed fetch) never opens the clock or schedules another poll.
       if (status !== "absent" && status !== "pending") return false;
-      // First time the interval sees this item polling: open the window here
-      // so a query mounted fresh in a completed state never starts the clock.
       if (markerPoll.itemId !== itemId) {
         markerPoll = { itemId, pollStartedAt: Date.now() };
       }
@@ -153,8 +122,7 @@ export function useNextUp(itemId: string, enabled = true) {
         return null;
       }
     },
-    // Party mode never queries up-next: a party is single-item with
-    // no queue — see the PlayerShell render gate for the stale-cache case.
+    // Party mode never queries up-next — a party is single-item with no queue.
     enabled: itemId.length > 0 && enabled,
     staleTime: 60_000,
     ...SESSION_SCOPED,
@@ -174,29 +142,21 @@ export function usePlaybackState(itemId: string, enabled = true) {
     },
     enabled: itemId.length > 0 && enabled,
     staleTime: 0,
-    // The player writes its own position while open — a focus refetch would
-    // race the local saves and is pure waste. The resume decision reads this
-    // once, before playback starts.
+    // The player writes its own position while open, so a focus refetch would race
+    // the local saves; the resume decision reads this once, before playback.
     ...SESSION_SCOPED,
   });
 }
 
-/**
- * Every piece of server data the player needs, assembled in one place: the
- * item + its probe, the HLS session, subtitle tracks, trickplay, up-next
- * (+ its probe for the runtime), the saved playback position, the season
- * metadata, and the position-save mutation. Split out of the provider
- *  so the provider owns the playback lifecycle, not the fetching.
- */
+/** Every piece of server data the player needs; the provider owns the playback
+ *  lifecycle, not the fetching. */
 export function usePlayerData(
   activeItemId: string,
   startSeconds: number | null,
   mode: PlaybackMode,
-  /** Party mode: the minted HLS session is shadowed (the party's shared
-   *  session drives attach); `hlsError`/`hlsLoading` stay false so the
-   *  party's own loading/error states own the chrome. The up-next fetch is
-   *  disabled too — a party has no queue, so no member is ever offered a
-   *  solo advance to the next episode. */
+  /** Party mode: the shared session drives attach, so the minted session is
+   *  shadowed and `hlsError`/`hlsLoading` stay false; up-next is disabled too
+   *  (a party has no queue, so no member is offered a solo advance). */
   partyMode = false,
 ) {
   const { data: item, isLoading: itemLoading } = useQuery({
@@ -216,38 +176,31 @@ export function usePlayerData(
     isFetching: hlsFetching,
     refetch: refetchHls,
   } = useHlsSession(activeItemId, startSeconds, mode, partyMode);
-  // Party mode mints nothing — the shared session comes from the room
-  // transport (shadow the stale solo row; its cleanup effect still ends any
-  // real solo session when the mint is dropped).
+  // Party mode mints nothing — shadow the stale solo row (its cleanup effect
+  // still ends any real solo session when the mint is dropped).
   //
-  // A session refetch (re-entry re-mint, error retry) is a re-mint in
-  // flight: attaching to the still-cached PREVIOUS session would poll a
-  // master.m3u8 whose server-side session may already be gone. Shadow it
-  // until the fresh session lands so attach runs once, against the new id.
+  // A session refetch (re-entry re-mint, error retry) is a re-mint in flight:
+  // attaching to the still-cached PREVIOUS session would poll a master.m3u8 whose
+  // server-side session may already be gone, so shadow it until the new id lands.
   const hlsSession = partyMode || hlsFetching ? undefined : hlsSessionData;
   const { data: subtitleTracks } = useSubtitleTracks(activeItemId);
   const { data: trickplay } = useTrickplayManifest(activeItemId);
   const { data: markers } = useMarkers(activeItemId);
   const chapters = useMemo(() => selectChapters(markers ?? null), [markers]);
   const { data: nextUp, isFetched: nextUpFetched } = useNextUp(activeItemId, !partyMode);
-  // The up-next card's runtime comes from the probe, not the metadata value
-  // (the app-wide rule) — fetched here (: chrome receives data via
-  // the context, it doesn't fetch it itself).
+  // The up-next card's runtime comes from the probe, not the metadata value.
   const { data: nextUpTechnical } = useTechnicalInfo(nextUp?.id ?? "");
   const nextUpDurationMinutes =
     nextUpTechnical?.summary?.duration_seconds != null
       ? Math.round(nextUpTechnical.summary.duration_seconds / 60)
       : undefined;
-  // Party mode never offers the resume dialog (the shared session decides
-  // the window) — skip the fetch entirely, like the HLS/next-up gates
-  // (gauntlet L10): one wasted GET + row write-read per party entry.
+  // Party mode never offers the resume dialog (the shared session decides the window).
   const { data: playbackState, isLoading: playbackStateLoading } = usePlaybackState(
     activeItemId,
     !partyMode,
   );
 
-  // Season number for the current item's episode label (TV only). The item
-  // response carries season_id, never the number — one cached fetch.
+  // The item response carries season_id, never the number — one cached fetch.
   const seasonId = item?.season_id ?? "";
   const { data: season } = useQuery({
     queryKey: showKeys.seasonDetail(seasonId),

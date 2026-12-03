@@ -80,10 +80,8 @@ describe("AdminScheduledTasksPage", () => {
     renderPage();
 
     expect(await screen.findByRole("heading", { name: strings.admin.tasks.title })).toBeInTheDocument();
-    // Kind label resolved from the registry, not the raw token.
     expect(screen.getByText("Library scan")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.tasks.intervalEvery(3600))).toBeInTheDocument();
-    // The scan subject is rendered as the library's name, not its opaque id.
     expect(screen.getByText("Movies")).toBeInTheDocument();
   });
 
@@ -110,17 +108,13 @@ describe("AdminScheduledTasksPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: strings.admin.tasks.create }));
     const dialog = await screen.findByRole("dialog", { name: strings.admin.tasks.createTitle });
 
-    // Frequency is visibly labelled and defaults to the kind's schedule.
     const repeats = within(dialog).getByLabelText(strings.admin.tasks.repeats);
     expect(repeats).toHaveValue("daily");
 
-    // Daily → one native time input (not two unexplained number boxes).
     expect(dialog.querySelector('input[type="time"]')).toBeInTheDocument();
     expect(within(dialog).getByLabelText(strings.admin.tasks.atTime)).toBeInTheDocument();
-    // The UTC caveat is shown.
     expect(within(dialog).getByText(strings.admin.tasks.timezoneNote)).toBeInTheDocument();
 
-    // Switching to an interval swaps in a labelled number + unit select.
     fireEvent.change(repeats, { target: { value: "interval" } });
     expect(within(dialog).getByLabelText(strings.admin.tasks.every)).toBeInTheDocument();
     expect(within(dialog).getByLabelText(strings.admin.tasks.unit)).toBeInTheDocument();
@@ -137,7 +131,6 @@ describe("AdminScheduledTasksPage", () => {
       name: strings.admin.tasks.removeTitle,
     });
     expect(within(dialog).getByText(strings.admin.tasks.removeBody)).toBeInTheDocument();
-    // Nothing is deleted until the confirmation is accepted.
     expect(mutate).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole("button", { name: strings.admin.tasks.remove }));

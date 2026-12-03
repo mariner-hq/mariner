@@ -39,13 +39,12 @@ describe("ContinueWatchingCard", () => {
       <ContinueWatchingCard item={upNext} context="Example Title · S2E5" onClick={vi.fn()} />,
     );
 
-    // The context line replaces the year / time-left meta; the episode title
-    // stays the card's title, and no progress bar is drawn (nothing watched).
+    // The context line replaces the year / time-left meta; the title stays the
+    // episode's and no progress bar is drawn.
     expect(screen.getByText("Breakage")).toBeInTheDocument();
     expect(screen.getByText("Example Title · S2E5")).toBeInTheDocument();
     expect(screen.queryByText("2008")).not.toBeInTheDocument();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    // The context is part of the accessible name, not visual-only.
     expect(
       screen.getByRole("button", { name: "Open Example Title · S2E5 · Breakage details" }),
     ).toBeInTheDocument();
@@ -62,18 +61,16 @@ describe("ContinueWatchingCard", () => {
   it("keeps a single play affordance — no continue pill on hover", () => {
     renderWithProvider(<ContinueWatchingCard item={mockItems[0]} progress={0.5} onPlay={vi.fn()} />);
 
-    // The old bottom-right "Continue" pill is gone; the progress bar and the
-    // hover play button are the only resume affordances. Asserted against the
-    // literal copy (the string was removed with the pill) — this is the
-    // regression token that the second affordance never came back.
+    // The old "Continue" pill is gone; this literal pins that the second
+    // resume affordance never came back.
     expect(screen.queryByText("Continue")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Play/ })).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toBeInTheDocument();
   });
 
   it("renders the localized 'Episode N' fallback for an unnamed episode", () => {
-    // Continue-watching is file-level, so unnamed episodes surface here — the
-    // empty-title marker renders the localized fallback instead of a blank.
+    // Continue-watching is file-level, so unnamed episodes surface here; the
+    // empty title renders the localized fallback instead of a blank.
     const episode = { ...mockItems[0], title: null, episode_number: 12 };
     renderWithProvider(<ContinueWatchingCard item={episode} />);
 
@@ -83,9 +80,8 @@ describe("ContinueWatchingCard", () => {
   it("renders the server-resolved poster without fetching the season or show", async () => {
     const seasonGet = api("shows.seasons.getById.get");
     const showGet = api("shows.getById.get");
-    // A home-feed payload: the server already walked the episode → season →
-    // show chain and stamped `art_chain_resolved` — the card renders the
-    // resolved art and must not open either follow-up request.
+    // A home-feed payload: the server already walked episode → season → show and
+    // stamped `art_chain_resolved`, so the card must not open either request.
     const episode = {
       ...mockItems[0],
       season_id: "s-1",
@@ -108,8 +104,8 @@ describe("ContinueWatchingCard", () => {
   it("does not open season/show requests when the server resolved an art-less chain", () => {
     const seasonGet = api("shows.seasons.getById.get");
     const showGet = api("shows.getById.get");
-    // Nothing up the chain has art — the payload says so, so the card shows
-    // the missing-art placeholder instead of walking a chain already walked.
+    // Nothing up the chain has art — the payload says so, so the card shows the
+    // placeholder instead of walking it again.
     const episode = {
       ...mockItems[0],
       season_id: "s-1",
@@ -117,7 +113,6 @@ describe("ContinueWatchingCard", () => {
       backdrop_url: null,
       art_chain_resolved: true,
     };
-    // The mocks are shared module state — clear earlier tests' calls.
     seasonGet.mockClear();
     showGet.mockClear();
 

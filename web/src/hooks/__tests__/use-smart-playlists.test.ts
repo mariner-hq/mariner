@@ -47,7 +47,6 @@ beforeEach(() => {
   updatePutMock.mockReset();
 });
 
-/** Wrapper exposing the QueryClient so cache behavior can be asserted. */
 function createWrapper(queryClient: QueryClient) {
   return ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client: queryClient }, children);

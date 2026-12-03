@@ -16,12 +16,11 @@ import type { components } from "@/types/api";
 
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 
-/** Admin library list — source cards with live scan state. */
 export function AdminLibrariesPage() {
   const navigate = useNavigate();
   const { data: libraries = [], isPending, isError, refetch } = useLibraries({
-    // Poll while any library has an active walk or background run — the API
-    // is authoritative (Step 9); SSE only refines the live counters.
+    // Poll while any library has an active walk or background run — the API is authoritative,
+    // SSE only refines the live counters.
     refetchInterval: (query) =>
       query.state.data?.some(
         (l) =>

@@ -4,7 +4,7 @@ import { WavePattern } from "@/components/WavePattern";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
-/** Centered single-card screen over the maritime backdrop (§11.8). */
+/** Centered single-card screen over the maritime backdrop. */
 export function AuthLayout({ children }: { children: ReactNode }) {
   return (
     <div className="maritime-gradient vignette relative flex min-h-screen flex-col overflow-hidden">
@@ -15,8 +15,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
       <footer className="relative z-10 mx-auto flex w-full max-w-7xl flex-col items-center justify-between gap-4 border-t border-transparent px-gutter-mobile py-8 md:flex-row md:px-gutter-desktop">
         <p className="text-label-md text-on-surface-variant">{strings.brand.footer}</p>
         <nav className="flex gap-6">
-          {/* Docs/privacy/support are repo docs, not served routes — rendered
-              as plain text until real destinations exist (no dead links). */}
+          {/* Repo docs, not served routes — plain text so there are no dead links. */}
           {[strings.brand.footerDocs, strings.brand.footerPrivacy, strings.brand.footerSupport].map((item) => (
             <span
               key={item}
@@ -31,7 +30,6 @@ export function AuthLayout({ children }: { children: ReactNode }) {
   );
 }
 
-/** Auth card shell — logo mark, title, subtitle (§11.8). */
 export function AuthCard({
   icon,
   title,
@@ -62,13 +60,12 @@ export interface AuthFieldProps extends InputHTMLAttributes<HTMLInputElement> {
   id: string;
   label: string;
   icon: ReactNode;
-  /** Optional right-aligned action next to the label (e.g. "Forgot?"). */
+  /** Right-aligned next to the label (e.g. "Forgot?"). */
   labelAction?: ReactNode;
-  /** Error state — tints the field border and sets aria-invalid (P1.2). */
+  /** Tints the field border and sets `aria-invalid`. */
   invalid?: boolean;
 }
 
-/** Labeled input with leading icon and sea-glass focus ring (screen exports). */
 export function AuthField({ id, label, icon, labelAction, invalid, className, ...props }: AuthFieldProps) {
   const [visible, setVisible] = useState(false);
   const isPassword = props.type === "password";

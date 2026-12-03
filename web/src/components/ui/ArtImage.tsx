@@ -5,20 +5,16 @@ import { cn } from "@/lib/utils";
 export interface ArtImageProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, "src" | "alt" | "onError"> {
   src: string | null | undefined;
   alt: string;
-  /** Rendered when `src` is missing or fails to load. When omitted, a muted
-   *  film-glyph tile fills the space (sized by `className`). */
+  /** Rendered when `src` is missing or fails to load; defaults to a film-glyph tile. */
   fallback?: ReactNode;
 }
 
-/** Schemes art URLs may carry (N8). Everything else — `javascript:`,
- *  non-image `data:` payloads, unknown schemes — is rejected at render. Art is
- *  only consumed by `<img>` today, but the allow-list keeps a future sink
- *  (CSS `url()`, a download button, open-in-new) from inheriting a hostile URL
- *  from a compromised/mistaken provider response. */
+/** Art URLs are allow-listed at render so a hostile provider response can't reach a future sink
+ *  (CSS `url()`, a download button, open-in-new) as a `javascript:` or non-image `data:` URL. */
 const ALLOWED_ART_SCHEMES = ["http:", "https:", "data:image/", "blob:"] as const;
 
 function isAllowedArtSrc(src: string): boolean {
-  // Server-relative and `./` / `../` paths (self-hosted art) are fine.
+  // Server-relative and `./` paths (self-hosted art) are fine.
   if (src.startsWith("/") || src.startsWith("./")) return true;
   const lower = src.toLowerCase();
   return ALLOWED_ART_SCHEMES.some((scheme) => lower.startsWith(scheme));
@@ -35,11 +31,9 @@ function ArtImageInner({
 }: ArtImageProps) {
   const [failed, setFailed] = useState(false);
 
-  // Sticky-failure tradeoff (documented, deliberate): a failed load shows the
-  // fallback for the lifetime of this `src` value. Re-attempting on viewport
-  // re-entry is a post-swap option if transient failures are observed; the
-  // keyed remount already guarantees the fallback never leaks across items.
-  // A scheme-disallowed src renders the same fallback (N8).
+  // Sticky failure by design: a failed load shows the fallback for the lifetime of this
+  // `src`, and the keyed remount keeps that state from leaking across items.
+  // A scheme-disallowed src renders the same fallback.
   if (!src || failed || !isAllowedArtSrc(src)) {
     return (
       fallback ?? (
@@ -65,10 +59,7 @@ function ArtImageInner({
   );
 }
 
-/** Artwork image with graceful degradation (design-system.md §5/§13): lazy
- *  decoding by default, and a fallback frame instead of a broken-image glyph
- *  when the URL is missing or fails to load. Heroes pass `loading="eager"` for
- *  LCP. Keyed by `src` so a failed state never leaks across items. */
+/** Artwork image that degrades to a fallback frame instead of a broken-image glyph. */
 export function ArtImage(props: ArtImageProps) {
   return <ArtImageInner key={props.src ?? "missing"} {...props} />;
 }

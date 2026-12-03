@@ -4,28 +4,21 @@ import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import { TOUR_STEPS } from "../lib/tour-steps";
 
 export interface WelcomeTourState {
-  /** True while the overlay should be on screen. */
   active: boolean;
   stepIndex: number;
   stepCount: number;
-  /** True when the completion write failed; the overlay stays open. */
+  /** The completion write failed; the overlay stays open. */
   saveError: boolean;
   next: () => void;
   back: () => void;
-  /** Mark the tour seen (persisted, account-scoped) and dismiss it. */
+  /** Persist completion (account-scoped) and dismiss. */
   finish: () => void;
 }
 
 /**
- * First-run tour state. The tour opens once the account has not completed it
- * and preferences have loaded; finishing or skipping persists completion to
- * the profile, so it never reappears — on this device or any other. The tour
- * is self-contained (mock UI), so it does not depend on the page having any
- * content — it runs on an empty library too.
- *
- * Completion is written optimistically into the preferences cache, so the
- * overlay closes immediately; a failed write rolls the cache back, which
- * reopens the overlay instead of losing the flag silently.
+ * First-run tour state: opens once preferences load and the account has not
+ * completed it. Completion is written optimistically; a failed write rolls back
+ * and reopens the overlay instead of losing the flag.
  */
 export function useWelcomeTour(): WelcomeTourState {
   const { data: preferences, isLoading, isError } = usePreferences();
@@ -36,10 +29,9 @@ export function useWelcomeTour(): WelcomeTourState {
     preferences?.find((preference) => preference.key === TOUR_COMPLETION_KEY)?.value === true;
   const active = !isLoading && !isError && preferences !== undefined && !completed;
 
-  // Restart from the first step whenever the tour (re)opens. The hook stays
-  // mounted on Home, so without this a replay would resume on the last step.
-  // Skipped on an error rollback (the write failed) so the user keeps their
-  // place instead of being thrown back to the start.
+  // Restart from the first step whenever the tour (re)opens — the hook stays
+  // mounted on Home, so a replay would resume on the last step. Skipped on an
+  // error rollback so the user keeps their place.
   const wasActive = useRef(false);
   useEffect(() => {
     if (active && !wasActive.current && !setPreference.isError) {

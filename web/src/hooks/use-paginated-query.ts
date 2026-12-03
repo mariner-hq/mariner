@@ -9,22 +9,17 @@ export interface PaginatedPage<TItem> {
   offset: number;
 }
 
-/** Shared driver for the offset-paginated browse hooks (library grid, show
- *  grid, genre items). Accumulates pages in local state so "Load more"
- *  appends rather than replaces; resets the accumulator when `queryKey`
- *  changes (library/sort/genre); exposes `hasMore`/`loadMore`.
- *
- *  The append is guarded by the response's own offset so a stale page can
- *  never land on the wrong accumulator position. */
+/** Shared driver for the offset-paginated browse hooks: accumulates pages so
+ *  "Load more" appends, and resets when `queryKey` changes. The append is
+ *  guarded by the response's own offset so a stale page cannot land wrongly. */
 export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = PaginatedPage<TItem>>({
   queryKey,
   enabled,
   pageSize,
   queryFn,
 }: {
-  /** Fully identifies the page series — every param that changes the result
-   *  set (library id, sort, genre id) must be part of it. The offset is
-   *  appended internally. */
+  /** Fully identifies the page series — every param that changes the result set
+   *  must be part of it; the offset is appended internally. */
   queryKey: QueryKey;
   enabled: boolean;
   pageSize: number;
@@ -32,13 +27,9 @@ export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = Pa
 }) {
   const [offset, setOffset] = useState(0);
   const queryClient = useQueryClient();
-  // Seed the accumulator from the cached page-0 response so a remount with a
-  // warm cache skips the one-frame EMPTY grid (Issue 11): the merge effect
-  // below would otherwise fill the accumulator a frame after first paint,
-  // while the page's loading gate (keyed on the query status) already
-  // resolved instantly from cache. A genuinely empty series seeds `[]` — the
-  // page's empty state still renders. Stale cache is fine: the refetch lands
-  // via the merge effect (offset 0 replaces the whole list).
+  // Seed the accumulator from cached page 0 so a remount with a warm cache
+  // skips the one-frame EMPTY grid; a genuinely empty series seeds `[]`. Stale
+  // cache is fine — the merge effect refetches offset 0 and replaces the list.
   const [allItems, setAllItems] = useState<TItem[]>(() => {
     const cached = queryClient.getQueryData<TPage>([...queryKey, 0]);
     return cached && cached.offset === 0 ? cached.items : [];
@@ -48,20 +39,16 @@ export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = Pa
     queryKey: [...queryKey, offset] as const,
     queryFn: async () => queryFn(offset),
     enabled,
-    // Keep the previous page's response as `data` while the next page
-    // fetches. Without this, TanStack Query v5 drops `data` the moment the
-    // offset key changes: `hasMore` flips false and `isPending`/`isLoading`
-    // flip true during a load-more fetch, so every page unmounts its grid
-    // for a skeleton — the page collapses and the browser clamps the scroll
-    // position (the jump-to-top on "Load more"). The merge effect below
-    // already guards on `data.offset === offset`, so the placeholder (old
-    // page) is never merged into the accumulator.
+    // Keep the previous page as `data` while the next fetches: TanStack Query v5
+    // drops it when the offset key changes, flipping `hasMore` and unmounting the
+    // grid to a skeleton (the jump-to-top on "Load more"). The merge below guards
+    // on the response offset, so the placeholder is never merged.
     placeholderData: keepPreviousData,
   });
 
   // Reset the accumulator + offset when the page series changes. Compared by
-  // value: callers build fresh key arrays every render (`keys.items(id)`),
-  // so a reference comparison would reset on every render and loop forever.
+  // value: callers build fresh key arrays every render, so a reference compare
+  // would reset on every render and loop forever.
   const resetKey = JSON.stringify(queryKey);
   const prevKey = useRef<string>("");
   useEffect(() => {
@@ -72,12 +59,9 @@ export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = Pa
     }
   }, [resetKey]);
 
-  // Merge a page response into the accumulator, but only when it answers the
-  // current request (a stale response for a previous offset is ignored).
-  // Page 0 always replaces the whole list — its refetch is the freshest
-  // truth (e.g. an item added to a collection elsewhere). A never-appended
-  // page appends; a refetch of an already-appended page replaces that page's
-  // slice in place, so new content lands without duplicating the old page.
+  // Merge a page response only when it answers the current offset. Page 0 always
+  // replaces the list (its refetch is the freshest truth); a new page appends; a
+  // refetch of an appended page replaces that slice in place.
   useEffect(() => {
     if (!query.data || query.data.offset !== offset) return;
     const page = query.data;
@@ -92,9 +76,8 @@ export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = Pa
 
   const hasMore = query.data ? query.data.offset + query.data.items.length < query.data.total : false;
 
-  // A re-entrancy guard for loadMore: two invocations before the fetch flips
-  // `isFetching` would advance the offset twice and permanently skip the
-  // middle page (the accumulator merge trusts the response offset).
+  // Re-entrancy guard: two loadMore calls before `isFetching` flips would
+  // advance the offset twice and permanently skip the middle page.
   const loadingRef = useRef(false);
   useEffect(() => {
     loadingRef.current = query.isFetching;
@@ -111,8 +94,7 @@ export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = Pa
         setOffset((prev) => prev + pageSize);
       }
     },
-    // The raw latest-page response — callers with a richer page type (e.g.
-    // search's people section) read their extras from it.
+    // The raw latest-page response — callers with a richer page type read extras.
     page: query.data,
   };
 }

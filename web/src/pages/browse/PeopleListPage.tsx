@@ -15,15 +15,13 @@ import { cn } from "@/lib/utils";
 import { gridIsLoading } from "@/lib/browse-search";
 import { DEFAULT_BROWSE_SEARCH } from "@/lib/browse-search";
 
-/** The role chips the people list can filter by. */
 const ROLE_OPTIONS = [
   { value: "actor", label: strings.peopleList.roleActor },
   { value: "director", label: strings.peopleList.roleDirector },
   { value: "writer", label: strings.peopleList.roleWriter },
 ] as const;
 
-/** All people (cast + crew) in the library, ordered and viewed per the URL —
- *  browsing by person (the "People" nav destination). */
+/** All people (cast + crew) in the library, filtered and viewed per the URL. */
 export function PeopleListPage() {
   const navigate = useNavigate();
   const search = useSearch({ from: "/auth-guard/shell/people" });

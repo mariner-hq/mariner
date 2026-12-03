@@ -39,10 +39,8 @@ describe("NextUpCard", () => {
   });
 
   it("keeps its controls interactive inside the pointer-transparent player shell", () => {
-    // The card renders inside PlayerShell, whose root is pointer-events-none;
-    // the overlay opts back in so its buttons stay clickable in a real
-    // browser. jsdom can't hit-test, so assert the user-facing behavior: the
-    // controls fire their handlers.
+    // The card renders inside PlayerShell's pointer-events-none root; jsdom
+    // can't hit-test, so assert the controls fire their handlers instead.
     const onPlay = vi.fn();
     const onClose = vi.fn();
     const { container } = render(

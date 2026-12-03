@@ -9,11 +9,9 @@ import type { components } from "@/types/api";
 type BackupResponse = components["schemas"]["BackupResponse"];
 type RestoreAcceptedResponse = components["schemas"]["RestoreAcceptedResponse"];
 
-/** Every backup row, newest first (admin Backups page).
- *
- * Live-updates on the server's `backup.created` / `backup.restored` events
- * (admin audience) and on every SSE (re)connect, so a backup taken from
- * another tab or by a scheduled task appears without a manual refresh. */
+/** Every backup row, newest first. Live-updates on the server's
+ *  `backup.created` / `backup.restored` events and on every SSE (re)connect, so
+ *  a backup from another tab appears without a manual refresh. */
 export function useBackups() {
   const queryClient = useQueryClient();
   const invalidate = useCallback(() => {

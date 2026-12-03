@@ -16,24 +16,21 @@ import type { components } from "@/types/api";
 
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 
-/** One library's scan row: live per-phase status (counters from the SSE
- *  ticker refined by the API status), the manual thumbnail generate action,
+/** One library's scan row: live per-phase status, the manual thumbnail action,
  *  and Run Now. Schedule editing lives on the Scheduled-tasks page. */
 export function ScanRow({ library }: { library: LibraryResponse }) {
   const startScan = useStartScan();
   const generateTrickplay = useGenerateTrickplay(library.id);
   const ticker = useScanProgress(library.id);
   const [error, setError] = useState<string | null>(null);
-  // The last generate-pass report, rendered inline until the next action.
   const [report, setReport] = useState<components["schemas"]["TrickplayGenerateResponse"] | null>(null);
 
   const scanning = library.scan_status === "scanning" || ticker?.phase === "walk";
   const processing =
     library.enrichment_status === "running" || library.probe_status === "running";
-  // Same rule as the card (Step 9): walk + API background phase + ticker-
-  // reported background work. The server 409 (rendered below via onError) is
-  // the backstop for the sub-second cold-mount window. NB: `ticker` is
-  // undefined on a fresh mount.
+  // Same rule as the card: walk + API background phase + ticker-reported work.
+  // The server 409 is the backstop for the sub-second cold-mount window
+  // (`ticker` is undefined on a fresh mount).
   const disabled = scanning || processing || isBackgroundProcessing(ticker ?? {});
 
   return (
@@ -109,11 +106,8 @@ export function ScanRow({ library }: { library: LibraryResponse }) {
   );
 }
 
-/** The status cell: a walk spinner while scanning, then live per-phase
- *  progress lines (enrichment / probe with counters + honest elapsed) rather
- *  than an opaque spinner. Enrichment/probe counters come from the SSE
- *  ticker refined by the API status. Falls back to the terminal "last
- *  complete" once all is done. */
+/** Live per-phase progress lines, not an opaque spinner; counters come from the
+ *  SSE ticker refined by the API status. */
 function ScanStatusCell({
   library,
   ticker,
@@ -131,8 +125,7 @@ function ScanStatusCell({
   const { enrichElapsed, probeElapsed } = phasesElapsed(ticker ?? {});
 
   // Don't show misleading "0 processed" before the first SSE tick. A
-  // show-first (TV) run reports the episodes-written count instead of item
-  // counters (D7).
+  // show-first (TV) run reports episodes-written instead of item counters.
   const enrichEpisodesWritten = ticker?.enrichEpisodesWritten;
   const showFirstRun = isShowFirstRun(ticker ?? {});
   const hasLiveEnrichment = ticker?.enrichTotal !== undefined || showFirstRun;
@@ -142,8 +135,7 @@ function ScanStatusCell({
   const probeRunning = library.probe_status === "running";
   const hasActivePool = enrichRunning || probeRunning;
 
-  // Completed-run summary (persisted final counters) — movies report item
-  // counts, show-first (TV) runs report episodes written (D7).
+  // Completed-run summary: movies report item counts, show-first runs episodes.
   const completedEnrichment =
     library.enrichment_status === "done" &&
     (library.enrichment_done > 0 ||

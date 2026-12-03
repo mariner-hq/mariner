@@ -114,8 +114,7 @@ describe("isSafeRedirectPath", () => {
   });
 
   it("rejects C0 control characters (browsers strip them before URL parsing)", () => {
-    // "/\n/evil.example" would otherwise normalize to the protocol-relative
-    // "//evil.example" — the same for tab and carriage return.
+    // "/\n/evil.example" would otherwise normalize to "//evil.example".
     expect(isSafeRedirectPath("/\n/evil.example")).toBe(false);
     expect(isSafeRedirectPath("/\t/evil.example")).toBe(false);
     expect(isSafeRedirectPath("/\r/evil.example")).toBe(false);

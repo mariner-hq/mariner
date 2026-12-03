@@ -1,6 +1,5 @@
-/** Rewrite a DTO artwork URL (e.g. `/api/v1/items/{id}/images/poster`, which
- *  is session-gated) onto the token-scoped guest image route. Non-api URLs
- *  (already guest-relative or remote) pass through unchanged. */
+/** Rewrite a session-gated `/api/v1/` artwork URL onto the token-scoped guest
+ *  image route; other URLs pass through unchanged. */
 export function guestArtUrl(token: string, url: string | null | undefined): string | null {
   if (!url) return null;
   const prefix = "/api/v1/";
@@ -8,7 +7,6 @@ export function guestArtUrl(token: string, url: string | null | undefined): stri
   return `${prefix}share/${encodeURIComponent(token)}/${url.slice(prefix.length)}`;
 }
 
-/** Rewrite the poster/backdrop fields of an artwork-bearing DTO. */
 export function withGuestArt<
   T extends { poster_url?: string | null; backdrop_url?: string | null },
 >(token: string, entity: T): T {

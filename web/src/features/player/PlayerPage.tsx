@@ -3,16 +3,9 @@ import { useParams, useSearch } from "@tanstack/react-router";
 import { usePlayer } from "@/features/player/hooks/use-player";
 
 /**
- * Player route controller. The playback engine (video element, HLS session,
- * chrome) lives in `PlayerProvider` at the auth-guard level — this page only
- * tells the provider which item to play and when the page is left. That lets
- * the mini-player keep playing after navigating away, and lets the resume
- * choice be made before the server starts transcoding.
- *
- * `?party=` enters watch-together mode: the provider attaches to
- * the party's shared HLS session instead of minting its own. The party id is
- * threaded here (the route's search param) and passed to the provider with
- * the item, so a refresh directly onto `?party=` restores the same room.
+ * Playback engine lives in `PlayerProvider` at the auth-guard level, so the
+ * mini-player keeps playing after navigating away. `?party=` attaches to the
+ * shared HLS session, so a refresh directly onto `?party=` restores the room.
  */
 export function PlayerPage() {
   const { id } = useParams({ from: "/auth-guard/player/$id" });
@@ -20,8 +13,7 @@ export function PlayerPage() {
   const { actions } = usePlayer();
 
   // The context value changes identity on every state update; the lifecycle
-  // effect must only re-run on id changes, so reach the actions through a
-  // ref (same pattern as use-player-shortcuts' handlersRef).
+  // effect must only re-run on id changes, so reach actions through a ref.
   const actionsRef = useRef(actions);
   useEffect(() => {
     actionsRef.current = actions;

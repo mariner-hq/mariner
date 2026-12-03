@@ -59,7 +59,6 @@ const REPORT: HealthReportResponse = {
   ],
 };
 
-/** Default needs-review pages: one movie row + one TV show row (with extras). */
 const MOVIE_PAGE: NeedsReviewPageResponse = {
   type: "movie",
   total: 2,
@@ -120,7 +119,6 @@ beforeEach(() => {
   healthGetMock.mockReset();
   needsReviewMock.mockReset();
   providersMock.mockReset();
-  // Both columns resolve to their default pages unless a test overrides.
   needsReviewMock.mockImplementation((query) => {
     if (query.type === "movie") return Promise.resolve(apiOk(MOVIE_PAGE));
     return Promise.resolve(apiOk(TV_PAGE));
@@ -141,17 +139,14 @@ describe("AdminHealthPage", () => {
     // Movie rows lead with the full file path; the matched title is secondary.
     expect(await screen.findByText("/media/movies/Example Title (2010).mkv")).toBeInTheDocument();
     expect(screen.getByText("Odd (2010)")).toBeInTheDocument();
-    // Bucket badges distinguish needs-review from fallback rows.
     expect(screen.getByText(strings.admin.healthReal.bucketNeedsReview)).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.bucketFallback)).toBeInTheDocument();
 
-    // TV rows roll up: one show row with its reason + the extras badge.
     expect(await screen.findByText("Example Title")).toBeInTheDocument();
     expect(screen.getByText("missing poster · 5 episodes without metadata")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.extrasBadge(245))).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.orphanExtras(3))).toBeInTheDocument();
 
-    // Missing-files flat bucket with a per-file action.
     expect(screen.getByText("Gone")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.admin.healthReal.remove })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.admin.healthReal.runCheck })).toBeInTheDocument();
@@ -184,13 +179,11 @@ describe("AdminHealthPage", () => {
     });
     renderAdminHealth();
 
-    // Page 1: first movie row, "Page 1 of 2" label, Next enabled.
     expect(await screen.findByText("/media/movies/Example Title (2010).mkv")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.pageLabel(1, 2))).toBeInTheDocument();
     const next = screen.getByRole("button", { name: strings.admin.healthReal.nextPage });
     expect(next).not.toBeDisabled();
 
-    // Advance to page 2: second movie row appears, Previous enabled, Next disabled.
     fireEvent.click(next);
     expect(await screen.findByText("/media/movies/Stuck File.mkv")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.pageLabel(2, 2))).toBeInTheDocument();
@@ -205,7 +198,6 @@ describe("AdminHealthPage", () => {
     );
     renderAdminHealth();
 
-    // Movie row → item-kind dialog.
     const fixButtons = await screen.findAllByRole("button", { name: strings.admin.healthReal.fixMetadata });
     expect(fixButtons.length).toBeGreaterThanOrEqual(2);
     fireEvent.click(fixButtons[0]);
@@ -213,7 +205,6 @@ describe("AdminHealthPage", () => {
     expect(screen.getByLabelText(strings.admin.healthReal.query)).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: strings.common.closeDialog })[1]);
 
-    // Show row → show-kind dialog.
     fireEvent.click(fixButtons[fixButtons.length - 1]);
     await screen.findByRole("combobox", { name: strings.admin.healthReal.provider });
     expect(screen.getByLabelText(strings.admin.healthReal.query)).toBeInTheDocument();
@@ -237,12 +228,9 @@ describe("AdminHealthPage", () => {
     renderAdminHealth();
 
     expect(await screen.findByText(strings.admin.healthReal.ok)).toBeInTheDocument();
-    // Both columns settle (their count badges move from "…" to "0") before
-    // counting empty states — the columns resolve a beat after the summary.
+    // Both columns settle (their count badges move from "…" to "0") before counting empty states.
     await waitFor(() => expect(screen.getAllByText("0").length).toBeGreaterThanOrEqual(2));
-    // Both columns + the missing bucket show the empty state.
     expect(screen.getAllByText(strings.admin.healthReal.empty)).toHaveLength(3);
-    // No pagination controls when a column has a single page.
     expect(screen.queryByRole("button", { name: strings.admin.healthReal.nextPage })).not.toBeInTheDocument();
   });
 });

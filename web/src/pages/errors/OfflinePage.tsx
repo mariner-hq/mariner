@@ -2,7 +2,6 @@ import { WifiOff } from "lucide-react";
 import { ErrorBrand, ErrorLayout } from "@/components/errors/ErrorLayout";
 import { strings } from "@/lib/strings";
 
-/** Full-page offline state (16 connection lost). */
 export function OfflinePage() {
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden">

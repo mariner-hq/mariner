@@ -16,29 +16,24 @@ export interface UseWizardScanResult {
   scanState: AggregateScanProgress;
   startFailureMessages: string[];
   cancelling: boolean;
-  /** Record the ids and start a pipeline for each not-yet-started library
-   *  (merges with any already-tracked ids). */
+  /** Record the ids and start a pipeline for each not-yet-started library. */
   addScans: (ids: string[]) => void;
-  /** Cancel only libraries that are still scanning. Returns false when
-   *  nothing was left to cancel — the caller advances the wizard. */
+  /** Cancel only libraries still scanning; false when nothing was left, so the caller advances. */
   cancelScans: () => boolean;
 }
 
-/** Wizard step-3 scan orchestration: kicks off a pipeline per library,
- *  aggregates the SSE tickers, and cancels cooperatively. A library whose
- *  scan could not start counts as finished so the step can't hang on it. */
+/** Wizard step-3 scan orchestration: a pipeline per library, an SSE aggregate and a
+ *  cooperative cancel. A library whose scan cannot start counts as finished so the
+ *  step can't hang on it. */
 export function useWizardScan(libraries: LibraryResponse[]): UseWizardScanResult {
   const startScan = useStartScan();
   const cancelScan = useCancelScan();
   const [scanIds, setScanIds] = useState<string[]>([]);
   const [scanStartErrors, setScanStartErrors] = useState<Partial<Record<string, string>>>({});
   const [cancelling, setCancelling] = useState(false);
-  // Track which library IDs have already been handed to startScan.mutate — a
-  // ref avoids closure staleness when addScans is called after state updates
-  // that React hasn't committed yet.
+  // A ref avoids closure staleness when addScans runs after uncommitted state updates.
   const startedScanIds = useRef<Set<string>>(new Set());
 
-  // One SSE subscription for all scanned libraries.
   const byId = useScansProgress(scanIds);
 
   const statesForScan: ScanProgressState[] = scanIds.map((id) => {
@@ -73,8 +68,7 @@ export function useWizardScan(libraries: LibraryResponse[]): UseWizardScanResult
     const stillScanning = scanIds.filter((id) => {
       const lib = libraries.find((l) => l.id === id);
       const progress = byId[id];
-      // A library is still scanning if its persisted status is "scanning"
-      // OR the live progress state hasn't reached "complete".
+      // Still scanning if the persisted status says so or live progress hasn't completed.
       if (lib?.scan_status === "scanning") return true;
       if (progress && progress.phase !== "complete" && progress.phase !== "idle") return true;
       return false;

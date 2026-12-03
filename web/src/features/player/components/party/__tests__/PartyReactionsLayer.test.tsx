@@ -36,10 +36,8 @@ afterEach(() => {
 describe("PartyReactionsLayer", () => {
   it("animates only reactions that arrive after mount (history seeds silent)", async () => {
     const queryClient = new QueryClient();
-    // History is already in the ring when the player mounts.
     queryClient.setQueryData<PartyChatMessage[]>(partyKeys.chat("p-1"), [reaction(1), reaction(2)]);
     const { queryByText } = renderLayer(queryClient);
-    // No replay of the room's backlog.
     expect(queryByText("🔥")).not.toBeInTheDocument();
 
     // A NEW reaction spawns the fly overlay. (React Query batches its

@@ -3,13 +3,10 @@ import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 export interface MarinerLogoProps extends SVGProps<SVGSVGElement> {
-  /** Size in pixels (applies to width and height) */
   size?: number;
-  /** Whether to render the 'MARINER' typography below the mark */
   showText?: boolean;
-  /** Primary accent color replacement (defaults to design system sea-glass #14B8A6) */
   accentColor?: string;
-  /** Canvas background fill (pass 'transparent' for navbar overlay) */
+  /** Pass "transparent" for the navbar overlay. */
   bgFill?: string;
 }
 
@@ -21,11 +18,9 @@ export function MarinerLogo({
   className = "",
   ...props
 }: MarinerLogoProps) {
-  // Unique id prefix per instance — the shell mounts the top-bar and rail
-  // logos at the same time, so static ids would collide (the second instance
-  // would resolve url(#…) to the first instance's gradients).
+  // Unique id prefix per instance: the shell mounts the top-bar and rail logos
+  // at once, so static ids would resolve url(#…) to the other instance's gradients.
   const uid = useId();
-  // Adjust viewBox according to whether text is included
   const viewBox = showText ? "0 0 500 500" : "100 80 300 250";
 
   return (
@@ -65,14 +60,11 @@ export function MarinerLogo({
         </filter>
       </defs>
 
-      {/* Optional Background Surface */}
       {bgFill !== "transparent" && (
         <rect width="500" height="500" fill={bgFill === "default" ? `url(#${uid}-marinerBg)` : bgFill} />
       )}
 
-      {/* Mark Group */}
       <g transform="translate(0, -15)">
-        {/* Ship Wheel */}
         <g id={`${uid}-ship-wheel`} stroke={`url(#${uid}-wheelGrad)`} fill="none" strokeLinecap="round" filter={`url(#${uid}-marinerShadow)`}>
           <circle cx="250" cy="210" r="82" strokeWidth="8" />
           <circle cx="250" cy="210" r="58" strokeWidth="4" />
@@ -90,7 +82,6 @@ export function MarinerLogo({
           <circle cx="322" cy="282" r="6" fill={`url(#${uid}-wheelGrad)`} />
         </g>
 
-        {/* Waves */}
         <g id={`${uid}-wave-group`} filter={`url(#${uid}-marinerShadow)`}>
           <path d="M 160,255 C 160,200 210,185 240,195 C 220,225 210,250 200,285 C 240,310 290,305 348,240 C 330,295 270,330 200,300 C 165,285 160,265 160,255 Z" fill={`url(#${uid}-waveDarkGrad)`} />
           <path d="M 165,250 C 170,205 215,190 248,205 C 225,230 205,270 235,300 C 275,310 325,280 348,242 C 320,290 260,318 195,292 C 170,280 162,262 165,250 Z" fill="#0f766e" opacity="0.6" />
@@ -98,14 +89,12 @@ export function MarinerLogo({
           <path d="M 180,235 C 190,215 220,208 238,220 C 225,238 220,258 245,278 C 275,282 310,260 332,245 C 305,272 258,292 208,272 C 190,262 180,248 180,235 Z" fill="#5eead4" opacity="0.8" />
         </g>
 
-        {/* Play Triangle */}
         <g id={`${uid}-play-triangle`} filter={`url(#${uid}-marinerShadow)`}>
           <path d="M 225,180 L 285,217 C 290,220 290,228 285,231 L 225,268 C 218,272 210,267 210,258 L 210,190 C 210,181 218,176 225,180 Z" fill={`url(#${uid}-seaGlassGrad)`} stroke="#2A3040" strokeWidth="3.5" />
           <path d="M 214,192 L 214,256 C 214,260 217,261 220,259 L 275,225" fill="none" stroke="#F8FAFC" strokeWidth="1.5" strokeLinecap="round" opacity="0.4" />
         </g>
       </g>
 
-      {/* Typography */}
       {showText && (
         <g id={`${uid}-text-group`} textAnchor="middle" fontFamily="Inter, system-ui, sans-serif" filter={`url(#${uid}-marinerShadow)`}>
           <text x="250" y="395" fontSize="40" fontWeight="700" fill="#F8FAFC" letterSpacing="-0.02em">{strings.brand.wordmark}</text>

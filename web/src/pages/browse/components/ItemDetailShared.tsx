@@ -16,15 +16,14 @@ type ItemResponse = components["schemas"]["ItemResponse"];
 type CastSummary = components["schemas"]["CastSummary"];
 type CrewSummary = components["schemas"]["CrewSummary"];
 
-/** Collapsed list sizes — expand on demand so large casts/crews don't
- *  dominate the page. */
+/** Collapsed sizes — expand on demand so large casts/crews don't dominate the page. */
 export const CAST_COLLAPSED = 8;
 export const CREW_COLLAPSED = 6;
 
 export function FavoriteButton({ item }: { item: ItemResponse }) {
   const toggle = useToggleFavorite(item.id);
-  // The useQuery observer doesn't re-render on setQueryData (React 19 +
-  // TanStack Query 5), so read the optimistically-updated value from the cache.
+  // The useQuery observer doesn't re-render on setQueryData (React 19 + TanStack
+  // Query 5), so read the optimistic value straight from the cache.
   const cachedItem = useQueryCacheData<ItemResponse>(itemKeys.detail(item.id));
   const favorited = cachedItem?.favorited ?? item.favorited;
 
@@ -33,9 +32,8 @@ export function FavoriteButton({ item }: { item: ItemResponse }) {
       <Button
         variant="outline"
         className="gap-2"
-        // Toggle from the value the user sees (the optimistic cache), never
-        // the possibly-stale prop: a click during the settle→refetch window
-        // must not re-send the previous direction.
+        // Toggle from the optimistic cache the user sees, never the stale prop;
+        // a click during settle→refetch must not re-send the previous direction.
         onClick={() => toggle.mutate({ favorited })}
         disabled={toggle.isPending}
         aria-pressed={favorited}
@@ -79,9 +77,8 @@ export function PersonLink({
   );
 }
 
-/** One cast/crew row: avatar + name + role. Shared by item, show, and season
- *  detail pages (same capitalization rule as the search People tab — only
- *  all-lowercase words get a leading capital, so acronyms like "RZA" stay). */
+/** One cast/crew row, shared by the item, show, and season pages; only
+ *  all-lowercase words get a capital, so acronyms like "RZA" stay. */
 export function CreditRow({ person, role }: { person: CastSummary | CrewSummary; role: string | null | undefined }) {
   const name = capitalizeName(person.name);
   return (

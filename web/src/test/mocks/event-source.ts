@@ -1,16 +1,6 @@
 /**
- * Minimal EventSource stand-in: jsdom doesn't implement it. Test files that
- * need an SSE feed can import this instead of copying the class inline.
- *
- * Usage:
- *   beforeEach(() => {
- *     FakeEventSource.instances = [];
- *     vi.stubGlobal("EventSource", FakeEventSource);
- *   });
- *   afterEach(() => vi.unstubAllGlobals());
- *
- *   // Emit a named event:
- *   FakeEventSource.instances[0].emit("scan.started", { library_id: "l1" });
+ * Minimal EventSource stand-in for jsdom, which doesn't implement it. Stub it as
+ * the global, then drive `instances[0]` via `open`/`fail`/`retry`/`emit`.
  */
 
 export class FakeEventSource {
@@ -23,8 +13,7 @@ export class FakeEventSource {
    *  error (CONNECTING, browser retrying) from a fatal one (CLOSED). */
   readyState = FakeEventSource.CONNECTING;
   closed = false;
-  /** Connection-level handlers, mirroring EventSource's own — the module
-   *  under test assigns these; tests fire them to simulate connect/error. */
+  /** Connection-level handlers the module under test assigns. */
   onopen: ((event: Event) => void) | null = null;
   onerror: ((event: Event) => void) | null = null;
 
@@ -53,15 +42,14 @@ export class FakeEventSource {
     this.onopen?.(new Event("open"));
   }
 
-  /** Simulate a reconnect notification. The wrapper suppresses the initial
-   *  open's observer callbacks, so fire the open event twice: the first is the
-   *  initial connect, the second is the reconnect hooks care about. */
+  /** Simulate a reconnect. The wrapper suppresses the initial open's observer
+   *  callbacks, so this fires the open event twice. */
   reconnect(): void {
     this.open();
     this.onopen?.(new Event("open"));
   }
 
-  /** Simulate a fatal connection failure (the browser gives up). */
+  /** Fatal failure (the browser gives up). */
   fail(): void {
     this.readyState = FakeEventSource.CLOSED;
     this.onerror?.(new Event("error"));
@@ -73,7 +61,6 @@ export class FakeEventSource {
     this.onerror?.(new Event("error"));
   }
 
-  /** Emit a named SSE message — builds the MessageEvent + JSON payload. */
   emit(name: string, payload: Record<string, unknown>): void {
     const data = JSON.stringify({ event: name, ...payload });
     this.listeners

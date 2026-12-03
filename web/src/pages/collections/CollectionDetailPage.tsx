@@ -18,8 +18,7 @@ import { filterParams, type FilterParams } from "@/lib/browse-model";
 import { gridIsLoading, mergeBrowseState } from "@/lib/browse-search";
 import { LibraryGrid } from "@/pages/browse/components/LibraryGrid";
 
-/** Collection detail — item/show grid with per-card remove and a delete
- *  action (08, P8.2). Episodes never appear: they collapse into their show. */
+/** Collection detail: item/show grid with per-card remove and delete. Episodes collapse into their show. */
 export function CollectionDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/collections/$id" });
   const search = useSearch({ from: "/auth-guard/shell/collections/$id" });
@@ -66,8 +65,8 @@ export function CollectionDetailPage() {
 
   const contentLoading = gridIsLoading(items.length, { isLoading, isFetching, total });
 
-  // Only the collection record loads as a whole page; a filtering grid reload
-  // stays inside the content area so the toolbar survives it.
+  // Only the collection record loads full-page; a filtering grid reload stays inside
+  // the content area so the toolbar survives it.
   if (isPending || (isLoading && !collection)) {
     return (
       <div className="py-4">

@@ -7,7 +7,6 @@ export interface ProfileSectionProps {
   className?: string;
 }
 
-/** A titled card grouping one area of the profile page. */
 export function ProfileSection({ title, children, className }: ProfileSectionProps) {
   const headingId = useId();
   return (

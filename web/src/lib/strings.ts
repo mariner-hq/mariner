@@ -1,10 +1,6 @@
-/**
- * All user-facing copy in one module: components never contain
- * string literals. English-only today; this is the single swap point when
- * i18n lands. Parameterized copy is a small function.
- */
+/** All user-facing copy in one module: components never contain string
+ *  literals, and this is the single swap point when i18n lands. */
 
-/** Shared numeric formatters — one definition, reused across namespaces. */
 const formatItemsCount = (n: number) => `${n} items`;
 const formatHours = (n: number) => `${n}h`;
 
@@ -198,7 +194,6 @@ export const strings = {
         smart: "Smart",
         recent: "Newest first",
       },
-      /** Section headers for the preference cards, keyed by registry section. */
       sections: {
         playback: "Playback",
         subtitles: "Subtitles",
@@ -261,20 +256,17 @@ export const strings = {
   home: {
     continueWatching: "Continue watching",
     upNext: "Up next",
-    /** Up-next card context line: the show leads, then the season/episode
-     *  label (`Show · S2E5`) — the episode title stays the card's title. */
+    /** Up-next context line: `Show · S2E5`; the episode title stays the card's title. */
     upNextContext: (showTitle: string, episodeLabel: string) =>
       `${showTitle} · ${episodeLabel}`,
     featured: "Featured",
     minutesLeft: (time: string) => `${time} left`,
-    // Cinema hero — slide navigation + CTAs.
     moreInfo: "More Info",
     heroPrevious: "Previous featured title",
     heroNext: "Next featured title",
     heroSlide: (index: number) => `Featured title ${index}`,
     myFavorites: "My favorites",
-    // Role-aware empty state — admin sets up the first library, a
-    // standard user asks the server owner.
+    // Role-aware empty state: admin sets up the first library, a user asks the owner.
     emptyTitle: "Your library is waiting",
     emptyBody: "Point us at your media folders and we'll scan them in.",
     emptyAction: "Add your first library",
@@ -457,8 +449,7 @@ export const strings = {
     backToShow: (title: string) => `Back to ${title}`,
     seasonsCount: (n: number) => `${n} Seasons`,
     episodesCount: (n: number) => `${n} Episodes`,
-    /** Display label for an episode whose provider omitted its name — the
-     *  empty-title "unnamed" marker. Localized here, never in the DB. */
+    /** Display label for an episode with no provider name — localized here, never in the DB. */
     episodeTitle: (episodeNumber: number) => `Episode ${episodeNumber}`,
   },
   season: {
@@ -567,17 +558,13 @@ export const strings = {
     /** Shown on a bitmap subtitle track the server can't convert to WebVTT. */
     subtitleNotSupported: "Image subtitles — not supported yet",
     streaming: (quality: string) => `Streaming ${quality}`,
-    // HLS always transcodes — the note is
-    // plain-language, not an apology (design 07 P7.6).
+    // Plain-language copy, not an apology.
     transcodeReason: "Adaptive streaming — the server transcodes the video so it plays smoothly on any device.",
-    // Direct play streams the source file unchanged — the note is honest
-    // without exposing the mechanics (the user never chooses direct vs HLS).
+    // Honest without exposing the mechanics (the user never chooses direct vs HLS).
     directPlayNote: "Playing in original quality — no conversion needed.",
-    // Direct Stream (remux) repackages the file without re-encoding — same
-    // quality, container switched for the browser. Honest, plain language.
+    // Direct Stream repackages without re-encoding — same quality, new container.
     remuxNote: "Playing in original quality — repackaged without re-encoding.",
-    // Playback transparency: the mode badge/label and the item-specific
-    // "Why?" reason (client-derived from the browser's codec support).
+    // Playback transparency: the mode badge and its item-specific "Why?" reason.
     playbackDirect: "Direct play",
     playbackRemux: "Direct stream",
     playbackTranscode: "Transcode",
@@ -597,20 +584,17 @@ export const strings = {
       "Watch-together rooms stream one shared session, so this is converted for everyone.",
     reasonPlaybackError:
       "Direct playback failed on your device, so the server switched to a safe conversion.",
-    // While a first-play remux (WI-5 v2) is still growing, seeking is
-    // disabled — the hint explains the wait without promising an exact time.
+    // Seeking is disabled while a first-play remux grows; don't promise an exact time.
     remuxPreparing: "Full quality ready in about a minute — seeking will be enabled.",
     // Safari plays HLS natively — the browser (not the UI) picks the rendition.
     qualityAutoManaged: "Quality is adjusted automatically by your browser.",
     subtitleSync: "Subtitle sync",
     subtitleSyncHint: (offset: string) => `Cues shifted ${offset} (use if subtitles drift)`,
-    // The offset semantics: positive = subtitles appear EARLIER (the renderer
-    // computes t = position + offset), so "Earlier"/"Later" label the effect
-    // of INCREASING the offset, and the −/+ buttons move it the other way.
+    // Positive = subtitles appear EARLIER (t = position + offset), so + moves the
+    // readout while −/+ buttons move the offset the other way.
     subtitleSyncEarlier: "Earlier",
     subtitleSyncLater: "Later",
     subtitleSyncReset: "Reset",
-    /** "+0.5s" / "−1.0s" / "0.0s" — the manual subtitle sync readout. */
     subtitleOffsetLabel: (seconds: number) => {
       if (seconds === 0) return "0.0s";
       const abs = `${Math.abs(seconds).toFixed(1)}s`;
@@ -635,9 +619,7 @@ export const strings = {
     resumeBody: "Welcome back",
     resumeFrom: (time: string) => `Resume from ${time}`,
     restart: "Restart from beginning",
-    // Skip intro/credits pill: the pill is
-    // visible for the marker's whole eligibility window — a static label, no
-    // countdown (it never auto-dismisses and never auto-skips).
+    // The pill stays for the marker's whole window — static, never auto-dismisses.
     skipIntro: "Skip Intro",
     skipCredits: "Skip Credits",
     upNext: "Up Next",
@@ -645,8 +627,7 @@ export const strings = {
     autoplayNext: "Autoplay next",
     thisBrowser: "This Browser",
     buffering: "Loading…",
-    // Shown while the server transcodes the first segment and the master
-    // playlist does not exist yet — the player polls until it does.
+    // Shown while the server transcodes the first segment; the player polls until ready.
     startingStream: "Starting stream…",
     streamTimeout: "This stream is taking too long to start. Try again in a moment.",
     playFailure: "This title can't play on this device.",
@@ -664,9 +645,8 @@ export const strings = {
     miniClose: "Close player",
     seek: "Seek",
     durationMinutes: (minutes: number) => `${minutes} min`,
-    /** Player top-bar title for a TV episode: `Show (S1E1): Episode name` —
-     *  the show leads, then the season/episode ref in parens, then the
-     *  episode title. Movies render their plain title (no label). */
+    /** Player top-bar title for a TV episode: `Show (S1E1): Episode name`. Movies
+     *  render their plain title. */
     episodeTitle: (showTitle: string, episodeLabel: string, episodeName?: string) =>
       episodeName ? `${showTitle} (${episodeLabel}): ${episodeName}` : `${showTitle} (${episodeLabel})`,
     episodeMeta: (label: string, name: string) => `${label} · ${name}`,
@@ -822,14 +802,12 @@ export const strings = {
       health: "Media health",
       appearance: "Appearance",
     },
-    /** Group labels for the admin rail (desktop sidebar navigation). */
     navGroups: {
       management: "Management",
       content: "Content",
       access: "Access & notifications",
       system: "System",
     },
-    /** Exit link shown at the bottom of the rail while on an admin page. */
     backToHome: "Back to home",
     itemsCount: formatItemsCount,
     overview: {
@@ -931,7 +909,6 @@ export const strings = {
       neverScanned: "Never scanned",
       lastScan: (relative: string) => `Last scan ${relative}`,
       scanning: "Scanning…",
-      // Add/edit form.
       pathNote: "Mariner scans this folder and its subfolders — files are never moved or modified.",
       detectFolders: "Detect folders",
       detectedFolders: "Suggested locations",
@@ -1086,14 +1063,11 @@ export const strings = {
       statDownloads: "Active downloads",
       statNeedsReviewMovies: "Needs review · movies",
       statNeedsReviewShows: "Needs review · TV shows",
-      /** Media bytes stored on disk (the storage card's "Media library" row). */
       mediaLibrary: "Media library",
-      /** Section label for the per-type storage breakdown (Movies / TV shows lines). */
       storageByType: "By media type",
     },
-    /** Human-readable labels for domain event names — keyed by the stable
-     *  backend event name (see `lib/events.ts`); used by the overview's recent
-     *  activity and the webhook event picker. */
+    /** Human-readable labels for domain event names, keyed by the backend event
+     *  name (see `lib/events.ts`); used by the overview and webhook picker. */
     events: {
       libraryScanned: "Library scanned",
       settingsUpdated: "Settings updated",
@@ -1131,8 +1105,7 @@ export const strings = {
         images: "Artwork",
         remux: "Direct Stream",
       },
-      /** One-line plain-language explanations for each cache — tooltips for
-       *  non-technical admins. */
+      /** Plain-language explanations per cache — tooltips for non-technical admins. */
       cacheHints: {
         downloads: "Files queued for offline playback (transcoded copies of requested items).",
         subtitles: "Extracted and converted subtitle tracks, cached so ffmpeg only runs once per item.",
@@ -1351,23 +1324,18 @@ export const strings = {
       needsReviewBody: "Items and shows that couldn't be matched to a confirmed entry — pick the right one manually.",
       moviesColumn: "Movies",
       tvShowsColumn: "TV shows",
-      /** Per-row bucket badge (movie rows): why the item is in the list. */
       bucketNeedsReview: "Flagged for review",
       bucketFallback: "Awaiting match",
       bucketMissing: "No metadata",
-      /** Extras badge on a TV-show row — standalone files in the show's
-       *  folder that couldn't be parsed into episodes. Info, not a count. */
+      /** Extras badge on a TV-show row: standalone files not parseable into episodes. */
       extrasBadge: (n: number) => `${n} unassigned extra file${n === 1 ? "" : "s"}`,
-      /** Aggregated info line for standalone TV files with no parent show. */
       orphanExtras: (n: number) => `${n} unassigned file${n === 1 ? "" : "s"} with no parent show`,
-      /** Real pagination on the Movies / TV shows columns. */
       prevPage: "Previous",
       nextPage: "Next",
       pageLabel: (page: number, totalPages: number) => `Page ${page} of ${totalPages}`,
       pipeline: "Library pipeline status",
       remove: "Remove from library",
       retry: "Retry",
-      /** Manual-resolve modal (needs review / unresolved metadata). */
       fixMetadata: "Fix metadata",
       provider: "Provider",
       providerEmpty: "No metadata providers configured — add one to server config to resolve entries manually.",
@@ -1382,7 +1350,7 @@ export const strings = {
       apply: "Apply metadata",
       applying: "Applying…",
       applied: "Metadata applied — the item leaves this list after refresh.",
-      /** Show apply (A3b) — the remaining-gaps report after a successful apply. */
+      /** Remaining-gaps report after a successful show apply. */
       remainingGaps: "Still missing after apply",
       remainingGapsCount: (count: number) =>
         `${count} episode${count === 1 ? "" : "s"} still without metadata`,
@@ -1608,8 +1576,7 @@ export const strings = {
       eventsPathHint: "Separate SQLite file for the activity feed, so scans never block on it.",
       logFileHint: "Optional daily-rotated log file; empty = stderr only.",
     },
-    // The non-technical settings view (SettingsSimplePage) — curated,
-    // plain-language copy. Advanced labels/hints live in `settings.settings`.
+    // The non-technical settings view's curated copy; advanced labels live in `settings.settings`.
     simple: {
       mode: "Simple mode",
       body: "A few everyday settings — advanced options are one toggle away.",
@@ -1785,14 +1752,12 @@ export const strings = {
     folderPlaceholder: "/mnt/media",
     itemsCount: formatItemsCount,
     folderMeta: (type: string, bytes: string, items: string) => `${type} · ${bytes} · ${items}`,
-    // Per-folder create status.
     typeFor: (path: string) => `Type for ${path}`,
     typeForNew: "Type for the new folder",
     removeFolder: "Remove",
     creatingLibrary: "Adding…",
     addFailed: (message: string) => `Couldn't add this folder: ${message}`,
-    // Walk is the only blocking phase; background pools report progress
-    // independently.
+    // Walk is the only blocking phase; background pools report independently.
     phasePreparing: "Preparing your library…",
     phaseFinding: (found: number) => `Finding files… · ${found} found`,
     phaseComplete: "Scan complete",
@@ -1823,36 +1788,29 @@ export const strings = {
       if (done >= total) return `Codec info · ${done} processed · ✓ Complete${tail}`;
       return `Codec info · ${done} processed · Reading files…${tail}`;
     },
-    /** Live line for show-first (TV) runs: a TV library enqueues one Show task
-     *  per show and zero episode Item tasks, so the item counters stay 0 and
-     *  `episodes_written` is the run's real signal (D7). A non-zero
-     *  `showsFailed` appends the real failure rate (Issue 4). */
+    /** Live line for show-first (TV) runs: item counters stay 0, so
+     *  `episodes_written` is the real signal; `showsFailed` appends the failures. */
     bgEpisodes: (done: number, elapsed?: string, showsFailed?: number) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
       const failed = showsFailed && showsFailed > 0 ? ` · ${showsFailed} shows failed` : "";
       return `Metadata · ${done} episodes written${failed}${tail}`;
     },
     /** Completed line for a show-first (TV) run — the persisted
-     *  `enrichment_episodes_written` counter, shown once the run is done. The
-     *  elapsed tail mirrors the other pool lines (seconds appended once the
-     *  phase has begun). */
+     *  `enrichment_episodes_written` counter; the elapsed tail matches the others. */
     bgEpisodesComplete: (done: number, elapsed?: string, showsFailed?: number) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
       const failed = showsFailed && showsFailed > 0 ? ` · ${showsFailed} shows failed` : "";
       return `Metadata · ${done} episodes written${failed} · ✓ Complete${tail}`;
     },
-    /** Generic "enrichment is running" line for show-only runs, where the
-     *  item counter string ("0 processed · Fetching posters…") would be
-     *  misleading because `enrichment_total` is 0 (show tasks ride on the
-     *  in-pool pending_shows counter, never the item counters). */
+    /** Generic "enrichment is running" line for show-only runs, where the item
+     *  counters read 0 and would be misleading. */
     enriching: "Enriching metadata…",
-    /** Generic "probe is running" line shown until the first live codec-info
-     *  tick arrives — the persisted probe snapshot is the enqueue snapshot
-     *  (done=0), so "0 processed" would be misleading on a fresh mount. */
+    /** Generic "probe is running" line until the first live codec-info tick —
+     *  the persisted snapshot is done=0, so "0 processed" would mislead. */
     probing: "Reading codec info…",
     backgroundTooltip: "Metadata and codec info will keep loading in the background.",
-    /** Shown when a re-scan processes fewer items than the library contains —
-     *  the rest already have metadata from a previous scan. */
+    /** Shown when a re-scan processes fewer items than the library holds —
+     *  the rest are already enriched. */
     bgMetadataPartial: "Items that previously failed or are awaiting review are re-processed. Successfully enriched items are skipped.",
   },
   support: {
@@ -1990,14 +1948,11 @@ export const strings = {
       title: "Party chat",
       placeholder: "Say something…",
       send: "Send",
-      /** The chat-line form of a reaction (the fly animation is the garnish,
-       *  this line is the record — accessible, persistent in the ring). */
+      /** The chat-line form of a reaction — the accessible, persistent record. */
       reactedLine: (name: string, emoji: string) => `${name} reacted ${emoji}`,
-      /** Action label for the reaction-strip buttons (an affordance, not a
-       *  statement — distinct from the `reactedLine` the feed renders). */
+      /** Action label for the reaction strip — an affordance, not a statement. */
       reactWith: (emoji: string) => `React with ${emoji}`,
-      /** The incoming-message pill: sender + body (mixed-direction content is
-       *  handled by the caller's `dir="auto"`). */
+      /** Incoming-message pill: sender + body (mixed direction is the caller's `dir`). */
       preview: (name: string, body: string) => `${name}: ${body}`,
       sendFailed: "Couldn't send — try again",
       emptyRoom: "No messages yet — react or say hi!",

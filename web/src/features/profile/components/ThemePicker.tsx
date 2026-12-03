@@ -6,8 +6,7 @@ import type { components } from "@/types/api";
 
 type ThemeSummary = components["schemas"]["ThemeSummaryResponse"];
 
-/** A compact radio-card picker. Clicking a card is the explicit commit — there
- *  is no separate "apply" step, and no auto-save while exploring options. */
+/** Clicking a card commits immediately — no separate apply step, no auto-save. */
 export function ThemePicker({
   themes,
   selected,

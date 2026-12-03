@@ -26,8 +26,7 @@ export function GenrePage() {
   const { items, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } =
     useBrowseEntries({ kind: "genre", id }, sort, filters);
 
-  // The ambient backdrop echoes the first tagged item with art (never blank
-  // while this page has any poster-bearing entry).
+  // Ambient backdrop echoes the first tagged item with art (never blank while any poster exists).
   usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
   function navigateBrowse(next: { sort?: string; filters?: FilterParams; view?: ViewMode }) {
@@ -49,9 +48,8 @@ export function GenrePage() {
 
   const contentLoading = gridIsLoading(items.length, { isLoading, isFetching, total });
 
-  // Only the genre record itself replaces the page — a filtering grid reload
-  // stays inside the content area, so the toolbar (and an open filter popover)
-  // survives it.
+  // Only the genre record itself replaces the page; a filtering grid reload stays
+  // inside the content area, so the toolbar (and any open filter popover) survives.
   if (genreLoading) {
     return (
       <div className="pb-8">

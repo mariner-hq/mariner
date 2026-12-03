@@ -1,7 +1,5 @@
-/**
- * Compound-browse data hooks — every listing surface reads through one of
- * these, so the request shape and pagination behavior never drift.
- */
+/** Compound-browse data hooks: every listing surface reads through one of
+ *  these, so request shape and pagination never drift. */
 
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
@@ -13,10 +11,8 @@ import { parseSortList, sortToken, toFilterNode, type FilterParams } from "@/lib
 
 type BrowseScopeRequest = components["schemas"]["BrowseScopeRequest"];
 
-/** Page size for every browse grid. */
 export const BROWSE_PAGE_SIZE = 24;
 
-/** Assemble the API request from the URL-backed sort/filter state. */
 function browseRequest(
   scope: BrowseScopeRequest,
   sort: string,
@@ -32,10 +28,8 @@ function browseRequest(
   };
 }
 
-/**
- * Structured entries (movies/music/TV with their subtrees) for a scope,
- * server-sorted and server-filtered with local offset accumulation.
- */
+/** Structured entries (movies/music/TV with their subtrees) for a scope,
+ *  server-sorted and filtered with local offset accumulation. */
 export function useBrowseEntries(scope: BrowseScopeRequest, sort: string, filters: FilterParams) {
   const scopeId = scope.id ?? "";
   return usePaginatedQuery<LibraryItemResponse>({
@@ -52,10 +46,8 @@ export function useBrowseEntries(scope: BrowseScopeRequest, sort: string, filter
   });
 }
 
-/**
- * The viewer's favorited items — flat `ItemResponse` entries (episodes
- * included), server-sorted and server-filtered.
- */
+/** The viewer's favorited items — flat `ItemResponse` entries (episodes
+ *  included), server-sorted and filtered. */
 export function useBrowseFavorites(sort: string, filters: FilterParams) {
   return usePaginatedQuery<components["schemas"]["ItemResponse"]>({
     queryKey: browseKeys.favorites(sort, filters),

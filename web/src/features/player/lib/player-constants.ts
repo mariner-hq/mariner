@@ -1,44 +1,30 @@
 /** How often the playing position is persisted to the server. */
 export const POSITION_SAVE_INTERVAL_MS = 10_000;
 
-/** Fatal hls.js errors get this many in-place recovery attempts before the
- *  failure overlay takes over. */
+/** Fatal hls.js errors get this many in-place recoveries before the overlay. */
 export const MAX_FATAL_RECOVERIES = 2;
 
-/** How often the player refreshes the session while the page is open, so the
- *  server's idle watchdog never kills a paused-but-active transcode. */
+/** How often the player refreshes the session so the idle watchdog never kills
+ *  a paused-but-active transcode. */
 export const SESSION_KEEPALIVE_MS = 30_000;
 
-/** localStorage key for the per-browser subtitle appearance preferences. */
 export const SUBTITLE_STYLE_KEY = "mariner.player.subtitle-style";
 
-/** A seek lands directly on the media element (instead of restarting the
- *  transcode) while it stays within this much of the transcoded edge. The
- *  edge estimate (media window end) lags the real one by a couple of
- *  segments, and a small forward seek tolerates a brief wait for the next
- *  segment; anything beyond restarts the session at the target. */
+/** A seek lands on the media element (not a new session) while within this much
+ *  of the transcoded edge; the estimate lags a couple of segments. Beyond it,
+ *  the session restarts at the target. */
 export const SEEK_EDGE_SLACK_S = 30;
-/**
- * The minimum content a freshly anchored HLS session must have left after
- * its start point (s). A session re-anchored at the very end used to stall
- * at loading (v1 retest 2026-09-02); the root cause turned out to be the
- * server's startup-failure fallback killing fast SUCCESSFUL tail encodes —
- * fixed server-side. Near-end re-anchor targets are still capped to leave
- * ≥ this much content so a skip/scrub to the last seconds lands at
- * `end − HLS_END_RUNWAY_S` (end − 1 s) and the tail plays out to `ended`.
- */
+/** The minimum content a freshly anchored HLS session must leave after its start
+ *  (s), so a scrub to the last seconds lands at `end − 1 s` and plays to `ended`. */
 export const HLS_END_RUNWAY_S = 1;
 
-/** A manual quality switch waits up to this long for the target tier's
- *  segment at the current position before switching anyway (best effort —
- *  the current quality keeps playing meanwhile). */
+/** A manual quality switch waits this long for the target tier's segment at the
+ *  current position before switching anyway. */
 export const QUALITY_SWITCH_WAIT_MS = 6_000;
 
-/** Poll interval while waiting for the target tier's playlist to cover the
- *  current position. */
+/** Poll interval while waiting for that segment to be available. */
 export const QUALITY_SWITCH_POLL_MS = 500;
 
-/** The target tier must have a segment at least this far past the current
- *  position (a full segment + slack) so the fragment loaded right after the
- *  switch boundary is already on disk. */
+/** The target tier needs a segment this far past the current position so the
+ *  first fragment after the switch boundary is already on disk. */
 export const QUALITY_SWITCH_LOOKAHEAD_S = 8;

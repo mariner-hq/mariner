@@ -2,10 +2,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { client } from "@/lib/client";
 import { healthKeys, itemKeys } from "@/lib/query-keys";
 
-/** Re-run metadata enrichment for one item (`POST /items/{id}/enrich`) — the
- *  Health page's needs-review retry. Refetches the health report so the
- *  resolved item leaves the needs-review bucket, plus the item's detail —
- *  enrichment rewrites its effective metadata. */
+/** Re-runs enrichment for one item (the Health page's retry). Invalidating
+ *  health lets the item leave its bucket; the detail query shows the new
+ *  metadata. */
 export function useEnrichItem() {
   const queryClient = useQueryClient();
   return useMutation({

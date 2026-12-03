@@ -9,9 +9,7 @@ type LibraryResponse = components["schemas"]["LibraryResponse"];
 interface LibrarySwitcherProps {
   libraries: LibraryResponse[];
   activeId: string;
-  /** Serialized sort list (URL form). */
   sort: string;
-  /** The clause params from the URL. */
   filters: FilterParams;
   view: ViewMode;
 }

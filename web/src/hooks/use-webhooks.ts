@@ -9,10 +9,9 @@ type CreateWebhookRequest = components["schemas"]["CreateWebhookRequest"];
 type WebhookTestResponse = components["schemas"]["WebhookTestResponse"];
 
 /**
- * Every event name the backend can deliver to a webhook — mirrors the
- * `EVENT_NAME` constants in `crates/core/src/events.rs`. The webhook service
- * accepts any non-empty event list, so this catalog is the UI's source of
- * valid subscriptions (the add dialog's chips).
+ * Every event name the backend can deliver to a webhook — mirrors the `EVENT_NAME` constants in
+ * `crates/core/src/events.rs`. The service accepts any non-empty list, so this catalog is the UI's
+ * source of valid subscriptions.
  */
 export const WEBHOOK_EVENT_CATALOG = [
   "library.scanned",
@@ -33,7 +32,6 @@ export const WEBHOOK_EVENT_CATALOG = [
   "scan_schedule.updated",
 ] as const;
 
-/** All webhook configs, newest first (admin Webhooks page). */
 export function useWebhooks() {
   return useQuery({
     queryKey: webhookKeys.all,
@@ -41,7 +39,6 @@ export function useWebhooks() {
   });
 }
 
-/** Create a webhook config — invalidates the list so the new row appears. */
 export function useCreateWebhook() {
   const queryClient = useQueryClient();
   return useMutation<WebhookConfigResponse, unknown, CreateWebhookRequest>({
@@ -52,7 +49,6 @@ export function useCreateWebhook() {
   });
 }
 
-/** Delete a webhook config — invalidates the list so the row disappears. */
 export function useDeleteWebhook() {
   const queryClient = useQueryClient();
   return useMutation<void, unknown, string>({
@@ -66,7 +62,6 @@ export function useDeleteWebhook() {
   });
 }
 
-/** Send a test delivery for one config — resolves to the delivery result. */
 export function useWebhookTest() {
   return useMutation<WebhookTestResponse, unknown, string>({
     mutationFn: async (id) => assertOk(await client.webhooks.test.post(id)),

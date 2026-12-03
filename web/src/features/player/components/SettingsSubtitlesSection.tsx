@@ -12,12 +12,10 @@ export interface SettingsSubtitlesSectionProps {
   /** Manual subtitle sync offset in seconds (positive = subtitles early). */
   subtitleOffset: number;
   onSubtitleOffsetChange: (seconds: number) => void;
-  /** Subtitle appearance (settings → subtitles → style). */
   subtitleStyle: SubtitleStyle;
   onSubtitleStyleChange: (style: SubtitleStyle) => void;
 }
 
-/** A small segmented picker for the subtitle style options. */
 function StyleGroup({
   label,
   options,
@@ -53,10 +51,8 @@ function StyleGroup({
   );
 }
 
-/** The subtitles tab: track selection (Off + tracks with forced badges), the
- *  manual sync offset, and the appearance style pickers. Sync + style only
- *  make sense when there is something to display, so they hide entirely for
- *  tracks-less items. */
+/** Subtitles tab: track list (Off + forced/SDH badges), sync offset, and style pickers.
+ *  Sync and style hide for tracks-less items since there is nothing to display. */
 export function SettingsSubtitlesSection({
   subtitleTracks,
   activeSubtitle,
@@ -88,8 +84,7 @@ export function SettingsSubtitlesSection({
           {subtitleTracks.map((track) => {
             const selected = track.id === activeSubtitle;
             // Unservable bitmap tracks stay listed but inert with an honest
-            // note; the raw ISO code is the secondary line for a servable track
-            // whose label is a human-readable language name.
+            // note; the raw ISO code is the secondary line for a named language.
             const secondary = !track.servable
               ? strings.player.subtitleNotSupported
               : (track.detail ??
@@ -132,7 +127,6 @@ export function SettingsSubtitlesSection({
 
       {subtitleTracks.length > 0 && (
         <>
-          {/* Manual sync offset for mis-timed sources. */}
           <div className="mt-4 flex items-center justify-between rounded-lg border border-outline-variant/40 bg-surface-container p-3">
             <div className="min-w-0">
               <p className="text-sm font-medium text-on-surface">{strings.player.subtitleSync}</p>
@@ -172,7 +166,6 @@ export function SettingsSubtitlesSection({
             </div>
           </div>
 
-          {/* Subtitle appearance — size / color / background / height. */}
           <div className="mt-3 space-y-3 rounded-lg border border-outline-variant/40 bg-surface-container p-3">
             <p className="text-sm font-medium text-on-surface">{strings.player.subtitleStyle}</p>
             <StyleGroup

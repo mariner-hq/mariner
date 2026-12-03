@@ -1,20 +1,16 @@
 import { Skeleton } from "@/components/ui/Skeleton";
 
-/** Loading mirror of `DetailHero` — one source of truth so the item/show/
- *  season pages' skeletons can't drift from the hero layout (or each other). */
+/** Loading mirror of `DetailHero`, so the pages' skeletons can't drift from the
+ *  hero layout (or each other). */
 export function DetailHeroSkeleton({
   chips = false,
   actions = 1,
   body = false,
   posterGrid = 0,
 }: {
-  /** Genre-chip row (item page only). */
   chips?: boolean;
-  /** Action-button placeholders (play/favorite…). */
   actions?: number;
-  /** Content grid below the hero (item page: overview + sidebar). */
   body?: boolean;
-  /** Poster-card placeholders under the hero (show/season pages). */
   posterGrid?: number;
 }) {
   return (

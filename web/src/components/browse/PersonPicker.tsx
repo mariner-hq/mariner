@@ -7,10 +7,8 @@ import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 /**
- * A multi-select person control shared by every filter builder: search by name,
- * toggle matching people in and out of the selection. The stored value is a
- * list of person ids, so selected ids render as chips whose names resolve
- * lazily (the URL/builder keeps only ids).
+ * Multi-select person control for filter builders; the stored value is a list of ids,
+ * so chips resolve names lazily.
  */
 export function PersonPicker({
   selected,

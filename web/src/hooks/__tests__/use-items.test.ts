@@ -49,9 +49,7 @@ const searchGetMock = mocks("search.list.get");
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 
-/** A QueryClient shared across hooks and inspected directly — the useQuery
- *  observer doesn't re-render on setQueryData in this stack, so optimistic
- *  writes are asserted against the cache itself. */
+/** A QueryClient inspected directly: the observer doesn't re-render on setQueryData in this stack, so optimistic writes are asserted against the cache. */
 function sharedClient() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) =>
@@ -316,7 +314,6 @@ describe("useToggleFavorite", () => {
       result.current.mutate({ favorited: false });
     });
 
-    // The mutation rejects → onError rolls the cache back to the snapshot.
     await vi.waitFor(() => expect(result.current.isError).toBe(true));
     expect(queryClient.getQueryData<ItemResponse>(itemKeys.detail("item-1"))?.favorited).toBe(false);
   });
@@ -442,11 +439,9 @@ describe("useProgressMap (derived from continue-watching cache, M3)", () => {
     const { queryClient, wrapper } = sharedClient();
     queryClient.setQueryData(itemKeys.continueWatching, [
       makeItem({ id: "item-1", position_seconds: 45, duration_seconds: 100 }),
-      // Missing position_seconds.
       makeItem({ id: "item-2", duration_seconds: 120 }),
       // duration_seconds = 0 (division by zero).
       makeItem({ id: "item-3", position_seconds: 10, duration_seconds: 0 }),
-      // No playback fields at all.
       makeItem({ id: "item-4" }),
     ]);
 
@@ -521,8 +516,7 @@ describe("use-item hooks (API-backed home rows)", () => {
 
     expect(result.current.data).toEqual(feed);
     expect(homeMock).toHaveBeenCalledTimes(1);
-    // The feed is the only source of continue-watching — its rows are
-    // mirrored into the shared cache so progress maps / Resume hints work.
+    // The feed is the only source of continue-watching; mirror it so progress maps and Resume hints work.
     expect(queryClient.getQueryData(itemKeys.continueWatching)).toEqual(watching);
   });
 

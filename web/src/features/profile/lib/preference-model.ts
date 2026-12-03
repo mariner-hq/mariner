@@ -1,10 +1,5 @@
-/**
- * Preference presentation model: maps a registry preference's
- * `kind` to a control, and a key to its label/hint/options. The server is the
- * source of truth for what a preference accepts — this module only decides how
- * to draw it. An unknown key still renders (falling back to the raw key) so a
- * new backend preference can never disappear from the page.
- */
+/** Preference presentation model: a preference's `kind` maps to a control, a
+ *  key to its label/hint/options. Unknown keys still render (raw fallback). */
 
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -12,7 +7,6 @@ import type { components } from "@/types/api";
 export type PreferenceValueResponse = components["schemas"]["PreferenceValueResponse"];
 export type Preference = PreferenceValueResponse;
 
-/** The UI control a preference kind renders as. */
 export type PreferenceControl = "switch" | "slider" | "range" | "select" | "language";
 
 export function controlForKind(kind: string): PreferenceControl {
@@ -35,22 +29,19 @@ export interface PreferenceOption {
   label: string;
 }
 
-/** Friendly labels for known `oneof` tokens. The allowed tokens themselves
- *  come from the server (`PreferenceValueResponse.options`); this only maps
- *  them to copy, falling back to the raw token when unknown. */
+/** Friendly labels for known `oneof` tokens; the allowed tokens come from the
+ *  server (`PreferenceValueResponse.options`), so unknown ones fall back to the
+ *  raw token. */
 const TOKEN_LABELS: Record<string, string> = {
   ...strings.profile.preferences.tokenLabels,
 };
 
-/** Build the select options for a `oneof` preference from the server's
- *  registry-sourced token list. An unknown token still renders (raw label);
- *  a missing list (older snapshot) yields no options. */
+/** Build the select options from the server's token list; none when missing. */
 export function oneOfOptions(tokens: readonly string[] | undefined): PreferenceOption[] {
   return (tokens ?? []).map((token) => ({ value: token, label: TOKEN_LABELS[token] ?? token }));
 }
 
-/** Common ISO 639-1 codes for the preferred-subtitle-language select, with
- *  labels sourced from the strings module. */
+/** Common ISO 639-1 codes with labels from the strings module. */
 const LANGUAGE_CODES = [
   "en", "es", "fr", "de", "it", "pt", "nl", "pl", "sv", "ru", "ar", "hi", "ja", "ko", "zh",
 ] as const;
@@ -76,28 +67,24 @@ const SECTION_LABELS: Record<string, string> = {
   ...strings.profile.preferences.sections,
 };
 
-/** Human label for a preference key; falls back to the raw key (a new
- *  backend preference is shown, never hidden). */
+/** Human label for a preference key, falling back to the raw key so a new
+ *  backend preference is shown, never hidden. */
 export function preferenceLabel(key: string): string {
   return LABELS[key] ?? key;
 }
 
-/** Optional helper text for a preference key. */
 export function preferenceHint(key: string): string | undefined {
   return HINTS[key];
 }
 
-/** Display suffix for an integer preference's value (e.g. seconds). */
 export function preferenceSuffix(key: string): string {
   return UNITS[key] ?? "";
 }
 
-/** Human label for a preference section; falls back to the raw value. */
 export function sectionLabel(section: string): string {
   return SECTION_LABELS[section] ?? section;
 }
 
-/** A preference value's effective source label. */
 export function sourceLabel(source: string): string {
   return source === "profile"
     ? strings.profile.preferences.sourceProfile

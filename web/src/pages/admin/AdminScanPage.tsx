@@ -13,13 +13,11 @@ import { strings } from "@/lib/strings";
 import { ScanRow } from "@/pages/admin/scan/ScanRow";
 import type { components } from "@/types/api";
 
-/** Scan overview — per-library status as a plain table and one-click scan
- *  triggers. Live progress comes from the same SSE pipeline as the library
- *  cards. Scheduling lives on the Scheduled-tasks page. */
+/** Per-library scan status plus one-click triggers, live via the same SSE
+ *  pipeline as the library cards. Scheduling lives on the Scheduled-tasks page. */
 export function AdminScanPage() {
   const { data: libraries = [], isPending, isError, refetch } = useLibraries({
-    // Same polling rule as the cards: keep the API fresh while any walk or
-    // background run is active (server authority, Step 9).
+    // Same polling rule as the cards: poll while any walk or run is active.
     refetchInterval: (query) =>
       query.state.data?.some(
         (l) =>
@@ -31,9 +29,8 @@ export function AdminScanPage() {
         : false,
   });
 
-  // The "generate missing thumbnails now" pass across every library — the
-  // admin catch-up action. Only offered when at least one library has
-  // trickplay enabled (otherwise the sweep would always find nothing).
+  // Offered only when some library has trickplay enabled — otherwise the sweep
+  // would always find nothing.
   const generateTrickplay = useGenerateTrickplay();
   const [trickplayError, setTrickplayError] = useState<string | null>(null);
   const [trickplayReport, setTrickplayReport] = useState<

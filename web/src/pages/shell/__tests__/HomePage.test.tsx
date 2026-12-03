@@ -31,8 +31,8 @@ const homeGetMock = mocks("home.list.get");
 
 import { useCurrentUser } from "@/hooks/use-auth";
 
-// The page navigates through the router hooks; the spy lets routing
-// assertions read the exact `{ to, params }` a card produced.
+// The page navigates through the router hooks; the spy lets routing asserts read
+// the exact `{ to, params }` a card produced.
 import type * as TanStackRouter from "@tanstack/react-router";
 
 const { navigateRef } = vi.hoisted(() => ({ navigateRef: { current: vi.fn() } }));
@@ -62,7 +62,7 @@ function renderHomePage() {
 const LIBRARY = makeLibrary({ name: "Movies", item_count: 1 });
 
 /** The home page renders from ONE `/home` feed response — the server decides
- *  presentability per section. Fixtures carry art like enriched content. */
+ *  presentability per section; fixtures carry art like enriched content. */
 function seedFeed(payload: Record<string, unknown>) {
   homeGetMock.mockResolvedValue(apiOk(payload));
 }
@@ -105,10 +105,8 @@ describe("HomePage", () => {
 
     renderHomePage();
 
-    // The hero comes from the feed's featured entries.
     expect(await screen.findByText("Featured")).toBeInTheDocument();
     expect(screen.getByText("Continue watching")).toBeInTheDocument();
-    // One "recently added" row per library, titled by the library's name.
     expect(screen.getByText("Movies")).toBeInTheDocument();
     expect((await screen.findAllByText("Example Title")).length).toBeGreaterThan(0);
     // A single request fed every section.
@@ -158,7 +156,6 @@ describe("HomePage", () => {
 
     expect(await screen.findByText(strings.home.continueWatching)).toBeInTheDocument();
     expect(screen.getByText(strings.home.upNext)).toBeInTheDocument();
-    // The card is the episode, labelled with its show and season/episode ref.
     expect(screen.getAllByText("Breakage").length).toBeGreaterThan(0);
     expect(screen.getByText("Example Title · S2E5")).toBeInTheDocument();
     // Up next sits between continue watching and favorites.
@@ -180,8 +177,8 @@ describe("HomePage", () => {
   });
 
   it("keeps the page when up next is the only populated rail", async () => {
-    // Every curated row is empty except up next: the role-aware empty state
-    // must not replace a page that has something to watch next.
+    // Every curated row is empty except up next: the role-aware empty state must
+    // not replace a page that has something to watch next.
     homeGetMock.mockResolvedValue(
       apiOk({
         libraries: [LIBRARY],
@@ -240,8 +237,8 @@ describe("HomePage", () => {
       to: "/player/$id",
       params: { id: "next-1" },
     });
-    // Nothing is saved for an unwatched episode — the player starts fresh
-    // instead of being handed a resume position from another rail.
+    // Nothing is saved for an unwatched episode — the player starts fresh instead
+    // of being handed a resume position from another rail.
     expect(setPlaybackLaunchMock).not.toHaveBeenCalled();
   });
 
@@ -297,8 +294,8 @@ describe("HomePage", () => {
     homeGetMock.mockResolvedValue(
       apiOk({
         libraries: [LIBRARY],
-        // A TV library entry is a whole show with seasons — the hero shows
-        // the show itself, never one of its episodes.
+        // A TV library entry is a whole show with seasons — the hero shows the
+        // show itself, never one of its episodes.
         featured: [
           makeTvEntry({
             show: makeShow({
@@ -319,9 +316,7 @@ describe("HomePage", () => {
 
     renderHomePage();
 
-    // The whole show is the hero slide…
     expect(await screen.findByRole("heading", { name: "Example Title" })).toBeInTheDocument();
-    // …but its episode is never featured as a separate card.
     expect(screen.queryByText("S01E01")).not.toBeInTheDocument();
   });
 
@@ -352,8 +347,8 @@ describe("HomePage", () => {
   });
 
   it("does not show the empty-state CTA while the feed is still loading", () => {
-    // A never-resolving feed keeps the query pending — the empty state must
-    // not flash the setup CTA on a server that may already have content.
+    // A never-resolving feed keeps the query pending — the empty state must not
+    // flash the setup CTA on a server that may already have content.
     homeGetMock.mockReturnValue(new Promise(() => {}));
 
     renderHomePage();

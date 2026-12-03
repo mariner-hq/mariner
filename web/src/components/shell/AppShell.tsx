@@ -21,9 +21,8 @@ import { assignDocument } from "@/lib/navigation";
 import { TOUR_COMPLETION_KEY } from "@/lib/onboarding";
 import { strings } from "@/lib/strings";
 
-/** App shell — glass top bar + full-height collapsible left rail + mobile
- *  bottom nav. Owns the Easy Reading provider so the shell toggle and the
- *  profile page share one value. */
+/** App shell — glass top bar + collapsible left rail + mobile bottom nav.
+ *  Owns the Easy Reading provider so the shell toggle and profile page share one value. */
 export function AppShell() {
   return (
     <EasyReadingProvider>
@@ -37,9 +36,8 @@ function AppShellChrome() {
   const { data: user } = useCurrentUser();
   const profile = useCurrentProfile();
   const logout = useLogout();
-  // Party presence events: near-instant discovery/removal of rooms
-  // on the nav indicator and item-page join affordance for non-members — the
-  // global SSE feed is mounted with the shell so every shell page observes it.
+  // Party presence events drive room discovery/removal on the nav indicator;
+  // the SSE feed is mounted here so every shell page observes it.
   usePartyPresenceSync();
   // Read state lives in the query cache (useActivityEntries), so the bell and
   // the activity page share one "mark all read" source.
@@ -47,8 +45,6 @@ function AppShellChrome() {
   const easyReading = useEasyReading();
   const [railCollapsed, toggleRail] = useRailCollapsed();
 
-  // Command palette shortcut: Cmd/Ctrl+K opens the search overlay from
-  // anywhere in the shell (the palette itself closes on Escape).
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
@@ -60,24 +56,21 @@ function AppShellChrome() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [navigate]);
 
-  // The account capsule reflects the viewer profile (name + avatar), so a
-  // profile-page edit shows up immediately.
+  // Profile first so a profile-page edit shows up in the account capsule immediately.
   const displayName =
     profile?.display_name ?? user?.display_name ?? user?.username ?? strings.shell.fallbackName;
   const avatarSrc = avatarUrl(profile?.avatar_key ?? null);
   const isAdmin = user?.is_admin ?? false;
-  // The boot payload has already applied the theme; the provider exposes the
-  // same manifest. If it has not run (tests, failed asset), fall back to the
-  // persona's shell so a kid never lands in the admin-style rail.
+  // If the boot payload has not applied a theme (tests, failed asset), fall
+  // back to the persona's shell so a kid never lands in the admin-style rail.
   const theme = useTheme();
   const personaNav = profile?.kind === "kid" ? "bottom" : "rail";
   const personaNavSet = profile?.kind === "kid" ? "kid" : "full";
   const nav = theme?.layout.nav ?? personaNav;
   const navSet = theme?.layout.navSet ?? personaNavSet;
 
-  // The boot payload owns `data-nav` (the active theme's layout role); the
-  // shell only owns the user's collapse preference. Keep the attribute in
-  // sync with the resolved fallback too.
+  // The boot payload owns `data-nav`; the shell only owns the collapse
+  // preference, but must keep the attribute in sync with the fallback too.
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.nav = nav;
@@ -110,8 +103,7 @@ function AppShellChrome() {
     void navigate({ to: "/profile" });
   }, [navigate]);
 
-  // Replay the product tour: reset the account flag, then land on home (where
-  // the tour is mounted) so it runs again.
+  // Replay the tour: reset the account flag and land on home, where it is mounted.
   const { mutate: resetTourPreference } = useResetPreference();
   const onReplayTour = useCallback(() => {
     resetTourPreference(TOUR_COMPLETION_KEY, {
@@ -161,11 +153,8 @@ function AppShellChrome() {
           className="shell-main transition-padding duration-300 ease-out"
         >
           <div className="content-main px-gutter-mobile md:px-gutter-desktop">
-            {/* Inner Suspense for lazy SHELL pages (party lobby, …): the root
-                boundary would replace the WHOLE app (chrome included) with the
-                fallback while a chunk loads — a full-screen flash on every
-                navigation into a lazy page. Here the top bar/rail stay put and
-                only the content column shows the skeleton. */}
+            {/* Inner boundary so a lazy shell page only swaps the content
+                column, not the whole app with its chrome. */}
             <Suspense fallback={<RouteFallback />}>
               <Outlet />
             </Suspense>

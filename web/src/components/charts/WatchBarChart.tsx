@@ -1,18 +1,14 @@
 import { cssVars } from "@/lib/utils";
 
 export interface WatchBarDatum {
-  /** Stable list key (a `YYYY-MM` month, or a title id). */
   key: string;
-  /** Short axis label. */
   label: string;
-  /** Watched seconds in the bucket. */
   seconds: number;
 }
 
-/** Dependency-free bar chart for watch-time buckets: bars sized by share of
- *  the max, with a text list beneath so the data is never colour/height-only
- *  (the accessible twin of the chart). Layout lives in a CSS variable per the
- *  design-system convention, never an inline layout style. */
+/** Dependency-free bar chart: bars sized by share of the max, with a text list
+ *  beneath so the data is never colour/height-only. Layout goes through a CSS
+ *  variable per the design system, never an inline layout style. */
 export function WatchBarChart({
   data,
   formatValue,

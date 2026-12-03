@@ -5,31 +5,20 @@ import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
 export interface PartyPauseCardProps {
-  /** Display name of whoever paused the room. */
   actorName: string;
-  /** Their profile avatar URL, when they have one. */
   actorAvatar?: string | null;
-  /** True when the caller paused — the first line reads "You paused …". */
   pausedByMe: boolean;
-  /** True while a TV episode plays — the copy reads "episode" instead of
-   *  "movie" (parties watch video: movies or episodes). */
+  /** Selects the "episode" copy instead of "movie". */
   isEpisode?: boolean;
-  /** Chrome fade — mirrors the center play button's behavior. */
   chromeVisible: boolean;
-  /** The resume POST is in flight — the CTA disables so a second click
-   *  cannot double-send an intent while the room is deciding. */
+  /** The resume POST is in flight; the CTA disables so a second click can't double-send. */
   controlPending?: boolean;
-  /** Resume together — the intercepted transport action (a play intent). */
   onResume: () => void;
 }
 
 /**
- * The party-paused center control: while a participant paused the
- * room, this card REPLACES the plain center play button — one two-line
- * control ("who paused 🎬" over a Resume-together CTA) instead of a button
- * plus a separate bottom pill doing the same job. Solo playback never sees
- * it. The container is pointer-transparent like the play button's; only the
- * card (whose CTA is the interactive piece) accepts pointer events.
+ * Center control while a participant has paused the room; it replaces the plain
+ * play button (one control, not a button plus a second pill doing the same job).
  */
 export const PartyPauseCard = memo(function PartyPauseCard({
   actorName,

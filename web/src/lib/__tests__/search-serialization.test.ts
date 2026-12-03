@@ -11,8 +11,7 @@ describe("search serialization", () => {
       watched_eq: "false",
     });
 
-    // No JSON quoting: a year is `2010`, not `%222010%22`, and a boolean keeps
-    // its own spelling.
+    // No JSON quoting: a year is `2010`, not `%222010%22`, and a boolean keeps its spelling.
     expect(query).toBe(
       "?sort=title_asc&view=list&genre_in=g1%2Cg2&year_gte=2010&watched_eq=false",
     );
@@ -34,8 +33,7 @@ describe("search serialization", () => {
   });
 
   it("keeps a non-string value round-trippable", () => {
-    // No route stores one today, but a boolean must not serialize to
-    // "[object Object]" if one appears.
+    // No route stores one today, but a boolean must not serialize to "[object Object]".
     expect(stringifySearch({ schedule: true })).toBe("?schedule=true");
     expect(parseSearch("?schedule=true")).toEqual({ schedule: "true" });
   });

@@ -22,7 +22,7 @@ export interface NextUpCardProps {
   onCountdownEnd: () => void;
 }
 
-/** End-of-playback "Up Next" card (07 next up). */
+/** End-of-playback "Up Next" card. */
 export const NextUpCard = memo(function NextUpCard({
   title,
   episodeLabel,
@@ -50,10 +50,8 @@ export const NextUpCard = memo(function NextUpCard({
     onCountdownEndRef.current = onCountdownEnd;
   });
 
-  // The countdown is one interval: it owns the decrement AND the end event —
-  // no derived-state effect, no separate "remaining === 0" effect.
-  // `fired` guards the end event: past zero the interval keeps ticking (the
-  // parent closes the card on the event), but the callback fires exactly once.
+  // The countdown is one interval owning the decrement and the end event, and
+  // `fired` keeps that event single-shot while the interval ticks past zero.
   useEffect(() => {
     if (!autoplay) return;
     let fired = false;

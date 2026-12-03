@@ -3,14 +3,11 @@ import { Switch } from "@/components/ui/Switch";
 import { strings } from "@/lib/strings";
 
 export interface SettingsModeToggleProps {
-  /** True on the simple page (the switch reads "on"). */
   simple: boolean;
 }
 
-/** The Settings header's simple/advanced mode switch — toggling navigates
- *  between the two Settings routes (`/admin/settings` and
- *  `/admin/settings/simple`). The URL is the source of truth, so the mode
- *  survives reloads and stays shareable. */
+/** Settings header's simple/advanced switch — toggling navigates between the two
+ *  Settings routes. The URL is the source of truth, so the mode survives reloads. */
 export function SettingsModeToggle({ simple }: SettingsModeToggleProps) {
   const navigate = useNavigate();
   return (

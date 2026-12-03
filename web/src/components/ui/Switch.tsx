@@ -9,7 +9,6 @@ export interface SwitchProps {
   className?: string;
 }
 
-/** Toggle — grants, autoplay, schedules, permissions (§9). */
 export function Switch({ checked, onCheckedChange, label, disabled, className }: SwitchProps) {
   return (
     <button

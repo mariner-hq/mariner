@@ -5,12 +5,11 @@ export interface LoadingStateProps {
   /** Accessible label announced to screen readers and shown as a hint. */
   label?: string;
   className?: string;
-  /** Mark size in pixels. */
   size?: number;
 }
 
-/** Full-surface loading state — the animated Mariner mark. Use while a query
- *  is pending so the empty state can't flash before the data resolves. */
+/** Full-surface loading state — use while a query is pending so the empty state
+ *  cannot flash before the data resolves. */
 export function LoadingState({ label, className, size = 160 }: LoadingStateProps) {
   return (
     <div

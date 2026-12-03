@@ -30,11 +30,9 @@ const FIELDS: EditableField[] = [
   { name: "overview", label: strings.detail.editOverview, multiline: true },
 ];
 
-/** One editable field: its current value (override if present, else the
- *  provider value as the baseline/placeholder), a "Customized" marker and a
- *  Clear action when an override exists, and a Save button that only enables
- *  once the value actually changes. The parent remounts this on override
- *  change so the input re-seeds after a save or clear. */
+/** One editable field: current value (override, else provider value), a
+ *  "Customized" marker and Clear when overridden, and a Save that only enables
+ *  on change. The parent remounts this on override change so the input re-seeds. */
 function OverrideField({
   field,
   providerValue,
@@ -105,9 +103,8 @@ function OverrideField({
   );
 }
 
-/** The per-field metadata editor: title, year, runtime and overview
- *  overrides layered on top of the provider row. Artwork stays in the separate
- *  art picker. The fetch is gated on `open`. */
+/** The per-field metadata editor: title, year, runtime and overview overrides
+ *  over the provider row; artwork stays in the art picker. Fetch gated on `open`. */
 export function MetadataEditDialog({ itemId, open, onClose, itemTitle }: MetadataEditDialogProps) {
   const { data, isPending, isError } = useItemMetadata(itemId, open);
   const applyOverride = useApplyOverride(itemId);

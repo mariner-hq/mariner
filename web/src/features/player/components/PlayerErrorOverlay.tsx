@@ -5,21 +5,12 @@ import { strings } from "@/lib/strings";
 
 export interface PlayerErrorOverlayProps {
   variant: "buffering" | "failure" | "offline";
-  /** Overrides the variant's default message. */
   message?: string;
-  /** Action buttons — rendered below the message. The overlay itself is
-   *  pointer-events-none so it never blocks the chrome underneath, so action
-   *  buttons opt back in. */
+  /** Action buttons; the overlay is pointer-events-none so it never blocks the chrome, so these opt back in. */
   children?: ReactNode;
 }
 
-/**
- * Graceful player states — buffering, play failure, connection lost (07).
- *
- * The buffering state is deliberately wordless: only the branded Mariner
- * spinner is shown (the status region keeps an accessible label). Failure and
- * offline keep their copy — the user needs to know what went wrong there.
- */
+/** Buffering is deliberately wordless (only the spinner, labelled for a11y); failure and offline keep their copy. */
 export function PlayerErrorOverlay({ variant, message, children }: PlayerErrorOverlayProps) {
   const copy =
     message ??

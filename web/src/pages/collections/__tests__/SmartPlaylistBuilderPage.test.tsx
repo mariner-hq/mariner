@@ -8,7 +8,7 @@ import { strings } from "@/lib/strings";
 
 const navigate = createNavigateMock();
 
-// The builder only uses useNavigate — no route tree needed in the harness.
+// The builder only uses useNavigate, so no route tree is needed in the harness.
 import type * as TanStackRouter from "@tanstack/react-router";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => {
@@ -79,7 +79,7 @@ describe("SmartPlaylistBuilderPage", () => {
   it("edits one rule at a time when a group holds several of the same field", () => {
     renderWithProvider(<SmartPlaylistBuilderPage />);
 
-    // Two rules in one group — the second one must not be a twin of the first.
+    // Two rules in one group — the second must not become a twin of the first.
     fireEvent.click(screen.getByRole("button", { name: strings.collections.addRule }));
     expect(screen.getByLabelText(strings.collections.ruleField(1))).toHaveValue("genre");
     expect(screen.getByLabelText(strings.collections.ruleField(2))).toHaveValue("genre");
@@ -91,7 +91,6 @@ describe("SmartPlaylistBuilderPage", () => {
     expect(screen.getByLabelText(strings.collections.ruleField(1))).toHaveValue("watched");
     expect(screen.getByLabelText(strings.collections.ruleField(2))).toHaveValue("genre");
 
-    // The same holds for removal: dropping rule 1 leaves rule 2 in place.
     fireEvent.click(screen.getByRole("button", { name: strings.collections.removeRule(1) }));
     expect(screen.queryByLabelText(strings.collections.ruleField(2))).not.toBeInTheDocument();
     expect(screen.getByLabelText(strings.collections.ruleField(1))).toHaveValue("genre");
@@ -114,7 +113,6 @@ describe("SmartPlaylistBuilderPage", () => {
       strings.collections.operatorLabels.lte,
     ]);
 
-    // A single-criterion field renders no operator control at all.
     fireEvent.change(screen.getByLabelText(strings.collections.ruleField(1)), {
       target: { value: "title" },
     });

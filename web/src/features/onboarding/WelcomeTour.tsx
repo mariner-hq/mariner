@@ -10,10 +10,8 @@ import { useWelcomeTour } from "./hooks/use-welcome-tour";
 import { TOUR_STEPS } from "./lib/tour-steps";
 
 /**
- * First-run guided tour: a self-contained walkthrough of mock UI. It renders
- * its own illustrations rather than anchoring to live elements, so it works on
- * any home state (including an empty library) and never fights the app's
- * layout. Completion is stored per account.
+ * First-run tour of mock UI: its own illustrations mean it works on any home
+ * state, even an empty library. Completion is stored per account.
  */
 export function WelcomeTour() {
   const { active, stepIndex, stepCount, saveError, next, back, finish } = useWelcomeTour();
@@ -40,8 +38,8 @@ export function WelcomeTour() {
 
   const isLast = stepIndex === stepCount - 1;
 
-  // Portal to the body so the overlay is a true full-viewport layer — it must
-  // not be bounded by a page/scroll container's containing block.
+  // Portal to the body so the overlay is a true full-viewport layer, not bounded
+  // by a page/scroll container's containing block.
   return createPortal(
     <Dialog
       open

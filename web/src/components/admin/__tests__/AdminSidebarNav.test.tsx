@@ -27,8 +27,7 @@ describe("AdminSidebarNav", () => {
   it("renders the overview entry and every grouped admin section", async () => {
     renderAdminSidebarNav();
 
-    // The router renders the matched route asynchronously — await the first
-    // element before the sync queries (same pattern as AdminNav.test).
+    // The router renders the matched route asynchronously — await the first element.
     expect(await screen.findByText(strings.admin.nav.overview)).toBeInTheDocument();
     for (const group of [
       strings.admin.navGroups.management,
@@ -38,7 +37,6 @@ describe("AdminSidebarNav", () => {
     ]) {
       expect(screen.getByText(group)).toBeInTheDocument();
     }
-    // Spot-check one item per group, including the settings tab.
     expect(screen.getByText(strings.admin.nav.users)).toBeInTheDocument();
     expect(screen.getByText(strings.admin.nav.storage)).toBeInTheDocument();
     expect(screen.getByText(strings.settings.webhooks)).toBeInTheDocument();

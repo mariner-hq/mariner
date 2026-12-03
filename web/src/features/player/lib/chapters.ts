@@ -2,19 +2,16 @@ import type { components } from "@/types/api";
 
 type MarkersResponse = components["schemas"]["MarkersResponse"];
 
-/** One embedded chapter, in content time. */
 export interface Chapter {
   id: string;
   startSeconds: number;
   /** Null for point-like chapters that carry no end. */
   endSeconds: number | null;
-  /** The file's chapter title, when present. */
   title: string | null;
 }
 
-/** The item's embedded chapters in start order. The markers response orders
- *  chapters after intro/credits (kind precedence), not by start, so a browse
- *  surface must filter and re-sort. */
+/** The item's embedded chapters in start order; the markers response orders by
+ *  kind precedence (intro/credits first), not by start. */
 export function selectChapters(markers: MarkersResponse | null): Chapter[] {
   if (!markers) return [];
   return markers.markers

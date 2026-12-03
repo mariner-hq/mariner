@@ -13,11 +13,8 @@ import { nextFocusableAfter } from "@/lib/focus";
 import { cn } from "@/lib/utils";
 
 export interface DropdownMenuProps {
-  /** Rendered as a button that toggles the menu. */
   trigger: ReactNode;
-  /** Menu items (DropdownMenuItem). */
   children: ReactNode;
-  /** Accessible name for the trigger button. */
   label: string;
   align?: "left" | "right";
   className?: string;
@@ -28,29 +25,22 @@ const DropdownMenuContext = createContext<{ close: () => void } | null>(null);
 
 const MENU_ITEM_SELECTOR = "[role='menuitem'], [role='menuitemcheckbox']";
 
-/** Dark rounded overflow menu — the single per-item action home (§9).
- *  WAI-ARIA menu-button pattern: focus moves into the menu on open,
- *  Arrow/Home/End navigate items, Escape closes and returns focus to the
- *  trigger, Tab closes and moves to the next element after the trigger, and
- *  selecting an item closes the menu. */
+/** WAI-ARIA menu-button pattern: focus moves into the menu on open,
+ *  Arrow/Home/End navigate, Escape returns focus to the trigger, Tab moves on. */
 export function DropdownMenu({ trigger, children, label, align = "right", className }: DropdownMenuProps) {
   const { open, setOpen, toggle, close, rootRef, triggerRef } = usePopover();
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerId = useId();
 
-  // Stable context value so menu items don't re-render when the menu's
-  // parent re-renders (e.g. the shell top bar).
+  // Stable context value so items don't re-render when the menu's parent re-renders.
   const contextValue = useMemo(() => ({ close }), [close]);
 
-  // The element to focus after Tab-close, snapshotted once per open — scanning
-  // the whole document on every Tab press is wasteful, and the document does
-  // not change while the menu is open.
+  // Snapshot the tab stop after the trigger once per open — rescanning per Tab is wasteful.
   const nextFocusableRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!open) return;
     nextFocusableRef.current = nextFocusableAfter(rootRef.current);
-    // Once the menu renders, move focus to the first item so keyboard
-    // navigation starts from inside the menu.
+    // Focus the first item on open so keyboard navigation starts inside the menu.
     menuRef.current?.querySelector<HTMLElement>(MENU_ITEM_SELECTOR)?.focus();
   }, [open, rootRef]);
 
@@ -77,9 +67,7 @@ export function DropdownMenu({ trigger, children, label, align = "right", classN
         items[items.length - 1].focus();
         break;
       case "Tab": {
-        // Close, then move focus to the next tab stop after the menu.
-        // preventDefault: without it the browser would start tabbing from the
-        // (now removed) menu item and jump to the first element in the document.
+        // preventDefault: otherwise the browser tabs from the removed item to the first element.
         event.preventDefault();
         const next = nextFocusableRef.current;
         setOpen(false);

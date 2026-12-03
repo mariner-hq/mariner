@@ -10,9 +10,8 @@ export interface SettingsChaptersSectionProps {
   onSelect: (startSeconds: number) => void;
 }
 
-/** The chapters tab: the item's embedded chapters with their start time and
- *  title, the current one highlighted, click to jump. Subscribes to the
- *  position context itself so the memoized chrome stays out of the 4 Hz path. */
+/** Embedded chapters, the current one highlighted, click to jump. Subscribes to
+ *  the position context itself so the memoized chrome stays out of the 4 Hz path. */
 export function SettingsChaptersSection({ chapters, onSelect }: SettingsChaptersSectionProps) {
   const { position } = usePlayerPosition();
   const active = activeChapterIndex(chapters, position);

@@ -72,7 +72,6 @@ describe("SettingsPanel", () => {
     expect(screen.getByText("1080p")).toBeInTheDocument();
     expect(screen.getByText("720p")).toBeInTheDocument();
     expect(screen.getByText(strings.player.transcodeReason)).toBeInTheDocument();
-    // …while the other tabs' options are not rendered yet.
     expect(screen.queryByRole("button", { name: strings.player.off })).not.toBeInTheDocument();
   });
 
@@ -84,8 +83,6 @@ describe("SettingsPanel", () => {
     expect(screen.queryByRole("tab", { name: strings.player.audio })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: strings.player.subtitles })).toBeInTheDocument();
 
-    // With tracks present the tab returns and shows the empty-state only for
-    // the case it describes.
     const { unmount } = renderPanel();
     unmount();
     render(
@@ -191,7 +188,6 @@ describe("SettingsPanel", () => {
     expect(screen.getByRole("button", { name: strings.player.off })).toBeInTheDocument();
     expect(screen.getByText("English")).toBeInTheDocument();
     expect(screen.getByText("French")).toBeInTheDocument();
-    // The raw ISO code is the secondary line.
     expect(screen.getByText("en")).toBeInTheDocument();
     expect(screen.getByText("fr")).toBeInTheDocument();
     expect(screen.getByText(strings.player.forced)).toBeInTheDocument();
@@ -225,7 +221,6 @@ describe("SettingsPanel", () => {
     );
 
     expect(screen.getByText(strings.player.noSubtitles)).toBeInTheDocument();
-    // No tracks → the sync + style controls are pointless and hidden.
     expect(screen.queryByText(strings.player.subtitleSync)).not.toBeInTheDocument();
     expect(screen.queryByText(strings.player.subtitleStyle)).not.toBeInTheDocument();
   });
@@ -306,7 +301,6 @@ describe("SettingsPanel", () => {
       />,
     );
 
-    // The subtitles tab is active — not the previously shown quality tab.
     expect(screen.getByRole("button", { name: strings.player.off })).toBeInTheDocument();
     expect(screen.queryByText("1080p")).not.toBeInTheDocument();
   });

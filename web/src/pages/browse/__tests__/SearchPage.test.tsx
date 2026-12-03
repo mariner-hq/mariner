@@ -29,8 +29,7 @@ import { strings } from "@/lib/strings";
 const mocks = createClientMocks(clientRef.current!);
 const searchMock = mocks("search.list.get");
 
-// Mirrors the app's route nesting (router.ts) so the page's
-// `useSearch({ from: "/auth-guard/shell/search" })` resolves.
+// Mirrors the app's route nesting so `useSearch({ from: "/auth-guard/shell/search" })` resolves.
 function renderSearchPage(initialPath: string, opener: string | null = null) {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
@@ -163,7 +162,6 @@ describe("SearchPage", () => {
     renderSearchPage("/search?q=matrix");
     await screen.findByRole("searchbox", { name: strings.shell.searchLabel });
 
-    // Skeleton cards carry the animate-pulse class.
     expect(document.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
   });
 
@@ -198,18 +196,15 @@ describe("SearchPage", () => {
     await screen.findAllByText("Example Title");
     expect(searchMock).toHaveBeenCalledTimes(1);
 
-    // Movies: only the movie stays, the show and the track disappear.
     fireEvent.click(screen.getByRole("tab", { name: strings.search.filterMovies }));
     await waitFor(() => expect(screen.queryAllByText("Dab Show").length).toBe(0));
     expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
     expect(screen.queryAllByText("Dab Track").length).toBe(0);
 
-    // TV: only the show.
     fireEvent.click(screen.getByRole("tab", { name: strings.search.filterTv }));
     await waitFor(() => expect(screen.getAllByText("Dab Show").length).toBeGreaterThan(0));
     expect(screen.queryAllByText("Example Title").length).toBe(0);
 
-    // Music: only the track.
     fireEvent.click(screen.getByRole("tab", { name: strings.search.filterMusic }));
     await waitFor(() => expect(screen.getAllByText("Dab Track").length).toBeGreaterThan(0));
     expect(screen.queryAllByText("Dab Show").length).toBe(0);
@@ -249,10 +244,9 @@ describe("SearchPage", () => {
   });
 
   it("shows the tab-specific empty state when the active tab has no matches", async () => {
-    // 25 movies all match the query — more than one page, so `hasMore` is
-    // true — but the TV tab has zero shows. While pages remain the page must
-    // not claim a definitive "no results": it offers load-more, and only
-    // after the list is exhausted does it say "No TV Shows found".
+    // 25 movies give hasMore=true, but the TV tab has zero shows: while pages
+    // remain, don't claim "no results" — offer load-more instead, and only say
+    // "No TV Shows found" once the list is exhausted.
     const movie = (i: number) => makeMovieEntry({ id: `movie-${i}`, title: `Movie ${i}` });
     const all = Array.from({ length: 25 }, (_, i) => movie(i));
     searchMock.mockImplementation(async (params: { offset: number }) => {
@@ -267,7 +261,6 @@ describe("SearchPage", () => {
 
     renderSearchPage("/search?q=movie&filter=tv");
 
-    // Pending pages: the honest "not yet" state, load-more still offered.
     expect(
       await screen.findByText(strings.search.noResultsTabYet(strings.search.filterTv)),
     ).toBeInTheDocument();
@@ -275,8 +268,7 @@ describe("SearchPage", () => {
       screen.getByRole("button", { name: strings.library.loadMore }),
     ).toBeInTheDocument();
 
-    // Load the rest — still no shows, but now the list is exhausted, so the
-    // definitive empty state (with the Show-all-results CTA) appears.
+    // Exhausted: the definitive empty state, with the Show-all-results CTA.
     fireEvent.click(screen.getByRole("button", { name: strings.library.loadMore }));
     expect(
       await screen.findByText(strings.search.noResultsTab(strings.search.filterTv)),
@@ -366,10 +358,8 @@ describe("SearchPage", () => {
   });
 
   it("closes on a single outside click even after switching tabs", async () => {
-    // The palette was opened over the library page; tab switches are filters on
-    // an open palette, so they must replace the history entry rather than pile
-    // up. Otherwise one backdrop click only pops the last tab and the palette
-    // stays open.
+    // Tab switches are filters on an open palette, so they replace the history
+    // entry; otherwise one backdrop click only pops the last tab.
     searchMock.mockResolvedValue(
       apiOk({
         items: [makeMovieEntry({ id: "movie-1", title: "Example Title" })],
@@ -399,8 +389,7 @@ describe("SearchPage", () => {
     renderSearchPage("/search?q=matrix");
     fireEvent.click(await screen.findByRole("button", { name: strings.common.close }));
 
-    // No opener in the stack: the palette must still dismiss itself rather
-    // than walking the user out of the app.
+    // No opener in the stack: dismiss rather than walking the user out of the app.
     expect(await screen.findByText("Home page stub")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: strings.search.label })).not.toBeInTheDocument();
   });

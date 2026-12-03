@@ -6,8 +6,7 @@ import { useRoadmapReleases } from "@/hooks/use-meta";
 import { formatDate } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
-/** Change-kind → badge tone. `as const` keeps each value a literal so the
- *  `Badge` variant prop stays type-checked. */
+/** `as const` keeps each value a literal so the `Badge` variant stays type-checked. */
 const KIND_BADGE = {
   added: "accent",
   improved: "default",
@@ -37,8 +36,7 @@ function RoadmapSkeleton() {
   );
 }
 
-/** The roadmap/changelog release list — shared by the full Roadmap page and
- *  the admin ComingSoon panel's modal so the two surfaces never drift. */
+/** Shared by the Roadmap page and the admin ComingSoon modal so they never drift. */
 export function RoadmapList() {
   const { data: releases, isLoading, isError, refetch } = useRoadmapReleases();
 

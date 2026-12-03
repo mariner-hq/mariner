@@ -1,23 +1,17 @@
-/**
- * Focus-management helpers shared by the modal/overlay primitives (Dialog,
- * DropdownMenu, Popover) so the trap/restore behavior is defined once.
- */
+/** Focus-management helpers shared by the modal/overlay primitives (Dialog,
+ *  DropdownMenu, Popover) so trap/restore behaviour lives in one place. */
 
-/** Selector for elements that participate in the tab order (no disabled or
- *  tabindex="-1" elements). */
+/** Elements that participate in the tab order (no disabled or `tabindex="-1"`). */
 export const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-/** All tab-focusable elements inside `root` (document order). */
 export function focusablesIn(root: Element | null): HTMLElement[] {
   if (!root) return [];
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
 }
 
-/** The first tab-focusable element that comes after `root` in the document —
- *  used when closing a menu/Popover with Tab (the browser's default Tab would
- *  otherwise jump to the first element in the document). Descendants are
- *  excluded: `compareDocumentPosition` sets FOLLOWING for children too. */
+/** The first tab-focusable element after `root`, used when closing a menu with Tab
+ *  (default Tab would jump to the document's first element). Descendants excluded. */
 export function nextFocusableAfter(root: Element | null): HTMLElement | null {
   if (!root) return null;
   const focusables = Array.from(document.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));

@@ -22,7 +22,6 @@ function isActive(row: DownloadRow): boolean {
   return row.status === "queued" || row.status === "waiting" || row.status === "preparing";
 }
 
-/** One row: title, status, progress/waiting/error, and the actions that apply. */
 function DownloadRowItem({
   row,
   onCancel,
@@ -128,10 +127,8 @@ function DownloadRowItem({
   );
 }
 
-/**
- * Downloads manager — prepared copies with live preparation state, a Save
- * action once ready, and cancellation/retry for the job behind them.
- */
+/** Downloads manager: prepared copies with live state, Save when ready, and
+ *  cancel/retry for the job behind them. */
 export function DownloadsPage() {
   const { data: downloads = [], isLoading, isError, refetch } = useDownloads();
   const deleteDownload = useDeleteDownload();

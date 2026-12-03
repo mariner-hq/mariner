@@ -33,8 +33,8 @@ const playbackStateGetMock = mocks("playback.items.playback_state.get");
 
 type HlsSessionResponse = components["schemas"]["HlsSessionResponse"];
 
-/** A QueryClient with retries off — the hooks' own retry policies are
- *  exercised by the provider integration tests, which run on real timers. */
+/** A QueryClient with retries off; the hooks' retry policies are exercised by
+ *  the provider integration tests, which run on real timers. */
 function wrapper() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return ({ children }: { children: ReactNode }) =>
@@ -158,7 +158,6 @@ describe("useTrickplayManifest", () => {
       await act(async () => {});
       expect(trickplayGetMock).toHaveBeenCalledTimes(1);
 
-      // Five seconds later the retry lands on the freshly generated sprite.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(5_000);
       });

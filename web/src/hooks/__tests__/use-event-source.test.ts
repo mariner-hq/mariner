@@ -61,7 +61,6 @@ describe("subscribeToEvents", () => {
     unsubscribe();
     expect(FakeEventSource.instances[0].closed).toBe(true);
 
-    // After close, emitting must not call the handler.
     FakeEventSource.instances[0].emit("scan.started", {});
     expect(handler).not.toHaveBeenCalled();
   });

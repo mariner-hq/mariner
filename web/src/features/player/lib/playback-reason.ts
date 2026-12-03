@@ -1,7 +1,6 @@
 import type { PlaybackMode, PlaybackReason } from "@/features/player/lib/direct-play";
 import { strings } from "@/lib/strings";
 
-/** Plain-language label for a decided playback mode. */
 export function playbackModeLabel(mode: Exclude<PlaybackMode, null>): string {
   switch (mode) {
     case "direct":

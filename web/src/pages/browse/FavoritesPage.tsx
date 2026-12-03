@@ -14,7 +14,6 @@ import { filterParams, type FilterParams } from "@/lib/browse-model";
 import { POSTER_ASPECTS, type ViewMode } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 
-/** Favorites/watchlist — the user's marked items, server-sorted and filtered. */
 export function FavoritesPage() {
   const navigate = useNavigate();
   const search = useSearch({ from: "/auth-guard/shell/favorites" });
@@ -23,11 +22,8 @@ export function FavoritesPage() {
   const { items, total, hasMore, loadMore, isLoading, isPending, isFetching, isError, refetch } =
     useBrowseFavorites(sort, filters);
 
-  // The ambient backdrop echoes a favorited item's art. Episodes rarely carry
-  // their own poster, so when the whole list lacks one the wash resolves the
-  // FIRST item through the same own → season → show chain the cards use (its
-  // queries are shared with the cards' own resolution — zero extra fetches)
-  // instead of vanishing on an episode-heavy favorites list.
+  // Episodes rarely carry their own poster, so when the list lacks one the wash resolves the
+  // FIRST item through the own → season → show chain the cards use (shared queries — no extra fetches).
   const ownPosterItem = items.find((item) => item.poster_url);
   const chainSource = ownPosterItem ? null : (items[0] ?? null);
   const chainPoster = useEpisodePoster(chainSource ?? { poster_url: null, season_id: null });
@@ -47,8 +43,8 @@ export function FavoritesPage() {
 
   const contentLoading = gridIsLoading(items.length, { isLoading, isFetching, total });
 
-  // The first load owns the page; a later reload (a filter change) loads in
-  // place so an open filter popover is never torn down.
+  // The first load owns the page; a later reload (a filter change) loads in place so an open
+  // filter popover is never torn down.
   if (isPending && items.length === 0) {
     return (
       <div className="py-4">
@@ -77,8 +73,7 @@ export function FavoritesPage() {
 
   return (
     <div className="py-4">
-      {/* Favorites renders one layout (a poster grid of flat items), so it
-          shares the toolbar without the view switcher. */}
+      {/* One layout (a poster grid of flat items), so the toolbar has no view switcher. */}
       <BrowseToolbar
         heading={
           <div>
@@ -114,9 +109,8 @@ export function FavoritesPage() {
             <PosterCard
               key={item.id}
               item={item}
-              // Favorites is a poster grid that mixes movies and TV episodes —
-              // force every card to the movie 2:3 portrait so episodes don't
-              // read as wide 16:9 cards next to portraits.
+              // The grid mixes movies and TV episodes — force the 2:3 portrait so episodes
+              // don't read as wide 16:9 cards next to movies.
               aspect={POSTER_ASPECTS.movie}
               onClick={() => void navigate({ to: "/item/$id", params: { id: item.id } })}
             />

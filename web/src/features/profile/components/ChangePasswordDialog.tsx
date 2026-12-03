@@ -12,8 +12,7 @@ export interface ChangePasswordDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-/** Self-service password change. The current password is required and the
- *  change revokes the account's other sessions (keeping this one). */
+/** Self-service change: current password required, and other sessions are revoked. */
 export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialogProps) {
   const change = useChangePassword();
   const [current, setCurrent] = useState("");

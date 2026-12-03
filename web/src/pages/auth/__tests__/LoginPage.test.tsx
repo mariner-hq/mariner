@@ -12,8 +12,8 @@ import {
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { strings } from "@/lib/strings";
 
-// No network: the page's auth hooks are replaced so /auth/me and the
-// first-run probe never fire.
+// No network: the page's auth hooks are replaced so /auth/me and the first-run
+// probe never fire.
 vi.mock("@/hooks/use-auth", () => ({
   useCurrentUser: () => ({ data: undefined, error: undefined, isLoading: false }),
   useLogin: vi.fn(),

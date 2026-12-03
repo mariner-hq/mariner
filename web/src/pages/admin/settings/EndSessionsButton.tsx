@@ -7,8 +7,8 @@ import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 
 /** The Session card's danger zone — force-logout every other signed-in
- *  device. The caller's own session survives (server-side), so the admin is
- *  never locked out of the settings they are editing. */
+ *  device; the caller's own session survives server-side, so the admin is never
+ *  locked out of the settings they are editing. */
 export function EndSessionsButton() {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);

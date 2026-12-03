@@ -9,13 +9,11 @@ import { cn } from "@/lib/utils";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 
-/** What a row card can be: a playable `ItemResponse` (continue-watching, movie/
- *  music rows) or a tagged home `LibraryItemResponse` (which may be a whole TV
- *  show — home's recently-added row features shows, never episodes). */
+/** What a row card can be: a playable `ItemResponse` or a tagged home entry
+ *  (which may be a whole show). */
 export type MediaRowItem = ItemResponse | LibraryItemResponse;
 
-/** Narrow a row item to the tagged browse entry — the `kind` discriminator
- *  (`ItemResponse` never carries `kind`), never field sniffing. */
+/** Narrow by the `kind` discriminator — `ItemResponse` never carries `kind`. */
 function isLibraryEntry(item: MediaRowItem): item is LibraryItemResponse {
   return "kind" in item;
 }
@@ -27,41 +25,30 @@ export interface MediaRowProps {
   progress?: Record<string, number>;
   /** Per-item context line (wide variant) — the up-next rail's `Show · S2E5`. */
   context?: Record<string, string>;
-  /** Whole-card selection: receives the entry id and whether it is a whole TV
-   *  show (so the caller can route to /show vs /item). */
+  /** Whole-card selection: receives the entry id and whether it is a whole show. */
   onSelect?: (id: string, isShow: boolean) => void;
-  /** Optional play action — renders the hover play button on each card. Only
-   *  meaningful for playable items; hidden for whole-show entries. */
+  /** Optional play action — hover play button; hidden for whole-show entries. */
   onPlay?: (id: string) => void;
   variant?: "poster" | "wide";
-  /** Force one poster aspect on every card (e.g. a mixed movie/episode rail
-   *  that wants a uniform 2:3 look — favorites). Passed straight to PosterCard. */
   aspect?: string;
   className?: string;
 }
 
-/** Horizontal scroll strip with edge fades and paging arrows
- *  (design-system.md §5/§11). The track's inline padding equals the fade
- *  width, so at rest no full card ever sits under a fade — the gradient
- *  lives in the gutters and only kisses the partially-visible next card
- *  mid-scroll. The arrows appear only while the strip can actually scroll
- *  in that direction (the affordance is real, never decorative). */
+/** Horizontal scroll strip with edge fades; the track's padding equals the fade
+ *  width, so at rest no card sits under a fade. Arrows show only while scrollable. */
 function MediaScroller({ children }: { children: ReactNode }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
-  // Items appear/disappear with the data (a row mounts with its items), so
-  // listener re-subscription only needs to track the item COUNT — a fresh
-  // `children` value every render would tear down and re-attach the
-  // scroll/resize/ResizeObserver trio on every parent render for nothing.
+  // Listener effects only track the item COUNT — a fresh `children` identity
+  // every render would re-attach the scroll/resize/observer trio for nothing.
   const itemCount = Children.count(children);
 
   const measure = useCallback(() => {
     const el = trackRef.current;
     if (!el) return;
     const { scrollLeft, scrollWidth, clientWidth } = el;
-    // A small epsilon so sub-pixel rounding at the ends doesn't keep an arrow
-    // alive that can't move anywhere.
+    // Epsilon so sub-pixel rounding at the ends doesn't keep a dead arrow alive.
     const left = scrollLeft > 4;
     const right = scrollLeft + clientWidth < scrollWidth - 4;
     setCanLeft((previous) => (previous === left ? previous : left));
@@ -74,9 +61,8 @@ function MediaScroller({ children }: { children: ReactNode }) {
     measure();
     el.addEventListener("scroll", measure, { passive: true });
     window.addEventListener("resize", measure);
-    // Re-measure when the container resizes for any reason (font scaling,
-    // rail collapse, …) — scroll/resize events don't cover width changes
-    // from layout shifts. jsdom has no ResizeObserver (tests) — optional.
+    // Re-measure on any container resize — layout shifts don't fire scroll or
+    // resize. jsdom has no ResizeObserver, hence the guard (tests).
     if (typeof ResizeObserver !== "undefined") {
       const observer = new ResizeObserver(measure);
       observer.observe(el);
@@ -111,8 +97,6 @@ function MediaScroller({ children }: { children: ReactNode }) {
       >
         {children}
       </div>
-      {/* Edge fades — the gutters are as wide as the fades, so the first/last
-          cards stay fully visible (the fade only hints at the next card). */}
       <div className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-linear-to-r from-background to-transparent md:w-8" />
       <div className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-linear-to-l from-background to-transparent md:w-8" />
       {canLeft && (
@@ -139,7 +123,6 @@ function MediaScroller({ children }: { children: ReactNode }) {
   );
 }
 
-/** Horizontal scroll strip with edge fade (design-system.md §5/§11). */
 export function MediaRow({
   title,
   items,
@@ -151,10 +134,8 @@ export function MediaRow({
   aspect,
   className,
 }: MediaRowProps) {
-  // The wide (continue-watching) variant is file-level only — every item is a
-  // playable media item, never a whole-show tag. Narrow through the guard so
-  // a stray tagged entry is dropped instead of type-asserted into an
-  // `ItemResponse`.
+  // The wide variant is file-level only — every item is a playable item, never a
+  // whole-show tag; filter drops a stray tagged entry instead of asserting it.
   if (variant === "wide") {
     const playable = items.filter((item): item is ItemResponse => !isLibraryEntry(item));
     return (
@@ -183,8 +164,7 @@ export function MediaRow({
       <h2 className="text-label-md uppercase tracking-widest text-on-surface-variant">{title}</h2>
       <MediaScroller>
         {items.map((item) => {
-          // Normalize a tagged entry (movie/music → its own item, tv → the
-          // show) or a raw playable item onto the poster-card surface.
+          // Normalize a tagged entry or a raw playable item onto the card surface.
           const isTagged = isLibraryEntry(item);
           const card: PosterCardData = isTagged ? entryPosterCard(item) : item;
           const id = isTagged ? entryId(item) : item.id;

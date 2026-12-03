@@ -32,11 +32,8 @@ type SystemInfoResponse = components["schemas"]["SystemInfoResponse"];
 type StorageResponse = components["schemas"]["StorageResponse"];
 type ActivityFeedEntryDto = components["schemas"]["ActivityFeedEntryDto"];
 
-/** Stat tiles fed by `SystemCountsResponse` — labels live under
- *  `admin.overviewReal.stat*`. Two rows: media counts, then account/health
- *  counts (the admin's at-a-glance row). The health tiles mirror the health
- *  page's unified needs-review section: two counts — needs-review movies and
- *  needs-review TV shows. */
+/** Stat tiles fed by `SystemCountsResponse`: media counts, then account/health
+ *  counts (needs-review movies and TV shows). */
 const STAT_TILES: {
   id: string;
   label: string;
@@ -64,9 +61,8 @@ const STAT_TILES: {
   },
 ];
 
-/** Server identity card — name/version/uptime/host/os/arch from the API. The
- *  uptime ticks every second (computed from the fetch-time snapshot + wall
- *  clock) so the readout is live without polling the API. */
+/** Server identity card. Uptime ticks every second from the fetch-time snapshot
+ *  plus the wall clock, so the readout is live without polling the API. */
 function SystemCard({ info }: { info: SystemInfoResponse }) {
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
@@ -100,8 +96,8 @@ function SystemCard({ info }: { info: SystemInfoResponse }) {
   );
 }
 
-/** Aggregate counter tiles (two rows of four) — stretched to match the System
- *  card's height on desktop so the first block reads as one aligned row. */
+/** Aggregate counter tiles, stretched to match the System card's height so the
+ *  first block reads as one aligned row. */
 function StatTiles({ counts }: { counts: SystemCountsResponse }) {
   return (
     <div className="grid h-full grid-cols-2 gap-3 auto-rows-fr sm:grid-cols-4">
@@ -118,15 +114,12 @@ function StatTiles({ counts }: { counts: SystemCountsResponse }) {
   );
 }
 
-/** Storage summary — media bytes by library type plus the data-dir disk bar.
- *  The media total and the per-type lines come from `storage.libraries`; the
- *  disk bar is the data directory (the number the storage page reports). */
+/** Storage summary: media bytes per library type plus the data-dir disk bar,
+ *  using the same numbers the Storage page reports. */
 function StorageCard({ storage }: { storage: StorageResponse }) {
   const dataDir = storage.data_dir;
   const usedPct = dataDir && dataDir.total_bytes > 0 ? (dataDir.used_bytes / dataDir.total_bytes) * 100 : 0;
 
-  // Group present bytes by library type (movie / tv / everything else), so
-  // the overview shows the same per-library numbers as the Storage page.
   const byType = new Map<string, number>();
   for (const library of storage.libraries) {
     byType.set(library.library_type, (byType.get(library.library_type) ?? 0) + library.present_bytes);
@@ -175,7 +168,6 @@ function StorageCard({ storage }: { storage: StorageResponse }) {
   );
 }
 
-/** The five newest feed entries — human-readable event label + relative time. */
 function RecentActivityCard({ entries }: { entries: ActivityFeedEntryDto[] }) {
   return (
     <section className="flex h-full flex-col rounded-xl border border-outline-variant/30 bg-surface-container p-5">
@@ -202,15 +194,11 @@ function RecentActivityCard({ entries }: { entries: ActivityFeedEntryDto[] }) {
   );
 }
 
-/** Admin hub — live server/stat/storage/activity dashboard. */
 export function AdminOverviewPage() {
   const info = useSystemInfo();
-  // Storage and activity go stale while the page sits open — refetch them
-  // every 30s via TanStack Query's visibility-aware interval: it pauses
-  // while the tab is unfocused (refetchIntervalInBackground: false) and a
-  // focus event refetches immediately. The interval stays on this page's
-  // calls: the hooks' query keys are shared with the storage/activity pages,
-  // which must not pick up a background poll of their own.
+  // Storage and activity go stale while the page sits open, so refetch every
+  // 30 s. The interval stays on this page's calls: the query keys are shared with
+  // the storage/activity pages, which must not inherit a background poll.
   const storage = useSystemStorage({ refetchInterval: 30_000 });
   const activity = useRecentActivity(5, { refetchInterval: 30_000 });
   const pending = info.isPending || storage.isPending || activity.isPending;

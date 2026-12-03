@@ -1,8 +1,6 @@
-/** Theme package schema.
- *
- * A package is data: CSS token values plus a closed layout vocabulary. The
- * server owns the source of truth (`themes/*.json`); this module validates the
- * boot payload and any future uploaded package before it reaches the DOM.
+/** Theme package schema: data-only CSS token values plus a closed layout vocabulary.
+ *  The server owns the source of truth (`themes/*.json`); this validates the boot
+ *  payload and uploads before they reach the DOM.
  */
 
 import contract from "@/features/theming/lib/theme-contract";
@@ -128,9 +126,9 @@ const MAX_TOKEN_VALUE_LENGTH = contract.limits.tokenValueBytes;
 const MAX_MANIFEST_BYTES = contract.limits.manifestBytes;
 /** Geometry values owned by a layout role, never by a theme token. */
 const LAYOUT_OWNED_TOKENS = new Set(contract.layoutOwnedTokens);
-// Safe CSS token surface: colours, lengths, font stacks, calc()/max()/var().
-// Deliberately excludes `:`, `;`, `{`, `}`, `@`, `\`, `<`, `>` and `&`, and
-// only allows an ASCII space so the client accepts exactly what the server does.
+// Safe CSS token surface: colours, lengths, font stacks, calc()/max()/var(). It
+// excludes `:`, `;`, `{`, `}`, `@`, `\`, `<`, `>` and `&`, and only allows an
+// ASCII space, so the client accepts exactly what the server does.
 const TOKEN_VALUE_PATTERN = /^[A-Za-z0-9#%.,()*+ /'"-]+$/;
 const FORBIDDEN_VALUE_PARTS = contract.forbiddenValueParts;
 
@@ -176,7 +174,6 @@ function validateTokenValue(key: string, value: unknown, issues: string[]): void
   }
 }
 
-/** Validate an unknown value and return the normalized package. */
 export function validateThemePackage(raw: unknown): ThemePackage {
   if (!isRecord(raw)) {
     throw new ThemeError(["theme package must be an object"]);
@@ -364,7 +361,6 @@ export function validateThemePackage(raw: unknown): ThemePackage {
   };
 }
 
-/** Parse and validate a theme file. */
 export function parseThemePackage(json: string): ThemePackage {
   const bytes = new TextEncoder().encode(json).length;
   if (bytes > MAX_MANIFEST_BYTES) {

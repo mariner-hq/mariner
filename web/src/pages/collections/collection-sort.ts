@@ -1,8 +1,5 @@
-/**
- * Collections-list sort vocabulary — collections have no backend query, so the
- * cards are ordered client-side. Field names use the same `field_direction`
- * token shape as the browse sort menu so one control serves both.
- */
+/** Collections have no backend query, so cards sort client-side. Tokens use the
+ *  same `field_direction` shape as browse, so one control serves both. */
 
 import { strings } from "@/lib/strings";
 import type { SortFieldOption } from "@/lib/browse-model";
@@ -39,5 +36,4 @@ export function parseCollectionSort(value: string): {
   return { field, direction: primary.slice(separator + 1) === "desc" ? "desc" : "asc" };
 }
 
-/** Default search state for the collections route (and links into it). */
 export const COLLECTIONS_DEFAULT_SEARCH = { sort: "name_asc", view: "grid" as const };

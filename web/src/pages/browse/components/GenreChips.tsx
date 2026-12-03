@@ -4,11 +4,8 @@ import { DEFAULT_BROWSE_SEARCH } from "@/lib/browse-search";
 import { titleCase } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
-/** Genre chips under the hero title — identical structure across the
- *  movie/episode/show/season heroes. Clicking browses the genre. Rendered
- *  bare (no wrapper) so every chip sits as a direct child of the hero's
- *  chips row and stays vertically aligned with siblings like the playback
- *  badge. */
+/** Genre chips under the hero title, shared by the movie/episode/show/season heroes. Rendered bare
+ *  so each chip is a direct child of the hero's chips row and stays aligned with siblings. */
 export function GenreChips({ genres }: { genres: Array<{ id: string; name: string }> }) {
   const navigate = useNavigate();
   if (genres.length === 0) return null;

@@ -23,26 +23,20 @@ const LOG_FORMAT_OPTIONS = ["text", "json"] as const;
 
 export interface SettingFieldProps {
   setting: SettingValueResponse;
-  /** The current draft value (undefined when untouched). */
+  /** undefined when untouched. */
   draft: unknown;
   onDraftChange: (value: unknown) => void;
   label: string;
-  /** Per-key hint copy, or null when the key has none. */
   hint: string | null;
-  /** Inline validation error from the last save attempt. */
   error?: string;
   /** "Source: default/file/env/db" provenance badge copy. */
   sourceText: string;
-  /** Select options — when present the field renders a dropdown instead of a
-   *  text input (the Hardware card's driver selectors). */
+  /** When present, the field renders a dropdown instead of a text input. */
   options?: readonly SelectOption[];
 }
 
-/** One setting row: label, hint tooltip, and source badge grouped together on
- *  the left (hint on an explainer tooltip next to the label, matching the
- *  server card's read-only rows), the kind-matched control (switch / select /
- *  number / text input) on the right, and inline error. The simple-mode rows
- *  use the same left-label / right-control arrangement. */
+/** One setting row: label, hint tooltip and source badge on the left, the
+ *  kind-matched control on the right, and inline error beneath. */
 export function SettingField({
   setting,
   draft,

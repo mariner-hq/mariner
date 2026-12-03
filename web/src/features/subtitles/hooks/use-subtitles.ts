@@ -8,7 +8,6 @@ import type { components } from "@/types/api";
 export type SubtitleTrack = components["schemas"]["SubtitleResponse"];
 export type SubtitleCandidate = components["schemas"]["SubtitleCandidateResponse"];
 
-/** Discoverable subtitle tracks for one media item. */
 export function useSubtitleTracks(itemId: string, enabled = true) {
   return useQuery({
     queryKey: subtitleKeys.list(itemId),
@@ -29,14 +28,12 @@ function candidateBody(candidate: SubtitleCandidate) {
   };
 }
 
-/** Search the configured providers for candidate subtitles. */
 export function useSearchSubtitles(itemId: string) {
   return useMutation({
     mutationFn: async () => assertOk(await client.subtitles.items.subtitles.search.get(itemId)),
   });
 }
 
-/** Download a candidate, then refresh the item's track list. */
 export function useDownloadSubtitle(itemId: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -50,7 +47,6 @@ export function useDownloadSubtitle(itemId: string) {
   });
 }
 
-/** Fetch a candidate's WebVTT preview without storing it. */
 export function usePreviewSubtitle(itemId: string) {
   return useMutation({
     mutationFn: async (candidate: SubtitleCandidate) => {
@@ -67,7 +63,6 @@ export function usePreviewSubtitle(itemId: string) {
   });
 }
 
-/** Delete a provider-downloaded subtitle track, then refresh the item's list. */
 export function useDeleteSubtitle(itemId: string) {
   const queryClient = useQueryClient();
   return useMutation({

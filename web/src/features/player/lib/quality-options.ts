@@ -3,7 +3,6 @@ import type { Level } from "hls.js";
 import { AUTO_QUALITY_ID, type QualityOption } from "@/features/player/hooks/use-player";
 import { strings } from "@/lib/strings";
 
-/** The always-first Auto entry shared by both quality-list builders. */
 function autoQualityOption(): QualityOption {
   return {
     id: AUTO_QUALITY_ID,
@@ -13,11 +12,10 @@ function autoQualityOption(): QualityOption {
   };
 }
 
-/** One option per HLS rendition, prefixed by Auto. Labels come from the
- *  rendition's height when the playlist carries one. A rendition without a
- *  parsed height is dropped: hls.js falls back to the variant URL's directory
- *  name ("source" for the collapsed sub-480p tier — not a quality choice),
- *  so single-tier sessions present Auto only. */
+/** One option per HLS rendition, prefixed by Auto; labels use the rendition height.
+ *  A rendition with no parsed height is dropped: hls.js would label it from the
+ *  variant URL's directory name ("source" for the sub-480p tier), which is not a
+ *  quality choice, so single-tier sessions present Auto only. */
 export function qualityOptions(levels: Level[]): QualityOption[] {
   const options: QualityOption[] = [autoQualityOption()];
   levels.forEach((level, i) => {
@@ -30,21 +28,17 @@ export function qualityOptions(levels: Level[]): QualityOption[] {
   return options;
 }
 
-/** Bitrate labels for the fixed rendition ladder (: 1080p/720p/480p
- *  at 5000/2800/1400 kbps). Only used before hls.js parses the master
- *  playlist — LEVELS_UPDATED replaces the list with the real measured
- *  values. */
+/** Bitrate labels for the fixed 1080p/720p/480p ladder. Only used before hls.js
+ *  parses the master playlist — LEVELS_UPDATED replaces it with measured values. */
 const TIER_BITRATES: Record<string, string> = {
   "1080p": "5.0 Mbps",
   "720p": "2.8 Mbps",
   "480p": "1.4 Mbps",
 };
 
-/** Quality options straight from the session response's active tiers, so the
- *  quality tab has a real list before the manifest finishes parsing. Ids are
- *  the ladder indices — the same ids hls.js reports, since the master
- *  playlist variant order matches the ladder order. The placeholder `source`
- *  tier (sub-480p sources) is dropped — Auto is the only choice there. */
+/** Quality options straight from the session's active tiers, so the tab has a real
+ *  list before the manifest parses. Ids are the ladder indices, matching the order
+ *  hls.js reports; the placeholder `source` tier (sub-480p) is dropped. */
 export function qualityOptionsFromTiers(tiers: string[]): QualityOption[] {
   const options: QualityOption[] = [autoQualityOption()];
   tiers.forEach((tier, i) => {

@@ -45,7 +45,6 @@ const APPLIED: SettingAppliedResponse = {
   applied: true,
 };
 
-/** Wrapper exposing the QueryClient so cache behavior can be asserted. */
 function createWrapper(queryClient: QueryClient) {
   return ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client: queryClient }, children);
@@ -55,8 +54,7 @@ beforeEach(() => {
   listGetMock.mockReset();
   updatePutMock.mockReset();
   deleteMock.mockReset();
-  // `useSettings` subscribes to the SSE feed for live refresh; jsdom has no
-  // EventSource.
+  // `useSettings` subscribes to the SSE feed; jsdom has no EventSource.
   FakeEventSource.instances = [];
   vi.stubGlobal("EventSource", FakeEventSource);
 });

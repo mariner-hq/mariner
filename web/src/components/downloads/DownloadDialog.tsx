@@ -23,11 +23,9 @@ export interface DownloadDialogProps {
   onStarted?: () => void;
 }
 
-/**
- * Download dialog — one layout, two intents: save the source file as-is, or
- * prepare a playable copy. Quality is always visible; codecs and burn-in live
- * behind "More options" so the default path needs no decisions.
- */
+/** Download dialog — one layout, two intents: save the source file as-is, or
+ *  prepare a playable copy. Quality is always visible; codecs and burn-in live
+ *  behind "More options". */
 export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps) {
   const options = useDownloadOptions(item.id);
   const tracks = useSubtitleTracks(item.id, true);

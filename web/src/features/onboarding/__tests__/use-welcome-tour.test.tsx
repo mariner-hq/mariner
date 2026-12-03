@@ -24,8 +24,7 @@ const mocks = createClientMocksFromRef(clientRef);
 const prefsGet = mocks("me.preferences.get");
 const prefPut = mocks("me.preferences.update.put");
 
-/** A full preference snapshot — the registry always includes the hidden tour
- *  key, defaulting to false, which is what the optimistic write flips. */
+/** Full registry snapshot — the hidden tour key defaults to false. */
 function snapshot(completed = false) {
   return {
     preferences: [
@@ -133,13 +132,11 @@ describe("useWelcomeTour", () => {
     });
     expect(result.current.stepIndex).toBe(2);
 
-    // Completing the tour closes it…
     act(() => {
       queryClient.setQueryData(profileKeys.preferences, snapshot(true).preferences);
     });
     await waitFor(() => expect(result.current.active).toBe(false));
 
-    // …and reopening it (the replay reset) starts again from the first step.
     act(() => {
       queryClient.setQueryData(profileKeys.preferences, snapshot().preferences);
     });

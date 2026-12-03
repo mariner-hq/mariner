@@ -129,8 +129,7 @@ describe("ItemDetailPage", () => {
     const resumeButton = await screen.findByRole("button", { name: strings.detail.resume });
     fireEvent.click(resumeButton);
 
-    // The player receives the position up front — it must resume, not start
-    // over (the same guarantee the home continue-watching row has).
+    // The player must resume from the carried position, not start over.
     expect(setPlaybackLaunchMock).toHaveBeenCalledWith("item-1", 754, 2_590);
   });
 
@@ -193,7 +192,6 @@ describe("ItemDetailPage", () => {
 
     renderItemDetailPage();
 
-    // Closed picker: no images request.
     expect(imagesGetMock).not.toHaveBeenCalled();
 
     const artButton = await screen.findByRole("button", { name: strings.detail.artPickerButton });
@@ -210,7 +208,6 @@ describe("ItemDetailPage", () => {
 
     renderItemDetailPage();
 
-    // The page renders (title visible); the admin-only art affordance does not.
     await screen.findByText("Example Title");
     expect(
       screen.queryByRole("button", { name: strings.detail.artPickerButton }),
@@ -350,7 +347,6 @@ describe("ItemDetailPage", () => {
     fireEvent.click(favoriteButton); // favorite → PUT
 
     await vi.waitFor(() => expect(favoritePutMock).toHaveBeenCalledWith("item-1"));
-    // Mutation settled → the button re-enables while the refetch is pending.
     await vi.waitFor(() => expect(favoriteButton).toBeEnabled());
 
     // The button now reads the optimistic cache (favorited=true), so this
@@ -369,7 +365,6 @@ describe("ItemDetailPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: strings.detail.favorite }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(strings.detail.favoriteFailed);
-    // Rolled back: the button reads the server state again (outlined heart).
     expect(screen.getByRole("button", { name: strings.detail.favorite })).toHaveAttribute("aria-pressed", "false");
   });
 
@@ -387,8 +382,7 @@ describe("ItemDetailPage", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: strings.detail.openPerson("Actor One") }));
 
-    // The credit row id ("credit-1") must not leak into the URL — the people
-    // endpoint expects the people-table id.
+    // The credit row id must not leak into the URL — the people endpoint wants the person id.
     await vi.waitFor(() => {
       expect(router.state.location.pathname).toBe("/person/person-42");
     });
@@ -454,7 +448,6 @@ describe("ItemDetailPage", () => {
     expect((await screen.findAllByText("125m")).length).toBeGreaterThan(0);
     expect(screen.queryByText("90m")).not.toBeInTheDocument();
     expect(screen.getByText("1920×1080")).toBeInTheDocument();
-    // Container shows the file extension; codecs and provider are human-readable.
     expect(screen.getByText("MKV")).toBeInTheDocument();
     expect(screen.getByText("H.264")).toBeInTheDocument();
     expect(screen.getByText("AAC")).toBeInTheDocument();
@@ -468,7 +461,6 @@ describe("ItemDetailPage", () => {
 
     renderItemDetailPage();
 
-    // Rendered in the hero meta line and the sidebar year row.
     expect((await screen.findAllByText("2015")).length).toBeGreaterThan(0);
   });
 
@@ -528,7 +520,6 @@ describe("ItemDetailPage", () => {
 
     expect(await screen.findByRole("heading", { name: strings.detail.related })).toBeInTheDocument();
     expect(screen.getAllByText("Other Show").length).toBeGreaterThan(0);
-    // The episode hero leads with its show anchor: the show name is present.
     expect(screen.getByRole("heading", { name: "This Show" })).toBeInTheDocument();
     // The current show is still excluded from the related row (no detail link).
     expect(
@@ -536,7 +527,6 @@ describe("ItemDetailPage", () => {
     ).not.toBeInTheDocument();
     expect(showsListMock).toHaveBeenCalledWith({ library_id: "lib-tv", limit: 21 });
 
-    // Selecting a related show navigates to the show page.
     fireEvent.click(screen.getByRole("button", { name: strings.itemActions.openDetails("Other Show") }));
     await vi.waitFor(() => {
       expect(router.state.location.pathname).toBe("/show/show-2");
@@ -574,8 +564,7 @@ describe("ItemDetailPage", () => {
 
     const { router } = renderItemDetailPage();
 
-    // Provider names are already properly cased — render them as stored
-    // (title-casing would mangle proper nouns like "RZA" → "Rza").
+    // Provider names are already cased; title-casing would mangle "RZA" → "Rza".
     expect(await screen.findByText("RZA")).toBeInTheDocument();
     expect(screen.getByText("Bobby Digital")).toBeInTheDocument();
     expect(screen.getByText("Quentin Tarantino")).toBeInTheDocument();

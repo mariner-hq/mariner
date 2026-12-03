@@ -1,7 +1,6 @@
 /**
- * Roadmap/changelog domain model. Kept out of the mock module so production
- * code owns its types; when the real release source lands, the generated API
- * type maps into these shapes and only the query function changes.
+ * Roadmap/changelog domain model, kept out of the mock module so production
+ * code owns its types; the generated API type maps into these shapes.
  */
 
 /** Roadmap entry taxonomy — drives the icon/label per change line. */

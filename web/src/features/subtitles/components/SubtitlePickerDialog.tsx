@@ -19,10 +19,8 @@ import {
 
 export interface SubtitlePickerDialogProps {
   itemId: string;
-  /** The item's display title — the dialog's accessible description. */
   itemTitle: string;
-  /** The item's probed frame rate, shown in the header and used for the
-   *  "perfect match" tag. */
+  /** Also decides the "perfect match" tag. */
   itemFps?: number | null;
   open: boolean;
   onClose: () => void;
@@ -34,13 +32,8 @@ function formatCount(n: number): string {
   return String(n);
 }
 
-/**
- * Subtitle picker modal (opened from the item-detail actions row, like the
- * artwork picker): the tracks already available for an item, plus an on-demand
- * provider search whose results can be previewed and downloaded. Downloading
- * is a user action only (never automatic). Playback selection stays in the
- * player.
- */
+/** Tracks already on the item plus an on-demand provider search whose results
+ *  can be previewed and downloaded. Downloads are user actions only. */
 export function SubtitlePickerDialog({
   itemId,
   itemTitle,
@@ -66,8 +59,7 @@ export function SubtitlePickerDialog({
     return [...codes].sort();
   }, [candidates]);
 
-  // Closest to the item's fps first (perfect matches at the top), then grouped
-  // by language, then most-downloaded. The language filter narrows first.
+  // fps distance, then language, then most-downloaded; the filter narrows first.
   const visibleCandidates = useMemo(() => {
     const fpsDistance = (candidate: SubtitleCandidate): number =>
       itemFps != null && candidate.fps != null

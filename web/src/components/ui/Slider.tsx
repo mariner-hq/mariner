@@ -6,14 +6,13 @@ export interface SliderProps {
   min?: number;
   max?: number;
   step?: number;
-  /** Accessible name — required so the slider is never an anonymous control. */
+  /** Accessible name; required so the slider is never an anonymous control. */
   label: string;
   disabled?: boolean;
   className?: string;
 }
 
-/** Range slider — volume and percentage preferences (design-system.md §9).
- *  Domain-agnostic per. */
+/** Range slider for volume and percentage preferences. */
 export function Slider({
   value,
   onValueChange,

@@ -10,34 +10,29 @@ import { cn } from "@/lib/utils";
 import { parseWebVtt, type VttCue } from "@/features/player/lib/webvtt";
 
 export interface SubtitleLayerProps {
-  /** The item whose subtitles are playing. */
   itemId: string;
-  /** The effective track's id, or null when subtitles are off (no forced
-   *  track). */
   trackId: string | null;
-  /** Manual sync offset in seconds (positive = subtitles appear earlier). */
+  /** Manual sync offset in seconds; positive shows subtitles earlier. */
   offset: number;
-  /** Optional data source. The authenticated player omits it (the client
-   *  defaults below); the guest player passes a token-scoped fetch. */
+  /** Optional track source: the authenticated player omits it, the guest
+   *  passes a token-scoped fetch. */
   fetchTrack?: (itemId: string, trackId: string) => Promise<string>;
-  /** Optional appearance. Defaults to the provider's style (auth) or the
-   *  built-in default (guest, which has no profile preferences). */
+  /** Optional appearance; the guest player has no profile preferences to read. */
   style?: SubtitleStyle;
 }
 
-/** The VTT files are cached server-side and immutable per track — memoize
- *  the parsed result per track so reselecting a track is instant. Bounded so
- *  a long SPA session never accumulates every track ever watched. */
+/** VTT files are immutable per track, so the parsed result is memoized per
+ *  track; the bound keeps a long session from caching every track. */
 const CUE_CACHE = new Map<string, Promise<VttCue[]>>();
 const CUE_CACHE_MAX = 8;
 
-/** Default (authenticated) track source — through the generated client,
- *  parseAs text (VTT is not JSON). */
+/** Authenticated track source through the generated client; VTT needs
+ *  `parseAs: "text"`. */
 async function fetchAuthTrack(itemId: string, trackId: string): Promise<string> {
   const res = await client.subtitles.items.subtitles.getById.get(itemId, trackId, {
     parseAs: "text",
   });
-  // The spec declares the body as `text/vtt: unknown` — narrow it at the
+  // The spec declares the body as `text/vtt: unknown`, so narrow at the
   // trust boundary instead of casting.
   if (res.error != null || typeof res.data !== "string") {
     throw new Error("subtitle fetch failed");
@@ -45,9 +40,8 @@ async function fetchAuthTrack(itemId: string, trackId: string): Promise<string> 
   return res.data;
 }
 
-/** Binary search for the cue whose [start, end) contains `t`. The parser
- *  emits cues in document order, which WebVTT defines as chronological, so
- *  an O(log N) search replaces a linear scan on every position tick. */
+/** Binary search for the cue whose [start, end) contains `t`. WebVTT defines
+ *  document order as chronological, so this is O(log N) per position tick. */
 function findActiveCue(cues: VttCue[], t: number): VttCue | undefined {
   let lo = 0;
   let hi = cues.length - 1;
@@ -66,19 +60,11 @@ function findActiveCue(cues: VttCue[], t: number): VttCue | undefined {
 }
 
 /**
- * Custom subtitle renderer — a positioned overlay driven by the player's
- * content-time position, replacing native `<track>` elements.
- *
- * Native tracks were abandoned because (a) they render flush against the
- * video's bottom edge with no CSS-legal way to lift them without cropping
- * the picture, and (b) after a seek, browsers can lag which cue is active
- * (the "subtitle falls out of sync after seeking" bug). Rendering cues
- * ourselves gives full position control and instant seek correctness, and a
- * manual sync offset (settings → subtitles) for mis-timed sources.
- *
- * Reads the player contexts when present (authenticated player) and accepts
- * props for the guest player, which has its own position provider and a
- * token-scoped track source.
+ * Custom subtitle overlay driven by the player's content-time position,
+ * replacing native `<track>` elements: those cannot be lifted off the video's
+ * bottom edge and can show a stale cue after a seek. Reads the player contexts
+ * when present and accepts props for the guest player, which supplies its own
+ * position and token-scoped source.
  */
 export const SubtitleLayer = memo(function SubtitleLayer({
   itemId,
@@ -127,15 +113,11 @@ export const SubtitleLayer = memo(function SubtitleLayer({
   const cue = findActiveCue(cues, t);
   if (!cue) return null;
 
-  // The user-chosen appearance (settings → subtitles → style). The ladder
-  // shifted: small = the old normal (24px), normal = the old large (48px),
-  // large = double the old large (96px).
   const sizeClass = style.size === "sm" ? "text-2xl" : style.size === "lg" ? "text-8xl" : "text-5xl";
   const colorClass = style.color === "yellow" ? "text-yellow-300" : "text-white";
   const bgClass =
     style.background === "solid" ? "bg-black" : style.background === "none" ? "bg-transparent" : "bg-black/60";
-  // Named utilities — the anchor heights are design-system values,
-  // not one-off arbitrary classes.
+  // Anchor heights are design-system values, not arbitrary classes.
   const bottomClass = style.position === "high" ? "subtitle-anchor-high" : "subtitle-anchor-low";
   const paddingClass = style.background === "none" ? "px-0 py-0" : "px-3 py-1.5";
 

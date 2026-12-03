@@ -16,17 +16,15 @@ import type { components } from "@/types/api";
 
 type DeviceResponse = components["schemas"]["DeviceResponse"];
 
-/** Signed-in devices grouped by user, with a device-level revoke.
- *  Unlike the old per-session list, one browser installation shows once even
- *  after many logins. */
+/** Signed-in devices grouped by user, with a device-level revoke; one browser
+ *  installation shows once even after many logins. */
 export function AdminDevicesPage() {
   const { data: devices = [], isPending, isError, refetch } = useAdminDevices();
   const revokeDevice = useAdminRevokeDevice();
   const [revokeTarget, setRevokeTarget] = useState<DeviceResponse | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
 
-  // Group by the unique user id; the display name is only the section label
-  // (two accounts may share a display name).
+  // Group by unique user id; the display name is only the section label (names can repeat).
   const byUser = new Map<string, { label: string; devices: DeviceResponse[] }>();
   for (const device of devices) {
     const group = byUser.get(device.user_id) ?? {

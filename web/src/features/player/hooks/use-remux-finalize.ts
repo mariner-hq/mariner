@@ -10,40 +10,28 @@ interface RemuxFinalizeParams {
   itemId: string;
   summary: TechnicalSummaryResponse | null;
   startSeconds: number | null;
-  /** Called whenever the remux is detected finalized. `wasGrowing` is true
-   *  only for a real growing → finalized transition (a cache-hit play's first
-   *  poll is already finalized). The provider re-enables seeking either way;
-   *  it swaps the video `src` only when `wasGrowing` (the src was the growing
-   *  stream, and only a reload picks up the Range-able file). */
+  /** Called whenever the remux is detected finalized. `wasGrowing` is true only for a real
+   *  growing → finalized transition (a cache-hit play's first poll is already finalized); the
+   *  provider re-enables seeking either way but swaps `src` only then — the src was the growing
+   *  stream, and only a reload picks up the Range-able file. */
   onFinalize: (wasGrowing: boolean) => void;
 }
 
-/** How often the player polls HEAD for the remux completion marker. The job
- *  takes ~1–1.5 min; a HEAD per 2 s is trivial load. */
+/** How often HEAD is polled for the remux completion marker; a job takes ~1–1.5 min, so a HEAD per 2 s is trivial. */
 const FINALIZE_POLL_MS = 2_000;
 
-/** The server's serve-mode header value for a transcode FALLBACK under a
- *  remux request — protocol-identical to a growing remux (chunked 200,
- *  `Accept-Ranges: none`) but never finalizing. The poll stops on this
- *  signal instead of running forever with the seek bar disabled (M3). */
+/** Serve-mode header for a transcode FALLBACK under a remux request — chunked 200 and
+ *  `Accept-Ranges: none` like a growing remux, but it never finalizes, so the poll stops on it
+ *  instead of running forever with the seek bar disabled. */
 const SERVE_MODE_TRANSCODE = "transcode";
 
-/** Max polls before giving up (~3 min at the 2 s cadence — a job takes
- *  ~1–1.5 min). On exhaustion the poll stops and the provider treats the
- *  stream as finalized for UI purposes (seek enabled) without swapping src
- *  (forty-five-fc: unbounded client-side polling loop). */
+/** ~3 min at the 2 s cadence (a job takes ~1–1.5 min). On exhaustion the poll stops and the
+ *  provider treats the stream as finalized for the UI (seek enabled) without swapping src. */
 const MAX_FINALIZE_POLLS = 90;
 
-/**
- * Detects when a growing remux (Direct Stream, WI-5 v2) becomes finalized.
- *
- * The server serves a growing remux as a chunked 200 (`Accept-Ranges: none`)
- * and flips the SAME URL to full Range + real Content-Length the moment the
- * job's `.done` marker appears. This hook polls HEAD on the remux URL and
- * reports the finalized state — with `wasGrowing` so the provider can tell a
- * real transition (needs a src swap) from a cache-hit play (already playing
- * the finalized file; only seeking needs re-enabling).
- */
+/** Polls HEAD on the remux URL: the server flips the SAME URL from a chunked 200
+ *  (`Accept-Ranges: none`) to full Range + real Content-Length once the job's `.done` marker
+ *  appears. Reports `wasGrowing` so the provider can tell a real transition from a cache hit. */
 export function useRemuxFinalizePoll({
   active,
   itemId,
@@ -53,8 +41,7 @@ export function useRemuxFinalizePoll({
 }: RemuxFinalizeParams) {
   const onFinalizeRef = useRef(onFinalize);
   onFinalizeRef.current = onFinalize;
-  /** Whether a poll saw the growing state — only a real transition needs the
-   *  src swap; a cache-hit play never grew. */
+  /** Whether a poll saw the growing state — only a real transition needs the src swap. */
   const seenGrowingRef = useRef(false);
 
   useEffect(() => {
@@ -64,10 +51,8 @@ export function useRemuxFinalizePoll({
 
     const url = remuxStreamUrl(itemId, summary, startSeconds);
     const controller = new AbortController();
-    // Read through a function so the closures can't be narrowed away: the
-    // cleanup may have run (unmount mid-poll) and the async IIFE below is
-    // immediately invoked, so TS would narrow a bare `let cancelled = false`
-    // to `false` inside it (same pattern as use-playback-attach's isDisposed).
+    // Read through a function so TS can't narrow `cancelled` to `false` inside the
+    // immediately-invoked async IIFE below (same pattern as use-playback-attach's isDisposed).
     let cancelled = false;
     const isCancelled = () => cancelled;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -88,18 +73,15 @@ export function useRemuxFinalizePoll({
           });
           if (isCancelled()) return;
           if (res.ok && res.headers.get("accept-ranges") === "bytes") {
-            // Finalized: the file is Range-able now.
             onFinalizeRef.current(seenGrowingRef.current);
             return; // stop polling (finalized, or was never growing)
           }
-          // A transcode fallback (the `.failed` tombstone or a container the
-          // server refused) never finalizes — stop polling and treat the
-          // stream as finalized for UI purposes (seek enabled, no src swap).
+          // A transcode fallback (the `.failed` tombstone or a container the server refused)
+          // never finalizes — treat it as finalized for the UI (seek enabled, no src swap).
           if (res.headers.get("x-mariner-serve-mode") === SERVE_MODE_TRANSCODE) {
             onFinalizeRef.current(false);
             return;
           }
-          // Growing (or a transient error) — keep polling, bounded.
           seenGrowingRef.current = true;
           polls += 1;
           if (polls >= MAX_FINALIZE_POLLS) {
@@ -113,9 +95,8 @@ export function useRemuxFinalizePoll({
       })();
     };
 
-    // The first poll races the video element's GET (which spawns the job) —
-    // a short initial delay lets that GET go first so the poll tracks the
-    // job it will actually follow.
+    // The first poll races the video element's GET (which spawns the job) — the short
+    // initial delay lets that GET go first so the poll tracks the job it will actually follow.
     timer = setTimeout(poll, FINALIZE_POLL_MS / 2);
     return () => {
       cancelled = true;

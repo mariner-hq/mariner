@@ -11,8 +11,8 @@ export function useCollections() {
 }
 
 /** Collections with a per-collection `contains_target` flag for one item or
- *  show — the add-to-collection picker probe. Invalidations of
- *  `collectionKeys.all` reach these keys (they share the `collections` prefix). */
+ *  show — the add-to-collection picker probe. Sharing the `collections` prefix
+ *  means `collectionKeys.all` invalidations reach these keys. */
 export function useCollectionsContaining(targetKind: "item" | "show", targetId: string) {
   return useQuery({
     queryKey: [...collectionKeys.all, "contains", targetKind, targetId] as const,
@@ -58,8 +58,8 @@ export function useUpdateCollection() {
   });
 }
 
-/** Delete a collection — the detail/items queries leave the cache entirely
- *  (the collection no longer exists), and the list refetches. */
+/** Delete a collection — detail/items queries leave the cache entirely (the
+ *  collection no longer exists), and the list refetches. */
 export function useDeleteCollection() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -93,8 +93,7 @@ export function useAddToCollection() {
     onSuccess: (_data, { collectionId }) => {
       void queryClient.invalidateQueries({ queryKey: collectionKeys.all });
       void queryClient.invalidateQueries({ queryKey: collectionKeys.detail(collectionId) });
-      // The member grid is a browse query — without this the removed/added card
-      // stays on screen until the page remounts.
+      // The member grid is a browse query — without this the card stays until remount.
       void queryClient.invalidateQueries({
         queryKey: browseKeys.scope("collection", collectionId),
       });

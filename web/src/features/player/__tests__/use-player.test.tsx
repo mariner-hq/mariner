@@ -21,8 +21,6 @@ type ItemResponse = components["schemas"]["ItemResponse"];
 type PlaybackStateResponse = components["schemas"]["PlaybackStateResponse"];
 type SubtitleResponse = components["schemas"]["SubtitleResponse"];
 
-/** The mocked hls.js instance the provider creates — the test drives events
- *  through it (LEVELS_UPDATED, ERROR) and inspects level switching. */
 interface MockHlsInstance {
   loadSource: ReturnType<typeof vi.fn>;
   attachMedia: ReturnType<typeof vi.fn>;
@@ -93,18 +91,13 @@ vi.mock("hls.js", () => {
 });
 
 // The server transcodes lazily — the provider polls the master playlist into
-// existence before loading it. Resolve immediately by default; individual
-// tests override the mock to exercise the warm-up and timeout paths.
+// existence before loading it. Immediate by default; tests override per case.
 vi.mock("@/features/player/lib/hls-manifest", () => ({
   waitForManifestReady: vi.fn(async () => true),
 }));
 
 import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
 import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
-
-/* ------------------------------------------------------------------ */
-/*  Fixtures */
-/* ------------------------------------------------------------------ */
 
 function mockItem(overrides: Partial<ItemResponse> = {}): ItemResponse {
   return {
@@ -168,15 +161,8 @@ function mockSubtitle(overrides: Partial<SubtitleResponse> = {}): SubtitleRespon
   };
 }
 
-/* ------------------------------------------------------------------ */
-/*  Harness: mirrors PlayerPage — opens the item on mount, leaves on */
-/*  unmount, and exposes the context for assertions. The provider */
-/*  renders the <video> element itself. */
-/* ------------------------------------------------------------------ */
-
-/** The full observable player state: the harness merges the stable context
- *  and the high-frequency telemetry context, so assertions read either shape
- *  (`state.position` and top-level `sessionStart` both resolve). */
+/** The full observable player state: the stable context and the telemetry context
+ *  merged, so assertions can read either shape. */
 type PlayerResult = Omit<PlayerContextValue, "state"> &
   PlayerPositionContextValue & {
     state: PlayerContextValue["state"] & PlayerPositionContextValue;
@@ -184,9 +170,8 @@ type PlayerResult = Omit<PlayerContextValue, "state"> &
 
 function renderPlayer(itemId: string) {
   const resultRef: { current: PlayerResult | null } = { current: null };
-  // Context-split proof: once `armed`, every render must hand out the exact
-  // same main-context objects (state/actions) — the flag flips if a render
-  // ever differs. Position ticks must not re-create them.
+  // Context-split proof: once `armed`, every render must hand out the same
+  // main-context objects (state/actions); position ticks must not re-create them.
   const split = {
     armed: false,
     stable: true,
@@ -212,12 +197,11 @@ function renderPlayer(itemId: string) {
     useEffect(() => {
       actionsRef.current.open(itemId);
       return () => actionsRef.current.leave();
-      // itemId is fixed per harness render — the effect runs once on mount.
     }, []);
     return null;
   }
-  // The provider needs a router context (it navigates for the mini-player);
-  // mirror the real layout: provider above the page, inside the router.
+  // The provider needs a router context (it navigates for the mini-player),
+  // mirroring the real layout: provider above the page, inside the router.
   const rootRoute = createRootRoute({
     component: () => (
       <PlayerProvider>
@@ -244,7 +228,6 @@ function videoEl(): HTMLVideoElement {
   return video;
 }
 
-/** Drive the video into a known media state (duration + currentTime). */
 function setMediaState(duration: number, currentTime: number) {
   const video = videoEl();
   Object.defineProperty(video, "duration", { value: duration, configurable: true });
@@ -260,8 +243,8 @@ function setupApi() {
     data: {
       audio_tracks: [],
       subtitle_tracks: [],
-      // jsdom's canPlayType always returns "" → not directly playable → the
-      // player picks the HLS (transcode) path.
+      // jsdom's canPlayType always returns "" → not directly playable, so the
+      // player picks HLS.
       summary: {
         container: "matroska,webm",
         video_codec: "h264",
@@ -275,10 +258,9 @@ function setupApi() {
     },
     error: undefined,
   });
-  // The session response reports the EFFECTIVE anchor. A mid-file resume /
-  // far seek is echoed back as-is (no clamp/backoff applies); tests that
-  // exercise a backed-off near-end anchor override `start_seconds` on the
-  // response explicitly.
+  // The session response reports the EFFECTIVE anchor (a mid-file resume or far
+  // seek echoes back as-is); tests exercising a backed-off near-end anchor
+  // override `start_seconds` explicitly.
   api("streaming.items.hls.get").mockImplementation(
     async (_itemId: string, params: { start_seconds?: number }) => ({
       data: mockHlsSession({ start_seconds: params?.start_seconds ?? 0 }),
@@ -287,15 +269,13 @@ function setupApi() {
   );
   api("streaming.hls.deleteById.delete").mockResolvedValue({ data: undefined, error: undefined });
   // The smooth-quality-switch wait polls the target tier's playlist and the
-  // keepalive requests the master — a ready playlist by default so the wait
-  // resolves immediately; individual tests override as needed.
+  // keepalive requests the master — ready by default.
   api("streaming.hls.path.get").mockResolvedValue({
     data: "#EXTM3U\n#EXTINF:6.0,\nsegment_000.ts\n#EXTINF:6.0,\nsegment_001.ts\n#EXTINF:6.0,\nsegment_002.ts\n#EXTINF:6.0,\nsegment_003.ts\n#EXTINF:6.0,\nsegment_004.ts",
     error: undefined,
     response: new Response(null, { status: 200 }),
   });
-  // The custom subtitle layer fetches the selected track's WebVTT through
-  // the generated client (parseAs text).
+  // The custom subtitle layer fetches the selected track's WebVTT as text.
   api("subtitles.items.subtitles.getById.get").mockResolvedValue({
     data: "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\nHello\n\n00:00:10.000 --> 00:00:20.000\nWorld",
     error: undefined,
@@ -308,29 +288,20 @@ function setupApi() {
   return api;
 }
 
-/** Wait until the player has an HLS session attached. */
 async function waitForHls(resultRef: { current: PlayerResult | null }) {
   await waitFor(() => expect(resultRef.current?.state.isHlsReady).toBe(true));
   await waitFor(() => expect(hlsMockRef.current).not.toBeNull());
 }
 
-/* ------------------------------------------------------------------ */
-/*  Tests */
-/* ------------------------------------------------------------------ */
-
 describe("PlayerProvider", () => {
   let playSpy: MockInstance<() => Promise<void>>;
 
   beforeEach(() => {
-    // restoreAllMocks undoes the canPlayType spies the direct-play tests
-    // install (clearAllMocks only clears calls, not implementations).
+    // restoreAllMocks also undoes the canPlayType spies (clearAllMocks does not).
     vi.restoreAllMocks();
     hlsMockRef.current = null;
     playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-    // The smooth-quality-switch wait polls the target tier's playlist (and
-    // the keepalive HEADs the master) — a ready playlist by default so the
-    // wait resolves immediately; individual tests override as needed.
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({
@@ -357,8 +328,8 @@ describe("PlayerProvider", () => {
     await waitFor(() => expect(resultRef.current?.item?.title).toBe("Test Movie"));
 
     expect(api("items.getById.get")).toHaveBeenCalledWith("item-1");
-    // No saved position → the session starts from the beginning (after the
-    // resume decision settles: the item and playback state both resolve).
+    // No saved position → the session starts at 0 once the resume decision
+    // settles.
     await waitFor(() =>
       expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
         "item-1",
@@ -373,8 +344,8 @@ describe("PlayerProvider", () => {
     expect(resultRef.current?.subtitleTracks).toHaveLength(1);
     expect(resultRef.current?.trickplay).toBeNull();
     expect(resultRef.current?.nextUp?.id).toBe("item-2");
-    // The seek-bar/timer total comes from the probed duration in the session
-    // response — never the growing transcode window.
+    // The seek-bar/timer total comes from the probed duration, never the growing
+    // transcode window.
     expect(resultRef.current?.state.duration).toBe(2_590);
   });
 
@@ -393,8 +364,7 @@ describe("PlayerProvider", () => {
     const hls = hlsMockRef.current;
     expect(hls?.loadSource).toHaveBeenCalledWith("/api/v1/hls/sess-1/master.m3u8");
     expect(hls?.attachMedia).toHaveBeenCalledWith(videoEl());
-    // The manifest retry config covers transient failures after the
-    // warm-up poll handed a ready playlist to hls.js.
+    // Manifest retries cover transient failures after the warm-up poll.
     expect(hls?.config?.manifestLoadingMaxRetry).toBe(8);
     // The lazy transcode playlist has no ENDLIST until the file is done;
     // anchoring to the window start avoids the live-edge skip (~3 segments).
@@ -412,7 +382,6 @@ describe("PlayerProvider", () => {
 
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.preparingStream).toBe(true));
-    // No hls.js instance until the server says the playlist exists.
     expect(hlsMockRef.current).toBeNull();
 
     await act(async () => {
@@ -494,10 +463,9 @@ describe("PlayerProvider", () => {
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.playback?.mode).toBe("direct"));
 
-    // The probe must carry EXACTLY one codecs parameter — the old code baked
-    // codecs into directPlayMime AND appended a second codecs= in the probe,
-    // producing a malformed media type that Chrome's strict parser rejected
-    // (the direct play never engaged; the test mock hid it).
+    // The probe must carry EXACTLY one codecs parameter: a second codecs= makes
+    // a malformed media type that Chrome's strict parser rejects, so direct play
+    // never engages.
     const probe = canPlay.mock.calls[0]?.[0];
     expect(probe).toBe('video/mp4; codecs="avc1.64001F, mp4a.40.2"');
     expect(probe.match(/codecs=/g)).toHaveLength(1);
@@ -505,7 +473,6 @@ describe("PlayerProvider", () => {
 
   it("direct-plays a compatible source without minting an HLS session", async () => {
     const api = setupApi();
-    // The browser reports it can play mp4/h264/aac → direct play, no transcode.
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
     api("items.technical_info.get").mockResolvedValue({
       data: {
@@ -530,7 +497,6 @@ describe("PlayerProvider", () => {
     await waitFor(() => expect(videoEl().src).toContain("/api/v1/items/item-1/stream"));
 
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
-    // The element starts playing once its metadata is ready (canplay).
     fireEvent(videoEl(), new Event("canplay"));
     await waitFor(() => expect(playSpy).toHaveBeenCalled());
   });
@@ -559,7 +525,6 @@ describe("PlayerProvider", () => {
 
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
-    // Direct play mints no session before the choice either.
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
 
     act(() => {
@@ -637,10 +602,9 @@ describe("PlayerProvider", () => {
     fireEvent(videoEl(), new Event("canplay"));
     expect(videoEl().currentTime).toBe(754);
 
-    // Direct play seeks natively — media time IS content time. Driving the
-    // media to 800s must read as 800s (not 754+800) and the total must stay
-    // the real 2,590s (not 2,590+754). The old code double-counted the
-    // resume offset and inflated the duration.
+    // Direct play seeks natively — media time IS content time. Driving the media
+    // to 800 s must read as 800 s (not 754+800) and the total must stay 2,590 s;
+    // double-counting the resume offset inflated both.
     setMediaState(2_590, 800);
     await waitFor(() => expect(resultRef.current?.state.position).toBe(800));
     expect(resultRef.current?.state.duration).toBe(2_590);
@@ -686,18 +650,17 @@ describe("PlayerProvider", () => {
     });
     await waitFor(() => expect(videoEl().src).toContain("start_seconds=754"));
 
-    // Growing: the session window starts at the anchor, so media time is
-    // offset by it — and the seek bar is inert until the file finalizes.
+    // Growing: the session window starts at the anchor, so media time is offset
+    // by it, and the seek bar is inert until the file finalizes.
     expect(resultRef.current?.sessionStart).toBe(754);
     expect(resultRef.current?.seekingDisabled).toBe(true);
     setMediaState(2_590, 46); // media 46 = content 800
     await waitFor(() => expect(resultRef.current?.state.position).toBe(800));
 
-    // The job finishes: the poll sees the finalized state, the src is
-    // re-pointed at the finalized file, and seeking is re-enabled.
+    // The job finishes: the src is re-pointed at the finalized file, which
+    // restores the media position through the pendingSeek machinery.
     await waitFor(() => expect(resultRef.current?.seekingDisabled).toBe(false), { timeout: 5_000 });
     await waitFor(() => expect(videoEl().src).toContain("final=1"));
-    // The media position is restored through the pendingSeek machinery.
     fireEvent(videoEl(), new Event("canplay"));
     expect(videoEl().currentTime).toBe(46);
   });
@@ -707,14 +670,13 @@ describe("PlayerProvider", () => {
     const { resultRef, split } = renderPlayer("item-1");
     await waitForHls(resultRef);
 
-    // Settle every other state change first — buffering is the last thing
-    // that can flip during attach, so the ticks below are pure position
-    // updates.
+    // Settle every other state change first — buffering is the last thing that
+    // can flip during attach, so the ticks below are pure position updates.
     fireEvent(videoEl(), new Event("canplay"));
     await waitFor(() => expect(resultRef.current?.state.buffering).toBe(false));
 
     // Anchor the baseline on the first tick's render, then tick again: the
-    // second tick must hand out the exact same main-context objects — only
+    // second must hand out the same main-context objects — only
     // usePlayerPosition() subscribers (seek bar, subtitle layer) re-render.
     split.armed = true;
     setMediaState(2_590, 500);
@@ -731,9 +693,8 @@ describe("PlayerProvider", () => {
     expect(api("streaming.items.hls.get")).toHaveBeenCalledTimes(1);
 
     // Regaining focus used to refetch the stale session query (TanStack's
-    // refetchOnWindowFocus default), minting a NEW session and re-attaching
-    // the video at the session start — playback jumped back to the resume or
-    // seek target after every tab switch.
+    // refetchOnWindowFocus default), minting a NEW session and re-attaching the
+    // video at the session start — playback jumped back after every tab switch.
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });
@@ -752,13 +713,12 @@ describe("PlayerProvider", () => {
     expect(resultRef.current?.activeQuality).toBe("auto");
 
     // hls.js reports its first ABR pick (the bottom tier, typical for a
-    // lazily-paced transcode) — the selector must stay on the user's Auto.
+    // lazily-paced transcode) — the selector stays on the user's Auto.
     act(() => {
       hlsMockRef.current?.emit("hlsLevelSwitched", { level: 0 });
     });
     expect(resultRef.current?.activeQuality).toBe("auto");
 
-    // A manual pick pins the selector to the chosen tier instead.
     act(() => {
       resultRef.current?.actions.setQuality("1");
     });
@@ -773,8 +733,6 @@ describe("PlayerProvider", () => {
     const { resultRef } = renderPlayer("item-1");
     await waitForHls(resultRef);
 
-    // Auto is selected until the user picks a tier — the forced top tier at
-    // start is a playback decision, not a selector state.
     expect(resultRef.current?.activeQuality).toBe("auto");
 
     act(() => {
@@ -782,7 +740,6 @@ describe("PlayerProvider", () => {
     });
     expect(resultRef.current?.activeQuality).toBe("auto");
 
-    // A manual pick pins the selector to the chosen tier instead.
     act(() => {
       resultRef.current?.actions.setQuality("1");
     });
@@ -794,8 +751,8 @@ describe("PlayerProvider", () => {
 
   it("resumes from a continue-watching launch hint even when the state fetch misses", async () => {
     const api = setupApi();
-    // The playback-state fetch disagrees (404 — a stale home list vs the row)
-    // — the launch hint must still open the resume dialog at the right spot.
+    // The playback-state fetch 404s (a stale home list vs the row) — the launch
+    // hint must still open the resume dialog at the right spot.
     api("playback.items.playback_state.get").mockResolvedValue({
       data: undefined,
       error: { code: "not_found", message: "no row" },
@@ -819,9 +776,9 @@ describe("PlayerProvider", () => {
 
   it("retries the session request when the transcode slot is busy", async () => {
     const api = setupApi();
-    // A 503 means another session (usually our own just-ended one after a
-    // quick back/forward) still holds the transcode slot — the player waits
-    // it out instead of surfacing a failure overlay.
+    // A 503 means another session (usually our own just-ended one after a quick
+    // back/forward) still holds the transcode slot — the player waits it out
+    // instead of surfacing a failure overlay.
     api("streaming.items.hls.get")
       .mockResolvedValueOnce({ data: undefined, error: { code: "service_unavailable", message: "busy" } })
       .mockResolvedValueOnce({ data: mockHlsSession(), error: undefined });
@@ -840,7 +797,6 @@ describe("PlayerProvider", () => {
     await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
     expect(resultRef.current?.shouldOfferResume).toBe(true);
 
-    // Nothing is transcoded until the user decides — no session request.
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
 
     act(() => {
@@ -905,7 +861,7 @@ describe("PlayerProvider", () => {
     const { resultRef } = renderPlayer("item-1");
     await waitForHls(resultRef);
 
-    // Transcode window so far: [0, 120]; seek inside the buffered region →
+    // Transcode window so far: [0, 120]; a seek inside the buffered region is a
     // plain media seek (only a target past the buffered edge re-anchors).
     setMediaState(120, 100);
     Object.defineProperty(videoEl(), "buffered", {
@@ -924,8 +880,6 @@ describe("PlayerProvider", () => {
 
   it("re-mints the session at the target for a far seek and ends the old session", async () => {
     const api = setupApi();
-    // First call (start 0) returns sess-1; the far-seek re-mint returns a
-    // fresh session starting at the target.
     api("streaming.items.hls.get")
       .mockResolvedValueOnce({ data: mockHlsSession(), error: undefined })
       .mockResolvedValueOnce({
@@ -948,7 +902,6 @@ describe("PlayerProvider", () => {
       resultRef.current?.actions.seek(2_000);
     });
 
-    // A new session is minted at the target (the old one is deleted).
     await waitFor(() =>
       expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
         "item-1",
@@ -987,15 +940,15 @@ describe("PlayerProvider", () => {
     });
 
     expect(resultRef.current?.qualityLevels.map((q) => q.label)).toEqual(["Auto", "1080p", "720p"]);
-    // The default starts at the TOP tier (the ladder lists highest-first, so
-    // the top is index 0 — the old `length - 1` forced the bottom tier).
+    // The default starts at the TOP tier — the ladder lists highest-first, so
+    // index 0 (a `length - 1` default forced the bottom tier).
     expect(hlsMockRef.current?.currentLevel).toBe(0);
 
     act(() => {
       resultRef.current?.actions.setQuality("1");
     });
     // Manual switches wait for the target tier's segment (playlist poll) then
-    // defer to the next fragment boundary (nextLevel) — the current quality
+    // defer to the next fragment boundary (nextLevel), so the current quality
     // keeps playing until the new one is ready.
     await waitFor(() => expect(hlsMockRef.current?.nextLevel).toBe(1));
 
@@ -1030,26 +983,22 @@ describe("PlayerProvider", () => {
   });
 
   it("falls back to HLS when direct play errors and the user retries", async () => {
-    // Direct mode engages when the codec probe accepts the container — same
-    // spy the other direct-play tests install.
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
     const api = setupApi();
     const { resultRef } = renderPlayer("item-1");
 
-    // Direct mode: no HLS session minted, the element points at the range
-    // stream. (Asserting the src proves the direct branch engaged.)
+    // Direct mode: no HLS session minted and the element points at the range
+    // stream — asserting the src proves the direct branch engaged.
     await waitFor(() => {
       expect(videoEl().getAttribute("src")).toBe("/api/v1/items/item-1/stream");
     });
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
 
-    // The range stream fails → the failure overlay with Retry.
     fireEvent(videoEl(), new Event("error"));
     await waitFor(() => expect(resultRef.current?.state.videoError).toBe(strings.player.streamError));
 
-    // Retry in direct mode: there is no HLS session to re-mint, so the
-    // player falls back to the transcode pipeline (the mode decision's own
-    // fallback) and the attach effect re-runs on the fresh session.
+    // Retry in direct mode: there is no HLS session to re-mint, so the player
+    // falls back to the transcode pipeline.
     act(() => {
       resultRef.current?.actions.dismissError();
     });
@@ -1116,15 +1065,12 @@ describe("PlayerProvider", () => {
       ],
       error: undefined,
     });
-    // Override the setupApi default so the layer's exact fetch is observable.
     const getById = api("subtitles.items.subtitles.getById.get");
     getById.mockClear();
 
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.subtitle).toBe("sub-default"));
 
-    // The custom subtitle layer fetches the selected track's WebVTT through
-    // the generated client.
     await waitFor(() =>
       expect(getById).toHaveBeenCalledWith("item-1", "sub-default", expect.objectContaining({ parseAs: "text" })),
     );
@@ -1185,24 +1131,20 @@ describe("PlayerProvider", () => {
       if (!el) throw new Error("no player scrim rendered");
       return el;
     };
-    // Chrome is up before anything plays.
     expect(scrim().className).toContain("opacity-100");
 
-    // Playing and undisturbed the chrome auto-hides, so the scrim must too.
-    // The element's listeners are wired by the attach, so drive it after.
+    // Playing and undisturbed the chrome auto-hides, so the scrim must too. The
+    // element's listeners are wired by the attach, so drive it after.
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
     fireEvent(videoEl(), new Event("play"));
     await waitFor(() => expect(resultRef.current?.state.playing).toBe(true));
     expect(scrim().className).toContain("opacity-0");
 
-    // Interaction brings both back.
     const stage = document.querySelector('[data-testid="player-stage"]');
     if (!stage) throw new Error("no player stage rendered");
     fireEvent.mouseMove(stage);
     await waitFor(() => expect(scrim().className).toContain("opacity-100"));
   });
-
-  /* ---- Profile preference wiring ---- */
 
   function seedPreferences(api: ReturnType<typeof setupApi>, preferences: unknown[]) {
     api("me.preferences.get").mockResolvedValue(apiOk({ preferences }));

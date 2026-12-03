@@ -13,50 +13,33 @@ import type { components } from "@/types/api";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 
-/** Seconds each slide stays in the spotlight before auto-advancing. */
 const AUTOPLAY_MS = 10_000;
 
-/** One spotlight slide — the presentational surface the home page maps its
- *  newest entries onto. Routing stays at the page: the hero only knows what
- *  to show and which callbacks to fire. */
+/** The presentational slide shape the home page maps its newest entries onto. */
 export interface CinemaHeroSlide {
   id: string;
   title: string | null;
-  /** Uppercase kicker above the title (e.g. the first genre). */
+  /** Rendered uppercase above the title. */
   eyebrow?: string;
-  /** Meta line under the title (e.g. "2024 · PG-13 · 2h 18m"). */
   meta?: string;
   overview?: string | null;
-  /** Landscape backdrop; the poster stays the fallback when art is missing. */
   artUrl: string | null | undefined;
-  /** Movie/music entries are directly playable; whole TV shows are not.
-   *  Only playable slides carry a favorite heart (shows aren't favoritable —
-   *  the favorites API is item-level). */
+  /** Movies/music play directly; whole TV shows don't. Only playable slides
+   *  carry a favorite heart — the favorites API is item-level. */
   playable: boolean;
-  /** Item-level favorite state — only meaningful on playable slides. */
   favorited?: boolean;
 }
 
 export interface CinemaHeroProps {
   slides: CinemaHeroSlide[];
-  /** Open the active slide's detail page. */
   onOpen: (slide: CinemaHeroSlide) => void;
-  /** Start playback — only reachable for playable slides. */
   onPlay: (slide: CinemaHeroSlide) => void;
 }
 
-/** One slide's artwork layer. The panel is much wider than it is tall and the
- *  featured pool is not guaranteed to be exactly 16:9, so the art always
- *  STRETCHES to fill the panel (`object-fill`) — the same treatment the
- *  detail-page hero gives its backdrop wash. Stretching shows the whole image
- *  edge-to-edge at any ratio; `object-cover` would zoom it into a random crop
- *  band and `object-contain` would leave dead space on either side.
- *
- *  Art loads `eager` + `decoding="sync"`: the hero is the first thing above
- *  the fold (lazy gains nothing), and Chromium can leave lazy/async-decoded
- *  images inside these overflow-hidden layers unpainted — a black frame that
- *  only a full repaint (a refresh) clears. Same rationale as the horizontal
- *  strips' `eager` art (MediaRow/PosterCard). */
+/** `object-fill` because the panel is wider than 16:9 and the art must stretch
+ *  edge-to-edge rather than crop or letterbox. `eager` + `decoding="sync"`
+ *  avoids Chromium leaving images in these overflow-hidden layers unpainted (a
+ *  black frame only a refresh clears). */
 function SlideArtwork({ artUrl }: { artUrl: string | null | undefined }) {
   return (
     <ArtImage
@@ -70,11 +53,9 @@ function SlideArtwork({ artUrl }: { artUrl: string | null | undefined }) {
   );
 }
 
-/** Icon-only favorite toggle for the active slide — mirrors the corner heart
- *  on poster cards. Reads the optimistically-updated item-detail cache when
- *  present (a favorite made on the detail page shows instantly); otherwise
- *  the mutation's settle invalidates the home feed, which refreshes the
- *  slide's server state. */
+/** Icon-only favorite toggle mirroring the poster-card heart. A favorite made on
+ *  the detail page shows instantly; otherwise the mutation's settle invalidates
+ *  the home feed, which refreshes the slide's server state. */
 function SlideFavorite({ itemId, favorited }: { itemId: string; favorited: boolean }) {
   const toggle = useToggleFavorite(itemId);
   // The useQuery observer doesn't re-render on setQueryData (React 19 +
@@ -95,19 +76,16 @@ function SlideFavorite({ itemId, favorited }: { itemId: string; favorited: boole
   );
 }
 
-/** Single-feature cinema carousel — the home hero (design-system §11.2):
- *  backdrop art with scrims, floating chevrons, and pill dots. Auto-advances
- *  endlessly (10s per slide), pausing while the pointer hovers the carousel
- *  or keyboard focus is inside it, and never for reduced-motion users. */
+/** Cinema hero carousel: backdrop art with scrims, chevrons and dots. Advances
+ *  every 10s, pausing while hovered or focused and never for reduced-motion users. */
 export function CinemaHero({ slides, onOpen, onPlay }: CinemaHeroProps) {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const setHoveredSrc = useSetPosterHover();
   const count = slides.length;
 
-  // Auto-advance. The interval restarts on every index change — manual or
-  // automatic — so the next tick is always a full 10s away and a manual
-  // choice is never overridden a moment later.
+  // The interval restarts on every index change, so the next tick is always a full
+  // 10s away and a manual choice isn't overridden a moment later.
   useEffect(() => {
     if (count <= 1 || paused) return undefined;
     if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -118,8 +96,7 @@ export function CinemaHero({ slides, onOpen, onPlay }: CinemaHeroProps) {
   }, [count, paused, index]);
 
   if (count === 0) return null;
-  // Clamp defensively: a slide list that shrinks between renders must not
-  // leave the carousel pointing past the end.
+  // Clamp defensively: a shrinking slide list must not point past the end.
   const safeIndex = Math.min(index, count - 1);
   const active = slides[safeIndex];
   const showSlide = (target: number) => setIndex(Math.min(target, count - 1));
@@ -127,8 +104,7 @@ export function CinemaHero({ slides, onOpen, onPlay }: CinemaHeroProps) {
   const next = () => setIndex((current) => (current + 1) % count);
 
   return (
-    // Hover/focus pauses the auto-advance so no slide is yanked away while
-    // the user is reading it (calm by default — design-system §8).
+    // Hover/focus pauses autoplay so a slide isn't yanked away while reading.
     <div
       className="relative"
       onMouseEnter={() => setPaused(true)}
@@ -138,18 +114,14 @@ export function CinemaHero({ slides, onOpen, onPlay }: CinemaHeroProps) {
     >
       <div
         className="relative hero-stage overflow-hidden rounded-2xl border border-outline-variant/40 bg-surface-container shadow-2xl"
-        // Hovering the hero echoes its art through the shell's ambient wash —
-        // the "glowing aura" around the panel (design-system §8).
+        // Echo the hero's art through the shell's ambient wash.
         onMouseEnter={() => {
           if (active.artUrl) setHoveredSrc(active.artUrl);
         }}
         onMouseLeave={() => setHoveredSrc(null)}
       >
-        {/* Keyed by id: switching the slide swaps the whole layer in one go. */}
         <div key={active.id} className="absolute inset-0">
           <SlideArtwork artUrl={active.artUrl} />
-          {/* Left-to-right + bottom scrims keep the copy legible and blend the
-              panel into the page (design-system §6 hero treatment). */}
           <div className="absolute inset-0 bg-linear-to-r from-background/95 via-background/50 to-background/10" />
           <div className="absolute inset-0 bg-linear-to-t from-background/90 via-transparent to-background/30" />
         </div>
@@ -188,8 +160,7 @@ export function CinemaHero({ slides, onOpen, onPlay }: CinemaHeroProps) {
           </div>
         </div>
 
-        {/* Quick favorite — the "see it now, get back to it later" affordance.
-            Keyed by slide so each spotlight starts from its own server state. */}
+        {/* Keyed by slide so each spotlight starts from its own favorite state. */}
         {active.playable && (
           <div className="absolute right-4 top-4 z-20">
             <SlideFavorite key={active.id} itemId={active.id} favorited={active.favorited ?? false} />
@@ -197,7 +168,6 @@ export function CinemaHero({ slides, onOpen, onPlay }: CinemaHeroProps) {
         )}
       </div>
 
-      {/* Carousel controls — only meaningful with more than one slide. */}
       {count > 1 && (
         <>
           <button

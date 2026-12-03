@@ -12,13 +12,11 @@ type UpdateProfileRequest = components["schemas"]["UpdateProfileRequest"];
 type UpdateThemeRequest = components["schemas"]["UpdateThemeRequest"];
 type ChangePasswordRequest = components["schemas"]["ChangePasswordRequest"];
 
-/** The signed-in account's profile (persona, avatar, ceiling). The profile
- *  rides `/auth/me`; there is no second profile query. */
+/** The profile rides `/auth/me`; there is no second profile query. */
 export function useCurrentProfile(): ProfileResponse | undefined {
   return useCurrentUser().data?.profile;
 }
 
-/** Owner-writable profile fields — `PUT /api/v1/me/profile`. */
 export function useUpdateProfile() {
   const queryClient = useQueryClient();
   return useMutation<ProfileResponse, ApiErrorBody, UpdateProfileRequest>({
@@ -29,9 +27,8 @@ export function useUpdateProfile() {
   });
 }
 
-/** Set the caller's per-user theme override — `PUT /api/v1/me/theme`. A full
- *  reload is deliberate: the theme is resolved by the server's boot payload
- *  before first paint, so it must be re-fetched through that boundary. */
+/** A full reload is deliberate: the theme is resolved by the server's boot
+ *  payload before first paint, so it must be re-fetched through that boundary. */
 export function useSetMyTheme() {
   const queryClient = useQueryClient();
   const engineEnabled = useThemeEngineEnabled();
@@ -43,14 +40,12 @@ export function useSetMyTheme() {
         reloadDocument();
         return;
       }
-      // Engine disabled: store the preference, but a reload would repaint the
-      // same default and throw away the page for no visible change.
+      // Engine disabled: a reload would repaint the same default for no reason.
       void queryClient.invalidateQueries({ queryKey: authKeys.me });
     },
   });
 }
 
-/** Change the account password — `PUT /api/v1/me/password`. */
 export function useChangePassword() {
   return useMutation<void, ApiErrorBody, ChangePasswordRequest>({
     mutationFn: async (body) => {
@@ -60,7 +55,6 @@ export function useChangePassword() {
   });
 }
 
-/** The caller's own watch stats — `GET /api/v1/me/stats`. */
 export function useMyStats() {
   return useQuery({
     queryKey: profileKeys.stats,

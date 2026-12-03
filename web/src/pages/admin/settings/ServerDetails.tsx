@@ -5,8 +5,7 @@ import type { components } from "@/types/api";
 
 type ReadOnlySettingResponse = components["schemas"]["ReadOnlySettingResponse"];
 
-/** Human labels for the read-only server card rows — keys without a dedicated
- *  copy line fall back to the dotted key itself. */
+/** Human labels for the read-only rows; keys without a copy line fall back to the dotted key. */
 const READ_ONLY_LABELS: Record<string, string> = {
   "server.bind_address": strings.settings.settings.bindAddress,
   "server.port": strings.settings.settings.port,
@@ -18,9 +17,6 @@ const READ_ONLY_LABELS: Record<string, string> = {
   "logging.file": strings.settings.settings.logFile,
 };
 
-/** Plain-language explanations for the read-only rows — a tooltip per key so
- *  a non-technical admin knows what each value means (storage-page feedback
- *  applied to settings). */
 const READ_ONLY_HINTS: Record<string, string> = {
   "server.bind_address": strings.settings.settings.bindAddressHint,
   "server.port": strings.settings.settings.portHint,
@@ -32,8 +28,7 @@ const READ_ONLY_HINTS: Record<string, string> = {
   "logging.file": strings.settings.settings.logFileHint,
 };
 
-/** Cache directory rows — labeled by their config segment so the path shown
- *  is never a raw dotted key, with the storage-page cache tooltips. */
+/** Cache directory rows are labeled by their config segment, so a path is never shown as a raw dotted key. */
 const CACHE_DIR_LABELS: Record<string, string> = {
   downloads: strings.settings.settings.cacheDownloads,
   subtitles: strings.settings.settings.cacheSubtitles,
@@ -45,7 +40,6 @@ const CACHE_DIR_LABELS: Record<string, string> = {
 
 const CACHE_DIR_HINTS: Record<string, string> = { ...strings.admin.storageReal.cacheHints };
 
-/** Server card rows (excluding the cache directories, grouped separately). */
 const SERVER_KEYS = [
   "server.bind_address",
   "server.port",
@@ -57,7 +51,6 @@ const SERVER_KEYS = [
   "logging.file",
 ] as const;
 
-/** Cache directories under the server card — labeled by their config segment. */
 const CACHE_DIR_KEYS = [
   "downloads.cache_dir",
   "subtitles.cache_dir",
@@ -77,7 +70,6 @@ function readOnlyValue(value: unknown): string {
   return "";
 }
 
-/** One display row — label (with an explainer tooltip) left, value right. */
 function ReadOnlyRow({ label, hint, value }: { label: string; hint?: string; value: string }) {
   return (
     <div className="flex items-center justify-between gap-4 rounded-lg border border-outline-variant/30 bg-surface px-3.5 py-2.5">
@@ -100,9 +92,7 @@ function ReadOnlyRow({ label, hint, value }: { label: string; hint?: string; val
   );
 }
 
-/** The read-only rows of the Server card — bind/port/TLS/URL, database paths,
- *  and the cache directories, each with a plain-language tooltip. Rows are
- *  two-up on desktop so the card stays compact next to the single name field. */
+/** Read-only rows of the Server card; two-up on desktop so the card stays compact next to the name field. */
 export function ServerDetails({ readOnly }: { readOnly: ReadOnlySettingResponse[] }) {
   const byKey = new Map(readOnly.map((entry) => [entry.key, entry.value]));
   return (

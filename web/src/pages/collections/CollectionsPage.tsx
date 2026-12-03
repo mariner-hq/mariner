@@ -39,7 +39,6 @@ function sortCards(cards: CollectionCardData[], sort: string): CollectionCardDat
   });
 }
 
-/** Collections grid — curated collections + smart playlists (08). */
 export function CollectionsPage() {
   const navigate = useNavigate();
   const search = useSearch({ from: "/auth-guard/shell/collections" });

@@ -6,7 +6,6 @@ export interface ToastAction {
 }
 
 export interface ToastApi {
-  /** Show a transient message with an optional action (e.g. "View downloads"). */
   show: (message: string, action?: ToastAction) => void;
 }
 

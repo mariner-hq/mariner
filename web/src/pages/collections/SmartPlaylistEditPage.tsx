@@ -6,8 +6,8 @@ import { strings } from "@/lib/strings";
 import { SmartPlaylistBuilderPage } from "./SmartPlaylistBuilderPage";
 import { isEditableFilterNode } from "./smart-playlist-rules";
 
-/** Edit an existing smart playlist by reusing the builder in edit mode. The
- *  playlist loads first so the builder can hydrate its name, rules, and sort. */
+/** Edit a smart playlist by reusing the builder in edit mode; the playlist
+ *  loads first so the builder can hydrate its name, rules, and sort. */
 export function SmartPlaylistEditPage() {
   const { id } = useParams({ from: "/auth-guard/shell/smart-playlists/$id/edit" });
   const { data: playlist, isPending } = useSmartPlaylist(id);

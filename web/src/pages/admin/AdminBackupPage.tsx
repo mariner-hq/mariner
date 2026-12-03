@@ -17,7 +17,6 @@ import type { components } from "@/types/api";
 type BackupResponse = components["schemas"]["BackupResponse"];
 type RestoreAcceptedResponse = components["schemas"]["RestoreAcceptedResponse"];
 
-/** Backup & restore — create, download, delete, and restore snapshots. */
 export function AdminBackupPage() {
   const { data: backups = [], isPending, isError, refetch } = useBackups();
   const createBackup = useCreateBackup();

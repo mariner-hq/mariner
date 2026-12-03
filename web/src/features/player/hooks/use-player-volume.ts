@@ -10,10 +10,8 @@ interface VolumeParams {
 }
 
 /**
- * Volume actions — explicit set, keyboard delta and mute toggle. State is
- * mirrored on the element (which fires volumechange back into the events
- * hook, so the reducer stays the single source of truth) and in the ref for
- * the once-bound handlers.
+ * Volume actions (set, delta, mute) mirrored onto the element (which fires
+ * volumechange back into the reducer) and into the ref read by bound handlers.
  */
 export function usePlayerVolume({ videoRef, volumeRef, dispatch }: VolumeParams) {
   const setVolume = useCallback(

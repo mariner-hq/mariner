@@ -35,14 +35,11 @@ export interface DownloadProgress {
   rate: number | null;
 }
 
-/** A download row shaped for the manager page (mapped at the hook boundary). */
 export interface DownloadRow {
   id: string;
   title: string;
   status: DownloadStatus;
-  /** Quality tier label (e.g. `720p`). */
   quality: string;
-  /** Container + codec summary (e.g. `MP4 · H264`). */
   format: string;
   sizeBytes: number | null;
   estimatedBytes: number;
@@ -81,21 +78,10 @@ function toDownloadRow(download: DownloadResponse): DownloadRow {
   };
 }
 
-/**
- * The authenticated user's downloads — live state included.
- *
- * The server publishes an owner-scoped `download.updated` hint on every
- * meaningful transition (queued/waiting, coalesced 1/s preparation progress,
- * ready, failed, cancelled, and retention when a row disappears). The list is
- * ONE cache entry, so a single `downloadKeys.all` invalidation refetches it;
- * the tier ladder (`downloadKeys.tiers`) is a separate key and is not touched.
- * A (re)connect invalidates once so events missed while the stream was down
- * are healed.
- *
- * The 2 s/5 s refetch interval is a BACKSTOP, not the primary path: it covers
- * a browser without `EventSource`, a dropped stream, and changes made on
- * another device while the event is in flight.
- */
+/** The user's downloads, live via the owner-scoped `download.updated` hint;
+ *  every transition refetches the single `downloadKeys.all` entry, and a
+ *  reconnect invalidates once to heal missed events. The 2 s/5 s refetch is a
+ *  backstop for no-`EventSource` browsers and dropped streams. */
 export function useDownloads() {
   const queryClient = useQueryClient();
   useSseEvents(
@@ -115,9 +101,8 @@ export function useDownloads() {
       const downloads = assertOk(await client.downloads.list.get({}));
       return downloads.map(toDownloadRow);
     },
-    // Fallback only: preparation progress is numeric and persisted at most
-    // 1/s, and SSE carries it live. Keep polling while the page is open so a
-    // missed hint (or another device's change) still converges.
+    // Fallback only — SSE carries progress live; polling lets a missed hint
+    // (or another device's change) still converge.
     refetchInterval: (query) => {
       const rows = query.state.data;
       const active = rows?.some(
@@ -129,13 +114,12 @@ export function useDownloads() {
   });
 }
 
-/** Original file, quality ladder and encodable codecs for one item. */
 export function useDownloadOptions(itemId: string) {
   return useQuery({
     queryKey: downloadKeys.tiers(itemId),
     queryFn: async () => assertOk(await client.downloads.items.download.options.get(itemId)),
     enabled: itemId.length > 0,
-    // The ladder/codecs only change on re-probe or an encoder change.
+    // Only changes on re-probe or an encoder change.
     staleTime: 5 * 60_000,
   });
 }
@@ -146,7 +130,6 @@ export interface RequestDownloadInput {
   subtitleTrackId: string | null;
 }
 
-/** Enqueue a prepared copy, then refresh the manager list. */
 export function useRequestDownload(itemId: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -165,7 +148,6 @@ export function useRequestDownload(itemId: string) {
   });
 }
 
-/** Ask a queued/preparing download to stop. */
 export function useCancelDownload() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -177,7 +159,6 @@ export function useCancelDownload() {
   });
 }
 
-/** Retry a failed/cancelled preparation in place. */
 export function useRetryDownload() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -189,7 +170,7 @@ export function useRetryDownload() {
   });
 }
 
-/** Delete one download (row + artifact; the preparation is cancelled first). */
+/** Deletes row and artifact; the server cancels preparation first. */
 export function useDeleteDownload() {
   const queryClient = useQueryClient();
   return useMutation({

@@ -10,11 +10,9 @@ import type { components } from "@/types/api";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 
-/** Page size for library grid pagination. */
 const ITEMS_PER_PAGE = 20;
 
-/** "More like this" row size. The genre fetch is larger than the cap so
- *  same-kind filtering (movies exclude tracks) still fills the row. */
+/** Genre fetch is larger than the row cap so same-kind filtering still fills it. */
 const RELATED_MAX = 20;
 const RELATED_GENRE_FETCH = 24;
 
@@ -26,7 +24,6 @@ export function useItem(id: string) {
   });
 }
 
-/** A show with its seasons. */
 export function useShow(id: string) {
   return useQuery({
     queryKey: showKeys.detail(id),
@@ -35,7 +32,6 @@ export function useShow(id: string) {
   });
 }
 
-/** A season with its parent show. */
 export function useSeason(id: string) {
   return useQuery({
     queryKey: showKeys.seasonDetail(id),
@@ -44,7 +40,6 @@ export function useSeason(id: string) {
   });
 }
 
-/** Episodes of one season — the season page's episode grid. */
 export function useSeasonItems(seasonId: string, limit = 100) {
   return useQuery({
     queryKey: showKeys.seasonItems(seasonId),
@@ -53,9 +48,7 @@ export function useSeasonItems(seasonId: string, limit = 100) {
   });
 }
 
-/** Probed technical data (container, codecs, resolution, duration) — the
- *  detail page's "Technical details" block. `summary` is null until the server
- *  has probed the file, so the block hides until data exists. */
+/** `summary` is null until the server has probed the file, so the block hides. */
 export function useTechnicalInfo(id: string) {
   return useQuery({
     queryKey: itemKeys.technicalInfo(id),
@@ -66,14 +59,11 @@ export function useTechnicalInfo(id: string) {
   });
 }
 
-/** "More like this" for shows/episodes — episodes recommend shows, never
- *  episodes. */
+/** Episodes recommend shows, never episodes. */
 export function useRelatedShows(libraryId: string, excludeId: string) {
   const query = useQuery({
     queryKey: showKeys.related(libraryId),
-    // Fetch one past the row cap so excluding the current show still fills
-    // the row (the server slices, so the library's whole show list is never
-    // transferred for a 20-item "more like this" row).
+    // Fetch one past the row cap so excluding the current show still fills the row.
     queryFn: async () =>
       assertOk(await client.shows.list.get({ library_id: libraryId, limit: RELATED_MAX + 1 })),
     enabled: libraryId.length > 0,
@@ -82,20 +72,15 @@ export function useRelatedShows(libraryId: string, excludeId: string) {
   return { ...query, related };
 }
 
-/** "More like this" for media items — type-aware and never mixed: movies
- *  recommend movies, music recommends music. Returns an empty list when the
- *  item has no genres (the row simply doesn't render). Genre hits can now be
- *  shows (TV entries), so shows are excluded here — they recommend via
- *  `useRelatedShows`. */
+/** Never mixes kinds: movies→movies, music→music. Genre hits that are shows are
+ *  excluded here — they recommend via `useRelatedShows`. */
 export function useRelatedItems(item: ItemResponse | undefined) {
   const isEpisode = item?.season_id != null;
-  // Music albums are tracks; everything else is a movie. Genre hits are the
-  // tagged entries, so the same-kind filter switches on `kind`.
+  // Music albums are tracks; everything else is a movie — the filter switches on `kind`.
   const isMusic = item?.album_id != null;
   const genreId = item?.genres[0]?.id ?? "";
   const query = useQuery({
-    // Keyed on the genre-items endpoint (the explicit trailing 0 keeps one
-    // stable offset-0 entry) so re-opening the same item reuses the row.
+    // Trailing 0 keeps one stable offset-0 cache entry so re-opening the item reuses the row.
     queryKey: [...genreKeys.items(genreId, RELATED_GENRE_FETCH), 0],
     queryFn: async () => assertOk(await client.genres.items.get(genreId, { limit: RELATED_GENRE_FETCH })),
     enabled: genreId.length > 0 && !isEpisode,
@@ -124,7 +109,6 @@ export function useToggleFavorite(itemId: string) {
       // Cancel an in-flight detail query so it can't overwrite the optimistic value.
       await queryClient.cancelQueries({ queryKey: itemKeys.detail(itemId) });
 
-      // Snapshot the previous value for rollback on failure.
       const previous = queryClient.getQueryData<ItemResponse>(itemKeys.detail(itemId));
 
       queryClient.setQueryData<ItemResponse>(itemKeys.detail(itemId), (old) => {
@@ -140,9 +124,8 @@ export function useToggleFavorite(itemId: string) {
       }
     },
     onSettled: () => {
-      // Refetch ground truth; also refresh the favorites listing (a browse
-      // query, in every sort/filter variant) and the home feed, whose
-      // slides/cards carry `favorited`.
+      // Refetch ground truth; also refresh the favorites listing and the home
+      // feed, whose slides/cards carry `favorited`.
       void queryClient.invalidateQueries({ queryKey: itemKeys.detail(itemId) });
       void queryClient.invalidateQueries({ queryKey: browseKeys.favoritesScope() });
       void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
@@ -150,12 +133,9 @@ export function useToggleFavorite(itemId: string) {
   });
 }
 
-/** One search page response — items (paginated) plus the capped people list. */
 type SearchPage = components["schemas"]["SearchResponse"];
 
-/** Search the library — real API, debounced by the page, disabled while the
- *  query is empty. One request per query: the response carries every media
- *  type plus people, and the page's tabs filter that list client-side, so
+/** One request per query; the page's tabs filter the response client-side, so
  *  switching tabs never refetches. TV results are show entries. */
 export function useSearchResults(query: string) {
   const trimmed = query.trim();
@@ -176,15 +156,10 @@ export function useSearchResults(query: string) {
 }
 
 /**
- * The home feed — ONE request carrying every section the home page renders:
- * featured (hero), continue-watching, favorites, and one "recently added" row
- * per library. The server enforces the artwork rules (recently added = items
- * with metadata + poster; featured = additionally a backdrop; continue-
- * watching/favorites are user-action lists and are never filtered).
- *
- * The feed's continue-watching rows are mirrored into their shared cache key
- * so progress bars elsewhere (library grid) and the item page's Resume hint
- * keep working without a second request — the feed is now their only source.
+ * The home feed: one request for every home section (featured, continue-watching,
+ * favorites, per-library recently added); the server enforces the artwork rules.
+ * Continue-watching rows are mirrored into their shared cache key so progress
+ * bars elsewhere need no second request.
  */
 export function useHomeFeed() {
   const queryClient = useQueryClient();
@@ -200,16 +175,15 @@ export function useHomeFeed() {
   return query;
 }
 
-/** Watched-progress fraction per item id, derived from the cached
- *  continue-watching response (its items carry `position_seconds` /
- *  `duration_seconds`). Reads through `useQueryCacheData` because useQuery
- *  observers don't re-render on other keys' cache updates in this stack. */
+/** Watched-progress fraction per item from the cached continue-watching response.
+ *  Reads through `useQueryCacheData` because observers do not re-render on other
+ *  keys' cache updates. */
 export function useProgressMap(): Record<string, number> {
   const continueWatching = useQueryCacheData<components["schemas"]["ItemResponse"][]>(
     itemKeys.continueWatching,
   );
-  // Memoized on the cached array reference: the map is a derived value, and
-  // a fresh object every render would churn HomePage → MediaRow props.
+  // Memoized on the cached array reference: a fresh object every render would
+  // churn HomePage → MediaRow props.
   return useMemo(() => {
     const map: Record<string, number> = {};
     for (const item of continueWatching ?? []) {
@@ -223,10 +197,7 @@ export function useProgressMap(): Record<string, number> {
   }, [continueWatching]);
 }
 
-/** The continue-watching row for one item — its raw resume position and
- *  duration, from the continue-watching cache. The item page's Resume button
- *  hands this to the player as a launch hint, so opening the player from the
- *  detail page resumes reliably (the same guarantee the home row has). */
+/** Resume position from the continue-watching cache, used as the player launch hint. */
 export function useResumeRow(itemId: string) {
   const continueWatching = useQueryCacheData<components["schemas"]["ItemResponse"][]>(
     itemKeys.continueWatching,

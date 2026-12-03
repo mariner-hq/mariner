@@ -13,9 +13,8 @@ describe("sessionWindowStart", () => {
   });
 
   it("anchors HLS at the minted session's EFFECTIVE start when the server reports one", () => {
-    // Near-end skip-credits request: the client asks for 2_570, the server
-    // backs the anchor off to 2_560 (real video end − runway). The counter
-    // must map off 2_560 or it would run past the true end of the window.
+    // Near-end request: the client asks for 2_570, the server backs the anchor
+    // off to 2_560. Mapping off 2_570 would run past the window's true end.
     expect(sessionWindowStart("hls", 2_570, 2_560)).toBe(2_560);
   });
 

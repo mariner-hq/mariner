@@ -5,9 +5,8 @@ import type { components } from "@/types/api";
 type ItemResponse = components["schemas"]["ItemResponse"];
 type PlaybackStateResponse = components["schemas"]["PlaybackStateResponse"];
 
-/** Play a media element, tolerating environments without playback support
- *  (jsdom) and autoplay-policy rejections — the caller decides what failure
- *  means (usually: keep the play button visible). */
+/** Tolerates jsdom (no playback support) and autoplay rejections; the caller
+ *  decides what failure means. */
 export function attemptPlay(video: HTMLVideoElement): Promise<void> | undefined {
   try {
     return video.play();
@@ -16,19 +15,11 @@ export function attemptPlay(video: HTMLVideoElement): Promise<void> | undefined 
   }
 }
 
-/** The content-time anchor of the playing window — media time 0 maps to this
- *  content position, and every media↔content mapping (position, buffered
- *  edge, persisted position) is `media time + anchor`. Direct play seeks
- *  natively, so the anchor is 0. Remux (Direct Stream, WI-5 v2) anchors at
- *  the REQUESTED start — its stream URL carries it, so the anchor is exact
- *  there. HLS windows anchor at the minted session's EFFECTIVE start when
- *  the session exists: the server clamps/backs off a near-end request (skip
- *  credits, a scrub into the last seconds) to where real video still exists,
- *  and mapping media time against the REQUESTED anchor would overshoot the
- *  true end — the counter keeps running past the seek-bar total (
- *  round-7 follow-up). While the session mints (nothing plays yet) the
- *  requested start stands in; party mode feeds the room's shared anchor
- *  through `requestedStartSeconds` already (its solo session is shadowed). */
+/** Content position of media time 0; every media↔content mapping is
+ *  `media time + anchor`. Direct is 0, remux is the requested start, HLS the
+ *  session's effective start (the server clamps a near-end request, so the
+ *  requested anchor would overshoot the true end); until the session mints,
+ *  the requested start stands in. */
 export function sessionWindowStart(
   mode: PlaybackMode,
   requestedStartSeconds: number | null,
@@ -39,18 +30,15 @@ export function sessionWindowStart(
   return requestedStartSeconds ?? 0;
 }
 
-/** Whether a saved position is worth offering to resume from. The server
- *  already applies the 5% floor and marks ≥95% positions completed, so any
- *  in-progress position is meaningful. */
+/** Whether a saved position is worth resuming; the server already applies its
+ *  floor and marks near-end positions completed. */
 export function isResumable(state: PlaybackStateResponse | null): boolean {
   return Boolean(state && !state.completed && state.position_seconds > 0);
 }
 
-/** Validate a parsed localStorage value against the SubtitleStyle shape — a
- *  stale app version, a manual edit, or another app's key collision must
- *  never inject an invalid value. Unknown fields fall back per-field instead
- *  of casting (: no type assertions as a substitute for runtime
- *  validation). */
+/** Validate a parsed localStorage value against SubtitleStyle; a stale app
+ *  version or another app's key collision must not inject invalid values.
+ *  Unknown fields fall back per-field instead of being cast. */
 export function sanitizeSubtitleStyle(value: unknown): SubtitleStyle {
   if (typeof value !== "object" || value === null) return DEFAULT_SUBTITLE_STYLE;
   const v = value as Record<string, unknown>;
@@ -63,19 +51,19 @@ export function sanitizeSubtitleStyle(value: unknown): SubtitleStyle {
 }
 
 /** Latest-value snapshot shared by the once-bound media handlers and save
- *  intervals, so they never close over a stale itemId/offset. */
+ *  intervals, so they never read a stale itemId/offset. */
 export interface LiveState {
   itemId: string;
-  /** Content-time offset of the current session window (0 = direct play). */
+  /** Content-time offset of the session window; 0 for direct play. */
   startSeconds: number;
-  /** Total duration in content seconds (probed); 0 while unknown. */
+  /** 0 while unprobed. */
   totalDuration: number;
-  /** Media-time length of the transcode window so far (grows); for direct
-   *  play this is the full duration once metadata loads. */
+  /** Media-time length of the transcode window so far; for direct play, the
+   *  full duration once metadata loads. */
   mediaWindowEnd: number;
   nextUp: ItemResponse | null;
-  /** Whether the up-next lookup has settled — `nextUp === null` before it has
-   *  is "unknown", not "no next episode". */
+  /** Whether the up-next lookup settled; `nextUp === null` before that means
+   *  "unknown", not "no next episode". */
   nextUpFetched: boolean;
 }
 

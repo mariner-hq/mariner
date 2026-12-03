@@ -6,9 +6,7 @@ import type { components } from "@/types/api";
 
 export type MetadataDetail = components["schemas"]["MetadataDetailResponse"];
 
-/** The raw provider metadata row plus every manual override for one item — the
- *  metadata editor's source. Pass `enabled = open` so a detail page that never
- *  opens the editor makes no request. */
+/** The raw provider metadata row plus every manual override for one item; pass `enabled = open` so a detail page that never opens the editor makes no request. */
 export function useItemMetadata(itemId: string, enabled = true) {
   return useQuery({
     queryKey: itemKeys.metadata(itemId),
@@ -17,9 +15,7 @@ export function useItemMetadata(itemId: string, enabled = true) {
   });
 }
 
-/** Apply a single per-field override (title/year/overview/runtime/art URL) and
- *  refresh the editor, the item detail, and any browse listing whose title or
- *  year the override changes. */
+/** Apply a single field override and refresh the editor, the item detail, and any listing whose title or year it changes. */
 export function useApplyOverride(itemId: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -34,8 +30,7 @@ export function useApplyOverride(itemId: string) {
   });
 }
 
-/** Revert a field to its provider value (delete the override row). Idempotent
- *  server-side. */
+/** Revert a field to its provider value; idempotent server-side. */
 export function useClearOverride(itemId: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -55,8 +50,7 @@ function invalidateOverrideQueries(
   fieldName: string,
 ) {
   void queryClient.invalidateQueries({ queryKey: itemKeys.metadata(itemId) });
-  // The detail key is `["items", id]`, the prefix of technical-info/images/
-  // subtitles — invalidate it exactly so one edit does not refetch them all.
+  // The detail key is the prefix of technical-info/images/subtitles — exact keeps one edit from refetching them all.
   void queryClient.invalidateQueries({ queryKey: itemKeys.detail(itemId), exact: true });
   // Only title/year affect listings; a rescue also changes the home rails.
   if (fieldName === "title" || fieldName === "year") {

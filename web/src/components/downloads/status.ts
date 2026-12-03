@@ -1,6 +1,4 @@
-/** Badge tone per download state — shared by the user manager and the admin
- *  storage table so both read the same: in-progress is neutral, success is
- *  the positive accent, failures are destructive. */
+/** Badge tone per download state, shared by the user and admin download tables. */
 export type DownloadStatusTone =
   | "muted"
   | "accent"

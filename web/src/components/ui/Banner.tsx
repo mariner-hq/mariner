@@ -9,7 +9,7 @@ export interface BannerProps {
   className?: string;
 }
 
-/** Slim top-of-page banner — offline, warnings (§9/§10). */
+/** Slim top-of-page banner for offline, warning and error states. */
 export function Banner({ variant = "info", children, role = "status", className }: BannerProps) {
   const Icon = variant === "offline" ? WifiOff : variant === "warning" || variant === "error" ? TriangleAlert : Info;
   return (

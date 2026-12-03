@@ -23,7 +23,6 @@ export function DetailHero({
   /** Landscape wash behind the hero — falls back to the poster when absent. */
   backdropUrl?: string | null;
   title: string;
-  /** Italicized one-liner under the title (movies). */
   tagline?: string | null;
   meta?: ReactNode;
   overview?: string | null;
@@ -32,8 +31,8 @@ export function DetailHero({
   chips?: ReactNode;
   actions?: ReactNode;
 }) {
-  // The background layer wants landscape art; the poster (portrait) stays the
-  // universal fallback so art-less items keep the current look.
+  // The background layer wants landscape art; the poster stays the universal
+  // fallback so art-less items keep the current look.
   const wash = backdropUrl ?? posterUrl;
   return (
     <>

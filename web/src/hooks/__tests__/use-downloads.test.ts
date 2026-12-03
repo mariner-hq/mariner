@@ -24,7 +24,6 @@ const downloadsListMock = mocks("downloads.list.get");
 const tiersMock = mocks("downloads.items.download.options.get");
 const deleteMock = mocks("downloads.deleteById.delete");
 
-/** Real `DownloadResponse` rows: id / title / tier_name / file_size / expires_at. */
 const DOWNLOADS = [
   {
     id: "dl-1",

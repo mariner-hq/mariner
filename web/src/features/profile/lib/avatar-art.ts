@@ -1,12 +1,8 @@
 /**
- * Built-in avatar art manifest.
- *
- * The keys are the file stems of the optimized WebP assets under
- * `web/public/avatars/`. The list is the single source of truth for the
- * avatar picker; a drift test (`__tests__/avatar-art.test.ts`) reads the
- * directory and fails if this manifest and the shipped art diverge. The
- * backend validates only the key *shape*, so the web owns the canonical set
- * (an unknown-but-well-formed key falls back to initials).
+ * Built-in avatar art manifest: keys are the file stems of the WebP assets under
+ * `web/public/avatars/`, and this list is the canonical set for the picker. The
+ * backend validates only the key shape, so an unknown-but-well-formed key falls
+ * back to initials.
  */
 
 export const AVATAR_KEYS = [
@@ -53,18 +49,15 @@ export type AvatarKey = (typeof AVATAR_KEYS)[number];
 
 const AVATAR_KEY_SET: ReadonlySet<string> = new Set(AVATAR_KEYS);
 
-/** True when `key` is one of the shipped built-in avatar keys. */
 export function isAvatarKey(key: string | null | undefined): key is AvatarKey {
   return typeof key === "string" && AVATAR_KEY_SET.has(key);
 }
 
-/** The route for an avatar key's WebP asset, or `null` when the key is
- *  unknown (the caller renders the initials fallback). */
+/** The WebP route for a key, or `null` when unknown (the caller renders initials). */
 export function avatarUrl(key: string | null | undefined): string | null {
   return isAvatarKey(key) ? `/avatars/${key}.webp` : null;
 }
 
-/** The route for a known manifest key (never null). */
 export function avatarSrc(key: AvatarKey): string {
   return `/avatars/${key}.webp`;
 }

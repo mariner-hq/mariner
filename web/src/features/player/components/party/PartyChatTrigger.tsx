@@ -12,13 +12,9 @@ export interface PartyChatTriggerProps {
 }
 
 /**
- * The top-bar chat trigger (player, party-live only). Self-subscribes to the
- * chat cache so the unread dot updates on messages even though the memoized
- * top bar does not re-render on chat volume. Messages that arrive while the
- * drawer is closed (and after it has been opened once) badge the button;
- * pre-first-open history is absorbed silently. Reactions never badge — they
- * fly over the picture (their own signal) and the toast layer skips them the
- * same way (gauntlet N7): the dot means "unread conversation".
+ * Top-bar chat trigger. Self-subscribes to the chat cache so the unread dot
+ * updates even though the memoized top bar doesn't re-render on chat volume.
+ * Only messages after the drawer first opens badge; reactions never do.
  */
 export function PartyChatTrigger({ partyId, open, onOpen }: PartyChatTriggerProps) {
   const { messages } = usePartyChat(partyId);
@@ -29,12 +25,10 @@ export function PartyChatTrigger({ partyId, open, onOpen }: PartyChatTriggerProp
   useEffect(() => {
     if (partyIdRef.current !== partyId) {
       // New room (mount or a same-instance party switch): its history is not
-      // "unread" — absorb it. The badge counts only what arrives after the
-      // drawer has been opened once.
+      // "unread" — the badge counts only what arrives after the first open.
       partyIdRef.current = partyId;
       lastSeenRef.current = latestId;
     } else if (open) {
-      // The drawer is up — arrivals are being read.
       lastSeenRef.current = latestId;
     }
   }, [partyId, open, latestId]);

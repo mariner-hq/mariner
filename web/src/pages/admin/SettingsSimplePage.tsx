@@ -11,14 +11,11 @@ import type { components } from "@/types/api";
 
 type SettingValueResponse = components["schemas"]["SettingValueResponse"];
 
-/** Stable empty snapshot — `data?.editable ?? …` must not mint a new array
- *  per render or the section lookups churn. */
+/** Stable empty snapshot — a fresh `[]` per render would churn the section lookups. */
 const NO_EDITABLE: SettingValueResponse[] = [];
 
 /** The non-technical settings view — a curated, plain-language subset of the
- *  editable registry with no dotted keys, source badges, or reset controls.
- *  Mounted at `/admin/settings/simple`, toggled from the advanced page's
- *  header (and vice versa). */
+ *  editable registry, with no dotted keys, source badges, or reset controls. */
 export function SettingsSimplePage() {
   const { data, isPending, isError, refetch } = useSettings();
   const editable = data?.editable ?? NO_EDITABLE;
@@ -43,8 +40,7 @@ export function SettingsSimplePage() {
       ) : (
         <div className="space-y-6">
           {SIMPLE_SECTIONS.map((section) => {
-            // A section whose keys are all missing from the snapshot renders
-            // nothing — don't show a bare titled box for it.
+            // A section whose keys are all missing from the snapshot renders nothing.
             const present = section.settings.filter((def) =>
               editable.some((entry) => entry.key === def.key),
             );

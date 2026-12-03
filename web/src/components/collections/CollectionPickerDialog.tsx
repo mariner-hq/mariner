@@ -16,9 +16,8 @@ export interface CollectionPickerDialogProps {
   targetId: string;
 }
 
-/** Add-to-collection picker — every collection with an Add/Remove toggle
- *  (membership via the `contains_*` probe), plus an inline create that adds
- *  the target to the fresh collection immediately. */
+/** Add-to-collection picker: every collection with an Add/Remove toggle
+ *  (membership from the `contains_*` probe), plus an inline create that adds it. */
 export function CollectionPickerDialog({ open, onOpenChange, targetKind, targetId }: CollectionPickerDialogProps) {
   const { data: collections = [], isLoading } = useCollectionsContaining(targetKind, targetId);
   const add = useAddToCollection();
@@ -26,9 +25,8 @@ export function CollectionPickerDialog({ open, onOpenChange, targetKind, targetI
   const create = useCreateCollection();
   const [newName, setNewName] = useState("");
 
-  // Fresh form per open — a stale name must not reappear.
-  // (Reset when the dialog opens; the mutations invalidate the contains query
-  // on success, so the toggle list refetches its membership state.)
+  // A stale name must not reappear; the mutations invalidate the contains
+  // query on success, so the toggle list refetches its membership state.
   const pending = add.isPending || remove.isPending;
   const creating = create.isPending || add.isPending;
 
@@ -110,9 +108,7 @@ export function CollectionPickerDialog({ open, onOpenChange, targetKind, targetI
         />
         <Button
           variant="outline"
-          // h-form-control matches FIELD_INPUT_CLASSES' natural height
-          // (py-2.5 + text-sm line-height + border) so the row reads as one
-          // control (design-system.md §8).
+          // h-form-control matches FIELD_INPUT_CLASSES' natural height (py-2.5 + line-height + border).
           className="h-form-control"
           onClick={() => void createAndAdd()}
           disabled={!newName.trim() || creating}

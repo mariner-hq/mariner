@@ -1,15 +1,13 @@
 /** Minimal WebVTT parsing for the player's custom subtitle renderer. */
 
-/** One parsed WebVTT cue in seconds. */
 export interface VttCue {
   start: number;
   end: number;
   text: string;
 }
 
-/** Parse a WebVTT document into cues (timing line + following text lines).
- *  Styled blocks (STYLE/REGION/NOTE), cue ids, and inline cue tags are
- *  skipped — the renderer only needs timings and plain text. */
+/** Styled blocks (STYLE/REGION/NOTE), cue ids and inline tags are skipped —
+ *  the renderer only needs timings and plain text. */
 export function parseWebVtt(text: string): VttCue[] {
   const cues: VttCue[] = [];
   const lines = text.replace(/\r\n/g, "\n").split("\n");
@@ -20,8 +18,7 @@ export function parseWebVtt(text: string): VttCue[] {
     const start = parseTimestamp(line.slice(0, arrow));
     const end = parseTimestamp(line.slice(arrow + 3));
     if (start == null || end == null) continue;
-    // The cue payload: following lines until a blank line or the next
-    // timing line.
+    // Payload runs until a blank line or the next timing line.
     const payload: string[] = [];
     for (let j = i + 1; j < lines.length; j++) {
       const next = lines[j];
@@ -44,7 +41,7 @@ function parseTimestamp(raw: string): number | null {
 }
 
 /** Strip inline cue tags (`<b>`, `<c.class>`, `<v Name>`, …) and decode the
- *  common HTML entities WebVTT uses. */
+ *  HTML entities WebVTT uses. */
 function cleanCueText(text: string): string {
   return text
     .replace(/<[^>]*>/g, "")

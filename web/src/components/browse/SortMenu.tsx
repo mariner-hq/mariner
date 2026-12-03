@@ -6,7 +6,7 @@ import type { SortFieldOption } from "@/lib/browse-model";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-/** A parsed sort key — the field vocabulary is the caller's. */
+/** A parsed sort key; the field vocabulary belongs to the caller. */
 interface SortKey {
   field: string;
   direction: "asc" | "desc";
@@ -36,25 +36,19 @@ interface SortMenuProps {
   /** Serialized sort list (URL form). */
   value: string;
   onChange: (next: string) => void;
-  /** The fields this surface can sort by (`field_direction` tokens). */
   fields: readonly SortFieldOption[];
-  /** Guards a parsed field token against the caller's vocabulary. */
   isField: (field: string) => boolean;
   fieldLabel: (field: string) => string;
-  /** Optional one-line help shown under a sort level. */
   fieldHint?: (field: string) => string | undefined;
-  /** The field added as the first key when the list is empty. */
   defaultField: string;
-  /** The field added as a tiebreaker level. */
   tiebreakerField: string;
   label: string;
 }
 
 /**
- * Multi-key sort editor — primary key first, then ordered tiebreakers. Field
- * vocabulary and labels come from the caller, so the same control serves media
- * and people listings. A positional list, so index keys are the row identity
- * by construction.
+ * Multi-key sort editor — primary key first, then ordered tiebreakers; the field
+ * vocabulary and labels come from the caller. A positional list, so index keys
+ * are the row identity.
  */
 export function SortMenu({
   value,

@@ -3,10 +3,8 @@ import { FIELD_INPUT_CLASSES } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-/** Score sources Mariner persists today, each with the one metric that source
- *  actually reports (TMDb a user rating from `vote_average`; TVDb a popularity
- *  from its relevance `score`). Pairing a source with a metric it never
- *  populates would always yield an empty result set. */
+/** Each source pairs with the one metric it persists (TMDb's `vote_average`,
+ *  TVDb's relevance `score`); any other pairing filters to an empty result set. */
 export const SCORE_PROVIDERS = [
   { value: "tmdb", label: strings.browse.scoreProviderTmdb },
   { value: "tvdb", label: strings.browse.scoreProviderTvdb },
@@ -24,10 +22,8 @@ export interface ProviderScoreValue {
 }
 
 /**
- * Provider + metric + threshold editor for the per-provider score filter. The
- * threshold is on the normalized 0–100 axis. The metric list is the provider's
- * real metric (plus the current value when a stored rule names a legacy metric,
- * so it is never silently dropped). The caller owns the operator.
+ * Provider/metric/threshold editor; the threshold is on the normalized 0–100 axis.
+ * A stored rule's legacy metric stays in the list (never silently dropped).
  */
 export function ProviderScoreControl({
   value,
@@ -36,7 +32,6 @@ export function ProviderScoreControl({
 }: {
   value: ProviderScoreValue;
   onChange: (next: ProviderScoreValue) => void;
-  /** The clause's comparison operator — decides the threshold label. */
   operator?: "gt" | "gte" | "lt" | "lte";
 }) {
   const provider = value.provider || SCORE_PROVIDERS[0].value;

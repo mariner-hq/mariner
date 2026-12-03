@@ -25,8 +25,7 @@ import { tokenInvalidReason, type GuestInvalidReason } from "@/features/guest/li
 
 type TechnicalSummary = components["schemas"]["TechnicalSummaryResponse"];
 
-/** The token-scoped stream URL. Direct play seeks natively; remux carries the
- *  requested anchor so the server can start the growing fMP4 there. */
+/** Token-scoped stream URL; remux carries the anchor so the server starts there. */
 function guestStreamUrl(
   token: string,
   itemId: string,
@@ -43,9 +42,8 @@ function guestStreamUrl(
   return `${base}?${params.toString()}`;
 }
 
-/** Poll interval for token validity during playback. Segments themselves also
- *  surface a 401, but a paused player stops requesting them — this catches a
- *  revocation while paused. */
+/** Poll interval for token validity during playback. Segments also surface a
+ *  401, but a paused player requests none — this catches a revocation while paused. */
 const TOKEN_POLL_MS = 20_000;
 
 export interface GuestPlaybackOptions {
@@ -57,12 +55,8 @@ export interface GuestPlaybackOptions {
 }
 
 /**
- * The guest playback engine: source selection, direct/remux/HLS attach, HLS
- * far-seek re-mint, transport, quality, and revocation detection.
- *
- * Reuses the shared `mediaReducer`, `attemptPlay`, quality helpers, and the
- * design-system player chrome (via `PlayerPositionContext`), but none of the
- * account-owned machinery (resume, next-up, markers, party, profile).
+ * Guest playback: source selection, attach, transport, quality and revocation
+ * detection, without the account-owned machinery (resume, next-up, markers).
  */
 export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybackOptions) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -99,8 +93,7 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
   const sessionStart = mode === "hls" ? (hls.data?.start_seconds ?? startSeconds) : startSeconds;
   sessionStartRef.current = sessionStart;
 
-  /** Re-validate the token. Returns the invalid reason, or null when the link
-   *  is fine (or the check itself was inconclusive). */
+  /** Re-validate the token; null means fine or an inconclusive check. */
   const checkAuth = useCallback(async (): Promise<GuestInvalidReason | null> => {
     try {
       assertOk(await client.share.getById.get(token));
@@ -112,9 +105,9 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
     }
   }, [token]);
 
-  // Decide direct/remux/HLS once the item + cached probe are ready. The
-  // `ready` gate matters: `explainPlaybackMode` needs the mounted <video> for
-  // `canPlayType`, and a null element would force HLS for playable media.
+  // Decide direct/remux/HLS once the item + cached probe are ready. `ready`
+  // gates it because `explainPlaybackMode` needs the mounted <video> for
+  // `canPlayType`; a null element would force HLS for playable media.
   useEffect(() => {
     if (!ready) return;
     const decided = explainPlaybackMode(videoRef.current, summary);
@@ -122,14 +115,12 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
     setExplanation(decided);
   }, [ready, summary, reloadKey]);
 
-  // Preparing state while the HLS session mints.
   useEffect(() => {
     if (mode !== "hls") return;
     dispatch({ type: "preparing", preparing: hls.isPending || !hls.data });
   }, [mode, hls.isPending, hls.data]);
 
-  // A failed mint is either a dead token (honest revoked/expired copy) or a
-  // genuine stream failure.
+  // A failed mint is a dead token (honest revoked/expired copy) or a real failure.
   useEffect(() => {
     if (mode !== "hls" || !hls.isError) return;
     const reason = tokenInvalidReason(hls.error);
@@ -137,7 +128,6 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
     else dispatch({ type: "error", message: strings.player.hlsSessionFailed });
   }, [mode, hls.isError, hls.error]);
 
-  // Attach the chosen source (and re-attach on retry / remux re-anchor).
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !ready || mode === null) return;
@@ -216,8 +206,8 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
 
         hlsInstance.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return;
-          // A revoked/expired token surfaces as 401 on the next playlist or
-          // segment — show the honest link state, not "playback failed".
+          // A revoked/expired token surfaces as a 401 — show the honest link state,
+          // not "playback failed".
           if (data.response?.code === 401) {
             void checkAuth();
             return;
@@ -276,7 +266,7 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
     checkAuth,
   ]);
 
-  // Native media events → the shared media reducer. No resume/next-up/markers.
+  // Native media events → the shared media reducer; no resume/next-up/markers.
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -312,8 +302,7 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
     };
     const onError = () => {
       if (videoErrorRef.current) return;
-      // A revoked link also fails the media element (401). Re-validate before
-      // deciding; a genuine stream error keeps the playback-failure copy.
+      // A revoked link also fails the media element (401); re-validate before deciding.
       void checkAuth().then((reason) => {
         if (!reason) dispatch({ type: "error", message: strings.player.streamError });
       });
@@ -348,7 +337,6 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
     };
   }, [itemId, ready, checkAuth]);
 
-  // Stop playback the moment the token is found invalid (revoked/expired).
   useEffect(() => {
     if (!authError) return;
     try {
@@ -360,8 +348,7 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
     hlsRef.current = null;
   }, [authError]);
 
-  // Proactive validity poll — a paused player requests no segments, so the
-  // 401-on-next-segment path alone would never fire.
+  // Proactive poll — a paused player requests no segments, so the 401 path never fires.
   useEffect(() => {
     if (!token) return;
     const tick = () => {

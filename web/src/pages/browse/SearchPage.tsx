@@ -27,7 +27,6 @@ const FILTER_TABS: TabItem<Filter>[] = [
   { id: "people", label: strings.search.filterPeople },
 ];
 
-/** Tab labels keyed by filter — used by the tab-specific empty states. */
 const TAB_LABELS: Record<Filter, string> = {
   all: strings.search.filterAll,
   movie: strings.search.filterMovies,
@@ -41,17 +40,13 @@ export function SearchPage() {
   const router = useRouter();
   const canGoBack = useCanGoBack();
   const panelRef = useRef<HTMLDivElement>(null);
-  // Query + filter live in the URL — deep-linkable and shareable.
-  // validateSearch guarantees both are always defined (tests mirror it).
+  // Query + filter live in the URL (deep-linkable); validateSearch guarantees both.
   const search = useSearch({ from: "/auth-guard/shell/search" });
   const query = search.q;
   const filter: Filter = search.filter;
 
-  /**
-   * Close the palette by returning to the page that opened it. In-palette
-   * changes replace history, so one step back is always the opener; a palette
-   * opened by a deep link has no opener to return to and closes home.
-   */
+  /** Close by returning to the opener: in-palette changes replace history, so
+   *  one step back is always the opener; a deep-linked palette closes home. */
   const close = useCallback(() => {
     if (canGoBack) {
       router.history.back();
@@ -60,14 +55,11 @@ export function SearchPage() {
     void navigate({ to: "/", replace: true });
   }, [canGoBack, navigate, router]);
 
-  // Focus moves into the palette, Tab is trapped, Escape closes, and body
-  // scroll locks — the shared modal contract every Dialog uses.
+  // Focus moves into the palette, Tab is trapped, Escape closes, body scroll locks.
   useModalFocus(true, panelRef, close);
 
-  // The URL query is the input value (updates per keystroke, deep-linkable);
-  // the API query is debounced 300ms so rapid typing fires one request.
-  // Tabs filter the single response client-side, so switching tabs never
-  // touches the debounced value — the first render already initializes it.
+  // The URL query is the input value (updates per keystroke, deep-linkable); the
+  // API query is debounced 300ms so rapid typing fires one request.
   const trimmed = query.trim();
   const debouncedQuery = useDebouncedValue(trimmed);
 
@@ -86,8 +78,7 @@ export function SearchPage() {
   usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
   // `usePaginatedQuery` keeps the previous page while the next request runs, so
-  // the suggestion and count must be tied to the current, settled query — never
-  // to results the user is no longer looking at.
+  // the suggestion and count must track the settled query only.
   const metaReady = trimmed !== "" && trimmed === debouncedQuery && !isFetching && !isError;
   const announcedCount = filter === "people" ? people.length : visibleItems.length;
 
@@ -97,13 +88,11 @@ export function SearchPage() {
   }
 
   function onFilterChange(value: Filter) {
-    // replace too: a tab is a filter on the open palette, not a page visit.
-    // Pushing one entry per tab is what made a single outside click feel like
-    // it did nothing (it only popped the last tab).
+    // replace too: a tab is a filter on the palette, not a page visit — pushing
+    // one entry per tab made an outside click only pop the last tab.
     void navigate({ to: "/search", search: { q: query, filter: value }, replace: true });
   }
 
-  /** Empty state for a tab that has no matches while other tabs do. */
   function tabEmptyState(label: string) {
     return (
       <EmptyState
@@ -232,9 +221,9 @@ export function SearchPage() {
                 />
               )
             ) : hasMore ? (
-              // The combined list is still paginating — a tab with no matches on
-              // the loaded page may still have them on later pages, so the state
-              // must not claim a definitive "no results" (and keep load-more).
+              // The combined list is still paginating: a tab with no matches on
+              // the loaded page may have them later, so don't claim "no results"
+              // (and keep load-more).
               <EmptyState
                 title={strings.search.noResultsTabYet(TAB_LABELS[filter])}
                 body={strings.search.noResultsTabYetBody}

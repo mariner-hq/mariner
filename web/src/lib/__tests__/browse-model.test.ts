@@ -92,7 +92,6 @@ describe("filter params", () => {
     expect(filterParams({ genre_eq: "g1" })).toEqual({});
     expect(filterParams({ kind_contains: "movie" })).toEqual({});
     expect(filterParams({ watched_in: "true" })).toEqual({});
-    // …and the pairs the matrix does allow survive.
     expect(filterParams({ year_gte: "2000", genre_not_in: "g1", title_contains: "Dune" })).toEqual({
       year_gte: "2000",
       genre_not_in: "g1",
@@ -117,7 +116,6 @@ describe("filter params", () => {
   });
 
   it("rejects payloads a field cannot hold", () => {
-    // A whole-number field refuses a fraction; a boolean refuses free text.
     expect(filterClauses({ year_gte: "2010.5" })).toEqual([]);
     expect(filterClauses({ watched_eq: "maybe" })).toEqual([]);
     expect(filterClauses({ genre_in: " , " })).toEqual([]);
@@ -169,7 +167,6 @@ describe("param setters", () => {
   it("keeps a year range as two independent params", () => {
     const range = setNumberParam(setNumberParam(empty, "year", "gte", "1990"), "year", "lte", "1999");
     expect(range).toEqual({ year_gte: "1990", year_lte: "1999" });
-    // Clearing one bound leaves the other.
     expect(withoutParam(range, "year_gte")).toEqual({ year_lte: "1999" });
   });
 

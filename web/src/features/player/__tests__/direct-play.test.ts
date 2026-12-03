@@ -108,15 +108,14 @@ describe("remux (Direct Stream, WI-5)", () => {
 
   it("remuxableCodecs rejects mp4/mov containers even with remuxable codecs (M3)", () => {
     // The server's can_remux rejects sources whose container includes mp4/mov
-    // (direct play owns them) — the client must mirror that, or it picks
-    // "remux" for a server that answers with a transcode fallback.
+    // (direct play owns them); the client must mirror that.
     expect(remuxableCodecs(summary({ container: "mp4" }))).toBe(false);
     expect(remuxableCodecs(summary({ container: "mov,mp4,m4a,3gp" }))).toBe(false);
     expect(remuxableCodecs(summary({ container: "mov" }))).toBe(false);
   });
 
   it("remuxableCodecs accepts video-only sources (L5)", () => {
-    // The server's remuxable_pair allows (video, None) — a video-only mkv
+    // The server's remuxable_pair allows (video, None), so a video-only mkv
     // must take the CPU-free remux path, not HLS.
     expect(
       remuxableCodecs(summary({ container: "matroska,webm", video_codec: "h264", audio_codec: null })),
@@ -167,18 +166,16 @@ describe("playback mode decision", () => {
   });
 
   it("routes >8-bit sources to HLS even when the browser claims to play them (10-bit AV1 black screen)", () => {
-    // Doctor Strange (NAS test drive 2026-08-30): 10-bit AV1 + opus in
-    // matroska — the browser's canPlayType says "maybe" for video/x-matroska
-    // and direct play renders BLACK video with working audio. The HLS
-    // transcode (8-bit H.264 output) always works, so >8-bit sources must
-    // never direct-play or remux.
+    // 10-bit AV1 + opus in matroska: canPlayType says "maybe" but Chromium
+    // renders black video with working audio. HLS outputs 8-bit H.264, so
+    // >8-bit sources must never direct-play or remux.
     const video = videoWith(() => "probably");
     const tenBit = summary({ container: "matroska,webm", video_codec: "av1", audio_codec: "opus", video_pix_fmt: "yuv420p10le" });
     expect(modeOf(video, tenBit)).toBe("hls");
     // p010 (VAAPI decode path) and 12-bit formats gate too.
     expect(modeOf(video, summary({ ...tenBit, video_pix_fmt: "p010" }))).toBe("hls");
     expect(modeOf(video, summary({ ...tenBit, video_pix_fmt: "yuv420p12le" }))).toBe("hls");
-    // 8-bit AV1 stays direct — Land of Fear plays fine (same container, 8-bit).
+    // 8-bit AV1 stays direct.
     expect(modeOf(video, summary({ ...tenBit, video_pix_fmt: "yuv420p" }))).toBe("direct");
   });
 
@@ -229,8 +226,8 @@ describe("explainPlaybackMode (MAR-050 reasons)", () => {
       mode: "hls",
       reason: "container_unsupported",
     });
-    // A remuxable container the browser still refuses is a codec gap — even
-    // one (flv) with no native MIME mapping.
+    // A remuxable container the browser still refuses is a codec gap, even
+    // when it has no native MIME mapping (flv).
     expect(explainPlaybackMode(video, summary({ container: "matroska,webm" }))).toEqual({
       mode: "hls",
       reason: "codec_unsupported",

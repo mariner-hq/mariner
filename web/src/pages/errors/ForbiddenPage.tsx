@@ -2,7 +2,7 @@ import { Lock } from "lucide-react";
 import { BackHomeLink, ErrorBrand, ErrorLayout } from "@/components/errors/ErrorLayout";
 import { strings } from "@/lib/strings";
 
-/** 403 — no access (16). */
+/** 403 — no access. */
 export function ForbiddenPage() {
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden">

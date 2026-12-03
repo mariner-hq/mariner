@@ -27,14 +27,12 @@ export interface RuleEditorProps {
   onRemove: () => void;
 }
 
-/** One smart-playlist clause: field select, operator select, and a typed value
- *  control. Changing the field resets the operator and value together so a
- *  stale combination from another field can never ship in the payload. */
+/** One smart-playlist clause. Changing the field resets the operator and value
+ *  together so a stale combination from another field can never ship. */
 export function RuleEditor({ clause, index, onChange, onRemove }: RuleEditorProps) {
   const spec = fieldSpec(clause.field);
 
-  /** Changing the criterion keeps the value the user already typed — only a
-   *  field change (which can change the value's type) resets it. */
+  /** Changing the operator keeps the typed value; only a field change resets it. */
   function setOperator(operator: FilterClause["operator"]) {
     onChange({ ...clause, operator });
   }

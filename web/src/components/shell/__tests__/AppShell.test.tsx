@@ -55,15 +55,14 @@ function renderAppShell(initialEntry = "/") {
 
 describe("AppShell", () => {
   beforeEach(() => {
-    // The rail preference is persisted to localStorage — isolate each test so
-    // a collapse in one test can't leak into the next mount.
+    // Rail preference persists to localStorage — reset so a collapse can't
+    // leak between tests.
     FakeLocalStorage.reset();
     vi.stubGlobal("localStorage", FakeLocalStorage);
-    // The shell subscribes to the global event feed for party presence
-    //  — jsdom has no EventSource.
+    // The shell subscribes to the global feed for party presence — jsdom has
+    // no EventSource.
     FakeEventSource.instances = [];
     vi.stubGlobal("EventSource", FakeEventSource);
-    // Default to an admin session; the settings-visibility tests override it.
     vi.mocked(useCurrentUser).mockReturnValue(authSession({ username: "alice", display_name: "Alice" }) as never);
   });
 
@@ -99,7 +98,6 @@ describe("AppShell", () => {
     expect(screen.getByText(strings.admin.nav.overview)).toBeInTheDocument();
     expect(screen.getByText(strings.admin.navGroups.system)).toBeInTheDocument();
     expect(screen.queryByText(strings.downloads.title)).not.toBeInTheDocument();
-    // Explicit exit affordance back to the regular app.
     expect(screen.getByText(strings.admin.backToHome)).toBeInTheDocument();
   });
 
@@ -112,8 +110,6 @@ describe("AppShell", () => {
 
     fireEvent.click(toggle);
 
-    // Dock: labels leave the DOM, the toggle flips its state, and the choice
-    // is persisted for the next visit.
     expect(screen.queryByText(strings.downloads.title)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.shell.expandSidebar })).toHaveAttribute("aria-expanded", "false");
     expect(FakeLocalStorage.getItem("mariner.shell.rail")).toBe("collapsed");

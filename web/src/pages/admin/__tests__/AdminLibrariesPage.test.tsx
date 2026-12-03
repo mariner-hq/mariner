@@ -111,10 +111,9 @@ describe("AdminLibrariesPage", () => {
   });
 
   it("shows only the last-scan summary once enrichment is done (server authority, no SSE)", async () => {
-    // Server authority (Step 9): with no SSE at all, the card must converge
-    // from the libraries response. A completed run collapses to the
-    // relative-time last-scan summary — the "N processed · M failed" recount
-    // is live-only, so it never sticks around (nor a stuck live spinner).
+    // With no SSE at all, the card must converge from the libraries response:
+    // a completed run collapses to the relative-time last-scan summary, since
+    // the "N processed" recount is live-only.
     listGetMock.mockResolvedValue(
       apiOk([
         makeLibrary({
@@ -134,14 +133,13 @@ describe("AdminLibrariesPage", () => {
       screen.queryByText(strings.scan.bgMetadata(17, 17, 4)),
     ).not.toBeInTheDocument();
 
-    // The Scan item is enabled (no pool active).
     fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.cardMenu("Movies") }));
     expect(screen.getByRole("menuitem", { name: strings.admin.scan.runNow })).not.toBeDisabled();
   });
 
   it("renders a generic enriching line while enrichment is running (no live tick yet) and disables the Scan item", async () => {
-    // The persisted snapshot is done=0 during a run — the card must not show
-    // "0 processed"; it shows a generic label until the first SSE tick.
+    // The persisted snapshot is done=0 during a run, so the card must not show
+    // "0 processed" — it shows a generic label until the first SSE tick.
     listGetMock.mockResolvedValue(
       apiOk([
         makeLibrary({
@@ -178,10 +176,8 @@ describe("AdminLibrariesPage", () => {
 
     renderAdminLibraries();
 
-    // Initially no live tick → generic label.
     expect(await screen.findByText(strings.scan.enriching)).toBeInTheDocument();
 
-    // A live progress tick refines the counters.
     emitScan("enrichment.progress", {
       library_id: "lib-1",
       done: 5,
@@ -192,8 +188,7 @@ describe("AdminLibrariesPage", () => {
   });
 
   it("renders the generic enriching line for a show-only run (total=0)", async () => {
-    // A show-only enrichment run has enrichment_total=0 — the item counter
-    // string ("0 processed · Fetching posters…") would be misleading.
+    // A show-only run has enrichment_total=0, so an item-counter line would mislead.
     listGetMock.mockResolvedValue(
       apiOk([
         makeLibrary({
@@ -212,8 +207,7 @@ describe("AdminLibrariesPage", () => {
   });
 
   it("shows the episodes-written line for a show-first (TV) run once the ticker reports it", async () => {
-    // A TV library enqueues zero episode Item tasks (enrichment_total stays
-    // 0); the per-show tick's episodes_written is the run's live signal (D7).
+    // A TV library enqueues zero episode tasks, so episodes_written is the live signal.
     listGetMock.mockResolvedValue(
       apiOk([
         makeLibrary({
@@ -230,7 +224,6 @@ describe("AdminLibrariesPage", () => {
     // Before the first tick: generic label.
     expect(await screen.findByText(strings.scan.enriching)).toBeInTheDocument();
 
-    // A per-show progress tick surfaces the episode count, not "0 processed".
     emitScan("enrichment.progress", {
       library_id: "lib-1",
       done: 0,
@@ -243,9 +236,8 @@ describe("AdminLibrariesPage", () => {
   });
 
   it("shows only the last-scan line once a show-first (TV) run completes", async () => {
-    // A finished TV run persisted episodes_written (item counters stay 0, D7)
-    // — but the card's completed state is live-only, so it collapses to the
-    // last-scan line without the persisted recount.
+    // A finished TV run persisted episodes_written, but the completed state is
+    // live-only — the card collapses to the last-scan line.
     listGetMock.mockResolvedValue(
       apiOk([
         makeLibrary({
@@ -314,8 +306,8 @@ describe("AdminLibrariesPage", () => {
   });
 
   it("falls through to the last-scan summary when a done(0,0,0) run finished", async () => {
-    // A show-only run completes as done(0,0,0) — the card must show the
-    // last-scan summary, not an empty pool section.
+    // A show-only run completes as done(0,0,0): show the last-scan summary,
+    // not an empty pool section.
     listGetMock.mockResolvedValue(
       apiOk([
         makeLibrary({

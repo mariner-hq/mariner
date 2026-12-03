@@ -51,8 +51,7 @@ beforeEach(() => {
   for (const mock of [listGet, listPost, patchMock, deleteMock, runMock, runsGet, kindsGet]) {
     mock.mockReset();
   }
-  // `useScheduledTasks` subscribes to the SSE feed for live refresh; jsdom has
-  // no EventSource.
+  // `useScheduledTasks` subscribes to SSE for live refresh; jsdom has no EventSource.
   FakeEventSource.instances = [];
   vi.stubGlobal("EventSource", FakeEventSource);
 });

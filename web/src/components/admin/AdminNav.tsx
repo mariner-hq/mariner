@@ -3,9 +3,8 @@ import { ADMIN_NAV_ITEMS } from "@/components/admin/admin-nav";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
-/** Mobile admin pill bar (<lg) — on desktop the rail carries the grouped
- *  admin navigation, so this strip only renders on phones/tablets. Same
- *  items as the rail (`components/admin/admin-nav.ts`). */
+/** Mobile-only admin pill bar (<lg); desktop navigation lives in the rail,
+ *  sharing the same items. */
 export function AdminNav({ className }: { className?: string }) {
   const { pathname } = useLocation();
   return (

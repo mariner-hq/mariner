@@ -6,8 +6,7 @@ import { useModalFocus } from "@/hooks/use-modal-focus";
 import { strings } from "@/lib/strings";
 
 export interface PlayerDrawerProps {
-  /** Closed drawers render nothing; kept mounted callers must pass their own
-   *  open/close state (same contract the settings panel used). */
+  /** Closed drawers render nothing; the parent owns the open state. */
   open: boolean;
   onClose: () => void;
   /** Accessible dialog name — also the header title. */
@@ -15,14 +14,8 @@ export interface PlayerDrawerProps {
   children: ReactNode;
 }
 
-/**
- * The player's right-side drawer shell — the frame + header + focus trap the
- * settings panel and the party chat panel share (: one concern per
- * module; two concrete consumers earned the extraction). Rendered by
- * `PlayerShell`, `fixed inset-y-0 right-0 z-40 w-80` — it sits in the strip
- * the stage vacates when a drawer is open (the provider shrinks the stage's
- * right edge by the same width).
- */
+/** Right-side drawer shell — frame, header and focus trap — shared by the
+ *  settings panel and party chat. It occupies the strip the stage vacates. */
 export const PlayerDrawer = memo(function PlayerDrawer({
   open,
   onClose,

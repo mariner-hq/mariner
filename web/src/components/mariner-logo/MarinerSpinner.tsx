@@ -2,13 +2,10 @@ import { useId, type SVGProps } from "react";
 import { cn } from "@/lib/utils";
 
 export interface MarinerSpinnerProps extends SVGProps<SVGSVGElement> {
-  /** Size in pixels (applies to width and height) */
   size?: number;
-  /** Primary accent color replacement */
   accentColor?: string;
-  /** Canvas background fill */
   bgFill?: string;
-  /** Speed in seconds for a full wheel rotation */
+  /** Seconds per full wheel rotation. */
   speed?: number;
 }
 
@@ -107,14 +104,11 @@ export function MarinerSpinner({
         </style>
       </defs>
 
-      {/* Optional Background Surface */}
       {bgFill !== "transparent" && (
         <rect width="500" height="500" fill={bgFill === "default" ? `url(#${uid}-marinerBg)` : bgFill} />
       )}
 
-      {/* Mark Group */}
       <g transform="translate(0, -15)">
-        {/* Animated Ship Wheel */}
         <g
           id={`${uid}-ship-wheel`}
           className={`${uid}-wheel-rotate`}
@@ -139,7 +133,6 @@ export function MarinerSpinner({
           <circle cx="322" cy="282" r="6" fill={`url(#${uid}-wheelGrad)`} />
         </g>
 
-        {/* Animated Waves */}
         <g id={`${uid}-wave-group`} className={`${uid}-wave-motion`} filter={`url(#${uid}-marinerShadow)`}>
           <path d="M 160,255 C 160,200 210,185 240,195 C 220,225 210,250 200,285 C 240,310 290,305 348,240 C 330,295 270,330 200,300 C 165,285 160,265 160,255 Z" fill={`url(#${uid}-waveDarkGrad)`} />
           <path d="M 165,250 C 170,205 215,190 248,205 C 225,230 205,270 235,300 C 275,310 325,280 348,242 C 320,290 260,318 195,292 C 170,280 162,262 165,250 Z" fill="var(--theme-accent-sea-glass)" opacity="0.6" />
@@ -147,7 +140,6 @@ export function MarinerSpinner({
           <path d="M 180,235 C 190,215 220,208 238,220 C 225,238 220,258 245,278 C 275,282 310,260 332,245 C 305,272 258,292 208,272 C 190,262 180,248 180,235 Z" fill="var(--theme-on-media)" opacity="0.8" />
         </g>
 
-        {/* Animated Play Triangle */}
         <g id={`${uid}-play-triangle`} className={`${uid}-play-pulse`} filter={`url(#${uid}-marinerShadow)`}>
           <path d="M 225,180 L 285,217 C 290,220 290,228 285,231 L 225,268 C 218,272 210,267 210,258 L 210,190 C 210,181 218,176 225,180 Z" fill={`url(#${uid}-seaGlassGrad)`} stroke="var(--theme-on-primary)" strokeWidth="3.5" />
           <path d="M 214,192 L 214,256 C 214,260 217,261 220,259 L 275,225" fill="none" stroke="var(--theme-on-media)" strokeWidth="1.5" strokeLinecap="round" opacity="0.4" />

@@ -34,8 +34,7 @@ import type { components } from "@/types/api";
 const NEW_PLAYLIST_SORT = serializeSortList([{ field: "added", direction: "desc" }]);
 
 /** Smart playlist builder — a named filter tree (nested AND/OR groups) plus a
- *  multi-key sort, with a live match count (08, P8.4). Pass an existing
- *  `playlist` to edit it (PUT) instead of creating a new one. */
+ *  multi-key sort and a live match count; pass `playlist` to edit (PUT). */
 export function SmartPlaylistBuilderPage({
   playlist,
 }: {
@@ -58,7 +57,6 @@ export function SmartPlaylistBuilderPage({
   const filterNode = useMemo(() => draftToFilterNode(draft), [draft]);
   const sorts = useMemo(() => parseSortList(sort).map(sortToken), [sort]);
 
-  // Debounce the preview so typing does not fire a request per keystroke.
   const [previewFilter, setPreviewFilter] = useState(filterNode);
   useEffect(() => {
     const timer = setTimeout(() => setPreviewFilter(filterNode), 300);

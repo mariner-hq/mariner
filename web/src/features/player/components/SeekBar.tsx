@@ -6,54 +6,40 @@ import { cn, cssVars } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
 export interface SeekBarProps {
-  /** Content-time total (probed duration) — the full movie/episode length. */
+  /** Content-time total (full item length, not the session window). */
   duration: number;
-  /** Content-time playhead. */
   position: number;
-  /** Content-time buffered edge. */
   buffered: number;
-  /** Content-time offset of the session window (0 = from the beginning); the
-   *  buffered region starts here, since earlier segments don't exist. */
+  /** Content-time offset of the session window; buffered fill starts here (no earlier segments). */
   sessionStart: number;
-  /** While a remux (Direct Stream) is still growing, the file isn't seekable
-   *  yet (WI-5 v2) — the bar renders inert (no drag, no keyboard, muted
-   *  colors) and the caller shows the "~1 min" hint. */
+  /** While a remux (Direct Stream) is still growing the file isn't seekable
+   *  yet, so the bar renders inert and the caller shows the "~1 min" hint. */
   disabled?: boolean;
-  /** Trickplay manifest — when null (not generated, still fetching) the
-   *  preview is just the timestamp, never an error state (design 07 P7.3). */
+  /** Null while ungenerated or fetching — the preview shows only the timestamp, never an error. */
   trickplay: TrickplayManifest | null;
   onSeek: (seconds: number) => void;
 }
 
-/** Preview height in px — the width follows the manifest's thumb aspect.
- *  The preview is roughly twice the frame size so the seek thumbnails are
- *  actually useful on a TV-sized screen. */
+/** Width follows the thumb aspect; twice the frame size keeps previews useful on a TV. */
 const PREVIEW_HEIGHT = 112;
 
 /**
- * Player seek bar — buffered segment, progress, thumb, trickplay preview (07).
- *
- * The hit area is a tall strip (the visual track is thin inside it) so the
- * bar is easy to grab; pointer capture turns click + drag into continuous
- * scrubbing, committed on release. Duration/position/buffered are content
- * time, so the bar always spans the full movie regardless of how much has
- * been transcoded; the buffered fill starts at `sessionStart` (the window
- * start) and far seeks restart the transcode server-side.
+ * Tall hit strip with a thin visual track (easy to grab); pointer capture makes
+ * click + drag continuous scrubbing, committed on release. Everything is content
+ * time, so the bar spans the whole item, and a far seek restarts the transcode.
  */
 export function SeekBar({ duration, position, buffered, sessionStart, disabled, trickplay, onSeek }: SeekBarProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
-  /** Time under the pointer while hovering (preview only). */
   const [hoverTime, setHoverTime] = useState<number | null>(null);
-  /** Time the pointer is dragging to (visual only — committed on release). */
+  /** Drag target — visual only until release commits it. */
   const [scrubTime, setScrubTime] = useState<number | null>(null);
 
   const total = duration > 0 ? duration : 0;
   const displayTime = scrubTime ?? hoverTime ?? position;
   const progressPct = total > 0 ? (position / total) * 100 : 0;
-  // The thumb follows the real playhead — and the drag position while
-  // scrubbing. Hovering must NOT move it (only the preview box follows the
-  // pointer).
+  // The thumb follows the playhead and the drag position; hovering must NOT
+  // move it (only the preview box follows the pointer).
   const thumbPct = total > 0 ? ((scrubTime ?? position) / total) * 100 : 0;
   const bufferedStartPct = total > 0 ? Math.min(100, Math.max(0, (sessionStart / total) * 100)) : 0;
   const bufferedEndPct = total > 0 ? Math.min(100, (buffered / total) * 100) : 0;
@@ -61,9 +47,8 @@ export function SeekBar({ duration, position, buffered, sessionStart, disabled, 
 
   const frame = trickplay ? trickplayFrameAt(trickplay, displayTime) : null;
   // Preserve the thumb aspect ratio: scale the whole sprite to the preview
-  // height, then the frame offsets scale by the same factor. A corrupt
-  // manifest (non-finite/zero geometry) degrades to a time-only preview
-  // .
+  // height, then the frame offsets scale by the same factor. Corrupt manifest
+  // geometry (non-finite/zero) degrades to a time-only preview.
   const geometry = trickplay ? trickplayPreviewGeometry(trickplay) : null;
   const previewScale = geometry ? PREVIEW_HEIGHT / geometry.thumbHeight : 0;
   const previewWidth = geometry ? Math.round(geometry.thumbWidth * previewScale) : 0;
@@ -145,8 +130,6 @@ export function SeekBar({ duration, position, buffered, sessionStart, disabled, 
       aria-disabled={disabled || undefined}
       className={cn(
         "group/seek relative h-4 w-full cursor-pointer touch-none select-none",
-        // Inert while a remux is still growing — the muted look matches the
-        // interaction guards (no drag, no keyboard).
         disabled && "opacity-60",
       )}
       onPointerDown={onPointerDown}
@@ -161,7 +144,6 @@ export function SeekBar({ duration, position, buffered, sessionStart, disabled, 
       }}
       onKeyDown={onKeyDown}
     >
-      {/* The visual track sits centered in the tall hit strip. */}
       <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2">
         <div className="absolute inset-0 rounded-full bg-white/20" />
         <div
@@ -185,8 +167,7 @@ export function SeekBar({ duration, position, buffered, sessionStart, disabled, 
         <div
           className={cn(
             "l-fill pointer-events-none absolute z-30 -translate-x-1/2 rounded-lg border border-outline-variant bg-surface-container-high p-1.5 shadow-2xl",
-            // The frame preview is tall — clear the bar entirely; the
-            // time-only box (no trickplay) sits closer.
+            // The frame preview is tall — clear the bar; the time-only box sits closer.
             frame ? "-top-40" : "-top-24",
           )}
           style={cssVars({ "--fill": `${Math.min(96, Math.max(4, hoverPct))}%` })}
@@ -197,11 +178,9 @@ export function SeekBar({ duration, position, buffered, sessionStart, disabled, 
               style={cssVars({
                 "--preview-width": `${previewWidth}px`,
                 "--preview-height": `${PREVIEW_HEIGHT}px`,
-                // Quoted: a URL with spaces/quotes would otherwise break the
-                // CSS url() token.
+                // Quoted: a URL with spaces/quotes would break the CSS url() token.
                 "--sprite-url": `url("${trickplay.sprite_url}")`,
-                // The whole sprite is scaled to the preview size; the frame
-                // offsets and grid scale by the same factor.
+                // The whole sprite is scaled to the preview size; offsets scale likewise.
                 "--sprite-size": `${geometry.tileColumns * previewWidth}px ${geometry.tileRows * PREVIEW_HEIGHT}px`,
                 "--sprite-position": `-${frame.x * previewScale}px -${frame.y * previewScale}px`,
               })}

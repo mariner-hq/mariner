@@ -9,11 +9,8 @@ import type { components } from "@/types/api";
 type SettingAppliedResponse = components["schemas"]["SettingAppliedResponse"];
 
 /** Full settings snapshot — editable entries (with provenance) + read-only
- *  display values (admin Settings page).
- *
- * Live-updates on the server's `settings.updated` event (admin audience) and
- * on every SSE (re)connect, so a change made in another tab — or by the API
- * directly — re-reads the snapshot without a manual refresh. */
+ *  display values. Live-updates on `settings.updated` and on every SSE
+ *  (re)connect, so a change from another tab is picked up without a refresh. */
 export function useSettings() {
   const queryClient = useQueryClient();
   const invalidate = useCallback(() => {
@@ -26,7 +23,6 @@ export function useSettings() {
   });
 }
 
-/** Apply one setting value (`PUT /api/v1/settings/{key}`). */
 export function useUpdateSetting() {
   const queryClient = useQueryClient();
   return useMutation<SettingAppliedResponse, unknown, { key: string; value: unknown }>({
@@ -37,7 +33,7 @@ export function useUpdateSetting() {
   });
 }
 
-/** Reset one setting to its file/env/default value (`DELETE /api/v1/settings/{key}`). */
+/** Reset one setting to its file/env/default value. */
 export function useResetSetting() {
   const queryClient = useQueryClient();
   return useMutation<SettingAppliedResponse, unknown, string>({

@@ -103,7 +103,6 @@ describe("AdminOverviewPage", () => {
 
     renderAdminOverview();
 
-    // Page chrome is up, but no error and no dashboard content yet.
     await screen.findByRole("heading", { name: strings.admin.title });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText(strings.admin.overviewReal.system)).not.toBeInTheDocument();
@@ -116,22 +115,18 @@ describe("AdminOverviewPage", () => {
     activityMock.mockResolvedValue(apiOk(ACTIVITY));
     renderAdminOverview();
 
-    // System card rows from the API.
     expect(await screen.findByText("Mariner")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.overviewReal.serverName)).toBeInTheDocument();
     expect(screen.getByText(strings.admin.overviewReal.version)).toBeInTheDocument();
     expect(screen.getByText("0.1.0")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.overviewReal.uptime)).toBeInTheDocument();
 
-    // Stat tiles: row 1 (media counts) and row 2 (account + health counts).
-    // "Libraries" / "Users" also appear in the admin nav, so match by role
-    // count where the tile label collides.
+    // "Libraries" / "Users" also appear in the admin nav, so match by role count.
     expect(screen.getAllByText(strings.admin.overviewReal.statLibraries).length).toBeGreaterThan(0);
     expect(screen.getByText("4")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.overviewReal.statMediaItems)).toBeInTheDocument();
     expect(screen.getByText("42")).toBeInTheDocument();
-    // "TV shows" / "Movies" labels also appear on the storage card's
-    // per-type lines — match by presence.
+    // "TV shows" / "Movies" also appear on the storage card, so match by presence.
     expect(screen.getAllByText(strings.admin.overviewReal.statShows).length).toBeGreaterThan(0);
     expect(screen.getByText("17")).toBeInTheDocument();
     expect(screen.getAllByText(strings.admin.overviewReal.statMovies).length).toBeGreaterThan(0);
@@ -140,14 +135,11 @@ describe("AdminOverviewPage", () => {
     expect(screen.getByText("8")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.overviewReal.statSessions)).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
-    // The two health tiles mirror the health page's unified needs-review
-    // section: needs-review movies + needs-review TV shows.
     expect(screen.getByText(strings.admin.overviewReal.statNeedsReviewMovies)).toBeInTheDocument();
     expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.overviewReal.statNeedsReviewShows)).toBeInTheDocument();
     expect(screen.getByText("1")).toBeInTheDocument();
 
-    // Storage card: media library total, per-type lines, and the disk bar.
     expect(screen.getByRole("heading", { name: strings.admin.overviewReal.storage })).toBeInTheDocument();
     // "Media library: 1 KB" is one paragraph — match the label with a regex.
     expect(screen.getByText(new RegExp(strings.admin.overviewReal.mediaLibrary))).toBeInTheDocument();
@@ -177,7 +169,6 @@ describe("AdminOverviewPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(strings.error.generic);
     expect(screen.getByRole("button", { name: strings.error.retry })).toBeInTheDocument();
 
-    // Retry re-runs the failed query.
     fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
     await waitFor(() => expect(infoMock).toHaveBeenCalledTimes(2));
   });
