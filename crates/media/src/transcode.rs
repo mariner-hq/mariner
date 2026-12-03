@@ -1,39 +1,20 @@
 //! Software transcoding via external subprocess.
 //!
-//! Spawns a transcoding tool as an external process, pipes its stdout back
-//! as a byte stream, and handles process lifecycle (kill on disconnect via
-//! [`TranscodeSession::Drop`], no orphaned processes).
-//!
-//! # Host dependency
-//!
-//! The default runner resolves the transcoding tool from `PATH`. The
-//! executable path is injectable via the [`TranscodeRunner`] trait so tests
-//! can substitute a stub.
-//!
-//! # Command safety
-//!
-//! The runner uses `tokio::process::Command` with explicit argument vectors —
-//! no shell, no string interpolation, the input path is passed as a single
-//! argument. Same command-construction rule as [`crate::probe`].
-//!
-//! # Runtime safety
-//!
-//! `tokio::process::Command` is async, so it never blocks executor threads
-//! when called from async contexts.
+//! Spawns the transcoder with explicit argument vectors (no shell) and streams
+//! its stdout back as bytes. The session owns the child and kills it on drop, so
+//! a client disconnect never orphans ffmpeg. `tokio::process` keeps the spawns
+//! off executor threads, and the executable path is injectable for tests.
 
 use std::path::Path;
 
 use async_trait::async_trait;
 use thiserror::Error;
 
-/// The default transcoder binary name resolved from `PATH`.
 pub const TRANSCODER: &str = "ffmpeg";
 
-/// The ffmpeg input argument for `input`: ffmpeg has no end-of-options
-/// marker, so a relative path starting with `-` would be parsed as an option
-/// (a library path like `-media/movies` is legal today). Anchor such paths
-/// with `./`; absolute paths are already unambiguous. Mirrors the HLS
-/// command's `input_arg`.
+/// The ffmpeg input argument for `input`. ffmpeg has no end-of-options marker, so
+/// a relative path starting with `-` would be parsed as an option; anchor such
+/// paths with `./`. Absolute paths are already unambiguous.
 pub fn anchored_input(input: &Path) -> String {
     let s = input.to_string_lossy();
     if !input.is_absolute() && s.starts_with('-') {
@@ -43,11 +24,9 @@ pub fn anchored_input(input: &Path) -> String {
     }
 }
 
-/// Escape a filesystem path for use as an ffmpeg filtergraph option value
-/// (the `subtitles=` burn-in filter). The filtergraph parser splits on `,`,
-/// `:`, `[`, `]`, `;` and uses `\` as an escape — so a literal path must
-/// backslash-escape those characters. Spaces need no escaping (the argument is
-/// passed as a single argv element, never shell-split).
+/// Escape a filesystem path for an ffmpeg filtergraph option value (the
+/// `subtitles=` burn-in filter). The parser splits on `,`, `:`, `[`, `]`, `;` and
+/// escapes with `\`. Spaces need none — the argument is a single argv element.
 fn escape_filter_path(path: &Path) -> String {
     let raw = path.to_string_lossy();
     let mut out = String::with_capacity(raw.len());
@@ -60,29 +39,20 @@ fn escape_filter_path(path: &Path) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Transcode runner abstraction
-// ---------------------------------------------------------------------------
+// --- Transcode runner abstraction ----------------------------------------------
 
 /// Runs a transcode subprocess for one input file.
 ///
-/// Abstracted so the transcode service can be tested without a real
-/// transcoder on `PATH` — the same injection style as metadata providers
-/// and [`crate::probe::ProbeRunner`]. The default implementation is
-/// [`FfmpegRunner`].
+/// Abstracted so the service can be tested without a real transcoder on `PATH`.
 #[async_trait]
 #[allow(clippy::too_many_arguments)]
 pub trait TranscodeRunner: Send + Sync {
     /// Spawn a transcode for `input` targeting `profile`.
     ///
-    /// `profile` carries the target container and codec names — the
-    /// caller (service) has already validated they are supported. `pre_input_flags`
-    /// are emitted BEFORE `-i` (ffmpeg global/device init) — VAAPI needs its
-    /// `-vaapi_device` up front so the filter graph's `hwupload` has a device;
-    /// the per-mechanism `extra_flags` (e.g. `-gpu`, a `-vf` upload graph) ride
-    /// the output section. `start_seconds` > 0 fast-seeks the input before `-i`
-    /// so a resumed/anchored session starts at the playhead (WI-5 v2 contract,
-    /// honored by the remux→transcode fallback).
+    /// `pre_input_flags` go BEFORE `-i` (device init) — VAAPI needs `-vaapi_device`
+    /// up front so `hwupload` has a device; per-mechanism `extra_flags` ride the
+    /// output section. `start_seconds` > 0 fast-seeks so a resumed session starts
+    /// at the playhead.
     async fn run(
         &self,
         input: &Path,
@@ -102,15 +72,13 @@ pub struct FfmpegRunner {
 }
 
 impl FfmpegRunner {
-    /// Create a runner that uses the default `ffmpeg` binary from `PATH`.
     pub fn new() -> Self {
         Self {
             executable: TRANSCODER.to_owned(),
         }
     }
 
-    /// Create a runner that uses a specific executable (for testing with a
-    /// custom path or stub binary).
+    /// Use a specific executable (a custom path or a stub binary in tests).
     pub fn with_executable(executable: impl Into<String>) -> Self {
         Self {
             executable: executable.into(),
@@ -138,13 +106,13 @@ impl TranscodeRunner for FfmpegRunner {
             // Device-init flags (e.g. VAAPI `-vaapi_device`) must precede `-i`.
             .args(pre_input_flags);
         // An anchored request fast-seeks the input so the fallback honors the
-        // playhead (WI-5 v2) instead of restarting from 0.
+        // playhead instead of restarting from 0.
         if start_seconds > 0.0 {
             cmd.arg("-ss").arg(format!("{start_seconds:.3}"));
         }
         cmd.arg("-i")
-            // Anchor a relative dash-prefixed path so it can't be parsed as
-            // an ffmpeg option (same hardening as the HLS command).
+            // Anchor a relative dash-prefixed path so ffmpeg cannot parse it as
+            // an option (same hardening as the HLS command).
             .arg(anchored_input(input));
 
         if !video_encoder.is_empty() {
@@ -166,8 +134,9 @@ impl TranscodeRunner for FfmpegRunner {
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
 
-        // FUTURE: spawn a task to drain stderr into a buffer so error
-        // messages are preserved when the child exits before we read them.
+        // NOTE: stderr is piped but never drained here, so ffmpeg's error text is
+        // lost if the child exits before we read it (and a very chatty child could
+        // block on a full pipe).
 
         let child = cmd.spawn().map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => {
@@ -180,21 +149,18 @@ impl TranscodeRunner for FfmpegRunner {
     }
 }
 
-// -------------------------------------------------------------------------
-// Transcode session
-// ---------------------------------------------------------------------------
+// --- Transcode session ---------------------------------------------------------
 
 /// Shared ownership of one direct-transcode child.
 ///
-/// The HTTP response stream owns the [`TranscodeSession`]; the shutdown
-/// coordinator needs a way to stop the same child without owning the stream.
-/// The control is that meeting point: whoever holds the mutex may *take* the
-/// child exactly once (either the session's `Drop`, a stream cancel, or the
-/// shutdown watcher), and the loser observes `None`.
+/// The response stream owns the [`TranscodeSession`], but the shutdown
+/// coordinator must also be able to stop the same child. Whoever holds the mutex
+/// may take the child exactly once — the session's `Drop`, a stream cancel, or
+/// the shutdown watcher; the losers observe `None`.
 pub struct TranscodeControl {
     child: std::sync::Mutex<Option<tokio::process::Child>>,
-    /// Fires when the session ends, so the shutdown watcher does not linger
-    /// for the whole process lifetime after a normal playback.
+    /// Fires when the session ends, so the shutdown watcher stops waiting after
+    /// a normal playback instead of lingering for the whole process lifetime.
     released: tokio::sync::Notify,
 }
 
@@ -219,9 +185,8 @@ impl TranscodeControl {
 
     /// Take stdout without consuming the session.
     pub fn take_stdout(&self) -> Result<tokio::process::ChildStdout, TranscodeError> {
-        // stdout is piped at spawn time (Stdio::piped), so this only fails
-        // if stdout was already taken — a caller bug, surfaced as an error
-        // rather than a panic.
+        // stdout is piped at spawn time, so this only fails if it was already
+        // taken — a caller bug, surfaced as an error rather than a panic.
         self.lock()
             .as_mut()
             .and_then(|child| child.stdout.take())
@@ -230,8 +195,8 @@ impl TranscodeControl {
             })
     }
 
-    /// Stop the child on the shutdown path: `SIGTERM`, bounded grace,
-    /// `SIGKILL`, bounded reap. `None` when the session already released it.
+    /// Stop the child on the shutdown path: `SIGTERM`, bounded grace, `SIGKILL`,
+    /// bounded reap. `None` when the session already released it.
     pub async fn stop(
         &self,
         policy: crate::process::StopPolicy,
@@ -240,7 +205,6 @@ impl TranscodeControl {
         Some(crate::process::stop_child(&mut child, policy).await)
     }
 
-    /// Wake the shutdown watcher when the session ends normally.
     fn release(&self) {
         self.released.notify_one();
     }
@@ -261,18 +225,10 @@ impl std::fmt::Debug for TranscodeControl {
 
 /// A running transcode process streaming output.
 ///
-/// The child process is killed when the session is dropped — this is how
-/// client-disconnect cleanup works. The handler wraps both the session and
-/// its stdout so the session lives as long as the stream is being read.
-///
-/// # Lifetime contract
-///
-/// Call [`take_stdout`](Self::take_stdout) to get the stdout stream, then
-/// hold the session alive while reading from it. Dropping the session kills
-/// the child (after a non-blocking reap when it already exited).
-///
-/// Do NOT call `into_stdout(self)` — that would consume the session and
-/// kill ffmpeg before any bytes are streamed.
+/// The child is killed when the session is dropped — that is how a client
+/// disconnect cleans up. Take the stdout stream with
+/// [`take_stdout`](Self::take_stdout) and keep the session alive while reading it;
+/// consuming the session would kill ffmpeg before any bytes are streamed.
 pub struct TranscodeSession {
     control: std::sync::Arc<TranscodeControl>,
 }
@@ -303,10 +259,8 @@ impl TranscodeSession {
         self.control.pid()
     }
 
-    /// Take stdout without consuming the session.
-    ///
-    /// The session must be kept alive while the returned stdout is read —
-    /// dropping the session kills the child process.
+    /// Take stdout without consuming the session. The session must outlive the
+    /// returned stream — dropping it kills the child.
     pub fn take_stdout(&mut self) -> Result<tokio::process::ChildStdout, TranscodeError> {
         self.control.take_stdout()
     }
@@ -315,10 +269,10 @@ impl TranscodeSession {
 impl Drop for TranscodeSession {
     fn drop(&mut self) {
         if let Some(mut child) = self.control.lock().take() {
-            // A naturally-finished child is a zombie until someone waits on
-            // it; reap it here instead of leaving that to tokio's orphan
-            // reaper. A still-running child gets the immediate kill (the
-            // client disconnected; there is no output to flush).
+            // A naturally-finished child is a zombie until someone waits on it, so
+            // reap it here rather than leaving it to tokio's orphan reaper. A
+            // still-running child gets the immediate kill — the client disconnected
+            // and there is no output to flush.
             let _ = child.try_wait();
             let _ = child.start_kill();
         }
@@ -326,9 +280,7 @@ impl Drop for TranscodeSession {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Error type
-// ---------------------------------------------------------------------------
+// --- Error type ----------------------------------------------------------------
 
 /// Errors that can occur when spawning or running a transcode subprocess.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
@@ -338,12 +290,11 @@ pub enum TranscodeError {
     #[error("transcoder not found: {0}")]
     TranscoderNotFound(String),
 
-    /// The transcoder failed at runtime (bad input, missing codec, …).
+    /// The transcoder run failed (bad input, missing codec, …).
     #[error("transcode failed (exit {status}): {stderr}")]
     TranscodeFailed {
         /// Exit status description, e.g. "exit status: 1".
         status: String,
-        /// Stderr output (may be empty in v1 — see module-level FUTURE note).
         stderr: String,
     },
 
@@ -351,23 +302,19 @@ pub enum TranscodeError {
     #[error("failed to spawn transcoder: {0}")]
     SpawnError(String),
 
-    /// The run was cancelled (shutdown or a job cancel). The child was
-    /// stopped with a bounded `SIGTERM`→`SIGKILL` and the partial output was
-    /// removed — this is not a transcode failure.
+    /// The run was cancelled (shutdown or a job cancel): the child was stopped with
+    /// a bounded `SIGTERM`→`SIGKILL` and the partial output removed — not a
+    /// transcode failure.
     #[error("transcode cancelled")]
     Cancelled,
 }
 
-// ---------------------------------------------------------------------------
-// Stub runner (test-only)
-// ---------------------------------------------------------------------------
+// --- Stub runner (test-only) ---------------------------------------------------
 
 /// A [`TranscodeRunner`] that replays canned output via a real subprocess.
 ///
-/// Uses `cat` to echo the input file as "transcoded" output — sufficient
-/// for pipeline integration tests without depending on a real ffmpeg.
-///
-/// Gated behind `test-utils` so production builds never compile it.
+/// Uses `cat` to echo the input as "transcoded" output, which is enough for
+/// pipeline integration tests without a real ffmpeg. Gated behind `test-utils`.
 #[cfg(any(test, feature = "test-utils"))]
 #[derive(Debug, Clone, Default)]
 pub struct StubTranscodeRunner;
@@ -404,9 +351,7 @@ impl TranscodeRunner for StubTranscodeRunner {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Encoder / container mappings (ffmpeg name mapping).
-// ---------------------------------------------------------------------------
+// --- Encoder / container mappings (ffmpeg name mapping). -----------------------
 
 /// Map a profile video codec name to the ffmpeg encoder name.
 pub fn video_encoder_for(codec: &str) -> Option<&'static str> {
@@ -435,9 +380,9 @@ pub fn audio_encoder_for(codec: &str) -> Option<&'static str> {
 /// Map a profile container name to ffmpeg's `-f` value + extra flags.
 pub fn container_args(container: &str) -> Option<(&'static str, &'static [&'static str])> {
     match container.to_lowercase().as_str() {
-        // Matches the remux path's proven MP4 mux flags (`+` set-semantics +
-        // default_base_moof) so downloads and Direct Stream write the same
-        // fragmented-MP4 shape the bundled ffmpeg accepts.
+        // Same MP4 mux flags as the remux path (`+` set-semantics +
+        // default_base_moof), so downloads and Direct Stream write the same
+        // fragmented-MP4 shape.
         "mp4" => Some((
             "mp4",
             &["-movflags", "+frag_keyframe+empty_moov+default_base_moof"],
@@ -449,20 +394,17 @@ pub fn container_args(container: &str) -> Option<(&'static str, &'static [&'stat
     }
 }
 
-/// Containers the remux path (`-c copy` → fMP4) can convert from: the source
-/// muxer's streams are structurally compatible with MP4, so a stream copy is
-/// legal without a re-encode. ffprobe reports comma-joined format aliases
-/// (e.g. `matroska,webm`), so each token is matched.
+/// Containers the remux path (`-c copy` → fMP4) can convert from: their streams
+/// are structurally compatible with MP4, so a stream copy is legal. ffprobe
+/// reports comma-joined aliases (e.g. `matroska,webm`), so each token is matched.
 pub const REMUXABLE_SOURCE_CONTAINERS: &[&str] = &["matroska", "webm", "avi", "mov", "flv"];
 
-/// Video codecs the remux path can carry into an MP4 (browser-playable in
-/// `video/mp4`). `-c copy` cannot convert, so the source codec must already
-/// be one of these.
+/// Video codecs the remux path can carry into an MP4 and browsers can play.
+/// `-c copy` cannot convert, so the source codec must already be one of these.
 pub const REMUXABLE_VIDEO_CODECS: &[&str] = &["h264", "hevc", "av1", "vp9"];
 
-/// Whether the (video, audio) codec pair can ride in an MP4 that browsers
-/// play. Video-only sources (no audio stream) are allowed: the mp4 muxer
-/// handles the missing audio with an optional stream map.
+/// Whether the (video, audio) pair can ride in a browser-playable MP4. Video-only
+/// sources are allowed — the muxer handles the missing audio stream.
 pub fn remuxable_pair(video: &str, audio: Option<&str>) -> bool {
     match audio {
         Some(a) => {
@@ -476,17 +418,14 @@ pub fn remuxable_pair(video: &str, audio: Option<&str>) -> bool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// TranscodeService
-// ---------------------------------------------------------------------------
+// --- TranscodeService ----------------------------------------------------------
 
 /// Build the extra ffmpeg flags from container flags + stream exclusion.
 ///
-/// -vn: skip video when profile is audio-only (prevents video leak)
-/// -an: skip audio when profile is video-only (prevents audio leak)
-/// -ac: cap the AAC re-encode at 6ch (Issue 20) — ADTS can't carry >7
-///      channel configurations, so a 5.1.2/7.1.4 source (8ch) would kill the
-///      session with "channelConfiguration > 7 is not supported in ADTS".
+/// `-vn`/`-an` skip the stream the profile does not want, so video cannot leak
+/// into an audio-only profile or vice versa. AAC is capped at 6 channels because
+/// ADTS cannot carry more than 7 channel configurations, so an 8-channel source
+/// would otherwise fail the whole session.
 pub fn build_extra_flags<'a>(
     base_flags: &[&'a str],
     video_enc: &str,
@@ -511,15 +450,13 @@ pub fn build_extra_flags<'a>(
     flags
 }
 
-// ---------------------------------------------------------------------------
-// Offline download rendition (H.264/AAC fMP4)
-// ---------------------------------------------------------------------------
+// --- Offline download rendition (H.264/AAC fMP4) -------------------------------
 
 /// Download rendition audio bitrate (AAC).
 const DOWNLOAD_AUDIO_BITRATE: &str = "128k";
 
-/// The video encoder for one prepared copy — hardware when the caller resolved
-/// one, software otherwise. Slices keep the spec copyable and allocation-free.
+/// The video encoder for one prepared copy — hardware when the caller resolved one.
+/// Slices keep the spec copyable and allocation-free.
 #[derive(Debug, Clone, Copy)]
 pub struct DownloadVideoEncoder<'a> {
     /// The ffmpeg encoder name (`libx264`, `h264_vaapi`, `hevc_nvenc`, …).
@@ -534,20 +471,19 @@ pub struct DownloadVideoEncoder<'a> {
     pub hardware: bool,
 }
 
-/// One prepared-copy rendition: the ladder rung plus the codecs/container the
-/// user chose. Validation (what this build can actually encode, what the source
-/// supports) is the caller's job.
+/// One prepared-copy rendition: the ladder rung plus the codecs/container the user
+/// chose. Validation (what this build can encode, what the source supports) is the
+/// caller's job.
 #[derive(Debug, Clone, Copy)]
 pub struct DownloadTranscodeSpec<'a> {
     pub width: u32,
     pub height: u32,
     pub video_bitrate_kbps: u32,
     pub container: &'a str,
-    /// `h264` | `hevc` | `av1` (the output codec; see [`Self::encoder`]).
+    /// The output codec: `h264`, `hevc` or `av1`.
     pub video_codec: &'a str,
-    /// `aac` (any other value falls back to AAC).
+    /// `aac`; any other value falls back to AAC.
     pub audio_codec: &'a str,
-    /// The resolved encoder (hardware or software).
     pub encoder: DownloadVideoEncoder<'a>,
 }
 
@@ -560,11 +496,9 @@ pub struct TranscodeProgress {
     pub speed: Option<f64>,
 }
 
-/// Parse one `-progress` line's media timestamp (microseconds).
-///
-/// `out_time_us` is authoritative; the historical `out_time_ms` field is
-/// emitted in **microseconds** despite its name, so it is accepted as the same
-/// unit for older builds. Unrelated keys and `progress=continue` return `None`.
+/// Parse one `-progress` line's media timestamp (microseconds). `out_time_us` is
+/// authoritative; the older `out_time_ms` field is also in **microseconds** despite
+/// its name, so it is accepted as the same unit. Unrelated keys return `None`.
 pub fn parse_out_time_us(line: &str) -> Option<i64> {
     let (key, value) = line.trim().split_once('=')?;
     match key {
@@ -598,17 +532,8 @@ pub async fn encoder_available(codec: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Transcode `input` into a prepared copy at `output`, returning its size.
-///
-/// Progress is streamed from `-progress pipe:1` and handed to `on_progress`
-/// (media microseconds, encoder speed). `threads` caps video/filter
-/// parallelism so a download never starves playback on a small box. The
-/// caller writes to a temporary path and renames on success.
-/// Build the full ffmpeg argument vector for one prepared copy.
-///
-/// Kept separate from the process spawn so the hardware/software command shape
-/// (VAAPI device init before `-i`, upload graph, NVENC device flag, no thread
-/// cap on hardware) is unit-testable without a GPU.
+/// Build the full ffmpeg argument vector for one prepared copy, separate from the
+/// spawn so the hardware/software command shape is unit-testable without a GPU.
 fn download_ffmpeg_args(
     spec: &DownloadTranscodeSpec<'_>,
     input: &Path,
@@ -632,8 +557,8 @@ fn download_ffmpeg_args(
     if let Some(subtitle) = burn_in {
         filter.push_str(&format!(",subtitles={}", escape_filter_path(subtitle)));
     }
-    // Surface-fed encoders (VAAPI) need the frames uploaded into the device
-    // after the CPU-side scale/pad/burn-in chain.
+    // Surface-fed encoders (VAAPI) upload the frames into the device after the
+    // CPU-side scale/pad/burn-in chain.
     filter.push_str(spec.encoder.filter_suffix);
 
     let mut args: Vec<String> = Vec::new();
@@ -650,8 +575,8 @@ fn download_ffmpeg_args(
     push(&mut args, "-c:v");
     push(&mut args, spec.encoder.name);
     if spec.encoder.name == "libaom-av1" {
-        // Software AV1 fallback: libaom's default preset is far too slow for
-        // an interactive download. Match the direct-transcode path.
+        // libaom's default preset is far too slow for an interactive download;
+        // this path is a fallback, so favour speed over compression.
         push(&mut args, "-cpu-used");
         push(&mut args, "8");
         push(&mut args, "-row-mt");
@@ -688,6 +613,11 @@ fn download_ffmpeg_args(
     Ok(args)
 }
 
+/// Transcode `input` into a prepared copy at `output`, returning its size.
+///
+/// Progress ticks (media microseconds, encoder speed) go to `on_progress`;
+/// `threads` caps video/filter parallelism so a download never starves playback.
+/// The caller writes to a temporary path and renames on success.
 #[allow(clippy::too_many_arguments)]
 pub async fn transcode_download_rendition<F>(
     input: &Path,
@@ -746,9 +676,9 @@ where
         }
     };
 
-    // R1: a shutdown or job cancel stops the child *explicitly* — SIGTERM for
-    // a clean MP4 close, a bounded SIGKILL, then a bounded reap — instead of
-    // dropping the handle and leaving the process to `kill_on_drop`.
+    // A shutdown or job cancel stops the child *explicitly* — SIGTERM so the MP4
+    // closes cleanly, a bounded SIGKILL, then a bounded reap — instead of dropping
+    // the handle and leaving it to `kill_on_drop`.
     tokio::select! {
         _ = read_progress => {}
         _ = cancel.cancelled() => {
@@ -860,9 +790,7 @@ mod tests {
         );
     }
 
-    // ------------------------------------------------------------------
-    // Encoder mapping
-    // ------------------------------------------------------------------
+    // --- Encoder mapping -------------------------------------------------------
 
     #[test]
     fn encoder_mapping_h264() {
@@ -905,9 +833,7 @@ mod tests {
         assert_eq!(audio_encoder_for("dts"), None);
     }
 
-    // ------------------------------------------------------------------
-    // Container mapping
-    // ------------------------------------------------------------------
+    // --- Container mapping -----------------------------------------------------
 
     #[test]
     fn progress_parser_reads_microseconds_from_both_keys() {
@@ -929,7 +855,7 @@ mod tests {
 
     #[test]
     fn encoder_probe_targets_the_mapped_encoder() {
-        // The mapping the probe uses; the subprocess itself is exercised by
+        // The mapping the probe uses; the subprocess itself is covered by
         // `download_transcode_emits_progress_and_writes_the_file` below.
         assert_eq!(video_encoder_for("h264"), Some("libx264"));
         assert_eq!(video_encoder_for("hevc"), Some("libx265"));
@@ -1045,10 +971,9 @@ mod tests {
         assert!(args.windows(2).any(|pair| pair == ["-tag:v", "hvc1"]));
     }
 
-    /// End-to-end process test: generate a tiny clip, transcode it and assert
-    /// the file lands plus progress is reported. Skipped where ffmpeg is absent
-    /// (the coverage CI image), so it never turns an environment gap into a
-    /// false failure.
+    /// End-to-end process test: generate a tiny clip, transcode it, and assert the
+    /// file lands with progress reported. Skipped where ffmpeg is absent so an
+    /// environment gap never becomes a false failure.
     #[tokio::test]
     async fn download_transcode_emits_progress_and_writes_the_file() {
         let available = tokio::process::Command::new(TRANSCODER)
@@ -1200,8 +1125,8 @@ mod tests {
             .kill_on_drop(true)
             .spawn()
             .expect("spawn");
-        // Let it exit; Drop's `try_wait` collects the status instead of
-        // leaving a zombie for the orphan reaper.
+        // Let it exit; Drop's `try_wait` collects the status instead of leaving a
+        // zombie for the orphan reaper.
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         let pid = child.id().expect("pid");
         drop(TranscodeSession::from_child(child));

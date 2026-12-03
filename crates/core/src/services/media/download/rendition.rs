@@ -13,8 +13,7 @@ use mariner_media::hls::{RENDITION_LADDER, RenditionTier, resolve_tiers};
 pub struct DownloadCodec {
     pub video_codec: &'static str,
     pub container: &'static str,
-    /// Human label for the picker (language-neutral enough to live here; the
-    /// web owns any longer explanatory copy).
+    /// Picker label; longer explanatory copy lives in the web UI.
     pub label: &'static str,
     /// True when this copy will be encoded on the GPU.
     pub hardware: bool,
@@ -52,10 +51,8 @@ const ESTIMATE_OVERHEAD: f64 = 1.15;
 /// Fixed audio bitrate of a prepared copy.
 const AUDIO_KBPS: f64 = 128.0;
 
-/// Audio codec that the target container can actually mux.
-///
-/// WebM only accepts Vorbis/Opus audio; asking the muxer for AAC makes every
-/// AV1 job fail after the user has queued it. MP4 keeps AAC (universal).
+/// WebM only muxes Vorbis/Opus, so asking it for AAC fails every AV1 job after
+/// the user has queued it; MP4 keeps AAC.
 fn audio_codec_for(container: &str) -> &'static str {
     if container.eq_ignore_ascii_case("webm") {
         "opus"
@@ -64,7 +61,6 @@ fn audio_codec_for(container: &str) -> &'static str {
     }
 }
 
-/// One fully resolved prepared copy.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DownloadRendition {
     pub tier: RenditionTier,
@@ -75,9 +71,8 @@ pub struct DownloadRendition {
 }
 
 impl DownloadRendition {
-    /// Stable, platform-independent hash of everything that defines the output.
-    /// FNV-1a over the fields — deterministic across releases, unlike
-    /// `DefaultHasher`.
+    /// FNV-1a over the output-defining fields: deterministic across releases,
+    /// unlike `DefaultHasher`.
     pub fn hash(&self) -> String {
         let subtitle = self
             .subtitle_track_id
@@ -106,16 +101,14 @@ impl DownloadRendition {
         format!("{hash:016x}")
     }
 
-    /// File extension matching the container.
     pub fn extension(&self) -> &'static str {
         self.container
     }
 }
 
 impl DownloadService {
-    /// Codecs this build can encode, probed once. The default (H.264) is always
-    /// offered: if even libx264 were missing the server could not transcode at
-    /// all, which is a startup problem, not a picker problem.
+    /// Probed once. H.264 is always offered: without libx264 the server cannot
+    /// transcode at all, which is a startup problem, not a picker problem.
     pub async fn codecs(&self) -> Vec<DownloadCodec> {
         let probed = self
             .codecs
@@ -123,9 +116,8 @@ impl DownloadService {
                 let mut available = Vec::new();
                 for candidate in CODEC_CANDIDATES {
                     let hardware = self.encoders.get(candidate.video_codec).is_some();
-                    // H.264 software is assumed present (the server can always
-                    // transcode). HEVC/AV1 are offered when the GPU encodes
-                    // them or the software encoder is installed.
+                    // H.264 software is assumed present; HEVC/AV1 need the GPU or
+                    // an installed software encoder.
                     let usable = hardware
                         || candidate.video_codec == "h264"
                         || mariner_media::transcode::encoder_available(candidate.video_codec).await;
@@ -165,8 +157,8 @@ impl DownloadService {
         })
     }
 
-    /// Resolve the requested tier/codec into a concrete rendition, validating
-    /// both against the item's ladder and the build's encoders.
+    /// Validate the requested tier and codec against the item's ladder and the
+    /// build's encoders.
     pub(super) async fn build_rendition(
         &self,
         item: &MediaItem,
@@ -209,10 +201,9 @@ impl DownloadService {
         })
     }
 
-    /// Estimate the output size and enforce every admission gate.
-    ///
-    /// Returns the reservation amount, which the caller stores on the row so
-    /// concurrent enqueues cannot each pass the preflight independently.
+    /// Estimate the output size and enforce every admission gate, returning the
+    /// reservation the caller stores on the row so concurrent enqueues cannot
+    /// each pass the preflight independently.
     pub(super) async fn admit(
         &self,
         user_id: &UserId,
@@ -291,8 +282,7 @@ impl DownloadService {
         Ok(estimated)
     }
 
-    /// Completion-time re-check: estimates can be low, so the actual artifact
-    /// must still fit the per-user cap.
+    /// Estimates can be low, so the actual artifact must still fit the cap.
     pub(super) async fn check_completed_size(
         &self,
         user_id: &UserId,
@@ -349,7 +339,7 @@ mod tests {
 
     #[test]
     fn webm_uses_a_muxable_audio_codec() {
-        // The WebM muxer rejects AAC; AV1/WebM must pair with Opus.
+        // The WebM muxer rejects AAC, so AV1/WebM must pair with Opus.
         assert_eq!(audio_codec_for("webm"), "opus");
         assert_eq!(audio_codec_for("mp4"), "aac");
         assert_eq!(audio_codec_for("mkv"), "aac");

@@ -1,36 +1,6 @@
-//! HLS adaptive-bitrate streaming — segment generation + manifest layer.
-//!
-//! Builds on the transcoding encoder mappings but replaces the stdout-pipe
-//! ffmpeg invocation with a segmented HLS output that writes `.m3u8` and `.ts`
-//! files to disk, so clients can adapt quality to available bandwidth.
-//!
-//! # Rendition ladder (fixed, v1)
-//!
-//! Three quality tiers, capped at source resolution (no upscaling):
-//!
-//! | Tier | Resolution | Video bitrate |
-//! |-------|------------|---------------|
-//! | 1080p | 1920×1080 | 5000 kbps |
-//! | 720p | 1280×720 | 2800 kbps |
-//! | 480p | 854×480 | 1400 kbps |
-//!
-//! # Session layout
-//!
-//! ```text
-//! {cache_dir}/{session_uuid}/
-//!   master.m3u8          ← written once the first segment lands (clients poll until it appears)
-//!   1080p/
-//!     playlist.m3u8      ← ffmpeg variant playlist
-//!     segment_000.ts
-//!    ...
-//!   720p/ ...
-//!   480p/ ...
-//! ```
-//!
-//! # Host dependency
-//!
-//! Requires ffmpeg on `PATH`. The executable is resolved at runtime (not at
-//! compile time) — same pattern as `crate::transcode` and `crate::probe`.
+//! HLS adaptive-bitrate streaming: one ffmpeg pass writes `.ts`/`.m3u8` per
+//! tier under `{cache_dir}/{session}/`, and `master.m3u8` appears only after
+//! the first segment. Requires ffmpeg on `PATH`, resolved at runtime.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -40,28 +10,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use tracing;
 
-// ---------------------------------------------------------------------------
-// Rendition ladder
-// ---------------------------------------------------------------------------
-
-/// A single quality tier in the fixed rendition ladder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenditionTier {
-    /// Human-readable label, e.g. `"1080p"`.
     pub name: &'static str,
-    /// Target width in pixels.
     pub width: u32,
-    /// Target height in pixels.
     pub height: u32,
-    /// Target video bitrate in kbps.
     pub video_bitrate_kbps: u32,
-    /// Target average bandwidth in bps (for the `#EXT-X-STREAM-INF` tag).
+    /// Average bandwidth in bps for the `#EXT-X-STREAM-INF` tag.
     pub bandwidth: u32,
 }
 
-/// Fixed rendition ladder for v1: three tiers (1080p, 720p, 480p).
-///
-/// Audio bitrate is fixed at 128 kbps for all tiers (AAC).
+/// Fixed v1 ladder: three tiers, audio fixed at 128 kbps AAC.
 pub const RENDITION_LADDER: &[RenditionTier] = &[
     RenditionTier {
         name: "1080p",
@@ -87,8 +46,7 @@ pub const RENDITION_LADDER: &[RenditionTier] = &[
     },
 ];
 
-/// Filter the rendition ladder to tiers that don't exceed the source
-/// resolution (no upscaling). Returns the active tiers in order.
+/// Tiers that do not exceed the source resolution (no upscaling), in order.
 pub fn active_tiers(source_height: u32) -> Vec<&'static RenditionTier> {
     RENDITION_LADDER
         .iter()
@@ -96,12 +54,8 @@ pub fn active_tiers(source_height: u32) -> Vec<&'static RenditionTier> {
         .collect()
 }
 
-/// A passthrough rendition at the source's own resolution — used when the
-/// source is below the ladder floor (Issue 10: a 720×404 FLV has no
-/// downscale tier, but must still stream). The scale filter at source dims is
-/// a no-op; dims are rounded down to even for `yuv420p`/`nv12` (the
-/// encoder formats). Bitrate scales with pixel area relative to the 480p rung,
-/// clamped to a sane range.
+/// Passthrough tier at the source's own resolution, used below the ladder floor
+/// (a 720×404 FLV still streams). Dims round down to even; bitrate scales with pixel area.
 pub fn source_tier(width: u32, height: u32) -> RenditionTier {
     let w = width.max(2) - (width.max(2) % 2);
     let h = height.max(2) - (height.max(2) % 2);
@@ -117,10 +71,8 @@ pub fn source_tier(width: u32, height: u32) -> RenditionTier {
     }
 }
 
-/// Resolve the ladder for a source: the downscale tiers that fit, or — when
-/// the source is below the ladder floor (SD content) — a single passthrough
-/// tier at the source's own resolution so the session always has at least one
-/// rung. An unknown source height (no tech info) yields an empty set.
+/// The downscale tiers that fit, or one passthrough tier below the floor, so a
+/// session always has a rung. Unknown height yields an empty set.
 pub fn resolve_tiers(source_width: u32, source_height: u32) -> Vec<RenditionTier> {
     let mut tiers: Vec<RenditionTier> = active_tiers(source_height).into_iter().cloned().collect();
     if tiers.is_empty() && source_height > 0 {
@@ -129,33 +81,21 @@ pub fn resolve_tiers(source_width: u32, source_height: u32) -> Vec<RenditionTier
     tiers
 }
 
-// ---------------------------------------------------------------------------
-// Session handle
-// ---------------------------------------------------------------------------
-
-/// A running HLS transcode process.
-///
-/// The child process is killed when the handle is dropped — same lifetime
-/// contract as [`crate::transcode::TranscodeSession`].
+/// A running HLS transcode. Dropping the handle kills the child, like `TranscodeSession`.
 pub struct HlsTranscodeHandle {
     child: tokio::process::Child,
-    /// The session directory (used by cleanup to kill + remove).
     session_dir: PathBuf,
-    /// The retained tail of ffmpeg's stderr plus a completion flag — written
-    /// by the drain task spawned in [`start_hls_transcode`].
+    /// Retained stderr tail, written by the drain task spawned in `start_hls_transcode`.
     stderr: Arc<tokio::sync::Mutex<StderrCapture>>,
-    /// True once `wait`/`try_wait` observed the process exit. The child
-    /// was reaped, so `drop` must not `start_kill` it — that errors and logs
-    /// a spurious warning on every naturally-completed transcode.
+    /// True once `wait`/`try_wait` reaped the child, so `drop` must not `start_kill`
+    /// it and log a spurious warning.
     reaped: bool,
 }
 
-/// Bounded stderr retention: enough to show the failure reason, small enough
-/// that a verbose long transcode can't accumulate unbounded memory.
+/// Bounded stderr retention: enough to show the failure, small enough for a long transcode.
 const STDERR_TAIL_CAP: usize = 8 * 1024;
 
-/// Shared stderr capture state — `done` flips once the pipe hits EOF, so
-/// callers can wait for the final failure text deterministically.
+/// `done` flips at pipe EOF, so callers can wait for the final failure text.
 #[derive(Default)]
 struct StderrCapture {
     tail: String,
@@ -172,35 +112,27 @@ impl std::fmt::Debug for HlsTranscodeHandle {
 }
 
 impl HlsTranscodeHandle {
-    /// Wait for the transcode to finish and return its exit status.
     pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
         let status = self.child.wait().await;
         self.reaped = true;
         status
     }
 
-    /// Stop the transcode on session teardown: `SIGTERM`, then a bounded
-    /// `SIGKILL`, and reap the child. Returns the stop outcome so shutdown can
-    /// log an unkillable (`D`-state) child instead of pretending it was
-    /// reaped.
-    ///
-    /// Idempotent with [`Drop`]: a reaped child is not signalled again, and a
-    /// child already stopped here is flagged so `Drop` is a no-op.
+    /// Stop the transcode (`SIGTERM`, then bounded `SIGKILL`) and reap the child,
+    /// returning the outcome so an unkillable D-state child is visible. Idempotent
+    /// with `Drop`.
     pub async fn terminate(
         &mut self,
         policy: crate::process::StopPolicy,
     ) -> crate::process::ChildStop {
         let outcome = crate::process::stop_child(&mut self.child, policy).await;
-        // `stop_child` reaps on every non-`Unreaped` path. Mark the handle so
-        // `Drop` does not `start_kill` a pid that is already gone (which would
-        // log a spurious warning on every teardown).
+        // Mark reaped so `Drop` does not `start_kill` a pid that is already gone.
         if outcome.is_reaped() {
             self.reaped = true;
         }
         outcome
     }
 
-    /// Non-blocking exit check — `Some(status)` once the process has exited.
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         let status = self.child.try_wait();
         if matches!(status, Ok(Some(_))) {
@@ -209,26 +141,22 @@ impl HlsTranscodeHandle {
         status
     }
 
-    /// The session directory where segments and playlists are written.
     pub fn session_dir(&self) -> &Path {
         &self.session_dir
     }
 
-    /// The transcode process's OS pid — the pause watchdog suspends and
-    /// resumes the process by this pid (Fix A / WI-2).
+    /// The pid the pause watchdog suspends and resumes.
     pub fn pid(&self) -> Option<u32> {
         self.child.id()
     }
 
-    /// The stderr tail captured so far (empty while the process runs).
     pub async fn stderr_tail(&self) -> String {
         self.stderr.lock().await.tail.clone()
     }
 
-    /// The stderr tail once the drain has reached EOF, bounded by `timeout` —
-    /// a just-exited process flushes its pipe immediately, but the drain task
-    /// may not have been scheduled yet, so callers that need the failure text
-    /// wait for it deterministically instead of racing it.
+    /// The stderr tail once the drain reaches EOF, bounded by `timeout` — a
+    /// just-exited process flushes immediately, but the task may not have been
+    /// scheduled yet.
     pub async fn stderr_tail_settled(&self, timeout: Duration) -> String {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
@@ -245,9 +173,7 @@ impl HlsTranscodeHandle {
 
 impl Drop for HlsTranscodeHandle {
     fn drop(&mut self) {
-        // A reaped child is already gone — `start_kill` would error and log a
-        // spurious warning on every naturally-completed transcode (the
-        // success path awaited `wait`, which reaped it).
+        // Reaped: `start_kill` would error and log a warning on every completed transcode.
         if self.reaped {
             return;
         }
@@ -261,54 +187,33 @@ impl Drop for HlsTranscodeHandle {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Error type
-// ---------------------------------------------------------------------------
-
-/// Errors from the HLS transcoding layer.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HlsError {
-    /// ffmpeg was not found on `PATH`.
     #[error("ffmpeg not found on PATH")]
     FfmpegNotFound,
 
-    /// The ffmpeg process could not be spawned.
     #[error("failed to spawn ffmpeg: {0}")]
     SpawnError(String),
 
-    /// The source has no video stream (required for HLS — audio-only not supported in v1).
     #[error("source has no video stream; audio-only HLS is not supported in v1")]
     NoVideoStream,
 
-    /// Filesystem I/O error.
     #[error("I/O error: {0}")]
     IoError(String),
 
-    /// The source resolution couldn't be determined (needed for tier capping).
     #[error("cannot determine source resolution")]
     UnknownResolution,
 }
 
-// ---------------------------------------------------------------------------
-// ffmpeg HLS command construction
-// ---------------------------------------------------------------------------
-
-/// The x264/x265 preset used for software HLS encoding: fast enough to emit
-/// the first segment in a couple of seconds on a mid-range CPU while three
-/// rungs share one encode pass. libaom-av1 has no `-preset` vocabulary — its
-/// speed knob is `-cpu-used` (8 = fastest). Hardware encoders (NVENC/VAAPI)
-/// keep their defaults.
+/// Fast preset for software x264/x265: enough to emit the first segment in a couple
+/// of seconds on a mid-range CPU. Hardware encoders keep defaults.
 const SOFTWARE_ENCODE_PRESET: &str = "veryfast";
-/// libaom-av1's fastest `-cpu-used` setting — the software-AV1 analogue of
-/// `veryfast`, keeping the first segment within reach on software AV1 boxes.
+/// libaom-av1's fastest `-cpu-used`, its analogue of `veryfast`.
 const AV1_CPU_USED: &str = "8";
 
-/// Extra per-stream encoder flags for the HLS ladder (WI-7). Software x264/
-/// x265 get a fast preset, software AV1 gets `-cpu-used 8` (verified against
-/// ffmpeg 8/9: libx265 accepts the x264 preset + GOP flags; libaom-av1
-/// accepts `-g` and `-cpu-used` but not `-preset`). Hardware encoders use
-/// their own preset vocabulary and keep their defaults.
+/// Per-stream encoder flags: fast preset for x264/x265, `-cpu-used` for AV1 (both
+/// verified on ffmpeg 8/9). Hardware encoders keep their own vocabulary.
 fn encoder_preset_args(video_encoder: &str) -> &'static [&'static str] {
     match video_encoder {
         "libx264" | "libx265" => &["-preset:v", SOFTWARE_ENCODE_PRESET],
@@ -317,33 +222,18 @@ fn encoder_preset_args(video_encoder: &str) -> &'static [&'static str] {
     }
 }
 
-/// Build and spawn an ffmpeg process that produces HLS segmented output.
-///
-/// # Arguments
-/// How the HLS ladder handles audio.
-///
-/// The default re-encodes every variant's audio (AAC — the wide-compatibility
-/// choice for HLS). Passthrough stream-copies the source's primary audio
-/// bitstream into every variant (`-c:a copy`) — preserving 5.1 ac3/eac3
-/// instead of downconverting to 128k AAC stereo — for codecs the TS muxer and
-/// browsers can carry. Verified on ffmpeg 8/9: per-variant copy of the SAME
-/// input stream is accepted by the HLS muxer and the auto-generated master
-/// playlist's `CODECS` attribute reflects the real audio codec (hls.js uses
-/// it for capability filtering).
+/// How the ladder handles audio: AAC re-encode (wide compatibility) or a bitstream
+/// copy of the source's primary audio, preserving ac3/eac3. Verified on ffmpeg 8/9;
+/// the master playlist's CODECS reflects the real codec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HlsAudioMode {
-    /// Re-encode every variant's audio with the given ffmpeg encoder name
-    /// (e.g. `"aac"`) at 128k.
+    /// Re-encode every variant with the given encoder at 128k.
     Reencode(&'static str),
-    /// Stream-copy the source's primary audio into every variant (`-c:a copy`).
     Passthrough,
 }
 
-/// Resolve how the HLS ladder handles audio for a source: passthrough when
-/// the source's primary audio codec is in the configured whitelist (ac3/eac3
-/// by default), otherwise the standard AAC re-encode. Unprobed sources and
-/// non-whitelisted codecs (dts, truehd, …) stay AAC — the TS muxer can't
-/// carry them, and browsers don't play them in MSE.
+/// Passthrough when the source codec is whitelisted (ac3/eac3), else AAC —
+/// unprobed sources and codecs the TS muxer cannot carry stay AAC.
 pub fn audio_mode_for(
     source_audio_codec: Option<&str>,
     passthrough_codecs: &[impl AsRef<str>],
@@ -361,17 +251,10 @@ pub fn audio_mode_for(
     }
 }
 
-/// Whether a source video codec can feed the full-GPU VAAPI ladder
-/// (Issue 19). `scale_vaapi` consumes hardware surfaces, so the source must
-/// be VAAPI-decodable; mpeg4 ASP (`No support for codec mpeg4 profile 15` on
-/// AMD drivers) can't be — its session must start on the CPU chain instead of
-/// paying a guaranteed startup failure + fallback on every play.
-/// Codec names are ffprobe's `codec_name` values.
-///
-/// This is the static MECHANISM-level set. The service additionally gates
-/// AV1 on the boot per-codec decode probe (`HlsService::with_av1_gpu_ladder`,
-/// Issue 19 follow-up): a device that can't surface-decode AV1 (VCN-2) keeps
-/// AV1 out of the GPU ladder even though the mechanism nominally supports it.
+/// Whether a source codec can feed the full-GPU VAAPI ladder: `scale_vaapi` needs
+/// hardware surfaces, so mpeg4 ASP (refused by AMD drivers) must start on the CPU
+/// chain. Static mechanism-level set; the service additionally gates AV1 on the boot
+/// decode probe. Names are ffprobe's `codec_name` values.
 pub fn vaapi_decodable_codec(codec: Option<&str>) -> bool {
     matches!(
         codec.map(str::to_ascii_lowercase).as_deref(),
@@ -379,19 +262,10 @@ pub fn vaapi_decodable_codec(codec: Option<&str>) -> bool {
     )
 }
 
-/// Resolve the effective ladder encoder for a source codec (Issue 19 +
-/// follow-up, refined 2026-08-30). Two gates:
-/// - The full-GPU ladder (`scale_vaapi`) only for VAAPI-decodable codecs, and
-///   AV1 only when the boot per-codec probe proved the device hw-decodes it —
-///   otherwise the CPU chain (no ladder-attempt + fallback penalty).
-/// - AV1 on a device that can't hw-decode it must ALSO drop decode hwaccel:
-///   the CPU chain's `-hwaccel vaapi` auto-download decode does NOT fall back
-///   to dav1d — ffmpeg's vaapi AV1 decoder fails to init ("No support for
-///   codec av1 profile 0") and the session dies with zero frames (the master
-///   playlist never appears). Pure dav1d decode + the hardware encoder (via
-///   the graph's hwupload) is the surviving shape.
-///
-/// Pure — extracted for unit tests.
+/// Effective ladder encoder for a source codec. The full-GPU ladder only runs for
+/// VAAPI-decodable codecs, and AV1 only when the boot probe proved hw decode. AV1
+/// without hw decode must also drop `-hwaccel vaapi`: its decoder fails to init and
+/// the session dies with zero frames, so decode in dav1d and hwupload.
 pub fn resolve_session_encoder(
     encoder: crate::hardware::LadderEncoder,
     codec: Option<&str>,
@@ -416,17 +290,10 @@ pub fn resolve_session_encoder(
     encoder
 }
 
-/// The ladder fallback chain for a session: the CPU-chain variant of the
-/// ladder encoder (when it uses the GPU ladder), then pure software.
-///
-/// AV1's CPU-chain variant drops decode hwaccel (Issue 19 follow-up,
-/// test-drive 6): the boot probe's synthetic clip surface-decodes even on
-/// VCN-2, but REAL AV1 files are refused by the vaapi decoder ("No support
-/// for codec av1 profile 0") — so the CPU chain must decode in software
-/// (dav1d), or it dies too and the session limps to pure software (libx264,
-/// losing the hardware ENCODER as well).
-///
-/// Pure — extracted for unit tests.
+/// The fallback chain: the CPU-chain variant of the ladder encoder (when it uses the
+/// GPU ladder), then pure software. AV1's CPU-chain variant drops decode hwaccel too:
+/// the boot probe's synthetic clip passes but real AV1 files are refused, so it must
+/// decode in software or the session limps to pure software.
 pub fn session_fallbacks(
     encoder: &crate::hardware::LadderEncoder,
     codec: Option<&str>,
@@ -447,20 +314,9 @@ pub fn session_fallbacks(
     fallbacks
 }
 
-/// * `input` — path to the source media file.
-/// * `output_dir` — session directory; tier subdirs are created inside it.
-/// * `tiers` — active rendition tiers (already filtered/capped).
-/// * `video_enc` — the resolved video encoder for the ladder (name + device
-///   flags), e.g. `h264_nvenc` with `-gpu 0` or software `libx264` with none.
-/// * `audio` — how the ladder handles audio (WI-6): AAC re-encode or
-///   bitstream passthrough (`-c:a copy`).
-/// * `start_seconds` — where in the source the transcode begins; a lazy
-///   transcode only emits segments from this point on. `0` = from the start.
-/// * `audio_channels` — the source's primary-audio channel count (from the
-///   probe); the re-encode path caps it at 6 when >6 (Issue 20).
-///
-/// # Returns
-/// A [`HlsTranscodeHandle`] wrapping the running child process.
+/// Spawn ffmpeg for an HLS session. `tiers` are already capped, `video_enc` is the
+/// resolved ladder encoder, `audio` is re-encode or passthrough, and `start_seconds`
+/// is the lazy transcode anchor (`0` = beginning). `audio_channels` caps the re-encode at 6.
 pub async fn start_hls_transcode(
     input: &Path,
     output_dir: &Path,
@@ -540,10 +396,9 @@ pub async fn start_hls_transcode(
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         bytes.extend_from_slice(&buf[..n]);
-                        // Trim the bounded tail amortized: drain once per cap
-                        // of growth instead of a front-memmove on every 4 KiB
-                        // read (a ring buffer would be constant-time, but
-                        // `-loglevel error` writes almost nothing in practice).
+                        // Trim the tail amortized once per cap of growth instead of
+                        // memmoving on every 4 KiB read; `-loglevel error` writes almost
+                        // nothing anyway.
                         if bytes.len() > STDERR_TAIL_CAP * 2 {
                             bytes.drain(..bytes.len() - STDERR_TAIL_CAP);
                         }
@@ -564,46 +419,29 @@ pub async fn start_hls_transcode(
     })
 }
 
-/// Build the ffmpeg command for an HLS session without spawning it — split
-/// from [`start_hls_transcode`] so tests can assert the argument vector
-/// (start position, segment settings) deterministically. A `std` command so
-/// the args are inspectable; [`start_hls_transcode`] converts it to a tokio
-/// command for async spawning.
-/// The per-tier filter chain: the full-GPU `scale_vaapi` path (Fix F) or the
-/// CPU chain (scale + pad + forced 8-bit format + optional `hwupload`).
-/// Extracted so the ladder shape is unit-testable without spawning ffmpeg.
+/// Build the ffmpeg command without spawning it, so tests can assert the args.
+/// `start_hls_transcode` converts it to a tokio command.
+/// The per-tier filter chain: full-GPU `scale_vaapi` or the CPU chain (scale + pad +
+/// 8-bit format + optional hwupload).
 fn tier_filter_chain(
     i: usize,
     tier: &RenditionTier,
     video_enc: &crate::hardware::LadderEncoder,
 ) -> String {
     if video_enc.uses_gpu_ladder() {
-        // Fix F: keep frames on the GPU end-to-end — decode stays on the
-        // surface (`-hwaccel_output_format vaapi`), `scale_vaapi` scales on
-        // the fixed-function scaler, and the surface-fed encoder receives
-        // VAAPI frames directly. No download → CPU scale → `hwupload`
-        // round-trip. `scale_vaapi` preserves aspect ratio without padding,
-        // so letterboxed sources may yield slightly non-exact dimensions —
-        // accepted (the player scales).
-        // `format=nv12` (Issue 19) is REQUIRED: scale_vaapi passes the decode
-        // format through by default, so a 10-bit source (yuv420p10le/P010)
-        // reaches h264_vaapi — which has no 10-bit encode profile — and the
-        // stage dies with "No usable encoding profile found". Explicitly
-        // converting in the scaler keeps every source 8-bit NV12.
+        // Fix F: keep frames on the GPU — decode stays on the surface
+        // (`-hwaccel_output_format vaapi`), `scale_vaapi` scales, the encoder
+        // receives VAAPI frames; no download round-trip. `format=nv12` is required:
+        // a 10-bit source would otherwise reach h264_vaapi and die.
         return format!(
             "[v{i}]scale_vaapi=w={w}:h={h}:force_original_aspect_ratio=decrease:format=nv12[v{i}out]",
             w = tier.width,
             h = tier.height,
         );
     }
-    // Force an explicit 8-bit 4:2:0 `format` at the END of each tier's
-    // filter chain. This is stronger than `-pix_fmt` on the encoder: a
-    // high-bit-depth source (10-bit HEVC/H.264, HDR) survives `scale`
-    // unchanged, and ffmpeg's NVENC wrapper can auto-select a 10-bit
-    // format (p010le) that fails `CreateInputBuffer: invalid param (8)`
-    // (see WebmGenerator#121 / gyroflow#1029). Forcing format=yuv420p in
-    // the graph makes the encoder's input unambiguously NV12, which also
-    // keeps libx264 and every HLS player non-black.
+    // Force an explicit 8-bit 4:2:0 format in the graph: a high-bit-depth source
+    // survives `scale` unchanged, and NVENC may then pick p010le and fail
+    // `CreateInputBuffer`; the graph guarantees NV12 input for every encoder.
     format!(
         "[v{i}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p{upload}[v{i}out]",
         w = tier.width,
@@ -612,9 +450,7 @@ fn tier_filter_chain(
     )
 }
 
-// One param per command knob; bundling them would hide per-knob semantics at
-// every call site (deliberate style exception, same as
-// `TrickplayService::new`).
+// Deliberate style exception (same as `TrickplayService::new`): one param per knob.
 #[allow(clippy::too_many_arguments)]
 fn build_hls_command(
     input: &Path,
@@ -628,10 +464,8 @@ fn build_hls_command(
 ) -> std::process::Command {
     let mut cmd = std::process::Command::new("ffmpeg");
 
-    // Fast input seek: `-ss` before `-i` seeks the demuxer, so a lazy
-    // transcode starts at the requested position instead of from the file
-    // beginning (resume / far seeks). Keyframe granularity is fine — GOPs
-    // are 48 frames (~2s), well inside a 6s segment.
+    // Fast input seek: `-ss` before `-i` seeks the demuxer, so a lazy transcode
+    // starts at the requested position. GOPs are ~2s, well inside a 6s segment.
     if start_seconds > 0.0 {
         cmd.arg("-ss").arg(format!("{start_seconds:.3}"));
     }
@@ -639,15 +473,11 @@ fn build_hls_command(
     cmd.arg("-hide_banner")
         .arg("-loglevel")
         .arg("error")
-        // Hardware source decode: decode on the same GPU that
-        // encodes the ladder, offloading the CPU-heavy part of a session.
-        // Must precede `-i`. VAAPI's `-vaapi_device` (in `input_flags`)
-        // doubles as the decode device init.
+        // Hardware decode on the same GPU; must precede `-i`, and VAAPI's
+        // `-vaapi_device` doubles as the decode device init.
         .args(video_enc.decode_flags());
-    // Fix F (full-GPU ladder): keep decoded frames on the GPU so
-    // `scale_vaapi` + the surface-fed encoder never round-trip through RAM.
-    // Only emitted for the VAAPI GPU ladder — the CPU chain keeps
-    // auto-download (decode_flags deliberately omits this).
+    // Keep decoded frames on the GPU so `scale_vaapi` + the surface-fed encoder
+    // never round-trip through RAM (VAAPI GPU ladder only).
     if video_enc.uses_gpu_ladder() {
         cmd.arg("-hwaccel_output_format").arg("vaapi");
     }
@@ -657,97 +487,54 @@ fn build_hls_command(
         .arg("-filter_complex")
         .arg(filter_complex);
 
-    // Map each scaled video output with its own encoded audio copy. The
-    // audio is re-encoded per variant because the HLS muxer rejects a single
-    // audio stream referenced by more than one variant definition ("Same
-    // elementary stream found more than once in two different variant
-    // definitions") — the shared-audio form made every multi-tier session
-    // fail on sources above 480p, on every ffmpeg version tested.
+    // Audio is re-encoded per variant: the HLS muxer rejects one audio stream
+    // referenced by several variants ("Same elementary stream found more than once").
     for (i, tier) in tiers.iter().enumerate() {
         cmd.arg("-map").arg(format!("[v{i}out]"));
         cmd.arg(format!("-c:v:{i}")).arg(video_enc.name);
-        // Force 8-bit 4:2:0. Both h264_nvenc (NVENC requires NV12/limited
-        // input unless it can negotiate otherwise) and libx264 fall apart on
-        // high-bit-depth / unusual source formats: h264_nvenc's
-        // `CreateInputBuffer` fails with `invalid param` and the libx264
-        // fallback can yield a black video track. This also matches what
-        // every HLS player (hls.js / MSE) expects, so forcing it keeps the
-        // ladder decodable and non-black on any source.
-        // `-pix_fmt:v:{i}` — the `v:` prefix targets the i-th *video* output.
-        // A bare numeric specifier (`-pix_fmt:1`) resolves to the output
-        // stream index, which is an audio stream here (maps interleave
-        // `[v0]`, `a:0`, `[v1]`, `a:1`), so ffmpeg silently drops it on every
-        // tier past the first.
-        // Skipped for surface-fed encoders (VAAPI): the graph's
-        // `format=nv12,hwupload` owns the input format, and a separate
-        // `-pix_fmt` on the output would fight it. See
-        // `LadderEncoder::allows_pixel_format_override`.
+        // Force 8-bit 4:2:0 for both NVENC and libx264 (high bit depth makes NVENC
+        // fail `CreateInputBuffer` and can leave libx264 black). The `v:` prefix
+        // targets the i-th VIDEO output; a bare index would hit an audio stream and
+        // be silently dropped. Skipped for VAAPI, whose graph owns the input format.
         if video_enc.allows_pixel_format_override() {
             cmd.arg(format!("-pix_fmt:v:{i}")).arg("yuv420p");
         }
-        // Per-mechanism device flags (e.g. `-gpu 0`, `-vaapi_device …`). These
-        // are mechanism-global options — passed bare, ffmpeg applies them to
-        // every encoder instance of that mechanism.
+        // Mechanism-global device flags (e.g. `-gpu 0`, `-vaapi_device …`), applied
+        // to every encoder instance.
         for flag in &video_enc.flags {
             cmd.arg(flag);
         }
         cmd.arg(format!("-b:v:{i}"))
             .arg(format!("{}k", tier.video_bitrate_kbps));
-        // GOP control. `-g` (gop_size) is a generic option both libx264 and
-        // h264_nvenc accept. `-keyint_min` and `-flags:+cgop` are libx264/
-        // x264-targeted and NOT part of the h264_nvenc option set — passing
-        // them to NVENC makes its ValidateSettings reject the encoder config
-        // (`CreateInputBuffer failed: invalid param (8)`), which is why the
-        // init probe (no such flags) passes while the real session fails and
-        // falls back to software. NVENC preserves clean seeking via `-g`.
-        // Same `v:`-prefix reasoning as `-pix_fmt` above — `-g:1` would land
-        // on the tier-0 audio stream and be dropped ("has not been used for
-        // any stream"), leaving the lower tiers on default GOPs.
+        // `-g` is generic to libx264 and h264_nvenc; `-keyint_min`/`+cgop` are
+        // x264-only and make NVENC reject its config, which is why the init probe
+        // passes while the real session falls back. The `v:` prefix stops the flag
+        // landing on the tier's audio stream and being dropped.
         cmd.arg(format!("-g:v:{i}")).arg("48");
-        // x264/x265 share the `-keyint_min`/`-flags:+cgop` vocabulary
-        // (verified against ffmpeg 8/9); libaom-av1 doesn't — it gets the
-        // generic `-g` only.
+        // x264/x265 share `-keyint_min`/`+cgop`; libaom-av1 gets only the generic `-g`.
         if matches!(video_enc.name, "libx264" | "libx265") {
             cmd.arg(format!("-keyint_min:v:{i}")).arg("48");
             // Force closed GOPs so segments are independently decodable.
             cmd.arg(format!("-flags:v:{i}")).arg("+cgop");
         }
         cmd.arg("-map").arg("0:a:0");
-        // Audio per variant: passthrough copies the source's
-        // primary audio bitstream into every variant (`-c:a copy` — the HLS
-        // muxer accepts the same input stream copied per variant, verified on
-        // ffmpeg 8/9, and the auto-generated master playlist's CODECS reports
-        // the real codec). The re-encode path keeps the per-variant encoder +
-        // 128k bitrate; the bitrate is meaningless for copy, so it is omitted.
+        // Passthrough copies the source bitstream per variant; the re-encode path keeps
+        // its encoder and 128k bitrate (meaningless for copy, so omitted).
         match audio {
             HlsAudioMode::Reencode(encoder) => {
                 cmd.arg(format!("-c:a:{i}")).arg(encoder);
                 cmd.arg(format!("-b:a:{i}")).arg("128k");
-                // Issue 20: ADTS (the AAC-in-TS container) can't represent
-                // channel configurations > 7 — a 5.1.2/7.1.4 source (8ch)
-                // made every ladder stage die with "channelConfiguration > 7
-                // is not supported in ADTS" and the session never started.
-                // Downmix to 6ch (5.1) when the source exceeds it; 5.1 and
-                // below pass through untouched (a `-ac 6` on stereo would
-                // UP-mix, which is why the cap is data-driven). The `a:`
-                // stream prefix is load-bearing: maps interleave `[v0]`,
-                // `a:0`, `[v1]`, `a:1`, so a bare numeric specifier
-                // (`-ac:0`) resolves to the tier's VIDEO stream and ffmpeg
-                // silently drops it (verified on ffmpeg 8.0) — the cap must
-                // target the i-th AUDIO output, like `-c:a:{i}`/`-b:a:{i}`.
+                // ADTS cannot represent >7 channels (Atmos 5.1.2/7.1.4), so re-encode
+                // >6 as 5.1. The `a:` prefix is load-bearing: a bare index resolves to
+                // the tier's video stream and is silently dropped, so the cap must
+                // target the i-th AUDIO output.
                 if audio_channels.is_some_and(|ch| ch > 6) {
                     cmd.arg(format!("-ac:a:{i}")).arg("6");
                 }
-                // Issue 21: ac3/eac3 decode to `5.1(side)` (SL/SR surround),
-                // which the native AAC encoder can't express as a standard
-                // ADTS channel config — it emits a Program Config Element
-                // (channel_configuration=0), and hls.js (no PCE parser) fails
-                // the first segment with `CHUNK_DEMUXER_ERROR_APPEND_FAILED`.
-                // Normalizing 6ch to the standard 5.1 layout (BL/BR) is a pure
-                // channel reorder for 5.1(side) and a no-op for aac 5.1.
-                // Verified on ffmpeg 8.0.1: ADTS config 6, layout 5.1. 7/8ch
-                // sources are covered by the >6 cap above (`-ac 6` downmixes
-                // to standard 5.1 — The Martian proves the output plays).
+                // ac3/eac3 decode to 5.1(side), which AAC can only express via a PCE
+                // (channel_configuration=0) that hls.js cannot parse, so it fails the
+                // first segment. Normalising to standard 5.1 (BL/BR) is a pure channel
+                // reorder, and `-ac 6` above handles 7/8ch.
                 if audio_channels.is_some_and(|ch| ch == 6) {
                     cmd.arg(format!("-filter:a:{i}"))
                         .arg("aformat=channel_layouts=5.1");
@@ -759,90 +546,59 @@ fn build_hls_command(
         }
     }
 
-    // Software x264 gets a fast preset so the first segment lands quickly
-    // (the master playlist appears only after it, and playback start waits
-    // on it); the `v` stream specifier applies it to every video output.
-    // Hardware encoders use their own preset vocabulary — left at defaults.
+    // Fast preset so the first segment lands quickly; the `v` specifier applies it
+    // to every video output. Hardware keeps defaults.
     cmd.args(encoder_preset_args(video_enc.name));
 
-    // HLS muxer settings.
     cmd.arg("-f").arg("hls");
     cmd.arg("-hls_time").arg("6");
     cmd.arg("-hls_list_size").arg("0"); // keep all segments in playlist
-    // `temp_file` (R3e): ffmpeg writes each segment (and playlist) to a
-    // temporary name and renames only once it is closed, so the final `.ts`
-    // name never refers to a partially-written segment — a guessed/early URL
-    // cannot observe a half-flushed file. The serving route additionally
-    // requires the segment to be referenced by its playlist.
-    // Verified against the ffmpeg 8 muxer docs / `ffmpeg -h muxer=hls`.
+    // `temp_file` writes each segment under a temp name and renames on close, so a
+    // guessed URL never observes a partial segment (the route also requires the
+    // playlist to reference it).
     cmd.arg("-hls_flags").arg("independent_segments+temp_file");
     cmd.arg("-hls_segment_type").arg("mpegts"); //  ts segments
 
-    // var_stream_map: one variant per (video, audio) pair, each NAMED after
-    // its tier so that ffmpeg's `%v` in the segment/playlist filename patterns
-    // expands to the resolution label (1080p/720p/480p) instead of the numeric
-    // variant index (0/1/2). Per-type indices line up because the maps are
-    // interleaved above — variant i is the i-th video with the i-th audio.
-    // Naming matters: the code creates tier dirs by `tier.name`, and the client
-    // (and master playlist) reference playlists by those labels — a numeric
-    // `%v` would point every tier at 0/1/2 and the player's 720p/480p quality
-    // switch would 404.
+    // One variant per (video, audio) pair, named after its tier so `%v` expands to
+    // 1080p/720p/480p. The code creates tier dirs by that name and the master
+    // playlist references it, so a numeric `%v` would make quality switches 404.
     let var_stream_parts: Vec<String> = (0..tiers.len())
         .map(|i| format!("v:{i},a:{i},name:{}", tiers[i].name))
         .collect();
     cmd.arg("-var_stream_map").arg(var_stream_parts.join(" "));
 
-    // Master playlist: written by ffmpeg as master.m3u8 in the output dir.
-    // ffmpeg's auto-generated master playlist uses relative URLs.
-    // Each variant playlist is written as {tier_name}/playlist.m3u8.
+    // Master playlist is written by ffmpeg into the output dir with relative URLs.
     cmd.arg("-master_pl_name").arg("master.m3u8");
 
-    // Segment filename pattern: %v/segment_%03d.ts
     cmd.arg("-hls_segment_filename")
         .arg(format!("{}/%v/segment_%03d.ts", output_dir.display()));
 
-    // Variant playlist paths: %v expands to the variant stream index label.
-    // We use a pattern that puts each variant playlist in its tier subdir.
+    // Each variant playlist goes in its tier subdir; `%v` is the stream index label.
     cmd.arg(format!("{}/%v/playlist.m3u8", output_dir.display()));
 
     cmd
 }
 
-/// How a transcode's startup wait ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartupState {
-    /// The process exited (any status) within the grace — a startup failure
-    /// or a legitimately completed short tail, both owned by the caller's
-    /// exit logic.
+    /// Exited within the grace: a startup failure or a completed short tail, both
+    /// handled by the caller.
     Exited,
-    /// The master playlist appeared while the process was still running:
-    /// ffmpeg only writes it after the ladder's first segment is encoded, so
-    /// the stage is proven healthy. This is the fast path — a healthy session
-    /// returns as soon as its first segment lands instead of burning the
-    /// whole grace.
+    /// Master appeared while running, so the stage is healthy (ffmpeg writes it after
+    /// the first segment). The fast path.
     Ready,
-    /// The grace elapsed with the process still running and no master
-    /// playlist yet (a slow first segment) — the stage is alive, just not
-    /// ready; the caller's bounded manifest wait takes over.
+    /// Grace elapsed with no master yet (slow first segment); the caller's bounded
+    /// manifest wait takes over.
     Running,
 }
 
-/// Poll interval for the startup wait: fine enough to return on a ~200–500 ms
-/// first segment, cheap enough to run one `try_wait` + `stat` pair per tick.
+/// Poll interval for the startup wait: fine enough for a ~200–500 ms first segment.
 const STARTUP_POLL: Duration = Duration::from_millis(100);
 
-/// Wait up to `grace` for the transcode to either exit or write its master
-/// playlist, whichever comes first.
-///
-/// A healthy hardware encoder never exits, so waiting only for an exit burns
-/// the whole grace on every session start. The master playlist is a positive
-/// health signal — ffmpeg writes `master.m3u8` only after the ladder has
-/// encoded its first segment — so [`StartupState::Ready`] lets the caller
-/// return as soon as the encoder proves itself.
-///
-/// An exit always wins over a written playlist: a process that died after
-/// writing one is still a startup failure (non-zero) or a completed tail
-/// (zero), and the caller's existing exit logic must handle it.
+/// Wait up to `grace` for the transcode to exit or write its master playlist. A
+/// healthy encoder never exits, so the master is the positive health signal; Ready
+/// lets the caller return as soon as the first segment lands. An exit always wins
+/// over a master, and the caller's exit logic handles it.
 pub async fn wait_for_startup(
     handle: &mut HlsTranscodeHandle,
     master_playlist: &Path,
@@ -866,26 +622,14 @@ pub async fn wait_for_startup(
     }
 }
 
-/// Decide whether a fast transcode exit (inside the startup grace) is a
-/// genuine startup failure — the only case the session's encoder-fallback
-/// chain should retry. A SUCCESSFUL exit — master written (a legitimately
-/// completed tail-anchored session: skip-credits-to-EOF, scrub into the
-/// final seconds) or NOT (the dead-anchor shape: nothing to encode) — is an
-/// anchor/source property owned by the anchor check, never the ladder:
-/// cascading it respawns every fallback stage at the same dead anchor and
-/// strands the session on software once the anchor backs off into content
-/// (the endless-loading reports, v1 retest 2026-09-02/03, observed in the
-/// wild as `exit_code 0 "failed at startup"` twice in a row). Only a
-/// NON-ZERO exit retries the next ladder stage.
+/// Whether a fast exit is a genuine startup failure, the only case that retries the
+/// fallback chain. A successful exit — with a master (finished tail) or without one
+/// (dead anchor) — is an anchor/source property owned by the anchor check; cascading
+/// it strands the session on software.
 pub fn should_fallback_on_fast_exit(exit_success: bool) -> bool {
     !exit_success
 }
 
-// ---------------------------------------------------------------------------
-// Session directory management
-// ---------------------------------------------------------------------------
-
-/// Create a new session directory under `cache_dir` with a unique UUID name.
 pub async fn create_session_dir(cache_dir: &Path) -> Result<PathBuf, HlsError> {
     let uuid = new_session_id();
     let dir = cache_dir.join(&uuid);
@@ -898,36 +642,20 @@ pub async fn create_session_dir(cache_dir: &Path) -> Result<PathBuf, HlsError> {
     Ok(dir)
 }
 
-/// Generate a random UUID v4 session ID.
 fn new_session_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-/// True when `id` is a well-formed UUID — HLS session ids are UUID v4
-/// (see [`new_session_id`]).
-///
-/// The serving route validates the URL `session_id` segment against this
-/// before joining it into the cache dir: a non-UUID segment (e.g. `..`) must
-/// never reach the filesystem, or the traversal guard could be sidestepped
-/// by choosing the attacker's own parent as the session dir.
+/// Whether `id` is a UUID. The serving route validates the URL segment before
+/// joining it into the cache dir, so `..` never reaches the filesystem.
 pub fn is_valid_session_id(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok()
 }
 
-/// Lexically resolve an HLS file path inside a session directory.
-///
-/// `file_path` is the wildcard tail of `GET /api/v1/hls/:session_id/*path`,
-/// so it arrives with a leading `/`; one leading slash is stripped. The path
-/// is accepted only when:
-///
-/// - it contains no `..` (parent-dir) component,
-/// - it contains no NUL byte (never a valid filesystem path), and
-/// - after joining, the result still starts with `session_dir` (this rejects
-///   absolute paths that would replace the base via [`Path::join`]).
-///
-/// `None` means the path is hostile and must be rejected. A caller must still
-/// canonicalize before opening to catch symlink escapes; this function is the
-/// lexical guard that runs first.
+/// Lexically resolve a wildcard file path inside a session dir. The tail arrives
+/// with a leading `/` (one is stripped) and is rejected if it contains `..`, a NUL,
+/// or would replace the base when joined. Callers must still canonicalize before
+/// opening to catch symlink escapes; this guard runs first.
 pub fn resolve_session_file_path(session_dir: &Path, file_path: &str) -> Option<PathBuf> {
     if file_path.contains('\0') {
         return None;
@@ -943,13 +671,9 @@ pub fn resolve_session_file_path(session_dir: &Path, file_path: &str) -> Option<
     resolved.starts_with(session_dir).then_some(resolved)
 }
 
-/// Whether an HLS media playlist references `segment_file` as one of its
-/// segment entries.
-///
-/// ffmpeg's HLS muxer appends a segment's `#EXTINF` + filename only after the
-/// segment file is closed, so membership in the playlist is the completion
-/// manifest (R3e) — combined with the muxer's `temp_file` flag, the final
-/// `.ts` name never holds a partial segment.
+/// Whether the media playlist references `segment_file`. ffmpeg appends a segment's
+/// entry only after closing it, so playlist membership plus `temp_file` means the
+/// final `.ts` name never holds a partial segment.
 pub fn playlist_references_segment(playlist: &str, segment_file: &str) -> bool {
     playlist.lines().any(|line| {
         let line = line.trim();
@@ -957,16 +681,9 @@ pub fn playlist_references_segment(playlist: &str, segment_file: &str) -> bool {
     })
 }
 
-/// Whether `file_path` names a COMPLETE segment inside `session_dir` (R3e).
-///
-/// A `.ts` is servable only when:
-/// - the path resolves inside the session dir (the lexical guard), and
-/// - its tier playlist references it (the completion marker), and
-/// - the file is non-empty.
-///
-/// A guessed/future segment name (`segment_999.ts`), a segment still being
-/// written, and a `.ts` outside a tier dir all report `false` → 404, so a
-/// client can never receive a truncated segment.
+/// A `.ts` is servable only when it resolves inside the session dir, its tier
+/// playlist references it, and it is non-empty; otherwise 404, so a client never
+/// gets a truncated segment.
 pub async fn segment_is_complete(session_dir: &Path, file_path: &str) -> bool {
     let Some(resolved) = resolve_session_file_path(session_dir, file_path) else {
         return false;
@@ -978,8 +695,7 @@ pub async fn segment_is_complete(session_dir: &Path, file_path: &str) -> bool {
         return false;
     }
     let Some(tier_dir) = resolved.parent().filter(|p| *p != session_dir) else {
-        // A `.ts` at the session root is never a produced segment (ffmpeg
-        // writes them under a tier dir).
+        // ffmpeg writes segments under a tier dir, never at the session root.
         return false;
     };
     let playlist = match tokio::fs::read_to_string(tier_dir.join("playlist.m3u8")).await {
@@ -995,9 +711,7 @@ pub async fn segment_is_complete(session_dir: &Path, file_path: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Clean up session directories whose last access time is older than `ttl`.
-///
-/// Returns the number of directories removed.
+/// Remove session dirs older than `ttl`; returns how many.
 pub async fn cleanup_expired(cache_dir: &Path, ttl: Duration) -> Result<u64, HlsError> {
     let now = SystemTime::now();
     let cutoff = now.checked_sub(ttl).unwrap_or(UNIX_EPOCH);
@@ -1054,16 +768,9 @@ pub async fn cleanup_expired(cache_dir: &Path, ttl: Duration) -> Result<u64, Hls
     Ok(removed)
 }
 
-/// Touch a session directory (update its mtime) to signal activity.
-///
-/// Called on each segment/playlist request to keep the session alive.
-/// `cleanup_expired` keys off the **directory's** mtime, so this updates the
-/// directory itself rather than writing a marker file inside it.
-///
-/// Throttled: segment requests arrive every ~2–6 s per rendition, and the
-/// m3u8/segment writes already refresh the dir mtime during active playback.
-/// The stat-and-skip below turns the hottest serving path into a single stat
-/// between refreshes.
+/// Touch the dir mtime so cleanup sees activity. `cleanup_expired` keys off the
+/// DIRECTORY's mtime, and this is throttled to a stat-and-skip because segment
+/// requests arrive every 2–6s per rendition.
 pub async fn touch_session_dir(session_dir: &Path) -> Result<(), HlsError> {
     const TOUCH_INTERVAL: Duration = Duration::from_secs(15);
     if let Ok(meta) = tokio::fs::metadata(session_dir).await
@@ -1073,9 +780,8 @@ pub async fn touch_session_dir(session_dir: &Path) -> Result<(), HlsError> {
     {
         return Ok(());
     }
-    // Update the directory's mtime in place — one open + utimensat, no
-    // content write (the old marker-file write never changed the dir mtime
-    // after its first creation, so it was doing nothing for cleanup).
+    // Update the dir mtime in place — one open + utimensat, no content write (a
+    // marker file never changed the dir mtime).
     let now = SystemTime::now();
     let file = tokio::fs::File::open(session_dir).await.map_err(|e| {
         HlsError::IoError(format!(
@@ -1083,10 +789,8 @@ pub async fn touch_session_dir(session_dir: &Path) -> Result<(), HlsError> {
             session_dir.display()
         ))
     })?;
-    // `set_times` is a std-only API; `into_std` hands the open handle over
-    // for a single utimensat call (sub-microsecond, no content write). This
-    // is the carve-out for a trivial stateless syscall — no
-    // spawn_blocking wrapper is warranted for one utimensat.
+    // `set_times` is std-only; `into_std` hands the handle over for one utimensat. A
+    // single stateless syscall needs no spawn_blocking.
     file.into_std()
         .await
         .set_times(std::fs::FileTimes::new().set_modified(now))
@@ -1099,15 +803,8 @@ pub async fn touch_session_dir(session_dir: &Path) -> Result<(), HlsError> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Playable-content probe (ffprobe process helper)
-// ---------------------------------------------------------------------------
-
-/// The name of the first segment a tier playlist references through a REAL
-/// (positive-duration) `#EXTINF` entry — the filename is the first non-
-/// comment, non-empty line after the entry. `None` when the playlist holds
-/// no real segments (a dead anchor writes at most an `#EXTINF:0` junk entry,
-/// or nothing at all).
+/// The first segment referenced by a REAL (positive-`#EXTINF`) entry — a dead
+/// anchor writes at most an `#EXTINF:0` junk entry or nothing.
 fn first_positive_segment(playlist: &str) -> Option<String> {
     let lines: Vec<&str> = playlist.lines().collect();
     for (i, line) in lines.iter().enumerate() {
@@ -1134,20 +831,13 @@ fn first_positive_segment(playlist: &str) -> Option<String> {
     None
 }
 
-/// Whether a produced media segment actually carries video packets — ffprobe
-/// `-count_packets` over its video stream. A dead-zone tail session (anchor
-/// past the video's last frame) can write positive-`#EXTINF` segments that
-/// are AUDIO ONLY — an audio track running past the video end (observed: a
-/// ~19 s audio tail on Example Title S01E01, whose container duration outlives the
-/// video): the playlist says "content", but a client that never receives a
-/// video frame stalls at loading forever. `Some(true)` = real video packets;
-/// `Some(false)` = a video stream with zero packets, or no video stream at
-/// all; `None` = ffprobe itself failed to run — the caller decides the
-/// fallback.
+/// Whether the segment actually carries video packets (ffprobe `-count_packets`). A
+/// past-the-video anchor can write positive-`#EXTINF` audio-only segments: the
+/// playlist claims content but the client stalls waiting for a frame. `None` =
+/// ffprobe failed to run, and the caller decides.
 async fn segment_has_video(ffprobe: &Path, segment: &Path) -> Option<bool> {
-    // Bounded like the trickplay runner's `resolve_video_stream` probe — this
-    // runs inside the slot-holding anchor retry, so an unbounded subprocess
-    // would pin the single transcode slot on a stalled probe.
+    // Bounded because this runs inside the slot-holding anchor retry: a stalled probe
+    // would pin the single transcode slot.
     let output = match tokio::time::timeout(
         std::time::Duration::from_secs(15),
         tokio::process::Command::new(ffprobe)
@@ -1173,27 +863,18 @@ async fn segment_has_video(ffprobe: &Path, segment: &Path) -> Option<bool> {
         let Some(rest) = line.trim().strip_prefix("video,") else {
             continue;
         };
-        // `nb_read_packets` prints "N/A" when the mapped video stream holds
-        // zero packets (a dead anchor's empty video track) — both shapes mean
-        // no playable video.
+        // `nb_read_packets` prints "N/A" when the video stream has zero packets,
+        // i.e. no playable video.
         let packets = rest.trim().parse::<u64>().unwrap_or(0);
         return Some(packets > 0);
     }
     Some(false)
 }
 
-/// Whether any rendition of the session has produced a REAL, playable
-/// segment — a media playlist under a tier dir with a positive-`#EXTINF`
-/// entry whose segment actually carries video packets. The anchor retry keys
-/// on this: a dead anchor makes ffmpeg exit in ~0.2 s having written at most
-/// an `#EXTINF:0` junk segment (or nothing at all) — or, when an audio track
-/// outlives the video, positive-`#EXTINF` audio-only segments — and neither
-/// may look like a healthy completed tail.
-///
-/// ffprobe is injectable for tests. All tiers encode the same source, so the
-/// first segment that answers definitively decides; when every probe fails
-/// (ffprobe hiccup, a segment raced the flush) the playlist-only verdict
-/// stands, so a healthy session is never churned by a probe failure.
+/// Whether any rendition produced a REAL playable segment: a positive-`#EXTINF`
+/// entry whose segment carries video packets. A dead anchor writes junk or audio-only
+/// segments, and neither may pass as a finished tail. If every probe fails, the
+/// playlist-only verdict stands so a healthy session is not churned.
 async fn session_has_playable_content_with_ffprobe(session_dir: &Path, ffprobe: &Path) -> bool {
     let Ok(mut tiers) = tokio::fs::read_dir(session_dir).await else {
         return false;
@@ -1218,12 +899,10 @@ async fn session_has_playable_content_with_ffprobe(session_dir: &Path, ffprobe: 
             return has_video;
         }
     }
-    // Candidates existed but every probe failed — trust the playlist, as
-    // before the video check existed.
+    // Every probe failed: trust the playlist.
     true
 }
 
-/// [`session_has_playable_content_with_ffprobe`] with ffprobe from `PATH`.
 pub async fn session_has_playable_content(session_dir: &Path) -> bool {
     session_has_playable_content_with_ffprobe(session_dir, Path::new(crate::probe::FFPROBE)).await
 }
@@ -1279,10 +958,8 @@ mod tests {
         ]
     }
 
-    /// The lexical guard never panics and can never return a path outside the
-    /// session dir. A NUL-containing path is rejected outright; any `..`
-    /// component is rejected; an absolute tail (`//etc/passwd`) that would
-    /// replace the base via `Path::join` is rejected.
+    /// The guard never panics and never returns a path outside the session dir: NUL,
+    /// `..`, and absolute tails are rejected.
     #[test]
     fn session_file_paths_can_never_escape_the_session_dir() {
         let session_dir = Path::new("/cache/hls/6f1c9a3e-0000-4000-8000-000000000000");
@@ -1325,9 +1002,7 @@ mod tests {
         ]
     }
 
-    /// An accepted session id is always a single normal path component, so
-    /// joining it under the cache dir stays there — no `..`, separator or NUL
-    /// can ever be a valid id.
+    /// An accepted id is one normal path component, so joining it stays under the cache dir.
     #[test]
     fn accepted_session_ids_are_a_single_safe_component() {
         let cache_dir = Path::new("/cache/hls");
@@ -1363,8 +1038,8 @@ mod tests {
         .unwrap();
         assert!(segment_is_complete(&session, "720p/segment_000.ts").await);
 
-        // A guessed/future segment (on disk, not yet in the playlist) is not
-        // served — the R3e partial-segment guard.
+        // A segment on disk but not yet in the playlist is not served (the
+        // partial-segment guard).
         tokio::fs::write(tier.join("segment_001.ts"), b"partial")
             .await
             .unwrap();
@@ -1398,8 +1073,8 @@ mod tests {
 
     #[test]
     fn build_hls_command_marks_segments_temporary_until_closed() {
-        // R3e: the muxer renames a segment only after it is complete, so a
-        // guessed URL never observes a partial `.ts`.
+        // The muxer renames a segment only when complete, so a guessed URL never sees
+        // a partial `.ts`.
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
@@ -1437,8 +1112,7 @@ mod tests {
 
     #[test]
     fn encoder_preset_args_sets_fast_preset_for_software_encoders() {
-        // WI-7: libx264 and libx265 share the `-preset` vocabulary; libaom-av1
-        // uses `-cpu-used` instead (verified against ffmpeg 8/9).
+        // x264/x265 share `-preset`; libaom-av1 uses `-cpu-used` (verified on ffmpeg 8/9).
         assert_eq!(encoder_preset_args("libx264"), &["-preset:v", "veryfast"]);
         assert_eq!(encoder_preset_args("libx265"), &["-preset:v", "veryfast"]);
         assert_eq!(encoder_preset_args("libaom-av1"), &["-cpu-used:v", "8"]);
@@ -1475,13 +1149,11 @@ mod tests {
         assert!(tiers.is_empty());
     }
 
-    /// Issue 10: a source below the ladder floor gets a passthrough tier at
-    /// its own resolution instead of an empty ladder (which 422'd every SD
-    /// stream, e.g. a 720×404 FLV).
+    /// A source below the ladder floor gets a passthrough tier instead of an empty
+    /// ladder (which 422'd every SD stream).
     #[test]
     fn resolve_tiers_below_floor_returns_source_passthrough() {
-        // The production repro: 720×404 FLV episode — 404p is under the 480p
-        // floor, so the ladder is empty and a source tier takes over.
+        // Production repro: a 720×404 FLV is under the 480p floor, so the ladder is empty.
         let tiers = resolve_tiers(720, 404);
         assert_eq!(tiers.len(), 1, "exactly one passthrough tier expected");
         assert_eq!(tiers[0].name, "source");
@@ -1509,8 +1181,7 @@ mod tests {
 
     #[test]
     fn resolve_tiers_unknown_source_height_stays_empty() {
-        // No tech info → same NoActiveTiers behavior as before (nothing to
-        // encode against).
+        // No tech info: nothing to encode against.
         assert!(resolve_tiers(0, 0).is_empty());
     }
 
@@ -1540,8 +1211,7 @@ mod tests {
 
     #[test]
     fn rendition_ladder_bandwidth_is_monotonic() {
-        // Higher quality tiers must have higher bandwidth values
-        // so clients can make correct adaptation decisions.
+        // Higher tiers must carry higher bandwidth so ABR decisions work.
         for w in RENDITION_LADDER.windows(2) {
             assert!(
                 w[0].bandwidth > w[1].bandwidth,
@@ -1591,11 +1261,9 @@ mod tests {
         );
     }
 
-    /// Integration test: start an HLS transcode with real ffmpeg and verify
-    /// the expected output files are created. Skips if ffmpeg is not on PATH.
+    /// Starts a real ffmpeg transcode and checks the output files; skips without ffmpeg.
     #[tokio::test]
     async fn hls_transcode_produces_segments_and_master_playlist() {
-        // Check if ffmpeg is available.
         let has_ffmpeg = tokio::process::Command::new("ffmpeg")
             .arg("-version")
             .output()
@@ -1610,15 +1278,12 @@ mod tests {
             return;
         }
 
-        // Create a short test video using ffmpeg (1 second, test pattern).
         let tmp = tempfile::tempdir().expect("tempdir");
         let input = tmp.path().join("test_input.mp4");
         let output_dir = tmp.path().join("hls_output");
         tokio::fs::create_dir_all(&output_dir).await.unwrap();
 
-        // Generate a minimal test video (1280x720, 2 seconds) — a 720p
-        // source yields two active tiers, which is the path that exercises
-        // the per-variant audio mapping.
+        // One second of a 720p pattern: two active tiers, exercising per-variant audio.
         let gen_status = tokio::process::Command::new("ffmpeg")
             .args([
                 "-f",
@@ -1649,16 +1314,14 @@ mod tests {
             return;
         }
 
-        // Run HLS transcode with tiers capped at source height (720p source
-        // → 720p + 480p tiers).
+        // A 720p source yields 720p + 480p tiers.
         let tiers = active_tiers(720);
         assert!(
             tiers.len() >= 2,
             "a 720p source should produce at least two active tiers"
         );
 
-        // Convert the static ladder refs to owned tiers for the call — the
-        // `tiers` refs are still needed below for the variant-dir loop.
+        // Owned copies, since the refs are reused by the variant-dir loop below.
         let tier_owned: Vec<RenditionTier> = tiers.iter().map(|t| (**t).clone()).collect();
         let mut handle = start_hls_transcode(
             &input,
@@ -1672,7 +1335,6 @@ mod tests {
         .await
         .expect("HLS transcode should start");
 
-        // Wait for ffmpeg to finish.
         let status = handle.wait().await.expect("ffmpeg should finish");
         assert!(status.success(), "ffmpeg should exit successfully");
 
@@ -1696,10 +1358,8 @@ mod tests {
             "master playlist should reference variant streams"
         );
 
-        // Verify variant playlists and segments exist, each under its tier
-        // label dir. `-var_stream_map` names variants after `tier.name`, so
-        // ffmpeg's `%v` expands to 1080p/720p/480p — matching the dirs the
-        // code creates and what the player requests for a quality switch.
+        // `%v` expands to the tier label (not a numeric index), matching the dirs the
+        // code creates and the URLs the player requests.
         for tier in tiers {
             let vdir = output_dir.join(tier.name);
             let variant_pl = vdir.join("playlist.m3u8");
@@ -1734,10 +1394,8 @@ mod tests {
 
     #[tokio::test]
     async fn hls_transcode_passthrough_preserves_ac3_in_the_ladder() {
-        //  acceptance (ffmpeg-gated): an ac3 source through the
-        // passthrough mode must (a) transcode successfully — the muxer
-        // accepts the same audio input copied into every variant — and (b)
-        // produce variants whose CODECS + segments carry ac3, not AAC.
+        // ffmpeg-gated: ac3 passthrough must transcode and produce variants whose
+        // CODECS + segments carry ac3, not AAC.
         let has_ffmpeg = tokio::process::Command::new("ffmpeg")
             .arg("-version")
             .stdout(std::process::Stdio::null())
@@ -1811,8 +1469,7 @@ mod tests {
             "passthrough ladder must transcode cleanly"
         );
 
-        // The auto-generated master playlist reflects the REAL audio codec
-        // (hls.js uses CODECS for capability filtering).
+        // The master playlist reflects the real codec (hls.js uses CODECS for filtering).
         let master_contents = tokio::fs::read_to_string(output_dir.join("master.m3u8"))
             .await
             .expect("master");
@@ -1825,8 +1482,7 @@ mod tests {
             "master CODECS must not advertise AAC, got:\n{master_contents}"
         );
 
-        // The segments carry the original ac3 bitstream, not a 128k AAC
-        // downconvert.
+        // The segments carry the original ac3 bitstream, not 128k AAC.
         let probe_status = tokio::process::Command::new("ffprobe")
             .args([
                 "-v",
@@ -1872,11 +1528,8 @@ mod tests {
 
     #[test]
     fn build_hls_command_passthrough_copies_audio_per_variant() {
-        //  a whitelisted source audio codec (ac3/eac3) is
-        // stream-copied into EVERY variant — the TS muxer accepts the same
-        // input stream copied per variant (verified against ffmpeg 8/9), and
-        // the per-variant bitrate arg is meaningless for copy so it is
-        // omitted.
+        // A whitelisted source codec is copied into EVERY variant; the bitrate arg is
+        // meaningless for copy, so it is omitted.
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
@@ -1905,8 +1558,7 @@ mod tests {
 
     #[test]
     fn build_hls_command_reencode_keeps_the_aac_bitrate() {
-        // The non-passthrough path is unchanged: per-variant AAC encoder +
-        // 128k bitrate (the pre-WI-6 command shape).
+        // Non-passthrough keeps the per-variant AAC encoder + 128k bitrate.
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
@@ -1931,10 +1583,7 @@ mod tests {
 
     #[test]
     fn build_hls_command_caps_reencode_channels_at_6_for_atmos_sources() {
-        // Issue 20: ADTS (AAC-in-TS) can't carry >7 channel configurations —
-        // a 5.1.2/7.1.4 source (8ch) killed every ladder stage with
-        // "channelConfiguration > 7 is not supported in ADTS". The re-encode
-        // must downmix to 6ch (5.1) when the probe reports >6 channels.
+        // ADTS cannot carry >7 channels, so >6ch sources are downmixed to 5.1.
         let over_cap: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
@@ -1956,9 +1605,8 @@ mod tests {
             );
         }
 
-        // 5.1 (6ch) and stereo (2ch) sources pass through untouched — `-ac 6`
-        // on a smaller source would UP-mix, which is why the cap is
-        // data-driven.
+        // 5.1 and stereo pass untouched: `-ac 6` would UP-mix a smaller source, which
+        // is why the cap is data-driven.
         for channels in [Some(6), Some(2), None] {
             let args: Vec<String> = build_hls_command(
                 Path::new("/media/in.mkv"),
@@ -2001,13 +1649,8 @@ mod tests {
 
     #[test]
     fn build_hls_command_normalizes_6ch_reencode_to_standard_5_1() {
-        // Issue 21: ac3/eac3 decode to `5.1(side)` (SL/SR), which the native
-        // AAC encoder can't express as a standard ADTS channel config — it
-        // emits a PCE (channel_configuration=0) that hls.js can't parse,
-        // failing every segment with `CHUNK_DEMUXER_ERROR_APPEND_FAILED`
-        // (Dreamcatcher/1408: two loading states, then playback failed). A
-        // 6ch re-encode must carry `aformat=channel_layouts=5.1` — a pure
-        // reorder for 5.1(side), a no-op for standard 5.1.
+        // ac3/eac3 decode to 5.1(side), which AAC can only express as a PCE that
+        // hls.js cannot parse, so a 6ch re-encode normalises to standard 5.1.
         let six_ch: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
@@ -2056,9 +1699,8 @@ mod tests {
 
     #[test]
     fn vaapi_decodable_codec_set_covers_vaapi_sources_and_excludes_mpeg4() {
-        // Issue 19: the GPU ladder is only possible for VAAPI-decodable
-        // sources — mpeg4 ASP (`No support for codec mpeg4 profile 15`) can't
-        // feed `scale_vaapi` and must start on the CPU chain.
+        // The GPU ladder needs VAAPI-decodable sources; mpeg4 ASP cannot feed
+        // `scale_vaapi` and starts on the CPU chain.
         for codec in ["h264", "HEVC", "vp9", "av1", "mpeg2video", "vc1"] {
             assert!(
                 vaapi_decodable_codec(Some(codec)),
@@ -2075,12 +1717,8 @@ mod tests {
 
     #[test]
     fn resolve_session_encoder_drops_decode_hwaccel_for_av1_without_hw_decode() {
-        // Issue 19 follow-up (refined 2026-08-30): on a device that can't
-        // hw-decode AV1 (VCN-2), the CPU chain's `-hwaccel vaapi`
-        // auto-download decode does NOT fall back to dav1d — ffmpeg's vaapi
-        // AV1 decoder fails to init ("No support for codec av1 profile 0")
-        // and the session dies with zero frames. AV1 must decode in pure
-        // software (no decode hwaccel) while keeping the h264_vaapi encoder.
+        // On a device that cannot hw-decode AV1, `-hwaccel vaapi` does not fall back
+        // to dav1d and the session dies with zero frames, so AV1 must decode in software.
         use crate::hardware::{LadderEncoder, LadderEncoderMechanism, OutputCodec};
         let vaapi_h264 = LadderEncoder {
             codec: OutputCodec::H264,
@@ -2099,8 +1737,7 @@ mod tests {
             "capable device keeps the AV1 GPU ladder + hw decode"
         );
 
-        // Device CANNOT hw-decode AV1: CPU chain AND no decode hwaccel
-        // (pure dav1d) — the encoder itself stays h264_vaapi.
+        // No hw decode: CPU chain plus pure dav1d decode, encoder stays h264_vaapi.
         let enc = resolve_session_encoder(vaapi_h264.clone(), Some("av1"), false);
         assert!(
             !enc.uses_gpu_ladder(),
@@ -2130,11 +1767,8 @@ mod tests {
 
     #[test]
     fn session_fallbacks_use_dav1d_for_av1_cpu_chain() {
-        // Issue 19 follow-up (test-drive 6): the boot probe's synthetic clip
-        // surface-decodes even on VCN-2, but REAL AV1 files are refused by
-        // the vaapi decoder — so the CPU-chain fallback for AV1 must drop
-        // decode hwaccel (dav1d + h264_vaapi) or the session limps to pure
-        // software (libx264, no HW encoder).
+        // Real AV1 files are refused by the vaapi decoder (the boot probe's synthetic
+        // clip is not), so AV1's CPU chain must decode in dav1d.
         use crate::hardware::{LadderEncoder, LadderEncoderMechanism, OutputCodec};
         let vaapi_h264 = LadderEncoder {
             codec: OutputCodec::H264,
@@ -2211,8 +1845,8 @@ mod tests {
 
     #[test]
     fn build_hls_command_anchors_relative_dash_prefixed_input() {
-        // A library path starting with `-` must not be parsed as an ffmpeg
-        // option — the `./` anchor makes it an explicit input path.
+        // A path starting with `-` must not parse as an option; `./` anchors it as an
+        // input path.
         let args: Vec<String> = build_hls_command(
             Path::new("-media/movies/in.mkv"),
             Path::new("/cache/sess"),
@@ -2247,8 +1881,7 @@ mod tests {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
 
-        // `-ss` must appear before `-i` (fast input seek) and carry the
-        // requested start position.
+        // Fast input seek: `-ss` before `-i`.
         let ss_index = args.iter().position(|a| a == "-ss").expect("-ss present");
         assert_eq!(args[ss_index + 1], "4440.000");
         let i_index = args.iter().position(|a| a == "-i").expect("-i present");
@@ -2257,10 +1890,8 @@ mod tests {
 
     #[test]
     fn build_hls_command_forces_yuv420p_pixel_format() {
-        // Force 8-bit 4:2:0 on every video output — h264_nvenc requires it
-        // (its `CreateInputBuffer` fails `invalid param` on high-bit-depth /
-        // unusual source formats) and it keeps the libx264 fallback and every
-        // HLS player non-black.
+        // Force 8-bit 4:2:0 for NVENC (its `CreateInputBuffer` rejects high-bit-depth
+        // input), the libx264 fallback, and every HLS player.
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
@@ -2291,9 +1922,8 @@ mod tests {
                 + 1],
             "yuv420p"
         );
-        // Software libx264 keeps its x264-targeted GOP flags. The `v:` prefix
-        // is load-bearing: a bare numeric specifier would resolve to an audio
-        // stream (maps interleave video/audio) and ffmpeg would drop it.
+        // libx264 keeps its x264 GOP flags. The `v:` prefix matters: a bare index lands
+        // on an audio stream and is dropped.
         assert!(args.iter().any(|a| a == "-flags:v:0"), "libx264 gets +cgop");
         assert!(
             args.iter().any(|a| a == "-keyint_min:v:1"),
@@ -2303,10 +1933,8 @@ mod tests {
 
     #[test]
     fn build_hls_command_names_variants_after_tier_labels() {
-        // The `-var_stream_map` must name each variant after its tier so that
-        // ffmpeg's `%v` expands to `1080p`/`720p` (matching the code-created
-        // tier dirs). A numeric map (`v:0,a:0`) puts playlists in `0/1` and the
-        // player's 720p/480p quality switch 404s.
+        // Name each variant after its tier so `%v` expands to 1080p/720p; a numeric map
+        // puts playlists in 0/1 and quality switches 404.
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
@@ -2337,11 +1965,8 @@ mod tests {
 
     #[test]
     fn build_hls_command_omits_x264_only_flags_for_hardware_encoder() {
-        // `-keyint_min` and `-flags:+cgop` are x264-only and not part of the
-        // h264_nvenc option set — passing them makes NVENC's ValidateSettings
-        // reject the config (`CreateInputBuffer failed: invalid param (8)`),
-        // so the machinery that caused the init probe to pass while the real
-        // session fell back to software must never reach the NVENC path.
+        // x264-only flags: passing them makes NVENC reject its config, which is why the
+        // init probe passes while the real session falls back.
         let enc = crate::hardware::LadderEncoder {
             codec: crate::hardware::OutputCodec::H264,
             mechanism: crate::hardware::LadderEncoderMechanism::Nvenc,
@@ -2390,9 +2015,7 @@ mod tests {
 
     #[test]
     fn build_hls_command_uses_x265_preset_and_gop_flags() {
-        // WI-7: libx265 shares libx264's preset + GOP vocabulary (verified
-        // against ffmpeg 8/9) — `-preset:v veryfast`, `-keyint_min`, and
-        // closed GOPs must all be present for the software HEVC ladder.
+        // libx265 shares x264's preset + GOP vocabulary (verified on ffmpeg 8/9).
         let enc = crate::hardware::LadderEncoder {
             codec: crate::hardware::OutputCodec::Hevc,
             mechanism: crate::hardware::LadderEncoderMechanism::Software,
@@ -2433,10 +2056,8 @@ mod tests {
 
     #[test]
     fn build_hls_command_uses_av1_cpu_used_without_x264_gop_flags() {
-        // WI-7: libaom-av1 has no `-preset` or `-keyint_min`/`-flags:+cgop`
-        // vocabulary (verified against ffmpeg 8/9 — it ignores unknown
-        // options, so we must NOT emit them) — it gets `-cpu-used:v 8` and
-        // the generic `-g` only.
+        // libaom-av1 ignores unknown options, so it gets only `-cpu-used:v 8` and the
+        // generic `-g`.
         let enc = crate::hardware::LadderEncoder {
             codec: crate::hardware::OutputCodec::Av1,
             mechanism: crate::hardware::LadderEncoderMechanism::Software,
@@ -2492,9 +2113,8 @@ mod tests {
 
     #[test]
     fn build_hls_command_places_vaapi_device_before_input_and_uploads() {
-        // h264_vaapi only consumes VAAPI hardware surfaces, so the device
-        // flag must precede `-i` (device init) and the ladder's CPU-side
-        // frames must be uploaded via `format=nv12,hwupload` in the graph.
+        // h264_vaapi consumes only VAAPI surfaces, so the device flag precedes `-i` and
+        // frames are uploaded via `format=nv12,hwupload`.
         let enc = crate::hardware::LadderEncoder {
             codec: crate::hardware::OutputCodec::H264,
             mechanism: crate::hardware::LadderEncoderMechanism::Vaapi,
@@ -2534,21 +2154,18 @@ mod tests {
             "-vaapi_device",
             "device path is paired with -vaapi_device"
         );
-        // No `-pix_fmt` is emitted for VAAPI (the graph's hwupload owns the
-        // format; a separate -pix_fmt would fight it).
+        // No `-pix_fmt` for VAAPI: the graph's hwupload owns the format.
         assert!(
             !args.iter().any(|a| a.starts_with("-pix_fmt")),
             "VAAPI must not emit per-output -pix_fmt"
         );
-        // The CPU->GPU upload suffix is applied by the tier-chain builder
-        // (start_hls_transcode) via `LadderEncoder::filter_suffix`; that wiring
-        // is pinned separately in hardware.rs.
+        // The upload suffix is applied by `tier_filter_chain`; the wiring is pinned in
+        // hardware.rs.
     }
 
     #[test]
     fn tier_filter_chain_full_gpu_ladder_uses_scale_vaapi_without_upload() {
-        // Fix F: the GPU ladder's per-tier chain is `scale_vaapi` (no CPU
-        // scale/pad/format, no hwupload) — frames never leave the GPU.
+        // GPU ladder chain is `scale_vaapi` only — frames never leave the GPU.
         let enc = crate::hardware::LadderEncoder {
             codec: crate::hardware::OutputCodec::H264,
             mechanism: crate::hardware::LadderEncoderMechanism::Vaapi,
@@ -2580,8 +2197,7 @@ mod tests {
 
     #[test]
     fn build_hls_command_full_gpu_ladder_emits_vaapi_output_before_input() {
-        // Fix F: the full-GPU ladder adds `-hwaccel_output_format vaapi`
-        // before `-i` so decoded frames stay on the GPU.
+        // The GPU ladder keeps decoded frames on the GPU.
         let enc = crate::hardware::LadderEncoder {
             codec: crate::hardware::OutputCodec::H264,
             mechanism: crate::hardware::LadderEncoderMechanism::Vaapi,
@@ -2635,9 +2251,7 @@ mod tests {
 
     #[test]
     fn build_hls_command_emits_hwaccel_decode_before_input_for_hardware() {
-        //  a hardware encoder also decodes the source on the GPU —
-        // `-hwaccel <mech>` must precede `-i` (decode flags are global/input
-        // options), before the device-init flags.
+        // `-hwaccel` must precede `-i` (input option), before the device-init flags.
         let enc = crate::hardware::LadderEncoder {
             codec: crate::hardware::OutputCodec::H264,
             mechanism: crate::hardware::LadderEncoderMechanism::Vaapi,
@@ -2697,8 +2311,7 @@ mod tests {
             "software encode must not emit -hwaccel"
         );
 
-        // Hardware encoder whose startup decode probe FAILED (decode_hw=false):
-        // keep the encoder, drop the decode flag.
+        // Probe failed: keep the encoder, drop the decode flag.
         let probe_failed = crate::hardware::LadderEncoder {
             codec: crate::hardware::OutputCodec::H264,
             mechanism: crate::hardware::LadderEncoderMechanism::Vaapi,
@@ -2731,9 +2344,7 @@ mod tests {
         );
     }
 
-    /// Generate a short h264+aac test input. Returns `None` when ffmpeg is
-    /// absent or generation fails (test skipped, same policy as the
-    /// integration test above).
+    /// Generate a short h264+aac input; `None` skips the test when ffmpeg is absent.
     async fn generate_test_input(
         tmp: &std::path::Path,
         seconds: u32,
@@ -2777,12 +2388,9 @@ mod tests {
 
     #[test]
     fn should_fallback_on_fast_exit_only_for_non_zero_exits() {
-        // The ladder cascade runs ONLY on a non-zero fast exit (a genuine
-        // startup failure). A CLEAN exit — master written (a completed
-        // tail-anchored session) or not (the dead-anchor shape: nothing to
-        // encode) — stays on its stage: cascading it would respawn every
-        // fallback at the same dead anchor and strand the session on software
-        // once the anchor backs off into real content.
+        // The ladder cascades ONLY on a non-zero fast exit. A clean exit, with or
+        // without a master, is an anchor property: cascading strands the session on
+        // software.
         assert!(!should_fallback_on_fast_exit(true));
         assert!(should_fallback_on_fast_exit(false));
     }
@@ -2798,11 +2406,8 @@ mod tests {
         tokio::fs::create_dir_all(&output_dir).await.unwrap();
         let tiers = active_tiers(480);
 
-        // An encoder that exists nowhere deterministically fails at startup
-        // on every machine — the same shape as a container whose NVENC is
-        // listed but unusable.
-        // A nonexistent encoder name fails fast at spawn, exercising the
-        // early-exit fallback path.
+        // A nonexistent encoder fails at spawn on every machine, exercising the
+        // early-exit fallback.
         let broken = crate::hardware::LadderEncoder {
             codec: crate::hardware::OutputCodec::H264,
             mechanism: crate::hardware::LadderEncoderMechanism::Software,
@@ -2842,8 +2447,7 @@ mod tests {
             "the failed transcode must have exited non-zero"
         );
 
-        // The failure reason is captured and surfaced — this is the
-        // diagnostic that makes a broken hardware encoder debuggable.
+        // The captured stderr is what makes a broken hardware encoder debuggable.
         let stderr = handle.stderr_tail_settled(Duration::from_secs(2)).await;
         assert!(
             stderr.to_lowercase().contains("no-such-encoder"),
@@ -2851,8 +2455,7 @@ mod tests {
         );
     }
 
-    /// R1: session teardown stops the producer with a bounded SIGTERM →
-    /// SIGKILL and reaps it, instead of leaving the child to `kill_on_drop`.
+    /// Teardown stops the producer with a bounded SIGTERM → SIGKILL and reaps it.
     #[tokio::test]
     async fn terminate_stops_and_reaps_the_hls_producer() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -2885,9 +2488,8 @@ mod tests {
         assert_ne!(rc, 0, "the producer must be reaped, not left as a zombie");
     }
 
-    /// The fast path: once the master playlist exists, a still-running
-    /// transcode is healthy and must be returned immediately instead of
-    /// waiting out the whole startup grace (the 4 s per-session latency).
+    /// Once the master exists, a running transcode is healthy and returns immediately
+    /// instead of waiting out the grace.
     #[tokio::test]
     async fn wait_for_startup_returns_ready_as_soon_as_the_master_lands() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -2925,9 +2527,8 @@ mod tests {
         drop(handle);
     }
 
-    /// Alive but slow: no master, no exit → the grace elapses and the caller
-    /// falls through to its bounded manifest wait instead of cascading a
-    /// fallback for a process that is still running.
+    /// Alive but slow: no master and no exit, so the grace elapses and the caller falls
+    /// through to its manifest wait.
     #[tokio::test]
     async fn wait_for_startup_reports_running_after_the_grace() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -2976,10 +2577,8 @@ mod tests {
             return;
         }
 
-        // A real-time-paced lavfi transcode runs for its full duration: unlike
-        // a file transcode it cannot outpace the wall clock, so it is still
-        // running when the grace expires on any hardware — deterministic where
-        // a short file could encode in milliseconds on a fast machine.
+        // A real-time lavfi transcode cannot outpace the wall clock, so it is still
+        // running when the grace expires on any hardware.
         let child = tokio::process::Command::new("ffmpeg")
             .args([
                 "-hide_banner",
@@ -3024,8 +2623,8 @@ mod tests {
 
     #[test]
     fn first_positive_segment_parses_the_referenced_file_only_for_real_extinf() {
-        // Junk (`#EXTINF:0`) and discontinuity/comment lines between the
-        // entry and its filename must not confuse the parser.
+        // Junk and comment lines between an entry and its filename must not confuse the
+        // parser.
         assert_eq!(
             first_positive_segment("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:0.000000,\nseg_000.ts\n"),
             None,
@@ -3044,10 +2643,8 @@ mod tests {
 
     #[tokio::test]
     async fn session_has_playable_content_distinguishes_real_segments_from_dead_anchor_junk() {
-        // A dead anchor (past the video's last frame) yields at most an
-        // `#EXTINF:0` junk segment (or nothing); a real session's playlist
-        // carries positive `#EXTINF` durations. The anchor-retry loop keys on
-        // this distinction.
+        // A dead anchor yields at most an `#EXTINF:0` junk segment; a real session has
+        // positive durations.
         let tmp = tempfile::tempdir().expect("tempdir");
         let tier = tmp.path().join("1080p");
         std::fs::create_dir_all(&tier).unwrap();
@@ -3066,9 +2663,8 @@ mod tests {
             "EXTINF:0 is not content"
         );
 
-        // A real positive-EXTINF playlist with no probing failure (the segment
-        // file is absent, so the probe fails and the playlist verdict stands)
-        // → content.
+        // Positive EXTINF with no probe result (the segment is absent) → the playlist
+        // verdict stands.
         std::fs::write(
             tier.join("playlist.m3u8"),
             "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:6.000000,\nseg_001.ts\n",
@@ -3076,8 +2672,7 @@ mod tests {
         .unwrap();
         assert!(session_has_playable_content(tmp.path()).await);
 
-        // The master playlist at the session root is never mistaken for a tier
-        // playlist (it holds no EXTINF lines).
+        // The root master playlist has no EXTINF and is never a tier playlist.
         std::fs::write(
             tmp.path().join("master.m3u8"),
             "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100,RESOLUTION=1920x1080\n1080p/playlist.m3u8\n",
@@ -3086,9 +2681,8 @@ mod tests {
         assert!(session_has_playable_content(tmp.path()).await);
     }
 
-    /// Writes a session dir whose 1080p tier playlist references a real
-    /// (positive-EXTINF) `seg_000.ts` — the audio-only/video probes below
-    /// decide whether that segment counts as playable.
+    /// A session whose 1080p playlist references a positive-EXTINF `seg_000.ts`; the
+    /// probes decide if it is playable.
     fn write_positive_session(session: &Path) {
         let tier = session.join("1080p");
         std::fs::create_dir_all(&tier).unwrap();
@@ -3101,12 +2695,9 @@ mod tests {
 
     #[tokio::test]
     async fn session_has_playable_content_rejects_a_positive_extinf_audio_only_tail() {
-        // The Example Title-style dead zone: the anchor sits past the video's last
-        // frame but the audio track survives, so ffmpeg writes positive-
-        // EXTINF segments that are AUDIO ONLY. The playlist says "content" —
-        // a client handed such a session never receives a video frame and
-        // stalls at loading. The video probe must reject it so the anchor
-        // backs off into real video.
+        // The dead zone: audio outlives the video, so ffmpeg writes positive-EXTINF
+        // audio-only segments. The playlist claims content, but a client would stall
+        // without video, so the probe must reject it.
         let tmp = tempfile::tempdir().expect("tempdir");
         write_positive_session(tmp.path());
         let fake = crate::test_support::write_fake_ffprobe(tmp.path(), "echo 'audio,48'");
@@ -3129,9 +2720,8 @@ mod tests {
 
     #[tokio::test]
     async fn session_has_playable_content_accepts_a_mapped_but_empty_video_stream() {
-        // Some ffmpeg builds write the mapped video stream's headers even
-        // when the dead anchor produced zero video packets (`nb_read_packets`
-        // prints N/A) — the empty stream must not count as playable.
+        // Some builds write video headers with zero packets (N/A), which still means no
+        // playable video.
         let tmp = tempfile::tempdir().expect("tempdir");
         write_positive_session(tmp.path());
         let fake = crate::test_support::write_fake_ffprobe(
@@ -3143,8 +2733,8 @@ mod tests {
 
     #[tokio::test]
     async fn session_has_playable_content_falls_back_to_the_playlist_when_probing_fails() {
-        // ffprobe unavailable/hiccup: a healthy session must not be churned by
-        // the retry — the pre-probe (positive-EXTINF) verdict stands.
+        // Probe unavailable: the pre-probe playlist verdict stands, so a healthy session
+        // is not churned.
         let tmp = tempfile::tempdir().expect("tempdir");
         write_positive_session(tmp.path());
         let fake = crate::test_support::write_fake_ffprobe(tmp.path(), "exit 1");

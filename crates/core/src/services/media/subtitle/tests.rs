@@ -56,7 +56,6 @@ async fn insert_movie(ctx: &TestContext, suffix: &str) -> ItemId {
     .id
 }
 
-/// Insert an item whose path points at a real file in a temp media dir.
 async fn insert_movie_with_dir(ctx: &TestContext, media_dir: &Path, filename: &str) -> ItemId {
     let path = media_dir.join(filename);
     std::fs::write(&path, b"dummy media").expect("write dummy media file");
@@ -240,10 +239,9 @@ async fn list_is_idempotent_and_does_not_rediscover() {
 
 #[tokio::test]
 async fn concurrent_list_calls_run_discovery_once() {
-    // Regression test for the check-then-act race in `list`: without the
-    // per-item discovery lock, N concurrent first requests would all see
-    // "no rows" and each spawn ffprobe. The delayed discovery widens the
-    // race window so the lock is genuinely contended.
+    // Without the per-item discovery lock, N concurrent first requests would all
+    // see "no rows" and each spawn ffprobe. The delayed discovery widens the race
+    // window so the lock is genuinely contended.
     let ctx = setup().await;
     let runner = RecordingSubtitleRunner::with_delayed_discovery(
         vec![ProbedSubtitleStream {
@@ -737,10 +735,8 @@ async fn serve_rejects_missing_item() {
     assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
 }
 
-/// Episodes search on their **show anchor** (show title/year + season/episode
-/// + the show's remote ids), never the bare episode title — that starved
-/// provider results (a "Example Title S02E05" search was being sent as
-/// the episode title "Children of the Forrest 2014").
+/// Episodes search on their show anchor (title/year, season/episode, show ids),
+/// never the bare episode title — that starved provider results.
 #[tokio::test]
 async fn search_uses_the_show_anchor_for_episodes() {
     use mariner_db::models::media_metadata::NewMediaMetadata;
@@ -832,8 +828,7 @@ async fn search_uses_the_show_anchor_for_episodes() {
     let gateway = SubtitleGateway::new().with_providers(vec![provider.clone()]);
     let service = service_with(&ctx, Arc::new(StubSubtitleRunner)).with_gateway(gateway);
 
-    // The recording provider always reports NotFound, so the walk errors —
-    // what matters is the query it captured.
+    // The provider always reports NotFound; what matters is the captured query.
     let _ = service.search(item, None, None).await;
     let query = provider.last_query().expect("query recorded");
     assert_eq!(query.title.as_deref(), Some("Example Title"));
@@ -843,8 +838,8 @@ async fn search_uses_the_show_anchor_for_episodes() {
     assert_eq!(query.tmdb_id.as_deref(), Some("48891"));
 }
 
-/// `materialize_for_burn` returns a sidecar path directly, extracts an embedded
-/// text track to a cached native file, and rejects bitmap tracks.
+/// A sidecar path is returned directly, an embedded text track is extracted to a
+/// cached native file, and a bitmap track is rejected.
 #[tokio::test]
 async fn materialize_for_burn_sidecar_embedded_and_bitmap() {
     let ctx = setup().await;
@@ -943,8 +938,7 @@ async fn materialize_for_burn_sidecar_embedded_and_bitmap() {
     assert!(matches!(err, SubtitleServiceError::UnsupportedFormat(_)));
 }
 
-/// A standard user with no grant on the item's library cannot list its tracks
-/// (same 404 surface as a missing item).
+/// Same 404 surface as a missing item.
 #[tokio::test]
 async fn list_rejects_ungranted_standard_user() {
     let ctx = setup().await;
@@ -958,7 +952,6 @@ async fn list_rejects_ungranted_standard_user() {
     assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
 }
 
-/// A standard user with no grant cannot serve a track by id (404, not 403).
 #[tokio::test]
 async fn serve_rejects_ungranted_standard_user() {
     let ctx = setup().await;
@@ -972,7 +965,6 @@ async fn serve_rejects_ungranted_standard_user() {
     assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
 }
 
-/// A standard user with no grant cannot search providers for the item.
 #[tokio::test]
 async fn search_rejects_ungranted_standard_user() {
     use mariner_providers::subtitles::{RecordingSubtitleProvider, SubtitleGateway};
@@ -989,7 +981,6 @@ async fn search_rejects_ungranted_standard_user() {
     assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
 }
 
-/// Deleting a provider-downloaded track removes both the row and its file.
 #[tokio::test]
 async fn delete_removes_a_downloaded_track_and_its_file() {
     let ctx = setup().await;
@@ -1039,8 +1030,7 @@ async fn delete_removes_a_downloaded_track_and_its_file() {
     assert!(!file.exists(), "cached downloaded file removed");
 }
 
-/// Embedded/sidecar tracks are owned by the probe/scanner and are not
-/// deletable through the subtitle API.
+/// Embedded/sidecar tracks belong to the probe/scanner and are not deletable here.
 #[tokio::test]
 async fn delete_rejects_non_downloaded_track() {
     let ctx = setup().await;

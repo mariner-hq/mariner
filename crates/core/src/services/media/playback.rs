@@ -1,9 +1,4 @@
-//! Playback service — where a user left off.
-//!
-//! One business capability: record resume positions, surface continue-watching,
-//! and resolve TV "next up". Streaming tasks call
-//! [`PlaybackService::update_position`] from the player, and read
-//! [`PlaybackService::get_state`] before starting a stream.
+//! Playback resume: recorded positions, continue-watching, and TV "next up".
 
 use crate::parental::ContentRestriction;
 use crate::services::ServiceError;
@@ -18,66 +13,50 @@ use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 
-/// A position update at or above this fraction of the item's duration marks
-/// it `completed` — mirrors the industry-standard credits-skipping convention
-/// rather than requiring 100%.
+/// A position at or above this fraction counts as completed — the usual
+/// credits-skipping convention, not 100%.
 pub const COMPLETION_THRESHOLD: f64 = 0.95;
 
-/// A position update below this fraction of the item's duration creates no
-/// resume row at all — prevents accidental brief opens from cluttering
-/// continue-watching.
+/// Below this fraction of the duration no resume row is created, so a brief
+/// accidental open never clutters continue-watching.
 pub const IGNORE_FLOOR: f64 = 0.05;
 
-/// Outcome of a position update.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PositionUpdate {
-    /// The update was below the ignore floor — no row was created and any
-    /// existing row was left untouched.
+    /// Below the ignore floor: nothing was written, an existing row is untouched.
     BelowFloor,
-    /// The row was upserted, in-progress or flipped to completed.
     Saved(PlaybackState),
 }
 
-/// The up-next rail's card cap, applied after the grant filter — the repository
-/// fetches a wider window ([`playback_state::UP_NEXT_SCAN`]) so revoked grants
-/// can't crowd out shows the viewer can still watch.
+/// Cards shown on the up-next rail. The repository fetches a wider window
+/// ([`playback_state::UP_NEXT_SCAN`]) so revoked grants can't crowd out shows.
 pub const UP_NEXT_LIMIT: usize = 12;
 
-/// One "up next" recommendation: the episode to play next for a show the
-/// viewer has finished at least one episode of. Carries the id, not a loaded
-/// item — the home feed enriches every rail in one pass.
+/// The episode to play next for a show with at least one finished episode.
+/// Carries an id, not a loaded item — the home feed enriches every rail once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpNextRecommendation {
-    /// The episode to play next.
     pub item_id: ItemId,
-    /// The show's title — the card's `Show · S2E5` context line.
     pub show_title: String,
-    /// The recommended episode's season number.
     pub season_number: i64,
 }
 
-/// Per-session start options (: a cohesive parameter object instead
-/// of a growing argument list — mirroring [`crate::services::HlsSessionOptions`]).
+/// Start options for a stream session.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlaybackSessionOptions {
-    /// Where playback starts — a resume/seek session starts its row there
-    /// instead of 0.
+    /// Where playback starts; a resume/seek session records this instead of 0.
     pub position_seconds: f64,
-    /// The item's probed duration — authoritative for completion.
+    /// The probed duration — authoritative for the completion threshold.
     pub duration_seconds: f64,
 }
 
-/// Playback resume capability: positions, continue-watching, and TV
-/// "next up".
 #[derive(Clone)]
 pub struct PlaybackService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
-    /// Recent `start_session` mints, keyed (user, item) — the dedup window
-    /// for repeated stream GETs (sonic M7): a seek re-requests the same URL
-    /// with a new Range, and re-upserting the row per GET would serialize a
-    /// write through the WriteActor and re-publish `StreamStarted` per seek.
-    /// Bounded by [`MAX_MINT_ENTRIES`]; entries are ~100 B each.
+    /// Recent `start_session` mints keyed (user, item). Deduping repeated
+    /// stream GETs keeps a seek from serializing a WriteActor write and
+    /// re-publishing `StreamStarted`; bounded by [`MAX_MINT_ENTRIES`].
     recent_mints: RecentMints,
 }
 
@@ -88,14 +67,12 @@ type RecentMints = std::sync::Arc<
 
 /// How long a `start_session` mint dedups repeated GETs for the same item.
 const MINT_DEDUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
-/// A minted position counts as "moved" (a real seek worth writing) when it
-/// differs from the previous mint by more than this.
+/// A mint differing from the previous one by more than this counts as a seek.
 const MINT_POSITION_EPSILON: f64 = 10.0;
-/// Upper bound on the dedup map — prune stale entries past this.
+/// Upper bound on the dedup map; stale entries are pruned past this.
 const MAX_MINT_ENTRIES: usize = 512;
 
 impl PlaybackService {
-    /// Create a playback service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -106,7 +83,6 @@ impl PlaybackService {
         }
     }
 
-    /// Attach a WriteActor handle.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
@@ -118,10 +94,8 @@ impl PlaybackService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    ///  grant + parental gate for an item, mirroring every other
-    /// content surface (browse/stream/subtitle/download): an ungranted or
-    /// restricted item reports as not found so the caller never learns it
-    /// exists. Returns the item so callers reuse the fetch.
+    /// Grant and parental gate: an ungranted or restricted item reports as not
+    /// found, so the caller never learns it exists. Returns the fetched item.
     async fn item_for_user(
         &self,
         user_id: &UserId,
@@ -137,29 +111,15 @@ impl PlaybackService {
         Ok(item)
     }
 
-    /// Record a playback position for a (user, item) pair.
+    /// Record a playback position for a (user, item) pair, upserting the single
+    /// row for that pair. Callers report periodically and on pause/stop, never
+    /// per frame.
     ///
-    /// Applies the ignore floor and completion threshold against the item's
-    /// **probed** duration (from `technical_info`) when one exists — the
-    /// player-sent duration is only a fallback. This matters for lazy HLS
-    /// streams, whose media-element duration grows with the transcode window;
-    /// trusting the client value would mark a 30s-in position of a 2h movie
-    /// as 95% complete.
-    ///
-    /// - `position < 5%` of duration → [`PositionUpdate::BelowFloor`]; an
-    ///   existing row is left untouched.
-    /// - `position >= 95%` of duration → row saved with `completed = true`
-    ///   (the item then drops out of continue-watching).
-    /// - otherwise → row saved in-progress.
-    ///
-    /// One row per (user, item) pair — repeated calls upsert, they never
-    /// append. Intended to be called periodically (e.g. every 10s) and on
-    /// pause/stop, not on every frame.
-    ///
-    /// Rejects a non-positive duration or a negative position (client errors)
-    /// before any write. A `restriction` reports restricted items as not
-    /// found; `is_admin`/the library grant gate ungranted items the same way
-    ///
+    /// Thresholds use the probed duration when one exists: a lazy HLS player
+    /// reports only its growing transcode window, and trusting it would mark a
+    /// 30s-in position of a 2h movie as 95% complete. Invalid values (non-finite
+    /// or non-positive duration, negative position) are rejected before any
+    /// write, and ungranted or restricted items report as not found.
     pub async fn update_position(
         &self,
         user_id: UserId,
@@ -172,9 +132,8 @@ impl PlaybackService {
         self.item_for_user(&user_id, is_admin, &media_item_id, restriction)
             .await?;
 
-        // The authoritative duration is the probed one; the client value is a
-        // fallback for unprobed items. Clamp the position to it so a
-        // stale/over-optimistic client can never write position > duration.
+        // Prefer the probed duration and clamp the position to it, so a stale
+        // client can never write position > duration.
         let probed_duration =
             technical_info::find_optional_by_media_item_id(&self.pool, media_item_id.clone())
                 .await?
@@ -218,9 +177,7 @@ impl PlaybackService {
         )
         .await?;
 
-        // Debug, not info: players call this periodically (e.g. every 10s),
-        // so info would drown the log for active sessions. The per-request
-        // trace span and the StreamStarted event cover the info-level view.
+        // Debug, not info: players call this every ~10s and would drown the log.
         tracing::debug!(
             user_id = %user_id,
             item_id = %media_item_id,
@@ -233,12 +190,8 @@ impl PlaybackService {
         Ok(PositionUpdate::Saved(state))
     }
 
-    /// Fetch the saved resume state for a (user, item) pair, if any.
-    ///
-    /// Streaming tasks call this before playback to tell the player where to
-    /// resume. A `restriction` reports restricted items as not found;
-    /// `is_admin`/the library grant gate ungranted items the same way
-    ///
+    /// The saved resume state for a (user, item) pair, if any. Streaming tasks
+    /// call this before playback to tell the player where to resume.
     pub async fn get_state(
         &self,
         user_id: UserId,
@@ -251,18 +204,11 @@ impl PlaybackService {
         Ok(playback_state::find_by_user_and_item(&self.pool, user_id, media_item_id).await?)
     }
 
-    /// Create or reset a playback session when streaming starts.
+    /// Create or reset the playback row when streaming starts.
     ///
-    /// Unlike [`update_position`](Self::update_position), this bypasses the
-    /// [`IGNORE_FLOOR`] — the streaming endpoint must create a session row
-    /// even at position=0 so the player's subsequent `update_position` calls
-    /// find an existing row to update. `position_seconds` is where playback
-    /// starts (a resume/seek session starts its row there instead of 0).
-    ///
-    /// Repeated calls reset the position (upsert on the (user, item) pair;
-    /// `created_at` is preserved from the first call). A `restriction`
-    /// reports restricted items as not found; `is_admin`/the library grant
-    /// gate ungranted items the same way.
+    /// Unlike [`update_position`](Self::update_position) this bypasses
+    /// [`IGNORE_FLOOR`], so the player's later saves always find a row even at
+    /// position 0. Repeated calls reset the position but keep `created_at`.
     pub async fn start_session(
         &self,
         user_id: UserId,
@@ -274,12 +220,8 @@ impl PlaybackService {
         self.item_for_user(&user_id, is_admin, &media_item_id, restriction)
             .await?;
 
-        // Dedup repeated stream GETs: within the window, a GET whose position
-        // hasn't moved meaningfully returns the existing row without a write
-        // (the initial GET mints; the player's 10 s position saves keep the
-        // row fresh). A position that moved (real seek / anchored resume)
-        // still writes through. The map is bounded; stale entries are pruned
-        // on insert past [`MAX_MINT_ENTRIES`].
+        // Dedup repeated stream GETs: a fresh mint whose position hasn't moved
+        // returns the existing row without a write; a real seek still writes.
         let key = (user_id.clone(), media_item_id.clone());
         let dedup_hit = {
             let recent = self.recent_mints.lock().await;
@@ -294,10 +236,8 @@ impl PlaybackService {
             }
         };
         if dedup_hit {
-            // A minted row exists for a fresh, unmoved GET — return it without
-            // re-serializing a write (the map lock is released before the DB
-            // read). If the row somehow vanished (a raced/failed upsert),
-            // fall through and mint.
+            // The map lock is released before this read. If the row somehow
+            // vanished (raced or failed upsert), fall through and mint.
             if let Some(state) = playback_state::find_by_user_and_item(
                 &self.pool,
                 user_id.clone(),
@@ -314,8 +254,7 @@ impl PlaybackService {
                 recent.retain(|_, (at, _)| at.elapsed() < MINT_DEDUP_WINDOW);
             }
             recent.insert(key, (std::time::Instant::now(), options.position_seconds));
-            // Exact cap: a burst of fresh mints can pass the retain — evict
-            // the oldest entry to keep the map at MAX.
+            // A burst of fresh mints can pass the retain — evict the oldest.
             if recent.len() > MAX_MINT_ENTRIES
                 && let Some(oldest) = recent
                     .iter()
@@ -343,13 +282,9 @@ impl PlaybackService {
         Ok(state)
     }
 
-    /// Continue-watching: in-progress rows with a position at or above the
-    /// 5% ignore floor, most recently updated first.
-    ///
-    /// Completed rows are excluded — they live on the "next up" surface
-    /// instead, which is distinct. `restriction` excludes restricted items at
-    /// the query layer; `is_admin`/the library grant filter out rows for
-    /// libraries the user is no longer granted.
+    /// Continue-watching: in-progress rows above the ignore floor, most
+    /// recently updated first. Completed rows are excluded (they belong to
+    /// up-next), and non-admins only see libraries still granted to them.
     pub async fn continue_watching(
         &self,
         user_id: UserId,
@@ -366,8 +301,7 @@ impl PlaybackService {
         if is_admin {
             return Ok(states);
         }
-        // A row can outlive its grant (revoked library, or written before the
-        // grant gate existed) — never surface it. Filter to granted libraries.
+        // A row can outlive its grant (revoked library) — never surface it.
         let granted = access::granted_library_ids(&self.pool, &user_id).await?;
         let ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id.clone()).collect();
         let allowed: HashSet<ItemId> = media_item::find_by_ids(&self.pool, &ids)
@@ -382,13 +316,10 @@ impl PlaybackService {
             .collect())
     }
 
-    /// Up next: one recommendation per show the viewer has finished at least
-    /// one episode of — the first present, not-already-in-progress episode
-    /// after the furthest finished one, most recently progressed show first.
-    ///
-    /// The sequence walk and the restriction filter live in the repository read;
-    /// this adds the non-admin grant filter (as [`PlaybackService::continue_watching`]
-    /// does) and the rail's card cap.
+    /// One recommendation per show with a finished episode: the first present,
+    /// not-already-in-progress episode after the furthest finished one, most
+    /// recently progressed show first. The sequence walk happens in the
+    /// repository read; this adds the grant filter and the rail's card cap.
     pub async fn up_next(
         &self,
         user_id: UserId,
@@ -424,19 +355,11 @@ impl PlaybackService {
             .collect())
     }
 
-    /// Resolve the "next up" episode after a completed episode.
-    ///
-    /// TV only: the next episode in the same season, falling back to the
-    /// first episode of the next season. Returns `None` for non-episodes
-    /// (movies/music) and when the episode is the last of its show.
-    ///
-    /// Playback completion is the caller's trigger — this method resolves
-    /// the episode sequence and does not itself read `playback_state` (the
-    /// completion check is a separate [`PlaybackService::get_state`] call by
-    /// the caller). A `restriction` reports a restricted starting item as not
-    /// found and suppresses a restricted next episode (returns `None`, as if
-    /// the show had ended). `is_admin`/the library grant gate ungranted
-    /// starting items the same way.
+    /// The episode after a completed one: the next in the same season, else the
+    /// first of the next season. Completion is the caller's trigger — this reads
+    /// only the episode sequence. `None` for non-episodes and the show's last
+    /// episode, and for a restricted next episode, which behaves as if the show
+    /// had ended so nothing leaks.
     pub async fn next_up(
         &self,
         user_id: UserId,
@@ -469,8 +392,6 @@ impl PlaybackService {
         )
         .await?;
 
-        // A restricted next episode is suppressed — same semantics as if the
-        // show had ended, no info leak.
         if let Some(next) = next {
             if !item_is_viewable(&self.pool, restriction, next.id.clone()).await? {
                 return Ok(None);
@@ -481,10 +402,6 @@ impl PlaybackService {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -543,7 +460,6 @@ mod tests {
         }
     }
 
-    /// Insert a movie library + item, returning the item id.
     async fn insert_movie_item(
         handle: &mariner_db::write_actor::WriteActorHandle,
         t: i64,
@@ -571,8 +487,7 @@ mod tests {
         .id
     }
 
-    /// Seed a TV library with one show, two seasons, and the given episodes
-    /// per season. Returns (library_id, show_id, season1_id, season2_id).
+    /// Returns (library_id, show_id, season1_id, season2_id).
     async fn seed_tv(
         _pool: &sqlx::SqlitePool,
         handle: &mariner_db::write_actor::WriteActorHandle,
@@ -606,8 +521,7 @@ mod tests {
         test_support::seed_media_item_with(
             handle,
             &library_id,
-            // season id in the path keeps rows unique across seasons
-            // (UNIQUE(library_id, path)).
+            // Season id in the path keeps (library_id, path) unique.
             &format!("/tv/test_show/s{}e{episode_number:02}.mkv", season_id),
             test_support::SeedMediaItemOptions {
                 size: 500_000_000,
@@ -624,7 +538,6 @@ mod tests {
         .id
     }
 
-    /// The episode with the given number inside a season (up-next tests).
     async fn episode_by_number(
         pool: &sqlx::SqlitePool,
         season: &crate::SeasonId,
@@ -639,8 +552,7 @@ mod tests {
             .id
     }
 
-    /// Save an explicit playback row — the caller controls the timestamp so
-    /// ordering assertions are deterministic.
+    /// The caller controls the timestamp, keeping ordering assertions deterministic.
     async fn save_state(
         ctx: &TestContext,
         media_item_id: &ItemId,
@@ -671,8 +583,7 @@ mod tests {
             .expect("mark missing");
     }
 
-    /// Seed one more show (with its season 1 episodes) inside an existing TV
-    /// library — library names are unique, so multi-show tests reuse one.
+    /// Library names are unique, so multi-show tests add shows to one library.
     async fn seed_show_in(
         handle: &mariner_db::write_actor::WriteActorHandle,
         library: &crate::LibraryId,
@@ -684,7 +595,6 @@ mod tests {
         let season = test_support::seed_tv_season(handle, &show.id, 1).await;
 
         for &episode in episodes {
-            // The season id in the path keeps (library_id, path) unique.
             test_support::seed_media_item_with(
                 handle,
                 library,
@@ -705,10 +615,6 @@ mod tests {
 
         season.id
     }
-
-    // -------------------------------------------------------------------
-    // Position updates and thresholds
-    // -------------------------------------------------------------------
 
     #[tokio::test]
     async fn update_position_below_ignore_floor_creates_no_row() {
@@ -795,7 +701,6 @@ mod tests {
         };
         assert!(state.completed, "95% must flip completed to true");
 
-        // Completed rows drop out of continue-watching.
         let watching = service
             .continue_watching(ctx.user_id, true, None)
             .await
@@ -817,7 +722,6 @@ mod tests {
             PositionUpdate::BelowFloor => panic!("95% is above the floor"),
         };
 
-        // First completion.
         let first = complete(
             service
                 .update_position(
@@ -833,7 +737,6 @@ mod tests {
         );
         assert_eq!(first.play_count, 1);
 
-        // A duplicate end-of-item report while still completed is not a new play.
         let duplicate = complete(
             service
                 .update_position(
@@ -852,7 +755,7 @@ mod tests {
             "a duplicate report must not double count"
         );
 
-        // Rewatch: progress restarts (below the threshold), then completes again.
+        // Rewatch: progress restarts below the threshold, then completes again.
         service
             .update_position(
                 ctx.user_id.clone(),
@@ -909,7 +812,7 @@ mod tests {
             .await
             .expect("second update");
 
-        // One row per (user, item) pair — latest position wins.
+        // One row per (user, item) pair; the latest position wins.
         let watching = service
             .continue_watching(ctx.user_id, true, None)
             .await
@@ -925,11 +828,8 @@ mod tests {
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.handle, ctx.t, "probed").await;
 
-        // The item's real (probed) duration is 5,000s; a lazy HLS player
-        // reports the growing transcode window (~30s) instead. The floor /
-        // threshold math must use the probed duration — 40s of a 5000s item
-        // is below the 5% floor and must never be treated as 95% of a 30s
-        // "duration" (the old bug that marked long movies completed).
+        // Probed duration is 5,000s but the lazy HLS player reports its ~30s
+        // transcode window; 40s must stay below the floor, not read as 95%.
         let probed = mariner_media::probe::ProbedTechnicalInfo {
             container: Some("matroska,webm".to_string()),
             video_codec: Some("h264".to_string()),
@@ -953,8 +853,7 @@ mod tests {
             "40s of 5000s must stay below the floor despite the client's 30s duration"
         );
 
-        // A position beyond the probed duration is clamped to it, and the
-        // row stores the authoritative duration, never the client's.
+        // A position beyond the probed duration is clamped, and the row stores it.
         let outcome = service
             .update_position(ctx.user_id, item_id, 6000.0, 30.0, true, None)
             .await
@@ -1107,10 +1006,6 @@ mod tests {
         assert_eq!(state.duration_seconds, DURATION);
     }
 
-    // -------------------------------------------------------------------
-    // Continue watching
-    // -------------------------------------------------------------------
-
     #[tokio::test]
     async fn continue_watching_lists_in_progress_above_floor() {
         let ctx = setup().await;
@@ -1150,10 +1045,6 @@ mod tests {
         assert_eq!(watching[0].media_item_id, item_a);
     }
 
-    // -------------------------------------------------------------------
-    // Next up — TV only
-    // -------------------------------------------------------------------
-
     #[tokio::test]
     async fn next_up_returns_next_episode_in_same_season() {
         let ctx = setup().await;
@@ -1184,8 +1075,7 @@ mod tests {
         let (_lib, _show, season1, season2) =
             seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1], &[1]).await;
 
-        // s01e01 is the only episode of season 1 — next up falls back to
-        // season 2's first episode.
+        // The only season-1 episode, so next up falls back to season 2's first.
         let s1e1 = media_item::find_by_season_id(&ctx.pool, season1)
             .await
             .expect("episodes")[0]
@@ -1241,8 +1131,8 @@ mod tests {
         let (_lib, _show, season1, _season2) =
             seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2, 3], &[]).await;
 
-        // S1E2 is finished first, S1E1 later: the recommendation follows the
-        // furthest finished POSITION (S1E2), never the most recent write.
+        // S1E2 finished first, S1E1 later: the recommendation follows the
+        // furthest finished position, never the most recent write.
         let s1e1 = episode_by_number(&ctx.pool, &season1, 1).await;
         let s1e2 = episode_by_number(&ctx.pool, &season1, 2).await;
         save_state(&ctx, &s1e2, 960.0, true, ctx.t + 1).await;
@@ -1314,8 +1204,7 @@ mod tests {
         let (_lib, _show, season1, _season2) =
             seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2, 3], &[]).await;
 
-        // S1E1 finished, S1E2 mid-episode: S1E2 is on the continue-watching
-        // surface, so the show must not be offered again as up next.
+        // S1E2 is mid-episode, so the show must not be offered again as up next.
         let s1e1 = episode_by_number(&ctx.pool, &season1, 1).await;
         let s1e2 = episode_by_number(&ctx.pool, &season1, 2).await;
         save_state(&ctx, &s1e1, 960.0, true, ctx.t).await;
@@ -1338,10 +1227,6 @@ mod tests {
         assert_eq!(watching[0].media_item_id, s1e2);
     }
 
-    // -------------------------------------------------------------------
-    //  grants — ungranted items report as not found
-    // -------------------------------------------------------------------
-
     #[tokio::test]
     async fn up_next_still_recommends_an_episode_opened_below_the_floor() {
         let ctx = setup().await;
@@ -1349,8 +1234,7 @@ mod tests {
         let (_lib, _show, season1, _season2) =
             seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
 
-        // S1E1 finished, S1E2 merely opened at 0s — below the ignore floor it
-        // is not a continue-watching row, so the show stays in up next.
+        // S1E2 merely opened at 0s: below the floor, so the show stays in up next.
         let s1e1 = episode_by_number(&ctx.pool, &season1, 1).await;
         let s1e2 = episode_by_number(&ctx.pool, &season1, 2).await;
         save_state(&ctx, &s1e1, 960.0, true, ctx.t).await;
@@ -1460,8 +1344,7 @@ mod tests {
         let first = episode_by_number(&ctx.pool, &season1, 1).await;
         save_state(&ctx, &first, 960.0, true, ctx.t).await;
 
-        // 12 more shows, each finished one second later than the last: 13
-        // candidates for a 12-slot rail.
+        // 12 more shows finished a second apart: 13 candidates for a 12-slot rail.
         for index in 0..12 {
             let season = seed_show_in(
                 &ctx.handle,
@@ -1496,8 +1379,7 @@ mod tests {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
 
-        // Series are rated at the SHOW level — the episodes carry no rating of
-        // their own, exactly as the enrichment pipeline writes them.
+        // Series are rated at the show level, so episodes carry no own rating.
         let lib =
             test_support::seed_library(&ctx.handle, "RestrictedTV", LibraryType::Tv, "").await;
         let show =
@@ -1514,15 +1396,14 @@ mod tests {
         assert_eq!(ratings.item_rating, None, "episodes carry no own rating");
         assert_eq!(ratings.show_rating.as_deref(), Some("TV-MA"));
 
-        // Unrestricted requests still get the recommendation …
         let unrestricted = service
             .up_next(ctx.user_id.clone(), true, None)
             .await
             .expect("up_next");
         assert_eq!(unrestricted.len(), 1);
 
-        // … and a profile below the show's rating does not, even though the
-        // episode's own metadata carries no rating to filter on.
+        // A profile below the show's rating gets nothing, though the episode
+        // itself has no rating to filter on.
         let restriction = ContentRestriction::from_max_rating("TV-14");
         let up_next = service
             .up_next(ctx.user_id, true, Some(&restriction))
@@ -1541,8 +1422,7 @@ mod tests {
         let (granted_lib, _show, season1, _season2) =
             seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
 
-        // The viewer is granted the first library only; the 12 most recently
-        // progressed shows all live in a second, revoked library.
+        // Only the first library is granted; the 12 newest shows are revoked.
         mariner_db::models::user_library::grant(&ctx.handle, ctx.user_id.clone(), granted_lib)
             .await
             .expect("grant");
@@ -1645,8 +1525,7 @@ mod tests {
         let item =
             test_support::seed_media_item(&ctx.handle, &lib.id, "/movies/ungranted.mkv").await;
 
-        // No grant in user_libraries: the item must surface as not found,
-        // exactly like a missing item (no existence leak).
+        // No grant: the item surfaces as not found, exactly like a missing item.
         let err = service
             .update_position(
                 ctx.user_id.clone(),
@@ -1681,8 +1560,7 @@ mod tests {
             test_support::seed_library(&ctx.handle, "RevokedLib", LibraryType::Movie, "").await;
         let item = test_support::seed_media_item(&ctx.handle, &lib.id, "/movies/revoked.mkv").await;
 
-        // Grant so the write passes, then revoke: the row still exists in the
-        // table but must vanish from continue-watching.
+        // Grant so the write passes, then revoke: the row exists but must vanish.
         mariner_db::models::user_library::grant(&ctx.handle, ctx.user_id.clone(), lib.id.clone())
             .await
             .expect("grant");

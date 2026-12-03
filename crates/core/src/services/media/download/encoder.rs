@@ -1,9 +1,6 @@
-//! Hardware encoders for prepared copies.
-//!
-//! Resolution mirrors the HLS ladder: the binary resolves one encoding
-//! mechanism/device at boot, and every copy that can use it does. Software is
-//! the fallback and lives at the call site (`run_job`) so this set only ever
-//! contains encoders we intend to try.
+//! Hardware encoders for prepared copies, resolved once at boot like the HLS
+//! ladder. This set only holds encoders we intend to try; the software fallback
+//! lives at the call site (`run_job`).
 
 use crate::{Mechanism, OutputCodec};
 use mariner_media::hardware::LadderEncoder;
@@ -17,9 +14,8 @@ pub struct DownloadEncoders {
 }
 
 impl DownloadEncoders {
-    /// Resolve the mechanism's encoders for every output codec. `None` means
-    /// software only; a codec the mechanism cannot encode stays `None` and
-    /// falls back to its software encoder at run time.
+    /// A codec the mechanism cannot encode stays `None` and falls back to its
+    /// software encoder at run time.
     pub fn resolve(mechanism: Option<Mechanism>, device: u32) -> Self {
         let Some(mechanism) = mechanism.filter(|mechanism| mechanism.is_active()) else {
             return Self::default();
@@ -33,15 +29,13 @@ impl DownloadEncoders {
         }
     }
 
-    /// Drop encoders whose real encode fails the startup probe. This is what
-    /// keeps a VCN-2's missing AV1 encode (or a broken VAAPI driver) from
-    /// failing a user's download after it has already been queued. The probe
-    /// is a no-op unless `[hardware] probe` is enabled, matching HLS.
+    /// Drop encoders whose real encode fails the startup probe, so a missing AV1
+    /// encode or a broken driver can't fail a download after it was queued. A
+    /// no-op unless `[hardware] probe` is enabled, matching HLS.
     pub async fn verify(&mut self, probe: bool) {
-        // Sequential on purpose: the probes share one GPU and a device can
-        // reject concurrent encoder sessions, which would drop a codec that
-        // works fine on its own. Each probe is a single frame, so the cost is
-        // small; a broken codec still costs at most its own timeout.
+        // Sequential on purpose: the probes share one GPU, and a device can reject
+        // concurrent sessions, dropping a codec that works fine alone. Each probe
+        // is a single frame, so the cost is small.
         for (codec, slot) in [
             ("h264", &mut self.h264),
             ("hevc", &mut self.hevc),

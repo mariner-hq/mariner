@@ -1,12 +1,8 @@
-//! Offline downloads: prepared copies on the on-demand queue.
-//!
-//! Two serving paths:
-//! - **Original passthrough** — the source file itself, immediate, no job.
-//! - **Prepared copy** — a queued transcode at a chosen rendition, progress and
-//!   cancellation on the `jobs` row, served once ready.
+//! Offline downloads: either the source file served immediately, or a queued
+//! transcode at a chosen rendition served once ready.
 //!
 //! This module owns the artifact, rendition and admission policy; execution
-//! state lives on the job. `job.rs` is the `download_transcode` handler.
+//! state lives on the job (`job.rs` is the `download_transcode` handler).
 
 mod encoder;
 mod job;
@@ -19,7 +15,7 @@ mod tests;
 pub use encoder::DownloadEncoders;
 pub use rendition::{DownloadCodec, DownloadRendition};
 /// The download temp-file shape (`{id}.part.{ext}`), shared with the startup
-/// reconciliation sweep so both places agree on what this service owns.
+/// reconciliation sweep so both agree on what this service owns.
 pub(crate) use retention::is_partial_name;
 
 use crate::events::{DownloadProgress, DownloadUpdated, EventBus};
@@ -58,8 +54,7 @@ pub struct DownloadLimits {
     pub min_free_bytes: u64,
     /// Global cache budget; `0` = unlimited.
     pub max_cache_bytes: u64,
-    /// Maximum copies one account may have queued/preparing at once;
-    /// `0` = unlimited.
+    /// Copies one account may have queued/preparing; `0` = unlimited.
     pub max_in_flight_per_user: usize,
 }
 
@@ -76,7 +71,6 @@ impl Default for DownloadLimits {
     }
 }
 
-/// The authenticated caller asking for a download.
 #[derive(Debug, Clone)]
 pub struct DownloadActor {
     pub user_id: UserId,
@@ -86,7 +80,6 @@ pub struct DownloadActor {
     pub session_id: Option<String>,
 }
 
-/// Errors from the download service.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum DownloadServiceError {
@@ -168,26 +161,22 @@ impl From<crate::services::QueueError> for DownloadServiceError {
     }
 }
 
-/// The caller-supplied shape of a prepared-copy request.
 #[derive(Debug, Clone, Default)]
 pub struct DownloadRequest {
     /// Quality tier name from the item's source-aware ladder; `None` = 720p.
     pub tier: Option<String>,
     /// Video codec from the options endpoint; `None` = H.264.
     pub video_codec: Option<String>,
-    /// A subtitle track to burn in; `None` = none.
     pub subtitle_track_id: Option<SubtitleId>,
 }
 
-/// A download plus its execution state (absent for a reused ready artifact
-/// whose job was already pruned).
+/// The job is absent for a reused ready artifact whose job was already pruned.
 #[derive(Debug, Clone)]
 pub struct DownloadWithJob {
     pub download: Download,
     pub job: Option<JobRow>,
 }
 
-/// User-facing download state, derived from the artifact and its job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DownloadStatus {
     Queued,
@@ -211,11 +200,9 @@ impl DownloadStatus {
     }
 }
 
-/// Derive the API/UI state from the artifact and the job's execution fields.
-///
-/// Takes the three fields rather than a full `JobRow` so the admin list
-/// (which joins only status/reason) and the service cannot drift on the
-/// mapping. A ready artifact always wins over a job verdict.
+/// Takes the three fields rather than a full `JobRow` so the admin list (which
+/// joins only status/reason) and the service cannot drift. A ready artifact
+/// always wins over a job verdict.
 pub fn status_from_parts(
     ready: bool,
     job_status: Option<crate::JobStatus>,
@@ -239,7 +226,6 @@ pub fn status_from_parts(
     }
 }
 
-/// Derive the API/UI state from the artifact and its job.
 pub fn status_of(download: &Download, job: Option<&JobRow>) -> DownloadStatus {
     status_from_parts(
         download.ready_at.is_some(),
@@ -248,7 +234,6 @@ pub fn status_of(download: &Download, job: Option<&JobRow>) -> DownloadStatus {
     )
 }
 
-/// The original file, ready to attach to a response.
 #[derive(Debug, Clone)]
 pub struct ServedOriginal {
     pub file_path: PathBuf,
@@ -257,7 +242,6 @@ pub struct ServedOriginal {
     pub content_type: &'static str,
 }
 
-/// Metadata for serving a prepared copy.
 #[derive(Debug, Clone)]
 pub struct ServedDownload {
     pub file_path: PathBuf,
@@ -266,7 +250,6 @@ pub struct ServedDownload {
     pub content_type: &'static str,
 }
 
-/// The source file as offered in the download dialog.
 #[derive(Debug, Clone)]
 pub struct OriginalInfo {
     pub filename: String,
@@ -278,7 +261,6 @@ pub struct OriginalInfo {
     pub duration_seconds: Option<f64>,
 }
 
-/// Everything the dialog needs in one call.
 #[derive(Debug, Clone)]
 pub struct DownloadOptions {
     pub tiers: Vec<RenditionTier>,
@@ -286,7 +268,6 @@ pub struct DownloadOptions {
     pub codecs: Vec<DownloadCodec>,
 }
 
-/// Offline downloads: admission, enqueue, serving, retention.
 #[derive(Clone)]
 pub struct DownloadService {
     pub(super) pool: sqlx::SqlitePool,
@@ -296,19 +277,18 @@ pub struct DownloadService {
     pub(super) limits: DownloadLimits,
     pub(super) config_store: Option<Arc<crate::config_store::ConfigStore>>,
     pub(super) subtitle_service: Option<SubtitleService>,
-    /// Shared so a clone captured by the job registry sees the queue attached
-    /// later in boot (the queue needs the registry to exist first).
+    /// Shared so the executor captured by the job registry sees the queue
+    /// attached later in boot.
     pub(super) queue: Arc<std::sync::OnceLock<QueueService>>,
     pub(super) codecs: Arc<OnceCell<Vec<DownloadCodec>>>,
     /// Hardware encoders resolved at boot (empty = software only).
     pub(super) encoders: Arc<DownloadEncoders>,
-    /// Serializes request admission. Downloads are user-initiated, so one lock
-    /// is cheaper than a keyed map and makes check → insert → enqueue → link
-    /// atomic: two clients can never create two rows for one deduped job.
+    /// Serializes request admission so check → insert → enqueue → link is atomic
+    /// and two clients can never create two rows for one deduped job. Downloads
+    /// are user-initiated, so one lock beats a keyed map.
     pub(super) request_lock: Arc<tokio::sync::Mutex<()>>,
-    /// Owner-scoped live hints (`download.updated`). Absent in unit tests and
-    /// tooling that build the service without a bus; publishing is always
-    /// best-effort and never gates the request/prepare path.
+    /// Owner-scoped `download.updated` hints; absent in tests and tooling, and
+    /// publishing never gates the request/prepare path.
     pub(super) events: Option<EventBus>,
 }
 
@@ -360,17 +340,14 @@ impl DownloadService {
         self
     }
 
-    /// Attach the on-demand queue — required to enqueue prepared copies.
-    ///
-    /// The slot is shared by every clone, so a service captured before the
-    /// queue exists (the job registry) becomes queue-aware when boot attaches
-    /// it. Setting twice is a no-op: there is exactly one queue per process.
+    /// Required to enqueue prepared copies. The slot is shared by every clone, so
+    /// a service captured before the queue exists becomes queue-aware once boot
+    /// attaches it; setting twice is a no-op.
     pub fn with_queue(self, queue: QueueService) -> Self {
         let _ = self.queue.set(queue);
         self
     }
 
-    /// Attach the write actor. Called after construction in the binary crate.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
@@ -380,30 +357,23 @@ impl DownloadService {
         self.limits
     }
 
-    // ------------------------------------------------------------------
     // Live hints (owner-scoped SSE)
-    // ------------------------------------------------------------------
 
-    /// Publish one owner-scoped hint. The audience is the row's owner, so a
-    /// download never reaches another account. Publishing is best-effort: a
-    /// missing bus is a no-op and subscriber failures are contained by the bus
-    /// (they must never make a download depend on realtime delivery).
+    /// The audience is the row's owner, so a download never reaches another
+    /// account. Best-effort: a download must never depend on realtime delivery.
     pub(super) async fn announce(&self, event: DownloadUpdated) {
         if let Some(events) = &self.events {
             events.publish(&event).await;
         }
     }
 
-    /// Re-publish a view's current derived state.
-    ///
-    /// Used by the API after a caller-driven transition (cancel/retry) and
-    /// after admission; it always reflects the row + job, so the event can
-    /// never disagree with the next REST snapshot.
+    /// Used after a caller-driven transition (cancel/retry) and after admission.
+    /// It always reflects the row + job, so it can never disagree with the next
+    /// REST snapshot.
     pub async fn announce_view(&self, view: &DownloadWithJob) {
         self.announce(Self::event_for(view)).await;
     }
 
-    /// Build the event for a loaded row + job.
     pub(super) fn event_for(view: &DownloadWithJob) -> DownloadUpdated {
         let DownloadWithJob { download, job } = view;
         let status = status_of(download, job.as_ref());
@@ -432,9 +402,8 @@ impl DownloadService {
         }
     }
 
-    /// Publish a transition the row/job rows cannot express on their own
-    /// (e.g. `preparing` before the first persisted tick, or `ready` with the
-    /// final artifact size).
+    /// For transitions the rows cannot express: `preparing` before the first
+    /// persisted tick, or `ready` with the final artifact size.
     pub(super) async fn announce_state(
         &self,
         owner: &UserId,
@@ -456,10 +425,8 @@ impl DownloadService {
         .await;
     }
 
-    /// Publish the terminal hint for a row that no longer exists (deleted,
-    /// expired, evicted or found unavailable). The vocabulary has no
-    /// `removed` status, so `cancelled` marks "the row is gone"; the client
-    /// refetches the list to confirm.
+    /// The vocabulary has no `removed` status, so `cancelled` marks "the row is
+    /// gone"; the client refetches the list to confirm.
     pub(super) async fn announce_removed(&self, row: &Download) {
         self.announce_state(
             &row.user_id,
@@ -482,8 +449,7 @@ impl DownloadService {
         crate::util::now_secs().unwrap_or(0)
     }
 
-    /// The effective TTL: the hot DB override when present, else the
-    /// construction-time value.
+    /// The hot DB override when present, else the construction-time value.
     fn current_ttl(&self) -> u64 {
         if let Some(store) = &self.config_store
             && let Some(def) = crate::config::find_setting_def("downloads.ttl_seconds")
@@ -494,12 +460,9 @@ impl DownloadService {
         self.ttl_seconds
     }
 
-    /// The retention deadline for a row created now.
-    ///
-    /// `downloads.ttl_seconds = 0` is documented as "never clean up", so it
-    /// maps to `i64::MAX` rather than "expire this instant" — every expiry
-    /// check (`get_owned`, the retention sweep, admission sums) just compares
-    /// against `now`.
+    /// `downloads.ttl_seconds = 0` means "never clean up", so it maps to
+    /// `i64::MAX` rather than expiring at once — every expiry check simply
+    /// compares against `now`.
     pub(super) fn expires_at(&self, now: i64) -> i64 {
         match self.current_ttl() {
             0 => i64::MAX,
@@ -507,7 +470,6 @@ impl DownloadService {
         }
     }
 
-    /// Effective titles for the given media item ids (one batched lookup).
     pub async fn titles_for_item_ids(
         &self,
         item_ids: &[ItemId],
@@ -519,11 +481,9 @@ impl DownloadService {
             .collect())
     }
 
-    // ------------------------------------------------------------------
     // Prepared copies
-    // ------------------------------------------------------------------
 
-    /// Enqueue a prepared copy (or return a reusable/in-flight one).
+    /// Enqueue a prepared copy, or return a reusable/in-flight one.
     pub async fn request_download(
         &self,
         actor: &DownloadActor,
@@ -531,8 +491,7 @@ impl DownloadService {
         restriction: Option<&ContentRestriction>,
         request: DownloadRequest,
     ) -> Result<DownloadWithJob, DownloadServiceError> {
-        // Admission is rare (a person clicking download), so a single lock is
-        // the cheapest correct way to make the whole sequence atomic.
+        // Admission is rare (a person clicking download), so one lock is cheapest.
         let _guard = self.request_lock.lock().await;
 
         let item = self
@@ -554,8 +513,8 @@ impl DownloadService {
             if self.artifact_is_present(&existing).await {
                 return self.with_job(existing).await;
             }
-            // The database said ready but the file is gone: reclaim the row so
-            // the caller gets a fresh preparation instead of a 404 on Save.
+            // Ready in the database but gone on disk: reclaim the row instead of
+            // handing the caller a 404 on Save.
             self.purge(&existing).await;
         }
 
@@ -571,10 +530,9 @@ impl DownloadService {
             return self.download_for_job(existing_job).await;
         }
 
-        // Per-user in-flight cap: dedupe already reuses an active copy above,
-        // so this only rejects genuinely new concurrent work. Without it one
-        // account can occupy every queue slot with tier/codec permutations.
-        // 0 = unlimited.
+        // Dedupe already reused an active copy above, so this only rejects new
+        // work — otherwise one account could fill every queue slot with tier and
+        // codec permutations. 0 = unlimited.
         let max_in_flight = i64::try_from(self.limits.max_in_flight_per_user).unwrap_or(i64::MAX);
         if max_in_flight > 0
             && download::count_in_flight_for_user(&self.pool, &actor.user_id).await?
@@ -627,10 +585,9 @@ impl DownloadService {
         let job = match enqueue {
             Ok(outcome) if outcome.is_created() => outcome.job().clone(),
             Ok(outcome) => {
-                // The dedupe key coalesced with a job that already exists (only
-                // reachable if another process wrote it). Our freshly inserted
-                // row can never become ready — the job payload names the
-                // winning row — so drop ours and return the real one.
+                // The dedupe key coalesced with an existing job (another process
+                // wrote it). Our row can never become ready because the payload
+                // names the winning row, so drop ours and return the real one.
                 let _ = download::delete_by_id(self.wa()?, download_id.clone()).await;
                 return self.download_for_job(outcome.job().clone()).await;
             }
@@ -641,17 +598,16 @@ impl DownloadService {
             }
         };
         if let Err(error) = download::set_job_id(self.wa()?, &download_id, &job.id).await {
-            // Without the link this row looks like a crash orphan and would be
-            // swept while the job is still running.
+            // Unlinked, this row looks like a crash orphan and would be swept
+            // while the job still runs.
             let _ = queue.cancel(&job.id, None, true).await;
             let _ = download::delete_by_id(self.wa()?, download_id.clone()).await;
             return Err(DownloadServiceError::DatabaseError(error.to_string()));
         }
         created.job_id = Some(job.id.clone());
 
-        // Re-read the job so an admission that landed while the kind was
-        // parked reports `waiting`; the queue sets that reason inside the same
-        // enqueue, and the returned value predates it.
+        // The queue sets `waiting` inside the same enqueue, after the value it
+        // returned, so re-read to report an admission that landed while parked.
         let job = job_store::find_by_id(&self.pool, &job.id)
             .await?
             .unwrap_or(job);
@@ -659,14 +615,12 @@ impl DownloadService {
             download: created,
             job: Some(job),
         };
-        // Announce outside the admission lock: a slow subscriber must never
-        // extend the window in which another request waits.
+        // Outside the lock: a slow subscriber must not delay another request.
         drop(_guard);
         self.announce_view(&view).await;
         Ok(view)
     }
 
-    /// The caller's downloads (retained), newest first.
     pub async fn list_for_user(
         &self,
         user_id: UserId,
@@ -680,13 +634,12 @@ impl DownloadService {
         self.attach_jobs(visible).await
     }
 
-    /// Every download with its owner — the admin view.
     pub async fn list_all_admin(&self) -> Result<Vec<DownloadWithUser>, DownloadServiceError> {
         Ok(download::list_all(&self.pool).await?)
     }
 
-    /// Load one owned download (the route's authorization gate). `is_admin`
-    /// bypasses ownership; item grant/ceiling are always re-applied.
+    /// The route's authorization gate: `is_admin` bypasses ownership, but item
+    /// grant and rating ceiling are always re-applied.
     pub async fn get_owned(
         &self,
         user_id: UserId,
@@ -792,9 +745,7 @@ impl DownloadService {
         Ok(deleted)
     }
 
-    // ------------------------------------------------------------------
     // Original passthrough
-    // ------------------------------------------------------------------
 
     /// The source file for a direct, no-transcode save. Authorization is the
     /// same as every item read; playability is deliberately ignored.
@@ -839,9 +790,7 @@ impl DownloadService {
         })
     }
 
-    // ------------------------------------------------------------------
     // Options + maintenance
-    // ------------------------------------------------------------------
 
     /// Tiers, original-file metadata and encode-capable codecs.
     pub async fn options(
@@ -886,9 +835,7 @@ impl DownloadService {
         })
     }
 
-    // ------------------------------------------------------------------
     // Internals
-    // ------------------------------------------------------------------
 
     /// The row a queue job prepares (the job payload's `download_id`).
     async fn download_for_job(&self, job: JobRow) -> Result<DownloadWithJob, DownloadServiceError> {
@@ -967,8 +914,7 @@ impl DownloadService {
                     .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?,
             )
         };
-        // One query for every rating instead of one per row: this list is
-        // polled every 2–5 s while a download is active.
+        // One bulk rating query: this list is polled every 2–5 s while active.
         let ratings = if restriction.is_some() {
             Some(
                 media_item::find_restriction_ratings_bulk(&self.pool, &item_ids)
@@ -1079,7 +1025,7 @@ impl DownloadService {
         }
     }
 
-    /// Map the subtitle service's error classes onto download errors.
+    /// The subtitle service's error classes, mapped onto download errors.
     pub(super) async fn materialize_burn(
         &self,
         item_id: ItemId,
@@ -1103,10 +1049,6 @@ impl DownloadService {
             })
     }
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 fn sanitize_filename(name: &str) -> String {
     name.chars()

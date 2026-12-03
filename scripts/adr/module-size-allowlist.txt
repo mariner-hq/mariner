@@ -9,6 +9,5 @@ crates/core/src/services/social/party/service.rs: pre-existing God module (1701 
 crates/db/src/write_actor/mod.rs: pre-existing God module (1346 non-test lines)
 crates/mariner/src/main.rs: pre-existing God module (1599 non-test lines)
 crates/mariner-bench/src/bin/marker_detect.rs: pre-existing God module (2166 non-test lines)
-crates/media/src/hls.rs: pre-existing God module (1085 non-test lines)
 crates/media/src/trickplay.rs: pre-existing God module (1342 non-test lines)
 crates/naming/src/lib.rs: pre-existing God module (1004 non-test lines)

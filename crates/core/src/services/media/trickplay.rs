@@ -1,9 +1,6 @@
-//! Trickplay thumbnail sprite service.
-//!
-//! Generates sprite sheets from video files and serves them on demand for
-//! seek-bar thumbnail previews. Generation is fed by on-demand (serve-404)
-//! and the manual admin pass through a bounded, playback-polite background
-//! worker pool — scans never enqueue trickplay.
+//! Trickplay sprite service: generates sprite sheets from video and serves them
+//! for seek-bar previews. Generation is fed by serve-404 and the admin pass
+//! through a bounded, playback-polite queue — scans never enqueue trickplay.
 
 use crate::events::EventBus;
 use crate::services::ops::jobs::WATCHED_PRIORITY;
@@ -68,19 +65,15 @@ fn trickplay_counters_for(
 // Error type
 // ---------------------------------------------------------------------------
 
-/// Errors specific to trickplay sprite generation and serving.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum TrickplayServiceError {
-    /// The media item does not exist.
     #[error("media item not found: {0}")]
     ItemNotFound(String),
 
-    /// The source media file is missing from disk.
     #[error("source file missing: {0}")]
     FileMissing(String),
 
-    /// Trickplay data has not been generated for this item yet.
     #[error("trickplay data not found for item: {0}")]
     TrickplayNotFound(String),
 
@@ -88,15 +81,12 @@ pub enum TrickplayServiceError {
     #[error("duration not available for item {0} — probe it first")]
     NoDuration(String),
 
-    /// The subprocess runner encountered an error.
     #[error("runner error: {0}")]
     Runner(#[from] trickplay_mod::TrickplayError),
 
-    /// A database error occurred.
     #[error("database error: {0}")]
     Database(String),
 
-    /// An I/O error occurred.
     #[error("I/O error: {0}")]
     Io(String),
 }
@@ -115,11 +105,8 @@ impl From<ModelError> for TrickplayServiceError {
 // Status types
 // ---------------------------------------------------------------------------
 
-/// One per-item generation failure recorded by the job handler — the status
-/// endpoint's "which items keep failing and why" view. The sweep re-attempts
-/// permanently-failing items (corrupt files, unsupported codecs) every pass,
-/// so this ring is the only place the admin can see them attributed. Kept
-/// in-memory on purpose: failure detail is diagnostic, the job row keeps the
+/// One per-item failure for the status endpoint — the only place an admin sees
+/// which items keep failing. In-memory on purpose: the job row keeps the
 /// authoritative verdict.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct TrickplayFailure {
@@ -128,7 +115,6 @@ pub struct TrickplayFailure {
     pub error: String,
 }
 
-/// Snapshot of the generation pipeline's current state.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct TrickplayPoolStatus {
     pub queue_depth: u64,
@@ -147,17 +133,14 @@ pub struct TrickplayPoolStatus {
 /// Report from a manual "generate trickplay now" pass.
 #[derive(Debug, Clone)]
 pub struct TrickplayGenerateReport {
-    /// Items currently missing a fresh sprite — the sweep's target set
-    /// (the DB is the queue; nothing is held in memory).
+    /// Items missing a fresh sprite; the DB is the queue, nothing in memory.
     pub total_pending: i64,
     /// Tasks accepted by the queue (created, or already active).
     pub enqueued: usize,
-    /// Tasks dropped because the queue was full — run the pass again later,
-    /// or let on-demand generation cover them.
+    /// Dropped because the queue was full — on-demand generation covers them.
     pub dropped: usize,
 }
 
-/// Trickplay sprite generation and serving capability.
 #[derive(Clone)]
 pub struct TrickplayService {
     pool: SqlitePool,
@@ -169,35 +152,29 @@ pub struct TrickplayService {
     thumb_height: u32,
     tile_columns: u32,
     max_concurrent: usize,
-    /// Per-item locks for on-demand generation — prevents concurrent enqueues
-    /// for the same item (same pattern as SubtitleService discovery_locks).
+    /// Per-item locks for on-demand generation, so concurrent 404s for one item
+    /// enqueue once.
     generation_locks: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
-    /// Monotonically-increasing counter for insertions into `generation_locks`.
-    /// Used to trigger periodic pruning so the map doesn't grow without bound
-    /// over months of uptime.
+    /// Triggers periodic pruning so `generation_locks` cannot grow without
+    /// bound over months of uptime.
     lock_insert_count: Arc<AtomicU64>,
     events: EventBus,
-    /// Shared, so a clone captured by the job registry sees the queue attached
-    /// later in boot (the queue needs the registry to exist first).
+    /// Shared so the executor captured by the job registry sees the queue
+    /// attached later in boot.
     queue: Arc<std::sync::OnceLock<QueueService>>,
-    /// Per-library counters for the status endpoint (queue depth, generated,
-    /// fresh, failed) — the job handler updates them as it drains the queue.
+    /// Per-library counters for the status endpoint, updated by the job handler.
     counters: Arc<Mutex<HashMap<LibraryId, Arc<TrickplayCounters>>>>,
     recent_failures: Arc<Mutex<VecDeque<TrickplayFailure>>>,
-    /// Runtime config store — the hot `trickplay.enabled` override gates both
-    /// enqueue and the handler.
+    /// The hot `trickplay.enabled` override gates both enqueue and the handler.
     config_store: Option<Arc<crate::config_store::ConfigStore>>,
-    /// Optional "is this item being watched right now" signal. Watched items
-    /// are enqueued at [`WATCHED_PRIORITY`] so the queue's politeness gate can
-    /// run them during playback while it defers everything else.
+    /// Watched items are enqueued at [`WATCHED_PRIORITY`] so the politeness gate
+    /// runs them during playback while it defers everything else.
     watch_gate: Arc<std::sync::OnceLock<WatchGate>>,
 }
 
 impl TrickplayService {
-    /// Create the service.
-    // One parameter per config knob — each is a distinct setting surfaced in
-    // mariner.toml; bundling them would hide the per-knob defaults at the
-    // binary's call site.
+    // One parameter per config knob — bundling them would hide the per-knob
+    // defaults at the binary's call site.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         pool: SqlitePool,
@@ -232,15 +209,14 @@ impl TrickplayService {
         }
     }
 
-    /// Attach the runtime config store — enables the hot `trickplay.enabled`
-    /// gate. Called from the binary crate.
+    /// Enables the hot `trickplay.enabled` gate. Called from the binary crate.
     pub fn with_config_store(mut self, store: Arc<crate::config_store::ConfigStore>) -> Self {
         self.config_store = Some(store);
         self
     }
 
-    /// Attach the on-demand queue. Shared by every clone, so the executor
-    /// captured by the job registry becomes queue-aware once boot attaches it.
+    /// Shared by every clone, so the captured executor becomes queue-aware once
+    /// boot attaches the queue.
     pub fn with_queue(self, queue: QueueService) -> Self {
         let _ = self.queue.set(queue);
         self
@@ -293,30 +269,26 @@ impl TrickplayService {
         });
     }
 
-    /// The effective frame interval at this moment — hot DB override wins.
-    /// Used for frame-count, manifest, and ffmpeg geometry so the sprite and
-    /// its manifest always agree on the same values.
+    /// The effective frame interval (hot override wins). Frame count, manifest
+    /// and ffmpeg geometry all read it, so the sprite and manifest agree.
     pub fn effective_interval_seconds(&self) -> u32 {
         self.effective_u32("trickplay.interval_seconds", self.interval_seconds)
     }
 
-    /// The effective thumbnail width at this moment — hot DB override wins.
     pub fn effective_thumb_width(&self) -> u32 {
         self.effective_u32("trickplay.thumb_width", self.thumb_width)
     }
 
-    /// The effective thumbnail height at this moment — hot DB override wins.
     pub fn effective_thumb_height(&self) -> u32 {
         self.effective_u32("trickplay.thumb_height", self.thumb_height)
     }
 
-    /// The effective sprite tile-column count at this moment — hot override wins.
     pub fn effective_tile_columns(&self) -> u32 {
         self.effective_u32("trickplay.tile_columns", self.tile_columns)
     }
 
-    /// Read one hot u32 override from the config store, falling back to the
-    /// construction-time value when the store is absent or the key unknown.
+    /// Falls back to the construction-time value when the store is absent or the
+    /// key is unknown.
     fn effective_u32(&self, key: &str, fallback: u32) -> u32 {
         if let Some(store) = &self.config_store
             && let Some(def) = crate::config::find_setting_def(key)
@@ -327,7 +299,6 @@ impl TrickplayService {
         fallback
     }
 
-    /// Access the database pool (for content-restriction checks in handlers).
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
@@ -338,13 +309,10 @@ impl TrickplayService {
         self
     }
 
-    /// Manual "generate trickplay now" pass — the admin action. Enqueue every
-    /// probed item missing a fresh sprite (optionally scoped to one library)
-    /// through the shared on-demand queue. The queue's active-scoped dedupe
-    /// key means an item already queued or running is not enqueued twice; a
-    /// full queue stops the pass and reports the remainder as dropped rather
-    /// than stalling the request. Generation itself is polite: it yields to
-    /// active playback via the queue's politeness gate.
+    /// Admin "generate now" pass: enqueue every probed item missing a fresh
+    /// sprite. The active-scoped dedupe key prevents double work, a full queue
+    /// stops the pass and reports the rest as dropped instead of stalling the
+    /// request, and generation yields to playback via the politeness gate.
     pub async fn generate_pending(
         &self,
         library_id: Option<&LibraryId>,
@@ -368,9 +336,8 @@ impl TrickplayService {
             match self.enqueue_item(&item).await {
                 Ok(true) => enqueued += 1,
                 Ok(false) => {}
-                // A full queue drops the remaining batch (they are covered by
-                // on-demand generation or a later pass) instead of failing the
-                // request — the same contract as the old bounded pool.
+                // A full queue drops the remaining batch (on-demand generation or
+                // a later pass covers them) rather than failing the request.
                 Err(QueueError::Full) => break,
                 Err(error) => return Err(error.into()),
             }
@@ -382,9 +349,9 @@ impl TrickplayService {
         })
     }
 
-    /// Enqueue one generation job. Returns whether a new job was created
-    /// (an item already active in the queue coalesces and reports `false`).
-    /// `QueueError::Full` propagates so batch callers can stop.
+    /// Returns whether a new job was created — an item already active in the
+    /// queue coalesces and reports `false`. `QueueError::Full` propagates so
+    /// batch callers can stop.
     async fn enqueue_item(&self, item: &media_item::MediaItem) -> Result<bool, QueueError> {
         let queue = self
             .queue
@@ -407,22 +374,17 @@ impl TrickplayService {
         Ok(outcome.is_created())
     }
 
-    /// Generate trickplay data for one item.
-    ///
-    /// Reads `duration_seconds` from `media_technical_info` — the item must
-    /// have been probed first. Freshness guard: skips if source mtime hasn't
-    /// changed since last generation.
+    /// Generate trickplay data for one item; the item must be probed first for
+    /// `duration_seconds`. Skips when the source mtime is unchanged.
     pub async fn generate_if_needed(
         &self,
         item_id: ItemId,
         source_path: &Path,
         source_mtime: i64,
     ) -> Result<Option<TrickplayData>, TrickplayServiceError> {
-        // Freshness check: the row's source mtime must match AND the sprite
-        // file must still exist on disk. A row without its file (cache
-        // cleanup, partial write) is treated as stale so generation runs
-        // again — the DB row is only ever written after the file, so a
-        // fresh row with a missing file means the cache was tampered with.
+        // Fresh means the row's mtime matches AND the sprite file still exists.
+        // The row is only ever written after the file, so a fresh row without its
+        // file means the cache was tampered with — regenerate.
         match trickplay_repo::find_optional_by_media_item_id(&self.pool, item_id.clone()).await {
             Ok(Some(existing))
                 if existing.source_mtime == source_mtime
@@ -438,7 +400,6 @@ impl TrickplayService {
             _ => { /* proceed with generation */ }
         }
 
-        // Read duration from technical_info (must be probed first).
         let tech = technical_info::find_optional_by_media_item_id(&self.pool, item_id.clone())
             .await?
             .ok_or_else(|| TrickplayServiceError::NoDuration(item_id.to_string()))?;
@@ -451,9 +412,8 @@ impl TrickplayService {
             return Err(TrickplayServiceError::NoDuration(item_id.to_string()));
         }
 
-        // Compute frame count and tile rows. Geometry is hot — read the
-        // effective values so a settings change applies to the next generation
-        // job (the runner reads the same values for the ffmpeg filter graph).
+        // Geometry is hot: read the effective values so a settings change applies
+        // to the next job (the runner reads the same values for its filter graph).
         let interval_seconds = self.effective_interval_seconds();
         let thumb_width = self.effective_thumb_width();
         let thumb_height = self.effective_thumb_height();
@@ -461,7 +421,6 @@ impl TrickplayService {
         let frame_count = (duration / interval_seconds as f64).ceil() as u32;
         let tile_rows = trickplay_mod::tile_rows(frame_count, tile_columns);
 
-        // Build the sprite output path.
         let item_dir = self.cache_dir.join(item_id.to_string());
         tokio::fs::create_dir_all(&item_dir)
             .await
@@ -473,7 +432,6 @@ impl TrickplayService {
         // The path stored in the DB is relative to cache_dir: "{item_id}/sprite.jpg".
         let relative_sprite_path = format!("{}/sprite.jpg", item_id);
 
-        // Build the manifest.
         let frames: Vec<TrickplayFrame> = trickplay_mod::build_manifest(
             frame_count,
             interval_seconds,
@@ -483,9 +441,8 @@ impl TrickplayService {
         );
         let manifest_json = trickplay_mod::manifest_to_json(&frames)?;
 
-        // Spawn ffmpeg. ffmpeg is an external
-        // process — waiting for it is I/O, so this is fine in async context
-        // (same pattern as probe/subtitle/transcode subprocess calls).
+        // ffmpeg is an external process, so waiting on it is I/O — fine in an
+        // async context, like the probe/subtitle/transcode calls.
         let runner = Arc::clone(&self.runner);
 
         tracing::debug!(
@@ -513,7 +470,6 @@ impl TrickplayService {
             );
         }
 
-        // Store the result.
         let result = TrickplaySpriteResult {
             frame_count: frame_count as i64,
             interval_seconds: interval_seconds as i64,
@@ -540,10 +496,9 @@ impl TrickplayService {
         {
             Ok(stored) => stored,
             Err(e) => {
-                // The sprite file was already written. If the row cannot be
-                // stored (e.g. the item was deleted mid-generation → FK
-                // violation), remove the item dir so the cache doesn't leak
-                // an orphaned sprite.
+                // The sprite file is already written; if the row cannot be stored
+                // (e.g. the item was deleted mid-generation → FK violation),
+                // remove the dir so the cache does not keep an orphaned sprite.
                 let _ = tokio::fs::remove_dir_all(&item_dir).await;
                 return Err(e.into());
             }
@@ -552,7 +507,6 @@ impl TrickplayService {
         Ok(Some(stored))
     }
 
-    /// Serve the sprite sheet JPEG for a media item.
     pub async fn get_sprite_path(&self, item_id: ItemId) -> Result<PathBuf, TrickplayServiceError> {
         let data = trickplay_repo::find_by_media_item_id(&self.pool, item_id).await?;
         let path = self.cache_dir.join(&data.sprite_path);
@@ -566,7 +520,6 @@ impl TrickplayService {
         Ok(path)
     }
 
-    /// Return trickplay metadata for a media item.
     pub async fn get_metadata(
         &self,
         item_id: ItemId,
@@ -576,27 +529,20 @@ impl TrickplayService {
             .map_err(Into::into)
     }
 
-    /// Fire-and-forget on-demand generation (self-healing).
-    ///
-    /// Called when a serve endpoint gets a 404 — the item exists and has
-    /// a duration (was probed), but no sprite was ever generated (or its
-    /// file is gone). Spawns a background task to generate the sprite so
-    /// the next request succeeds. Does NOT block the
-    /// current response — the client still gets a 404, but the data will be
-    /// there by the time they retry.
+    /// Fire-and-forget self-healing for a serve-404: spawn a background enqueue
+    /// so the next request succeeds. The current response still 404s.
     pub async fn generate_on_demand(&self, item_id: ItemId) {
         if self.queue.get().is_none() {
             tracing::warn!("trickplay job queue is not configured — skipping on-demand generation");
             return;
         }
-        // Quick pre-check: if a fresh sprite (row AND file) already exists,
-        // skip. A row whose file is gone is treated as absent so a deleted or
-        // corrupt sprite self-heals on the next request.
+        // A fresh sprite (row AND file) already exists — nothing to do. A row
+        // whose file is gone counts as absent so the sprite self-heals.
         if self.has_present_sprite(&item_id).await {
             return;
         }
 
-        // Quick pre-check: need duration to generate; skip if not probed.
+        // Needs a duration to size the sprite, so skip if not probed.
         let tech = match technical_info::find_optional_by_media_item_id(&self.pool, item_id.clone())
             .await
         {
@@ -606,20 +552,18 @@ impl TrickplayService {
         if tech.duration_seconds.is_none() {
             return;
         }
-        // No video stream (music / audio-only) — ffmpeg's sprite filter graph
-        // needs one, so skip instead of failing the pass forever.
+        // ffmpeg's sprite filter graph needs a video stream, so skip audio-only
+        // items instead of failing the pass forever.
         if tech.video_codec.is_none() {
             return;
         }
 
-        // Look up the item's filesystem path, mtime, and library_id.
         let item = match media_item::find_by_id(&self.pool, item_id.clone()).await {
             Ok(i) => i,
             Err(_) => return,
         };
 
-        // Respect the per-library trickplay toggle — if the admin disabled
-        // trickplay for this library, don't generate on demand either.
+        // The per-library toggle disables on-demand generation too.
         if let Ok(lib) = library::find_by_id(&self.pool, item.library_id.clone()).await
             && !lib.trickplay_enabled
         {
@@ -631,16 +575,12 @@ impl TrickplayService {
             return;
         }
 
-        // Spawn the enqueue: the queue insert is durable and bounded, and when
-        // the queue is full it fails fast instead of parking the request
-        // handler. The 404 is already returned either way; generation completes
-        // in the background on the shared admission point.
+        // The queue insert is durable and bounded and fails fast when full
+        // instead of parking the request handler; the 404 is already returned.
         let svc = self.clone();
         tokio::spawn(async move {
-            // Per-item lock: serializes concurrent on-demand enqueues for the
-            // same item and re-checks after the wait, so a burst of 404s for
-            // one item enqueues once (the queue's active-scoped dedupe key is
-            // the second line of defence).
+            // Serialize concurrent 404s for one item and re-check after the wait;
+            // the queue's dedupe key is the second line of defence.
             let _lock = svc.acquire_generation_lock(item_id.clone()).await;
             if svc.has_present_sprite(&item_id).await {
                 return;
@@ -656,10 +596,9 @@ impl TrickplayService {
         });
     }
 
-    /// True when the item has a trickplay row whose sprite file actually
-    /// exists on disk. A row with a missing file counts as absent — the file
-    /// is written before the DB row, so a fresh row without its file means
-    /// the cache entry was lost and generation should run again.
+    /// A row whose sprite file is missing counts as absent — the file is written
+    /// before the row, so a fresh row without its file means the cache entry was
+    /// lost.
     async fn has_present_sprite(&self, item_id: &ItemId) -> bool {
         match trickplay_repo::find_optional_by_media_item_id(&self.pool, item_id.clone()).await {
             Ok(Some(data)) => self.cache_dir.join(&data.sprite_path).is_file(),
@@ -667,12 +606,8 @@ impl TrickplayService {
         }
     }
 
-    /// Acquire the per-item lock for on-demand generation.
-    ///
-    /// Same entry-locking scheme as `SubtitleService::acquire_discovery_lock`:
-    /// the outer std Mutex guards a HashMap of per-item tokio Mutexes, held
-    /// only for the lookup/insert; the inner tokio lock is held across the
-    /// whole generation.
+    /// The outer std Mutex guards the map and is held only for lookup/insert;
+    /// the inner tokio lock is held across the whole generation.
     async fn acquire_generation_lock(&self, item_id: ItemId) -> tokio::sync::OwnedMutexGuard<()> {
         let lock = {
             let mut map = self
@@ -680,10 +615,8 @@ impl TrickplayService {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-            // Prune stale entries every 100 inserts so the map doesn't grow
-            // without bound over months of uptime. An entry is stale when
-            // no task holds the lock (Arc strong count == 1, i.e. only the
-            // map itself references it).
+            // Prune every 100 inserts: an entry is stale when no task holds it
+            // (Arc strong count == 1, i.e. only the map references it).
             let count = self
                 .lock_insert_count
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -702,7 +635,6 @@ impl TrickplayService {
         lock.lock_owned().await
     }
 
-    /// Snapshot of the generation pipeline for the admin status endpoint.
     pub fn status(&self) -> TrickplayPoolStatus {
         let counters = self.counters.lock().unwrap_or_else(|e| e.into_inner());
         let mut enqueued_total = 0u64;
@@ -734,11 +666,9 @@ impl TrickplayService {
         }
     }
 
-    /// True while tasks for this library are still queued or in flight —
-    /// counter-derived (`enqueued > processed`), since trickplay has no
-    /// orchestrator hook: it is fed on-demand and by the admin manual pass.
-    /// Completion equalizes the counters; a restart resets them, so the
-    /// signal can never go stale.
+    /// True while tasks for this library are queued or in flight, derived from
+    /// `enqueued > processed` (trickplay has no orchestrator hook). A restart
+    /// resets the counters, so the signal can never go stale.
     pub fn active(&self, library_id: &LibraryId) -> bool {
         self.counters
             .lock()
@@ -749,9 +679,8 @@ impl TrickplayService {
             })
     }
 
-    /// Execute one queued `trickplay` job: generate the item's sprite unless
-    /// it is already fresh. Progress is the per-library batch event the status
-    /// panel already consumes; the job row carries the verdict.
+    /// Generate the item's sprite unless it is already fresh. Progress rides the
+    /// per-library batch event; the job row carries the verdict.
     pub async fn run_job(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
         if !self.globally_enabled() {
             return Ok(JobOutcome {
@@ -817,8 +746,7 @@ impl TrickplayService {
             }
         };
 
-        // One batch-progress tick per finished job (generated, fresh, or
-        // failed) — the same cadence the old worker pool published.
+        // One progress tick per finished job (generated, fresh, or failed).
         let done = counters.total_processed.fetch_add(1, Ordering::Relaxed) + 1;
         let total = counters.enqueued_total.load(Ordering::Relaxed);
         let interval = crate::util::progress_interval(done);
@@ -861,9 +789,8 @@ mod tests {
     use std::path::Path;
     use tempfile::TempDir;
 
-    /// A stub runner that writes a minimal valid JPEG file instead of
-    /// calling ffmpeg. Lets us exercise the full generate_if_needed path
-    /// without requiring ffmpeg on PATH.
+    /// Writes a minimal valid JPEG instead of calling ffmpeg, so the full
+    /// generate path runs without ffmpeg on PATH.
     struct StubTrickplayRunner;
 
     #[async_trait]
@@ -874,8 +801,8 @@ mod tests {
             output_path: &Path,
             _tile_rows: u32,
         ) -> Result<bool, mariner_media::trickplay::TrickplayError> {
-            // Write a minimal valid JPEG (1×1 pixel, ~631 bytes).
-            // This is a real JPEG for the file-existence check in get_sprite_path.
+            // A real 1×1 JPEG (~631 bytes) so get_sprite_path's existence check
+            // passes.
             let minimal_jpeg: &[u8] = &[
                 0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00,
                 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x08, 0x06, 0x06,
@@ -928,7 +855,6 @@ mod tests {
         .id
     }
 
-    /// Like `insert_test_library` but with trickplay disabled.
     async fn insert_test_library_trickplay_disabled(
         handle: &mariner_db::write_actor::WriteActorHandle,
     ) -> LibraryId {
@@ -940,7 +866,6 @@ mod tests {
             "",
         )
         .await;
-        // Override the default (true) to false.
         handle
             .update(
                 mariner_db::write_actor::WritePriority::Low,
@@ -1009,8 +934,7 @@ mod tests {
             .expect("store probe result");
     }
 
-    /// Probe an item with NO video stream (music/audio-only) — trickplay
-    /// must never target it: the sprite filter graph needs a video stream.
+    /// Probes an item with no video stream (audio-only).
     async fn insert_audio_tech_info(
         handle: &mariner_db::write_actor::WriteActorHandle,
         pool: &SqlitePool,
@@ -1201,8 +1125,8 @@ mod tests {
         assert!(matches!(err, TrickplayServiceError::TrickplayNotFound(_)));
     }
 
-    /// Wire the real `trickplay` descriptor into a started queue. Every clone
-    /// of the service shares the queue slot, so handlers and producers agree.
+    /// Wire the real descriptor into a started queue; every clone shares the
+    /// queue slot.
     async fn service_with_queue(
         db: &crate::test_support::TestDb,
         svc: TrickplayService,
@@ -1393,8 +1317,7 @@ mod tests {
         );
     }
 
-    /// The on-demand request path never waits on a running encode: the enqueue
-    /// is durable and fast, and the 404 returns immediately.
+    /// The on-demand path never waits on a running encode.
     #[tokio::test]
     async fn on_demand_generation_does_not_block_while_a_job_is_in_flight() {
         let db = test_db().await;
@@ -1485,8 +1408,8 @@ mod tests {
         assert!(!svc.active(&lib), "drained pipeline must not report active");
     }
 
-    /// The politeness gate parks background generation while playback is
-    /// active and resumes it once playback ends — without holding a slot.
+    /// The politeness gate parks generation during playback and resumes it after,
+    /// without holding a slot.
     #[tokio::test]
     async fn politeness_defers_generation_while_playback_active() {
         let db = test_db().await;
@@ -1530,9 +1453,8 @@ mod tests {
         wait_for_calls(&runner.calls, 1).await;
     }
 
-    /// Item-aware politeness: the watched item's own generation runs during
-    /// playback (it is enqueued at the watched priority) while other items
-    /// defer. Both share the kind's single permit.
+    /// The watched item's generation runs during playback (watched priority)
+    /// while others defer. Both share the kind's single permit.
     #[tokio::test]
     async fn politeness_runs_the_watched_item_during_playback() {
         let db = test_db().await;
@@ -1629,8 +1551,8 @@ mod tests {
         }
     }
 
-    /// Dedup: an item with a job already queued or in flight is never
-    /// enqueued twice; the slot frees when the job completes.
+    /// An item already queued or in flight is not enqueued twice; the slot frees
+    /// when the job completes.
     #[tokio::test]
     async fn enqueue_dedups_an_item_already_queued_or_in_flight() {
         let db = test_db().await;
@@ -1660,8 +1582,8 @@ mod tests {
         let (svc, _queue) = service_with_queue(&db, svc).await;
 
         assert!(svc.enqueue_item(&record).await.expect("enqueue"));
-        // Wait until the first job is actually in-flight (blocked on the gate)
-        // before asserting dedupe; politeness/queue timing is not a guarantee.
+        // Wait until the first job is in flight (blocked on the gate) — queue and
+        // politeness timing is not a guarantee.
         wait_for_calls(&runner.calls, 1).await;
         assert!(
             !svc.enqueue_item(&record).await.expect("dedupe"),
@@ -1678,9 +1600,8 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
 
-        // The completed job no longer blocks a fresh request. The queue may
-        // release its active-scope key a hair after `svc.active` drops, so
-        // poll the enqueue rather than assuming the two are simultaneous.
+        // The queue may release the active-scope key a hair after `svc.active`
+        // drops, so poll the enqueue instead of assuming they are simultaneous.
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             if svc.enqueue_item(&record).await.expect("re-enqueue") {
@@ -1696,8 +1617,7 @@ mod tests {
         wait_for_calls(&runner.calls, 2).await;
     }
 
-    /// The admin "generate now" pass: the DB is the queue (probed items
-    /// missing a fresh sprite), and the enqueue rides the shared queue.
+    /// The DB is the queue: probed items missing a fresh sprite.
     #[tokio::test]
     async fn generate_pending_enqueues_probed_items_missing_sprites() {
         let db = test_db().await;
