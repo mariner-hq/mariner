@@ -76,8 +76,7 @@ beforeEach(() => {
   FakeEventSource.instances = [];
   vi.stubGlobal("EventSource", FakeEventSource);
   navigate.mockClear();
-  // Fresh call counts per test — the client mocks are module-level and
-  // setupApi() re-applies their implementations.
+  // Fresh call counts: the module-level client mocks keep their implementations.
   vi.clearAllMocks();
 });
 
@@ -129,9 +128,7 @@ describe("PartyLobbyPage", () => {
     renderLobby();
     await screen.findByText("The Silent Void");
 
-    // Alice readies; Bob is still Waiting (the ready echo keeps Bob false) →
-    // Start must stay disabled with the waiting hint — a session cannot start
-    // until EVERY member has pressed ready.
+    // Alice readies but Bob is still Waiting, so Start stays disabled.
     fireEvent.click(screen.getByRole("button", { name: strings.party.markReady }));
     await vi.waitFor(() =>
       expect(api("party.parties.ready.post")).toHaveBeenCalledWith("p-1", { ready: true }),
@@ -155,8 +152,7 @@ describe("PartyLobbyPage", () => {
       expect(api("party.parties.ready.post")).toHaveBeenCalledWith("p-1", { ready: true }),
     );
 
-    // Everyone ready → the hint flips and Start is enabled (≥ 2 seats AND
-    // all ready).
+    // Everyone ready enables Start (≥ 2 seats AND all ready).
     expect(await screen.findByText(strings.party.everyoneReady)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: strings.party.start }));
     await vi.waitFor(() =>
@@ -182,8 +178,7 @@ describe("PartyLobbyPage", () => {
 
   it("ignores a departed seat in the Start gate", async () => {
     const api = setupApi();
-    // Two present, ready members plus a departed one who never readied — the
-    // ghost must not block Start, and is marked Away.
+    // A departed member who never readied must not block Start and is marked Away.
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(
         partyDetail({
@@ -201,8 +196,8 @@ describe("PartyLobbyPage", () => {
 
   it("a departed seat neither satisfies the gate nor counts toward the two", async () => {
     const api = setupApi();
-    // One present (not ready) + one departed (ready): only ONE present seat
-    // exists, so Start stays disabled on the "needs someone to join" hint.
+    // One present (not ready) + one departed (ready) leaves only one present
+    // seat, so Start stays disabled.
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(partyDetail({ seats: [seat("u-1", "Alice", false), seat("u-2", "Bob", true, false)] })),
     );
@@ -309,11 +304,8 @@ describe("PartyLobbyPage", () => {
   });
 
   it("does NOT arm the caller's seat on a live lobby — no room SSE, honest watching count", async () => {
-    // : presence means watching. A member parked on an already-live
-    // lobby has no player open, so the lobby must not open the room SSE (the
-    // SSE is what arms the seat server-side — it would keep the member
-    // "watching" forever). Bob is in the player (connected); Alice is parked
-    // (not connected) → the badge says 1 watching, and no EventSource exists.
+    // Presence means watching: a member parked on a live lobby must not open
+    // the room SSE, or the seat would stay armed forever.
     const api = setupApi();
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(
@@ -335,20 +327,15 @@ describe("PartyLobbyPage", () => {
     renderLobby();
     await screen.findByText("The Silent Void");
 
-    // The hub still offers the member Back-to-watching (no auto-punt)…
+    // The hub offers Back to watching, but no SSE is opened and the badge
+    // counts only the connected seat.
     expect(screen.getByRole("button", { name: strings.party.backToWatching })).toBeInTheDocument();
-    // …but their seat is NOT armed: no room SSE opened, and the badge counts
-    // only the connected (watching) seat.
     expect(FakeEventSource.instances).toHaveLength(0);
     expect(screen.getByText(strings.party.watching(1))).toBeInTheDocument();
   });
 
   it("shows the ended state when a cached party's room is gone (404 beats the stale row)", async () => {
-    // A user who left the party earlier still has its detail cached from a
-    // previous lobby visit. When the room is terminated server-side (the last
-    // member leaves), their next lobby visit must show the ended state — not
-    // the stale room the cache keeps serving across the failed refetch
-    // .
+    // A cached row from before termination must not beat the mount refetch's 404.
     const api = setupApi();
     api("party.parties.getById.get").mockResolvedValue({
       data: undefined,
@@ -366,8 +353,7 @@ describe("PartyLobbyPage", () => {
     );
 
     renderLobby(queryClient);
-    // The stale row may paint first, but the mount refetch's 404 must win:
-    // the ended/back-to-title view replaces the terminated room.
+    // The stale row may paint first, but the 404 must win.
     expect(await screen.findByRole("button", { name: strings.party.backToItem })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: strings.party.join })).not.toBeInTheDocument();
   });

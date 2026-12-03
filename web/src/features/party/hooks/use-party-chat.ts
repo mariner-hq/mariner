@@ -12,19 +12,9 @@ import {
 import type { PartyChatMessage } from "@/features/party/lib/party-types";
 
 /**
- * Room-chat state for the player: the message feed + the
- * send/reaction intents.
- *
- * ── The paced outbox ─────────────────────────────────────────────────────
- * The server enforces per-member anti-flood floors on ONE shared clock (text
- * 300 ms, reaction 1 s; 429 on overrun) and expects the client to pace bursts
- * itself. Every tap/Enter therefore ENQUEUES: the outbox drains serially,
- * spacing POSTs to those floors (anchored on our own 204 receipts, so the
- * floor is never undercut by latency) and absorbing a stray 429 (a second tab
- * of the same user shares the server clock) with a paced retry. Nothing a
- * member sends is dropped and nothing 429s into an error banner — a burst
- * merely drains at the server's pace. Only a terminal rejection (party
- * ended, seat gone, network down) surfaces as `sendError`.
+ * Room-chat state for the player: the feed plus send/reaction intents. Sends
+ * are control POSTs with no optimistic append, and the outbox spaces them to
+ * the server's anti-flood floors so a burst is paced instead of rejected.
  */
 
 type SendKind = "text" | "reaction";
@@ -47,17 +37,14 @@ export function usePartyChat(partyId: string) {
   const queryClient = useQueryClient();
   const { data: messages = [] } = useQuery({
     queryKey: partyKeys.chat(partyId),
-    // This observer NEVER fetches — `enabled: false` guarantees no queryFn
-    // can clobber the cache. The cache is written exclusively by SSE appends
-    // and the reconnect backfill (the detail's `recent_chat`); setQueryData
-    // notifies observers of the key, which is all these consumers need.
+    // This observer never fetches; the cache is written only by SSE appends and
+    // the reconnect backfill.
     queryFn: async (): Promise<PartyChatMessage[]> =>
       queryClient.getQueryData(partyKeys.chat(partyId)) ?? [],
     enabled: false,
   });
   const send = usePartyChatSend();
-  // The outbox runs across renders — the mutation's fns are stable, but go
-  // through refs so a drained closure never captures a stale instance.
+  // The outbox outlives renders, so go through refs to avoid stale closures.
   const mutateRef = useRef(send.mutateAsync);
   const resetRef = useRef(send.reset);
   mutateRef.current = send.mutateAsync;
@@ -106,23 +93,20 @@ export function usePartyChat(partyId: string) {
           });
         } catch (error) {
           if (isThrottled(error) && item.attempts < PARTY_SEND_MAX_ATTEMPTS) {
-            // The server's clock says "not yet" (a pacing miss — usually a
-            // second tab sharing this member's floor). Absorb it: restart the
-            // clock from now and retry after the gap.
+            // A second tab sharing this member's floor can trip a 429;
+            // restart the clock and retry after the gap.
             item.attempts += 1;
             lastSentRef.current = Date.now();
             resetRef.current();
             continue;
           }
-          // Terminal rejection (party ended / seat gone / network / 422) —
-          // surface it. The mutation error state carries the reason.
+          // Terminal rejection (party ended, seat gone, network, 422) — surface it.
           queueRef.current.shift();
           setOutbox(queueRef.current.length);
           item.reject(error);
           continue; // let the next queued item try (it fails fast if the room died)
         }
-        // Accepted (204): the server stamped its clock at receipt, which this
-        // 204 receipt post-dates — the next gap is measured from here.
+        // The 204 receipt post-dates the server's stamp, so the next gap starts here.
         lastSentRef.current = Date.now();
         queueRef.current.shift();
         setOutbox(queueRef.current.length);
@@ -132,8 +116,7 @@ export function usePartyChat(partyId: string) {
     } finally {
       drainingRef.current = false;
       setOutbox(queueRef.current.length);
-      // An enqueue that landed while the drain was winding down must not be
-      // stranded — pick it up.
+      // An enqueue that lands while the drain winds down must not be stranded.
       if (queueRef.current.length > 0 && generationRef.current === generation) {
         void drain();
       }
@@ -152,8 +135,7 @@ export function usePartyChat(partyId: string) {
     [clearTimer],
   );
 
-  // A same-instance party switch (the player re-keys hooks without remounting)
-  // must not deliver the old room's queue into the new room.
+  // A same-instance party switch must not deliver the old room's queue.
   const partyKeyRef = useRef(partyId);
   useEffect(() => {
     if (partyKeyRef.current === partyId) return;

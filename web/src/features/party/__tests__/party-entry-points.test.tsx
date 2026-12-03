@@ -115,9 +115,8 @@ describe("PartyNavIndicator", () => {
 
   it("refetches the visible-party list when the dropdown opens (fresh seat counts)", async () => {
     const api = createClientMocksFromRef(clientRef);
-    // The row fetched on mount is a beat stale: it was refetched the moment
-    // the room appeared (presence event), before the creator's seat armed —
-    // so it shows 0 watching even though the lobby already shows the creator.
+    // The mount fetch is a beat stale: the presence refetch ran before the
+    // creator's seat armed, so it shows 0 watching.
     api("party.parties.get")
       .mockResolvedValueOnce(apiOk([{ ...party, state: "lobby", seat_count: 0 }]))
       .mockResolvedValue(apiOk([party]));

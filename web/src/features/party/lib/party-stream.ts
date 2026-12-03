@@ -38,9 +38,8 @@ function ensureRoom(partyId: string): RoomConnection {
     room.opens.forEach((fn) => fn());
   };
   source.onerror = () => {
-    // The browser auto-reconnects; the room hook decides what a failed
-    // connection means (refetch detail → eviction?) — keep the connection
-    // alive here and just notify.
+    // The browser auto-reconnects; notify the hook, which decides whether this
+    // means eviction.
     room.errors.forEach((fn) => fn());
   };
   rooms.set(partyId, room);
@@ -76,8 +75,7 @@ export function subscribeToParty(partyId: string, name: PartyEventName, handler:
   room.subscribers += 1;
 
   return () => {
-    // A stale unsubscribe (the room was force-closed and re-opened) must not
-    // touch the new connection's ref count.
+    // A stale unsubscribe must not touch a re-opened connection's ref count.
     if (rooms.get(partyId) !== room) return;
     room.source.removeEventListener(name, listener);
     set.delete(listener);
@@ -99,18 +97,12 @@ export function onPartyError(partyId: string, fn: () => void): () => void {
   return () => room.errors.delete(fn);
 }
 
-/** Force-close a room's connection and drop its state. Used when the caller
- *  decides the room is gone/evicted — the browser would otherwise retry the
- *  404 forever. */
+/** Force-close a room's connection so the browser stops retrying a 404. */
 export function closePartyStream(partyId: string): void {
   teardownRoom(partyId);
 }
 
-/**
- * Subscribe a component to all four room-channel event names. Handlers run
- * through a ref so the subscription survives re-renders; keyed on partyId
- * (stable), never on the inline handler/array.
- */
+/** Subscribe a component to all four room event names, keyed on partyId. */
 export function usePartyStream(partyId: string, handler: Handler): void {
   const handlerRef = useRef(handler);
   useEffect(() => {

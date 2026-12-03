@@ -24,9 +24,8 @@ enum OpsCall {
     },
 }
 
-/// Records every ops call and simulates the HLS session registry: a
-/// session is "live" until ended; `session_completed` answers for live
-/// sessions with the configured flag and `None` for ended/unknown ones.
+/// Records every ops call and simulates the HLS session registry: a session is
+/// live until ended, and `session_completed` answers for live sessions only.
 #[derive(Clone)]
 struct FakeOps {
     calls: Arc<StdMutex<Vec<OpsCall>>>,
@@ -35,14 +34,12 @@ struct FakeOps {
     completed: Arc<StdMutex<bool>>,
     /// Successful starts left before `start_playback_session` fails.
     starts_allowed: Arc<StdMutex<usize>>,
-    /// The failure returned once `starts_allowed` is exhausted: `false`
-    /// (default) fails with Busy — the fake's model of a held slot;
-    /// `true` fails with NoPlayableContent, a GENUINE encoder failure —
-    /// the class the retry ceiling exists for (gauntlet M5: Busy is
-    /// deferred, never ceiling-consuming).
+    /// The failure returned once starts run out: Busy by default (a held slot),
+    /// or NoPlayableContent when `fail_hard` — the genuine failure class the
+    /// retry ceiling exists for.
     fail_hard: Arc<StdMutex<bool>>,
-    /// Yield inside every mint for this long — lets two concurrent
-    /// re-mints deterministically overlap in the serialization tests.
+    /// Yield inside every mint so two concurrent re-mints can overlap in the
+    /// serialization tests.
     mint_delay: Option<Duration>,
 }
 
@@ -72,9 +69,7 @@ impl PartySessionOps for FakeOps {
         Box::pin(async move {
             let delay = self.mint_delay;
             if let Some(delay) = delay {
-                // Yield mid-mint so a second concurrent re-mint can
-                // overlap the first (the serialization tests depend on
-                // this interleaving being reachable).
+                // Yield so a second re-mint can overlap the first.
                 tokio::time::sleep(delay).await;
             }
             let mut allowed = self.starts_allowed.lock().unwrap();
@@ -210,8 +205,7 @@ async fn subscribe(
     ctx: &Ctx,
     party_id: &PartyId,
 ) -> broadcast::Receiver<crate::events::EventEnvelope> {
-    // Clone the sender out of the locked room so the returned receiver
-    // outlives both guards.
+    // Clone the sender out so the receiver outlives both guards.
     let tx = ctx
         .registry
         .rooms
@@ -310,10 +304,8 @@ async fn create_requires_visibility_and_rejects_music_tracks() {
 
 #[tokio::test]
 async fn create_tv_party_labels_the_episode_with_show_and_season() {
-    // The party's lobby/discovery label must carry the SHOW + season for a
-    // TV episode (`13 Reasons Why (S1E1): Tape 1, Side A`) — never a bare
-    // episode title, which left the nav list / lobby / player without any
-    // show or season context.
+    // The lobby/discovery label must carry the SHOW and season for a TV
+    // episode, never a bare episode title.
     let ctx = ctx().await;
     let admin = test_support::seed_user(&ctx.handle, "admin", true).await;
     let lib = test_support::seed_library(
@@ -355,10 +347,8 @@ async fn create_tv_party_labels_the_episode_with_show_and_season() {
 
 #[tokio::test]
 async fn create_for_the_same_item_returns_the_existing_room() {
-    //  two people agreeing to watch the same movie at the same
-    // time must end up in ONE room. A second create for the same item
-    // returns the first room (the second creator lands in its lobby as a
-    // non-member and joins) — never a duplicate room racing the first.
+    // Two people agreeing to watch the same movie must end in one room; a
+    // second create returns the first.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let mom = test_support::seed_user(&ctx.handle, "mom", true).await;
@@ -376,8 +366,7 @@ async fn create_for_the_same_item_returns_the_existing_room() {
         ctx.registry.rooms.read().await.len() == 1,
         "no duplicate room was created"
     );
-    // The second creator is NOT auto-seated — the lobby shows them the
-    // Join affordance (create ≠ join).
+    // The second creator is not auto-seated — create is not join.
     assert!(
         second.seats.iter().all(|s| s.user_id != mom.id),
         "the returning creator is a non-member"
@@ -386,11 +375,8 @@ async fn create_for_the_same_item_returns_the_existing_room() {
 
 #[tokio::test]
 async fn create_and_teardown_publish_presence_events() {
-    // Presence: room creation and every room removal publish
-    // `party.created` / `party.ended` on the viewer-scoped fan-out channel
-    // (non-member discovery — nav indicator, item-page join affordance).
-    // The payload is presence-only: party id / state, never item id or
-    // transport (S5: a non-member has no item grant).
+    // Creation and removal publish `party.created` / `party.ended` on the
+    // viewer feed for non-member discovery; the payload is party id/state only.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/presence.mkv").await;
@@ -414,8 +400,7 @@ async fn create_and_teardown_publish_presence_events() {
         "presence must not leak the item identity to a non-member"
     );
 
-    // The creator leaving an empty room tears it down — the removal
-    // publishes the matching ended event.
+    // The last leave tears the room down and publishes the matching ended event.
     svc.leave(&admin_actor(&alice.id), &party.id)
         .await
         .expect("leave");
@@ -428,9 +413,8 @@ async fn create_and_teardown_publish_presence_events() {
 
 #[tokio::test]
 async fn registry_room_exists_tracks_room_lifecycle() {
-    // The HLS session task's idle arm consults `room_exists` before
-    // reaping a party-owned session: the room's presence supersedes the
-    // idle watchdog for the session's whole life.
+    // The HLS idle arm consults `room_exists`: room presence supersedes the idle
+    // watchdog for the session's whole life.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/exists.mkv").await;
@@ -456,11 +440,8 @@ async fn registry_room_exists_tracks_room_lifecycle() {
 
 #[tokio::test]
 async fn summary_seat_count_counts_connected_watchers_only() {
-    //  "N watching" on the discovery surfaces (nav indicator,
-    // item-page join affordance) counts CONNECTED seats — people whose
-    // player (or pre-live lobby) room SSE is open. A seat that is merely
-    // registered (away within its grace, or a member parked on a live
-    // room's lobby with no SSE) must not inflate the number.
+    // "N watching" counts connected seats; a registered but away seat must not
+    // inflate the number.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let mom = test_support::seed_user(&ctx.handle, "mom", true).await;
@@ -487,9 +468,8 @@ async fn summary_seat_count_counts_connected_watchers_only() {
     let s = summaries.iter().find(|s| s.id == party_id).unwrap();
     assert_eq!(s.seat_count, 2);
 
-    // Mom leaves the player (SSE closed, grace ticking): back to 1 — the
-    // seat still EXISTS (it will be swept after the grace) but is not
-    // watching.
+    // Mom closes the SSE: back to 1. The seat still exists within the grace but
+    // is not watching.
     svc.note_disconnect(&party_id, &mom.id).await;
     let summaries = svc.list(&admin_actor(&alice.id)).await;
     let s = summaries.iter().find(|s| s.id == party_id).unwrap();
@@ -568,8 +548,7 @@ async fn start_mints_party_session_and_second_start_is_rejected() {
     assert!(transport.playing);
     assert_eq!(session.session_start_seconds, 0.0);
 
-    // Mint options carry the party scoping (client id, party id, permit
-    // key all keyed to the party, never the starter's user id).
+    // Mint options are keyed to the party, never the starter's user id.
     {
         let calls = ops.calls.lock().unwrap();
         let OpsCall::Start {
@@ -744,8 +723,8 @@ async fn chat_text_and_reactions_broadcast_and_backfill() {
     );
     assert_eq!(json["message"]["body"], "أحبك ❤️");
 
-    // A reaction rides the same event and channel (the fly animation is
-    // the garnish; the chat line is the record).
+    // A reaction rides the same event (the animation is garnish, the chat line
+    // is the record).
     svc.send_chat(
         &admin_actor(&alice.id),
         &party_id,
@@ -901,9 +880,8 @@ async fn chat_ring_is_bounded_and_backfills_in_order() {
     .await
     .expect("start");
 
-    // Pre-fill the ring to capacity under the lock (a fast chat history
-    // the per-member cooldown makes impractical to type out) — the
-    // bounded ring is the property under test.
+    // Pre-fill the ring to capacity under the lock; the per-member cooldown makes
+    // a real burst impractical.
     {
         let rooms = svc.registry.rooms.read().await;
         let room = rooms.get(&party_id).unwrap();
@@ -971,8 +949,7 @@ async fn chat_recent_chat_is_seat_gated_on_get() {
     // A member's detail carries the ring (backfill).
     let member_view = svc.get(&admin_actor(&alice.id), &party_id).await.unwrap();
     assert_eq!(member_view.recent_chat.len(), 1);
-    // A viewer who can see the item but holds NO seat sees the room, never
-    // its messages (the ring is seat-gated like the room-SSE delivery).
+    // A viewer with no seat sees the room, never its messages.
     let stranger_view = svc
         .get(&admin_actor(&stranger.id), &party_id)
         .await
@@ -983,11 +960,8 @@ async fn chat_recent_chat_is_seat_gated_on_get() {
 
 #[test]
 fn reaction_whitelist_is_unique_and_intentional() {
-    // The web preset strip (`PARTY_REACTION_EMOJIS` in
-    // `web/src/features/party/lib/party-constants.ts`) MUST mirror this
-    // set — the server rejects anything else. Pin the length + a few key
-    // members so an accidental edit to either side is a visible,
-    // reviewable diff.
+    // The web preset strip must mirror this set; pin the length and a few key
+    // members so an accidental edit on either side is a visible diff.
     assert_eq!(PARTY_CHAT_REACTION_EMOJIS.len(), 10);
     let mut sorted = PARTY_CHAT_REACTION_EMOJIS.to_vec();
     sorted.sort_unstable();
@@ -1021,8 +995,8 @@ async fn seek_within_window_does_not_remint_outside_does() {
     .await
     .expect("start");
 
-    // Park the timeline at 120 s (a fresh party sits at ~0, which would
-    // make any forward seek out-of-window).
+    // Park the timeline at 120 s; a fresh party sits at ~0, which would make any
+    // forward seek out-of-window.
     {
         let rooms = ctx.registry.rooms.read().await;
         let mut party = rooms.get(&party_id).unwrap().lock().await;
@@ -1079,13 +1053,9 @@ async fn seek_within_window_does_not_remint_outside_does() {
 
 #[tokio::test]
 async fn far_seek_into_the_final_second_mints_with_end_runway() {
-    //  a re-mint anchored in the very last second of content
-    // produces zero segments (the encoder hits EOF before the first) and
-    // "completes" instantly, stalling every member at loading — the bug
-    // that showed as endless loading after a near-end forward seek. Solo
-    // far-seeks cap at `end − 1 s` (HLS_END_RUNWAY_S); the party re-mint
-    // must too: the anchor lands at `duration − PARTY_MINT_END_RUNWAY_S`
-    // so the tail plays out to `ended`.
+    // A re-mint in the final second produces no segments and stalls every member,
+    // so the anchor caps at `duration − PARTY_MINT_END_RUNWAY_S` and the tail
+    // plays out to `ended`.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/endrunway.mkv").await;
@@ -1105,8 +1075,7 @@ async fn far_seek_into_the_final_second_mints_with_end_runway() {
     .expect("start");
     let start_calls = ops.calls.lock().unwrap().len();
 
-    // The fake reports a 7200 s duration; a seek into the final second
-    // (7199.9) must NOT mint at 7199.9 — capped to 7199.0.
+    // The fake reports 7200 s, so a seek to 7199.9 must cap at 7199.0.
     svc.control(
         &admin_actor(&alice.id),
         &party_id,
@@ -1144,8 +1113,8 @@ async fn connection_accounting_handles_both_arrival_orders() {
     // Disconnect-then-connect within grace → still a member, connected.
     svc.note_disconnect(&party_id, &alice.id).await;
     assert!(svc.note_connect(&party_id, &alice.id).await);
-    // Connect-then-disconnect (lobby → player overlap): a raced
-    // disconnect must never mark a still-connected seat away.
+    // Connect-then-disconnect: a raced disconnect must not mark a still-connected
+    // seat away.
     assert!(svc.note_connect(&party_id, &alice.id).await);
     svc.note_disconnect(&party_id, &alice.id).await;
     let rooms = ctx.registry.rooms.read().await;
@@ -1222,12 +1191,8 @@ async fn sweep_keeps_seats_within_grace() {
 
 #[tokio::test]
 async fn sweep_keeps_the_party_alive_when_the_item_completes() {
-    //  1S: the party ends by presence, never by encoder exit. A
-    // completed session (end of item) is a NORMAL state — the room stays,
-    // members keep control (pause/seek — including a far seek that
-    // re-mints) through the tail served from disk, and teardown is left
-    // to the seat-grace pass when the members leave. No party.ended, no
-    // permit prune, no session end at completion.
+    // The party ends by presence, never by encoder exit: a completed session is
+    // normal, the room stays, and teardown waits for the seat grace.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/j.mkv").await;
@@ -1250,9 +1215,8 @@ async fn sweep_keeps_the_party_alive_when_the_item_completes() {
     .expect("start");
 
     let mut rx = subscribe(&ctx, &party_id).await;
-    // Within the seat grace: the session-health pass must run while the
-    // seat is still present (a future past the grace would evict it and
-    // tear down via the empty-room path instead).
+    // Sweep within the seat grace so the session-health pass runs before the seat
+    // is evicted.
     let future = Instant::now() + PARTY_SEAT_DISCONNECT_GRACE - Duration::from_secs(1);
     svc.sweep_tick(future, &ctx.stream, &ctx.playback, &ctx.events)
         .await;
@@ -1268,8 +1232,8 @@ async fn sweep_keeps_the_party_alive_when_the_item_completes() {
             .await,
         "the seat survives completion"
     );
-    // Completion is not a room-end path: no session end, no permit prune,
-    // and no party.ended broadcast (a quiet room channel proves it).
+    // Completion is not a room-end path: no session end, permit prune, or
+    // party.ended.
     let calls = ops.calls.lock().unwrap().clone();
     assert!(!calls.iter().any(|c| matches!(c, OpsCall::End { .. })));
     assert!(!calls.iter().any(|c| matches!(c, OpsCall::Prune { .. })));
@@ -1280,10 +1244,8 @@ async fn sweep_keeps_the_party_alive_when_the_item_completes() {
         "no party.ended on completion"
     );
 
-    // Members still control the room through the completed tail: a pause
-    // is a plain timeline state change, and a far seek re-mints the
-    // shared session (the user-facing regression: "seeking dies when the
-    // party is over" — the party is NOT over at completion).
+    // Members keep control through the completed tail: pause works, and a far
+    // seek still re-mints, so a near-end seek does not die with the room.
     svc.control(
         &admin_actor(&alice.id),
         &party_id,
@@ -1334,10 +1296,8 @@ async fn sweep_remints_a_gone_session_then_gives_up() {
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/k.mkv").await;
 
-    // Only the initial mint may succeed — every re-mint fails with a
-    // GENUINE encoder error (NoPlayableContent), the failure class the
-    // retry ceiling exists for. (Busy — a held slot — is deferred, not
-    // ceiling-consuming; see `recover_session_defers_busy_...`.)
+    // Only the initial mint succeeds; every re-mint fails with a genuine encoder
+    // error, the class the ceiling exists for (Busy is deferred).
     let ops = FakeOps {
         starts_allowed: Arc::new(StdMutex::new(1)),
         fail_hard: Arc::new(StdMutex::new(true)),
@@ -1411,10 +1371,8 @@ async fn sweep_remints_a_gone_session_then_gives_up() {
 
 #[tokio::test]
 async fn recover_session_defers_busy_without_consuming_the_retry_ceiling() {
-    // gauntlet M5: a crashed session whose re-mint hits the HELD transcode
-    // slot (Busy) must not consume the retry ceiling. Busy is transient —
-    // the slot frees by itself and needs no anchor change — so three busy
-    // sweeps must NOT end a room whose crash was perfectly recoverable.
+    // A crashed session whose re-mint hits Busy must not consume the retry
+    // ceiling: Busy is transient and resolves by itself.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/busy.mkv").await;
@@ -1454,8 +1412,8 @@ async fn recover_session_defers_busy_without_consuming_the_retry_ceiling() {
     };
     ops.end_session(&sid, &alice.id, true).await.unwrap();
 
-    // Far past the old ceiling, the room is still alive: every sweep
-    // defers on Busy instead of ending the party stream_failed.
+    // Far past the old ceiling the room is still alive — every sweep defers on
+    // Busy.
     for _ in 0..=(PARTY_MINT_RETRY_CEILING + 2) {
         svc.sweep_tick(Instant::now(), &ctx.stream, &ctx.playback, &ctx.events)
             .await;
@@ -1485,12 +1443,9 @@ async fn recover_session_defers_busy_without_consuming_the_retry_ceiling() {
 
 #[tokio::test]
 async fn last_leave_racing_start_never_orphans_the_mint() {
-    // gauntlet H1: `start` re-checks the room under the session-op lock
-    // before minting, so a teardown that wins the op lock first (the last
-    // member left while start's DB phase ran) can never be followed by a
-    // mint into the void. Pre-fix, that window orphaned the fresh
-    // session: nothing ended it (it held the transcode slot until the
-    // idle reaper) and its party-keyed per-user permit entry leaked.
+    // `start` re-checks the room under the session-op lock before minting, so a
+    // teardown that wins the lock first cannot be followed by a mint into the
+    // void.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/h1.mkv").await;
@@ -1503,10 +1458,8 @@ async fn last_leave_racing_start_never_orphans_the_mint() {
     let party = svc.create(&admin_actor(&alice.id), item).await.unwrap();
     let party_id = party.id;
 
-    // Race the last member's leave against start: every interleaving is
-    // legal (start may win and briefly go Live before the teardown that
-    // follows the empty room, or the teardown may win and start fails
-    // cleanly) — but the minted session must NEVER outlive the room.
+    // Every interleaving is legal, but the minted session must never outlive the
+    // room.
     let actor = admin_actor(&alice.id);
     let (start_res, _leave_res) = tokio::join!(
         svc.start(&actor, &party_id, &ctx.stream, &ctx.playback, &ctx.events,),
@@ -1524,10 +1477,8 @@ async fn last_leave_racing_start_never_orphans_the_mint() {
 
 #[tokio::test]
 async fn concurrent_starts_serialize_without_a_wasted_mint() {
-    // The H1 re-check also serializes two concurrent Starts BEFORE the
-    // mint: the loser re-checks under the op lock, sees Live, and returns
-    // AlreadyStarted without minting a session that phase 4 would have to
-    // mint and then immediately end (the pre-fix behavior).
+    // The loser of two concurrent Starts re-checks under the op lock, sees Live,
+    // and returns without minting a wasted session.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let mom = test_support::seed_user(&ctx.handle, "mom", true).await;
@@ -1567,8 +1518,7 @@ async fn concurrent_starts_serialize_without_a_wasted_mint() {
         Some(PartyError::AlreadyStarted)
     ));
 
-    // Exactly ONE mint: the loser returned before minting (no wasted
-    // session minted and ended).
+    // Exactly one mint: the loser returned before minting.
     let starts = ops
         .calls
         .lock()
@@ -1581,9 +1531,8 @@ async fn concurrent_starts_serialize_without_a_wasted_mint() {
 
 #[tokio::test]
 async fn create_dedupe_seat_gates_the_chat_ring() {
-    // gauntlet M1: when create returns the EXISTING room for an item (the
-    // create-or-return dedupe), a caller holding NO seat must get the same
-    // seat-gated view as `get` — never the members' chat.
+    // A dedupe return to a caller with no seat gets the same seat-gated view as
+    // `get` — never the members' chat.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let mom = test_support::seed_user(&ctx.handle, "mom", true).await;
@@ -1615,8 +1564,7 @@ async fn create_dedupe_seat_gates_the_chat_ring() {
     .await
     .expect("send");
 
-    // A non-member's create for the same item returns the live room with
-    // the ring emptied (the caller is not part of the conversation).
+    // A non-member's create returns the room with the ring emptied.
     let stranger_view = svc
         .create(&admin_actor(&stranger.id), item.clone())
         .await
@@ -1630,9 +1578,8 @@ async fn create_dedupe_seat_gates_the_chat_ring() {
 
 #[tokio::test]
 async fn per_user_room_quota_limits_create_and_join() {
-    // gauntlet M3: one user must not be able to fill the registry alone
-    // by holding a seat in a party per viewable item. Create is the
-    // strict gate (registry write lock); join is best-effort.
+    // One user must not fill the registry alone; create is the strict gate and
+    // join is best-effort.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let mom = test_support::seed_user(&ctx.handle, "mom", true).await;
@@ -1654,8 +1601,7 @@ async fn per_user_room_quota_limits_create_and_join() {
         let party = svc.create(&admin_actor(&alice.id), item).await.unwrap();
         party_ids.push(party.id);
     }
-    // The next create is refused (per-user bound), even though the global
-    // registry cap is nowhere near.
+    // The next create is refused even though the global cap is nowhere near.
     let over = test_support::seed_media_item(&ctx.handle, &lib.id, "/movies/quota-over.mkv")
         .await
         .id;
@@ -1665,8 +1611,7 @@ async fn per_user_room_quota_limits_create_and_join() {
         "got {err:?}"
     );
 
-    // Join is bounded the same way: mom joins alice's rooms up to the
-    // cap, then a further join is refused even though the room exists.
+    // Join is bounded the same way: past the cap, even an existing room refuses.
     for pid in &party_ids {
         svc.join(&ctx.actor(&mom), pid).await.expect("mom joins");
     }
@@ -1684,9 +1629,8 @@ async fn per_user_room_quota_limits_create_and_join() {
 
 #[tokio::test]
 async fn per_seat_sse_connections_are_capped() {
-    // gauntlet M3: a member's room events fan out once per open
-    // connection — excess connections are refused (the SSE route 404s)
-    // instead of multiplying every broadcast for everyone.
+    // Each open connection fans out every broadcast, so excess connections are
+    // refused instead of multiplying work.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/cap.mkv").await;
@@ -1713,9 +1657,8 @@ async fn per_seat_sse_connections_are_capped() {
 
 #[tokio::test]
 async fn chat_strips_bidi_override_controls() {
-    // gauntlet L4: bidi override/isolate controls (Cf, missed by
-    // is_control) could visually reorder a message inside its dir="auto"
-    // bubble — they are stripped server-side with the Cc controls.
+    // Bidi override/isolate controls could reorder a message inside its
+    // `dir="auto"` bubble, so they are stripped with the Cc controls.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/bidi.mkv").await;
@@ -1759,11 +1702,9 @@ async fn chat_strips_bidi_override_controls() {
 
 #[tokio::test]
 async fn seek_just_before_the_window_start_clamps_up() {
-    // gauntlet M6: a backward nudge into [session_start − 1, session_start)
-    // passes the in-window predicate (sparing a re-mint) but has no
-    // encoded content — the applied anchor must clamp UP to the window
-    // start so clients' media-time mapping never goes negative and the
-    // seek is not silently swallowed.
+    // A backward nudge into [session_start − 1, session_start) passes the
+    // in-window check but has no encoded content, so the anchor clamps up to the
+    // window start and media-time mapping never goes negative.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/subwindow.mkv").await;
@@ -1876,9 +1817,8 @@ async fn party_full_is_enforced() {
 
 #[tokio::test]
 async fn sweep_recovery_preserves_paused_state() {
-    // A crashed session must recover at the current position WITH its
-    // transport state — a paused party recovers paused, never silently
-    // playing (pause/resume are authoritative timeline state).
+    // A crashed session recovers at the current position WITH its transport
+    // state: a paused party recovers paused, never silently playing.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let mom = test_support::seed_user(&ctx.handle, "mom", true).await;
@@ -1935,8 +1875,7 @@ async fn sweep_recovery_preserves_paused_state() {
     };
     ops.end_session(&sid, &alice.id, true).await.unwrap();
 
-    // The sweep recovers — within the seat grace, so the room isn't
-    // torn down first.
+    // Recover within the seat grace so the room is not torn down first.
     svc.sweep_tick(Instant::now(), &ctx.stream, &ctx.playback, &ctx.events)
         .await;
 
@@ -1955,8 +1894,7 @@ async fn sweep_recovery_preserves_paused_state() {
     );
     drop(party);
     drop(rooms);
-    // The mint targeted the paused position (sub-second drift tolerated —
-    // the timeline was parked at 600 and paused a moment later).
+    // The mint targeted the paused position (sub-second drift tolerated).
     assert!(ops.calls.lock().unwrap().iter().any(|c| matches!(
         c,
         OpsCall::Start {
@@ -1968,10 +1906,8 @@ async fn sweep_recovery_preserves_paused_state() {
 
 #[tokio::test]
 async fn registry_transport_playing_tracks_the_room_timeline() {
-    // The HLS resume gate's view of the room: `Some(playing)`
-    // once Live with a session, `None` for Lobby rooms and gone rooms —
-    // a paused room must report paused so a join never wakes its
-    // suspended transcode.
+    // The HLS resume gate's view: `Some(playing)` once Live with a session,
+    // `None` for Lobby/gone, so a paused room never wakes its transcode.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/playing.mkv").await;
@@ -2025,12 +1961,9 @@ async fn registry_transport_playing_tracks_the_room_timeline() {
 
 #[tokio::test]
 async fn concurrent_far_seeks_serialize_session_replacement() {
-    // Two simultaneous out-of-window seeks must NOT both end the same old
-    // session and mint over each other (the HLS same-client replacement
-    // would cancel one of the new sessions, leaving Party.session pointing
-    // at a dead id). Replacement is serialized: the loser re-evaluates
-    // against the winner's fresh session. The fake's mint delay makes the
-    // overlap deterministic.
+    // Two simultaneous out-of-window seeks must not both end the old session and
+    // mint over each other; replacement is serialized, and the loser re-evaluates
+    // against the winner's fresh session.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let mom = test_support::seed_user(&ctx.handle, "mom", true).await;
@@ -2084,12 +2017,11 @@ async fn concurrent_far_seeks_serialize_session_replacement() {
     a.expect("alice seek");
     b.expect("mom seek");
 
-    // Clone the call log out of the lock before the assertions (the guard
-    // must not survive into the awaits below).
+    // Clone the call log before asserting so the guard does not survive the
+    // awaits.
     let calls = ops.calls.lock().unwrap().clone();
-    // The original session is ended exactly once — a serialized
-    // replacement never double-ends (the old code ended it once per
-    // concurrent remint).
+    // The original session is ended exactly once, never once per concurrent
+    // remint.
     let mut ends: Vec<String> = calls
         .iter()
         .filter_map(|c| match c {
@@ -2104,8 +2036,7 @@ async fn concurrent_far_seeks_serialize_session_replacement() {
         "no session may be ended twice: {ends:?}"
     );
     ends.sort();
-    // Both far targets were applied (the loser re-evaluated and re-minted
-    // at its own target rather than being dropped).
+    // Both far targets were applied; the loser re-minted at its own target.
     let starts: Vec<f64> = calls
         .iter()
         .filter_map(|c| match c {
@@ -2116,8 +2047,7 @@ async fn concurrent_far_seeks_serialize_session_replacement() {
     assert_eq!(starts.len(), 3, "initial + two re-mints: {starts:?}");
     assert!(starts.contains(&900.0) && starts.contains(&1_800.0));
 
-    // Party.session points at a LIVE session (never a cancelled one), and
-    // exactly one session is left live in the fake registry.
+    // `Party.session` points at a live session, and only one session stays live.
     let (final_id, live) = {
         let rooms = ctx.registry.rooms.read().await;
         let final_id = rooms
@@ -2142,11 +2072,8 @@ async fn concurrent_far_seeks_serialize_session_replacement() {
 
 #[tokio::test]
 async fn teardown_waits_for_an_inflight_remint_and_leaves_no_orphan() {
-    // A teardown (last member leaves) racing a control-driven re-mint must
-    // not land between the mint and its apply — that would orphan the
-    // freshly minted session (a live transcode, never ended, holding the
-    // slot until the idle reaper). The teardown serializes behind the
-    // in-flight remint and ends the session the room CURRENTLY has.
+    // A teardown racing a re-mint must not land between the mint and its apply,
+    // which would orphan a live session holding the transcode slot.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let mom = test_support::seed_user(&ctx.handle, "mom", true).await;
@@ -2177,8 +2104,7 @@ async fn teardown_waits_for_an_inflight_remint_and_leaves_no_orphan() {
         session.base_timestamp = Instant::now();
     }
 
-    // Kick off a far seek (mint in flight for ~50 ms), leave mom, then
-    // let alice's leave empty the room WHILE the remint is mid-mint.
+    // Kick off a far seek, then leave while the re-mint is mid-mint.
     let task_svc = svc.clone();
     let task_stream = ctx.stream.clone();
     let task_playback = ctx.playback.clone();
@@ -2225,9 +2151,8 @@ async fn teardown_waits_for_an_inflight_remint_and_leaves_no_orphan() {
 
 #[tokio::test]
 async fn heartbeat_broadcasts_only_while_playing() {
-    // The 1 Hz heartbeat keeps followers drift-corrected WHILE PLAYING;
-    // a paused party is static (its pause already re-anchored everyone)
-    // and must keep the channel quiet.
+    // The heartbeat keeps followers drift-corrected while playing; a paused party
+    // is static and stays quiet.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let mom = test_support::seed_user(&ctx.handle, "mom", true).await;
@@ -2317,11 +2242,8 @@ async fn heartbeat_broadcasts_only_while_playing() {
 
 #[tokio::test]
 async fn revoked_member_loses_control_and_cannot_reconnect() {
-    // A library grant revoked mid-party must strip the member's room
-    // powers (control) and their ability to re-arm the seat's liveness
-    // (SSE connect) — the HLS serving gate only cuts their segments once
-    // they request one, which a revoked member must not be able to
-    // paper over by driving the room.
+    // A revoked grant must strip the member's room powers (control) and their
+    // ability to re-arm the seat's liveness (SSE connect).
     let ctx = ctx().await;
     let admin = test_support::seed_user(&ctx.handle, "admin", true).await;
     let kid = test_support::seed_user(&ctx.handle, "kid", false).await;
@@ -2413,8 +2335,7 @@ async fn sweep_evicts_a_connected_seat_whose_grant_was_revoked() {
     )
     .await
     .expect("start");
-    // Both seats connect while entitled (their connect-time checks are
-    // fresh, so the room survives the sweep's grace pass below).
+    // Both seats connect while entitled, so their connect-time checks are fresh.
     assert!(svc.note_connect(&party_id, &admin.id).await);
     assert!(svc.note_connect(&party_id, &kid.id).await);
 
@@ -2431,8 +2352,8 @@ async fn sweep_evicts_a_connected_seat_whose_grant_was_revoked() {
         assert!(party.seats.iter().any(|s| s.user_id == kid.id));
     }
 
-    // Past the window the sweep re-probes and evicts the lapsed seat;
-    // the admin seat stays and the room stays Live.
+    // Past the window the sweep re-probes and evicts the lapsed seat; the room
+    // stays Live.
     let future = Instant::now() + PARTY_ENTITLEMENT_RECHECK + Duration::from_secs(1);
     svc.sweep_tick(future, &ctx.stream, &ctx.playback, &ctx.events)
         .await;
@@ -2446,10 +2367,8 @@ async fn sweep_evicts_a_connected_seat_whose_grant_was_revoked() {
 
 #[tokio::test]
 async fn teardown_ends_the_session_and_prunes_the_party_permit() {
-    // Party rooms churn; the per-user transcode-permit map otherwise keeps
-    // one entry per party forever. Teardown prunes the party key after
-    // ending the session, under the session-op lock (no re-mint can
-    // re-acquire the key — the prune race cleanup_expired documents).
+    // Party rooms churn, so teardown prunes the party-keyed permit after ending
+    // the session; the session-op lock keeps a re-mint from re-acquiring it.
     let ctx = ctx().await;
     let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
     let (_lib, item) = seed_item(&ctx, "/movies/prune.mkv").await;
@@ -2490,11 +2409,9 @@ async fn teardown_ends_the_session_and_prunes_the_party_permit() {
 
 #[tokio::test]
 async fn list_filters_rooms_by_the_actors_visibility() {
-    // The discovery surface's filter is a BATCHED mirror of ensure_visible
-    // (one item query + one grant query) — pin its security semantics:
-    // an admin sees every room whose item exists, a granted non-admin
-    // sees only their own library's rooms, and an ungranted actor sees
-    // nothing (no existence leak on the list).
+    // The list filter is a batched mirror of `ensure_visible`: an admin sees every
+    // room, a granted user only their own library's, and an ungranted actor
+    // nothing (no existence leak).
     let ctx = ctx().await;
     let admin = test_support::seed_user(&ctx.handle, "admin", true).await;
     let alice = test_support::seed_user(&ctx.handle, "alice", false).await;

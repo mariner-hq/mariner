@@ -126,8 +126,7 @@ describe("usePartyRoom chat routing", () => {
         },
       ]),
     );
-    // The detail row is untouched by message volume (seats/transport render
-    // path must not churn per message).
+    // The detail row must not churn per message.
     const detail = queryClient.getQueryData<PartyDetail>(partyKeys.detail("p-1"));
     expect(detail?.seats).toHaveLength(2);
     expect(detail?.transport?.playing).toBe(true);
@@ -147,8 +146,7 @@ describe("usePartyRoom chat routing", () => {
       expect(queryClient.getQueryData<PartyChatMessage[]>(partyKeys.chat("p-1"))).toHaveLength(1),
     );
 
-    // The reconnect refetch returns the room's full ring — the cache is
-    // REPLACED, so the pre-blip message is not duplicated.
+    // The reconnect refetch returns the full ring, so the cache is REPLACED.
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(partyDetail({ recent_chat: [chatMessage(0, "before blip"), chatMessage(1, "after")] })),
     );
@@ -252,9 +250,8 @@ describe("usePartyRoom", () => {
     const api = setupApi();
     const { queryClient, wrapper } = sharedClient();
     const detailGet = api("party.parties.getById.get");
-    // Pre-connect snapshot: the caller's seat is not yet connected (the server
-    // arms it when the stream opens), and Bob's ready landed while the caller
-    // was away.
+    // Pre-connect: the caller's seat is not connected yet, and Bob's ready
+    // landed while the caller was away.
     detailGet.mockResolvedValue(
       apiOk(
         partyDetail({
@@ -307,8 +304,7 @@ describe("usePartyRoom", () => {
 
     act(() => fireError()); // transient network blip — seat still present
 
-    // The detail is refetched; the seat is still there → stay connected, and
-    // NO join POST (reconnect is the connection itself, not a new seat).
+    // The detail is refetched, the seat is still there, and no join POST fires.
     await waitFor(() => expect(detailGet).toHaveBeenCalled());
     expect(joinPost).not.toHaveBeenCalled();
     expect(FakeEventSource.instances[0].closed).toBe(false);
@@ -342,8 +338,8 @@ describe("usePartyRoom", () => {
     act(() => fireError());
     await waitFor(() => expect(result.current.status).toBe("evicted"));
 
-    // The member rejoins: the join response carries their NEW seat under the
-    // SAME party id. The connection must re-open or the new seat never arms.
+    // Rejoining mints a NEW seat under the same party id, so the connection
+    // must re-open or the seat never arms.
     act(() => {
       queryClient.setQueryData(partyKeys.detail("p-1"), partyDetail());
     });
@@ -361,9 +357,7 @@ describe("usePartyRoom", () => {
     act(() => fireOpen());
     await waitFor(() => expect(result.current.status).toBe("connected"));
 
-    // The sweep evicts this seat (revocation) — the room keeps going for the
-    // others, and the broadcast no longer carries the caller. Eviction is
-    // terminal even while the connection is open.
+    // The sweep evicts this seat, and the broadcast no longer carries the caller.
     act(() => {
       FakeEventSource.instances[0].emit("party.updated", {
         state: "live",
@@ -388,20 +382,15 @@ describe("usePartyRoom", () => {
 
     act(() => fireError());
 
-    // The transient failure must NOT self-evict: the browser keeps retrying
-    // the SSE and the seat is presumably still there.
+    // A transient failure must not self-evict; the browser keeps retrying.
     await waitFor(() => expect(detailGet).toHaveBeenCalled());
     expect(result.current.status).not.toBe("evicted");
     expect(FakeEventSource.instances[0].closed).toBe(false);
   });
 
   it("reads a gone room as ENDED for a seated member (the room ended, not the seat)", async () => {
-    // A 404 on the detail refetch means the ROOM is gone — and this handler
-    // only runs while the caller holds a seat, while a seat eviction never
-    // removes the room. So a gone verdict is the room ending (last-member
-    // teardown; the terminal party.ended may have been lost in the SSE close
-    // race). It must read as ENDED — the tail plays out — not as the blocking
-    // eviction overlay.
+    // A 404 here means the ROOM is gone, not the seat: read it as ended so the
+    // tail plays out instead of the blocking eviction overlay.
     const api = setupApi();
     const { wrapper } = sharedClient();
     const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });
@@ -438,11 +427,8 @@ describe("usePartyRoom", () => {
   });
 
   it("keeps an ended room ended when the stream errors right after party.ended (close race)", async () => {
-    // The server removes the room at teardown right after delivering the
-    // terminal party.ended; the browser's error/retry can fire before React
-    // closes the EventSource, and its refetch 404s on the removed room. That
-    // must not override the ended state with the blocking eviction UI
-    // .
+    // The server removes the room right after party.ended, so the close-race
+    // error must not override the ended state.
     const api = setupApi();
     const { wrapper } = sharedClient();
     const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });
@@ -456,8 +442,7 @@ describe("usePartyRoom", () => {
       response: new Response(),
     });
 
-    // Deliver party.ended and fire the connection error in the same tick —
-    // the error handler is still registered, but the ended state must win.
+    // Deliver party.ended and the error in the same tick; ended must win.
     act(() => {
       FakeEventSource.instances[0].emit("party.ended", { reason: "item_completed" });
       fireError();

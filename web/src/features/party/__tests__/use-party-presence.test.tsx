@@ -38,8 +38,7 @@ describe("usePartyPresenceSync", () => {
     const listGet = api("party.parties.get").mockResolvedValue(apiOk([]));
     const { wrapper } = sharedClient();
 
-    // The list observer (nav indicator / item-page affordance) and the
-    // presence listener run together in the shell.
+    // The list observer and presence listener run together in the shell.
     renderHook(() => {
       usePartyPresenceSync();
       useActiveParties();

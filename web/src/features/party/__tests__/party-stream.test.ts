@@ -89,8 +89,7 @@ describe("subscribeToParty", () => {
     closePartyStream("p-1");
     expect(FakeEventSource.instances[0].closed).toBe(true);
 
-    // A new subscriber re-opens a fresh connection; the stale unsubscribe must
-    // not decrement the new room's ref count (which would close it early).
+    // A stale unsubscribe must not decrement the new room's ref count.
     const later = vi.fn();
     const unsubscribeLater = subscribeToParty("p-1", "party.updated", later);
     expect(FakeEventSource.instances).toHaveLength(2);

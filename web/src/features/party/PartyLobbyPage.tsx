@@ -19,42 +19,27 @@ import { PARTY_LOBBY_LIVE_POLL_MS } from "@/features/party/lib/party-constants";
 import { isSeatPresent, readyGate } from "@/features/party/lib/party-presence";
 import { avatarUrl } from "@/features/profile/lib/avatar-art";
 
-/** A definitive 404/403 detail response means the room is gone — never a
- *  transient fetch failure (see docs/features/party-mode.md, "Playback &
- *  content lifecycle"). Shared by the live poll (stop on gone) and the
- *  ended-state render. */
+/** A 404/403 means the room is gone, never a transient fetch failure. */
 function isPartyGone(error: unknown): boolean {
   return isApiError(error) && (error.code === "not_found" || error.code === "forbidden");
 }
 
-/**
- * The party lobby over one detail row: members get the seat stack, ready
- * toggle, Start and Leave; non-members get Join (with the live-join confirm).
- * The live-room hub exception to SSE-owned presence is in
- * docs/features/party-mode.md ("Seats & the disconnect grace").
- */
+/** The party lobby: seats, ready, Start and Leave for a member; Join for a
+ *  non-member. One cached detail row drives both views. */
 export function PartyLobbyPage() {
   const { id: partyId } = useParams({ from: "/auth-guard/shell/party/$id" });
   const navigate = useNavigate();
   const { data: me } = useCurrentUser();
   const { data: party, isLoading, isError, error, refetch } = usePartyDetail(partyId, {
-    // Parked on an already-LIVE room: poll the detail instead of opening the
-    // room SSE — the SSE arms the caller's seat, and a member who is not in
-    // the player is not watching (docs/features/party-mode.md, "Seats & the
-    // disconnect grace"). The poll surfaces seat changes, the caller's own
-    // grace eviction, and teardown. A definitive gone (404/403) STOPS the
-    // interval — the ended state is on screen — while transient failures keep
-    // polling (this page's only recovery channel, the SSE being unopened).
+    // A parked live-room hub polls instead of opening the SSE (which would arm
+    // the seat); a definitive gone stops the poll, transient failures keep it.
     refetchInterval: (query) => {
       if (isPartyGone(query.state.error)) return false;
       return query.state.data?.state === "live" ? PARTY_LOBBY_LIVE_POLL_MS : false;
     },
   });
-  // Live updates merge into the detail cache; eviction/ended arrive as room
-  // statuses (evicted → the seat list below no longer contains the caller,
-  // which flips the view to Join). The room SSE is the seat's WATCHING
-  // liveness, so the live-room hub subscribes without arming it — the caller
-  // is only "present" (and countable) while in the player.
+  // The SSE is the seat's watching liveness, so the live hub subscribes
+  // without arming it.
   const { status: roomStatus } = usePartyRoom(partyId, undefined, {
     watching: !(party?.state === "live"),
   });
@@ -69,25 +54,15 @@ export function PartyLobbyPage() {
   const mySeat = party?.seats.find((seat) => seat.user_id === myUserId) ?? null;
   const isMember = mySeat != null && myUserId.length > 0;
   const isLive = party?.state === "live";
-  // The Start gate counts PRESENT seats only (see `readyGate`); the same
-  // predicate drives each seat's Online/Away marker.
+  // The Start gate and the Online/Away markers both count PRESENT seats.
   const { presentCount, readyCount: seatsReadyCount } = readyGate(party?.seats ?? [], myUserId);
   const everyoneReady = presentCount >= 2 && seatsReadyCount === presentCount;
-  // "Watching" counts CONNECTED seats (people in the player) — a seat armed
-  // only by its player's room SSE. Members parked on this live lobby are not
-  // watching and do not count.
+  // "Watching" counts connected seats — players, not lobby viewers.
   const watchingCount = party?.seats.filter((seat) => seat.connected).length ?? 0;
 
-  // A member who ARRIVES at an already-live room lands on the lobby (a hub
-  // with "Back to watching"), never an auto-punt into the full-bleed player —
-  // a cold arrival (nav dropdown, refresh on a live room's lobby URL) must
-  // not boot the black player stage behind the caller's back. The auto-punt
-  // is kept for live TRANSITIONS while this page is open: another member
-  // pressing Start, or this member's own join of a live room (both enter with
-  // a non-live-member first snapshot). Snapshot per ROOM: the component
-  // instance survives `/party/{id}` → `/party/{id}` navigation (the
-  // nav-indicator rows), so a mount-once snapshot would judge room B by room
-  // A's state — an A-era `liveMember` wrongly punts (or strands) B's arrival.
+  // A cold arrival at an already-live room stays on the lobby rather than
+  // auto-punting, and the snapshot is per room because this component survives
+  // navigation between rooms.
   const arrivalRef = useRef<{ partyId: string; liveMember: boolean }>({
     partyId: "",
     liveMember: false,
@@ -96,8 +71,8 @@ export function PartyLobbyPage() {
     arrivalRef.current = { partyId: party.id, liveMember: isMember && isLive };
   }
 
-  // Navigate to the player exactly once per room going Live. Guards against
-  // double-fire (the SSE merge, the join/start response, effect re-runs).
+  // Navigate once per room going Live, guarding against the SSE merge, the
+  // join/start response, and effect re-runs.
   const liveNavigationRef = useRef<string | null>(null);
   const goLive = useCallback(() => {
     if (!party || liveNavigationRef.current === party.id) return;
@@ -108,15 +83,13 @@ export function PartyLobbyPage() {
       search: { party: party.id },
     });
   }, [party, navigate]);
-  // Covers the room going Live while this page is open (SSE merge) and a
-  // join of a live room (join response) — NOT a cold arrival at a live room
-  // the caller already belongs to (that lands on the lobby; see arrivalRef).
+  // A live transition while this page is open punts to the player; a cold
+  // arrival at an already-live room does not.
   useEffect(() => {
     if (!arrivalRef.current.liveMember && isMember && isLive) goLive();
   }, [isMember, isLive, goLive]);
 
-  // Back-navigation after leave / from the error view — the shared exit
-  // target (the item page), never the lobby.
+  // Leave/error navigation goes to the item page, never the lobby.
   const exitToItem = useItemExit();
   const backToItem = useCallback(() => exitToItem(party?.item_id), [exitToItem, party?.item_id]);
 
@@ -140,20 +113,16 @@ export function PartyLobbyPage() {
 
   const handleStart = useCallback(() => start.mutate(partyId), [partyId, start]);
 
-  // The labeled Leave is explicit, so it leaves directly; browser back/forward
-  // is not intercepted (a dropped seat is recoverable by rejoining).
+  // The labeled Leave is explicit; browser back/forward is not intercepted
+  // because a dropped seat is recoverable by rejoining.
   const handleLeave = useCallback(() => {
     void leaveParty(partyId, backToItem);
   }, [leaveParty, partyId, backToItem]);
 
   if (isLoading) return <LoadingState label={strings.party.title} />;
 
-  // A definitive gone (404/403) on the detail fetch means the room no longer
-  // exists. The query may still be serving a STALE cached row from before the
-  // party was terminated (react-query keeps the last data across a failed
-  // refetch), so the gone verdict must beat that stale row — every user sees
-  // the ended state, never a terminated party they can still "access" from
-  // cache.
+  // A definitive 404/403 beats a stale cached row, so every viewer sees the
+  // ended state rather than a terminated room they can still "access".
   const detailGone = isPartyGone(error);
   if (detailGone) {
     return (
@@ -169,12 +138,8 @@ export function PartyLobbyPage() {
     );
   }
 
-  // A TRANSIENT detail failure (network blip, server 5xx) is NOT "the party
-  // ended". Only a definitive 404/403 is terminal: with no cached row yet,
-  // offer a retry instead of the dead-ended screen — a room that really was
-  // torn down will 404 on the next attempt and land in the branch above
-  // (this was the "dead screen after clicking a party row; refresh fixed
-  // it" report — a momentary fetch failure read as the room ending).
+  // Only a definitive 404/403 is terminal; a transient failure with no cached
+  // row offers Retry instead of the ended screen.
   if (isError && !party) {
     return (
       <ErrorState
@@ -188,10 +153,8 @@ export function PartyLobbyPage() {
       />
     );
   }
-  // A transient refetch failure WITH a cached row keeps the room on screen
-  // (live updates still arrive over the SSE / live poll; the next 404 flips
-  // to the ended state above). No data at all without an error or loading
-  // state is an edge the ended view covers rather than a blank page.
+  // A transient refetch failure with a cached row keeps the room on screen;
+  // the next 404 flips it to the ended state.
   if (!party) {
     return (
       <ErrorState
@@ -294,10 +257,8 @@ export function PartyLobbyPage() {
             </p>
           )}
 
-          {/* Member actions — pre-live: ready gate + Start + Leave. Start
-              needs ≥ 2 PRESENT seats AND every present seat ready — a member
-              still "Waiting" blocks the session, but a departed one does not
-              (they cannot be dragged in, and the sweep will retire them). */}
+          {/* Member actions — pre-live: Start needs at least two PRESENT
+              seats and every present seat ready; a departed seat cannot block. */}
           {isMember && !isLive && (
             <div className="mt-6 space-y-3">
               <p className="text-center text-xs text-on-surface-variant">
@@ -350,13 +311,8 @@ export function PartyLobbyPage() {
             </div>
           )}
 
-          {/* Member actions — already-live room: the lobby is a hub, so a
-              member who navigated here jumps back in explicitly (never an
-              auto-punt into the player), or leaves. The hub does not arm the
-              caller's seat (their player SSE is closed — they are not
-              watching), so "Back to watching" works while the seat is within
-              the disconnect grace; once the sweep evicts a dawdling seat the
-              view flips to Join live (below). */}
+          {/* The live hub offers an explicit "Back to watching"; it does not
+              arm the seat, so after the grace this view flips to Join live. */}
           {isMember && isLive && (
             <div className="mt-6 space-y-3">
               <Button
