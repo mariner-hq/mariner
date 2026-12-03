@@ -1,11 +1,5 @@
-//! Local artwork cache — the fetch-through proxy behind the image
-//! routes and the enrichment prefetch hook.
-//!
-//! The DB image rows are the source of truth (origin URLs); the cache is
-//! derived data at the deterministic path `{cache_dir}/{subject_id}/{kind}`.
-//! A cache hit serves the file; a miss fetches the origin URL (bounded by a
-//! semaphore, reusing the shared `HttpClient`), stores it, and marks the row
-//! cached via the WriteActor.
+//! Local artwork cache — the fetch-through proxy behind the image routes and
+//! the enrichment prefetch hook. DB rows hold origin URLs; the cache is derived.
 
 use crate::{ImageId, ItemId, PersonId, SeasonId, ShowId};
 use mariner_db::models::media_image::{self, MediaImage};
@@ -18,32 +12,23 @@ use std::sync::Arc;
 use thiserror::Error;
 use tokio::sync::Semaphore;
 
-/// Hard cap on an origin image body. Artwork is displayed at card/hero sizes;
-/// 10 MiB is already far above any legitimate poster/backdrop and prevents an
-/// origin (or a redirect to one) from streaming an unbounded body into memory
-/// or the cache.
+/// Hard cap on an origin body: 10 MiB is far above any legitimate poster or
+/// backdrop and stops an origin (or a redirect) streaming unbounded bytes.
 const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 
-/// Errors resolving artwork through the image cache.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum ImageServiceError {
-    /// No artwork row and no origin fallback for this subject/kind.
     #[error("no artwork of kind '{kind}' for {subject_type} '{subject_id}'")]
     NotFound {
         subject_type: &'static str,
         subject_id: String,
         kind: String,
     },
-    /// The origin fetch failed (offline / provider error) and there is no
-    /// cached copy to fall back on.
     #[error("failed to fetch origin artwork '{url}': {detail}")]
     FetchFailed { url: String, detail: String },
-    /// The origin responded but with a non-image content type — never cache
-    /// (or serve) something that is not an image.
     #[error("origin returned non-image content type for '{url}': {content_type}")]
     NotAnImage { url: String, content_type: String },
-    /// The shared HTTP client could not be constructed (TLS backend failure).
     #[error("image service HTTP client failed to build: {0}")]
     Client(String),
     #[error("repository error: {0}")]
@@ -52,30 +37,21 @@ pub enum ImageServiceError {
     Write(String),
 }
 
-/// A resolvable cached image — ready to serve.
 #[derive(Debug)]
 pub struct CachedImage {
-    /// Path to the cached file on disk.
     pub path: PathBuf,
-    /// Content-type recorded when the file was cached.
     pub content_type: String,
 }
 
-/// The outcome of resolving one artwork kind.
 #[derive(Debug)]
 pub enum ImageResolution {
-    /// Serve these bytes (cache hit, or a miss that was just filled).
     Cached(CachedImage),
-    /// No cached bytes — the caller should redirect here (the origin URL).
-    /// Covers: caching disabled, an origin fetch that failed (offline — the
-    /// browser fails the same way it would have on the hotlinked URL), or an
-    /// artwork URL that could not be materialized on this serve.
+    /// No cached bytes: redirect here instead. Covers caching disabled, an
+    /// offline origin, or a URL that could not be materialized on this serve.
     Redirect(String),
-    /// Neither cached bytes nor any origin URL exists.
     NotFound,
 }
 
-/// The fetch-through artwork cache.
 #[derive(Clone)]
 pub struct ImageService {
     pool: SqlitePool,
@@ -89,8 +65,7 @@ pub struct ImageService {
 }
 
 impl ImageService {
-    /// Build the service. Fails only when the shared HTTP client cannot be
-    /// constructed (TLS backend failure — the process is unusable anyway).
+    /// Fails only when the shared HTTP client cannot be built (TLS backend).
     pub fn new(
         pool: SqlitePool,
         cache_dir: PathBuf,
@@ -115,15 +90,13 @@ impl ImageService {
         &self.pool
     }
 
-    /// Attach the WriteActor for cache-state updates.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
     }
 
-    /// Test constructor: no-proxy HTTP client (wiremock origin) + explicit
-    /// cache dir + explicit `enabled` switch, so tests cover both the cached
-    /// and hotlink paths without env-var surprises.
+    /// Test constructor: no-proxy client and explicit cache dir/`enabled`, so
+    /// tests cover both the cached and hotlink paths.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn new_for_test(pool: SqlitePool, cache_dir: PathBuf, enabled: bool) -> Self {
         let client = mariner_providers::http_client::build_test_http_client();
@@ -138,15 +111,8 @@ impl ImageService {
         }
     }
 
-    // -- per-subject resolution ------------------------------------------------
-
-    /// Resolve a media item's artwork kind (poster / backdrop / still).
-    ///
-    /// Episodes carry their (landscape) still in `poster_url`, so a missing
-    /// `poster` row falls back to the `still` kind before giving up. The
-    /// fallback chain is: artwork row → effective metadata (override-aware) →
-    /// for backdrops, chain to the poster route (which itself chains to the
-    /// still) so the hero wash always resolves to something.
+    /// A missing `poster` falls back to the `still` kind (episodes keep their
+    /// still in `poster_url`); a missing backdrop chains to the poster route.
     pub async fn resolve_item(
         &self,
         item_id: &ItemId,
@@ -160,10 +126,8 @@ impl ImageService {
             }
             None => None,
         };
-        // Override-merged art wins over cached provider art: a promoted
-        // variant (art picker) redirects here to its origin URL. Overrides
-        // alone decide that — the `media_metadata` row is only read on the
-        // no-row fallback path, so cache hits never pay for a second query.
+        // Overrides win over cached provider art, so a promoted variant
+        // redirects to its origin URL. Only the no-row path reads metadata.
         let overrides = mariner_db::models::metadata_override::find_by_media_item_id(
             &self.pool,
             item_id.clone(),
@@ -188,8 +152,7 @@ impl ImageService {
         {
             return Ok(ImageResolution::Redirect(url.to_owned()));
         }
-        // No row: fall back to the stored (override-aware) poster/backdrop
-        // columns (items whose artwork predates provider artwork rows).
+        // No row: fall back to the stored (override-aware) URL columns.
         let fallback = match row {
             Some(_) => None,
             None => {
@@ -207,11 +170,8 @@ impl ImageService {
                 origin_for_kind(Some((poster, backdrop)), kind)
             }
         };
-        // No backdrop anywhere — no row AND no stored/or override URL: chain
-        // to the poster route (poster → still → origin) so a backdrop URL
-        // always resolves instead of 404-ing. A backdrop ROW must fall
-        // through to `resolve` (cache/fetch-through), never chain — fallback
-        // is None whenever a row exists, so the row check is the guard.
+        // No row and no stored URL: chain to the poster route so a backdrop
+        // always resolves. A backdrop row must fall through to the cache.
         if kind == "backdrop" && row.is_none() && fallback.is_none() {
             return Ok(ImageResolution::Redirect(format!(
                 "/api/v1/items/{}/images/poster",
@@ -229,7 +189,6 @@ impl ImageService {
         .await
     }
 
-    /// Resolve a show's artwork kind.
     pub async fn resolve_show(
         &self,
         show_id: &ShowId,
@@ -251,10 +210,8 @@ impl ImageService {
                 )
             }
         };
-        // No backdrop anywhere — no row AND no stored URL: chain to the
-        // poster route so the hero wash always resolves (poster → origin)
-        // instead of 404-ing. A backdrop ROW falls through to `resolve`
-        // (fallback is None whenever a row exists, so the row check guards).
+        // No row and no stored URL: chain to the poster route so a backdrop
+        // always resolves. A backdrop row falls through to the cache.
         if kind == "backdrop" && row.is_none() && fallback.is_none() {
             return Ok(ImageResolution::Redirect(format!(
                 "/api/v1/shows/{}/images/poster",
@@ -272,7 +229,6 @@ impl ImageService {
         .await
     }
 
-    /// Resolve a season's artwork kind.
     pub async fn resolve_season(
         &self,
         season_id: &SeasonId,
@@ -295,10 +251,8 @@ impl ImageService {
                 )
             }
         };
-        // No backdrop anywhere — no row AND no stored URL: chain to the
-        // poster route so the hero wash always resolves (poster → origin)
-        // instead of 404-ing. A backdrop ROW falls through to `resolve`
-        // (fallback is None whenever a row exists, so the row check guards).
+        // No row and no stored URL: chain to the poster route so a backdrop
+        // always resolves. A backdrop row falls through to the cache.
         if kind == "backdrop" && row.is_none() && fallback.is_none() {
             return Ok(ImageResolution::Redirect(format!(
                 "/api/v1/seasons/{}/images/poster",
@@ -316,14 +270,8 @@ impl ImageService {
         .await
     }
 
-    // -- shared resolution ----------------------------------------------------
-
-    /// Resolve a person's headshot through the cache.
-    ///
-    /// The headshot row is authoritative; when no row exists yet (a person
-    /// seeded before the people image table, or never reconciled), the
-    /// person's stored `headshot_url` column is materialized into a row on
-    /// first serve (or becomes the redirect target when the cache is off).
+    /// The headshot row is authoritative; with no row, the stored
+    /// `headshot_url` is materialized into one on first serve.
     pub async fn resolve_person(
         &self,
         person_id: &PersonId,
@@ -349,9 +297,8 @@ impl ImageService {
         .await
     }
 
-    /// Resolve a specific variant row (the art picker's thumbnails and the
-    /// promote flow) — the row is authoritative: no kind fallback chain, no
-    /// redirect to the origin on miss (the variant either caches or 404s).
+    /// No kind fallback chain and no origin redirect on miss: the variant
+    /// either caches or 404s.
     pub async fn resolve_variant(
         &self,
         item_id: &ItemId,
@@ -378,8 +325,8 @@ impl ImageService {
         .await
     }
 
-    /// A media item's variant row by row id — the select route loads it to
-    /// learn the kind + origin URL before writing the override.
+    /// The select route loads this to learn the kind and URL before writing
+    /// the override.
     pub async fn variant(
         &self,
         item_id: &ItemId,
@@ -388,18 +335,15 @@ impl ImageService {
         Ok(media_image::find_by_id_and_item(&self.pool, image_id.clone(), item_id.clone()).await?)
     }
 
-    /// All of a media item's artwork variants, each paired with whether it is
-    /// the current effective art for its kind: a promoted variant (metadata
-    /// override) is selected even when it is not the provider's best-of-kind
-    /// row; without an override, the best-of-kind row is what the detail pages
-    /// serve and is selected by default.
+    /// All variants, each flagged as the current effective art: a promoted
+    /// override wins over the provider's best-of-kind row, else best-of-kind
+    /// is selected.
     pub async fn variants(
         &self,
         item_id: &ItemId,
     ) -> Result<Vec<(MediaImage, bool)>, ImageServiceError> {
         let rows = media_image::find_by_item_id(&self.pool, item_id.clone()).await?;
-        // Overrides decide the highlight — the promoted variant's origin URL
-        // (same overrides-only read as `resolve_item`, no metadata query).
+        // Same overrides-only read as `resolve_item`: no metadata query.
         let overrides = mariner_db::models::metadata_override::find_by_media_item_id(
             &self.pool,
             item_id.clone(),
@@ -443,8 +387,7 @@ impl ImageService {
             .collect())
     }
 
-    /// Resolve one artwork kind to bytes (filling the cache on miss) or a
-    /// redirect target.
+    /// Resolve one kind to cached bytes (filling on miss) or a redirect.
     async fn resolve(
         &self,
         row: Option<MediaImage>,
@@ -455,14 +398,10 @@ impl ImageService {
         table: TableName,
     ) -> Result<ImageResolution, ImageServiceError> {
         let Some(image) = row else {
-            // No artwork row: the subject's artwork exists only in its stored
-            // URL columns (`poster_url` / `backdrop_url`). With the cache on
-            // (and a write actor to record state), materialize an artwork row
-            // and fill it like any other miss — a bare redirect would hit the
-            // origin WAN URL on every view and never become local. Otherwise
-            // redirect to the origin (the browser hotlink). An
-            // empty/whitespace URL means "no image" — never redirect to it
-            // (Issue 11: it would origin-fetch the empty URL).
+            // No artwork row: the artwork exists only in the stored URL
+            // columns. With the cache and a write actor, materialize a row
+            // and fill it — otherwise every view hits the origin and the
+            // image never becomes local.
             let url = match fallback.as_deref().map(str::trim) {
                 Some(url) if !url.is_empty() => url,
                 _ => {
@@ -494,9 +433,8 @@ impl ImageService {
                         return Ok(ImageResolution::Redirect(url.to_owned()));
                     }
                 };
-            // The fresh row is uncached: fill it, degrading to the hotlink
-            // when the origin is unreachable from this server (the browser
-            // may still reach it).
+            // The fresh row is uncached: fill it, degrading to the hotlink if
+            // this server cannot reach the origin.
             let path = self
                 .cache_dir
                 .join(subject_id)
@@ -507,9 +445,8 @@ impl ImageService {
                 .await;
         };
 
-        // An empty/whitespace origin URL means "no image" (e.g. TVDb people
-        // without photos seed `url = ""`) — never origin-fetch or redirect
-        // to it, regardless of cache/disabled state.
+        // An empty/whitespace URL means no image (TVDb people without photos
+        // seed `url = ""`): never fetch or redirect to it.
         if image.url.trim().is_empty() {
             return Err(ImageServiceError::NotFound {
                 subject_type,
@@ -518,10 +455,9 @@ impl ImageService {
             });
         }
 
-        // Per-row cache path: {cache_dir}/{subject_id}/{kind}/{image_id}. The
-        // row id disambiguates variants of the same kind (the art picker serves
-        // every poster/backdrop through this route, and two rows must never
-        // share one file). The per-subject directory stays the CacheCleaner unit.
+        // Per-row path `{cache_dir}/{subject_id}/{kind}/{image_id}`: the row
+        // id keeps same-kind variants from sharing a file, while the
+        // per-subject directory stays the CacheCleaner unit.
         let path = self
             .cache_dir
             .join(subject_id)
@@ -542,11 +478,8 @@ impl ImageService {
             return Ok(ImageResolution::Redirect(image.url));
         }
 
-        // Cache miss: fetch the origin under the semaphore. Re-check after
-        // acquiring — a concurrent request may have filled the cache while we
-        // waited (bounded double-fetch, never unbounded). Provider rows fail
-        // loudly on an unreachable origin; stored-artwork rows degrade to the
-        // hotlink (handled by the caller's `degrade_to_redirect`).
+        // Fetch under the semaphore and re-check the file: a concurrent
+        // request may have filled it while we waited (bounded double-fetch).
         self.fetch_from_origin(
             path,
             table,
@@ -558,13 +491,10 @@ impl ImageService {
         .await
     }
 
-    /// Fetch an origin artwork into the cache and serve the bytes: acquire
-    /// the fetch semaphore, re-check the file (a concurrent request may have
-    /// filled it while we waited), download, write via tmp+rename, and mark
-    /// the row cached through the WriteActor. `degrade_to_redirect` turns an
-    /// unreachable-origin connection failure into a hotlink redirect instead
-    /// of an error (the requesting browser may reach the origin even when
-    /// this server cannot).
+    /// Fetch under the semaphore, re-check the file, download, write via
+    /// tmp+rename, then mark the row cached. `degrade_to_redirect` turns an
+    /// unreachable origin into a hotlink redirect (the browser may still reach
+    /// it).
     async fn fetch_from_origin(
         &self,
         path: PathBuf,
@@ -583,9 +513,8 @@ impl ImageService {
                     detail: "semaphore closed".to_owned(),
                 })?;
         if tokio::fs::try_exists(&path).await.unwrap_or(false) {
-            // A concurrent request may have filled the cache while we waited —
-            // its write-actor content-type update may not have landed yet, so
-            // re-read the row (the pre-semaphore snapshot can predate the fill).
+            // A concurrent request may have filled the cache while we waited,
+            // and its content-type write may not have landed: re-read the row.
             let content_type = self
                 .fresh_content_type(table, image_id)
                 .await?
@@ -602,9 +531,8 @@ impl ImageService {
                     if mariner_providers::net_safety::check_ssrf_safe(&parsed)
                         .await
                         .is_ok() => {}
-                // Blocked or unparseable origin: refuse rather than 302 the
-                // client at a private/loopback URL (which would be browser-side
-                // SSRF) or at something we cannot validate.
+                // Refuse rather than 302 the client at a private URL, which
+                // would be browser-side SSRF.
                 _ => return Ok(ImageResolution::NotFound),
             }
         }
@@ -657,8 +585,8 @@ impl ImageService {
             bytes.extend_from_slice(&chunk);
         }
 
-        // Write the file (tmp + rename so a concurrent reader never sees a
-        // half-written image), then mark the row cached through the WriteActor.
+        // tmp + rename so a concurrent reader never sees a half-written
+        // image, then mark the row cached.
         if let Some(parent) = path.parent() {
             let _ = tokio::fs::create_dir_all(parent).await;
         }
@@ -702,9 +630,8 @@ impl ImageService {
         Ok(ImageResolution::Cached(CachedImage { path, content_type }))
     }
 
-    /// Re-read a cached row's content-type by table + row id — after a
-    /// concurrent fill, the pre-semaphore snapshot may predate the filler's
-    /// write-actor update (narrow race: correct bytes, possibly stale label).
+    /// After a concurrent fill the pre-semaphore snapshot may predate the
+    /// filler's write (narrow race: correct bytes, possibly stale label).
     async fn fresh_content_type(
         &self,
         table: TableName,
@@ -714,9 +641,8 @@ impl ImageService {
     }
 }
 
-/// The origin URL to redirect to for a kind, from the subject's stored columns.
-/// `poster` → `poster_url`; `backdrop` → `backdrop_url`; `still` → `poster_url`
-/// (episodes keep their still in the poster column).
+/// The stored column to use per kind: `poster`/`still` → `poster_url`
+/// (episodes keep their still there), `backdrop` → `backdrop_url`.
 fn origin_for_kind(urls: Option<(Option<&str>, Option<&str>)>, kind: &str) -> Option<String> {
     let (poster, backdrop) = urls?;
     match kind {
@@ -743,15 +669,13 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    /// Bytes the wiremock origin serves — distinguishable from anything the
-    /// service could synthesize.
+    /// Origin bytes, distinguishable from anything the service could serve.
     const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nmariner-artwork-test";
-    /// Path the origin mock is mounted at; the image row's `url` is
-    /// `server.uri + ORIGIN_PATH`.
+    /// The image row's `url` is `server.uri + ORIGIN_PATH`.
     const ORIGIN_PATH: &str = "/artwork/poster.png";
 
-    /// Start a wiremock origin serving [`PNG_BYTES`] as `image/png`, expected
-    /// to receive exactly `calls` requests (verified on server shutdown).
+    /// A wiremock origin serving [`PNG_BYTES`] as `image/png`, expecting
+    /// exactly `calls` requests (verified on shutdown).
     async fn mock_png_origin(calls: u64) -> (MockServer, String) {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -784,8 +708,6 @@ mod tests {
         let item_id = seed_item(&db).await;
         seed_item_image(&db.handle, &item_id, "poster", &origin).await;
 
-        // First resolution is a cache miss: fetch from the origin, write the
-        // file, mark the row cached, and serve the bytes.
         let cached = match service
             .resolve_item(&item_id, "poster")
             .await
@@ -795,7 +717,6 @@ mod tests {
             other => panic!("expected Cached, got {other:?}"),
         };
         assert_eq!(cached.content_type, "image/png");
-        // Per-row cache path: {cache_dir}/{item_id}/{kind}/{row_id}.
         assert!(
             cached
                 .path
@@ -808,8 +729,6 @@ mod tests {
             PNG_BYTES
         );
 
-        // Second resolution is a cache hit — the origin is not contacted again
-        // (the mock expects exactly one request, verified on shutdown).
         let cached = match service
             .resolve_item(&item_id, "poster")
             .await
@@ -828,10 +747,8 @@ mod tests {
 
     #[tokio::test]
     async fn stored_poster_without_row_fills_and_caches_on_first_serve() {
-        // Subject whose artwork lives only in the metadata `poster_url`
-        // column (no `media_item_images` row) — these used to 302 to the
-        // origin on EVERY view and never became local. The first serve must
-        // materialize an artwork row and fill the cache instead.
+        // Artwork only in the metadata `poster_url` column (no image row): the
+        // first serve must materialize a row and fill the cache.
         let (_server, origin) = mock_png_origin(1).await;
         let db = test_db().await;
         let cache_dir = tempfile::tempdir().expect("cache tempdir");
@@ -857,8 +774,6 @@ mod tests {
             PNG_BYTES
         );
 
-        // A stored-artwork row now exists and is cached; the second serve is
-        // a cache hit (the mock expects exactly one origin request).
         let row = mariner_db::models::media_image::find_best_item_kind(
             &db.pool,
             item_id.clone(),
@@ -889,8 +804,6 @@ mod tests {
 
     #[tokio::test]
     async fn stored_poster_without_row_redirects_when_caching_is_disabled() {
-        // With the cache disabled the stored URL keeps the pure redirect
-        // behaviour — no row is created, no origin request is made.
         let (_server, origin) = mock_png_origin(0).await;
         let db = test_db().await;
         let cache_dir = tempfile::tempdir().expect("cache tempdir");
@@ -919,8 +832,6 @@ mod tests {
 
     #[tokio::test]
     async fn disabled_service_redirects_to_row_url() {
-        // `enabled = false`: rows hotlink to the origin; nothing is fetched
-        // (the mock expects zero requests).
         let (_server, origin) = mock_png_origin(0).await;
         let db = test_db().await;
         let cache_dir = tempfile::tempdir().expect("cache tempdir");
@@ -965,9 +876,8 @@ mod tests {
         .await
         .expect("seed metadata");
 
-        // No image rows and no write actor (the service cannot materialize or
-        // cache state without it): fall back to the metadata poster URL as a
-        // redirect.
+        // No write actor, so no row can be materialized: redirect to the
+        // metadata poster URL.
         let resolution = service
             .resolve_item(&item.id, "poster")
             .await
@@ -987,9 +897,7 @@ mod tests {
             ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true);
 
         let item_id = seed_item(&db).await;
-        // A poster row exists, but no backdrop row anywhere (and no metadata
-        // backdrop_url): the backdrop must chain to the poster route so the
-        // hero wash always resolves instead of 404-ing.
+        // A poster row exists but no backdrop row or metadata backdrop_url.
         seed_item_image(&db.handle, &item_id, "poster", &origin).await;
 
         let resolution = service
@@ -1006,10 +914,8 @@ mod tests {
 
     #[tokio::test]
     async fn backdrop_row_fills_cache_and_serves() {
-        // Regression: the chain-to-poster check fired whenever the fallback
-        // was None — which is ALSO true when a backdrop ROW exists — so every
-        // item with a backdrop redirected to its poster and backdrops were
-        // never served. A backdrop row must fall through to the cache.
+        // Regression: the chain check fired whenever `fallback` was None —
+        // also true for a backdrop row — so backdrops were never served.
         let db = test_db().await;
         let cache_dir = tempfile::tempdir().expect("cache tempdir");
         let service =
@@ -1035,8 +941,6 @@ mod tests {
                 .expect("read cached file"),
             PNG_BYTES
         );
-        // Second resolution is a cache hit — the origin is not contacted again
-        // (the mock expects exactly one request, verified on shutdown).
         let cached = match service
             .resolve_item(&item_id, "backdrop")
             .await
@@ -1056,8 +960,7 @@ mod tests {
 
     #[tokio::test]
     async fn show_backdrop_row_fills_cache_and_serves() {
-        // Same regression as [`backdrop_row_fills_cache_and_serves`], on the
-        // show resolver — the chain check was duplicated across all three.
+        // Same regression as above, on the show resolver.
         let db = test_db().await;
         let cache_dir = tempfile::tempdir().expect("cache tempdir");
         let service =
@@ -1124,8 +1027,6 @@ mod tests {
                 .with_write_actor(db.handle.clone());
 
         let item_id = seed_item(&db).await;
-        // Episodes keep their landscape still as a "still" row; a missing
-        // "poster" row falls back to it and serves its bytes.
         seed_item_image(&db.handle, &item_id, "still", &origin).await;
 
         let cached = match service
@@ -1137,8 +1038,7 @@ mod tests {
             other => panic!("expected Cached, got {other:?}"),
         };
         assert_eq!(cached.content_type, "image/png");
-        // The still row is served through the poster cache slot — per-row
-        // path under {cache_dir}/{item_id}/poster/.
+        // The still is served through the poster cache slot.
         assert!(
             cached
                 .path
@@ -1183,9 +1083,8 @@ mod tests {
         );
     }
 
-    /// The streaming cap must be exercised without a Content-Length header:
-    /// `set_body_raw` lets the header check return NotFound first, so a
-    /// chunked origin is the only fixture that proves the body loop's bound.
+    /// Needs a chunked origin: `set_body_raw` sets Content-Length, which the
+    /// header check rejects first, leaving the streaming bound unproven.
     #[tokio::test]
     async fn oversized_chunked_origin_without_content_length_is_not_cached() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -1202,9 +1101,8 @@ mod tests {
                 )
                 .await
                 .expect("headers");
-            // One chunk larger than the cap, then the terminator. No
-            // Content-Length header exists, so the pre-read check cannot
-            // reject it; the streaming loop must.
+            // One chunk over the cap, no Content-Length: only the streaming
+            // loop can reject it.
             socket
                 .write_all(format!("{:x}\r\n", body.len()).as_bytes())
                 .await
@@ -1252,9 +1150,6 @@ mod tests {
         let item_id = seed_item(&db).await;
         seed_item_image(&db.handle, &item_id, "poster", &origin).await;
 
-        // A non-success origin response is never cached — the client redirects
-        // to the origin URL and fails there the same way it would have on a
-        // hotlinked <img>.
         let resolution = service
             .resolve_item(&item_id, "poster")
             .await
@@ -1275,8 +1170,6 @@ mod tests {
         let item_id = seed_item(&db).await;
         let row_url = "https://example.test/posters/example_title-row.jpg";
         seed_item_image(&db.handle, &item_id, "poster", row_url).await;
-        // A promoted poster (metadata override) must win over the cached
-        // provider row even though the row itself still exists.
         let pick_url = "https://example.test/posters/example_title-pick.jpg";
         seed_metadata_override(&db.handle, &item_id, "poster_url", pick_url).await;
 
@@ -1298,9 +1191,8 @@ mod tests {
             ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true);
 
         let item_id = seed_item(&db).await;
-        // Two backdrop rows; the user promotes the lower-scored one, which is
-        // NOT the best-of-kind row the proxy would otherwise serve — the pick
-        // must win, not the provider default (the backdrop-override bug).
+        // Two backdrop rows; the user promotes the lower-scored one, which
+        // must win over the provider's best-of-kind row.
         let pick_url = "https://example.test/backdrops/example_title-pick.jpg";
         seed_item_image_scored(&db.handle, &item_id, "backdrop", pick_url, 5.0).await;
         seed_item_image_scored(
@@ -1323,8 +1215,6 @@ mod tests {
         }
     }
 
-    // -- people headshots ------------------------------
-
     #[tokio::test]
     async fn person_headshot_caches_and_serves_without_refetching() {
         let db = test_db().await;
@@ -1337,7 +1227,6 @@ mod tests {
         let person = seed_person_with_headshot(&db.handle, "Test Person", &origin).await;
         seed_person_image(&db.handle, &person.id, &origin).await;
 
-        // Miss → fetch, cache, serve.
         let cached = match service.resolve_person(&person.id).await.expect("resolve") {
             ImageResolution::Cached(c) => c,
             other => panic!("expected Cached, got {other:?}"),
@@ -1358,8 +1247,6 @@ mod tests {
             PNG_BYTES
         );
 
-        // Second resolution is a cache hit — the origin is not contacted again
-        // (the mock expects exactly one request, verified on shutdown).
         let cached = match service
             .resolve_person(&person.id)
             .await
@@ -1383,8 +1270,7 @@ mod tests {
         let service =
             ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true);
 
-        // Person with only a stored `headshot_url` (no `people_images` row)
-        // and no write actor: the route must 302 to the stored origin URL.
+        // Only a stored `headshot_url` and no write actor: redirect to it.
         let origin = "https://img.example/keanu.jpg";
         let person = seed_person_with_headshot(&db.handle, "Test Person", origin).await;
 
@@ -1402,7 +1288,6 @@ mod tests {
         let service =
             ImageService::new_for_test(db.pool.clone(), cache_dir.path().to_path_buf(), true);
 
-        // A person with no headshot anywhere: no row, no column URL — NotFound.
         let person = seed_person(&db.handle, "No Photo").await;
 
         let err = service
@@ -1417,9 +1302,8 @@ mod tests {
 
     #[tokio::test]
     async fn person_with_empty_image_url_is_not_found() {
-        // Issue 11 regression: a headshot row seeded with an empty url (TVDb
-        // people without photos) must never origin-fetch "" — NotFound, no
-        // fetch attempted (the mock expects zero requests).
+        // An empty `url` (TVDb people without photos) must be NotFound, never
+        // an origin fetch of "".
         let (_server, _origin) = mock_png_origin(0).await;
         let db = test_db().await;
         let cache_dir = tempfile::tempdir().expect("cache tempdir");
@@ -1442,8 +1326,7 @@ mod tests {
 
     #[tokio::test]
     async fn person_with_empty_headshot_url_fallback_is_not_found() {
-        // Issue 11 regression: the no-row fallback must not redirect to an
-        // empty stored headshot URL — NotFound instead of a redirect to "".
+        // An empty stored fallback must be NotFound, never a redirect to "".
         let db = test_db().await;
         let cache_dir = tempfile::tempdir().expect("cache tempdir");
         let service =

@@ -1,8 +1,4 @@
-//! Favorite service — the user's watchlist.
-//!
-//! One business capability: the set of media items a user has marked as a
-//! favorite. Add/remove are idempotent toggles; listing is paginated and
-//! fully enriched (same batch path as every item-returning surface).
+//! Favorite service — the user's watchlist: idempotent toggles, enriched listing.
 
 use crate::services::access::assert_item_visible;
 use crate::services::browse::{PaginatedItemsResult, enrich_items};
@@ -14,7 +10,6 @@ use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
-/// Watchlist capability: add/remove/list a user's favorites.
 #[derive(Clone)]
 pub struct FavoriteService {
     pool: SqlitePool,
@@ -22,7 +17,6 @@ pub struct FavoriteService {
 }
 
 impl FavoriteService {
-    /// Create a favorite service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -30,7 +24,6 @@ impl FavoriteService {
         }
     }
 
-    /// Attach the handle. Called from main.rs after AppState construction.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
@@ -42,14 +35,10 @@ impl FavoriteService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// List a viewer's favorites, most recently added first, paginated and
-    /// fully enriched.
+    /// List a viewer's favorites, most recently added first, paginated and enriched.
     ///
-    /// Pagination happens in SQL (`LIMIT/OFFSET` on the `list_for_user_paginated`
-    /// query) rather than loading every favorite and slicing in memory. The
-    /// viewer's parental ceiling **and** library grants filter at the query
-    /// layer, so this list can never disagree with `/browse/favorites`: a
-    /// favorite whose library was revoked disappears from both.
+    /// Pagination happens in SQL; the parental ceiling and library grants filter at the
+    /// query layer, so a favorite whose library was revoked disappears here too.
     pub async fn list(
         &self,
         viewer: &Viewer,
@@ -82,8 +71,7 @@ impl FavoriteService {
 
         let item_ids: Vec<ItemId> = page.iter().map(|f| f.media_item_id.clone()).collect();
 
-        // Batch-load the page's items, then reorder to favorite recency
-        // (`find_by_ids` returns rows in no particular order).
+        // Batch-load the page's items, then reorder to favorite recency.
         let items = media_item::find_by_ids(&self.pool, &item_ids).await?;
         let mut by_id: HashMap<ItemId, media_item::MediaItem> =
             items.into_iter().map(|i| (i.id.clone(), i)).collect();
@@ -102,13 +90,10 @@ impl FavoriteService {
         })
     }
 
-    /// Add a media item to the watchlist. Idempotent — a duplicate add
-    /// returns the existing row unchanged (the toggle-button no-op).
+    /// Add a media item to the watchlist; a duplicate add returns the existing row.
     ///
-    /// The item must be visible to the viewer (present, granted, and within the
-    /// parental ceiling) or it is reported as not found — the same 404 rule as
-    /// the item detail, so the toggle cannot be used to enumerate items the
-    /// viewer may not open.
+    /// An invisible item (absent, ungranted, over the parental ceiling) is reported as
+    /// not found, so the toggle cannot enumerate items the viewer may not open.
     pub async fn add(&self, viewer: &Viewer, media_item_id: ItemId) -> Result<(), ServiceError> {
         let user_id =
             viewer
@@ -123,8 +108,7 @@ impl FavoriteService {
         Ok(())
     }
 
-    /// Remove a media item from the watchlist. Idempotent — removing a
-    /// never-favorited item succeeds.
+    /// Remove a media item from the watchlist; removing a never-favorited item succeeds.
     pub async fn remove(&self, user_id: UserId, media_item_id: ItemId) -> Result<(), ServiceError> {
         favorite::remove(self.wa()?, user_id, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite removed");

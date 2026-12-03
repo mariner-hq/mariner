@@ -1,9 +1,7 @@
 //! JSON serialization of domain events.
 //!
-//! The webhook, activity-feed, and SSE subscribers all need the event as a
-//! JSON value. `DomainEvent` deliberately has no `Serialize` supertrait
-//! (`as_any` stays object-safe), so the concrete types are downcast here —
-//! the same linear-chain pattern `LoggingSubscriber` uses for logging.
+//! `DomainEvent` deliberately has no `Serialize` supertrait (that keeps `as_any`
+//! object-safe), so the concrete types are downcast here.
 
 use crate::events::{
     BackupCreated, BackupRestored, BulkEnrichmentProgress, DomainEvent, DownloadUpdated,
@@ -12,12 +10,9 @@ use crate::events::{
     SettingsUpdated, StreamStarted, TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
 };
 
-/// Serialize any known event to a JSON object.
-///
-/// The stable event name is inserted into the object under `event`, so the
-/// payload is self-describing everywhere it travels (SSE data, webhook body,
-/// activity-feed row). Unknown event types return `None` — subscribers skip
-/// them rather than inventing a shape.
+/// The stable event name is inserted under `event`, so the payload is
+/// self-describing everywhere it travels. Unknown event types return `None` so
+/// subscribers skip them rather than invent a shape.
 pub fn serialize_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
     let mut value = match_event(event)?;
     if let Some(obj) = value.as_object_mut() {
@@ -29,7 +24,6 @@ pub fn serialize_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
     Some(value)
 }
 
-/// Downcast `event` to each known concrete type and serialize it.
 fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
     if let Some(e) = event.as_any().downcast_ref::<LibraryScanned>() {
         return serde_json::to_value(e).ok();
@@ -242,7 +236,6 @@ mod tests {
                 already_fresh: 0,
                 failed: 1,
             }),
-            // Admin-panel events (2026-08-15).
             Box::new(crate::events::SettingsUpdated {
                 key: "log_level".to_owned(),
                 value: serde_json::json!("debug"),
@@ -294,7 +287,7 @@ mod tests {
         }
     }
 
-    /// A future, unknown event type — subscribers must skip it, not crash.
+    /// An unknown event type: subscribers must skip it, not crash.
     #[derive(Debug)]
     struct MysteryEvent;
 

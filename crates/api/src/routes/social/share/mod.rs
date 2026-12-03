@@ -1,10 +1,6 @@
-//! Guest sharing routes.
-//!
-//! Split into cohesive submodules: [`guest`] owns the unauthenticated,
-//! token-scoped surface (scope resolution, browse/search, media streams, HLS,
-//! subtitles, artwork); this module owns the admin share-token CRUD and the
-//! router that wires both. `pub(crate) use guest::*` keeps every handler
-//! reachable at `routes::share::<handler>` (the OpenAPI path list needs it).
+//! Guest sharing routes: this module owns the admin share-token CRUD and the router, while
+//! `guest` owns the unauthenticated, token-scoped surface (browse/search, streams, HLS,
+//! subtitles, artwork). `pub(crate) use guest::*` keeps handlers at `routes::share::<handler>`.
 
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
@@ -40,14 +36,12 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/share/:token", get(get_share_scope))
         .route("/api/v1/share/:token/items", get(get_share_library_items))
         .route("/api/v1/share/:token/items/:id", get(get_share_item))
-        // Guest TV browse (shows → seasons → episodes).
         .route("/api/v1/share/:token/shows/:id", get(get_guest_show))
         .route(
             "/api/v1/share/:token/seasons/:id/items",
             get(get_guest_season_items),
         )
-        // Guest artwork (the local image cache is session-gated; guests need
-        // their own token-scoped proxy).
+        // The local image cache is session-gated, so guests get their own token-scoped proxy.
         .route(
             "/api/v1/share/:token/items/:id/images/:kind",
             get(get_guest_item_image),
@@ -64,7 +58,6 @@ pub fn router() -> Router<crate::AppState> {
             "/api/v1/share/:token/items/:id/technical-info",
             get(get_guest_technical_info),
         )
-        // Guest subtitles (list + serve WebVTT for the native <track> element).
         .route(
             "/api/v1/share/:token/items/:id/subtitles",
             get(get_guest_subtitles),
@@ -625,7 +618,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
 
-        // The revoked-but-not-expired token is now rejected for guests.
         let app = test_app(state);
         let res = app
             .oneshot(
@@ -656,8 +648,7 @@ mod tests {
             )
             .await
             .unwrap();
-        // Unknown tokens are rejected as unauthorized — the same status as
-        // expired and revoked tokens (all three are invalid credentials).
+        // Unknown, expired and revoked tokens are all invalid credentials → 401.
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
@@ -718,7 +709,6 @@ mod tests {
         let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
         let app = test_app(state);
 
-        // The library listing shows only the shared library's item.
         let res = app
             .clone()
             .oneshot(
@@ -778,8 +768,7 @@ mod tests {
             .token;
         let app = test_app(state);
 
-        // Browsing the library with an item token → 403 (an item token cannot
-        // browse the containing library).
+        // An item token cannot browse the containing library → 403.
         let res = app
             .clone()
             .oneshot(
@@ -824,9 +813,8 @@ mod tests {
             )
             .await
             .unwrap();
-        // The single-column scope lookup reports a missing item as 404
-        // (MediaItemNotFound), never 403 — the guest must not learn whether
-        // the id is out of scope or simply gone.
+        // The scope lookup reports a missing item as 404 (MediaItemNotFound), never 403:
+        // the guest must not learn whether the id is out of scope or simply gone.
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
@@ -835,7 +823,6 @@ mod tests {
         let (state, _, lib_a, _, _, db) = seed().await;
         let admin = admin_id(&state).await;
 
-        // Insert a token whose expiry is already in the past.
         let now = mariner_core::test_support::now_secs();
         let expired = mariner_core::models::share_token::insert(
             &db.handle,
@@ -889,7 +876,6 @@ mod tests {
         let (state, admin_token, lib_a, item_a, item_b, _db) = seed().await;
         let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
 
-        // A real file on disk for item_a so the stream can serve it.
         let dir = tempfile::tempdir().expect("tempdir");
         let file_path = dir.path().join("a.mp4");
         std::fs::write(&file_path, vec![0u8; 1024]).expect("write file");
@@ -926,7 +912,6 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert!(res.headers().get(header::CONTENT_LENGTH).is_some());
 
-        // Out-of-scope item stream → 403.
         let res = app
             .oneshot(
                 Request::builder()
@@ -982,8 +967,7 @@ mod tests {
         let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
         let app = test_app(state);
 
-        // A valid token that does not own the session → 404 (never confirms
-        // whether the session exists).
+        // A token that does not own the session → 404, never confirming the session exists.
         let res = app
             .oneshot(
                 Request::builder()
@@ -1199,7 +1183,6 @@ mod tests {
         let token = create_library_token_via_api(&state, &admin_token, lib.id.clone()).await;
         let app = test_app(state.clone());
 
-        // Show detail resolves with its seasons.
         let res = app
             .clone()
             .oneshot(
@@ -1216,7 +1199,6 @@ mod tests {
         assert_eq!(body["show"]["title"], "The Show");
         assert_eq!(body["seasons"].as_array().unwrap().len(), 1);
 
-        // Season episodes list the episode (which is a playable media item).
         let res = app
             .clone()
             .oneshot(
@@ -1233,7 +1215,6 @@ mod tests {
         assert_eq!(body["total"], 1);
         assert_eq!(body["items"][0]["id"], episode.id.to_string());
 
-        // An item token covers exactly one item — it cannot browse the show.
         let item_token = state
             .share_service
             .create_item_token(admin_id(&state).await, episode.id.clone(), None)
@@ -1259,7 +1240,6 @@ mod tests {
         let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
         let app = test_app(state);
 
-        // Unfiltered listing has the seeded item.
         let res = app
             .clone()
             .oneshot(
@@ -1274,7 +1254,6 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_json(res).await["total"], 1);
 
-        // A non-matching title search returns nothing.
         let res = app
             .oneshot(
                 Request::builder()

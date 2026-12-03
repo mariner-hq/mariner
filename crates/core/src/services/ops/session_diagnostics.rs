@@ -1,32 +1,8 @@
-//! Admin playback-session diagnostics — "what is this session doing and why?".
+//! Admin playback-session diagnostics — what each live session is doing, and why.
 //!
-//! One read-only business capability: report the playback sessions the server
-//! is actively serving, with the serving plan/reason, the requesting scope,
-//! the child process, the permits held, and the source revision. It owns no
-//! state and writes nothing — every field is copied from state another service
-//! already owns:
-//!
-//! - [`HlsService::session_snapshots`] — the live HLS session registry (the
-//!   only long-lived playback session the server tracks: pid, readers, pause
-//!   state, permits, segments served, source identity).
-//! - [`RemuxService::in_flight_snapshots`] — in-flight `-c copy` remux jobs
-//!   (item, source revision, anchor).
-//!
-//! # Covered set (honest by construction)
-//!
-//! Only sessions the server actually owns can be reported. Direct-play and
-//! HTTP-transcode `/stream` requests are stateless request/response streams
-//! with no server-side session registry, so they are **not** covered here —
-//! the response's `coverage` block says so. Offline downloads are persisted
-//! rows with their own admin surface (`GET /api/v1/admin/downloads`), not
-//! playback sessions, so they are excluded too rather than duplicated.
-//!
-//! # Bounds
-//!
-//! The list is capped at [`MAX_LISTED_SESSIONS`] after sorting by most recent
-//! activity; `total`/`truncated` report the full covered count. The service
-//! never touches the filesystem, spawns work, or holds the HLS registry lock
-//! across a database read.
+//! Read-only: every field is copied from the HLS session registry or the remux
+//! in-flight map. Direct play and HTTP transcode `/stream` requests have no
+//! server-side session, so they are out of scope and `coverage` says as much.
 
 use crate::services::{HlsService, HlsSessionScope, RemuxService, ServiceError};
 use crate::{ItemId, LibraryId, PartyId, SeasonId, ShowId, UserId};
@@ -35,25 +11,17 @@ use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// Maximum number of sessions one response lists.
-///
-/// A household's live playback set is a handful of sessions; the cap exists so
-/// the admin surface can never return an unbounded list even if the registries
-/// were pathological. Most recent activity wins when the cap bites, and the
-/// response reports `total`/`truncated`.
+/// The response cap; most recent activity wins when it bites, and
+/// `total`/`truncated` report the full covered count.
 pub const MAX_LISTED_SESSIONS: usize = 50;
 
-/// The kind of session entry the diagnostics view is reporting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionKind {
-    /// A live HLS adaptive-bitrate transcode session.
     Hls,
-    /// An in-flight `-c copy` remux (Direct Stream) job.
     Remux,
 }
 
 impl SessionKind {
-    /// The wire/stable string.
     pub fn as_str(self) -> &'static str {
         match self {
             SessionKind::Hls => "hls",
@@ -62,24 +30,19 @@ impl SessionKind {
     }
 }
 
-/// How a session is serving its media — the same vocabulary as the playback
-/// availability decision (`MediaServePlan`), reduced to the plan labels the
-/// diagnostics view can honestly attribute.
+/// The serving plan — the same vocabulary as the playback availability decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionServePlan {
-    /// The source file is served as-is. No server-side session exists to
-    /// report, so this label only appears in the coverage documentation.
+    /// Served as-is; no server-side session exists, so never reported.
     Direct,
-    /// A remux (Direct Stream) job is producing a cached fMP4.
+    /// A `-c copy` job producing a cached fMP4.
     Remux,
-    /// An HLS adaptive-bitrate transcode session.
     Hls,
-    /// An HTTP transcode stream; request-scoped, so not reported today.
+    /// Request-scoped, so never reported as a session.
     Transcode,
 }
 
 impl SessionServePlan {
-    /// The wire/stable string.
     pub fn as_str(self) -> &'static str {
         match self {
             SessionServePlan::Direct => "direct",
@@ -90,21 +53,15 @@ impl SessionServePlan {
     }
 }
 
-/// Why the server is serving a session this way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionServeReason {
-    /// The player requested an adaptive HLS ladder (the player's own
-    /// direct-play capability check sent it here).
     PlayerRequestedAdaptiveHls,
-    /// A watch-together party room owns the session and mints it as HLS.
     PartyRoomAdaptiveHls,
-    /// The serving decision picked remux: the source's codecs play but its
-    /// container does not, so it is stream-copied into a cached fMP4.
+    /// Codecs play but the container does not, so the source is stream-copied.
     ContainerNotDirectlyPlayable,
 }
 
 impl SessionServeReason {
-    /// The wire/stable string.
     pub fn as_str(self) -> &'static str {
         match self {
             SessionServeReason::PlayerRequestedAdaptiveHls => "player_requested_adaptive_hls",
@@ -114,116 +71,77 @@ impl SessionServeReason {
     }
 }
 
-/// Who a session serves — user, party room, share-token guest, or untracked.
-///
-/// A guest session is reported as a guest only: the share token is a bearer
-/// credential and never leaves the HLS service.
+/// A guest is reported as a guest only: the share token is a bearer credential
+/// and never leaves the HLS service.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionScope {
-    /// An authenticated user's session, with the resolved account name.
     User {
-        /// The owning account id (the registry's owner key).
         user_id: String,
-        /// The account's username, when the account still exists.
         username: Option<String>,
-        /// The account's display name, when set.
         display_name: Option<String>,
     },
-    /// A party-owned session.
     Party {
-        /// The party room.
         party_id: PartyId,
     },
-    /// A share-token guest session (never carries the token).
     Guest,
-    /// The session kind records no requester identity. Remux jobs are spawned
-    /// by a request but the in-flight job keeps no requester, so the scope is
-    /// honestly unknown rather than guessed.
+    /// Remux jobs keep no requester, so the scope is unknown rather than guessed.
     Untracked,
 }
 
-/// The concurrency permits a session currently holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionPermits {
-    /// The session holds its kind's concurrency slot: for HLS the global
-    /// transcode permit (the per-user permit is acquired and released with
-    /// it, and a paused/suspended producer releases both), for remux the
-    /// remux concurrency permit.
+    /// Holds the kind's concurrency slot; a paused or suspended HLS producer
+    /// releases both its global and per-user permits.
     pub concurrency_slot: bool,
-    /// HLS only: segment-reader permits currently held (0 for remux, which
-    /// streams a growing file instead of serving segments).
+    /// HLS only: 0 for remux, which streams a growing file instead of serving segments.
     pub segment_readers: u32,
 }
 
-/// The source revision a session was minted against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionSource {
-    /// Source length in bytes.
     pub size_bytes: u64,
-    /// Source modification time in seconds since the Unix epoch.
     pub mtime_unix_secs: i64,
 }
 
-/// One active playback session, fully enriched for the admin inspector.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionDiagnostic {
-    /// The stable row key: the HLS session UUID, or the remux cache identity
-    /// (`remux:<item>:<anchor>`).
+    /// The stable row key: the HLS session UUID, or `remux:<item>:<anchor>`.
     pub session_id: String,
-    /// The session kind.
     pub kind: SessionKind,
-    /// The item being served.
     pub item_id: ItemId,
-    /// The item's title, when metadata exists.
     pub item_title: Option<String>,
-    /// The owning show's title for an episode, when known.
     pub show_title: Option<String>,
-    /// The item's library id, when the item still exists.
     pub library_id: Option<LibraryId>,
-    /// The library's display name, when the library still exists.
     pub library_name: Option<String>,
-    /// Who the session serves.
     pub scope: SessionScope,
-    /// The serving plan.
     pub plan: SessionServePlan,
-    /// Why that plan was chosen.
     pub reason: SessionServeReason,
-    /// The child process pid, when one is running (HLS only — remux jobs do
-    /// not expose their ffmpeg pid).
+    /// HLS only — remux jobs do not expose their ffmpeg pid.
     pub pid: Option<u32>,
-    /// Whether the transcode is suspended by the pause watchdog.
     pub paused: bool,
-    /// Attached readers; `None` when the kind does not track readers (remux).
+    /// `None` for remux, which does not track readers.
     pub reader_count: Option<usize>,
-    /// The permits the session currently holds.
     pub permits: SessionPermits,
-    /// `.ts` segments served; `None` when not applicable (remux).
+    /// `None` for remux.
     pub segments_served: Option<u64>,
-    /// The source revision the session encodes.
     pub source: Option<SessionSource>,
-    /// The playback anchor the session starts at (seconds).
     pub start_seconds: f64,
-    /// The active rendition tier names (empty for remux).
+    /// Empty for remux.
     pub tiers: Vec<String>,
-    /// The ladder's audio handling; `None` when unknown (remux).
+    /// `None` when unknown (remux).
     pub audio_passthrough: Option<bool>,
-    /// The ladder's output video codec; `None` when unknown (remux).
+    /// `None` when unknown (remux).
     pub output_codec: Option<String>,
-    /// When the session started (Unix seconds).
     pub started_at_unix: i64,
-    /// The most recent serving activity (Unix seconds).
     pub last_activity_at_unix: i64,
 }
 
-/// What the active-session view covers and deliberately does not — reported in
-/// the response so the surface never implies more than it knows.
+/// What the view covers, and deliberately does not — reported so the surface
+/// never implies more than it knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionCoverage {
-    /// Whether direct-play requests are tracked as sessions.
     pub direct_play_sessions: bool,
-    /// Whether HTTP transcode streams are tracked as sessions.
     pub http_transcode_sessions: bool,
-    /// Whether offline download jobs are included.
     pub offline_downloads: bool,
 }
 
@@ -238,24 +156,19 @@ impl SessionCoverage {
     }
 }
 
-/// The bounded active-session list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActiveSessions {
-    /// When the list was produced (Unix seconds).
     pub generated_at_unix: i64,
-    /// The full number of covered sessions before the cap.
+    /// The covered session count before the cap.
     pub total: usize,
-    /// The cap applied to `sessions` ([`MAX_LISTED_SESSIONS`]).
     pub limit: usize,
-    /// Whether the cap dropped any session.
     pub truncated: bool,
-    /// The covered set — always present so a client can say what it sees.
+    /// Always present so a client can say what it sees.
     pub coverage: SessionCoverage,
     /// The sessions, most recent activity first.
     pub sessions: Vec<SessionDiagnostic>,
 }
 
-/// Read-only admin playback-session diagnostics.
 #[derive(Clone)]
 pub struct SessionDiagnosticsService {
     pool: SqlitePool,
@@ -264,18 +177,13 @@ pub struct SessionDiagnosticsService {
 }
 
 impl SessionDiagnosticsService {
-    /// Build the service over the live HLS/remux registries and the item
-    /// catalogue.
     pub fn new(pool: SqlitePool, hls: HlsService, remux: RemuxService) -> Self {
         Self { pool, hls, remux }
     }
 
-    /// List the sessions the server is actively serving.
-    ///
-    /// Completed HLS entries (lingering only to serve the tail) and exited
-    /// remux jobs are not active playback and are excluded. Enrichment is
-    /// batched: one query per catalogue dimension (items, metadata, seasons,
-    /// shows, libraries, user identities), never one per session.
+    /// Completed HLS entries (lingering to serve the tail) and exited remux jobs
+    /// are excluded. Enrichment is batched — one query per catalogue dimension,
+    /// never one per session.
     pub async fn active_sessions(&self) -> Result<ActiveSessions, ServiceError> {
         let now = unix_now();
         let mut rows = self.collect_rows().await;
@@ -302,8 +210,7 @@ impl SessionDiagnosticsService {
         })
     }
 
-    /// Copy both registries into unstable rows (relative instants, no database
-    /// reads yet).
+    /// Copy both registries into rows with relative instants; no DB reads yet.
     async fn collect_rows(&self) -> Vec<SessionRow> {
         let mut rows = Vec::new();
 
@@ -362,14 +269,13 @@ impl SessionDiagnosticsService {
         }
 
         for job in self.remux.in_flight_snapshots().await {
-            // A settling job that already exited is finished work, not active
-            // playback (the map removes it in the same step).
+            // An exited job is finished work, not active playback (the map drops
+            // it in the same step).
             if job.exited {
                 continue;
             }
             rows.push(SessionRow {
-                // Remux jobs are keyed by their cache identity, not a minted
-                // UUID; the item + anchor form the stable row key.
+                // Remux jobs are keyed by cache identity, not a minted UUID.
                 session_id: format!("remux:{}:{:.3}", job.item_id, job.start_seconds),
                 kind: SessionKind::Remux,
                 item_id: job.item_id,
@@ -405,7 +311,6 @@ impl SessionDiagnosticsService {
         rows
     }
 
-    /// Resolve catalogue data for the whole list in one pass per dimension.
     async fn enrich(&self, rows: &mut [SessionRow]) -> Result<(), ServiceError> {
         if rows.is_empty() {
             return Ok(());
@@ -443,8 +348,8 @@ impl SessionDiagnosticsService {
             .map(|lib| (lib.id, lib.name))
             .collect();
 
-        // Only real accounts are looked up; a non-UUID owner key (test entry)
-        // simply keeps its username unresolved.
+        // Only real accounts are looked up; a non-UUID owner key keeps its
+        // username unresolved.
         let user_ids = unique_sorted(rows.iter().filter_map(|row| match &row.scope {
             SessionScope::User { user_id, .. } => UserId::parse_str(user_id).ok(),
             _ => None,
@@ -500,7 +405,6 @@ fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
-/// Deduplicate an iterator of ids while keeping a deterministic order.
 fn unique_sorted<T: Ord + Clone + std::hash::Hash>(ids: impl Iterator<Item = T>) -> Vec<T> {
     let set: HashSet<T> = ids.collect();
     let mut ids: Vec<T> = set.into_iter().collect();
@@ -508,9 +412,7 @@ fn unique_sorted<T: Ord + Clone + std::hash::Hash>(ids: impl Iterator<Item = T>)
     ids
 }
 
-/// The unstable intermediate row (relative instants, catalogue data still
-/// unresolved) — enriched, then converted to [`SessionDiagnostic`] with
-/// absolute timestamps.
+/// Intermediate row with relative instants; converted to [`SessionDiagnostic`] at the end.
 struct SessionRow {
     session_id: String,
     kind: SessionKind,
@@ -574,8 +476,7 @@ mod tests {
     };
     use crate::test_support::{seed_library, seed_media_item, seed_media_metadata, test_db};
 
-    /// A service over a freshly migrated database; the caller registers
-    /// sessions on the returned HLS/remux services before passing them in.
+    /// A service over freshly migrated state; the caller registers sessions first.
     fn registries() -> (HlsService, RemuxService) {
         (
             HlsService::new(std::path::PathBuf::from("./data/hls-test"), 3600, 8, 8),
@@ -600,7 +501,6 @@ mod tests {
         }
     }
 
-    /// Seed a movie library + item + metadata and return `(library, item)`.
     async fn seed_movie(db: &TestDb) -> (crate::Library, crate::MediaItem) {
         let library = seed_library(
             &db.handle,
@@ -794,8 +694,7 @@ mod tests {
         let service = SessionDiagnosticsService::new(db.pool.clone(), hls, remux);
         let listing = service.active_sessions().await.expect("listing");
         assert_eq!(listing.sessions[0].scope, SessionScope::Guest);
-        // The scope enum has no token variant; nothing in the diagnostic can
-        // carry one. Belt-and-braces: the debug rendering has no permit key.
+        // The scope enum has no token variant; the debug rendering must not leak one.
         let rendered = format!("{:?}", listing.sessions[0]);
         assert!(!rendered.contains("guest:"));
     }

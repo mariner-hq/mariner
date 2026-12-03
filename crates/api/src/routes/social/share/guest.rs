@@ -1,7 +1,6 @@
-//! Token-scoped guest surface — no session; the share token is the credential.
-//!
-//! Every handler validates the token before resolving any entity or consuming
-//! rate-limit budget, and serves exactly the token's scope.
+//! Token-scoped guest surface — no session; the share token is the credential. Every
+//! handler validates the token before resolving any entity or consuming rate-limit
+//! budget, and serves exactly the token's scope.
 
 use crate::error::ApiError;
 use crate::routes::dto::{
@@ -152,7 +151,6 @@ pub(crate) async fn get_share_library_items(
 ) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let token = state.share_service.validate(&token).await?;
 
-    // Resolve the library to browse from the token kind.
     let library_id = match token.scope {
         ShareScope::Library => token
             .library_id
@@ -166,12 +164,10 @@ pub(crate) async fn get_share_library_items(
                 })
             })?;
             let id = LibraryId::parse_str(raw)?;
-            // Confirm the library exists so a server token cannot probe
-            // arbitrary ids for a 200/404 oracle.
+            // Confirm the library exists so a server token can't probe ids for a 200/404 oracle.
             state.library_service.get_by_id(id.clone(), None).await?;
             id
         }
-        // An item token can never browse the containing library.
         ShareScope::Item => return Err(ApiError::Model(ModelError::ShareTokenScopeMismatch)),
     };
 
@@ -179,9 +175,8 @@ pub(crate) async fn get_share_library_items(
         offset: params.offset,
         limit: params.limit,
     });
-    // A non-empty `q` is a case-insensitive title search, run through the same
-    // compound engine the library grid uses. Bound the length so a caller
-    // can't hand the engine an arbitrarily large match pattern.
+    // A non-empty `q` is a case-insensitive title search through the compound engine;
+    // bound the length so a caller can't hand it an arbitrarily large match pattern.
     if params
         .q
         .as_deref()
@@ -307,16 +302,14 @@ pub(crate) async fn guest_stream(
     let item_id = ItemId::parse_str(&id)?;
     let range_value = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
 
-    // Validate the token BEFORE consuming rate-limit budget: an invalid token
-    // must 401, and an attacker-supplied garbage token must never burn a
-    // limiter key (that path is the `MAX_KEYS` fail-closed DoS vector).
+    // Validate the token BEFORE consuming rate-limit budget: an invalid token must
+    // 401, and garbage must never burn a limiter key (the `MAX_KEYS` fail-closed path).
     share
         .validate_scope_for_item(&token, item_id.clone())
         .await?;
 
-    // Bounded guest stream access: a share link is bearer access, so per-token
-    // rate limiting caps how fast any single link can drive the transcode/remux
-    // machinery.
+    // A share link is bearer access, so per-token rate limiting caps how fast one
+    // link can drive the transcode/remux machinery.
     match state.guest_stream_rate_limiter.check(&token) {
         Ok(()) => {}
         Err(retry_after) => {
@@ -326,10 +319,9 @@ pub(crate) async fn guest_stream(
         }
     }
 
-    // Guests carry no per-user content restriction — the token's scope IS the
-    // access control (an admin explicitly chose what to share), so the grant
-    // check is skipped (viewer = None). `may_build = false`: guests consume
-    // the remux cache but never spawn remux jobs (see `serving_plan`).
+    // Guests carry no per-user restriction — the token's scope IS the access control,
+    // so the grant check is skipped (viewer = None). `may_build = false`: guests
+    // consume the remux cache but never spawn remux jobs.
     let meta = stream.resolve_metadata(item_id.clone(), None, None).await?;
 
     serve_media(
@@ -424,8 +416,8 @@ pub(crate) async fn guest_hls_session(
         .validate_scope_for_item(&token, item_id.clone())
         .await?;
 
-    // Same per-token bound as guest direct streaming: a share link is bearer
-    // access, so cap how fast one link can drive the transcode machinery.
+    // Same per-token bound as guest direct streaming: a share link is bearer access,
+    // so cap how fast one link drives the transcode machinery.
     match state.guest_stream_rate_limiter.check(&token) {
         Ok(()) => {}
         Err(retry_after) => {

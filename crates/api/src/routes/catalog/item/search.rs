@@ -1,8 +1,5 @@
-//! Global search endpoint — matching against effective metadata titles.
-//!
-//! This is **local library search** — finding content already in Mariner's
-//! own scanned/cached data. It is **not** a live query against external
-//! metadata providers (TMDb/TVDb/MusicBrainz).
+//! Global search over local scanned/cached data — never a live provider
+//! query. Matches effective metadata titles and cast/crew names.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -499,7 +496,6 @@ mod tests {
     async fn search_paginates_results() {
         let db = test_db().await;
 
-        // Seed 3 movies all matching "The"
         let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
             &db.handle,
@@ -862,8 +858,8 @@ mod tests {
     async fn search_caps_people_results_at_twenty() {
         let db = test_db().await;
 
-        // Every person needs a visible credit to be a result: a creditless
-        // name is not content the viewer can open.
+        // A creditless name is not content the viewer can open, so every person
+        // needs a visible credit.
         let lib = seed_movie_library(&db.handle).await;
         let item = seed_item_in_library(
             &db.handle,
@@ -917,7 +913,6 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["people"].as_array().unwrap().len(), 20);
-        // The movie itself matches through its cast credits.
         assert_eq!(body["total"], 1);
     }
 
@@ -927,7 +922,6 @@ mod tests {
         let t = now_secs();
 
         let lib = seed_movie_library(&db.handle).await;
-        // Four items to hang credits on.
         let mut items = Vec::new();
         for i in 0..4 {
             let item = seed_item_in_library(
@@ -1007,9 +1001,8 @@ mod tests {
         .await
         .expect("credit tie two");
 
-        // Fill past the 20-person cap with credited people whose names sort
-        // after the two ties, so the known ordering stays assertable. A person
-        // holding no visible credit is not a result at all.
+        // Fill past the 20-person cap with names sorting after the ties, so the
+        // ordering stays assertable; a person with no visible credit is not a result.
         for i in 0..25 {
             let filler = seed_person(&db.handle, &format!("Alpha Zulu {i}")).await;
             credit_as_cast(
@@ -1155,8 +1148,8 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["kind"], "tv");
         assert_eq!(items[0]["show"]["title"], "Example Title");
-        // The episode rolls up into the show's season subtree — there is no
-        // flat episode item and no episode_count on the show.
+        // The episode rolls up into the show's season subtree, with no flat
+        // episode item.
         let seasons = items[0]["seasons"].as_array().unwrap();
         assert_eq!(seasons.len(), 1);
         let episodes = seasons[0]["episodes"].as_array().unwrap();
@@ -1258,7 +1251,6 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["kind"], "tv");
         assert_eq!(items[0]["show"]["title"], "Example Title");
-        // The show entry carries its season subtree — episode_count is gone.
         let seasons = items[0]["seasons"].as_array().unwrap();
         assert_eq!(seasons.len(), 1);
         assert_eq!(seasons[0]["episodes"].as_array().unwrap().len(), 1);
@@ -1268,8 +1260,8 @@ mod tests {
     async fn search_paginates_combined_items_and_shows_in_title_order() {
         let db = test_db().await;
 
-        // Two movies + two shows, all matching "the" — the union must slice
-        // the combined title-ordered list, not each kind separately.
+        // Two movies and two shows all matching "the": the union must slice the
+        // combined title-ordered list, not each kind separately.
         let movie_lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
             &db.handle,
@@ -1340,13 +1332,11 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0]["kind"], "tv");
         assert_eq!(items[0]["show"]["title"], "The Alpha Show");
-        // No episode_count — the show's episodes live in its season subtree.
         let seasons = items[0]["seasons"].as_array().unwrap();
         assert_eq!(seasons.len(), 0, "seeded show has no episodes");
         assert_eq!(items[1]["kind"], "tv");
         assert_eq!(items[1]["show"]["title"], "The Beta Show");
 
-        // Page 2: the movies, in the same combined title order.
         let res = app
             .oneshot(
                 Request::builder()
@@ -1413,9 +1403,8 @@ mod tests {
 
         let app = router().with_state(state);
 
-        // The show title matches the query, but a PG-13 kid must not see an
-        // R-rated show — the shows branch carries the same restriction as
-        // the items branch, and the union total reflects it.
+        // The title matches, but a PG-13 kid must not see an R-rated show: the
+        // shows branch carries the same restriction and the union total reflects it.
         let res = app
             .clone()
             .oneshot(
@@ -1435,7 +1424,6 @@ mod tests {
         );
         assert_eq!(body["items"].as_array().unwrap().len(), 0);
 
-        // Admins are never restricted — the same query surfaces the show.
         let res = app
             .oneshot(
                 Request::builder()
@@ -1567,8 +1555,7 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        // The typo matched nothing, so the service corrected it and returned
-        // Avatar with a one-tap suggestion.
+        // The typo matched nothing, so the service corrected it to Example Title.
         assert_eq!(body["suggestion"], "avatar");
         assert_eq!(body["total"], 1);
         assert_eq!(body["items"][0]["item"]["title"], "Example Title");
@@ -1601,8 +1588,7 @@ mod tests {
         .await
         .expect("insert metadata");
 
-        // A PG-13 viewer must not see the R movie, nor learn its title from the
-        // fuzzy suggestion.
+        // A PG-13 viewer must not learn the R title from the fuzzy suggestion.
         let (state, token) = standard_user_state(&db, &[lib.id], Some("PG-13")).await;
         let app = router().with_state(state);
 

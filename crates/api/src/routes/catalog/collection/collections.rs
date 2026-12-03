@@ -1,8 +1,6 @@
-//! Collection endpoints — CRUD for user-owned collections plus item
-//! membership management.
-//!
-//! A collection is private to the authenticated account (admins may manage
-//! any); the service resolves and enforces ownership.
+//! Collection endpoints — CRUD for user-owned collections plus membership
+//! management. A collection is private to its account (admins may manage any);
+//! the service enforces ownership.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -326,8 +324,8 @@ pub async fn remove_collection_item(
     auth: AuthUser,
     Path((id, item_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    // The `{itemId}` path slot serves both membership kinds (both are UUIDs) —
-    // the service tries the item membership first, then the show membership.
+    // The `{itemId}` slot serves both kinds (both UUIDs); the service tries the
+    // item membership, then the show.
     let viewer = auth.viewer(&state.library_service).await?;
     state
         .collection_service
@@ -496,7 +494,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // Duplicate add is a no-op.
         let res = app
             .clone()
             .oneshot(
@@ -728,7 +725,6 @@ mod tests {
             );
         }
 
-        // Untouched by the foreign attempts.
         let res = app
             .oneshot(
                 Request::builder()

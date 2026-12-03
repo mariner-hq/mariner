@@ -1,8 +1,6 @@
-//! On-demand job (queue) DTOs.
-//!
-//! Execution state is exposed for the admin queue panel: what is running, how
-//! far along it is, why it is waiting, and the attempt history. Progress is
-//! numeric so the client owns every user-facing string.
+//! On-demand job (queue) DTOs for the admin queue panel: what is running, how far
+//! along, why it is waiting, and the attempt history. Progress is numeric so the
+//! client owns every user-facing string.
 
 use mariner_core::{JobListRow, JobRun};
 use serde::Serialize;

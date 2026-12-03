@@ -1,20 +1,14 @@
-//! Orphan-process reconciliation.
-//!
-//! A hard kill leaves ffmpeg children alive (reparented to init, or reaped by
-//! Docker's `init` only when they exit). This module scans `/proc` and stops
-//! a process **only** when it can attribute it: the executable is `ffmpeg`
-//! and argv references a cache path this server minted. Every other process —
-//! a system ffmpeg, another app's encoder, anything whose argv we cannot
-//! read — is left untouched, and the paths it holds are protected from the
-//! filesystem sweep.
+//! Orphan-process reconciliation. A hard kill leaves ffmpeg children alive, so this
+//! scans `/proc` and stops only what it can attribute: `ffmpeg` whose argv names a
+//! cache path this server minted. Everything else is left alone, its paths protected.
 
 use super::{ORPHAN_KILL_GRACE, ORPHAN_TERM_GRACE, OrphanProcessReport, StartupReport};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Stop ffmpeg processes a previous process left behind, and report which
-/// paths are held by processes this server cannot attribute.
+/// Stop ffmpeg processes a previous process left behind; returns the paths held by
+/// processes this server cannot attribute.
 pub(super) async fn reconcile_orphan_processes(
     candidate_dirs: &[PathBuf],
     candidate_files: &[PathBuf],
@@ -62,8 +56,8 @@ pub(super) async fn reconcile_orphan_processes(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        // No /proc: the process scan cannot attribute anything, so no process
-        // is ever signalled. The filesystem sweep still applies its grace.
+        // No /proc: nothing can be attributed, so no process is signalled; the filesystem
+        // sweep still applies its grace.
         let _ = (candidate_dirs, candidate_files);
         report.orphan_processes.supported = false;
         HashSet::new()
@@ -84,13 +78,9 @@ struct OrphanProcess {
     paths: Vec<PathBuf>,
 }
 
-/// Match an argv element against the app-minted candidates.
-///
-/// A session directory candidate matches any path beneath it (ffmpeg writes
-/// `master.m3u8` / tier playlists inside); a remux candidate is a file and
-/// therefore matches exactly. Canonicalisation resolves the relative paths a
-/// relaunched process may see; an argument that does not exist falls back to
-/// a lexical match only when it has no `.`/`..` components.
+/// A session-directory candidate matches any path beneath it (ffmpeg writes its
+/// playlists inside); a remux candidate is a file and matches exactly. Paths are
+/// canonicalised first, falling back to a lexical match only without `.`/`..`.
 #[cfg(target_os = "linux")]
 struct CandidateIndex {
     dirs: Vec<(PathBuf, HashSet<std::ffi::OsString>)>,
@@ -193,10 +183,9 @@ fn scan_processes(candidate_dirs: &[PathBuf], candidate_files: &[PathBuf]) -> Pr
         let Some(executable) = args.first() else {
             continue;
         };
-        // Attribution is narrow: the app spawns ffmpeg with the session /
-        // remux output as the LAST argument. A candidate appearing only as an
-        // input (a user's ffmpeg reading a cached file) is not ours to kill;
-        // it protects the path instead.
+        // Attribution is narrow: the app passes the session/remux output as the LAST
+        // argument, so a candidate that only appears as an input protects the path instead
+        // of being killed.
         let mut matched = Vec::new();
         for argument in args.iter().skip(1) {
             matched.extend(index.matches(argument));
@@ -256,9 +245,7 @@ fn process_still_attributable(pid: u32, paths: &[PathBuf]) -> bool {
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TerminateOutcome {
-    /// The pid was already gone before any signal was sent.
     Gone,
-    /// The process exited after `SIGTERM` or `SIGKILL`.
     Terminated,
     /// The process did not disappear inside the bounded window.
     Unreaped,

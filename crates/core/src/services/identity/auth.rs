@@ -1,7 +1,5 @@
 //! Authentication service — session lifecycle and credential verification.
-//!
-//! One business capability: login/logout/session management. Password hashing
-//! and verification is delegated to [`super::user::UserService`].
+//! Password hashing and verification live in [`super::user::UserService`].
 
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
@@ -16,51 +14,39 @@ use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 
-/// Default session lifetime — 72 hours (3 days). Used when the caller
-/// does not provide an explicit expiry.
+/// Default session lifetime — 72 hours.
 pub const DEFAULT_SESSION_EXPIRY_SECONDS: i64 = 72 * 3600;
 
 /// How stale a session's last-seen stamp may get before the request path
-/// records fresh activity (1 minute) — a compromise between an accurate
-/// "active now" readout and keeping the background write lane quiet.
+/// records activity (1 minute), balancing accuracy against write traffic.
 pub const SESSION_TOUCH_INTERVAL_SECONDS: i64 = 60;
 
-/// Result of validating a session token: the authenticated user, the profile
-/// it acts as, and the session-level state relevant to request handling.
+/// A validated session: the authenticated user plus request-relevant state.
 #[derive(Debug, Clone)]
 pub struct ValidatedSession {
-    /// The authenticated user.
     pub user: User,
-    /// The account's viewer profile.
     pub profile: Profile,
-    /// True while the session-scoped PIN override is active — the user's
-    /// content restriction is lifted for this session.
+    /// True while the session-scoped PIN override lifts the content restriction.
     pub pin_override_active: bool,
-    /// The session's opaque id (for the request-path last-seen touch).
     pub session_id: SessionId,
-    /// The device this session belongs to, when known.
     pub device_id: Option<DeviceId>,
-    /// The last recorded activity stamp — the middleware touches only when
-    /// this is stale.
+    /// Last activity stamp; the middleware touches only when this is stale.
     pub last_seen_at: i64,
 }
 
-/// Manages authentication sessions — login, logout, middleware validation,
-/// and background cleanup.
+/// Manages session lifecycle: login, logout, middleware validation, cleanup.
 #[derive(Debug, Clone)]
 pub struct AuthService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
     /// Session lifetime in seconds — configurable via `[auth] session_expiry_hours`.
     session_expiry_seconds: i64,
-    /// Runtime config store — when present, the hot `auth.session_expiry_hours`
-    /// override is read at every session creation.
+    /// Runtime config store for the hot `auth.session_expiry_hours` override.
     config_store: Option<Arc<ConfigStore>>,
 }
 
 impl AuthService {
-    /// Create an auth service backed by the given pool with the default
-    /// session expiry (72 hours).
+    /// Create a service with the default 72-hour session expiry.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -70,15 +56,13 @@ impl AuthService {
         }
     }
 
-    /// Attach a WriteActor handle. Called from main.rs after AppState
-    /// construction.
+    /// Attach the write actor; called from main after `AppState` construction.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
     }
 
-    /// Private accessor — all write call sites use this instead of directly
-    /// referencing `self.write_actor`.
+    /// Private accessor so every write call site shares one error path.
     fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
@@ -95,21 +79,18 @@ impl AuthService {
         }
     }
 
-    /// Attach the runtime config store — enables the hot session-expiry
-    /// override. Called from the binary crate.
+    /// Attach the config store that enables the hot expiry override.
     pub fn with_config_store(mut self, store: Arc<ConfigStore>) -> Self {
         self.config_store = Some(store);
         self
     }
 
-    /// The configured session expiry duration in seconds.
     pub fn session_expiry_seconds(&self) -> i64 {
         self.session_expiry_seconds
     }
 
-    /// The effective session expiry at this moment: the hot DB override when
-    /// present (new sessions only — existing sessions keep their expiry),
-    /// otherwise the construction-time value.
+    /// Effective expiry now: the hot DB override when present (new sessions
+    /// only), otherwise the construction-time value.
     fn current_expiry_seconds(&self) -> i64 {
         if let Some(store) = &self.config_store
             && let Some(def) = find_setting_def("auth.session_expiry_hours")
@@ -120,10 +101,8 @@ impl AuthService {
         self.session_expiry_seconds
     }
 
-    /// Create a new session for the given user. Returns the session token
-    /// (a UUID v4 string) that should be set as a cookie or returned to the
-    /// client. The caller is responsible for verifying credentials first —
-    /// this function assumes the user is already authenticated.
+    /// Create a session and return its token for the caller to set as a cookie.
+    /// The caller must have verified credentials already.
     pub async fn create_session(&self, user_id: UserId) -> Result<String, ServiceError> {
         let now = util::now_secs()?;
         let token = uuid::Uuid::new_v4().to_string();
@@ -143,8 +122,7 @@ impl AuthService {
         Ok(token)
     }
 
-    /// Create a new session already linked to a device (the login path). The
-    /// device link is a second write, high priority — login is not hot.
+    /// Create a session linked to a device (login); the device link is a second write.
     pub async fn create_session_for_device(
         &self,
         user_id: UserId,
@@ -170,20 +148,17 @@ impl AuthService {
         Ok(token)
     }
 
-    /// Revoke every session except the one bearing `keep_token` (the caller's
-    /// own device survives). Returns the number of sessions revoked.
+    /// Revoke every session except `keep_token`; returns the count revoked.
     pub async fn revoke_all_sessions_except(&self, keep_token: &str) -> Result<u64, ServiceError> {
         Ok(session::delete_all_except(self.wa()?, keep_token).await?)
     }
 
-    /// List every session (expired included) with its owning user's name —
-    /// the admin device list.
+    /// List every session (expired included) with its owner's name.
     pub async fn list_sessions(&self) -> Result<Vec<SessionWithUser>, ServiceError> {
         Ok(session::list_all(&self.pool).await?)
     }
 
-    /// List one account's own sessions (expired included) — the self-service
-    /// device list.
+    /// List one account's own sessions (expired included).
     pub async fn list_sessions_for_user(
         &self,
         user_id: UserId,
@@ -191,12 +166,8 @@ impl AuthService {
         Ok(session::list_for_user(&self.pool, user_id).await?)
     }
 
-    /// Revoke a session by its opaque id — the admin device list path.
-    /// The raw bearer token is never needed by the caller.
-    ///
-    /// Revoke a session by its opaque id — the next request using its token is
-    /// rejected. `SessionNotFound` when no row (active or expired) has the id.
-    /// Revoking an already-expired row is an idempotent no-op.
+    /// Revoke a session by opaque id; the next request with its token fails.
+    /// Unknown ids are `SessionNotFound`; an expired row is an idempotent no-op.
     pub async fn revoke_session_by_id(&self, id: SessionId) -> Result<(), ServiceError> {
         if session::find_by_id(&self.pool, id.clone()).await?.is_none() {
             return Err(ServiceError::Repository(ModelError::SessionNotFound(
@@ -208,8 +179,7 @@ impl AuthService {
     }
 
     /// Revoke one of the caller's own sessions. A foreign or unknown id is a
-    /// not-found, not a forbidden — the owner cannot probe which session ids
-    /// exist.
+    /// not-found, so the owner cannot probe which session ids exist.
     pub async fn revoke_owned_session(
         &self,
         id: SessionId,
@@ -226,20 +196,11 @@ impl AuthService {
         }
     }
 
-    /// Validate a session token and return the authenticated user plus the
-    /// session's PIN-override state.
-    /// Returns an error if the token is missing, expired, or belongs to a
-    /// user that no longer exists.
-    ///
-    /// Uses a single JOIN query rather than two separate lookups.
-    ///
-    /// Only fetches the user columns needed by every handler. Excludes
-    /// `password_hash` (never consumed from the middleware snapshot — login
-    /// goes through `UserService::verify_credentials` directly) and PIN
-    /// state (the PIN override handler re-reads a fresh user row).
+    /// Validate a token and return the user plus session-level PIN state; a
+    /// missing, expired, or deleted-user token is an error. One JOIN lookup;
+    /// `password_hash` and PIN state are omitted because handlers re-read them.
     pub async fn validate_session(&self, token: &str) -> Result<ValidatedSession, ServiceError> {
-        // Single JOIN lives in the session repo (`find_valid_with_user`) so
-        // the SQL is co-located with the tables it reads.
+        // The JOIN lives in the session repo, co-located with its tables.
         let row = session::find_valid_with_user(&self.pool, token)
             .await?
             .ok_or(ServiceError::Repository(ModelError::InvalidCredentials))?;
@@ -247,23 +208,19 @@ impl AuthService {
         Ok(row.into())
     }
 
-    /// Activate the session-scoped PIN override: the user's content
-    /// restriction is lifted for the remainder of this session. Returns the
-    /// override expiry timestamp (the session's own `expires_at`). Errors with
-    /// `InvalidCredentials` if the session is missing/expired.
+    /// Lift the content restriction for the rest of this session and return the
+    /// override expiry; `InvalidCredentials` if the session is missing/expired.
     pub async fn activate_pin_override(&self, token: &str) -> Result<i64, ServiceError> {
         Ok(session::activate_pin_override(&self.pool, self.wa()?, token).await?)
     }
 
-    /// Destroy a session (logout). Idempotent — returns `Ok()` even if
-    /// the token was already removed.
+    /// Destroy a session (logout); idempotent when the token is already gone.
     pub async fn destroy_session(&self, token: &str) -> Result<(), ServiceError> {
         Ok(session::delete(self.wa()?, token).await?)
     }
 
-    /// Record a request as activity on a session, but only when the stored
-    /// stamp is at least [`SESSION_TOUCH_INTERVAL_SECONDS`] old — bounds the
-    /// write rate to one per session per 5 minutes.
+    /// Record activity, but at most once per [`SESSION_TOUCH_INTERVAL_SECONDS`]
+    /// so the write lane stays quiet.
     pub async fn touch_session(
         &self,
         id: &SessionId,
@@ -276,33 +233,26 @@ impl AuthService {
         Ok(session::touch(self.wa()?, id, now).await?)
     }
 
-    /// Destroy all sessions for a user (e.g. on password change or account
-    /// deletion).
+    /// Destroy all sessions for a user (password change, account deletion).
     pub async fn destroy_user_sessions(&self, user_id: UserId) -> Result<u64, ServiceError> {
         Ok(session::delete_by_user(self.wa()?, user_id).await?)
     }
 
-    /// Delete all expired sessions. Returns the number removed. Called
-    /// periodically by the background cleanup task.
+    /// Delete expired sessions; called periodically by the cleanup task.
     pub async fn cleanup_expired(&self) -> Result<u64, ServiceError> {
         Ok(session::delete_expired(self.wa()?).await?)
     }
 }
 
-/// The session repo's validated-session row, mapped to the service type.
-///
-/// Deliberately excludes `password_hash` (login goes through
-/// `UserService::verify_credentials` directly, not the middleware snapshot),
-/// `pin_hash`, `pin_failed_attempts`, and `pin_locked_until`
-/// (the PIN override handler re-reads a fresh user row).
+/// The repo's validated-session row mapped to the service type. Excludes
+/// `password_hash` and PIN state, which handlers re-read when needed.
 impl From<ValidatedSessionRow> for ValidatedSession {
     fn from(r: ValidatedSessionRow) -> Self {
         ValidatedSession {
             user: User {
                 id: r.id.clone(),
                 username: r.username,
-                // password_hash excluded from the hot query — login verifies
-                // credentials through `UserService`, not the middleware snapshot.
+                // Login verifies through `UserService`, not this snapshot.
                 password_hash: String::new(),
                 display_name: r.display_name,
                 is_admin: r.is_admin,
@@ -424,11 +374,9 @@ mod tests {
             .await
             .expect("create session");
 
-        // No override before PIN entry.
         let before = auth.validate_session(&token).await.expect("validate");
         assert!(!before.pin_override_active);
 
-        // Activating the override returns the session's own expiry.
         let session = mariner_db::models::session::find_by_token(&db.pool, &token)
             .await
             .expect("find session")
@@ -439,12 +387,10 @@ mod tests {
             .expect("activate override");
         assert_eq!(override_expiry, session.expires_at);
 
-        // The same session now reports the override as active.
         let after = auth.validate_session(&token).await.expect("validate");
         assert!(after.pin_override_active, "override should be active");
 
-        // A brand-new session does not inherit the override — the override
-        // is session-scoped and the restriction returns on a new session.
+        // A new session does not inherit the override; it is session-scoped.
         let token2 = auth.create_session(user.id).await.expect("second session");
         let fresh = auth.validate_session(&token2).await.expect("validate");
         assert!(!fresh.pin_override_active);
@@ -476,8 +422,7 @@ mod tests {
 
         let user = test_support::seed_user(&db.handle, "admin3", true).await;
 
-        // Manually insert an expired session (not using create_session which
-        // sets a far-future expiry).
+        // Insert an expired session directly; create_session would set a future expiry.
         let expired_token = uuid::Uuid::new_v4().to_string();
         mariner_db::models::session::insert(
             &db.handle,
@@ -492,7 +437,6 @@ mod tests {
         .await
         .expect("insert expired session");
 
-        // Create a valid session via the service.
         let valid_token = auth
             .create_session(user.id)
             .await
@@ -516,7 +460,6 @@ mod tests {
         let token_a = auth.create_session(a.id.clone()).await.expect("session a");
         let _token_b = auth.create_session(b.id.clone()).await.expect("session b");
 
-        // The owner sees only their own session.
         let rows = auth
             .list_sessions_for_user(a.id.clone())
             .await
@@ -543,7 +486,6 @@ mod tests {
         );
         assert!(auth.validate_session(&token_a).await.is_ok());
 
-        // The owner can revoke it.
         auth.revoke_owned_session(session_a.id, a.id)
             .await
             .expect("owner revoke");

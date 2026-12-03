@@ -1,6 +1,5 @@
-//! Operations, administration, and housekeeping services: system status,
-//! maintenance, backups, settings, scheduling, cache cleaning, activity feed,
-//! outbound webhooks, and read-only playback-session diagnostics.
+//! Operations and housekeeping services: status, maintenance, backups, settings,
+//! scheduling, caches, activity feed, webhooks, and session diagnostics.
 
 pub mod activity_feed;
 pub mod backup;

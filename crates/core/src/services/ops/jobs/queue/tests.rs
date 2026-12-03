@@ -1,5 +1,4 @@
-//! Queue engine tests: dispatch, concurrency, cancellation, retries, timeouts,
-//! boot recovery, panic containment and shutdown.
+//! Queue engine tests: dispatch, concurrency, cancellation, retries, timeouts, boot recovery, panic containment, shutdown.
 
 use super::{EnqueueOutcome, EnqueueRequest, QueueConfig, QueueError, QueueService};
 use crate::events::{
@@ -36,7 +35,6 @@ async fn service_with(jobs: Vec<Arc<dyn JobExecutor>>) -> (QueueService, TestDb)
     (service, db)
 }
 
-/// Poll until `predicate` holds, or fail with the job's last known state.
 async fn wait_until(
     service: &QueueService,
     id: &JobId,
@@ -128,8 +126,7 @@ async fn publishes_job_updated_on_create_progress_and_terminal() {
         .id
         .clone();
 
-    // The status write lands before the terminal event is published, so poll
-    // the recorder rather than the row.
+    // The status write can land before the terminal event, so poll the recorder.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let events = loop {
         let events = recorder.snapshot();
@@ -231,8 +228,7 @@ async fn queued_job_runs_and_records_history() {
         vec!["library-1".to_owned()]
     );
 
-    // The verdict is persisted before the attempt-history row, so the
-    // succeeded status can land first under load; poll for the row.
+    // The verdict is persisted before the attempt-history row, so poll for it.
     let mut runs = service.runs(&id, 10).await.expect("runs");
     for _ in 0..100 {
         if !runs.is_empty() {
@@ -249,8 +245,7 @@ async fn queued_job_runs_and_records_history() {
 
 #[tokio::test]
 async fn dedupe_returns_the_active_job() {
-    // No dispatcher is started: the first job stays queued, so the second
-    // enqueue must coalesce instead of creating a duplicate.
+    // No dispatcher started: the first job stays queued, so the second coalesces.
     let echo = Job::new("test_echo", "Echo")
         .queue(QueuePolicy::new())
         .on(|_| async { Ok(JobOutcome::default()) })
@@ -319,8 +314,7 @@ async fn per_kind_concurrency_is_respected() {
         .id
         .clone();
 
-    // Wait for the dispatcher to start the first worker (instrumented builds
-    // are slow; a fixed sleep would be flaky).
+    // Wait for the dispatcher to start the first worker; a fixed sleep would be flaky.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while active.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -378,7 +372,6 @@ async fn cancelling_a_running_job_records_cancelled() {
         "the stop request is persisted"
     );
 
-    // The verdict is persisted before the attempt-history row; poll briefly.
     let mut runs = Vec::new();
     for _ in 0..100 {
         runs = service.runs(&id, 10).await.expect("runs");
@@ -513,8 +506,7 @@ async fn boot_recovery_requeues_an_interrupted_run() {
         .executor();
     let (service, db) = service_with(vec![echo]).await;
 
-    // Simulate a process that died mid-run: the row is `running` with one
-    // attempt already counted, and no handler exists.
+    // Simulate a process that died mid-run: `running`, one attempt counted, no handler.
     let now = now_secs();
     let crashed = job_repo::insert(
         &db.handle,
@@ -691,7 +683,6 @@ async fn retry_is_only_allowed_for_failed_or_cancelled_jobs() {
         Err(QueueError::NotRetryable(JobStatus::Queued))
     ));
 
-    // Cancelled jobs are retryable and come back as a fresh queued row.
     service.cancel(&id, None, true).await.expect("cancel");
     let retried = service.retry(&id, None, true).await.expect("retry");
     assert_eq!(retried.status, JobStatus::Queued);
@@ -721,7 +712,7 @@ async fn politeness_gate_can_exempt_the_watched_row() {
     service.set_politeness(Arc::new(|job| job.subject.as_deref() != Some("watched")));
     service.start().await.expect("start");
 
-    // Background work is queued first at the default priority…
+    // Background work is queued first at the default priority.
     let background = service
         .enqueue(EnqueueRequest::new("test_polite_subject").subject(Some("background".to_owned())))
         .await
@@ -732,7 +723,6 @@ async fn politeness_gate_can_exempt_the_watched_row() {
     let parked = wait_until(&service, &background, |job| job.waiting_reason.is_some()).await;
     assert_eq!(parked.status, JobStatus::Queued);
 
-    // …and the watched subject is exempt and runs immediately.
     let mut watched =
         EnqueueRequest::new("test_polite_subject").subject(Some("watched".to_owned()));
     watched.priority_override = Some(crate::services::WATCHED_PRIORITY);

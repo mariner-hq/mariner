@@ -70,8 +70,6 @@ async fn enrichment_service(pool: SqlitePool, write_actor: WriteActorHandle) -> 
     EnrichmentService::new_for_test(pool, gateway, EventBus::new(), write_actor).await
 }
 
-// ---- NFO-first test ----
-
 #[tokio::test]
 async fn enrich_item_with_nfo_skips_provider() {
     let db = test_support::test_db().await;
@@ -82,7 +80,6 @@ async fn enrich_item_with_nfo_skips_provider() {
     let (_lib, _item) =
         setup_library_with_item(&handle, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
 
-    // Write a co-located NFO file.
     let nfo_path = mariner_providers::nfo_path_for(&dir.path().join("Example Title (2010).mkv"));
     let nfo_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <movie>
@@ -94,7 +91,7 @@ async fn enrich_item_with_nfo_skips_provider() {
 </movie>"#;
     std::fs::write(&nfo_path, nfo_xml).expect("write nfo");
 
-    // Create a provider that panics if called (proving it's never reached).
+    // Panics if reached — proves the NFO path never calls the provider.
     struct PanicProvider;
     #[async_trait::async_trait]
     impl MatchProvider for PanicProvider {
@@ -137,7 +134,6 @@ async fn enrich_item_with_nfo_skips_provider() {
         result.err()
     );
 
-    // Verify metadata was written.
     let meta = media_metadata::find_by_media_item_id(&pool, item.id)
         .await
         .expect("metadata should exist");
@@ -145,21 +141,16 @@ async fn enrich_item_with_nfo_skips_provider() {
     assert_eq!(meta.year, Some(2010));
 }
 
-// ---- Provider precedence tests ----
-
 #[tokio::test]
 async fn ambiguous_match_stores_nothing_and_flags_for_review() {
-    // A1: never present a maybe-wrong match as correct — an ambiguous
-    // match stores NO provider metadata; the item gets a fallback-title
-    // row flagged needs_review so the health page's needs-review bucket
-    // surfaces it for the admin's manual resolve.
+    // An ambiguous match stores NO provider metadata: the item gets a fallback
+    // title row flagged needs_review, which the health page surfaces for resolve.
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
     let handle = db.handle.clone();
     let dir = TempDir::new().expect("temp dir");
 
-    // Use "Example Title" which matches 2 stub results (movie + TV).
-    // No year in filename so the match remains ambiguous.
+    // "Example Title" matches two stub results and has no year, so it stays ambiguous.
     let (_lib, item) =
         setup_library_with_item(&handle, LibraryType::Movie, &dir, "Example Title.mkv").await;
 
@@ -173,7 +164,6 @@ async fn ambiguous_match_stores_nothing_and_flags_for_review() {
         "expected Gateway(Ambiguous), got {err:?}"
     );
 
-    // No provider metadata — only the needs-review fallback title row.
     let meta = media_metadata::find_by_media_item_id(&pool, item.id)
         .await
         .expect("fallback row should exist");
@@ -191,7 +181,6 @@ async fn successful_match_populates_all_related_tables() {
     let handle = db.handle.clone();
     let dir = TempDir::new().expect("temp dir");
 
-    // Use "Full Test Movie" which matches the stub-full record with genres/cast/crew.
     let (_lib, item) = setup_library_with_item(
         &handle,
         LibraryType::Movie,
@@ -206,14 +195,12 @@ async fn successful_match_populates_all_related_tables() {
         .await
         .expect("enrichment should succeed");
 
-    // Verify metadata.
     let meta = media_metadata::find_by_media_item_id(&pool, item.id.clone())
         .await
         .expect("metadata should exist");
     assert_eq!(meta.title, "Full Test Movie");
     assert_eq!(meta.year, Some(2020));
 
-    // Verify genres.
     let genres = genre::find_genres_for_item(&pool, item.id.clone())
         .await
         .expect("find genres");
@@ -222,13 +209,11 @@ async fn successful_match_populates_all_related_tables() {
     assert!(genre_names.contains(&"Action"));
     assert!(genre_names.contains(&"Adventure"));
 
-    // Verify cast.
     let cast = person::find_cast_for_item(&pool, item.id.clone())
         .await
         .expect("find cast");
     assert!(!cast.is_empty(), "should have cast");
 
-    // Verify crew.
     let crew = person::find_crew_for_item(&pool, item.id)
         .await
         .expect("find crew");
@@ -250,8 +235,7 @@ async fn enrich_item_full_persists_movie_no_waste_fields() {
     )
     .await;
 
-    // Pre-seed a needs_review=1 row — `enrich_item_full` must overwrite it
-    // AND clear the flag (fresh provider data never needs review).
+    // A needs_review row: `enrich_item_full` must overwrite it and clear the flag.
     let t = test_support::now_secs();
     test_support::insert_media_metadata(
         &handle,
@@ -268,8 +252,7 @@ async fn enrich_item_full_persists_movie_no_waste_fields() {
     .await
     .expect("pre-seed needs-review metadata");
 
-    // A movie record carrying the full no-waste surface: extended columns,
-    // remote ids, casts, and a trailer.
+    // The full no-waste surface: extended columns, remote ids, cast, and a trailer.
     let movie = mariner_providers::ProviderMetadata {
         provider_id: "stub-movie-nowaste".into(),
         title: "No Waste Movie".into(),
@@ -331,8 +314,7 @@ async fn enrich_item_full_persists_movie_no_waste_fields() {
         .expect("enrich_item_full should succeed");
     assert_eq!(result.items_written, 1);
 
-    // Extended movie columns persisted on media_metadata (query the new
-    // column directly — the core `MediaMetadata` model doesn't carry it yet).
+    // Queried directly — the core `MediaMetadata` model doesn't carry `status` yet.
     let meta = media_metadata::find_by_media_item_id(&pool, item.id.clone())
         .await
         .expect("metadata row");
@@ -349,8 +331,7 @@ async fn enrich_item_full_persists_movie_no_waste_fields() {
             .expect("status column");
     assert_eq!(status.as_deref(), Some("Released"));
 
-    // Cross-provider score registry + the normalized Mariner aggregate: the
-    // stub's 7.5/10 rating normalizes to 75 on the 0..100 axis.
+    // The stub's 7.5/10 rating normalizes to 75 on the 0..100 mariner axis.
     let scores = mariner_db::models::provider_score::find_for_entity(
         &pool,
         mariner_db::models::provider_score::ScoreEntity::Movie,
@@ -369,7 +350,6 @@ async fn enrich_item_full_persists_movie_no_waste_fields() {
             .expect("mariner column");
     assert_eq!(mariner, Some(75.0));
 
-    // Remote int/side-capture → provider_ids.
     let ids = mariner_db::models::provider_id::find_ids_for_entity(
         &pool,
         mariner_db::models::provider_id::ProviderIdEntity::Movie,
@@ -387,7 +367,6 @@ async fn enrich_item_full_persists_movie_no_waste_fields() {
         "imdb remote id recorded"
     );
 
-    // Trailer persisted into media_item_trailers.
     let trailers: Vec<(String,)> =
         sqlx::query_as("SELECT url FROM media_item_trailers WHERE media_item_id = ?1")
             .bind(item.id.clone())
@@ -397,13 +376,11 @@ async fn enrich_item_full_persists_movie_no_waste_fields() {
     assert_eq!(trailers.len(), 1);
     assert_eq!(trailers[0].0, "https://www.youtube.com/watch?v=abc");
 
-    // Genres + cast written like the classic path.
     let genres = genre::find_genres_for_item(&pool, item.id.clone())
         .await
         .expect("genres");
     assert!(!genres.is_empty());
 
-    // Company persisted first-class (companies are no longer dropped).
     let companies = mariner_db::models::company::find_companies_for_item(&pool, item.id.clone())
         .await
         .expect("companies");
@@ -536,8 +513,7 @@ async fn cast_and_crew_persist_headshot_and_billing_order() {
         "crew headshot_url must round-trip"
     );
 
-    //  people art: every headshotted member gets a `people_images`
-    // row — the cache index for the people headshot route.
+    // Every headshotted member gets a `people_images` row for the headshot route.
     let headshot_rows: Vec<(String, String)> =
         sqlx::query_as("SELECT kind, url FROM people_images ORDER BY url")
             .fetch_all(&pool)
@@ -558,8 +534,7 @@ async fn cast_and_crew_persist_headshot_and_billing_order() {
         "cast + crew headshots must both land as people_images rows"
     );
 
-    // Re-running enrichment reuses the same people (provider-id reconcile)
-    // and must stay idempotent — no duplicate headshot rows.
+    // Re-enrichment reconciles by provider id and must not duplicate rows.
     service
         .enrich_item(item.id.clone(), None)
         .await
@@ -574,9 +549,8 @@ async fn cast_and_crew_persist_headshot_and_billing_order() {
         "re-enrichment must not duplicate headshot rows"
     );
 
-    // A person whose headshot is missing (pre-people-image-table rows)
-    // is healed on re-enrichment: the people fast-path column AND the
-    // cache row are both restored.
+    // A person missing a headshot is healed on re-enrichment: the fast-path
+    // column and the people_images row are both restored.
     let person_id = cast[0].person_id.clone();
     handle
         .update(
@@ -629,8 +603,7 @@ async fn cast_and_crew_persist_headshot_and_billing_order() {
     );
 }
 
-/// A provider that returns a single movie with one cast member + a genre,
-/// all carrying the given person/genre provider ids and person remote ids.
+/// Single-movie provider carrying the given person/genre ids and person remotes.
 struct ScriptedProvider {
     title: &'static str,
     provider: &'static str,
@@ -688,12 +661,10 @@ async fn reconcile_people_by_shared_imdb_id_collapses_across_providers() {
     let handle = db.handle.clone();
     let dir = TempDir::new().expect("temp dir");
 
-    // Movie from provider A: "Al Pacino" with tmdb-own id + imdb tt1.
     let (lib, item_a) =
         setup_library_with_item(&handle, LibraryType::Movie, &dir, "Movie A (2021).mkv").await;
-    // A SECOND movie in the SAME library (avoids a duplicate library name),
-    // enriched by a DIFFERENT provider: a different spelling "Al Pacino Jr.",
-    // a different provider person id, but the SAME imdb tt1.
+    // A second movie in the same library, enriched by a different provider with a
+    // different spelling and person id, but the same imdb id.
     let item_b = {
         let t = test_support::now_secs();
         let path_str = dir.path().join("Movie B (2022).mkv");
@@ -749,8 +720,7 @@ async fn reconcile_people_by_shared_imdb_id_collapses_across_providers() {
         }],
     }) as Arc<dyn MatchProvider>;
 
-    // Force Movie A through provA and Movie B through provB by using two
-    // single-provider gateways.
+    // Two single-provider gateways force A through provA and B through provB.
     let gateway_a = Gateway::new().with_match_providers(LibraryType::Movie, vec![prov_a.clone()]);
     let service_a =
         EnrichmentService::new_for_test(pool.clone(), gateway_a, EventBus::new(), handle.clone())
@@ -769,8 +739,7 @@ async fn reconcile_people_by_shared_imdb_id_collapses_across_providers() {
         .await
         .expect("enrich B via provB");
 
-    // Both cast credits must point at the SAME single person row, even
-    // though the names differ — reconciled by the shared imdb tt11111.
+    // Both credits must land on ONE person row, reconciled by the shared imdb id.
     let cast_a = person::find_cast_for_item(&pool, item_a.id.clone())
         .await
         .expect("cast A");
@@ -815,7 +784,6 @@ async fn already_enriched_item_is_skipped() {
     let (_lib, item) =
         setup_library_with_item(&handle, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
 
-    // Pre-populate metadata with needs_review=false.
     test_support::upsert_media_metadata(
         &db.handle,
         &db.pool,
@@ -831,7 +799,6 @@ async fn already_enriched_item_is_skipped() {
     .await
     .expect("upsert");
 
-    // Enrich the library — should skip this item.
     let service = enrichment_service(pool.clone(), handle.clone()).await;
     let report = service
         .enrich_library(_lib.id, Arc::new(AtomicBool::new(false)))
@@ -858,7 +825,6 @@ async fn tv_falls_back_to_tmdb_when_tvdb_has_no_match() {
     let (_lib, item) =
         setup_library_with_item(&handle, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
 
-    // Primary provider returns NotFound.
     struct NotFoundProvider;
     #[async_trait::async_trait]
     impl MatchProvider for NotFoundProvider {
@@ -880,7 +846,6 @@ async fn tv_falls_back_to_tmdb_when_tvdb_has_no_match() {
         }
     }
 
-    // Fallback provider that has the match.
     struct FallbackOkProvider;
     #[async_trait::async_trait]
     impl MatchProvider for FallbackOkProvider {
@@ -961,7 +926,7 @@ async fn music_enrichment_respects_rate_limit() {
     let t = test_support::now_secs();
     let lib = test_support::seed_library(&handle, "test-music", LibraryType::Music, "").await;
 
-    // Provider with a 1s delay in fetch_details — simulates MusicBrainz pacing.
+    // A 1s fetch delay simulates MusicBrainz pacing.
     struct PacedProvider {
         call_count: AtomicUsize,
     }
@@ -1015,7 +980,6 @@ async fn music_enrichment_respects_rate_limit() {
         call_count: AtomicUsize::new(0),
     });
 
-    // Create two items.
     let mut item_ids = Vec::new();
     for i in 1..=2 {
         let file_path = dir.path().join(format!("track{:02}.mp3", i));
@@ -1063,8 +1027,7 @@ async fn music_enrichment_respects_rate_limit() {
 
     let start = Instant::now();
 
-    // Fire two concurrent enrichments — the semaphore (concurrency=1)
-    // should serialize them, so elapsed time ≥ 2 × 1s.
+    // Concurrency is 1, so the two calls serialize: elapsed ≥ 2 × 1s.
     let (r1, r2) = tokio::join!(s1.enrich_item(id1, None), s2.enrich_item(id2, None));
 
     let elapsed = start.elapsed();
@@ -1085,8 +1048,6 @@ async fn music_enrichment_respects_rate_limit() {
     );
 }
 
-// ---- Provider precedence tests ----
-
 #[tokio::test]
 async fn movie_uses_tmdb_only() {
     let db = test_support::test_db().await;
@@ -1097,7 +1058,7 @@ async fn movie_uses_tmdb_only() {
     let (_lib, item) =
         setup_library_with_item(&handle, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
 
-    // A provider that panics if called — proves it's never reached.
+    // Panics if reached — proves the other providers are never called.
     struct PanicProvider;
     #[async_trait::async_trait]
     impl MatchProvider for PanicProvider {
@@ -1151,7 +1112,6 @@ async fn tv_uses_tvdb_first_when_match_found() {
     let (_lib, item) =
         setup_library_with_item(&handle, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
 
-    // TV primary has the match, fallback should never be called.
     struct PrimaryOkProvider;
     #[async_trait::async_trait]
     impl MatchProvider for PrimaryOkProvider {
@@ -1250,7 +1210,6 @@ async fn needs_review_item_is_re_enriched() {
     let (_lib, item) =
         setup_library_with_item(&handle, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
 
-    // Pre-populate with needs_review=true.
     test_support::upsert_media_metadata(
         &db.handle,
         &db.pool,
@@ -1266,19 +1225,15 @@ async fn needs_review_item_is_re_enriched() {
     .await
     .expect("upsert");
 
-    // Re-run enrichment — should NOT skip the item.
     let service = enrichment_service(pool.clone(), handle.clone()).await;
     service
         .enrich_item(item.id.clone(), None)
         .await
         .expect("re-enrichment should succeed");
 
-    // Verify the metadata was overwritten (new provider write).
-    // The stub returns the same data, so the title should still be the same.
     let meta = media_metadata::find_by_media_item_id(&pool, item.id)
         .await
         .expect("metadata should exist");
-    // After re-enrichment, the needs_review should be false (single result, no ambiguity).
     assert!(
         !meta.needs_review,
         "re-enriched item should no longer be flagged needs_review"
@@ -1287,9 +1242,8 @@ async fn needs_review_item_is_re_enriched() {
 
 #[tokio::test]
 async fn tv_fallback_does_not_trigger_on_provider_failure() {
-    // TV fallback (TVDb→TMDb) should only activate on NotFound/empty results,
-    // NOT on ProviderFailure (network error) or RateLimited. This negative
-    // test proves the code doesn't silently retry on transient errors.
+    // TV fallback only activates on NotFound/empty results, never on
+    // ProviderFailure or RateLimited — transient errors are not silently retried.
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
     let handle = db.handle.clone();
@@ -1298,7 +1252,7 @@ async fn tv_fallback_does_not_trigger_on_provider_failure() {
     let (_lib, item) =
         setup_library_with_item(&handle, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
 
-    // TVDb returns ProviderFailure — should propagate, not fall back.
+    // TVDb fails: the error must propagate, not fall back.
     struct FailingPrimaryProvider;
     #[async_trait::async_trait]
     impl MatchProvider for FailingPrimaryProvider {
@@ -1320,7 +1274,6 @@ async fn tv_fallback_does_not_trigger_on_provider_failure() {
         }
     }
 
-    // Fallback panics if called — proves it's never reached.
     struct PanicFallbackProvider;
     #[async_trait::async_trait]
     impl MatchProvider for PanicFallbackProvider {
@@ -1361,20 +1314,16 @@ async fn tv_fallback_does_not_trigger_on_provider_failure() {
         result.is_err(),
         "tv enrichment should fail when primary provider errors"
     );
-    // Verify it's the ProviderFailure, not a fallback NotFound.
     match result.unwrap_err() {
-        EnrichmentError::Gateway(GatewayError::Aborted(_)) => {
-            // Gateway correctly aborted on ProviderFailure — test passes.
-        }
+        EnrichmentError::Gateway(GatewayError::Aborted(_)) => {}
         other => panic!("expected Gateway(Aborted), got: {other:?}"),
     }
 }
 
 #[tokio::test]
 async fn provider_failure_writes_filename_title_fallback_but_still_fails() {
-    // A failed item must not be left bare: a `media_metadata` row with the
-    // parsed filename title (provider "fallback") is written even though the
-    // enrichment is still reported as a failure.
+    // A failed item must not be left bare: a fallback row with the parsed filename
+    // title is written even though enrichment is still reported as a failure.
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
     let handle = db.handle.clone();
@@ -1412,11 +1361,9 @@ async fn provider_failure_writes_filename_title_fallback_but_still_fails() {
         EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
             .await;
 
-    // Still reported as a failure.
     let result = service.enrich_item(item.id.clone(), None).await;
     assert!(result.is_err(), "provider failure must still be an error");
 
-    // But a fallback title row now exists.
     let meta = media_metadata::find_by_media_item_id(&pool, item.id)
         .await
         .expect("fallback metadata row should be written");
@@ -1445,7 +1392,6 @@ async fn enrich_library_cancellation_stops_early() {
     let t = test_support::now_secs();
     let lib = test_support::seed_library(&handle, "test-cancel", LibraryType::Movie, "").await;
 
-    // Insert three items under the same library.
     for i in 1..=3 {
         let file_path = dir.path().join(format!("Movie{}.mkv", i));
         std::fs::write(&file_path, b"test").expect("write");
@@ -1478,8 +1424,7 @@ async fn enrich_library_cancellation_stops_early() {
 
     let service = enrichment_service(pool.clone(), handle.clone()).await;
 
-    // Set cancel = true before starting — the loop must break
-    // immediately on the first iteration without enriching anything.
+    // Cancelled before the first iteration: nothing may be enriched.
     let cancel = Arc::new(AtomicBool::new(true));
     let report = service
         .enrich_library(lib.id, cancel)
@@ -1494,8 +1439,6 @@ async fn enrich_library_cancellation_stops_early() {
     assert_eq!(report.items_failed, 0, "cancellation is not a failure");
 }
 
-// ---- Parental controls ----
-
 #[tokio::test]
 async fn enrich_item_rejects_restricted_items() {
     let db = test_support::test_db().await;
@@ -1505,7 +1448,6 @@ async fn enrich_item_rejects_restricted_items() {
     let (_lib, item) =
         setup_library_with_item(&handle, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
 
-    // Give the item an R rating.
     test_support::insert_media_metadata(
         &db.handle,
         &models::NewMediaMetadata::builder()
@@ -1535,14 +1477,11 @@ async fn enrich_item_rejects_restricted_items() {
         "expected MediaItemNotFound, got {err:?}"
     );
 
-    // Without a restriction the same call enriches normally.
     service
         .enrich_item(item.id, None)
         .await
         .expect("unrestricted enrichment should succeed");
 }
-
-// ---- Enrichment concurrency configuration tests ----
 
 /// Helper: build a minimal ProviderMetadata with the given provider name.
 fn stub_meta(provider_name: &str) -> ProviderMetadata {
@@ -1568,10 +1507,7 @@ fn stub_meta(provider_name: &str) -> ProviderMetadata {
     }
 }
 
-/// Verify that `with_max_concurrent` parallelises concurrent
-/// `enrich_item` callers. With max_concurrent=3 and a provider
-/// taking 500ms per fetch, three concurrent `enrich_item` calls
-/// should complete in < 1.5s (serial would be ≥ 1.5s).
+/// Three concurrent calls at 500ms each must finish under the 1.5s serial time.
 #[tokio::test]
 async fn enrichment_concurrency_parallelises_within_timing_budget() {
     use std::sync::atomic::AtomicUsize;
@@ -1585,7 +1521,7 @@ async fn enrichment_concurrency_parallelises_within_timing_budget() {
     let dir = TempDir::new().expect("temp dir");
     let lib = test_support::seed_library(&handle, "concurrent-lib", LibraryType::Movie, "").await;
 
-    // Slow provider that takes 500ms per fetch_details.
+    // 500ms per fetch_details.
     struct SlowProvider {
         call_count: AtomicUsize,
     }
@@ -1621,7 +1557,6 @@ async fn enrichment_concurrency_parallelises_within_timing_budget() {
     });
     let slow: Arc<dyn MatchProvider> = slow_provider.clone();
 
-    // Seed 3 items.
     let mut item_ids = Vec::new();
     for i in 0..3 {
         let filename = format!("Movie {i} (2020).mkv");
@@ -1657,8 +1592,7 @@ async fn enrichment_concurrency_parallelises_within_timing_budget() {
         3,
         "all 3 items should be enriched"
     );
-    // With 3 concurrent and 500ms per item, parallel should complete in ~500ms.
-    // Serial would be 3 × 500ms = 1.5s. Allow generous margin.
+    // Serial would be 3 × 500ms = 1.5s; allow margin for the parallel path.
     assert!(
         elapsed < Duration::from_millis(1500),
         "3 items at 500ms each with max_concurrent=3 should finish in < 1.5s, took {:?}",
@@ -1666,8 +1600,7 @@ async fn enrichment_concurrency_parallelises_within_timing_budget() {
     );
 }
 
-/// Verify that `with_per_item_timeout` takes effect — a slow provider
-/// that exceeds the timeout is marked failed, but the loop continues.
+/// A provider slower than the per-item timeout is marked failed; the loop continues.
 #[tokio::test]
 async fn per_item_timeout_marks_slow_item_as_failed() {
     use std::time::Duration;
@@ -1678,7 +1611,7 @@ async fn per_item_timeout_marks_slow_item_as_failed() {
     let dir = TempDir::new().expect("temp dir");
     let lib = test_support::seed_library(&handle, "timeout-lib", LibraryType::Movie, "").await;
 
-    // Provider that takes 5s per fetch_details — way over a 1s timeout.
+    // 5s per fetch_details — far over the 1s timeout.
     struct HangProvider;
     #[async_trait::async_trait]
     impl MatchProvider for HangProvider {
@@ -1708,7 +1641,6 @@ async fn per_item_timeout_marks_slow_item_as_failed() {
 
     let hang: Arc<dyn MatchProvider> = Arc::new(HangProvider);
 
-    // Seed 1 item.
     let path = dir.path().join("Timeout Movie (2020).mkv");
     std::fs::write(&path, b"dummy content").unwrap();
     test_support::seed_media_item(&handle, &lib.id, "Timeout Movie (2020).mkv").await;
@@ -1736,7 +1668,7 @@ async fn per_item_timeout_marks_slow_item_as_failed() {
         "failure reason should mention timeout, got: {}",
         report.failures[0].reason
     );
-    // The loop should return quickly — the timeout kills at 1s, not 5s.
+    // The timeout kills at 1s, not 5s, so the loop returns well before the provider.
     assert!(
         elapsed < Duration::from_secs(3),
         "timeout should cut off before the 5s provider finishes, took {:?}",
@@ -1744,9 +1676,7 @@ async fn per_item_timeout_marks_slow_item_as_failed() {
     );
 }
 
-/// Integration test: spawn a pool, enqueue items, verify workers
-/// process them asynchronously. Covers the full production path
-/// (walk → enqueue → pool workers → enriched items).
+/// Full production path: spawn a pool, enqueue items, let workers enrich them.
 #[tokio::test]
 async fn worker_pool_processes_enqueued_items() {
     use std::time::Duration;
@@ -1757,7 +1687,6 @@ async fn worker_pool_processes_enqueued_items() {
     let dir = TempDir::new().expect("temp dir");
     let lib = test_support::seed_library(&handle, "pool-test-lib", LibraryType::Movie, "").await;
 
-    // Provider that succeeds immediately.
     struct QuickProvider;
     #[async_trait::async_trait]
     impl MatchProvider for QuickProvider {
@@ -1786,7 +1715,6 @@ async fn worker_pool_processes_enqueued_items() {
 
     let quick: Arc<dyn MatchProvider> = Arc::new(QuickProvider);
 
-    // Seed 3 items.
     let mut item_ids = Vec::new();
     for i in 0..3 {
         let filename = format!("Movie {i} (2020).mkv");
@@ -1805,10 +1733,8 @@ async fn worker_pool_processes_enqueued_items() {
             .await
             .with_max_concurrent(2);
 
-    // Spawn the pool — production path.
     let worker_pool = service.clone().spawn_pool();
 
-    // Enqueue tasks — what the orchestrator does after the walk.
     let tasks: Vec<EnrichmentTask> = item_ids
         .iter()
         .map(|id| EnrichmentTask::Item {
@@ -1824,7 +1750,6 @@ async fn worker_pool_processes_enqueued_items() {
         .await
         .expect("enqueue item tasks");
 
-    // Poll until all items are enriched (with timeout).
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         let mut enriched = 0usize;
@@ -1847,7 +1772,6 @@ async fn worker_pool_processes_enqueued_items() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    // All items should now have metadata.
     for id in &item_ids {
         let meta = media_metadata::find_optional_by_media_item_id(&pool, id.clone())
             .await
@@ -1857,9 +1781,8 @@ async fn worker_pool_processes_enqueued_items() {
     }
 }
 
-/// Verifies that tasks enqueued before [`EnrichmentWorkerPool::reset_counters`]
-/// are discarded by workers after the reset — only tasks enqueued after the
-/// reset (with the bumped generation) are processed.
+/// Tasks enqueued before [`EnrichmentWorkerPool::reset_counters`] must be discarded
+/// by workers once the reset bumps the generation.
 #[tokio::test]
 async fn reset_counters_discards_stale_tasks() {
     let db = test_support::test_db().await;
@@ -1868,8 +1791,7 @@ async fn reset_counters_discards_stale_tasks() {
     let dir = TempDir::new().unwrap();
     let lib = test_support::seed_library(&handle, "gen-reset", LibraryType::Movie, "").await;
 
-    // A provider that blocks until we release a gate, letting us control
-    // exactly when workers make progress.
+    // Blocks until the gate is released, so the test controls worker progress.
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     struct GatedProvider {
         gate: Arc<tokio::sync::Semaphore>,
@@ -1887,7 +1809,6 @@ async fn reset_counters_discards_stale_tasks() {
             _query: &str,
             _media_type: &LibraryType,
         ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
-            // Block until we release the gate.
             let _permit = self.gate.acquire().await.unwrap();
             Ok(vec![ProviderSearchResult {
                 provider_id: "gtd-1".into(),
@@ -1908,14 +1829,14 @@ async fn reset_counters_discards_stale_tasks() {
         gate: Arc::clone(&gate),
     });
     let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![provider.clone()]);
-    // Single worker so we can control ordering deterministically.
+    // One worker so ordering is deterministic.
     let service =
         EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
             .await
             .with_max_concurrent(1);
     let worker_pool = service.spawn_pool();
 
-    // Seed 4 items: 2 "old" (before reset), 2 "new" (after reset).
+    // 2 "old" items (gen 0) enqueued before the reset, 2 "new" (gen 1) after.
     let mut old_ids = Vec::new();
     let mut new_ids = Vec::new();
     for i in 0..2 {
@@ -1933,7 +1854,6 @@ async fn reset_counters_discards_stale_tasks() {
         new_ids.push(item.id);
     }
 
-    // Enqueue old tasks (gen=0).
     let old_tasks: Vec<EnrichmentTask> = old_ids
         .iter()
         .map(|id| EnrichmentTask::Item {
@@ -1949,13 +1869,11 @@ async fn reset_counters_discards_stale_tasks() {
         .await
         .expect("enqueue old tasks");
 
-    // The single worker picks up the first old task and blocks in search.
+    // The worker picks up the first old task and blocks in search.
     tokio::time::sleep(Duration::from_millis(100)).await;
 
-    // Reset bumps generation to 1.
     worker_pool.reset_counters(&lib.id);
 
-    // Enqueue new tasks — enqueue stamps them with gen=1.
     let new_tasks: Vec<EnrichmentTask> = new_ids
         .iter()
         .map(|id| EnrichmentTask::Item {
@@ -1971,9 +1889,8 @@ async fn reset_counters_discards_stale_tasks() {
         .await
         .expect("enqueue new tasks");
 
-    // Release the gate — the in-flight task completes (gen was valid
-    // when it was picked), then the worker discards the second old task
-    // (gen=0 != pool gen=1) and processes the two new tasks.
+    // The in-flight task completes (its generation was valid when picked), then the
+    // worker discards the queued old task (gen 0 ≠ 1) and processes the new ones.
     gate.add_permits(10);
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -2008,9 +1925,8 @@ async fn reset_counters_discards_stale_tasks() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    // The first old task was in-flight — it may or may not have completed
-    // depending on timing. The second old task MUST be discarded (its
-    // generation check fails after reset).
+    // The first old task was in flight, so it may or may not have completed; the
+    // second MUST be discarded because its generation check fails after the reset.
     let old1_enriched = media_metadata::find_optional_by_media_item_id(&pool, old_ids[1].clone())
         .await
         .ok()
@@ -2022,9 +1938,8 @@ async fn reset_counters_discards_stale_tasks() {
     );
 }
 
-/// Verifies that `enqueued_total` stays stable throughout processing —
-/// the progress event's `total` field should be the fixed batch size,
-/// not `tp + pen` which fluctuates as items are popped from the channel.
+/// `total` must be the fixed batch size, never `tp + pen`, which fluctuates as
+/// items are popped from the channel.
 #[tokio::test]
 async fn enqueued_total_stays_stable_in_progress_events() {
     let db = test_support::test_db().await;
@@ -2033,7 +1948,6 @@ async fn enqueued_total_stays_stable_in_progress_events() {
     let dir = TempDir::new().unwrap();
     let lib = test_support::seed_library(&handle, "total-stable", LibraryType::Movie, "").await;
 
-    // Seed 3 items.
     let mut item_ids = Vec::new();
     for i in 0..3 {
         let filename = format!("Item {i} (2020).mkv");
@@ -2043,7 +1957,6 @@ async fn enqueued_total_stays_stable_in_progress_events() {
         item_ids.push(item.id);
     }
 
-    // Capture progress events.
     let captured: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
     struct TotalCapture {
         totals: Arc<Mutex<Vec<u64>>>,
@@ -2089,7 +2002,6 @@ async fn enqueued_total_stays_stable_in_progress_events() {
     let expected_total = tasks.len() as u64;
     worker_pool.enqueue(tasks).await.expect("enqueue tasks");
 
-    // Wait for processing to finish.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         let done = {
@@ -2108,8 +2020,7 @@ async fn enqueued_total_stays_stable_in_progress_events() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    // Every captured total must be the batch size — never tp+pen which
-    // would show 1, 2, 3.
+    // Every total must be the batch size — never 1, 2, 3 as items are popped.
     let totals = captured.lock().unwrap();
     for (i, &t) in totals.iter().enumerate() {
         assert_eq!(
@@ -2119,9 +2030,8 @@ async fn enqueued_total_stays_stable_in_progress_events() {
     }
 }
 
-/// Show tasks must still run but never inflate item-level progress: a
-/// library with N items + M shows reports N/N, and the show enrichment
-/// completes in the background.
+/// Show tasks run but never inflate item progress: a library with N items + M shows
+/// reports N/N while the show enriches in the background.
 #[tokio::test]
 async fn show_tasks_do_not_inflate_item_progress() {
     use std::time::Duration;
@@ -2131,8 +2041,7 @@ async fn show_tasks_do_not_inflate_item_progress() {
     let handle = db.handle.clone();
     let dir = TempDir::new().unwrap();
 
-    // Movie library with 2 items whose filenames match StubProvider's
-    // canned records, so both enrich successfully.
+    // Filenames match StubProvider's canned records, so both enrich successfully.
     let movie_lib =
         test_support::seed_library(&handle, "progress-movies", LibraryType::Movie, "").await;
     let mut item_ids = Vec::new();
@@ -2143,7 +2052,6 @@ async fn show_tasks_do_not_inflate_item_progress() {
         item_ids.push(item.id);
     }
 
-    // TV library with a show + season needing enrichment.
     let tv_lib = test_support::seed_library(&handle, "progress-tv", LibraryType::Tv, "").await;
     let t = test_support::now_secs();
     let show = test_support::insert_tv_show(
@@ -2172,9 +2080,8 @@ async fn show_tasks_do_not_inflate_item_progress() {
     .await
     .expect("insert season");
 
-    // Capture progress events as (library_id, done, total) triples — the
-    // show task now publishes its own tick (D7), and the two libraries in
-    // this test have different item totals (2 vs 0).
+    // Capture (library_id, done, total): the show task publishes its own tick, and
+    // the two libraries here have different item totals (2 vs 0).
     let captured: Arc<Mutex<Vec<(String, u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
     struct ProgressCapture {
         events: Arc<Mutex<Vec<(String, u64, u64)>>>,
@@ -2209,8 +2116,7 @@ async fn show_tasks_do_not_inflate_item_progress() {
         .with_max_concurrent(3);
     let worker_pool = service.spawn_pool();
 
-    // Enqueue the item batch, then the show batch — the same shape the
-    // scan orchestrator produces for a TV library.
+    // Item batch then show batch — the shape the orchestrator produces.
     let tasks: Vec<EnrichmentTask> = item_ids
         .iter()
         .map(|id| EnrichmentTask::Item {
@@ -2233,7 +2139,6 @@ async fn show_tasks_do_not_inflate_item_progress() {
         .await
         .expect("enqueue show task");
 
-    // Wait for the items to finish AND the show enrichment to complete.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         let done = {
@@ -2255,9 +2160,8 @@ async fn show_tasks_do_not_inflate_item_progress() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    // The movie library's events must report the item-only total — never 3
-    // — and done must never exceed the item count. The show task's own
-    // tick reports the TV library's item counters, which stay at 0 (D7).
+    // The movie library reports the item-only total (2) with done ≤ 2; the show
+    // task's tick reports the TV library's item counters, which stay at 0.
     let events = captured.lock().unwrap();
     assert!(!events.is_empty(), "expected at least one progress event");
     let movie_lid = movie_lib.id.to_string();
@@ -2290,8 +2194,7 @@ async fn show_tasks_do_not_inflate_item_progress() {
     );
 }
 
-/// Verifies that when two libraries share the same pool, progress
-/// events report per-library counts — not pool-wide totals.
+/// With two libraries sharing a pool, events must report per-library counts.
 #[tokio::test]
 async fn per_library_counters_are_independent() {
     let db = test_support::test_db().await;
@@ -2302,7 +2205,6 @@ async fn per_library_counters_are_independent() {
     let lib_a = test_support::seed_library(&handle, "lib-a", LibraryType::Movie, "").await;
     let lib_b = test_support::seed_library(&handle, "lib-b", LibraryType::Movie, "").await;
 
-    // Seed 2 items for lib A, 3 items for lib B.
     let mut ids_a = Vec::new();
     let mut ids_b = Vec::new();
     for i in 0..2 {
@@ -2324,7 +2226,6 @@ async fn per_library_counters_are_independent() {
         );
     }
 
-    // Capture progress events keyed by library_id.
     let captured: Arc<Mutex<Vec<(LibraryId, u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
     struct Capture {
         events: Arc<Mutex<Vec<(LibraryId, u64, u64)>>>,
@@ -2360,7 +2261,6 @@ async fn per_library_counters_are_independent() {
         .with_max_concurrent(2);
     let worker_pool = service.spawn_pool();
 
-    // Enqueue lib A items.
     worker_pool.reset_counters(&lib_a.id);
     let tasks_a: Vec<EnrichmentTask> = ids_a
         .iter()
@@ -2377,7 +2277,6 @@ async fn per_library_counters_are_independent() {
         .await
         .expect("enqueue lib A tasks");
 
-    // Enqueue lib B items.
     worker_pool.reset_counters(&lib_b.id);
     let tasks_b: Vec<EnrichmentTask> = ids_b
         .iter()
@@ -2394,7 +2293,6 @@ async fn per_library_counters_are_independent() {
         .await
         .expect("enqueue lib B tasks");
 
-    // Wait for all 5 items to be processed.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         let (a_done, b_done) = {
@@ -2421,14 +2319,12 @@ async fn per_library_counters_are_independent() {
     }
 
     let events = captured.lock().unwrap();
-    // Every event for lib A must have total=2.
     for (lid, _, total) in events.iter().filter(|(lid, _, _)| *lid == lib_a.id) {
         assert_eq!(
             *total, 2,
             "lib A event should have total=2, got {total} (library_id={lid})"
         );
     }
-    // Every event for lib B must have total=3.
     for (lid, _, total) in events.iter().filter(|(lid, _, _)| *lid == lib_b.id) {
         assert_eq!(
             *total, 3,
@@ -2436,10 +2332,6 @@ async fn per_library_counters_are_independent() {
         );
     }
 }
-
-// ------------------------------------------------------------------
-// enrich_show — show-level metadata
-// ------------------------------------------------------------------
 
 #[tokio::test]
 async fn enrich_show_populates_show_metadata() {
@@ -2449,7 +2341,6 @@ async fn enrich_show_populates_show_metadata() {
     let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
     let t = test_support::now_secs();
 
-    // Pre-create a show with no metadata.
     let show = test_support::insert_tv_show(
         &db.handle,
         &tv_show::NewTvShow {
@@ -2464,7 +2355,6 @@ async fn enrich_show_populates_show_metadata() {
     .await
     .expect("insert show");
 
-    // Create a season.
     let _season = test_support::insert_tv_season(
         &db.handle,
         &tv_season::NewTvSeason {
@@ -2478,14 +2368,13 @@ async fn enrich_show_populates_show_metadata() {
     .await
     .expect("insert season");
 
-    // The stub provider has a fixed "Test Show" entry with known metadata.
+    // The stub has a fixed "Test Show" record with known metadata.
     let service = enrichment_service(pool.clone(), handle.clone()).await;
     service
         .enrich_show(show.id.clone())
         .await
         .expect("enrich_show should succeed");
 
-    // Verify the show was updated.
     let updated = tv_show::find_by_id(&pool, show.id.clone())
         .await
         .expect("find show");
@@ -2501,7 +2390,7 @@ async fn enrich_show_populates_show_metadata() {
         "provider should be set"
     );
 
-    // Verify the season name was populated from provider seasons list.
+    // Season names come from the provider's seasons list.
     let seasons = tv_season::find_by_show_id(&pool, show.id)
         .await
         .expect("find seasons");
@@ -2547,7 +2436,7 @@ async fn apply_provider_metadata_for_show_writes_show_metadata() {
     .expect("insert season");
     let _ = season;
 
-    // A Tv-scoped stub record the apply flow fetches by id.
+    // The Tv-scoped stub record the apply flow fetches by id.
     let stub = Arc::new(StubProvider::with_custom_data(vec![ProviderMetadata {
         provider_id: "stub-tv-full".into(),
         title: "Full Test Show".into(),
@@ -2593,7 +2482,6 @@ async fn apply_provider_metadata_for_show_writes_show_metadata() {
     assert!(updated.poster_url.is_some());
     assert!(updated.overview.is_some());
 
-    // The reference season gets a name from the applied metadata.
     let seasons = tv_season::find_by_show_id(&pool, show.id)
         .await
         .expect("seasons");
@@ -2635,8 +2523,7 @@ async fn manual_apply_via_second_provider_is_additive_and_records_ids() {
     .expect("insert season");
     let _ = season;
 
-    // Use ScriptedProvider (configurable `name`) so the two providers are
-    // genuinely different provider names in the registry.
+    // ScriptedProvider's configurable `name` gives two genuinely different providers.
     let prov_a = Arc::new(ScriptedProvider {
         title: "Example Title",
         provider: "provA",
@@ -2660,7 +2547,6 @@ async fn manual_apply_via_second_provider_is_additive_and_records_ids() {
         }],
     }) as Arc<dyn MatchProvider>;
 
-    // Step 1: enrich the show via provA (the scan path).
     let gateway_a = Gateway::new().with_match_providers(LibraryType::Tv, vec![prov_a.clone()]);
     let service_a =
         EnrichmentService::new_for_test(pool.clone(), gateway_a, EventBus::new(), handle.clone())
@@ -2670,7 +2556,6 @@ async fn manual_apply_via_second_provider_is_additive_and_records_ids() {
         .await
         .expect("enrich via provA");
 
-    // Step 2: admin manually re-applies via provB (a DIFFERENT provider).
     let gateway_b = Gateway::new().with_match_providers(LibraryType::Tv, vec![prov_b]);
     let service_b =
         EnrichmentService::new_for_test(pool.clone(), gateway_b, EventBus::new(), handle.clone())
@@ -2680,10 +2565,8 @@ async fn manual_apply_via_second_provider_is_additive_and_records_ids() {
         .await
         .expect("apply via provB");
 
-    // The registry holds BOTH providers' show ids for the SAME show row —
-    // the manual apply is additive, it does not clobber or drop the earlier
-    // provider's id (Request-C fix). Provider source names are normalized
-    // to lowercase at the registry boundary (H1), so "provA"→"prova".
+    // Both providers' show ids survive on the same row: the manual apply is
+    // additive. Provider names are lowercased at the registry boundary.
     let ids = mariner_db::models::provider_id::find_ids_for_entity(
         &pool,
         mariner_db::models::provider_id::ProviderIdEntity::Show,
@@ -2703,9 +2586,7 @@ async fn manual_apply_via_second_provider_is_additive_and_records_ids() {
     );
 }
 
-/// Insert an episode media-item linked to a season (helper for the
-/// Phase-3 show-full test). The season's row carries the season number;
-/// the episode only needs a position within it.
+/// Insert an episode item linked to a season; the season row carries the number.
 async fn insert_episode_item(
     handle: &WriteActorHandle,
     library_id: &LibraryId,
@@ -2743,7 +2624,6 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
     let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
     let t = test_support::now_secs();
 
-    // Pre-create the show (no metadata yet) + two seasons.
     let show = test_support::insert_tv_show(
         &db.handle,
         &tv_show::NewTvShow {
@@ -2783,15 +2663,13 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
     .expect("insert season 2");
     let s2 = _s2;
 
-    // Local episode files: S1E1 & S1E2 (matched by provider), S2E1
-    // (matched), S2E3 (NO provider episode — must be skipped, D3).
+    // S1E1/S1E2/S2E1 match provider episodes; S2E3 has none and must be skipped.
     let ep_1a = insert_episode_item(&handle, &lib.id, &s1.id, 1, "/episodes/s1e1.mkv").await;
     let ep_1b = insert_episode_item(&handle, &lib.id, &s1.id, 2, "/episodes/s1e2.mkv").await;
     let ep_2a = insert_episode_item(&handle, &lib.id, &s2.id, 1, "/episodes/s2e1.mkv").await;
     let _ep_2x = insert_episode_item(&handle, &lib.id, &s2.id, 3, "/episodes/s2e3.mkv").await;
 
-    // Pre-seed a VERIFIED metadata row for S1E1 — the full path must not
-    // clobber it (no-clobber guarantee).
+    // A verified row for S1E1 — the full path must not clobber it.
     test_support::insert_media_metadata(
         &handle,
         &media_metadata::NewMediaMetadata::builder()
@@ -2806,9 +2684,8 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
     .await
     .expect("pre-seed verified metadata");
 
-    // Pre-seed a FLAGGED (needs_review) row for S1E2 — the guarded write
-    // may overwrite it, and doing so must clear the flag: definitive
-    // show-tree metadata never needs review.
+    // A flagged row for S1E2 — the guarded write may overwrite it, and doing so
+    // must clear the flag: definitive show-tree metadata never needs review.
     test_support::insert_media_metadata(
         &handle,
         &media_metadata::NewMediaMetadata::builder()
@@ -2824,7 +2701,6 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
     .await
     .expect("pre-seed needs-review metadata");
 
-    // The stub provider resolves the show and its seasons+episodes.
     let service = enrichment_service(pool.clone(), handle.clone()).await;
     let result = service
         .enrich_show_full(show.id.clone())
@@ -2838,7 +2714,6 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
         "S1E2 + S2E1 written; S1E1 clobber-guarded; S2E3 unmapped"
     );
 
-    // Show got its canonical provider id + provider recorded.
     let updated = tv_show::find_by_id(&pool, show.id.clone())
         .await
         .expect("find show");
@@ -2846,7 +2721,6 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
     assert_eq!(updated.provider_id.as_deref(), Some("stub-tv-full"));
     assert!(updated.poster_url.is_some());
 
-    // Season 1 got a name from the provider.
     let seasons = tv_season::find_by_show_id(&pool, show.id.clone())
         .await
         .expect("find seasons");
@@ -2857,7 +2731,7 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
         "season 1 should get its provider name"
     );
 
-    // S1E1 kept the user's verified row — untouched.
+    // S1E1 kept the user's verified row.
     let s1e1 = media_metadata::find_optional_by_media_item_id(&pool, ep_1a.clone())
         .await
         .expect("query S1E1 metadata")
@@ -2865,7 +2739,6 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
     assert_eq!(s1e1.title, "My Override Title");
     assert_eq!(s1e1.provider.as_deref(), Some("user"));
 
-    // S1E2 and S2E1 now have provider metadata rows.
     let s1e2 = media_metadata::find_optional_by_media_item_id(&pool, ep_1b.clone())
         .await
         .expect("query S1E2 metadata")
@@ -2915,7 +2788,6 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
         );
     }
 
-    // Show-level trailer persisted into tv_show_trailers.
     let trailers: Vec<(String, String)> =
         sqlx::query_as("SELECT name, url FROM tv_show_trailers WHERE show_id = ?1")
             .bind(show.id.clone())
@@ -2926,8 +2798,7 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
     assert_eq!(trailers[0].0, "Official Trailer");
     assert_eq!(trailers[0].1, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
 
-    // Season-1 trailer persisted into tv_season_trailers (seasons are
-    // first-class, same trailer capture as shows).
+    // Season-1 trailer persisted — seasons are first-class, same capture as shows.
     let season_trailers: Vec<(String, String)> =
         sqlx::query_as("SELECT name, url FROM tv_season_trailers WHERE season_id = ?1")
             .bind(s1.id.clone())
@@ -2941,7 +2812,7 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
         "https://www.youtube.com/watch?v=season1"
     );
 
-    // Season provider id recorded (seasons are first-class in the registry).
+    // Seasons are first-class in the registry.
     let season_ids = mariner_db::models::provider_id::find_ids_for_entity(
         &pool,
         mariner_db::models::provider_id::ProviderIdEntity::Season,
@@ -2956,10 +2827,8 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
         "season 1 should carry its canonical provider-id row"
     );
 
-    // Show-level genres + companies attach to EVERY matched episode (the
-    //  convention: join tables live at the media_item_id level, so
-    // show tags duplicate across episodes and genre/person browse derives
-    // show membership from the episode tags).
+    // Show genres/companies attach to EVERY matched episode: join tables live at
+    // the media_item_id level, so browse derives show membership from episode tags.
     let genre_rows: Vec<(String,)> = sqlx::query_as("SELECT id FROM genres WHERE name = ?1")
         .bind("Drama")
         .fetch_all(&pool)
@@ -3008,8 +2877,7 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
         assert_eq!(company_tags[0].0, company_id);
     }
 
-    // The genre + company also carry provider-id rows (identity recorded
-    // in the registry, ADI-001).
+    // Genre and company also carry provider-id rows in the registry.
     let genre_ids = mariner_db::models::provider_id::find_ids_for_entity(
         &pool,
         mariner_db::models::provider_id::ProviderIdEntity::Genre,
@@ -3039,12 +2907,9 @@ async fn enrich_show_full_writes_show_seasons_episodes_and_provider_ids() {
     );
 }
 
-/// Providers routinely omit episode names (TVDb returns null `name` for
-/// many non-English series). The guarded upsert must keep the metadata row
-/// (art/overview/air-date ride on it) with an EMPTY title — the canonical
-/// "unnamed" marker — so the client renders its own localized
-/// "Episode N" fallback from `episode_number`. The read path must tolerate
-/// the empty title (it never 422s browse like the original bug did).
+/// Providers routinely omit episode names (TVDb returns null for many non-English
+/// series). The row is kept with an EMPTY title as the "unnamed" marker so the
+/// client renders its own localized "Episode N", and the read path tolerates it.
 #[tokio::test]
 async fn unnamed_provider_episodes_store_empty_title_marker() {
     let db = test_support::test_db().await;
@@ -3079,7 +2944,7 @@ async fn unnamed_provider_episodes_store_empty_title_marker() {
     .await
     .expect("insert season");
 
-    // Two local files: S1E3 has NO provider name; S1E4 does.
+    // S1E3 has no provider name; S1E4 does.
     let ep_3 = insert_episode_item(&handle, &lib.id, &season.id, 3, "/episodes/s1e3.mkv").await;
     let ep_4 = insert_episode_item(&handle, &lib.id, &season.id, 4, "/episodes/s1e4.mkv").await;
 
@@ -3131,8 +2996,7 @@ async fn unnamed_provider_episodes_store_empty_title_marker() {
         .expect("enrich_show_full should succeed");
     assert_eq!(result.episodes_written, 2);
 
-    // The unnamed episode keeps its row (art/overview ride on it) with the
-    // empty "unnamed" marker — never a hardcoded English display string.
+    // Empty title is the "unnamed" marker — never a hardcoded English string.
     let m3 = media_metadata::find_optional_by_media_item_id(&pool, ep_3.clone())
         .await
         .expect("query S1E3 metadata")
@@ -3140,8 +3004,7 @@ async fn unnamed_provider_episodes_store_empty_title_marker() {
     assert_eq!(m3.title, "");
     assert_eq!(m3.overview.as_deref(), Some("Still has an overview."));
 
-    // The read path tolerates the empty title — effective metadata builds
-    // and the episode is browseable (this was the original 422).
+    // The read path tolerates the empty title — this was the original 422.
     let effective = mariner_db::models::metadata_override::effective_metadata_batch(
         &pool,
         std::slice::from_ref(&ep_3),
@@ -3165,10 +3028,8 @@ async fn two_shows_in_one_library_with_same_episode_numbers_never_cross_write() 
     let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
     let t = test_support::now_secs();
 
-    // Two shows in ONE library, both with an S1E1 file — the C1 scenario:
-    // an episode match scoped only by (library_id, season_number,
-    // episode_number) would write show A's metadata + provider-id rows onto
-    // show B's file (and vice versa), poisoning the identity registry.
+    // Two shows with an S1E1 file each: a match scoped only by (library, season,
+    // episode) would write show A's metadata onto show B's file.
     let show_a = test_support::insert_tv_show(
         &handle,
         &tv_show::NewTvShow {
@@ -3222,9 +3083,8 @@ async fn two_shows_in_one_library_with_same_episode_numbers_never_cross_write() 
     let ep_a = insert_episode_item(&handle, &lib.id, &s1_a.id, 1, "/shows/alpha/s1e1.mkv").await;
     let ep_b = insert_episode_item(&handle, &lib.id, &s1_b.id, 1, "/shows/beta/s1e1.mkv").await;
 
-    // A stub provider with two DISTINCT TV records — each its own show, own
-    // S1E1, own provider ids + IMDb ids. The titles match the seeded shows
-    // so resolution picks the right record per show.
+    // Two distinct TV records — own show, own S1E1, own provider ids — with titles
+    // matching the seeded shows so resolution picks the right record.
     let alpha = ProviderMetadata {
         provider_id: "alpha-tv".into(),
         title: "Alpha".into(),
@@ -3290,8 +3150,7 @@ async fn two_shows_in_one_library_with_same_episode_numbers_never_cross_write() 
         .await
         .expect("enrich Beta");
 
-    // Alpha's S1E1 file carries ALPHA's episode metadata, Beta's carries
-    // BETA's — no cross-write.
+    // Each file carries its own show's episode metadata — no cross-write.
     let md_a = media_metadata::find_optional_by_media_item_id(&pool, ep_a.clone())
         .await
         .expect("query md A")
@@ -3309,8 +3168,7 @@ async fn two_shows_in_one_library_with_same_episode_numbers_never_cross_write() 
         "show B's file must carry show B's episode metadata"
     );
 
-    // Registry bindings are scoped to the right rows: each show's episode
-    // ids (own key + IMDb remote) land ONLY on its own file's item id.
+    // Each show's episode ids (own key + IMDb remote) land only on its own file.
     use mariner_db::models::provider_id::ProviderIdEntity;
     let ids_a = mariner_db::models::provider_id::find_ids_for_entity(
         &pool,
@@ -3362,8 +3220,6 @@ async fn two_shows_in_one_library_with_same_episode_numbers_never_cross_write() 
         "ep B must NOT carry Alpha's IMDb id"
     );
 }
-// ------------------------------------------------------------------
-
 /// Poll `library.enrichment_status` until it equals `expected` (or panic).
 async fn await_enrichment_status(pool: &SqlitePool, lib: &models::Library, expected: &str) {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -3434,8 +3290,7 @@ impl MatchProvider for PanicProvider {
     }
 }
 
-/// Item run completes: the libraries row lands on 'done' with the final
-/// item-only counters.
+/// An item run lands on 'done' with the final item-only counters.
 #[tokio::test]
 async fn pool_stamps_done_with_final_counters_after_item_run() {
     let db = test_support::test_db().await;
@@ -3462,8 +3317,7 @@ async fn pool_stamps_done_with_final_counters_after_item_run() {
             .with_max_concurrent(2);
     let worker_pool = service.spawn_pool();
 
-    // The orchestrator's exact sequence: note_run_started → 'running'
-    // write (with the enqueue-snapshot item total) → enqueue.
+    // The orchestrator's sequence: note_run_started → 'running' write → enqueue.
     worker_pool.note_run_started(&lib.id);
     handle
         .update(
@@ -3503,9 +3357,8 @@ async fn pool_stamps_done_with_final_counters_after_item_run() {
     assert!(!worker_pool.active(&lib.id), "run finalized → not busy");
 }
 
-/// Show-only run: `enrichment_total` stays 0, the status must remain
-/// 'running' until the (single) show finishes — `pending_shows` gates
-/// completion without polluting the item counters — then writes done(0,0,0).
+/// Show-only run: `enrichment_total` stays 0 and the status stays 'running' until
+/// the show finishes (`pending_shows` gates it), then writes done(0,0,0).
 #[tokio::test]
 async fn show_only_run_stays_running_until_show_finishes() {
     use std::time::Duration;
@@ -3547,10 +3400,8 @@ async fn show_only_run_stays_running_until_show_finishes() {
         vec![Arc::new(GatedProvider { gate: gate.clone() }) as Arc<dyn MatchProvider>],
     );
 
-    // Capture the run's terminal tick: `run_complete=true` is the SSE
-    // frontend's "the run is really over" signal (a show-first run
-    // reports done=0/total=0 on every tick, so the item counters can't
-    // mark the end).
+    // Capture the terminal tick: `run_complete=true` is the frontend's "run is
+    // over" signal, since a show-first run reports done=0/total=0 on every tick.
     let captured: Arc<Mutex<Vec<(bool, u64)>>> = Arc::new(Mutex::new(Vec::new()));
     struct TerminalCapture {
         events: Arc<Mutex<Vec<(bool, u64)>>>,
@@ -3602,8 +3453,7 @@ async fn show_only_run_stays_running_until_show_finishes() {
         .await
         .expect("enqueue show");
 
-    // The worker picks the show up and blocks in search — with 0 items,
-    // items_done is trivially true, so this proves shows_done is what gates.
+    // With 0 items, items_done is trivially true — so shows_done is what gates.
     tokio::time::sleep(Duration::from_millis(100)).await;
     let mid = library::find_by_id(&pool, lib.id.clone())
         .await
@@ -3635,8 +3485,6 @@ async fn show_only_run_stays_running_until_show_finishes() {
     );
     assert!(!worker_pool.active(&lib.id));
 
-    // The run published its terminal tick: last event has run_complete
-    // true, so the frontend's show-first gate can flip to done.
     let events = captured.lock().unwrap();
     assert!(
         events.iter().any(|(complete, _)| *complete),
@@ -3649,9 +3497,8 @@ async fn show_only_run_stays_running_until_show_finishes() {
     );
 }
 
-/// A panicked **final item** task must still finalize the run: the Item
-/// panic arm bumps `failed`/`total_processed` and then calls
-/// `maybe_finalize` — without it the status sticks at 'running'.
+/// A panicked final item task must still finalize the run: the panic arm bumps the
+/// counters and calls `maybe_finalize`, or the status sticks at 'running'.
 #[tokio::test]
 async fn panicked_final_item_task_still_finalizes_run() {
     let db = test_support::test_db().await;
@@ -3664,7 +3511,7 @@ async fn panicked_final_item_task_still_finalizes_run() {
     std::fs::write(&path, b"data").unwrap();
     let item = test_support::seed_media_item(&handle, &lib.id, "Panic Item (2020).mkv").await;
 
-    // The movie provider panics in search — the single item task panics.
+    // The movie provider panics in search, so the single item task panics.
     let gateway = Gateway::new().with_match_providers(
         LibraryType::Movie,
         vec![Arc::new(PanicProvider) as Arc<dyn MatchProvider>],
@@ -3717,9 +3564,8 @@ async fn panicked_final_item_task_still_finalizes_run() {
     assert!(!worker_pool.active(&lib.id));
 }
 
-/// A panicked show task must decrement `pending_shows` (Show panic arm)
-/// and let the run finalize — without it the status sticks at 'running'
-/// and re-scans 409 until a restart.
+/// A panicked show task must decrement `pending_shows` and let the run finalize —
+/// otherwise the status sticks at 'running' and re-scans 409 until a restart.
 #[tokio::test]
 async fn panicked_show_task_still_finalizes_run() {
     let db = test_support::test_db().await;
@@ -3794,9 +3640,8 @@ async fn panicked_show_task_still_finalizes_run() {
     assert!(!worker_pool.active(&lib.id));
 }
 
-/// On-demand `enqueue_show` routes through `pool.enqueue` (accounting
-/// invariant), so `pending_shows` increments and a lone on-demand show
-/// both starts and finalizes a run.
+/// `enqueue_show` routes through `pool.enqueue` (accounting invariant), so a lone
+/// on-demand show both starts and finalizes a run.
 #[tokio::test]
 async fn on_demand_show_enqueue_routes_through_pool_and_finalizes() {
     let db = test_support::test_db().await;
@@ -3833,8 +3678,7 @@ async fn on_demand_show_enqueue_routes_through_pool_and_finalizes() {
     let service = enrichment_service(pool.clone(), handle.clone()).await;
     let worker_pool = service.spawn_pool();
 
-    // Simulate the scan having stamped 'running' (the run the on-demand
-    // show now counts against).
+    // Simulate the scan having stamped 'running'.
     worker_pool.note_run_started(&lib.id);
     handle
         .update(
@@ -3862,12 +3706,9 @@ async fn on_demand_show_enqueue_routes_through_pool_and_finalizes() {
     assert_eq!(stored.enrichment_status, PipelineStatus::Done);
 }
 
-/// A standalone admin trigger (no scan run in flight) enqueues a single
-/// `Show` task, starts its own tracked run (`running` stamp + busy gate),
-/// and finalizes to `done` once the show — and every present episode via
-/// `EnrichShowFull` — is processed. Verifies the D4 shape: one Show task,
-/// zero per-episode Item tasks (episodes ride the show write; progress
-/// rides `episodes_written`, D7).
+/// A standalone admin trigger enqueues one `Show` task, starts its own tracked run,
+/// and finalizes to `done` once the show and its episodes are processed: episodes
+/// ride the show write and progress rides `episodes_written`.
 #[tokio::test]
 async fn enqueue_show_starts_and_finalizes_a_standalone_run() {
     use std::time::Duration;
@@ -3877,7 +3718,6 @@ async fn enqueue_show_starts_and_finalizes_a_standalone_run() {
     let handle = db.handle.clone();
     let dir = TempDir::new().unwrap();
 
-    // TV library + show that matches StubProvider's "Full Test Show" record.
     let lib = test_support::seed_library(&handle, "enrich-show", LibraryType::Tv, "").await;
     let t = test_support::now_secs();
     let show = test_support::insert_tv_show(
@@ -3906,8 +3746,7 @@ async fn enqueue_show_starts_and_finalizes_a_standalone_run() {
     .await
     .expect("insert season");
 
-    // A present, real episode file linked to the season, with no metadata
-    // row yet — so `find_enrichable_by_show_id` flags it for enrichment.
+    // A present episode with no metadata row — flagged for enrichment.
     let file_path = dir.path().join("Full Test Show.S01E01.mkv");
     std::fs::write(&file_path, b"episode content").expect("write episode file");
     let meta = std::fs::metadata(&file_path).expect("metadata");
@@ -3945,15 +3784,12 @@ async fn enqueue_show_starts_and_finalizes_a_standalone_run() {
         "no scan run should be in flight before enqueue_show"
     );
 
-    // The predicate sees exactly the present un-enriched episode.
     let enrichable = media_item::find_enrichable_by_show_id(&pool, show.id.clone())
         .await
         .expect("find_enrichable_by_show_id");
     assert_eq!(enrichable.len(), 1, "one present un-enriched episode");
     assert_eq!(enrichable[0].id, episode.id);
 
-    // Standalone trigger: enqueue_show enqueues a single Show task and
-    // starts its own tracked run.
     service
         .enqueue_show(show.id.clone())
         .await
@@ -3963,8 +3799,7 @@ async fn enqueue_show_starts_and_finalizes_a_standalone_run() {
         "enqueue_show should have started a tracked run"
     );
 
-    // The run must show live progress then finalize to `done` — both the
-    // show (poster written) and its episode (metadata written) are done.
+    // Both the show (poster) and its episode (metadata) must be done.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         if library::find_by_id(&pool, lib.id.clone())
@@ -3987,8 +3822,7 @@ async fn enqueue_show_starts_and_finalizes_a_standalone_run() {
     assert_eq!(stored.enrichment_status, PipelineStatus::Done);
     assert!(!worker_pool.active(&lib.id), "run should be finalized");
 
-    // The single Show task enriched the show (poster set) AND its episode
-    // (guarded `EnrichShowFull` write — no longer flagged/fallback).
+    // The Show task enriched both the show and its episode via the guarded write.
     let enriched_show = tv_show::find_by_id(&pool, show.id)
         .await
         .expect("find show");
@@ -4005,17 +3839,9 @@ async fn enqueue_show_starts_and_finalizes_a_standalone_run() {
     );
 }
 
-/// Two concurrent standalone admin triggers on the SAME library must not
-/// clobber each other's run accounting: the per-library start lock ensures
-/// exactly one starts the run and the other appends, and the run finalizes
-/// `done` only once BOTH shows' episodes are enriched (not prematurely
-/// after the first).
-/// Two concurrent standalone admin triggers on the SAME library must not
-/// clobber each other's run accounting: the per-library start lock ensures
-/// exactly one starts the run and the other appends, and the run finalizes
-/// `done` only once BOTH shows' episodes are enriched (not prematurely
-/// after the first). Each trigger enqueues a single Show task (D4), and
-/// `pending_shows` gates finalization on both.
+/// Two concurrent triggers on the same library must not clobber run accounting:
+/// the start lock makes one start the run and the other append, and
+/// `pending_shows` lets it finalize only after BOTH shows' episodes are enriched.
 #[tokio::test]
 async fn concurrent_enqueue_show_on_same_library_does_not_clobber_run() {
     use std::time::Duration;
@@ -4027,10 +3853,8 @@ async fn concurrent_enqueue_show_on_same_library_does_not_clobber_run() {
 
     let lib = test_support::seed_library(&handle, "concurrent-enrich", LibraryType::Tv, "").await;
 
-    // A second stub TV record so BOTH shows resolve (the default stub only
-    // knows "Full Test Show" — an unresolvable show would fail its Show
-    // task and leave its episode un-enriched, which is not what this test
-    // exercises).
+    // A second stub TV record so BOTH shows resolve; an unresolvable show would fail
+    // its Show task and leave its episode un-enriched.
     let second_record = ProviderMetadata {
         provider_id: "stub-tv-full-2".into(),
         title: "Second Full Show".into(),
@@ -4094,8 +3918,7 @@ async fn concurrent_enqueue_show_on_same_library_does_not_clobber_run() {
         .await
         .expect("insert season");
 
-        // Distinct paths per show (stub shows share the title prefix but
-        // the paths must be unique across the library).
+        // Distinct paths per show — paths must be unique across the library.
         let slug = title.to_lowercase().replace(' ', "_");
         let file_path = dir.path().join(format!("{slug}.S01E01.mkv"));
         std::fs::write(&file_path, b"episode content").expect("write episode file");
@@ -4127,17 +3950,14 @@ async fn concurrent_enqueue_show_on_same_library_does_not_clobber_run() {
         (show.id, episode.id)
     }
 
-    // Two distinct shows that both match the stub provider, so each has
-    // exactly one present un-enriched episode.
+    // Two shows that both match the stub, each with one present un-enriched episode.
     let (show_a, ep_a) = seed_show_with_episode(&handle, &dir, &lib, "Full Test Show").await;
     let (show_b, ep_b) = seed_show_with_episode(&handle, &dir, &lib, "Second Full Show").await;
 
-    // Fire both standalone triggers concurrently.
     let (a, b) = tokio::join!(service.enqueue_show(show_a), service.enqueue_show(show_b),);
     a.expect("enqueue show A");
     b.expect("enqueue show B");
 
-    // Wait for the run to finalize.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         if library::find_by_id(&pool, lib.id.clone())
@@ -4160,8 +3980,7 @@ async fn concurrent_enqueue_show_on_same_library_does_not_clobber_run() {
     assert_eq!(stored.enrichment_status, PipelineStatus::Done);
     assert!(!worker_pool.active(&lib.id), "run should be finalized");
 
-    // Both episodes must be enriched — if the run had finalized early (the
-    // race this lock prevents), one of these would still lack metadata.
+    // Both episodes must be enriched — early finalization would leave one bare.
     for ep_id in [ep_a, ep_b] {
         mariner_db::models::media_metadata::find_by_media_item_id(&pool, ep_id)
             .await

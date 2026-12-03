@@ -1,18 +1,8 @@
 //! Filesystem scanner engine — walks library root paths and populates `media_items`.
 //!
-//! First scan inserts new files; subsequent rescans add change detection,
-//! missing-file marking, and reappearance detection on top of that.
-//!
-//! # Async safety
-//!
-//! All filesystem I/O in the scanner uses `tokio::fs` (async) throughout —
-//! `tokio::fs::read_dir`, `tokio::fs::symlink_metadata`, `tokio::fs::canonicalize`.
-//! The scanner is safe to call from HTTP request handlers (trigger-scan,
-//! scheduled rescan).
-//!
-//! The `mariner-bench` binary also calls `scan_library` from a `tokio::main`
-//! context; the async I/O there is purely sequential (single bench thread) and
-//! does not contend with other tasks.
+//! First scan inserts new files; rescans add change detection, missing-file marking and
+//! reappearance detection. All filesystem I/O is `tokio::fs`, so it is safe to call from
+//! HTTP handlers and from `mariner-bench`'s `tokio::main`.
 
 use crate::events::{EventBus, LibraryScanned, ScanWalkProgress};
 use crate::scanner::walker;
@@ -40,17 +30,14 @@ use std::sync::{Arc, Mutex};
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ScanError {
-    /// The library's root path does not exist or is not a directory.
     #[error("invalid path for library '{library_name}': {path} is {reason}")]
     InvalidLibraryPath {
         library_name: String,
         path: String,
         reason: String,
     },
-    /// A database-level error.
     #[error("database error: {0}")]
     DatabaseError(String),
-    /// A filesystem-level error that prevented the scan from starting.
     #[error("filesystem error: {0}")]
     FsError(String),
 }
@@ -58,7 +45,7 @@ pub enum ScanError {
 /// A single recoverable issue encountered during a scan.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ScanIssue {
-    /// The filesystem path (or directory) that triggered the issue.
+    /// Filesystem path (or directory) that triggered the issue.
     pub path: String,
     /// Human-readable description of the failure.
     pub message: String,
@@ -67,30 +54,25 @@ pub struct ScanIssue {
 /// Summary of a library scan operation.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ScanReport {
-    /// Total files found on disk whose extension matches the library type.
+    /// Files on disk whose extension matches the library type.
     pub files_found: usize,
-    /// Files that were not already in `media_items` and were inserted.
+    /// New `media_items` rows inserted.
     pub files_inserted: usize,
-    /// Files already present in `media_items` with unchanged size/mtime.
+    /// Known files whose size and mtime are unchanged.
     pub files_skipped: usize,
-    /// Files whose size or mtime changed (updated in place).
+    /// Known files whose size or mtime changed (updated in place).
     pub files_updated: usize,
-    /// Previously-known files no longer found on disk (marked `missing_since`).
+    /// Known files no longer on disk; `missing_since` is set, never deleted.
     pub files_marked_missing: usize,
-    /// Files previously marked missing that reappeared (`missing_since` cleared).
+    /// Previously missing files found again; `missing_since` is cleared.
     pub files_reappeared: usize,
-    /// Per-file/per-directory issues encountered during the walk.
-    /// A single issue does not abort the whole scan.
+    /// Per-file issues collected during the walk; one issue never aborts the scan.
     pub issues: Vec<ScanIssue>,
 }
 
-/// Produce the current Unix time in seconds, or a `ScanError::DatabaseError`
-/// if the system clock is before the epoch (practically impossible).
-///
-/// This duplicates `crate::util::now_secs` because the scanner maps to its
-/// own `ScanError` domain type, not `ModelError`. Adding a `From<ModelError>`
-/// impl for `ScanError` would couple these modules unnecessarily for a
-/// one-line helper — the duplication is intentional and bounded.
+/// The current Unix time in seconds, or `ScanError::DatabaseError` if the clock is
+/// before the epoch. Duplicates `crate::util::now_secs` to keep this module's own
+/// `ScanError` domain instead of coupling the two for one helper.
 fn now_secs() -> Result<i64, ScanError> {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -107,8 +89,8 @@ fn normalize_name(s: &str) -> String {
 // Preload
 // ---------------------------------------------------------------------------
 
-/// Preload scan data for a library into a `HashMap<String, ScanPreload>` keyed
-/// by path. This avoids doing one `SELECT` per file during the walk.
+/// Preload the library's existing rows into a `HashMap<String, ScanPreload>` keyed by
+/// path, so the walk does not issue one `SELECT` per file.
 async fn preload_scan_data(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -124,12 +106,8 @@ async fn preload_scan_data(
 // Public entry point
 // ---------------------------------------------------------------------------
 
-/// The scanner engine — owns the database pool and drives the two-phase
-/// filesystem scan. Represents exactly one business capability.
-///
-/// Also owns an [`EventBus`]: a successful scan publishes [`LibraryScanned`]
-/// so unrelated concerns (search index, cache refresh, notifications) can
-/// react without the scanner knowing about them.
+/// The scanner engine — owns the database pool and drives the two-phase filesystem scan.
+/// Successful scans publish [`LibraryScanned`] so unrelated concerns can react.
 #[derive(Clone)]
 pub struct ScannerService {
     pool: SqlitePool,
@@ -138,16 +116,8 @@ pub struct ScannerService {
 }
 
 impl ScannerService {
-    /// Create a scanner backed by the given pool.
-    ///
-    /// The scanner starts with an **empty** event bus — any
-    /// [`LibraryScanned`] events it publishes are silently discarded.
-    /// This is the right constructor for benchmarks and one-shot CLI
-    /// scans where no subscribers exist. For the HTTP server, use
-    /// [`with_event_bus`](Self::with_event_bus) to share the bus
-    /// registered in `AppState`.
-    ///
-    /// Call [`Self::with_write_actor`] before running a scan.
+    /// Create a scanner backed by the given pool and an **empty** event bus: published
+    /// events are silently discarded. Call [`Self::with_write_actor`] before scanning.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -171,17 +141,14 @@ impl ScannerService {
         self
     }
 
-    /// Parse TV filenames from scanned files and scaffold `tv_shows` and
-    /// `tv_seasons` rows. Returns a map of (show_title, season_number) →
-    /// `SeasonId` so items can carry their `season_id` at insert time.
+    /// Parse TV filenames and scaffold `tv_shows`/`tv_seasons` rows, returning
+    /// (show title, season) → `SeasonId` so items can carry their `season_id` at insert.
     async fn scaffold_tv_hierarchy(
         &self,
         library_id: LibraryId,
         scanned_files: &[crate::scanner::walker::ScannedFile],
     ) -> Result<HashMap<(String, i64), SeasonId>, ScanError> {
-        // Collect unique (normalized_title, season_num, original_title) triples.
-        // The normalized form is used for dedup; the original case is stored
-        // so provider search and UI display use proper-cased names.
+        // Dedup on the normalized title; store the original case for provider search and UI.
         let mut seen: HashSet<(String, i64)> = HashSet::new();
         let mut entries: Vec<(String, i64, String)> = Vec::new();
         for sf in scanned_files {
@@ -199,7 +166,7 @@ impl ScannerService {
             return Ok(HashMap::new());
         }
 
-        // The find-or-insert of shows/seasons is atomic inside the actor (D3).
+        // Find-or-insert of shows/seasons runs atomically inside the actor.
         let wa = self.write_actor.as_ref().ok_or_else(|| {
             ScanError::DatabaseError(
                 "write_actor not set — call with_write_actor() before running a scan".into(),
@@ -212,9 +179,7 @@ impl ScannerService {
     }
 
     /// Scan a library's root path, inserting new files and detecting changes.
-    ///
-    /// Convenience wrapper around [`scan_library_with_progress`](Self::scan_library_with_progress)
-    /// with no progress reporting — used by benchmarks and existing callers.
+    /// Convenience wrapper over [`Self::scan_library_with_progress`] with no progress reporting.
     pub async fn scan_library(
         &self,
         library: &Library,
@@ -224,32 +189,17 @@ impl ScannerService {
             .await
     }
 
-    /// Scan a library's root path, invoking `on_progress` periodically during
-    /// the filesystem walk with the cumulative file count.
+    /// Scan a library's root path, calling `on_progress` with the cumulative file count at
+    /// most every 100 files (never for skipped files, so the cost is bounded).
     ///
-    /// The callback is invoked at most every 100 files and never for skipped
-    /// files (non-matching extension, hidden, symlink loops), so the cost is
-    /// bounded. Everything else behaves exactly like [`scan_library`](Self::scan_library).
+    /// Two phases: walk the filesystem into an in-memory buffer, then apply that buffer to
+    /// the preloaded DB state in batched write-actor commands inside one transaction. This
+    /// decouples filesystem I/O from database I/O and avoids the per-row fsync that
+    /// dominated first-scan time.
     ///
-    /// Uses a **two-phase** approach:
-    /// 1. Walk the filesystem, collecting file metadata into an in-memory buffer.
-    /// 2. Process the buffer against the preloaded DB state in batched operations.
-    ///
-    /// This decouples filesystem I/O from database I/O and allows bulk INSERT
-    /// within a single transaction — eliminating the per-row fsync overhead
-    /// that previously dominated first-scan time.
-    ///
-    /// Incremental-rescan behaviour:
-    /// - Files already known with unchanged size/mtime are skipped (counted).
-    /// - Files whose size or mtime changed are updated in place (`files_updated`).
-    ///   Their `media_metadata` rows are **not** touched.
-    /// - Previously-known files not found on disk get `missing_since` set
-    ///   (`files_marked_missing`). They are **not** deleted.
-    /// - Files previously marked missing that reappear have `missing_since`
-    ///   cleared (`files_reappeared`).
-    ///
-    /// A single unreadable file or directory does not abort the whole scan —
-    /// issues accumulate in the returned `ScanReport`.
+    /// Rescans skip files with unchanged size/mtime, update changed ones in place without
+    /// touching `media_metadata`, set `missing_since` on vanished files instead of deleting
+    /// them, and clear it when they reappear. One unreadable path never aborts the scan.
     pub async fn scan_library_with_progress<F>(
         &self,
         library: &Library,
@@ -267,8 +217,7 @@ impl ScannerService {
                 "does not exist"
             };
             return Err(ScanError::InvalidLibraryPath {
-                // Clone: moving library name into the error variant by value.
-                // This is on the error path, so the allocation is irrelevant.
+                // Clone is fine on this error path.
                 library_name: library.name.clone(),
                 path: root_path.to_string_lossy().to_string(),
                 reason: reason.to_owned(),
@@ -294,7 +243,6 @@ impl ScannerService {
         let mut scanned_files: Vec<walker::ScannedFile> = Vec::with_capacity(estimated_capacity);
         let mut seen: HashSet<String> = HashSet::with_capacity(estimated_capacity);
 
-        // Walk progress: throttle to one callback per 100 files.
         let mut files_found = 0u64;
         let progress_library_id = library.id.clone();
 
@@ -304,9 +252,8 @@ impl ScannerService {
             scanned_files: &mut scanned_files,
             seen: &mut seen,
             report: &mut report,
-            // TV libraries keep the show/season shape: a non-season dir
-            // below a show (Featurettes, Deleted Scenes, …) is not descended,
-            // so it can never scaffold a fake show.
+            // TV libraries keep the show/season shape: a non-season dir below a show
+            // (Featurettes, Deleted Scenes, …) is not descended, so no fake show is scaffolded.
             tv_layout: library.r#type == LibraryType::Tv,
             on_file_found: Some(Box::new(move || {
                 files_found += 1;
@@ -322,8 +269,7 @@ impl ScannerService {
 
         // ── Phase 1.5: TV hierarchy — scaffold shows & seasons from filenames ──
 
-        // Map of (show_title, season_number) → SeasonId, built by parsing
-        // filenames before the batch insert so items can carry season_id.
+        // (show title, season) → SeasonId, so new items can carry season_id.
         let tv_seasons: HashMap<(String, i64), SeasonId> = if library.r#type == LibraryType::Tv {
             self.scaffold_tv_hierarchy(library.id.clone(), &scanned_files)
                 .await?
@@ -340,18 +286,15 @@ impl ScannerService {
 
         for sf in &scanned_files {
             if let Some(preload) = preloaded.get(&sf.db_path) {
-                // Known file — reappeared?
                 if preload.missing_since.is_some() {
                     reappeared_ids.push(preload.id.clone());
                 }
-                // Changed?
                 if preload.size != sf.size || preload.mtime != sf.mtime {
                     to_update.push((preload.id.clone(), sf.size, sf.mtime));
                 } else {
                     report.files_skipped += 1;
                 }
             } else {
-                // New file.
                 let (season_id, episode_number) = if library.r#type == LibraryType::Tv {
                     parse_filename(Path::new(&sf.db_path), &LibraryType::Tv)
                         .and_then(|parsed| {
@@ -382,8 +325,7 @@ impl ScannerService {
             }
         }
 
-        // Execute batch operations through the WriteActor (each is a single
-        // WriteCommand — no direct pool writes).
+        // Each batch is one WriteCommand — never a direct pool write.
         let wa = self.write_actor.as_ref().ok_or_else(|| {
             ScanError::DatabaseError(
                 "write_actor not set — call with_write_actor() before running a scan".into(),
@@ -395,8 +337,7 @@ impl ScannerService {
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_inserted = inserted as usize;
 
-        // Difference between scanned new files and actual rows inserted = duplicates
-        // (should be zero under normal operation, but INSERT OR IGNORE handles races).
+        // Anything not inserted is a duplicate already in the DB (INSERT OR IGNORE races).
         report.files_skipped += to_insert.len() - (inserted as usize);
 
         mariner_db::models::media_item::update_size_mtime_batch(wa, &to_update)
@@ -422,9 +363,8 @@ impl ScannerService {
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_marked_missing = missing_ids.len();
 
-        // Publish the completion fact — the scan already happened.
-        // Subscribers (search index, cache refresh, notifications) react
-        // without the scanner knowing them.
+        // Publish after the fact; subscribers react to the finished scan without
+        // the scanner knowing them.
         self.events
             .publish(&LibraryScanned {
                 library_id: library.id.clone(),
@@ -435,10 +375,6 @@ impl ScannerService {
         Ok(report)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -471,7 +407,6 @@ mod tests {
         );
     }
 
-    /// Helper: create a library in the DB and return it.
     async fn create_library(
         handle: &mariner_db::write_actor::WriteActorHandle,
         name: &str,
@@ -480,18 +415,16 @@ mod tests {
         test_support::seed_library(handle, name, r#type, "").await
     }
 
-    /// Helper: create a file at `path` with some content.
     fn touch(path: &Path) {
         fs::write(path, b"content").expect("write test file");
     }
 
-    /// Helper: write content that produces a specific file size.
+    /// Write content that produces a specific file size.
     fn touch_with_size(path: &Path, size: usize) {
         let content = vec![b'x'; size];
         fs::write(path, content).expect("write test file of size");
     }
 
-    // Helper: assert no issues were recorded.
     fn assert_no_issues(report: &ScanReport) {
         assert!(
             report.issues.is_empty(),
@@ -500,11 +433,7 @@ mod tests {
         );
     }
 
-    // ------------------------------------------------------------------
-    // Domain events
-    // ------------------------------------------------------------------
-
-    /// Test subscriber that captures every `LibraryScanned` event it receives.
+    /// Captures every `LibraryScanned` event it receives.
     #[derive(Clone)]
     struct CapturingSubscriber {
         scanned: Arc<Mutex<Vec<LibraryScanned>>>,
@@ -552,10 +481,6 @@ mod tests {
         assert_eq!(scanned[0].report.files_found, 1);
     }
 
-    // ------------------------------------------------------------------
-    // Extension filtering
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn only_matching_extensions_are_inserted() {
         let db = test_support::test_db().await;
@@ -563,13 +488,10 @@ mod tests {
         let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
-        // Matching extensions.
         touch(&dir.path().join("video.mp4"));
         touch(&dir.path().join("video.mkv"));
-        // Non-matching extensions.
         touch(&dir.path().join("song.mp3"));
         touch(&dir.path().join("image.jpg"));
-        // No extension.
         touch(&dir.path().join("README"));
 
         let report = ScannerService::new(pool.clone())
@@ -631,10 +553,6 @@ mod tests {
         assert_no_issues(&report);
     }
 
-    // ------------------------------------------------------------------
-    // Hidden files / dotfiles
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn hidden_files_and_directories_are_skipped() {
         let db = test_support::test_db().await;
@@ -642,11 +560,8 @@ mod tests {
         let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
-        // Visible file.
         touch(&dir.path().join("visible.mkv"));
-        // Hidden file.
         touch(&dir.path().join(".hidden.mkv"));
-        // Hidden directory with visible file inside.
         let hidden_dir = dir.path().join(".subdir");
         fs::create_dir(&hidden_dir).expect("create hidden dir");
         touch(&hidden_dir.join("inside.mkv"));
@@ -662,10 +577,6 @@ mod tests {
         assert_no_issues(&report);
     }
 
-    // ------------------------------------------------------------------
-    // Idempotent second scan — change detection
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn second_scan_does_not_insert_duplicates() {
         let db = test_support::test_db().await;
@@ -676,7 +587,7 @@ mod tests {
         touch(&dir.path().join("movie.mp4"));
         touch(&dir.path().join("movie.mkv"));
 
-        // First scan — inserts both files.
+        // First scan inserts both.
         let report1 = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
@@ -685,7 +596,6 @@ mod tests {
         assert_eq!(report1.files_inserted, 2);
         assert_eq!(report1.files_skipped, 0);
 
-        // Second scan — both should be skipped (unchanged).
         let report2 = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
@@ -700,10 +610,6 @@ mod tests {
         assert_no_issues(&report2);
     }
 
-    // ------------------------------------------------------------------
-    // Change detection — unchanged file produces no update
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn unchanged_file_produces_no_update() {
         let db = test_support::test_db().await;
@@ -714,7 +620,6 @@ mod tests {
         let movie_path = dir.path().join("movie.mp4");
         touch(&movie_path);
 
-        // First scan inserts.
         let report1 = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
@@ -722,7 +627,6 @@ mod tests {
             .expect("first scan");
         assert_eq!(report1.files_inserted, 1);
 
-        // Capture the item's updated_at from the DB.
         let item = mariner_db::models::media_item::find_by_path_and_library(
             &pool,
             &movie_path.to_string_lossy(),
@@ -732,10 +636,9 @@ mod tests {
         .expect("find item");
         let orig_updated_at = item.updated_at;
 
-        // Small delay to ensure time advances.
+        // Sleep so any write would land in a later second.
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
-        // Second scan — file unchanged.
         let report2 = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
@@ -744,7 +647,6 @@ mod tests {
         assert_eq!(report2.files_skipped, 1);
         assert_eq!(report2.files_updated, 0);
 
-        // Verify updated_at was NOT touched.
         let item_after = mariner_db::models::media_item::find_by_path_and_library(
             &pool,
             &movie_path.to_string_lossy(),
@@ -760,10 +662,6 @@ mod tests {
         assert_eq!(item_after.mtime, item.mtime);
     }
 
-    // ------------------------------------------------------------------
-    // Changed size/mtime gets updated; metadata untouched
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn changed_file_updates_size_mtime_without_touching_metadata() {
         let db = test_support::test_db().await;
@@ -774,7 +672,6 @@ mod tests {
         let movie_path = dir.path().join("movie.mp4");
         touch(&movie_path);
 
-        // First scan inserts.
         let report1 = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
@@ -782,7 +679,6 @@ mod tests {
             .expect("first scan");
         assert_eq!(report1.files_inserted, 1);
 
-        // Retrieve the item id.
         let item = mariner_db::models::media_item::find_by_path_and_library(
             &pool,
             &movie_path.to_string_lossy(),
@@ -791,7 +687,7 @@ mod tests {
         .await
         .expect("find item");
 
-        // Insert a metadata row for this item (simulating a real match).
+        // A metadata row, as a real provider match would leave.
         let t = test_support::now_secs();
         let meta = test_support::insert_media_metadata(
             &db.handle,
@@ -817,12 +713,9 @@ mod tests {
         .await
         .expect("insert metadata");
 
-        // Simulate a re-encode: rewrite the file with different content.
-        // We touch again which changes mtime, and write more content for
-        // a different size.
+        // Simulate a re-encode: different size and mtime.
         touch_with_size(&movie_path, 2048);
 
-        // Second scan — should detect change.
         let report2 = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
@@ -835,7 +728,7 @@ mod tests {
         assert_eq!(report2.files_skipped, 0, "no skips");
         assert_eq!(report2.files_inserted, 0, "no inserts");
 
-        // Verify the metadata row was not deleted or altered.
+        // A size/mtime update must not delete or alter the metadata row.
         let meta_after = media_metadata::find_by_media_item_id(&pool, item.id.clone())
             .await
             .expect("find metadata after update");
@@ -848,7 +741,6 @@ mod tests {
             "provider unchanged"
         );
 
-        // Verify the media_item size/mtime were updated.
         let item_after = mariner_db::models::media_item::find_by_id(&pool, item.id)
             .await
             .expect("find item after");
@@ -864,10 +756,6 @@ mod tests {
         );
     }
 
-    // ------------------------------------------------------------------
-    // Unreadable directory
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn unreadable_directory_does_not_abort_scan() {
         let db = test_support::test_db().await;
@@ -875,16 +763,14 @@ mod tests {
         let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
-        // Create a readable subdirectory with a file.
         let good_dir = dir.path().join("good");
         fs::create_dir(&good_dir).expect("create good dir");
         touch(&good_dir.join("movie.mkv"));
 
-        // Create a subdirectory and make it unreadable.
         let bad_dir = dir.path().join("bad");
         fs::create_dir(&bad_dir).expect("create bad dir");
         touch(&bad_dir.join("lost.mkv"));
-        // Remove read permission (works on Unix).
+        // Unix-only: clear read permission on the directory.
         let mut perms = fs::metadata(&bad_dir).expect("metadata").permissions();
         perms.set_mode(0o000);
         fs::set_permissions(&bad_dir, perms).expect("set permissions");
@@ -910,10 +796,6 @@ mod tests {
         fs::set_permissions(&bad_dir, writable).expect("restore permissions");
     }
 
-    // ------------------------------------------------------------------
-    // Two libraries with overlapping directory structures
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn two_libraries_do_not_cross_contaminate() {
         let db = test_support::test_db().await;
@@ -924,7 +806,6 @@ mod tests {
 
         touch(&dir.path().join("shared.mkv"));
 
-        // Both libraries scan the same directory.
         let report_a = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib_a, dir.path())
@@ -939,7 +820,6 @@ mod tests {
         assert_eq!(report_a.files_inserted, 1);
         assert_eq!(report_b.files_inserted, 1);
 
-        // Each library should have exactly one item.
         let items_a = mariner_db::models::media_item::find_by_library_id(&pool, lib_a.id)
             .await
             .expect("items A");
@@ -955,10 +835,6 @@ mod tests {
         );
     }
 
-    // ------------------------------------------------------------------
-    // Missing file detection
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn removed_file_gets_missing_since_without_deleting_or_touching_metadata() {
         let db = test_support::test_db().await;
@@ -969,7 +845,6 @@ mod tests {
         let movie_path = dir.path().join("movie.mp4");
         touch(&movie_path);
 
-        // First scan inserts.
         ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
@@ -984,7 +859,7 @@ mod tests {
         .await
         .expect("find item");
 
-        // Add a metadata row to verify it survives.
+        // A metadata row to prove a missing file never loses its match.
         let t = test_support::now_secs();
         test_support::insert_media_metadata(
             &db.handle,
@@ -1008,10 +883,8 @@ mod tests {
         .await
         .expect("insert metadata");
 
-        // Remove the file from disk.
         fs::remove_file(&movie_path).expect("remove file");
 
-        // Second scan — should mark as missing.
         let report2 = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
@@ -1021,7 +894,7 @@ mod tests {
         assert_eq!(report2.files_inserted, 0, "no inserts");
         assert_eq!(report2.files_skipped, 0, "no skips");
 
-        // Verify the media_item row is NOT deleted.
+        // The row is only flagged, never deleted.
         let item_after = mariner_db::models::media_item::find_by_id(&pool, item.id.clone())
             .await
             .expect("item should still exist (not deleted)");
@@ -1041,10 +914,6 @@ mod tests {
         );
     }
 
-    // ------------------------------------------------------------------
-    // Reappeared file detection
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn reappeared_file_clears_missing_since() {
         let db = test_support::test_db().await;
@@ -1055,17 +924,14 @@ mod tests {
         let movie_path = dir.path().join("movie.mp4");
         touch(&movie_path);
 
-        // First scan inserts.
         ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("first scan");
 
-        // Remove the file.
         fs::remove_file(&movie_path).expect("remove file");
 
-        // Second scan — marks as missing.
         let report2 = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
@@ -1073,12 +939,10 @@ mod tests {
             .expect("second scan");
         assert_eq!(report2.files_marked_missing, 1);
 
-        // Recreate the file with different content to guarantee changed
-        // size/mtime vs the preloaded values.
+        // Different content guarantees a changed size and mtime versus the preload.
         fs::write(&movie_path, b"new content, definitely different size")
             .expect("write reappeared file");
 
-        // Third scan — should reappear.
         let report3 = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
@@ -1087,7 +951,6 @@ mod tests {
         assert_eq!(report3.files_reappeared, 1, "file reappeared");
         assert_eq!(report3.files_updated, 1, "size/mtime changed so updated");
 
-        // Verify missing_since was cleared.
         let item = mariner_db::models::media_item::find_by_path_and_library(
             &pool,
             &movie_path.to_string_lossy(),
@@ -1100,10 +963,6 @@ mod tests {
             "missing_since should be NULL after reappearance"
         );
     }
-
-    // ------------------------------------------------------------------
-    // Nonexistent root path
-    // ------------------------------------------------------------------
 
     #[tokio::test]
     async fn nonexistent_root_path_returns_error() {
@@ -1122,10 +981,6 @@ mod tests {
             "expected InvalidLibraryPath, got: {err}"
         );
     }
-
-    // ------------------------------------------------------------------
-    // Root path is a file, not a directory
-    // ------------------------------------------------------------------
 
     #[tokio::test]
     async fn root_path_is_file_returns_error() {
@@ -1147,10 +1002,6 @@ mod tests {
             "expected InvalidLibraryPath, got: {err}"
         );
     }
-
-    // ------------------------------------------------------------------
-    // Symlink loop
-    // ------------------------------------------------------------------
 
     #[tokio::test]
     async fn symlink_loop_does_not_infinite_loop() {
@@ -1180,13 +1031,8 @@ mod tests {
         assert_eq!(report.files_inserted, 1);
     }
 
-    // ------------------------------------------------------------------
-    // Symlink to a directory as the only path to content
-    // ------------------------------------------------------------------
-
-    /// A symlink to a directory should be traversed, so files inside it
-    /// are found. This is the common self-hoster pattern of symlinking
-    /// a NAS mount or secondary drive into a library folder.
+    /// A symlinked directory must be traversed — the common pattern of symlinking a NAS
+    /// mount or secondary drive into a library folder.
     #[tokio::test]
     async fn symlink_to_directory_is_traversed() {
         let db = test_support::test_db().await;
@@ -1194,11 +1040,9 @@ mod tests {
         let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
-        // Actual content lives outside the library root.
         let real_dir = TempDir::new().expect("create real dir");
         touch(&real_dir.path().join("movie.mkv"));
 
-        // Symlink from inside the library root to the external directory.
         let link_name = dir.path().join("nas_mount");
         symlink(real_dir.path(), &link_name).expect("symlink to real dir");
 
@@ -1216,10 +1060,6 @@ mod tests {
         assert_no_issues(&report);
     }
 
-    // ------------------------------------------------------------------
-    // TV hierarchy scaffold (Phase 1.5)
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn tv_scan_scaffolds_show_and_season() {
         let db = test_support::test_db().await;
@@ -1227,7 +1067,6 @@ mod tests {
         let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
         let dir = TempDir::new().expect("create temp dir");
 
-        // Create a realistic TV structure: /tv/Example Title/s01/E01.mkv
         let show_dir = dir.path().join("Example Title");
         let season_dir = show_dir.join("s01");
         fs::create_dir_all(&season_dir).expect("create dirs");
@@ -1241,21 +1080,18 @@ mod tests {
 
         assert_eq!(report.files_inserted, 1);
 
-        // Verify the show was created with original-case title.
         let shows = mariner_db::models::tv_show::find_by_library_id(&pool, lib.id.clone())
             .await
             .expect("find shows");
         assert_eq!(shows.len(), 1, "one show created");
         assert_eq!(shows[0].title, "Example Title", "title stored original-case");
 
-        // Verify the season was created.
         let seasons = mariner_db::models::tv_season::find_by_show_id(&pool, shows[0].id.clone())
             .await
             .expect("find seasons");
         assert_eq!(seasons.len(), 1, "one season created");
         assert_eq!(seasons[0].season_number, 1);
 
-        // Verify the media item is linked to the season.
         let items = mariner_db::models::media_item::find_by_library_id(&pool, lib.id)
             .await
             .expect("find items");
@@ -1270,7 +1106,6 @@ mod tests {
         let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
         let dir = TempDir::new().expect("create temp dir");
 
-        // Two seasons of the same show.
         let show_dir = dir.path().join("Example Title");
         fs::create_dir_all(show_dir.join("s01")).expect("create s01");
         fs::create_dir_all(show_dir.join("s02")).expect("create s02");
@@ -1301,10 +1136,8 @@ mod tests {
 
     #[tokio::test]
     async fn tv_scan_ignores_extras_subtrees_under_a_show() {
-        // A show holds only season dirs; anything else nested under it
-        // (Featurettes/Deleted Scenes/Specials trees, or any other folder)
-        // is not descended, so it can never scaffold a show from a folder
-        // name — "Deleted Scenes" used to become a 39-episode fake show.
+        // Extras subtrees under a show are never descended, so a folder name like
+        // "Deleted Scenes" cannot scaffold a fake 39-episode show.
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
         let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
@@ -1315,9 +1148,8 @@ mod tests {
         touch(&show.join("Season 01").join("Example Title S01E01.mkv"));
         touch(&show.join("Season 01").join("Example Title S01E02.mkv"));
 
-        // Extras trees below the show — season-named folders INSIDE the
-        // extras container included — plus a folder that is extras by
-        // content, not by name ("Alternate Cuts").
+        // Extras by name and by content, season-named folders inside an extras
+        // container included.
         let featurettes = show.join("Featurettes");
         fs::create_dir_all(featurettes.join("Season 1").join("Deleted Scenes"))
             .expect("create deleted scenes");
@@ -1366,9 +1198,8 @@ mod tests {
 
     #[tokio::test]
     async fn tv_rescan_marks_previously_scaffolded_extras_items_missing() {
-        // Installs scanned before the fix already hold the extras files as
-        // items; the walker no longer sees them, so the rescan's "not seen
-        // → missing" pass (built for file deletion) retires those rows.
+        // Extras items from an older scan are no longer walked, so the rescan's "not seen
+        // → missing" pass retires them.
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
         let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
@@ -1388,9 +1219,7 @@ mod tests {
             touch(path);
         }
 
-        // Simulate the pre-fix scanner: the extras files already sit in the
-        // DB as items (season-less rows are enough — the "not seen" pass
-        // keys on the path).
+        // Season-less rows are enough: the "not seen" pass keys on path.
         let now = crate::util::now_secs().expect("now");
         let legacy: Vec<NewMediaItem> = extras
             .iter()
@@ -1414,8 +1243,6 @@ mod tests {
             .await
             .expect("seed legacy extras rows");
 
-        // Rescan with the fixed walker: only the real episode is seen; the
-        // legacy extras rows are marked missing.
         let report = ScannerService::new(pool.clone())
             .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())

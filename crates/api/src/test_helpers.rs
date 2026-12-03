@@ -1,11 +1,5 @@
-//! Shared test helpers for API route tests.
-//!
-//! Two entry points:
-//! - [`authenticated_test_state`] — file-backed pool + WriteActor on same DB.
-//!   The canonical entry point for actor-backed tests. Injects handles into
-//!   all services that need them.
-//! - [`test_support::test_db`] — file-backed pool + WriteActor on same DB.
-//!   Direct access when you need `TestDb` directly.
+//! Shared test helpers for API route tests: [`authenticated_test_state`] builds
+//! a file-backed pool + WriteActor state, [`test_support::test_db`] the raw `TestDb`.
 
 use crate::AppState;
 use http_body_util::BodyExt;

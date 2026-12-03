@@ -1,16 +1,7 @@
-//! Browse service — item listing and enrichment.
+//! Browse service — the paginated listing engine over the items ∪ shows union.
 //!
-//! One business capability: the paginated listing engine. It owns the compound
-//! [`BrowseQuery`] over the items ∪ shows union plus the scope adapters
-//! (library, genre, person, collection) and the flat favorites listing, each
-//! hydrating the same batch enrichment round-trip.
-//!
-//! Single-item detail lives on [`crate::services::item::ItemService`] and
-//! technical-info reads on
-//! [`crate::services::technical_info::TechnicalInfoService`]; this module
-//! re-exports their data types so the historical
-//! `services::browse::{EnrichedItem, EpisodeArtSource, TechnicalInfoDetail}`
-//! paths keep working.
+//! Item detail and technical-info reads live on their own services; their types
+//! are re-exported here so the historical `services::browse` paths keep working.
 
 use crate::services::ServiceError;
 use crate::services::access;
@@ -34,81 +25,63 @@ use std::collections::HashMap;
 pub use super::item::{EnrichedItem, EpisodeArtSource};
 pub use super::technical_info::TechnicalInfoDetail;
 
-// Shared enrichment helpers, re-exported here so the listing services keep
-// their historical `services::browse::enrich_items` import path.
+// Re-exported so the listing services keep their historical import path.
 pub(crate) use crate::services::item::{enrich_items, enrich_items_in_order};
 
-/// A paginated page of enriched items plus pagination metadata.
 #[derive(Debug, Clone)]
 pub struct PaginatedItemsResult {
-    /// The items on this page, fully enriched.
     pub items: Vec<EnrichedItem>,
-    /// Total number of matching items across all pages.
     pub total: i64,
-    /// Number of items skipped.
     pub offset: i64,
-    /// Maximum items on this page.
     pub limit: i64,
-    /// Opaque keyset cursor for the next page — `None` on the last page and on
-    /// paths/sorts that page by offset only.
+    /// Keyset cursor for the next page — `None` on the last page and offset-only paths.
     pub next_cursor: Option<String>,
 }
 
-/// One browsable library entry. A library is never a flat pile of media
-/// items: a TV entry carries its full show → seasons → episodes subtree, so a
-/// TV show's episodes never spill into a movie/music listing.
+/// One browsable library entry. A TV entry carries its full show → seasons →
+/// episodes subtree, so its episodes never spill into a movie/music listing.
 #[derive(Debug, Clone)]
 pub enum LibraryItem {
-    /// A movie file (movie-type libraries / non-TV genre hits).
     Movie(EnrichedItem),
-    /// A music track bound to an album (album_id set).
     Music(EnrichedItem),
-    /// A TV show with its seasons, each season carrying its episodes.
     Tv(TvShowEntry),
 }
 
-/// A TV show entry with its seasons — the `LibraryItem::Tv` payload.
 #[derive(Debug, Clone)]
 pub struct TvShowEntry {
     pub show: TvShow,
     pub seasons: Vec<TvSeasonEntry>,
 }
 
-/// A single season within a show entry, with its episodes.
 #[derive(Debug, Clone)]
 pub struct TvSeasonEntry {
     pub season: TvSeason,
     pub episodes: Vec<EnrichedItem>,
 }
 
-/// A paginated page of [`LibraryItem`] entries plus pagination metadata.
 #[derive(Debug, Clone)]
 pub struct PaginatedLibraryResult {
     /// The entries on this page, in title order across kinds.
     pub items: Vec<LibraryItem>,
-    /// Total number of matching entries across all pages.
     pub total: i64,
     pub offset: i64,
     pub limit: i64,
-    /// Opaque keyset cursor for the next page — `None` on the last page and on
-    /// sorts the keyset engine cannot serve (use `offset` there).
+    /// Keyset cursor for the next page — `None` on the last page and on sorts
+    /// the engine cannot serve (use `offset` there).
     pub next_cursor: Option<String>,
 }
 
-/// Item browsing capability: paginated listing by library/genre/person and
-/// the compound query engine, each with batch enrichment.
+/// Item browsing: paginated listing by library/genre/person and the compound engine.
 #[derive(Clone)]
 pub struct BrowseService {
     pool: SqlitePool,
-    /// Optional per-library mount circuit breaker. `None` in unit tests and
-    /// compatibility shims; the binary attaches the shared registry so a
-    /// library listing against a dead mount fails with 503 instead of serving
-    /// an empty page (or parking another blocking-pool thread).
+    /// Optional per-library mount circuit breaker. The binary attaches the shared
+    /// registry so a listing against a dead mount fails with 503 instead of serving
+    /// an empty page or parking another blocking-pool thread.
     mount_health: Option<MountHealth>,
 }
 
 impl BrowseService {
-    /// Create a browse service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -116,26 +89,15 @@ impl BrowseService {
         }
     }
 
-    /// Attach the shared mount-health registry. Called from the binary's
-    /// wiring (and by `AppState::with_mount_health`).
     pub fn with_mount_health(mut self, mount_health: MountHealth) -> Self {
         self.mount_health = Some(mount_health);
         self
     }
 
-    /// List a library's content as structured [`LibraryItem`] entries,
-    /// paginated and enriched.
-    ///
-    /// A scope adapter over [`Self::query_entries`]: the library listing and
-    /// `POST /browse {scope: library}` are one predicate, so the grid, its
-    /// total, and the gating can never drift. A TV library yields
-    /// `LibraryItem::Tv` entries (with their season → episode subtree); every
-    /// other type yields flat items, because the engine's item branch excludes
-    /// episodes.
-    ///
-    /// An unknown or ungranted library is a 404 — the engine's `allowed`
-    /// conjunct would otherwise report an empty page for a library the viewer
-    /// may not know exists.
+    /// A scope adapter over [`Self::query_entries`]: the listing and
+    /// `POST /browse {scope: library}` share one predicate, so grid, total, and
+    /// gating cannot drift. An unknown or ungranted library is a 404 — the
+    /// engine's `allowed` conjunct would otherwise report an empty page.
     pub async fn list_library_entries(
         &self,
         library_id: LibraryId,
@@ -148,13 +110,9 @@ impl BrowseService {
             .await
     }
 
-    /// Query one library without re-resolving its existence/grant.
-    ///
-    /// The caller must already have validated the library (for example, it
-    /// came from `LibraryService::list_all`, which applies the viewer's
-    /// grants). The engine still applies the viewer's visibility/rating
-    /// predicate; this only removes the redundant `find_by_id` +
-    /// `can_access_library` round-trips on fan-out paths such as home.
+    /// The caller must already have validated the library; the engine still
+    /// applies the visibility/rating predicate. This only removes the redundant
+    /// `find_by_id` + `can_access_library` round-trips on fan-out paths.
     pub(crate) async fn query_entries_for_library(
         &self,
         library_id: LibraryId,
@@ -177,9 +135,7 @@ impl BrowseService {
         .await
     }
 
-    /// [`Self::list_library_entries`] with an optional compound filter (the
-    /// guest library search builds a title `Contains` clause). Same library
-    /// existence + grant checks, same engine.
+    /// [`Self::list_library_entries`] with an optional compound filter.
     pub async fn list_library_entries_filtered(
         &self,
         library_id: LibraryId,
@@ -196,11 +152,9 @@ impl BrowseService {
         {
             return Err(ModelError::LibraryNotFound(library_id.to_string()).into());
         }
-        // Fail fast on a library whose mount the circuit breaker has opened.
-        // The DB row exists, but listing it would silently serve an empty
-        // page (or, worse, drive a filesystem read against a dead mount).
-        // The circuit is opened by the scan-start probe / retry tick; browse
-        // only reads the cached verdict and never probes.
+        // Fail fast on a library whose mount the circuit breaker has opened: the DB
+        // row exists, but listing it would serve an empty page or drive a read
+        // against a dead mount. Browse only reads the cached verdict, never probes.
         if let Some(mount_health) = &self.mount_health {
             mount_health.ensure_available(&library_id)?;
         }
@@ -218,13 +172,8 @@ impl BrowseService {
         .await
     }
 
-    /// List items tagged with a genre, paginated and enriched.
-    ///
-    /// A thin scope adapter over [`Self::query_entries`]: the genre listing and
-    /// `POST /browse {scope: genre}` are the same predicate, so a genre's grid
-    /// and the same query sent through the compound engine can never disagree
-    ///  A missing genre is still a 404 — the scope predicate would
-    /// only report an empty page.
+    /// A scope adapter over [`Self::query_entries`], so the genre grid and
+    /// `POST /browse {scope: genre}` can never disagree. A missing genre is a 404.
     pub async fn list_genre_items(
         &self,
         genre_id: GenreId,
@@ -240,11 +189,8 @@ impl BrowseService {
         .await
     }
 
-    /// List items a person is credited in (cast or crew), paginated and
-    /// enriched. TV hits surface as their full show entry.
-    ///
-    /// The person-credits scope adapter over [`Self::query_entries`], exactly
-    /// like [`Self::list_genre_items`]. A missing person is still a 404.
+    /// Items a person is credited in (cast or crew); TV hits surface as their
+    /// full show entry. A missing person is a 404.
     pub async fn list_person_items(
         &self,
         person_id: PersonId,
@@ -260,12 +206,9 @@ impl BrowseService {
         .await
     }
 
-    /// Run a compound [`BrowseQuery`] against the items ∪ shows union — the
-    /// unified listing behind library, genre, person, and collection browse.
-    ///
-    /// The page and its total come from one predicate, so they cannot drift.
-    /// `scope` selects the universe; `Favorites` is rejected here because
-    /// favorites are file-level and use [`Self::query_favorites`].
+    /// The unified listing behind library, genre, person, and collection browse;
+    /// page and total come from one predicate. `Favorites` is rejected here — it
+    /// is file-level and uses [`Self::query_favorites`].
     pub async fn query_entries(
         &self,
         query: &BrowseQuery,
@@ -298,9 +241,7 @@ impl BrowseService {
         })
     }
 
-    /// The viewer-scoped total for a query — the same predicate
-    /// [`Self::query_entries`] pages over, so a card's count can never disagree
-    /// with the list it heads.
+    /// The total for the same predicate [`Self::query_entries`] pages over.
     pub async fn count_entries(
         &self,
         query: &BrowseQuery,
@@ -316,9 +257,7 @@ impl BrowseService {
         Ok(browse_query::count_browse_matches(&self.pool, &params).await?)
     }
 
-    /// Run a compound [`BrowseQuery`] against the viewer's favorited media
-    /// items — the flat, file-level counterpart of [`Self::query_entries`]
-    ///
+    /// The flat, file-level counterpart of [`Self::query_entries`].
     pub async fn query_favorites(
         &self,
         query: &BrowseQuery,
@@ -342,9 +281,8 @@ impl BrowseService {
             .matches
             .iter()
             .map(|m| match m {
-                // The favorites path reads media_items only, so every match is
-                // an item; a show would mean the compiler drifted from the flat
-                // favorites predicate.
+                // The favorites path reads media_items only; a show match means
+                // the predicate drifted.
                 SearchMatch::Item(id) => Ok(id.clone()),
                 SearchMatch::Show(id) => Err(ModelError::DatabaseError(format!(
                     "favorites query returned a show match: {id}"
@@ -362,17 +300,10 @@ impl BrowseService {
     }
 }
 
-/// Hydrate a page of union matches (items + shows) into an ordered list of
-/// structured [`LibraryItem`] entries, preserving the union's title order.
-///
-/// Shared by the search service and the browse listings that reuse the same
-/// union shape (genre items, person credits). Item matches become
-/// `LibraryItem::Movie`/`Music`; show matches become `LibraryItem::Tv` with
-/// their full season → episode subtree batch-attached. No flattened watchlist
-/// is produced — a show's episodes travel inside the show entry.
-///
-/// `viewer` is the authenticated user whose `favorited` flags are stamped;
-/// `None` (guest share tokens — no account) yields `favorited: false`.
+/// Hydrate a union page into ordered [`LibraryItem`] entries, preserving title
+/// order: items become Movie/Music, shows become `Tv` with their season →
+/// episode subtree attached (never flattened). `viewer` stamps `favorited`;
+/// `None` (a guest share token) yields false.
 pub(crate) async fn hydrate_union_entries(
     pool: &SqlitePool,
     matches: Vec<media_item::SearchMatch>,
@@ -423,8 +354,7 @@ pub(crate) async fn hydrate_union_entries(
     Ok(ordered)
 }
 
-/// Tie the parallel show hydration into a `tokio::try_join!` future while
-/// keeping the episode-batch shared across all callers.
+/// Tie show hydration into `try_join!` while keeping the episode batch shared.
 async fn hydrate_shows_shim(
     pool: &SqlitePool,
     show_ids: &[ShowId],
@@ -434,12 +364,8 @@ async fn hydrate_shows_shim(
     hydrate_shows(pool, shows, viewer).await
 }
 
-/// Attach the full season → episode subtree to a list of shows.
-///
-/// Batch-loads every season of the shows and every episode of those seasons
-/// in two round-trips, enriches the episodes once, then groups them by season.
-/// Preserves the input show order. No flattened watchlist is produced — each
-/// show's episodes travel inside its entry.
+/// Attach the full season → episode subtree in two round-trips, enriching the
+/// episodes once and grouping by season. Preserves the input show order.
 pub(crate) async fn hydrate_shows(
     pool: &SqlitePool,
     shows: Vec<TvShow>,
@@ -457,7 +383,6 @@ pub(crate) async fn hydrate_shows(
         },
     )?;
 
-    // Enrich every episode across all shows in one batch, grouped by season id.
     let enriched_episodes = enrich_items(pool, episodes, viewer).await?;
     let mut episodes_by_season: HashMap<SeasonId, Vec<EnrichedItem>> = HashMap::new();
     for ep in enriched_episodes {
@@ -487,9 +412,7 @@ pub(crate) async fn hydrate_shows(
         .collect())
 }
 
-/// Classify an enriched item as a movie or music library entry by its
-/// album linkage — episodes never reach this path (the union query excludes
-/// them at the SQL layer).
+/// Classify by album linkage; episodes never reach this path (excluded at SQL).
 fn library_item_from_enriched(item: EnrichedItem) -> LibraryItem {
     if item.item.album_id.is_some() {
         LibraryItem::Music(item)

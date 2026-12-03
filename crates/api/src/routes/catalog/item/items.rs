@@ -55,8 +55,7 @@ pub async fn get_item(
         )
         .await?;
     let mut response = ItemResponse::from_enriched(&enriched);
-    // Trailers + companies are detail-only (lists leave them empty to avoid
-    // per-item queries on every listing).
+    // Trailers and companies are detail-only: lists leave them empty to avoid per-item queries.
     let item_id = enriched.item.id.clone();
     response.trailers = service
         .trailers_for_item(item_id.clone())
@@ -227,7 +226,6 @@ mod tests {
         .await
         .expect("insert share token");
 
-        // A download row with a real cached file.
         let t = now_secs();
         let dl_path = download_dir.path().join("cached.mp4");
         std::fs::write(&dl_path, b"cached bytes").expect("write cached file");
@@ -269,7 +267,6 @@ mod tests {
         .await
         .expect("mark ready");
 
-        // Server-owned caches that must be cleaned up.
         let subtitle_file = subtitle_dir.path().join(item.id.to_string()).join("1.vtt");
         std::fs::create_dir_all(subtitle_file.parent().unwrap()).unwrap();
         std::fs::write(&subtitle_file, b"WEBVTT").unwrap();
@@ -294,7 +291,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // Every dependent row is gone.
         assert_eq!(count(&db.pool, "SELECT COUNT(*) FROM media_items").await, 0);
         assert_eq!(
             count(&db.pool, "SELECT COUNT(*) FROM media_metadata").await,
@@ -322,9 +318,8 @@ mod tests {
         );
         assert_eq!(count(&db.pool, "SELECT COUNT(*) FROM downloads").await, 0);
 
-        // Server-owned caches are gone; the media file is untouched. Removal is
-        // a detached background task (non-blocking deletion), so poll briefly
-        // for teardown instead of asserting immediately after the 204.
+        // Caches are removed by a detached background task, so poll for teardown
+        // instead of asserting right after the 204; the media file is never touched.
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             if !dl_path.exists() && !subtitle_file.exists() && !trickplay_file.exists() {
@@ -483,8 +478,7 @@ mod tests {
         let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
         let app = router().with_state(state);
 
-        // A non-UUID path segment is a client error (422), not a missing
-        // item (404) — ids are validated at the boundary.
+        // A non-UUID segment is a 422, not a 404 — ids are validated at the boundary.
         let res = app
             .oneshot(
                 Request::builder()

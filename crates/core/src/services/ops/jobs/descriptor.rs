@@ -1,11 +1,7 @@
 //! The job abstraction: context, outcome, error, and the [`Job`] descriptor.
 //!
-//! A job is described **once** as a [`Job`] value (metadata + handler). Two
-//! engines resolve work through the same catalog: the recurring scheduler and
-//! the on-demand queue. [`JobContext`] therefore carries its run origin plus the
-//! capabilities a handler may use — progress reporting and cancellation.
-//! Scheduled runs receive inert values, so a handler never branches on which
-//! engine is running it.
+//! One [`Job`] value describes a kind once; the scheduler and the queue both
+//! resolve it through the same catalog.
 
 use super::cancel::CancelToken;
 use super::policy::QueuePolicy;
@@ -18,13 +14,10 @@ use std::sync::Arc;
 /// Which engine is running this job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobOrigin {
-    /// A recurring task run (its `scheduled_tasks` row).
     Scheduled(ScheduledTaskId),
-    /// A one-off queued job.
     Queued(JobId),
 }
 
-/// Context handed to an executor for one run.
 #[derive(Debug, Clone)]
 pub struct JobContext {
     pub origin: JobOrigin,
@@ -40,7 +33,6 @@ pub struct JobContext {
 }
 
 impl JobContext {
-    /// The queue job id, when this run came from the queue.
     pub fn job_id(&self) -> Option<&JobId> {
         match &self.origin {
             JobOrigin::Queued(id) => Some(id),
@@ -48,7 +40,6 @@ impl JobContext {
         }
     }
 
-    /// The scheduled-task id, when this run came from the scheduler.
     pub fn task_id(&self) -> Option<&ScheduledTaskId> {
         match &self.origin {
             JobOrigin::Scheduled(id) => Some(id),
@@ -56,13 +47,11 @@ impl JobContext {
         }
     }
 
-    /// Whether the run has been asked to stop.
     pub fn is_cancelled(&self) -> bool {
         self.cancel.is_cancelled()
     }
 }
 
-/// What a successful run reports (for the run history + logs).
 #[derive(Debug, Clone, Default)]
 pub struct JobOutcome {
     pub summary: Option<String>,
@@ -75,11 +64,8 @@ pub struct JobKindInfo {
     pub label: &'static str,
     pub requires_subject: bool,
     pub default_spec: Option<ScheduleSpec>,
-    /// Whether the kind can be enqueued as a one-off job.
     pub queueable: bool,
-    /// Per-kind in-flight limit when queueable.
     pub concurrency: Option<usize>,
-    /// Per-kind dispatch priority when queueable.
     pub priority: Option<i64>,
 }
 
@@ -94,7 +80,6 @@ impl JobError {
     }
 }
 
-/// The unit of work behind a task kind.
 #[async_trait::async_trait]
 pub trait JobExecutor: Send + Sync {
     /// Stable token stored in `scheduled_tasks.kind` / `jobs.kind`.
@@ -105,7 +90,6 @@ pub trait JobExecutor: Send + Sync {
     fn default_spec(&self) -> Option<ScheduleSpec> {
         None
     }
-    /// Whether the task must carry a `subject`.
     fn requires_subject(&self) -> bool {
         false
     }
@@ -119,18 +103,6 @@ pub trait JobExecutor: Send + Sync {
 type Handler = dyn Fn(JobContext) -> BoxFuture<'static, Result<JobOutcome, JobError>> + Send + Sync;
 
 /// A declarative job definition: metadata + handler in one value.
-///
-/// Build it fluently and finish with [`Job::executor`]:
-///
-/// ```ignore
-/// Job::new("session_cleanup", "Expired session cleanup")
-///     .interval(3600)
-///     .on(move |_| { let auth = auth.clone(); async move {
-///         let n = auth.cleanup_expired().await.map_err(|e| JobError::new(e.to_string()))?;
-///         Ok(JobOutcome { summary: Some(format!("removed {n} sessions")) })
-///     }})
-///     .executor()
-/// ```
 #[derive(Clone)]
 pub struct Job {
     kind: &'static str,
@@ -153,13 +125,11 @@ impl Job {
         }
     }
 
-    /// Require a `subject` (e.g. a library id).
     pub fn subject(mut self) -> Self {
         self.requires_subject = true;
         self
     }
 
-    /// Default schedule for a seeded task: every `seconds`.
     pub fn interval(mut self, seconds: u64) -> Self {
         self.default_spec = Some(ScheduleSpec::Interval { seconds });
         self
@@ -181,7 +151,6 @@ impl Job {
         self
     }
 
-    /// Make this kind enqueueable as a one-off job with `policy`.
     pub fn queue(mut self, policy: QueuePolicy) -> Self {
         self.queue = Some(policy);
         self
@@ -197,7 +166,6 @@ impl Job {
         self
     }
 
-    /// Finish the definition for registration.
     pub fn executor(self) -> Arc<dyn JobExecutor> {
         Arc::new(self)
     }

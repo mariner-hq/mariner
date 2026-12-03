@@ -1,11 +1,7 @@
 //! Device identity service.
 //!
-//! One business capability: resolve and manage client devices. A device groups
-//! every login from one browser installation (a server-issued opaque token)
-//! so the device list shows one entry per device, not one per session.
-//!
-//! The token is **not** an auth credential — sessions still authenticate. Its
-//! only job is to link a new session to the device the client already uses.
+//! A device groups logins from one browser installation so the device list
+//! shows one entry per device; its token is not an auth credential.
 
 use crate::services::ServiceError;
 use crate::util;
@@ -34,8 +30,7 @@ impl DeviceLabel {
     }
 }
 
-/// Best-effort, dependency-free User-Agent labelling. Cosmetic only — an
-/// unrecognised agent yields `None` and the UI falls back to a generic icon.
+/// Best-effort, cosmetic User-Agent labelling; an unknown agent yields `None`.
 pub fn parse_user_agent(user_agent: &str) -> DeviceLabel {
     let platform = if user_agent.contains("iPhone") {
         Some("iPhone")
@@ -107,9 +102,8 @@ impl DeviceService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// Resolve the device for a login: reuse the device matching `token`
-    /// (scoped to the account), otherwise mint a fresh one labelled from the
-    /// User-Agent. Returns the device so the caller can persist its token.
+    /// Reuse the device matching `token` (scoped to the account), else mint one
+    /// labelled from the User-Agent.
     pub async fn resolve(
         &self,
         user_id: UserId,
@@ -120,9 +114,8 @@ impl DeviceService {
             && let Some(existing) =
                 device::find_by_token_for_user(&self.pool, &user_id, token).await?
         {
-            // Walk the merge chain to its terminal target so a device
-            // merged more than once still resolves to the live entry. The
-            // hop cap guards against a cycle.
+            // Follow the merge chain to its live target; the hop cap guards
+            // against a cycle.
             let mut target = existing;
             let mut hops = 0u8;
             while let Some(next_id) = target.merged_into_id.clone() {
@@ -135,9 +128,8 @@ impl DeviceService {
                     None => break,
                 }
             }
-            // A login is real activity: stamp the terminal device *now* so
-            // the profile/admin lists reflect it immediately, rather than
-            // waiting for the next throttled request-path touch.
+            // Stamp the terminal device now so login shows up immediately,
+            // rather than at the next throttled request-path touch.
             let now = util::now_secs()?;
             device::touch(self.wa()?, &target.id, now).await?;
             target.last_seen_at = now;
@@ -194,8 +186,7 @@ impl DeviceService {
         Ok(device)
     }
 
-    /// Rename a device the caller owns (or any, as admin). The name is capped
-    /// at 100 characters and trimmed; blank clears it.
+    /// Rename a device the caller owns (or any, as admin); blank clears it.
     pub async fn rename(
         &self,
         id: &DeviceId,
@@ -216,11 +207,8 @@ impl DeviceService {
         Ok(device::rename(self.wa()?, id, name, now).await?)
     }
 
-    /// Revoke every session on a device and remove the device itself (with
-    /// any devices merged into it). An empty device is dead weight the moment
-    /// its last session is gone, so the sign-out also cleans up the entry
-    /// rather than leaving a zero-session row behind. One atomic write-actor
-    /// command performs both deletes.
+    /// Revoke every session on a device and delete it (with merged devices) in
+    /// one atomic write-actor command; an empty device is dead weight.
     pub async fn revoke(
         &self,
         id: &DeviceId,
@@ -231,8 +219,7 @@ impl DeviceService {
         Ok(device::revoke(self.wa()?, id).await?)
     }
 
-    /// Merge `from` into `into` — both must belong to the caller. Sessions on
-    /// the source move to the target and the source is hidden from the list.
+    /// Merge `from` into `into`; both must belong to the caller.
     pub async fn merge(
         &self,
         from: &DeviceId,
@@ -263,8 +250,7 @@ impl DeviceService {
         Ok(device::merge(self.wa()?, from, into, last_seen_at, now).await?)
     }
 
-    /// Bump a device's last-seen stamp (best-effort; called from the request
-    /// path only when stale).
+    /// Bump last-seen (best-effort; the request path calls only when stale).
     pub async fn touch(&self, id: &DeviceId, now: i64) -> Result<(), ServiceError> {
         Ok(device::touch(self.wa()?, id, now).await?)
     }

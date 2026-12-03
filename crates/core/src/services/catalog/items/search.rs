@@ -9,9 +9,8 @@ use sqlx::SqlitePool;
 /// People-search cap — the search page shows a fixed-size people section.
 const PEOPLE_SEARCH_CAP: i64 = 20;
 
-/// Search results: structured library entries (movies/music/tv-with-seasons)
-/// plus a capped list of people whose names matched the query. `suggestion`
-/// carries a "did you mean" correction when the raw query matched nothing.
+/// `suggestion` carries a "did you mean" correction when the raw query matched
+/// nothing.
 #[derive(Debug, Clone)]
 pub struct SearchResult {
     pub entries: PaginatedLibraryResult,
@@ -19,31 +18,21 @@ pub struct SearchResult {
     pub suggestion: Option<String>,
 }
 
-/// Search capability: title/person-name substring matching, with the same
-/// batch enrichment as browse listings.
+/// Title/person-name substring matching with the same batch enrichment as
+/// browse listings.
 #[derive(Clone)]
 pub struct SearchService {
     pool: SqlitePool,
 }
 
 impl SearchService {
-    /// Create a search service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
-    /// Search media items and TV shows by title or cast/crew name, optionally
-    /// filtered by media type, paginated and enriched — plus a capped list of
-    /// people whose names match the query.
-    ///
-    /// When the query matches nothing, the single best token-level typo is
-    /// corrected in place from the full-text vocabulary (the rest of the phrase
-    /// is preserved) and the corrected results are returned with a
-    /// `suggestion` the client can surface as "did you mean". An empty or
-    /// whitespace-only query returns an empty result (not an error).
-    /// `restriction` excludes restricted items at the query layer.
-    /// `allowed` restricts to the viewer's granted libraries —
-    /// `None` (admins) is unrestricted.
+    /// When nothing matches, the single best token-level typo is corrected
+    /// from the full-text vocabulary and the results carry a `suggestion`.
+    /// An empty or whitespace-only query returns an empty result, not an error.
     pub async fn search(
         &self,
         query: &str,
@@ -69,9 +58,8 @@ impl SearchService {
         let mut corrected = self
             .run_query(&suggestion, media_type, offset, limit, viewer)
             .await?;
-        // The suggestion is only surfaced when the corrected term matches
-        // content this viewer may actually see — otherwise a near-miss typo
-        // could reveal the title of restricted or ungranted content.
+        // Only surface the suggestion when the corrected term matches content
+        // this viewer may see; otherwise a typo could reveal restricted titles.
         if corrected.entries.total == 0 && corrected.people.is_empty() {
             return Ok(result);
         }
@@ -79,8 +67,7 @@ impl SearchService {
         Ok(corrected)
     }
 
-    /// The raw query execution, shared by the initial search and the corrected
-    /// retry so both paths cannot drift.
+    /// Shared by the initial search and the corrected retry so they cannot drift.
     async fn run_query(
         &self,
         query: &str,
@@ -118,9 +105,8 @@ impl SearchService {
         } else {
             0
         };
-        // People are scoped like the media results: a name with no credit the
-        // viewer may see is omitted, and the count is the same distinct-title
-        // number the credits listing reports.
+        // People are scoped like media results, and the count is the same
+        // distinct-title number the credits listing reports.
         let people: Vec<PersonWithCount> =
             person::search_by_name_like(&self.pool, query, PEOPLE_SEARCH_CAP, restriction, allowed)
                 .await?
@@ -131,7 +117,6 @@ impl SearchService {
                 })
                 .collect();
 
-        // The union orders items + shows by relevance and applies the window.
         let matches = media_item::search_matches(
             &self.pool,
             query,

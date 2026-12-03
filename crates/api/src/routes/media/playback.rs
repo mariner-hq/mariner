@@ -1,6 +1,4 @@
-//! Playback endpoints — resume positions, continue-watching, and
-//! TV "next up".
-//!
+//! Playback endpoints — resume positions, continue-watching, and TV "next up".
 //! All state attaches to the authenticated user (via the [`AuthUser`] extractor).
 
 use crate::error::ApiError;
@@ -138,9 +136,8 @@ pub async fn get_continue_watching(
     let states = playback
         .continue_watching(auth.id(), auth.is_admin(), restriction.as_ref())
         .await?;
-    // Join states to items by id, never by position: `get_items_in_order`
-    // skips ids that no longer resolve, so a positional zip would silently
-    // attach one item's resume position to the next item.
+    // Join states to items by id, never by position: `get_items_in_order` skips ids that
+    // no longer resolve, so a positional zip would attach a resume position to the wrong item.
     let state_by_id: HashMap<ItemId, &mariner_core::PlaybackState> = states
         .iter()
         .map(|s| (s.media_item_id.clone(), s))
@@ -258,7 +255,6 @@ mod tests {
         let item_id = item;
         let app = router().with_state(state);
 
-        // Save a position at 50% of a 100s duration.
         let res = app
             .clone()
             .oneshot(
@@ -318,9 +314,8 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
-        // Three in-progress items with distinct positions — the response must
-        // pair each item with its own state, never a neighbor's (states are
-        // joined to items by id, most recently updated first).
+        // Three in-progress items with distinct positions — each must pair with its own
+        // state, never a neighbor's.
         let first = seed_item(&_db.handle, "movie_first").await;
         let second = seed_item(&_db.handle, "movie_second").await;
         let third = seed_item(&_db.handle, "movie_third").await;
@@ -398,7 +393,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // No state row exists.
         let res = app
             .oneshot(
                 Request::builder()
@@ -439,7 +433,6 @@ mod tests {
         let body = body_json(res).await;
         assert!(body["completed"].as_bool().unwrap());
 
-        // Not in continue-watching anymore.
         let res = app
             .oneshot(
                 Request::builder()
@@ -498,7 +491,6 @@ mod tests {
         .await;
         let app = router().with_state(state);
 
-        // Next up after ep1 is ep2.
         let res = app
             .clone()
             .oneshot(
@@ -515,7 +507,6 @@ mod tests {
         assert_eq!(body["id"], ep2.id.to_string());
         assert_eq!(body["episode_number"], 2);
 
-        // Next up after ep2 (last episode) is 204.
         let res = app
             .oneshot(
                 Request::builder()

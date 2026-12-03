@@ -1,58 +1,36 @@
 //! OTLP trace export configuration (optional `telemetry` feature only).
-//!
-//! Startup-only: this section is read once at boot and is deliberately not
-//! exposed through the runtime settings API. On a build without the feature
-//! the section does not exist and is silently ignored by serde.
+//! Startup-only: read once at boot, never exposed through the settings API;
+//! without the feature the section is absent and serde ignores it.
 
 use serde::{Deserialize, Serialize};
 
 use super::ConfigError;
 
-/// OTLP trace export configuration.
-///
-/// Compiled only with the `telemetry` feature. See `docs/telemetry.md` for the
-/// feature, its cost, and the collector endpoint contract.
+/// OTLP trace export configuration (see `docs/telemetry.md` for the feature,
+/// its cost, and the collector endpoint contract).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TelemetryConfig {
-    /// Master switch for OTLP trace export.
-    ///
-    /// When `false` (default) no exporter, provider, or background thread is
-    /// created even though the feature is compiled in. When `true` the
-    /// process exports spans to [`Self::otlp_endpoint`].
-    ///
-    /// Default: `false`.
+    /// Master switch for OTLP trace export. When `false` no exporter,
+    /// provider, or background thread is created; when `true` the process
+    /// exports spans to `otlp_endpoint`.
     /// Environment variable: `MARINER_TELEMETRY__ENABLED`
     #[serde(default)]
     pub enabled: bool,
 
-    /// OTLP/HTTP endpoint that receives the exported spans.
-    ///
-    /// This is the full traces path of the collector (for the standard
-    /// collector distribution: `http://127.0.0.1:4318/v1/traces`). HTTPS
-    /// endpoints are supported through rustls.
-    ///
-    /// Default: `http://127.0.0.1:4318/v1/traces`.
+    /// Full OTLP/HTTP traces path of the collector; HTTPS works through rustls.
     /// Environment variable: `MARINER_TELEMETRY__OTLP_ENDPOINT`
     #[serde(default = "default_otlp_endpoint")]
     pub otlp_endpoint: String,
 
-    /// Value of the OpenTelemetry `service.name` resource attribute.
-    ///
-    /// Set this per deployment (e.g. `mariner-living-room`) so several
-    /// instances sharing one collector remain distinguishable.
-    ///
-    /// Default: `mariner`.
+    /// OpenTelemetry `service.name`; set per deployment so instances sharing a
+    /// collector stay distinguishable.
     /// Environment variable: `MARINER_TELEMETRY__SERVICE_NAME`
     #[serde(default = "default_telemetry_service_name")]
     pub service_name: String,
 
-    /// Fraction of root traces to sample, `0.0`–`1.0`.
-    ///
-    /// `1.0` (default) records every trace. Sampling is parent-based, so a
-    /// sampled client trace keeps all of its server spans and an unsampled
+    /// Fraction of root traces to sample, `0.0`–`1.0`. Sampling is parent-based,
+    /// so a sampled client trace keeps all its server spans and an unsampled
     /// one is dropped consistently at the root.
-    ///
-    /// Default: `1.0`.
     /// Environment variable: `MARINER_TELEMETRY__SAMPLE_RATIO`
     #[serde(default = "default_sample_ratio")]
     pub sample_ratio: f64,
@@ -82,10 +60,8 @@ const fn default_sample_ratio() -> f64 {
 }
 
 impl TelemetryConfig {
-    /// Validate the values that only make sense once the feature is compiled.
-    ///
-    /// Checks apply only when export is enabled — an unused section must never
-    /// block boot, even if an operator left placeholder values in it.
+    /// Validate the values that only matter once the feature is compiled; checks
+    /// apply only when export is enabled, so an unused section never blocks boot.
     pub fn validate(&self) -> Result<(), ConfigError> {
         if !self.enabled {
             return Ok(());

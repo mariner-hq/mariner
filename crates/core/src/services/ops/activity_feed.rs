@@ -1,10 +1,7 @@
-//! Activity-feed service — persistence for the bounded, queryable log of
-//! recent domain events.
+//! Activity-feed service — persistence for the bounded, queryable log of recent
+//! domain events.
 //!
-//! Writes come from the [`ActivityFeedSubscriber`](crate::event_subscribers::ActivityFeedSubscriber);
-//! reads come from the API. Retention is enforced by `prune_expired`, driven
-//! by the background task in the binary crate; the retention window and row
-//! cap are stated explicitly as constants below.
+//! Writes come from the subscriber, reads from the API; `prune_expired` enforces retention.
 
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
@@ -16,36 +13,27 @@ use sqlx::SqlitePool;
 use std::sync::Arc;
 use thiserror::Error;
 
-/// Default retention window for feed entries (days).
 pub const ACTIVITY_FEED_RETENTION_DAYS: i64 = 30;
-/// Hard cap on stored feed entries — the retention window alone is not enough
-/// for a busy server (a scan-heavy night can exceed 30 days of typical volume
-/// in hours).
+/// Hard cap on stored entries: 30 days of typical volume can be exceeded in hours.
 pub const ACTIVITY_FEED_MAX_ROWS: i64 = 10_000;
 
-/// Errors from the activity-feed service.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum ActivityFeedError {
-    /// A repository error surfaced by the underlying query.
     #[error(transparent)]
     Repository(#[from] ModelError),
 }
 
-/// Persists and queries activity-feed entries.
 #[derive(Clone)]
 pub struct ActivityFeedService {
     pool: SqlitePool,
     retention_days: i64,
     max_rows: i64,
-    /// Runtime config store — when present, the hot `activity_feed.*`
-    /// overrides are read at every prune run.
+    /// When present, the hot `activity_feed.*` overrides are read at every prune run.
     config_store: Option<Arc<ConfigStore>>,
 }
 
 impl ActivityFeedService {
-    /// Create the service with the default retention window (30 days) and row
-    /// cap (10 000).
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -55,15 +43,12 @@ impl ActivityFeedService {
         }
     }
 
-    /// Attach the runtime config store — enables the hot retention overrides.
-    /// Called from the binary crate.
     pub fn with_config_store(mut self, store: Arc<ConfigStore>) -> Self {
         self.config_store = Some(store);
         self
     }
 
-    /// The effective retention policy at this moment: the hot DB overrides
-    /// when present, otherwise the construction-time values.
+    /// The retention policy right now: hot DB overrides, else construction-time values.
     fn current_policy(&self) -> (i64, i64) {
         if let Some(store) = &self.config_store {
             let retention = find_setting_def("activity_feed.retention_days")
@@ -82,30 +67,25 @@ impl ActivityFeedService {
         (self.retention_days, self.max_rows)
     }
 
-    /// Override the retention policy — used by tests to exercise pruning
-    /// without fabricating 30-day-old rows.
+    /// Test hook: override the retention policy instead of fabricating old rows.
     pub fn with_retention(mut self, retention_days: i64, max_rows: i64) -> Self {
         self.retention_days = retention_days;
         self.max_rows = max_rows;
         self
     }
 
-    /// Record one event. The payload is the serialized event JSON (including
-    /// its `event` field) — stored verbatim so feed consumers can reconstruct
-    /// the event without re-deriving it.
+    /// Record one event; the payload is the serialized event JSON, stored verbatim.
     ///
-    /// Deliberate single-writer exception: this append-only log writes
-    /// directly through the pool rather than the WriteActor, because events
-    /// can fire from inside the actor's own task (a re-entrant send would
-    /// deadlock). The table is insert-only — no update/delete races exist.
+    /// Writes bypass the WriteActor on purpose: events can fire from inside the
+    /// actor's own task, where a re-entrant send would deadlock. The table is
+    /// insert-only, so no update/delete races exist.
     pub async fn record(
         &self,
         event_name: &str,
         payload: &serde_json::Value,
     ) -> Result<(), ActivityFeedError> {
-        // Extract the owning user from the payload so standard users can be
-        // scoped to their own activity (events without a `user_id` — scans,
-        // system — are visible to admins only).
+        // Extract the owning user so standard users are scoped to their own activity
+        // (events without a `user_id` are admin-only).
         let user_id = payload
             .get("user_id")
             .and_then(|v| v.as_str())
@@ -121,12 +101,9 @@ impl ActivityFeedService {
         Ok(())
     }
 
-    /// List the most recent entries, newest first, paginated.
-    ///
-    /// Returns `(entries, total_count)` so handlers can build pagination
-    /// metadata without a second round trip. `user_id` scopes the listing to
-    /// one user's own activity — standard users pass `Some(id)`, admins `None`
-    /// (they see everything, including system events).
+    /// List the most recent entries, newest first, paginated. `user_id` scopes the list
+    /// to one user; `None` (admins) sees everything. Returns `(entries, total)` so
+    /// handlers need no second round trip.
     pub async fn list(
         &self,
         page: u64,
@@ -145,13 +122,11 @@ impl ActivityFeedService {
         Ok((entries, total))
     }
 
-    /// Delete entries past the retention window and beyond the row cap.
+    /// Delete entries past the retention window and beyond the row cap; idempotent,
+    /// so it is safe on every background tick.
     ///
-    /// Returns the total number of rows deleted. Idempotent — safe to run on
-    /// every background tick even when nothing needs pruning.
-    ///
-    /// No transaction: each half is idempotent and a failure on one doesn't
-    /// corrupt the other. The next hourly tick retries.
+    /// No transaction: each half is idempotent, so a failure in one doesn't corrupt
+    /// the other and the next hourly tick retries.
     pub async fn prune_expired(&self, now: i64) -> Result<i64, ActivityFeedError> {
         let (retention_days, max_rows) = self.current_policy();
         let cutoff = now - retention_days * 86_400;
@@ -196,8 +171,7 @@ mod tests {
             .await
             .unwrap();
 
-        // A second event in the same second must still order newest-first —
-        // the id (UUID v7) breaks ties.
+        // A second event in the same second must still order newest-first (the id breaks ties).
         service
             .record(
                 StreamStarted::EVENT_NAME,
@@ -215,7 +189,6 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].event_name, StreamStarted::EVENT_NAME);
         assert_eq!(entries[1].event_name, LibraryScanned::EVENT_NAME);
-        // The stored payload is self-describing.
         let data: serde_json::Value = serde_json::from_str(&entries[0].event_data).unwrap();
         assert_eq!(data["event"], StreamStarted::EVENT_NAME);
     }
@@ -223,8 +196,7 @@ mod tests {
     #[tokio::test]
     async fn prune_expired_enforces_window_and_cap() {
         let pool = test_support::test_pool().await;
-        // 1-day retention, 2-row cap — makes both halves of the policy testable
-        // without fabricating 30-day-old timestamps.
+        // 1-day retention, 2-row cap — both halves testable without fabricating old timestamps.
         let service = ActivityFeedService::new(pool).with_retention(1, 2);
 
         for _ in 0..4 {
@@ -241,7 +213,6 @@ mod tests {
                 .unwrap();
         }
 
-        // Backdate all rows beyond the 1-day window, then prune.
         sqlx::query("UPDATE activity_feed SET created_at = ?1")
             .bind(test_support::now_secs() - 2 * 86_400)
             .execute(&service.pool)

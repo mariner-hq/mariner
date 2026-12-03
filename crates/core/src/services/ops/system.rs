@@ -1,8 +1,5 @@
-//! System service — admin-facing server introspection.
-//!
-//! One business capability: reporting on the server's identity, health
-//! counters, and storage footprint. Every number comes from real state
-//! (config, DB queries, filesystem probes) — nothing is fabricated.
+//! System service — admin-facing server introspection: identity, health
+//! counters, and storage, all read from real state (never fabricated).
 
 use crate::LibraryId;
 use crate::config::find_setting_def;
@@ -14,15 +11,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-/// OIDC status as exposed to admins — identity and provisioning flag only,
-/// never the client secret.
+/// OIDC status as exposed to admins — identity and provisioning only, never the secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OidcStatus {
     pub issuer_url: Option<String>,
     pub auto_provision: bool,
 }
 
-/// Aggregate counters for the admin overview dashboard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemCounts {
     pub libraries: i64,
@@ -35,13 +30,9 @@ pub struct SystemCounts {
     pub active_sessions: i64,
     pub active_downloads: i64,
     pub total_media_bytes: i64,
-    /// Present MOVIE-library items needing a metadata match — the unified
-    /// needs-review union (flagged for review, on a filename fallback, or
-    /// never enriched). TV-library standalone files never count here — they
-    /// roll up into their parent show.
+    /// Present MOVIE-library items needing a metadata match; TV standalone files roll up.
     pub needs_review_movies: i64,
-    /// TV shows needing enrichment — no poster, or any present episode
-    /// lacking real metadata (whole-show count; episodes roll up).
+    /// TV shows needing enrichment — no poster, or a present episode without metadata.
     pub needs_review_shows: i64,
 }
 
@@ -52,10 +43,7 @@ pub enum NeedsReviewKind {
     Tv,
 }
 
-/// One page of the unified needs-review list — the health page's Movies / TV
-/// Shows columns. Exactly one of `items` / `shows` is populated, matching
-/// [`NeedsReviewKind`]; `orphan_extras` is TV-only (standalone TV files with
-/// no parent show to attribute to).
+/// One page of the unified needs-review list; exactly one of `items`/`shows` is set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NeedsReviewPage {
     /// True bucket total across ALL pages.
@@ -64,8 +52,7 @@ pub struct NeedsReviewPage {
     pub items: Vec<media_item::HealthItem>,
     /// TV-kind rows (reason folded; `unassigned_extras` per show).
     pub shows: Vec<tv_show::ShowHealthItem>,
-    /// TV-kind: standalone TV files whose folder matched no show. Info only —
-    /// not a needs-review count.
+    /// TV-kind: standalone files whose folder matched no show — info, not a count.
     pub orphan_extras: i64,
 }
 
@@ -77,48 +64,30 @@ pub struct LibraryStorage {
     pub item_count: i64,
     pub present_bytes: i64,
     pub missing_count: i64,
-    /// The library's type (`movie`/`tv`/`music`/`other`) — lets the overview
-    /// group storage by media type.
+    /// The library's type (`movie`/`tv`/`music`/`other`) for grouping storage.
     pub library_type: String,
 }
 
-/// Media-library health snapshot for the admin dashboard: true bucket totals
-/// plus the capped row lists the UI renders. Computed from real state on
-/// demand; nothing is stored.
+/// Media-library health snapshot: bucket totals plus the capped row lists the UI
+/// renders. `*_total` counts are uncapped, `*_rows` are capped; episodes roll up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaHealth {
-    /// Total missing items (uncapped).
     pub missing_total: i64,
-    /// Total non-episode needs-review items (uncapped) — TV episodes roll up
-    /// into their show and are not counted here.
     pub needs_review_total: i64,
-    /// Newest missing items (capped at the admin UI's row limit).
     pub missing_rows: Vec<media_item::HealthItem>,
-    /// Newest non-episode needs-review items (capped).
     pub needs_review_rows: Vec<media_item::HealthItem>,
-    /// TV shows with any episode flagged needs-review (uncapped).
+    /// TV shows with any episode flagged needs-review.
     pub needs_review_show_total: i64,
-    /// Newest TV shows flagged needs-review (capped).
     pub needs_review_show_rows: Vec<tv_show::ShowHealthItem>,
-    /// Present items with no metadata row (uncapped count), episodes excluded.
     pub item_meta_total: i64,
-    /// Items stuck with a filename-title fallback (`provider = 'fallback'`),
-    /// uncapped, episodes excluded.
+    /// Items stuck with a filename-title fallback (`provider = 'fallback'`).
     pub fallback_total: i64,
-    /// Newest fallback items (capped at the admin UI's row limit), episodes
-    /// excluded.
     pub fallback_rows: Vec<media_item::HealthItem>,
-    /// TV shows with any episode stuck with a fallback row (uncapped).
     pub fallback_show_total: i64,
-    /// Newest TV shows with a fallback episode (capped).
     pub fallback_show_rows: Vec<tv_show::ShowHealthItem>,
-    /// TV shows missing enrichment (uncapped count). Season + episode
-    /// incompleteness roll up into the show, so the admin manages TV at the
-    /// show level.
+    /// TV shows missing enrichment; seasons and episodes roll up into the show.
     pub show_meta_total: i64,
-    /// Newest present items missing metadata (capped), episodes excluded.
     pub item_meta_rows: Vec<media_item::HealthItem>,
-    /// Newest TV shows missing enrichment (capped).
     pub show_meta_rows: Vec<tv_show::ShowHealthItem>,
     /// Every configured library, for the per-library pipeline status list.
     pub libraries: Vec<library::Library>,
@@ -131,8 +100,7 @@ pub struct CacheDir {
     pub path: PathBuf,
 }
 
-/// The server-owned directories the storage report measures — one cohesive
-/// parameter object for [`SystemService::new`].
+/// The server-owned directories the storage report measures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageDirs {
     /// Parent of the main DB file — the disk-usage target.
@@ -164,11 +132,9 @@ impl StorageDirs {
     }
 }
 
-/// Server introspection: version, uptime, counts, storage, OIDC status.
-///
-/// The filesystem probes (`crate::system::{disk_usage, dir_size}`) are
-/// blocking — API handlers must run them inside `spawn_blocking`;
-/// this service only supplies the paths and the async DB halves.
+/// Server introspection: version, uptime, counts, storage, OIDC. The filesystem
+/// probes are blocking, so handlers run them in `spawn_blocking`; this service only
+/// does the async DB halves.
 #[derive(Debug, Clone)]
 pub struct SystemService {
     pool: SqlitePool,
@@ -176,8 +142,7 @@ pub struct SystemService {
     dirs: StorageDirs,
     oidc: Option<OidcStatus>,
     started_at: Instant,
-    /// Runtime config store — when present, the hot `server.name` override is
-    /// read for every info response.
+    /// Runtime config store; when present the hot `server.name` override applies.
     config_store: Option<Arc<ConfigStore>>,
 }
 
@@ -199,14 +164,12 @@ impl SystemService {
         }
     }
 
-    /// Attach the runtime config store — enables the hot `server.name`
-    /// override. Called from the binary crate.
+    /// Attach the runtime config store, enabling the hot `server.name` override.
     pub fn with_config_store(mut self, store: Arc<ConfigStore>) -> Self {
         self.config_store = Some(store);
         self
     }
 
-    /// The compiled crate version.
     pub fn version() -> &'static str {
         env!("CARGO_PKG_VERSION")
     }
@@ -227,12 +190,10 @@ impl SystemService {
         self.started_at.elapsed().as_secs()
     }
 
-    /// OIDC status (identity + auto-provision only — no secrets).
     pub fn oidc_status(&self) -> Option<&OidcStatus> {
         self.oidc.as_ref()
     }
 
-    /// The data directory (parent of the main DB file) — disk-usage target.
     pub fn data_dir(&self) -> &Path {
         &self.dirs.data_dir
     }
@@ -263,12 +224,9 @@ impl SystemService {
         ]
     }
 
-    /// The aggregate counters.
-    ///
-    /// These reads are sequential on purpose: running eleven independent
-    /// queries concurrently would check out the whole read pool for one admin
-    /// page and starve every other request. Each query is an indexed count, so
-    /// the serial cost is small and the pool stays available.
+    /// The aggregate counters. Reads are sequential on purpose: eleven concurrent
+    /// queries would take the whole read pool and starve other requests; each is an
+    /// indexed count, so serial cost is small.
     pub async fn counts(&self) -> Result<SystemCounts, ServiceError> {
         let libraries = library::count(&self.pool).await?;
         let items = media_item::count_present(&self.pool).await?;
@@ -293,22 +251,14 @@ impl SystemService {
             active_sessions,
             active_downloads,
             total_media_bytes,
-            // The unified needs-review split: movies by item (movie-library
-            // only — TV standalone files roll into their show), shows by whole
-            // show (episodes roll up).
             needs_review_movies,
             needs_review_shows,
         })
     }
 
-    /// One page of the unified needs-review list — the health page's Movies /
-    /// TV Shows columns (Issue 6). Movies: movie-library items in any bucket
-    /// (needs-review / fallback / missing-metadata), paginated with their
-    /// bucket reason. TV: whole shows in the union of the three buckets,
-    /// paginated, plus the extras roll-up — standalone TV-library files
-    /// attributed to their parent show folder (path prefix) as per-show
-    /// badges, with files whose folder matches no show aggregated into
-    /// `orphan_extras` (info, not a count).
+    /// One page of the unified needs-review list. Movies are movie-library items in
+    /// any bucket with their reason; TV is whole shows in the union plus standalone
+    /// files attributed to their show folder (unmatched become `orphan_extras`).
     pub async fn needs_review_page(
         &self,
         kind: NeedsReviewKind,
@@ -316,10 +266,8 @@ impl SystemService {
         limit: u64,
     ) -> Result<NeedsReviewPage, ServiceError> {
         let limit_i = limit.clamp(1, 100) as i64;
-        // Clamp the offset at i64::MAX so an absurd `page` cannot wrap the
-        // u64 arithmetic negative (SQLite would treat a negative OFFSET as 0
-        // and silently return page-1 content). An out-of-range page then
-        // yields an empty page instead — correct for a sanity-checked query.
+        // Clamp the offset at i64::MAX so an absurd `page` cannot wrap negative
+        // (SQLite treats a negative OFFSET as 0); an out-of-range page comes back empty.
         let offset = page
             .saturating_sub(1)
             .saturating_mul(limit)
@@ -338,18 +286,15 @@ impl SystemService {
                 })
             }
             NeedsReviewKind::Tv => {
-                // Sequential: this page must not hold four read connections at
-                // once (the pool is a shared, deliberately small budget).
+                // Sequential so this page never holds four read connections at once.
                 let total = tv_show::count_missing_metadata(&self.pool).await?;
                 let mut shows =
                     tv_show::find_needs_review_shows_paginated(&self.pool, limit_i, offset).await?;
                 let standalone = media_item::find_tv_library_standalone_issues(&self.pool).await?;
                 let title_map = tv_show::find_title_map(&self.pool).await?;
 
-                // Extras roll-up: map every show's normalized title to its id,
-                // then attribute each standalone file to the show whose folder
-                // (first path segment after the library root) matches. Files
-                // whose folder matches no show are info-only orphans.
+                // Extras roll-up: attribute each standalone file to the show whose
+                // folder title matches; no match is an info-only orphan.
                 let show_by_folder: std::collections::HashMap<String, crate::ShowId> = title_map
                     .into_iter()
                     .map(|(id, title)| (normalize_folder_name(&title), id))
@@ -387,8 +332,7 @@ impl SystemService {
         }
     }
 
-    /// Per-library storage footprint (DB half — the fs probes are the
-    /// handler's `spawn_blocking` job).
+    /// Per-library storage footprint (DB half; fs probes are the handler's job).
     pub async fn library_storage(&self) -> Result<Vec<LibraryStorage>, ServiceError> {
         let libraries = library::find_all(&self.pool).await?;
         let by_library = media_item::size_by_library(&self.pool).await?;
@@ -410,12 +354,9 @@ impl SystemService {
             .collect())
     }
 
-    /// Media-library health snapshot for the admin dashboard — true bucket
-    /// totals plus the capped row lists the UI renders.
-    ///
-    /// Sequential by design: the former fifteen-way join checked out the entire
-    /// read pool for one admin page. Each statement is indexed and small, so
-    /// the serial cost is negligible next to keeping the pool available.
+    /// Media-library health snapshot: bucket totals plus the capped row lists.
+    /// Sequential by design — each statement is indexed and small, so keeping the
+    /// read pool available beats concurrency.
     pub async fn media_health(&self) -> Result<MediaHealth, ServiceError> {
         let missing_total = media_item::count_missing(&self.pool).await?;
         let needs_review_total = media_metadata::count_needs_review(&self.pool).await?;
@@ -455,17 +396,14 @@ impl SystemService {
 
 // ── Needs-review helpers ────────────────────────────────────────────────────
 
-/// The first path segment of an item path below its library root — the parent
-/// show folder (e.g. `/media/TV Shows/Example Title (1999)/DVD Extras/x.mkv` with
-/// root `/media/TV Shows` → `Example Title (1999)`). Returns `None` when no root
-/// prefix matches or the relative path has no segments.
+/// The first path segment of an item path below its library root — the parent show
+/// folder (e.g. `Example Title (1999)` under `/media/TV Shows`); `None` on no match.
 fn parent_folder_name(path: &str, library_roots: &[String]) -> Option<String> {
     let path = Path::new(path);
     let mut best: Option<(usize, String)> = None;
     for root in library_roots {
         let root_path = Path::new(root);
-        // Strip the root prefix, keeping the first segment after it. The
-        // longest matching root wins (sibling roots sharing a prefix).
+        // Strip the root prefix, keeping the first segment; the longest root wins.
         if let Ok(rel) = path.strip_prefix(root_path)
             && let Some(first) = rel.components().next()
             && let Some(name) = first.as_os_str().to_str()
@@ -477,13 +415,11 @@ fn parent_folder_name(path: &str, library_roots: &[String]) -> Option<String> {
     best.map(|(_, name)| name)
 }
 
-/// Normalize a folder or show title for matching: strip a trailing
-/// ` (YYYY)` release-year parenthetical (folder convention), then apply the
-/// shared title normalizer (lowercase, non-alphanumerics → space, collapse).
+/// Normalize a folder or show title for matching: strip a trailing ` (YYYY)`
+/// release-year parenthetical, then apply the shared title normalizer.
 fn normalize_folder_name(name: &str) -> String {
     let trimmed = name.trim();
-    // Strip a trailing " (YYYY)" parenthetical so "Example Title (1999)" matches
-    // the show title "Example Title".
+    // Strip a trailing " (YYYY)" so "Example Title (1999)" matches "Example Title".
     let without_year = if trimmed.ends_with(')') {
         if let Some(start) = trimmed.rfind(" (") {
             let candidate = &trimmed[start + 2..trimmed.len() - 1];
@@ -526,7 +462,6 @@ mod tests {
             ),
             Some("Example Title (1999)".to_owned())
         );
-        // No root prefix match.
         assert_eq!(parent_folder_name("/other/path/x.mkv", &roots), None);
         // Longest root wins when multiple roots share a prefix.
         let multi = vec!["/media/TV".to_owned(), "/media/TV Shows".to_owned()];
@@ -536,9 +471,8 @@ mod tests {
         );
     }
 
-    /// Production pool config: four connections, five-second acquire timeout.
-    /// Thirty-two simultaneous counter pages must queue and finish rather than
-    /// time out (the API layer maps the surviving errors to 5xx).
+    /// Production pool config: four connections, five-second acquire timeout. Thirty-
+    /// two simultaneous counter pages must queue and finish rather than time out.
     #[tokio::test]
     async fn counts_survive_pool_saturation_with_production_timeout() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -582,8 +516,8 @@ mod tests {
             assert_eq!(counts.libraries, 0);
         }
 
-        // The batch must finish inside the production acquire timeout; this is
-        // the first-order latency guard until a real p95 target exists.
+        // The batch must finish inside the production acquire timeout until a real
+        // p95 target exists.
         assert!(
             started.elapsed() < std::time::Duration::from_secs(5),
             "32 concurrent counts exceeded the 5 s acquire timeout: {:?}",

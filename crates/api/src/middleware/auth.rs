@@ -1,11 +1,6 @@
-//! Authentication middleware — protects endpoints that require a logged-in user.
-//!
-//! Handlers extract [`AuthUser`] via `FromRequestParts`. If no valid session is
-//! present, the request is rejected with 401.
-//!
-//! The session token is read from a cookie (`mariner_session`). Server-side
-//! sessions are the design choice — simpler to revoke/audit than stateless JWTs
-//! for a self-hosted, single-instance server.
+//! Session-cookie authentication middleware: handlers extract [`AuthUser`], and a
+//! missing or invalid session is rejected with 401. Tokens live in the `mariner_session`
+//! cookie and are backed by revocable server-side sessions.
 
 use async_trait::async_trait;
 use axum::extract::FromRequestParts;
@@ -138,8 +133,7 @@ fn record_activity(state: &crate::AppState, session: &mariner_core::services::Va
     let device_id = session.device_id.clone();
     let last_seen_at = session.last_seen_at;
     tokio::spawn(async move {
-        // `touch_session` owns the throttle; the pre-check above is a cheap
-        // short-circuit only.
+        // `touch_session` owns the throttle; the pre-check above is only a cheap short-circuit.
         if auth
             .touch_session(&session_id, last_seen_at, now)
             .await
@@ -154,8 +148,8 @@ fn record_activity(state: &crate::AppState, session: &mariner_core::services::Va
 /// Extract the value of the `mariner_session` cookie from a `Cookie` header.
 ///
 /// RFC 6265 allows quoted values (`mariner_session="<token>"`); both the
-/// quoted and bare forms are accepted so a standards-faithful client can't be
-/// locked out (audit finding: the parser previously passed quotes through).
+/// quoted and bare forms are accepted (with quotes stripped) so a
+/// standards-faithful client can't be locked out.
 fn extract_session_cookie(cookie_header: &str) -> Option<String> {
     for pair in cookie_header.split(';') {
         let pair = pair.trim();
@@ -164,7 +158,6 @@ fn extract_session_cookie(cookie_header: &str) -> Option<String> {
                 continue;
             }
             let value = value.trim();
-            // Strip one layer of surrounding double quotes if present.
             let value = value
                 .strip_prefix('"')
                 .and_then(|v| v.strip_suffix('"'))

@@ -1,16 +1,6 @@
-//! Maintenance-task seam.
-//!
-//! The roadmap's scheduled-jobs runner will iterate registered
-//! [`MaintenanceTask`]s on a cron. Today the binary drives them from startup
-//! and an interval loop — exactly the pattern of the existing download TTL,
-//! subtitle TTL, and activity-feed prune loops in `main.rs` — so the
-//! scheduler lands with zero rework: it just calls the same `run(now)`.
-//!
-//! [`ImageMaintenance`] is the first task: it keeps the local artwork cache
-//!  honest — size-cap LRU eviction (the `[images] max_cache_mb`
-//! budget, previously unenforced), orphan-file removal, and cache-state
-//! self-healing (rows whose file vanished). Deletion-time cleanup is NOT
-//! here — that stays in `CacheCleaner`.
+//! Maintenance-task seam: `MaintenanceTask` implementations run on a schedule
+//! and are also driven from startup by the binary. `ImageMaintenance` keeps the
+//! local artwork cache honest (LRU size cap, orphan sweep, self-healing rows).
 
 use mariner_db::models::media_image::{self, CachedImageRow};
 use mariner_db::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
@@ -22,9 +12,7 @@ use std::sync::Arc;
 /// What one maintenance pass did — logged by the driver, asserted by tests.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct MaintenanceReport {
-    /// Cache files deleted (eviction + orphans).
     pub files_deleted: u64,
-    /// Rows whose cache state was cleared (evicted / file missing).
     pub rows_cleared: u64,
     /// Bytes freed by this pass.
     pub bytes_freed: u64,
@@ -32,8 +20,8 @@ pub struct MaintenanceReport {
     pub cache_bytes: u64,
 }
 
-/// A periodic maintenance operation. Implementations must be deterministic in
-/// `now` (tests call `run` directly) and must not block on user requests.
+/// A periodic maintenance operation; must be deterministic in `now` (tests call
+/// `run` directly) and must not block on user requests.
 #[async_trait::async_trait]
 pub trait MaintenanceTask: Send + Sync {
     /// Stable task name (logging + the future scheduler's registry).
@@ -42,31 +30,19 @@ pub trait MaintenanceTask: Send + Sync {
     async fn run(&self, now: i64) -> MaintenanceReport;
 }
 
-/// The local artwork cache maintenance pass.
-///
-/// - **Eviction:** when the total cached bytes exceed `max_cache_mb`, delete
-///   oldest-cached files (by row `cached_at`) until under budget. Only files
-///   and their `cached_*` state are removed — **rows survive**, so variant
-///   data (and anything a user promoted via an override, which lives in
-///   `metadata_overrides`) is never lost; the proxy simply refetches on the
-///   next request. Plain LRU already keeps the currently-served best-of-kind
-///   art warm (it is the most recently viewed).
-/// - **Orphan sweep:** files on disk with no backing row (stale rows from
-///   re-enrichment with a changed URL, interrupted tmp writes, manual
-///   deletions of rows) are removed, along with now-empty per-subject dirs.
-/// - **Self-healing:** rows whose `cached_at` is set but whose file is gone
-///   get their cache state cleared so the next request refetches cleanly.
+/// The local artwork cache pass: LRU-evicts past `max_cache_mb` (deleting files and
+/// clearing `cached_*` but never the row, so overrides survive), sweeps files with
+/// no backing row plus empty dirs, and clears cache state on vanished files.
 #[derive(Clone)]
 pub struct ImageMaintenance {
     pool: SqlitePool,
     cache_dir: PathBuf,
-    /// Eviction budget in megabytes; `0` disables size-based eviction.
+    /// Eviction budget in MB; `0` disables size-based eviction.
     max_cache_mb: u64,
     write_actor: Option<WriteActorHandle>,
 }
 
 impl ImageMaintenance {
-    /// Build the pass from the `[images]` config values.
     pub fn new(pool: SqlitePool, cache_dir: PathBuf, max_cache_mb: u64) -> Self {
         Self {
             pool,
@@ -76,14 +52,12 @@ impl ImageMaintenance {
         }
     }
 
-    /// Attach the WriteActor for cache-state updates.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
     }
 
-    /// Clear a row's cache state (the file is gone or was evicted) — the
-    /// proxy treats `cached_at IS NULL` as a plain miss and refetches.
+    /// Clear a row's cache state; `cached_at IS NULL` makes the proxy refetch.
     async fn clear_row(&self, table: TableName, row: &CachedImageRow, now: i64) {
         let Some(wa) = &self.write_actor else {
             return;
@@ -103,7 +77,7 @@ impl ImageMaintenance {
         }
     }
 
-    /// Remove cache files with no backing row, plus now-empty per-subject dirs.
+    /// Remove cache files with no backing row plus now-empty per-subject dirs.
     async fn remove_orphans(&self, expected: &HashSet<PathBuf>, report: &mut MaintenanceReport) {
         let Ok(mut entries) = tokio::fs::read_dir(&self.cache_dir).await else {
             return;
@@ -122,9 +96,8 @@ impl ImageMaintenance {
         }
     }
 
-    /// One per-subject dir: `{cache_dir}/{subject_id}/{kind}/{image_id}` files.
-    /// Kind dirs whose files were all orphans are removed; the subject dir goes
-    /// too when nothing survives inside it.
+    /// One per-subject dir: `{cache_dir}/{subject_id}/{kind}/{image_id}`. Emptied kind
+    /// dirs are removed, then the subject dir if nothing survives inside it.
     async fn remove_orphan_dir(
         &self,
         dir: &Path,
@@ -138,8 +111,7 @@ impl ImageMaintenance {
         while let Ok(Some(kind_entry)) = kinds.next_entry().await {
             let kind_path = kind_entry.path();
             if !kind_path.is_dir() {
-                // A stray file directly in the subject dir (should not happen
-                // with the per-row layout — clean it anyway).
+                // A stray file directly in the subject dir — clean it anyway.
                 if !expected.contains(&kind_path) {
                     if let Ok(meta) = tokio::fs::metadata(&kind_path).await
                         && tokio::fs::remove_file(&kind_path).await.is_ok()
@@ -152,7 +124,6 @@ impl ImageMaintenance {
                 }
                 continue;
             }
-            // Kind dir: row files, each expected or an orphan.
             let Ok(mut files) = tokio::fs::read_dir(&kind_path).await else {
                 continue;
             };
@@ -198,13 +169,11 @@ impl MaintenanceTask for ImageMaintenance {
 }
 
 impl ImageMaintenance {
-    /// The actual pass — extracted from the trait impl so tests can call it
-    /// without `async_trait` boxing.
+    /// The pass, split out of the trait impl to avoid `async_trait` boxing in tests.
     async fn run_pass(&self, now: i64) -> MaintenanceReport {
         let mut report = MaintenanceReport::default();
 
-        // 1. Every cached row across the three image tables, tagged with its
-        //    table so cache-state clears hit the right one.
+        // 1. Every cached row across the image tables, tagged with its table.
         let mut cached: Vec<(TableName, CachedImageRow)> = Vec::new();
         match media_image::find_cached_items(&self.pool).await {
             Ok(rows) => cached.extend(rows.into_iter().map(|r| (TableName::MediaItemImages, r))),
@@ -226,8 +195,7 @@ impl ImageMaintenance {
             Err(e) => tracing::warn!(error = %e, "image maintenance: person rows unreadable"),
         }
 
-        // 2. Reconcile disk with rows: drop rows whose file vanished
-        //    (self-heal), collect the live ones for eviction.
+        // 2. Reconcile disk with rows: self-heal vanished files, collect live ones.
         let mut expected: HashSet<PathBuf> = HashSet::new();
         let mut live: Vec<(TableName, CachedImageRow, PathBuf, u64)> = Vec::new();
         let mut cache_bytes: u64 = 0;
@@ -278,7 +246,6 @@ impl ImageMaintenance {
     }
 }
 
-/// Convenience: run every registered task, collecting per-task reports.
 pub async fn run_all(
     tasks: &[Arc<dyn MaintenanceTask>],
     now: i64,
@@ -299,8 +266,7 @@ mod tests {
     use mariner_db::models::library::LibraryType;
     use mariner_db::write_actor::{SqlValue, TableName, WritePriority};
 
-    /// A cached image row + its file on disk, seeded through the write actor
-    ///  with the cache state the proxy would have written.
+    /// A cached image row plus its file on disk, seeded with the proxy's state.
     struct Seeded {
         row_id: ImageId,
         path: std::path::PathBuf,
@@ -437,8 +403,8 @@ mod tests {
         assert!(!oldest.path.exists(), "oldest file gone");
         assert!(mid.path.exists() && newest.path.exists());
 
-        // The evicted row's cache state is cleared in the DB — a fresh resolve
-        // would refetch (rows survive eviction; only files + cached_* go).
+        // The evicted row's cache state is cleared so a fresh resolve refetches;
+        // rows survive eviction, only files and `cached_*` go.
         let rows = media_image::find_by_item_id(&db.pool, item.clone())
             .await
             .expect("rows");
@@ -493,7 +459,6 @@ mod tests {
             &[0u8; 64],
         )
         .await;
-        // Simulate the file disappearing behind the row's back.
         std::fs::remove_file(&seeded.path).expect("remove cache file");
 
         let report = maintenance(&db.pool, cache_dir.path(), 0)
@@ -527,8 +492,8 @@ mod tests {
         )
         .await;
 
-        // An orphan: a file under the cache with no backing row (e.g. a stale
-        // row from a re-enrichment whose URL changed), plus a tmp leftover.
+        // An orphan: a file with no backing row (e.g. a re-enrichment changed the
+        // URL), plus a tmp leftover.
         let orphan_dir = cache_dir.path().join("dead-subject").join("poster");
         std::fs::create_dir_all(&orphan_dir).expect("orphan dir");
         let orphan = orphan_dir.join("dead-image-id");

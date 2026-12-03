@@ -1,9 +1,6 @@
-//! The built-in job catalog.
-//!
-//! **This is the single registration point.** Adding a job is a factory here
-//! plus one line in [`builtin_jobs`]; nothing in `services/mod.rs` or
-//! `main.rs` changes. Each factory is a thin adapter over a service; the engine
-//! only schedules and dispatches.
+//! The built-in job catalog and its single registration point: a factory here
+//! plus one line in [`builtin_jobs`]. Factories are thin adapters over services;
+//! the engine only schedules and dispatches.
 
 use crate::LibraryId;
 use crate::scanner::{ScanOrchestratorError, ScanOrchestratorService};
@@ -15,8 +12,7 @@ use crate::services::{
 };
 use std::sync::Arc;
 
-/// Every dependency a built-in job needs. Bundled so `main.rs` passes one
-/// value and job wiring stays in this module.
+/// Every dependency a built-in job needs, bundled so `main.rs` passes one value.
 pub struct JobDeps {
     pub scanner: ScanOrchestratorService,
     pub auth: AuthService,
@@ -26,11 +22,9 @@ pub struct JobDeps {
     pub remux: RemuxService,
     pub images: ImageMaintenance,
     pub db: DbMaintenance,
-    /// `None` when `[subtitles] pre_extract` is off — the warm job is then not
-    /// registered and any existing task is parked by the engine.
+    /// `None` when `[subtitles] pre_extract` is off; existing tasks are parked.
     pub subtitles: Option<SubtitleService>,
-    /// `None` when `[trickplay] enabled` is off — the kind is then not
-    /// registered and any queued job fails as an unknown kind.
+    /// `None` when `[trickplay] enabled` is off; queued jobs fail as unknown kind.
     pub trickplay: Option<TrickplayService>,
     /// `None` when `[markers] enabled` / auto-detection is off.
     pub markers: Option<MarkerAnalysisService>,
@@ -114,7 +108,6 @@ pub(super) fn scan_job(scanner: ScanOrchestratorService) -> Arc<dyn JobExecutor>
     Arc::new(ScanLibraryExecutor::new(scanner))
 }
 
-/// `kind = "image_maintenance"`: the artwork cache pass.
 pub(super) fn image_maintenance_job(images: ImageMaintenance) -> Arc<dyn JobExecutor> {
     Job::new("image_maintenance", "Artwork cache maintenance")
         .daily(4, 0)
@@ -133,7 +126,6 @@ pub(super) fn image_maintenance_job(images: ImageMaintenance) -> Arc<dyn JobExec
         .executor()
 }
 
-/// `kind = "activity_prune"`: drop expired activity-feed rows.
 pub(super) fn activity_prune_job(feed: ActivityFeedService) -> Arc<dyn JobExecutor> {
     Job::new("activity_prune", "Activity feed prune")
         .interval(3600)
@@ -152,8 +144,7 @@ pub(super) fn activity_prune_job(feed: ActivityFeedService) -> Arc<dyn JobExecut
         .executor()
 }
 
-/// `kind = "session_cleanup"`: delete expired auth sessions. Without this the
-/// `sessions` table grows one row per login forever.
+/// Without this the `sessions` table grows one row per login forever.
 pub(super) fn session_cleanup_job(auth: AuthService) -> Arc<dyn JobExecutor> {
     Job::new("session_cleanup", "Expired session cleanup")
         .interval(3600)
@@ -172,7 +163,6 @@ pub(super) fn session_cleanup_job(auth: AuthService) -> Arc<dyn JobExecutor> {
         .executor()
 }
 
-/// `kind = "db_maintenance"`: refresh SQLite query-planner statistics.
 pub(super) fn db_maintenance_job(db: DbMaintenance) -> Arc<dyn JobExecutor> {
     Job::new("db_maintenance", "Database maintenance")
         .daily(3, 30)
@@ -188,11 +178,8 @@ pub(super) fn db_maintenance_job(db: DbMaintenance) -> Arc<dyn JobExecutor> {
         .executor()
 }
 
-/// `kind = "download_transcode"`: prepare one offline copy.
-///
-/// Concurrency and politeness come from the user-facing policy: one encode at a
-/// time, deferring while a live transcode session exists (with a grace period
-/// so a binge-watch cannot starve a download indefinitely).
+/// One encode at a time, deferring while a live transcode session exists (with
+/// a grace period so a binge-watch cannot starve a download indefinitely).
 pub(super) fn download_transcode_job(downloads: DownloadService) -> Arc<dyn JobExecutor> {
     let limits = downloads.limits();
     Job::new(
@@ -214,7 +201,6 @@ pub(super) fn download_transcode_job(downloads: DownloadService) -> Arc<dyn JobE
     .executor()
 }
 
-/// `kind = "cleanup_downloads"`: expire cached downloads past their TTL.
 pub(super) fn downloads_cleanup_job(downloads: DownloadService) -> Arc<dyn JobExecutor> {
     Job::new("cleanup_downloads", "Download cache cleanup")
         .interval(1800)
@@ -233,7 +219,6 @@ pub(super) fn downloads_cleanup_job(downloads: DownloadService) -> Arc<dyn JobEx
         .executor()
 }
 
-/// `kind = "cleanup_hls"`: drop expired HLS session dirs.
 pub(super) fn hls_cleanup_job(hls: HlsService) -> Arc<dyn JobExecutor> {
     Job::new("cleanup_hls", "HLS session cleanup")
         .interval(1800)
@@ -252,7 +237,6 @@ pub(super) fn hls_cleanup_job(hls: HlsService) -> Arc<dyn JobExecutor> {
         .executor()
 }
 
-/// `kind = "cleanup_remux"`: drop cached fMP4 fragments past their TTL.
 pub(super) fn remux_cleanup_job(remux: RemuxService) -> Arc<dyn JobExecutor> {
     Job::new("cleanup_remux", "Remux cache cleanup")
         .interval(1800)
@@ -271,26 +255,23 @@ pub(super) fn remux_cleanup_job(remux: RemuxService) -> Arc<dyn JobExecutor> {
         .executor()
 }
 
-/// Probe jobs are latency-critical: enrichment and the item-detail read path
-/// wait on them, so they outrank background maintenance and sprite work.
+/// Probe jobs are latency-critical: enrichment and item detail wait on them, so
+/// they outrank background maintenance and sprite work.
 const PROBE_PRIORITY: i64 = 100;
 
-/// Whole-file background media work can be long; the cap only exists so a
+/// Whole-file background media work can be long; this cap only exists so a
 /// wedged process can never hold a permit forever.
 const BACKGROUND_MEDIA_TIMEOUT_SECONDS: u64 = 12 * 60 * 60;
 
 /// One ffprobe is bounded internally by `[enrichment] probe_timeout_seconds`;
-/// the job cap is the outer safety net.
+/// this job cap is the outer safety net.
 const PROBE_JOB_TIMEOUT_SECONDS: u64 = 10 * 60;
 
-/// `kind = "trickplay"`: generate one item's sprite sheet.
-///
-/// Concurrency is the configured worker width. The kind is polite with no
-/// grace: generation is background work and parks indefinitely while playback
-/// is live — except for the item being watched, which is enqueued at
-/// [`crate::services::WATCHED_PRIORITY`] and exempted by the queue's gate.
-/// Failures are recorded in `job_runs`; the next sweep/on-demand request retries
-/// the item, so no automatic attempt budget is spent on corrupt files.
+/// Concurrency is the configured worker width. The kind is polite with no grace
+/// — it parks while playback is live, except the watched item, which is enqueued
+/// at [`crate::services::WATCHED_PRIORITY`] and exempted by the queue's gate.
+/// Failures are recorded in `job_runs` and retried by the next sweep, so corrupt
+/// files spend no attempt budget.
 pub fn trickplay_job(trickplay: TrickplayService) -> Arc<dyn JobExecutor> {
     let concurrency = trickplay.max_concurrent();
     Job::new(
@@ -311,12 +292,9 @@ pub fn trickplay_job(trickplay: TrickplayService) -> Arc<dyn JobExecutor> {
     .executor()
 }
 
-/// `kind = "marker_analysis"`: analyze one season's intro/credits markers.
-///
-/// The DB row (`marker_analysis`) is the retry gate: failures record a
-/// backoff/ceiling and the freshness predicate decides when a season may be
-/// enqueued again, so the queue spends no automatic attempt budget here.
-/// Polite like trickplay, with the watched season exempted at enqueue time.
+/// The `marker_analysis` DB row is the retry gate: failures record a
+/// backoff/ceiling and the freshness predicate decides re-enqueue. Polite like
+/// trickplay, with the watched season exempted at enqueue time.
 pub fn marker_analysis_job(markers: MarkerAnalysisService) -> Arc<dyn JobExecutor> {
     let concurrency = markers.max_concurrent();
     Job::new(
@@ -337,27 +315,23 @@ pub fn marker_analysis_job(markers: MarkerAnalysisService) -> Arc<dyn JobExecuto
     .executor()
 }
 
-/// `kind = "probe"`: ffprobe one item's technical data.
-///
 /// Highest priority of the background kinds (the scan pipeline's metadata work
-/// depends on it) and never polite — a probe is a short bounded read, not a
-/// GPU job. A failed probe records the verdict; the next scan or item-detail
-/// request re-enqueues the item.
+/// depends on it) and never polite — a probe is a short bounded read, not a GPU
+/// job. A failed probe records the verdict; the next scan or item-detail request
+/// re-enqueues the item.
 pub fn probe_job(probe: ProbeService) -> Arc<dyn JobExecutor> {
     probe_job_with_global_limit(probe, usize::MAX)
 }
 
 /// Probe width that always leaves one global queue slot free for interactive
-/// work (notably `download_transcode`). Without the reserve, probe's per-kind
-/// width can equal the global cap and an admitted download waits behind the
-/// whole scan backlog.
+/// work (notably `download_transcode`); otherwise probe's per-kind width can
+/// equal the global cap and an admitted download waits behind the whole backlog.
 fn probe_concurrency(probe_max_concurrent: usize, queue_max_concurrent: usize) -> usize {
     probe_max_concurrent.min(queue_max_concurrent.saturating_sub(1).max(1))
 }
 
-/// The production constructor: reserve one global queue slot for interactive
-/// work (notably `download_transcode`) so a scan's probe backlog cannot fill
-/// every slot.
+/// Production constructor: reserves one global queue slot for interactive work
+/// so a scan's probe backlog cannot fill every slot.
 pub fn probe_job_with_global_limit(
     probe: ProbeService,
     queue_max_concurrent: usize,
@@ -378,7 +352,6 @@ pub fn probe_job_with_global_limit(
         .executor()
 }
 
-/// `kind = "warm_subtitles"`: pre-extract embedded text subtitle tracks.
 pub(super) fn warm_subtitles_job(subtitles: SubtitleService) -> Arc<dyn JobExecutor> {
     Job::new("warm_subtitles", "Subtitle pre-extraction")
         .interval(1800)
@@ -437,9 +410,8 @@ mod tests {
         }
     }
 
-    /// The three migrated pools are queueable kinds with the policies the
-    /// catalog declares: probe outranks media work, both background kinds are
-    /// polite, and every kind recovers by requeueing after an interruption.
+    /// Probe outranks media work, both background kinds are polite, and every
+    /// kind recovers by requeueing after an interruption.
     #[tokio::test]
     async fn migrated_kinds_are_registered_with_their_policies() {
         let db = test_db().await;
@@ -486,7 +458,7 @@ mod tests {
 
         let probe_policy = probe.queue_policy().expect("queueable");
         // One global slot is reserved for interactive work: probe max 8 with
-        // global 8 leaves 7 probe slots, so an admitted download can start.
+        // global 8 leaves 7 probe slots so an admitted download can start.
         assert_eq!(probe_policy.concurrency, 7);
         assert_eq!(probe_policy.priority, PROBE_PRIORITY);
         assert!(!probe_policy.politeness);

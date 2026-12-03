@@ -1,10 +1,6 @@
-//! HTTP RED metrics middleware — one observation per completed request.
-//!
-//! The layer is applied inside the router (after path matching), so
-//! `MatchedPath` is available on the request extensions. That template — not
-//! `request.uri().path()` — is the route label: a raw path would put item ids,
-//! share tokens, and HLS session ids into labels and make cardinality
-//! unbounded.
+//! Records one RED metric per completed request, labeled by the `MatchedPath`
+//! route template — a raw URI would put item ids and share tokens into labels
+//! and make cardinality unbounded.
 
 use axum::body::Body;
 use axum::extract::MatchedPath;

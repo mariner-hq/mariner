@@ -186,9 +186,8 @@ impl SubtitleResponse {
             title: track.title.clone(),
             format: track.format.clone(),
             source: track.source.as_str().to_owned(),
-            // The `format` column stores normalized names for servable formats
-            // and the raw codec otherwise — the single source of truth for
-            // "can this be served as WebVTT".
+            // `format` stores normalized names for servable formats and the raw
+            // codec otherwise.
             servable: matches!(track.format.as_str(), "srt" | "ass" | "vtt"),
             forced: track.forced,
             is_default: track.is_default,
@@ -533,8 +532,8 @@ pub struct TrickplayGenerateResponse {
 }
 
 impl TrickplayGenerateResponse {
-    /// Map a service pass report onto the wire format (— handlers
-    /// never hand-roll the struct literal).
+    /// Map a service pass report onto the wire format so handlers never
+    /// hand-roll the struct literal.
     pub fn from_report(library_id: Option<String>, report: &TrickplayGenerateReport) -> Self {
         Self {
             library_id,
@@ -768,8 +767,6 @@ impl HlsSessionResponse {
         }
     }
 }
-
-// ── Party mode ────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

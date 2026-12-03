@@ -1,8 +1,6 @@
 //! Favorite endpoints — the authenticated viewer's watchlist.
 //!
-//! Add/remove are idempotent toggles; listing is paginated and fully
-//! enriched. Every `ItemResponse` across the API also carries the
-//! `favorited` flag (batch-populated by the shared enrichment path).
+//! Add/remove are idempotent toggles; listing is paginated and enriched.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -169,7 +167,6 @@ mod tests {
             assert_eq!(res.status(), StatusCode::NO_CONTENT);
         }
 
-        // Duplicate add is a no-op.
         let res = app
             .clone()
             .oneshot(
@@ -184,7 +181,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // Listing shows both, newest first (b was added after a).
         let res = app
             .clone()
             .oneshot(
@@ -341,8 +337,7 @@ mod tests {
             .expect("session")
             .user
             .id;
-        // Seed both rows below the service so the *listing* filter is what is
-        // under test.
+        // Seed both rows below the service so the listing filter is under test.
         for item in [&visible.id, &concealed.id] {
             mariner_core::models::favorite::add(
                 &db.pool,
@@ -356,8 +351,7 @@ mod tests {
 
         let app = router().with_state(state);
 
-        // The toggle refuses an item in an ungranted library (404, no
-        // existence leak).
+        // The toggle refuses an ungranted library's item with a 404, no leak.
         let res = app
             .clone()
             .oneshot(

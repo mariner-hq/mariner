@@ -1,8 +1,6 @@
-//! Settings service — runtime config management.
-//!
-//! One business capability: reading, applying, and resetting runtime settings
-//! through the [`ConfigStore`], with persistence in `app_settings`, the
-//! provenance answer (`source`), and the `settings.updated` event.
+//! Runtime settings management: read, apply and reset through the
+//! [`ConfigStore`], persisting overrides in `app_settings` and reporting
+//! provenance (`source`).
 
 use crate::config::{SettingDef, SettingKind, SettingSection, validate_setting};
 use crate::config_store::{ConfigStore, Source};
@@ -13,28 +11,22 @@ use serde_json::Value;
 use std::sync::Arc;
 use thiserror::Error;
 
-/// Errors from the settings service.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum SettingsError {
-    /// A repository error surfaced by the underlying query.
     #[error(transparent)]
     Repository(#[from] ModelError),
 
-    /// The dotted key is not in the editable-setting registry.
     #[error("unknown setting key: {0}")]
     InvalidSettingKey(String),
 
-    /// The value failed the setting's type/range validation.
     #[error("invalid value for {key}: {detail}")]
     InvalidValue { key: String, detail: String },
 
-    /// The single-writer handle was not attached.
     #[error("write actor is not configured")]
     WriteActorNotConfigured,
 }
 
-/// One editable setting as exposed to the settings UI.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditableSettingInfo {
     pub key: &'static str,
@@ -45,21 +37,18 @@ pub struct EditableSettingInfo {
     pub section: SettingSection,
 }
 
-/// One read-only setting displayed for context (never editable).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReadOnlySettingInfo {
     pub key: &'static str,
     pub value: Value,
 }
 
-/// The full settings snapshot: editable entries + read-only display values.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingsSnapshot {
     pub editable: Vec<EditableSettingInfo>,
     pub read_only: Vec<ReadOnlySettingInfo>,
 }
 
-/// Result of a successful set/reset — what the UI should display next.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingApplied {
     pub key: String,
@@ -68,7 +57,6 @@ pub struct SettingApplied {
     pub restart_required: bool,
 }
 
-/// Runtime settings management: read, apply, reset via the store.
 #[derive(Clone)]
 pub struct SettingsService {
     store: Arc<ConfigStore>,
@@ -85,13 +73,12 @@ impl SettingsService {
         }
     }
 
-    /// Attach the write actor. Called from the binary crate.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
     }
 
-    /// Attach the event bus so `settings.updated` reaches subscribers.
+    /// Needed so `settings.updated` reaches subscribers.
     pub fn with_events(mut self, events: crate::events::EventBus) -> Self {
         self.events = Some(events);
         self
@@ -103,16 +90,13 @@ impl SettingsService {
             .ok_or(SettingsError::WriteActorNotConfigured)
     }
 
-    /// The store backing this service.
     pub fn store(&self) -> &Arc<ConfigStore> {
         &self.store
     }
 
-    /// Full snapshot: every editable setting with provenance, plus the
-    /// read-only display values (bind/port, TLS, cache dirs, providers, and
-    /// the detected acceleration devices). The device scan is filesystem I/O
-    ///  so it runs via
-    /// `spawn_blocking`, mirroring `hardware::device_fingerprint`.
+    /// Every editable setting with provenance, plus read-only display values.
+    /// The device scan is blocking filesystem I/O, so it runs via
+    /// `spawn_blocking`.
     pub async fn get_all(&self) -> SettingsSnapshot {
         let editable = self
             .store
@@ -225,10 +209,8 @@ impl SettingsService {
             },
         ];
 
-        // The device scan (`read_dir` over /proc + /dev + sysfs) is blocking
-        // filesystem I/O — requires spawn_blocking in async handlers.
-        // The scan is cheap (sub-ms on real machines), but the rule is
-        // unconditional; the same pattern as `hardware::device_fingerprint`.
+        // `read_dir` over /proc, /dev and sysfs is blocking I/O; the rule is
+        // unconditional even though the scan is sub-ms on real machines.
         let devices = tokio::task::spawn_blocking(mariner_media::hardware::detect_devices)
             .await
             .unwrap_or_default();
@@ -243,8 +225,8 @@ impl SettingsService {
         }
     }
 
-    /// Apply a new value: persist the override, mutate the store, fire the
-    /// hot hook, publish `settings.updated`.
+    /// Persist the override, mutate the store, then publish
+    /// `settings.updated`.
     pub async fn set(&self, key: &str, value: Value) -> Result<SettingApplied, SettingsError> {
         let def = self.lookup(key)?;
         validate_setting(def, &value).map_err(|e| SettingsError::InvalidValue {
@@ -282,8 +264,8 @@ impl SettingsService {
         })
     }
 
-    /// Remove an override and restore the file/env/default value. Idempotent —
-    /// resetting a key with no override is a no-op, not an error.
+    /// Restores the file/env/default value. Idempotent: resetting a key with
+    /// no override is a no-op, not an error.
     pub async fn reset(&self, key: &str) -> Result<SettingApplied, SettingsError> {
         let def = self.lookup(key)?;
         app_setting::delete(self.wa()?, key).await?;
@@ -305,9 +287,8 @@ impl SettingsService {
         })
     }
 
-    /// The value to publish on the `settings.updated` event. Secret settings
-    /// are write-only: their raw value must never reach the shared bus (SSE,
-    /// webhooks, activity feed), so only a redacted marker is published.
+    /// Secret settings are write-only: their raw value must never reach the
+    /// shared bus (SSE, webhooks, activity feed), so only `Null` is published.
     fn redacted_value(def: &SettingDef, value: &Value) -> Value {
         if def.kind.is_secret() {
             Value::Null
@@ -316,7 +297,7 @@ impl SettingsService {
         }
     }
 
-    /// Look up a setting def by key — 422 for unknown keys.
+    /// Unknown keys are a 422 at the API boundary.
     fn lookup(&self, key: &str) -> Result<&'static SettingDef, SettingsError> {
         crate::config::find_setting_def(key)
             .ok_or_else(|| SettingsError::InvalidSettingKey(key.to_owned()))

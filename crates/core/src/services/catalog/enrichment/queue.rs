@@ -2,12 +2,8 @@
 
 use super::*;
 
-/// A simple rate-limiting queue that serialises enrichment calls.
-///
-/// Uses a `tokio::sync::Semaphore` to limit concurrent executions.
-/// Default concurrency is 1 (fully serial) — safe for not hammering
-/// any single provider. Bump via `new(n)` when confidence in correctness
-/// is established.
+/// A rate-limiting queue that serializes enrichment calls with a semaphore.
+/// Default concurrency is 1; raise it only when providers tolerate it.
 pub struct EnrichmentQueue {
     semaphore: tokio::sync::Semaphore,
 }
@@ -34,7 +30,3 @@ impl EnrichmentQueue {
         f().await
     }
 }
-
-// ---------------------------------------------------------------------------
-// Background worker pool
-// ---------------------------------------------------------------------------

@@ -1,8 +1,6 @@
-//! Shared query-parameter and pagination helpers for item-returning routes.
-//!
-//! Extracted from `libraries.rs` when collections, favorites, shows, seasons,
-//! artists, and albums all needed the same offset/limit contract — importing
-//! pagination from `libraries` made the dependency direction wrong.
+//! Shared query-parameter and pagination helpers for item-returning routes —
+//! one offset/limit contract for collections, favorites, shows, seasons,
+//! artists, and albums.
 
 use serde::Deserialize;
 

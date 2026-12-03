@@ -1,9 +1,5 @@
-//! Music service — artist/album/track browsing.
-//!
-//! One business capability: the music browse path (artists → albums →
-//! tracks). Tracks are ordinary `media_items` with `album_id` set; artists
-//! and albums are populated by the enrichment pipeline. Listing surfaces
-//! enrich through the same batch path as every other item-returning endpoint.
+//! Music service — artist/album/track browsing. Tracks are ordinary
+//! `media_items` with `album_id` set; artists and albums come from enrichment.
 
 use crate::parental::ContentRestriction;
 use crate::services::ServiceError;
@@ -17,32 +13,23 @@ use sqlx::SqlitePool;
 /// An artist paired with its album count.
 #[derive(Debug, Clone)]
 pub struct ArtistWithCount {
-    /// The artist row.
     pub artist: Artist,
-    /// Number of albums by the artist.
     pub album_count: i64,
 }
 
-/// Music capability: artist/album listings and track browsing.
 #[derive(Clone)]
 pub struct MusicService {
     pool: SqlitePool,
 }
 
 impl MusicService {
-    /// Create a music service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
-    /// List the artists the viewer may see, ordered by name, each with the
-    /// count of its albums that have at least one track the viewer may see.
-    ///
-    /// `restriction` excludes restricted tracks at the query layer (a no-op
-    /// for music, which has no ratings). `allowed` restricts to the viewer's
-    /// granted libraries — `None` (admins) is unrestricted. An
-    /// artist with no visible track is omitted entirely rather than shown
-    /// with a zero album count.
+    /// Artists ordered by name, each with the count of its albums that have at
+    /// least one visible track. `allowed` `None` is unrestricted (admins); an
+    /// artist with no visible track is omitted rather than shown with a zero count.
     pub async fn list_artists(
         &self,
         restriction: Option<&ContentRestriction>,
@@ -62,15 +49,9 @@ impl MusicService {
             .collect())
     }
 
-    /// Fetch an artist with the albums the viewer may see, ordered by year
-    /// then title.
-    ///
-    /// `restriction` excludes restricted tracks at the query layer (a no-op
-    /// for music, which has no ratings). `allowed` restricts to the viewer's
-    /// granted libraries — `None` (admins) is unrestricted.
-    ///
-    /// Returns `ModelError::ArtistNotFound` for a nonexistent artist, and the
-    /// same error for an artist with no visible track.
+    /// Fetch an artist with the albums the viewer may see, ordered by year then
+    /// title. A nonexistent artist and an artist with no visible track both yield
+    /// `ArtistNotFound` (no existence leak).
     pub async fn get_artist(
         &self,
         id: ArtistId,
@@ -83,14 +64,9 @@ impl MusicService {
         Ok((artist, albums))
     }
 
-    /// List every track by an artist (across albums), paginated and fully
-    /// enriched, ordered by album title then track number. `restriction`
-    /// excludes restricted items at the query layer (a no-op for music, which
-    /// has no ratings). `allowed` restricts to the viewer's granted libraries
-    ///  — `None` (admins) is unrestricted.
-    ///
-    /// Returns `ModelError::ArtistNotFound` for a nonexistent artist, and the
-    /// same error for an artist with no visible track.
+    /// Every track by an artist across albums, paginated and enriched, ordered by
+    /// album title then track number. A nonexistent artist and an artist with no
+    /// visible track both yield `ArtistNotFound`.
     pub async fn list_artist_items(
         &self,
         artist_id: ArtistId,
@@ -125,14 +101,8 @@ impl MusicService {
         })
     }
 
-    /// Fetch an album with its artist, scoped to the viewer.
-    ///
-    /// `restriction` excludes restricted tracks at the query layer (a no-op
-    /// for music, which has no ratings). `allowed` restricts to the viewer's
-    /// granted libraries — `None` (admins) is unrestricted.
-    ///
-    /// Returns `ModelError::AlbumNotFound` for a nonexistent album, and the
-    /// same error for an album with no visible track.
+    /// Fetch an album with its artist, scoped to the viewer. A nonexistent album
+    /// and an album with no visible track both yield `AlbumNotFound`.
     pub async fn get_album(
         &self,
         id: AlbumId,
@@ -146,13 +116,9 @@ impl MusicService {
         Ok((album, artist))
     }
 
-    /// List an album's tracks, paginated and fully enriched, ordered by track
-    /// number. `restriction` excludes restricted items at the query layer (a
-    /// no-op for music, which has no ratings). `allowed` restricts to the
-    /// viewer's granted libraries — `None` (admins) is unrestricted.
-    ///
-    /// Returns `ModelError::AlbumNotFound` for a nonexistent album, and the
-    /// same error for an album with no visible track.
+    /// An album's tracks, paginated and enriched, ordered by track number. A
+    /// nonexistent album and an album with no visible track both yield
+    /// `AlbumNotFound`.
     pub async fn list_album_items(
         &self,
         album_id: AlbumId,
@@ -195,8 +161,7 @@ mod tests {
     use mariner_db::models::LibraryType;
     use mariner_db::models::error::ModelError;
 
-    /// Seed a music library with one artist → one album → one track, and
-    /// return their ids.
+    /// One artist → one album → one track, returning their ids.
     async fn seed_music(db: &test_support::TestDb) -> (LibraryId, ArtistId, AlbumId) {
         let t = test_support::now_secs();
         let library = test_support::seed_library(&db.handle, "Music", LibraryType::Music, "").await;
@@ -236,8 +201,8 @@ mod tests {
         let (_library, artist_id, _album_id) = seed_music(&db).await;
         let service = MusicService::new(db.pool.clone());
 
-        // A standard viewer granted nothing: the artist does not exist, so the
-        // items listing is a 404 rather than an empty 200.
+        // Granted nothing: the artist does not exist, so the items listing is a
+        // 404 rather than an empty 200.
         let no_grants: [LibraryId; 0] = [];
         let err = service
             .list_artist_items(artist_id, 0, 20, None, None, Some(&no_grants))

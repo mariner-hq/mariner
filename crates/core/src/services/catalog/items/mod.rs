@@ -1,5 +1,4 @@
-//! Item-centric services: single-item detail, listing/browse, search,
-//! technical info, and metadata overrides.
+//! Item-centric services: detail, browse, search, technical info, and overrides.
 
 pub mod browse;
 pub mod item;

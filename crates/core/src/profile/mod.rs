@@ -3,12 +3,12 @@
 pub use mariner_db::profile::parse_stored_kind;
 pub use mariner_types::{ProfileError, ProfileKind};
 
-/// Maximum display-name length (characters). Bounds the value embedded in
-/// every account listing (`/auth/me`, admin user list) and the shell capsule.
+/// Maximum display-name length (characters). Bounds the value embedded in every
+/// account listing (`/auth/me`, admin user list) and the shell capsule.
 pub const MAX_DISPLAY_NAME_LENGTH: usize = 64;
 
-/// Validate a viewer display name — length-bounded so an unbounded value can
-/// never amplify every listing it appears in.
+/// Length-bounded so an unbounded value cannot amplify every listing it
+/// appears in.
 pub fn validate_display_name(name: &str) -> Result<(), ProfileError> {
     if name.chars().count() > MAX_DISPLAY_NAME_LENGTH {
         return Err(ProfileError::InvalidDisplayName(format!(
@@ -18,10 +18,9 @@ pub fn validate_display_name(name: &str) -> Result<(), ProfileError> {
     Ok(())
 }
 
-/// Validate a built-in avatar key: the file stem of an asset served under
-/// `web/public/avatars/` (`12`, `12-1`). The shape guard rejects anything that
-/// could escape the avatar directory, so an unknown-but-well-formed key is the
-/// only value that reaches the frontend, which falls back to initials.
+/// The file stem of an asset under `web/public/avatars/` (`12`, `12-1`). The
+/// shape guard rejects anything that could escape the avatar directory; an
+/// unknown but well-formed key falls back to initials in the frontend.
 pub fn validate_avatar_key(key: &str) -> Result<(), ProfileError> {
     if valid_avatar_key(key) {
         Ok(())

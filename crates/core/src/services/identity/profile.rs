@@ -14,7 +14,6 @@ use serde_json::Value;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
-/// A preference's effective value, its definition, and where the value came from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreferenceValue {
     pub def: &'static PreferenceDef,
@@ -22,7 +21,6 @@ pub struct PreferenceValue {
     pub source: PreferenceSource,
 }
 
-/// The result of setting or resetting a preference.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreferenceApplied {
     pub key: String,
@@ -30,7 +28,6 @@ pub struct PreferenceApplied {
     pub source: PreferenceSource,
 }
 
-/// Manages viewer profiles and their preferences.
 #[derive(Debug, Clone)]
 pub struct ProfileService {
     pool: SqlitePool,
@@ -38,7 +35,6 @@ pub struct ProfileService {
 }
 
 impl ProfileService {
-    /// Create a profile service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -46,7 +42,6 @@ impl ProfileService {
         }
     }
 
-    /// Attach a WriteActor handle. Called from `main.rs`.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
@@ -58,12 +53,10 @@ impl ProfileService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// The profile owned by an account.
     pub async fn find_for_user(&self, user_id: UserId) -> Result<profile::Profile, ServiceError> {
         Ok(profile::find_by_user_id(&self.pool, user_id).await?)
     }
 
-    /// A profile by id, scoped to its owner.
     pub async fn find_by_id_for_user(
         &self,
         id: ProfileId,
@@ -72,10 +65,8 @@ impl ProfileService {
         Ok(profile::find_by_id_for_user(&self.pool, id, user_id).await?)
     }
 
-    /// Ensure an account has its profile, creating a standard one if missing.
-    ///
-    /// Accounts are normally born with a profile through the atomic
-    /// account-creation path; this is the repair path for a profile-less row.
+    /// Repair path for a profile-less account; normal accounts are born with a
+    /// profile through the atomic creation path.
     pub async fn ensure_default_for_user(
         &self,
         user_id: UserId,
@@ -104,7 +95,8 @@ impl ProfileService {
         }
     }
 
-    /// Update the owner-writable fields of a profile.
+    /// Owner-writable fields only; `kind` and the content ceiling are
+    /// admin-only.
     pub async fn update_own_profile(
         &self,
         profile_id: ProfileId,
@@ -131,7 +123,6 @@ impl ProfileService {
         .await?)
     }
 
-    /// Full-replace the admin-controlled fields of a profile.
     pub async fn update_admin(
         &self,
         profile_id: ProfileId,
@@ -170,7 +161,6 @@ impl ProfileService {
         .await?)
     }
 
-    /// Every registered preference with its effective value and source.
     pub async fn preferences(
         &self,
         profile_id: ProfileId,
@@ -202,7 +192,6 @@ impl ProfileService {
             .collect())
     }
 
-    /// Persist a preference, validating it against its registry definition.
     pub async fn set_preference(
         &self,
         profile_id: ProfileId,
@@ -225,7 +214,6 @@ impl ProfileService {
         })
     }
 
-    /// Remove a preference, restoring its registry default. Idempotent.
     pub async fn reset_preference(
         &self,
         profile_id: ProfileId,
@@ -276,7 +264,6 @@ mod tests {
         let (db, svc) = service().await;
         let user = test_support::seed_user(&db.handle, "orphan", false).await;
 
-        // Simulate the repair path: an account that lost its profile.
         db.handle
             .delete(
                 mariner_db::write_actor::WritePriority::High,
@@ -295,7 +282,6 @@ mod tests {
         assert_eq!(repaired.display_name, "Repaired");
         assert_eq!(repaired.max_content_rating, None);
 
-        // A second repair is a no-op — the row is not duplicated.
         let again = svc
             .ensure_default_for_user(user.id.clone(), "Elsewhere")
             .await
@@ -427,8 +413,7 @@ mod tests {
         let user = test_support::seed_user(&db.handle, "owner", false).await;
         let profile = svc.find_for_user(user.id).await.expect("profile");
 
-        // Ships off on every account, and is still returned by the service so
-        // the client can read it (the UI layer hides it from settings).
+        // Hidden by the settings UI but still returned so the client can read it.
         let before = svc
             .preferences(profile.id.clone())
             .await

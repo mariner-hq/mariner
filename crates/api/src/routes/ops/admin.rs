@@ -1,9 +1,6 @@
 //! Admin aggregate endpoints — duplicates, media health, the manual
-//! metadata-resolve flow (health page's needs-review / missing-metadata fix),
-//! and the active-playback-session inspector.
-//!
-//! Everything here is computed from real state on demand; nothing is stored
-//! or fabricated.
+//! metadata-resolve flow, and the active-playback-session inspector. Everything
+//! is computed from real state on demand; nothing is stored or fabricated.
 
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
@@ -348,8 +345,7 @@ async fn get_health(
 
     let health = state.system_service.media_health().await?;
 
-    // True bucket totals — the capped row lists feed the UI but the counts
-    // must reflect every row, not just the first 50.
+    // True totals: the row lists are capped at 50, the counts are not.
     let missing = HealthGroupResponse::new(
         health.missing_total,
         health
@@ -569,9 +565,8 @@ async fn search_metadata(
             },
         ));
     }
-    // Cap the query length before it reaches the provider gateway — an
-    // unbounded admin input must not become an unbounded provider request or
-    // log line (M14).
+    // Cap the query length before it reaches the provider gateway: unbounded admin
+    // input must not become an unbounded provider request or log line.
     let query = mariner_core::util::truncate_chars(&req.query, 200);
     let candidates = service
         .search_provider_for_item(ItemId::parse_str(&item_id)?, &req.provider, query)
@@ -680,7 +675,7 @@ async fn search_show_metadata(
             },
         ));
     }
-    // Cap the query length before it reaches the provider gateway (M14).
+    // Cap the query length before it reaches the provider gateway.
     let query = mariner_core::util::truncate_chars(&req.query, 200);
     let candidates = service
         .search_provider_for_show(ShowId::parse_str(&show_id)?, &req.provider, query)
@@ -746,8 +741,7 @@ async fn apply_show_metadata(
         .apply_provider_metadata_for_show(show_id.clone(), &req.provider, &req.provider_id)
         .await
         .map_err(|e| ApiError::from(ServiceError::from(e)))?;
-    // Report what the show still needs after the apply — the admin's old
-    // "204 but still unresolved" loop closed in one round trip.
+    // Report the remaining gaps so "204 but still unresolved" closes in one round trip.
     let gaps = service
         .show_remaining_gaps(&show_id)
         .await
@@ -846,7 +840,6 @@ mod tests {
         assert_eq!(body[0]["group_key"], "identity:tmdb:603");
         assert_eq!(body[0]["reason"], "identity");
 
-        // Resolve with acknowledge.
         let res = app
             .clone()
             .oneshot(
@@ -893,7 +886,6 @@ mod tests {
             .unwrap();
         assert_eq!(body_json(res).await.as_array().unwrap().len(), 1);
 
-        // Undo restores it to the queue.
         let res = app
             .clone()
             .oneshot(
@@ -980,7 +972,6 @@ mod tests {
                 .is_ok()
         );
 
-        // An empty remove is rejected.
         let res = app
             .clone()
             .oneshot(post(
@@ -990,7 +981,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-        // A real member is deleted (DB rows only).
         let res = app
             .clone()
             .oneshot(post(format!(
@@ -1006,8 +996,7 @@ mod tests {
             "the member's DB row is gone"
         );
 
-        // The resolution was persisted in the same savepoint, so the group is
-        // no longer detected.
+        // The resolution was persisted in the same savepoint, so the group is gone.
         let res = app
             .clone()
             .oneshot(
@@ -1135,8 +1124,7 @@ mod tests {
         )
         .await
         .expect("insert show");
-        // A season with no `name` — the show-level predicate rolls this up so
-        // the admin manages TV enrichment at the show (not season) level.
+        // A season with no `name` rolls up to its show — TV is managed at show level.
         mariner_core::test_support::insert_tv_season(
             &handle,
             &NewTvSeason {
@@ -1172,13 +1160,10 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
 
-        // The standalone `seasons` bucket is gone — the response DTO only has
-        // `items` and `shows`.
         assert!(
             body["missing_metadata"].get("seasons").is_none(),
             "health response must not include a seasons bucket"
         );
-        // An incomplete season rolls its show into the shows bucket.
         assert_eq!(body["missing_metadata"]["shows"]["count"], 1);
         assert_eq!(
             body["missing_metadata"]["shows"]["items"][0]["title"],
@@ -1225,10 +1210,8 @@ mod tests {
         .await
         .expect("insert season");
 
-        // Three episodes in the same show: two with a plain fallback row
-        // (provider='fallback', needs_review=0 — the failed-enrichment shape)
-        // and one flagged needs_review (the ambiguous-match shape). The
-        // buckets are mutually exclusive, so each flags the show once.
+        // Two plain fallback episodes plus one needs_review episode; the buckets
+        // are mutually exclusive, so each flags the show once.
         for i in 0..3 {
             let ep = mariner_core::models::media_item::insert(
                 &handle,
@@ -1253,7 +1236,6 @@ mod tests {
             )
             .await;
             if i < 2 {
-                // Plain fallback (failed enrichment): provider='fallback'.
                 db.handle
                     .update(
                         WritePriority::Low,
@@ -1266,7 +1248,6 @@ mod tests {
                     .await
                     .expect("mark episode fallback");
             } else {
-                // Ambiguous match: flagged for review (canonical bucket).
                 db.handle
                     .update(
                         WritePriority::Low,
@@ -1303,10 +1284,8 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
 
-        // 3 flagged episodes (2 fallback + 1 review) roll into exactly ONE
-        // show row per bucket — and the review-flagged episode is NOT
-        // double-counted in the fallback bucket (buckets are mutually
-        // exclusive; needs-review is canonical).
+        // 3 flagged episodes roll into exactly one show row per bucket; the
+        // review-flagged episode is not double-counted in fallback.
         assert_eq!(
             body["needs_review"]["shows"]["count"], 1,
             "all needs-review episodes roll into one show"
@@ -1348,8 +1327,7 @@ mod tests {
             "/media/movies/stuck.mkv",
         )
         .await;
-        // Write a filename-title fallback row (provider = 'fallback') via the
-        // WriteActor — never raw INSERT in route tests (CI Write-SQL gate).
+        // Write the fallback row through the WriteActor — never a raw INSERT here.
         mariner_core::test_support::seed_media_metadata(&db.handle, &item.id, "Stuck (2010)").await;
         db.handle
             .update(
@@ -1462,8 +1440,7 @@ mod tests {
         use std::sync::Arc;
 
         let db = mariner_core::test_support::test_db().await;
-        // movie → stub (default), tv → stub-stub; the defaults map must carry
-        // the FIRST configured provider per type.
+        // The defaults map must carry the FIRST configured provider per type.
         let stub = Arc::new(StubProvider::new());
         let gateway = Gateway::new()
             .with_match_providers(LibraryType::Movie, vec![stub.clone()])
@@ -1570,7 +1547,6 @@ mod tests {
         let token = state.auth_service.create_session(admin.id).await.unwrap();
         let app = router().with_state(state);
 
-        // Search returns stub candidates for the show.
         let res = app
             .clone()
             .oneshot(
@@ -1593,8 +1569,7 @@ mod tests {
             "search should return at least one candidate"
         );
 
-        // Apply persists the chosen provider entry to the whole show and
-        // reports the remaining gaps (A3b) — 200 with a body, not a bare 204.
+        // Apply persists the entry to the whole show and returns the remaining gaps.
         let res = app
             .oneshot(
                 Request::builder()
@@ -1627,8 +1602,6 @@ mod tests {
         assert_eq!(updated.provider.as_deref(), Some("stub"));
         assert_eq!(updated.provider_id.as_deref(), Some("stub-tv-full"));
     }
-
-    // ---- trickplay generate pass (admin action) ----
 
     #[tokio::test]
     async fn generate_trickplay_requires_admin() {
@@ -1706,8 +1679,7 @@ mod tests {
         .await
         .expect("store probe result");
 
-        // A no-op runner — the pass only enqueues; generation happens on the
-        // worker pool in the background.
+        // The pass only enqueues; generation happens on the worker pool.
         struct NoopRunner;
         #[async_trait::async_trait]
         impl TrickplayRunner for NoopRunner {
@@ -1782,9 +1754,8 @@ mod tests {
             mariner_core::test_support::seed_library(&handle, "TV", LibraryType::Tv, "/media/tv")
                 .await;
 
-        // Movie items across the three buckets: needs-review (ambiguous
-        // fallback shape), fallback-only, and never-enriched (no row). A
-        // fourth item with real metadata must stay out of the list.
+        // Movie items across the three buckets (needs-review, fallback-only, no
+        // row); a fourth with real metadata must stay out.
         let ambiguous = mariner_core::test_support::seed_media_item(
             &handle,
             &movies.id,
@@ -1837,9 +1808,8 @@ mod tests {
         .await;
         mariner_core::test_support::seed_media_metadata(&handle, &healthy.id, "Healthy").await;
 
-        // TV: one flagged show (no poster), one healthy show (poster set), and
-        // two standalone extras — one under the Example Title folder (attributed
-        // badge), one under a folder matching no show (orphan info line).
+        // TV: one flagged show, one healthy show, and two standalone extras — one
+        // under the show's folder, one under a folder matching no show (orphan).
         let t = mariner_core::test_support::now_secs();
         mariner_core::test_support::insert_tv_show(
             &handle,
@@ -1910,7 +1880,6 @@ mod tests {
         let token = state.auth_service.create_session(admin.id).await.unwrap();
         let app = router().with_state(state);
 
-        // Movies: 3 flagged items across the three buckets, real pagination.
         let page1 = {
             let res = app
                 .clone()
@@ -1972,7 +1941,6 @@ mod tests {
             !seen_ids.contains(&healthy.id.to_string().as_str()),
             "a real metadata row keeps the item out of needs-review"
         );
-        // Each row carries its bucket reason.
         let buckets: Vec<&str> = page1["items"]
             .as_array()
             .unwrap()
@@ -1984,8 +1952,7 @@ mod tests {
         assert!(buckets.contains(&"fallback"));
         assert!(buckets.contains(&"missing"));
 
-        // TV: the flagged show rolls up, extras attribute to its folder, and
-        // the folder-less file is an info-only orphan. Healthy show absent.
+        // TV: the flagged show rolls up, extras attribute to its folder, the rest orphan.
         let res = app
             .clone()
             .oneshot(
@@ -2014,7 +1981,6 @@ mod tests {
             "the flagged show's reason line is folded"
         );
 
-        // Validation: an unknown column type is rejected.
         let res = app
             .clone()
             .oneshot(

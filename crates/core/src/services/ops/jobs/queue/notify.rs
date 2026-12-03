@@ -1,8 +1,5 @@
-//! Construction of the admin `job.updated` payload.
-//!
-//! The event is an invalidation hint, deliberately payload-minimal: catalog
-//! kind and numeric state only — never a subject title/path or owner identity.
-//! The job row remains the source of truth.
+//! Builds the admin `job.updated` payload: catalog kind and numeric state only,
+//! never a subject title/path or owner identity. The job row is the truth.
 
 use crate::events::{JobProgressSnapshot, JobUpdated};
 use mariner_db::models::job::Job as JobRow;

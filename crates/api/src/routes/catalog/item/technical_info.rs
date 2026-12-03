@@ -1,7 +1,5 @@
-//! Technical-info endpoint — an item's probed container/codec data
-//! plus audio and subtitle tracks.
-//!
-//! Populated by the enrichment pipeline's probe phase; absent (not yet
+//! Technical-info endpoint: an item's probed container/codec data plus audio and
+//! subtitle tracks. Populated by the enrichment probe phase; absent (not yet
 //! probed) is a normal state, not an error.
 
 use crate::error::ApiError;
@@ -14,7 +12,7 @@ use mariner_core::ItemId;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{ProbeService, TechnicalInfoService};
 
-// Used in #[utoipa::path] — not referenced in non-macro Rust code.
+// Only referenced by the `#[utoipa::path]` macro, not by Rust code.
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
 

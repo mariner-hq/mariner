@@ -1,7 +1,5 @@
-//! Admin endpoints for the on-demand job queue.
-//!
-//! Read + operate only: the queue is fed by feature services (downloads, …),
-//! never by a client. Every route is admin-only.
+//! Admin endpoints for the on-demand job queue. Read + operate only: the queue is
+//! fed by feature services, never by a client, and every route is admin-only.
 
 use crate::error::{ApiError, ErrorBody};
 use crate::middleware::{AuthUser, require_admin};

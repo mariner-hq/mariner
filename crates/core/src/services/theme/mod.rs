@@ -1,9 +1,6 @@
-//! Theme packages: declarative token and layout manifests.
-//!
-//! A theme is one declarative manifest: CSS token values plus a closed set of
-//! layout roles. Built-ins are embedded from `themes/*.json`, so the binary
-//! has no runtime file dependency; uploaded packages will use the same
-//! registry when persistence lands.
+//! Theme packages: declarative token and layout manifests. Built-ins are
+//! embedded from `themes/*.json`, so the binary has no runtime file dependency;
+//! uploaded packages use the same registry once persisted.
 
 mod boot;
 mod error;
@@ -471,9 +468,8 @@ mod tests {
         let registry = ThemeRegistry::try_builtin().expect("built-ins parse");
         let first = registry.resolve(Some("vaporwave")).expect("resolves");
         let second = registry.resolve(Some("vaporwave")).expect("resolves");
-        // A hit is an `Arc::clone` of the build-time resolution: same tokens,
-        // same allocation — nothing is re-merged or deep-cloned on the read
-        // path.
+        // A hit is an `Arc::clone` of the build-time resolution — nothing is
+        // re-merged or deep-cloned on the read path.
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(
             first.tokens.get("color-scheme").map(String::as_str),
@@ -532,7 +528,6 @@ mod tests {
         assert!(after.contains("\"id\":\"custom\""));
         assert!(!after.contains("\"id\":\"mariner-dark\""));
 
-        // Every persona/package combination fits inside the documented bound.
         let kinds = [
             ProfileKind::Standard,
             ProfileKind::Kid,
@@ -547,8 +542,7 @@ mod tests {
         let (len, limit) = service.script_cache_usage().await;
         assert!(len <= limit, "{len} cached scripts exceeds bound {limit}");
 
-        // The kill switch is a mutation too: the cached script must not leak
-        // across it.
+        // The kill switch is a mutation too: the cached script must not leak across it.
         service
             .set_engine_enabled(false)
             .await
@@ -559,8 +553,8 @@ mod tests {
         assert!(disabled.contains("\"id\":\"mariner-dark\""));
         assert!(disabled.contains("window.__MARINER_THEME_ENGINE__=false"));
 
-        // The timeout fallback is the embedded default with the engine on,
-        // rendered once and reused.
+        // The fallback is the embedded default with the engine on, rendered once
+        // and reused.
         let fallback = service.fallback_boot_script().expect("fallback");
         assert!(fallback.contains("\"id\":\"mariner-dark\""));
         assert!(fallback.contains("window.__MARINER_THEME_ENGINE__=true"));

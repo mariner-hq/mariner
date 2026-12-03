@@ -1,32 +1,9 @@
 //! Direct-play, remux (Direct Stream), and transcode streaming endpoints.
 //!
-//! `GET /api/v1/items/:id/stream` serves media file bytes with full HTTP
-//! `Range` (RFC 7233) support for direct play, plus optional software
-//! transcoding when the client sends a target profile the source can't
-//! satisfy directly. Between the two sits the remux path: when the source's
-//! codecs are browser-playable but its container isn't (e.g. h264/aac in
-//! matroska), the file is stream-copied (`-c copy`) into a cached fMP4 — no
-//! re-encode — and served through the same Range machinery.
-//!
-//! # Query parameters
-//!
-//! All optional. When absent, the handler direct-plays.
-//! When present, they activate the capability-decision layer:
-//!
-//! - `container` — target container, e.g. "mp4"
-//! - `video_codec` — target video codec, e.g. "h264"
-//! - `audio_codec` — target audio codec, e.g. "aac"
-//! - `start_seconds` — remux only: the playhead to anchor the remux at
-//!   (resume / far-seek, WI-5 v2). The job fast-seeks there, so playback
-//!   starts at the target with no catch-up block; the cache key includes it.
-//!
-//! HEAD is supported for content-length probes. For the remux path it also
-//! reports the serving state the player polls: a growing job responds without
-//! Content-Length (`Accept-Ranges: none`); a finalized fMP4 responds with the
-//! real Content-Length (`Accept-Ranges: bytes`). A GET on a growing job
-//! streams the partial file as a chunked 200 — the stream-then-finalize
-//! contract (WI-5 v2): the same URL flips to Range serving the moment the
-//! job's `.done` marker appears.
+//! `GET /api/v1/items/:id/stream` serves media with HTTP `Range` support,
+//! transcoding or remuxing (`-c copy` into a cached fMP4) only when the
+//! client's target profile needs it. HEAD reports the content length and,
+//! for remux, whether the job is still growing.
 
 use crate::routes::content_disposition;
 use axum::Router;
@@ -53,7 +30,7 @@ use crate::middleware::AuthUser;
 /// Response header that tells the player's remux finalize poll a transcode
 /// FALLBACK was served — protocol-identical to a growing remux (chunked 200,
 /// `Accept-Ranges: none`), but never finalizing. The poll stops and re-enables
-/// seeking on this signal instead of waiting forever (M3).
+/// seeking on this signal instead of waiting forever.
 pub(crate) const SERVE_MODE_HEADER: &str = "x-mariner-serve-mode";
 
 /// Register the streaming routes under `/api/v1`.
@@ -70,9 +47,9 @@ pub struct TranscodeQuery {
     container: Option<String>,
     video_codec: Option<String>,
     audio_codec: Option<String>,
-    /// Remux-only (WI-5 v2): the playhead to anchor the remux at — the job
-    /// fast-seeks there so playback starts at the resume/far-seek target.
-    /// Ignored for direct play and transcode.
+    /// Remux-only: the playhead to anchor the remux at — the job fast-seeks
+    /// there so playback starts at the resume/far-seek target. Ignored for
+    /// direct play and transcode.
     start_seconds: Option<f64>,
 }
 
@@ -116,9 +93,8 @@ impl TranscodeQuery {
     ),
     tag = "streaming"
 )]
-// Axum extractor parameters — the framework calls this exact signature; a
-// params struct would need manual `FromRequestParts` plumbing for no caller
-// benefit.
+// Axum calls this exact signature; a params struct would need manual
+// `FromRequestParts` plumbing for no caller benefit.
 #[allow(clippy::too_many_arguments)]
 pub async fn stream_item(
     State(stream): State<StreamService>,
@@ -148,12 +124,9 @@ pub async fn stream_item(
         )
         .await?;
 
-    // Create the playback session and publish the stream event only for GET
-    // (HEAD is a probe). The row is minted with the anchor when the request
-    // carries one (resume/far-seek); a plain GET mints at 0 and the player's
-    // 10 s position saves keep it fresh. `PlaybackService::start_session`
-    // dedups repeated GETs within a short window (sonic M7: a seek must not
-    // re-serialize a write through the WriteActor or re-publish StreamStarted).
+    // Only GET creates the session and publishes the event (HEAD is a probe).
+    // `start_session` dedups repeated GETs within a short window, so a seek
+    // never re-serializes a WriteActor write or re-publishes StreamStarted.
     if method == Method::GET {
         let position_seconds = query
             .start_seconds
@@ -197,21 +170,17 @@ pub async fn stream_item(
 /// Serve already-resolved media bytes — shared by the authenticated stream
 /// route and the guest share stream route.
 ///
-/// The DECISION (direct play / remux / transcode, growing vs complete, probe
-/// vs build, failure fallbacks) lives in the core service
-///  this function only maps the
-/// returned [`MediaServePlan`] to HTTP — headers, Range responses, and body
-/// streaming (the transport mechanics, which the core layer rules keep out of
-/// `core` —).
+/// The decision (direct play / remux / transcode, growing vs complete, probe vs
+/// build, failure fallbacks) lives in the core service; this function only maps
+/// the returned [`MediaServePlan`] to HTTP — headers, Range responses, and body
+/// streaming, the transport mechanics core deliberately leaves out.
 ///
 /// The caller is responsible for authorizing access to `item_id` *before*
 /// calling this: the authenticated route enforces parental restrictions via
 /// `resolve_metadata`'s restriction, the guest route scope-checks the share
 /// token first. No playback session or `StreamStarted` event is created here
 /// — the authenticated route owns those (guests never create playback state).
-// Axum extractor parameters — a params struct would need manual
-// `FromRequestParts` plumbing for no caller benefit (acknowledges the
-// ergonomics wart and accepts it here; same as `stream_item`).
+// Same extractor rationale as `stream_item`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve_media(
     transcode: &TranscodeService,
@@ -234,8 +203,8 @@ pub(crate) async fn serve_media(
         }
     };
     let file_size = file_meta.len();
-    // The remux cache key encodes the source identity; a file modified in
-    // place (same size, new content) would otherwise reuse a stale remux.
+    // The remux cache key includes mtime, so an in-place edit cannot reuse a
+    // stale remux.
     let mtime_secs = file_meta
         .modified()
         .ok()
@@ -246,11 +215,8 @@ pub(crate) async fn serve_media(
     let start_seconds = query.start_seconds;
     let profile = query.into_profile();
 
-    // The remux-only anchor (WI-5 v2) — input validation is the handler's job
-    //  a non-finite/negative value is a client error, a huge value
-    // is clamped so ffmpeg's `-ss` stays sane (same policy as the HLS route).
-    // Only requests carrying a profile can reach the remux path, so only they
-    // are validated; a profile-less request ignores the parameter.
+    // Only profiled requests reach the remux path, so only they validate the
+    // anchor: negative/non-finite is a client error, huge is clamped for `-ss`.
     const MAX_REMUX_START_SECONDS: f64 = 10.0 * 365.25 * 24.0 * 3600.0;
     let start_seconds = match start_seconds {
         Some(s) if s.is_finite() && s >= 0.0 => s.min(MAX_REMUX_START_SECONDS),
@@ -262,10 +228,8 @@ pub(crate) async fn serve_media(
         _ => 0.0,
     };
 
-    // The decision's probe input (unprobed / fetch failure → the decision
-    // falls back to direct play — the safe default). Threaded through
-    // `resolve_metadata` so the row is fetched once per request, not twice
-    // (sonic L8).
+    // Unprobed or failed fetches fall back to direct play; the row is threaded
+    // through `resolve_metadata` so it is fetched once per request.
     let tech_info = meta.tech_info.as_ref();
 
     let plan = StreamService::serving_plan(ServingRequest {
@@ -306,8 +270,7 @@ pub(crate) async fn serve_media(
             .await
         }
         MediaServePlan::RemuxComplete { path } => {
-            // Only reachable through the decision's remux path, which requires
-            // a profile — the content-type mapping needs it.
+            // The decision only picks remux when a profile exists.
             let Some(profile) = profile.as_ref() else {
                 return Err(ApiError::Internal(
                     "remux plan implies a profile (invariant broken)".into(),
@@ -348,10 +311,9 @@ pub(crate) async fn serve_media(
                     "remux plan implies a profile (invariant broken)".into(),
                 ));
             };
-            // A GET streams the growing file (chunked, no Range); a HEAD on
-            // an unbuilt target sends header-only (`Accept-Ranges: none` — the
-            // player's finalize poll). The decision never spawns on a probe,
-            // so `handle` is only present for a real GET.
+            // A GET streams the growing file chunked; a HEAD sends headers only
+            // (`Accept-Ranges: none`) so the player keeps polling. The decision
+            // never spawns on a probe, so `handle` exists only for a real GET.
             let body = match (method, handle) {
                 (Method::GET, Some(handle)) => Body::from_stream(handle.into_stream()),
                 _ => Body::empty(),
@@ -414,10 +376,10 @@ fn remux_filename(source_path: &str) -> String {
 ///
 /// Returns 200 with chunked transfer encoding. No Content-Length (output
 /// size is unknown). No Range support in v1. `start_seconds` fast-seeks the
-/// input so an anchored session (WI-5 v2 remux fallback) resumes at the
-/// playhead instead of from 0. The response carries
+/// input so an anchored session (remux fallback) resumes at the playhead
+/// instead of from 0. The response carries
 /// `X-Mariner-Serve-Mode: transcode` so the player's remux finalize poll can
-/// tell a real transcode fallback from a still-growing remux (M3).
+/// tell a real transcode fallback from a still-growing remux.
 async fn build_transcode_response(
     service: &TranscodeService,
     meta: &StreamMetadata,
@@ -504,8 +466,8 @@ async fn build_full_response(
     let body = if method == Method::HEAD {
         Body::empty()
     } else {
-        // 64 KiB chunks — the tokio-util default (8 KiB) would turn a 2 GB
-        // movie into ~262k read syscalls instead of ~32k.
+        // 64 KiB chunks: the tokio-util default (8 KiB) would turn a 2 GB movie
+        // into ~262k read syscalls instead of ~32k.
         let stream = ReaderStream::with_capacity(file, 64 * 1024);
         Body::from_stream(stream)
     };
@@ -806,15 +768,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        // Direct play: has Content-Length
         assert!(response.headers().get(header::CONTENT_LENGTH).is_some());
     }
 
     #[tokio::test]
     async fn compatible_profile_direct_plays() {
         let (app, item_id, token, _dir, _db) = test_app().await;
-        // Source is.mp4 with h264+aac (probe data not seeded, so this tests
-        // the "no probe data → direct play" fallback).
+        // No probe data is seeded, so this exercises the direct-play fallback.
         let response = app
             .oneshot(
                 Request::builder()
@@ -827,13 +787,8 @@ mod tests {
             )
             .await
             .unwrap();
-        // No probe data → direct play (safe fallback)
         assert_eq!(response.status(), StatusCode::OK);
     }
-
-    // ------------------------------------------------------------------
-    // Remux (Direct Stream) —
-    // ------------------------------------------------------------------
 
     /// A remux runner that copies the source file to the target (no ffmpeg
     /// needed) — the route-level stand-in for the real subprocess.
@@ -984,9 +939,8 @@ mod tests {
         let content: Vec<u8> = (0..2048u32).map(|i| (i % 256) as u8).collect();
         let (state, item_id, token, _remux_dir, dir) = remux_test_state(&db, &content).await;
 
-        // Pre-seed the cache (file +.done marker) so the request is
-        // deterministically a finalized hit — the route keys off the REAL
-        // file mtime (serve_media stats the disk file).
+        // Pre-seed a finalized cache entry; the route keys off the real file
+        // mtime, which `serve_media` stats from disk.
         let remux = state.remux_service.clone();
         let mtime = std::fs::metadata(dir.path().join("movie.mkv"))
             .expect("source meta")
@@ -1006,7 +960,6 @@ mod tests {
 
         let app = crate::create_router(state, Vec::new());
 
-        // A remuxable profile request → the remux path serves the cached fMP4.
         let response = app
             .clone()
             .oneshot(
@@ -1039,7 +992,6 @@ mod tests {
             "bytes"
         );
 
-        // Range requests work on the cached fMP4 (seekable over HTTP).
         let response = app
             .oneshot(
                 Request::builder()
@@ -1090,10 +1042,9 @@ mod tests {
             response.headers().get(header::CONTENT_TYPE).unwrap(),
             "video/mp4"
         );
-        // Growing (nothing cached): no byte ranges — the player keeps polling
-        // until the finalized state reports `Accept-Ranges: bytes` (axum still
-        // emits Content-Length: 0 for the empty probe body — that is expected,
-        // NOT a cache hit, which is why the player keys on Accept-Ranges).
+        // Nothing cached: no byte ranges until the job finalizes. Axum still
+        // emits `Content-Length: 0` for the empty probe body, which is why the
+        // player keys on `Accept-Ranges` rather than length.
         assert_eq!(
             response.headers().get(header::ACCEPT_RANGES).unwrap(),
             "none"
@@ -1121,7 +1072,6 @@ mod tests {
             remux_test_state_with_runner(&db, content, runner).await;
         let app = crate::create_router(state, Vec::new());
 
-        // First GET spawns the job and serves the growing file chunked.
         let response = app
             .clone()
             .oneshot(
@@ -1149,8 +1099,8 @@ mod tests {
             "none"
         );
 
-        // The job has written its partial and is blocked — release it, then
-        // the body streams the partial to the end.
+        // The job has written its partial and is blocked; release it, then the
+        // body streams the partial to the end.
         started_rx.recv().await.expect("job started");
         release.notify_waiters();
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -1158,7 +1108,6 @@ mod tests {
             .expect("body");
         assert_eq!(&body[..], content);
 
-        // The same URL is now finalized: HEAD reports the real length.
         let response = app
             .oneshot(
                 Request::builder()
@@ -1202,7 +1151,6 @@ mod tests {
         let (state, item_id, token, _remux_dir, dir) = remux_test_state(&db, &content).await;
         let remux = state.remux_service.clone();
 
-        // Pre-seed the ANCHORED cache entry (file + marker).
         let mtime = std::fs::metadata(dir.path().join("movie.mkv"))
             .expect("source meta")
             .modified()
@@ -1226,7 +1174,6 @@ mod tests {
             )
         };
 
-        // The anchored request hits the pre-seeded entry (Range-able 200).
         let response = app
             .clone()
             .oneshot(
@@ -1250,8 +1197,8 @@ mod tests {
             "the anchored cache hit serves the seeded file"
         );
 
-        // The same source WITHOUT an anchor is a DIFFERENT cache entry — it
-        // spawns a fresh job (growing) instead of reusing the anchored file.
+        // Without an anchor this is a different cache key, so it grows instead
+        // of reusing the anchored file.
         let response = app
             .oneshot(
                 Request::builder()
@@ -1268,7 +1215,6 @@ mod tests {
             "anchor 0 is a different key — must grow"
         );
 
-        // Both entries coexist (the copy runner completes the 0-anchor job).
         let mut spins = 0;
         loop {
             if remux
@@ -1330,8 +1276,8 @@ mod tests {
             .as_secs() as i64;
         let target = remux.remux_path(&item_id, b"fake mkv".len() as u64, mtime, 0.0);
 
-        // First request: the job is spawned and the growing stream serves the
-        // (never-produced) partial — the response is still a playable 200.
+        // The job is spawned and the growing stream serves the (never-produced)
+        // partial, which is still a playable 200.
         let response = app
             .clone()
             .oneshot(
@@ -1353,9 +1299,8 @@ mod tests {
             "none"
         );
 
-        // The job fails asynchronously and leaves a `.failed` tombstone — the
-        // NEXT request must NOT spawn another doomed job; it degrades to the
-        // direct transcode stream.
+        // The failed job leaves a tombstone, so the next request degrades to the
+        // direct transcode stream instead of spawning another doomed job.
         let mut spins = 0;
         loop {
             if remux.is_failed(&target).await {
@@ -1400,7 +1345,6 @@ mod tests {
         let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
 
-        // Seed a library + item with probe data showing mkv/h264/aac source.
         let lib =
             test_support::seed_library(&db.handle, "transcode-lib", LibraryType::Movie, "").await;
 
@@ -1421,7 +1365,6 @@ mod tests {
             .await
             .expect("insert item");
 
-        // Insert probe data: mkv container, h264, aac
         let probe = mariner_core::ProbedTechnicalInfo {
             container: Some("matroska,webm".into()),
             video_codec: Some("h264".into()),
@@ -1453,7 +1396,6 @@ mod tests {
             .expect("create session");
         let app = crate::create_router(state, Vec::new());
 
-        // Profile wants webm+av1+opus — incompatible with mkv+h264+aac source.
         let response = app
             .oneshot(
                 Request::builder()
@@ -1468,7 +1410,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Transcode: 200 OK, chunked (no Content-Length), no Range support.
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             response.headers().get(header::CONTENT_TYPE).unwrap(),
@@ -1478,14 +1419,13 @@ mod tests {
             response.headers().get(header::ACCEPT_RANGES).unwrap(),
             "none"
         );
-        // Content-Length must be absent for chunked transcode.
         assert!(response.headers().get(header::CONTENT_LENGTH).is_none());
     }
 
     #[tokio::test]
     async fn vp8_and_vp9_transcodes_return_422() {
-        // The artifact has no software libvpx and the direct path has no
-        // hardware VP8/VP9 mapping. The rejection must be a 422, not a spawn 500.
+        // No software libvpx and no hardware VP8/VP9 mapping: reject with 422,
+        // not a spawn 500.
         let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let lib =
@@ -1589,7 +1529,6 @@ mod tests {
             .await
             .expect("insert item");
 
-        // Insert incompatible probe data to force transcode.
         let probe = mariner_core::ProbedTechnicalInfo {
             container: Some("matroska,webm".into()),
             video_codec: Some("h264".into()),
@@ -1722,10 +1661,9 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
         assert!(response.headers().get(header::CONTENT_TYPE).is_some());
-        // HEAD for transcode: no Content-Length (same as GET transcode).
-        // M3: the serve-mode header tells the player's remux finalize poll
-        // this is a transcode FALLBACK (never finalizing), not a growing
-        // remux — the poll stops and re-enables seeking on it.
+        // The serve-mode header tells the player's remux finalize poll this is a
+        // transcode fallback (never finalizing), so it stops polling and
+        // re-enables seeking.
         assert_eq!(
             response
                 .headers()

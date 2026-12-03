@@ -1,10 +1,9 @@
-//! Catalog, library, and metadata-view services: libraries, browsing, items,
-//! shows, genres, people, collections, music, search, artwork, overrides, and
-//! metadata enrichment.
+//! Catalog, library and metadata-view services: libraries, browsing, items,
+//! shows, genres, people, collections, music, search, artwork, overrides and
+//! enrichment.
 //!
-//! Modules are grouped into bounded-context directories; each child is
-//! re-exported under its historical flat name, so
-//! `services::catalog::<name>::…` call sites stay unchanged.
+//! Children live in bounded-context directories and are re-exported under their
+//! historical flat names, so `services::catalog::<name>::…` stays unchanged.
 
 mod collections;
 mod home_feed;

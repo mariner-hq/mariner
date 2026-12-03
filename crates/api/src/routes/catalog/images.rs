@@ -1,11 +1,6 @@
 //! Local artwork serving routes — the fetch-through proxy backed by
-//! [`ImageService`].
-//!
-//! Each route resolves one artwork kind for a subject (item / show / season):
-//! cache hit → serve the bytes; miss → fetch the origin, cache, serve; no
-//! artwork → 302 to the stored origin URL (legacy items keep working); nothing
-//! anywhere → 404. Auth is the same session-cookie gate as every other route —
-//! same-origin `<img>` tags send the cookie automatically.
+//! [`ImageService`]. A hit serves the bytes, a miss fetches and caches, and no
+//! artwork anywhere is a 404.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -230,8 +225,8 @@ async fn get_season_image(
         &auth.id(),
     )
     .await?;
-    // The grant check above is library-level; the parental ceiling must also
-    // apply to season artwork (N2) — the show carries the rating.
+    // The grant check above is library-level; the show's rating must also pass
+    // the parental ceiling.
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -328,9 +323,8 @@ pub(crate) fn api_error(
                 "origin {url} returned {content_type}, not an image"
             ))
         }
-        // The origin (provider CDN) is unreachable or the stored URL is
-        // unusable — an UPSTREAM failure, not a server bug: 502, mirroring
-        // NotAnImage. Previously this fell into Internal → 500 (Issue 7).
+        // An unreachable origin or unusable URL is an upstream failure: 502,
+        // mirroring NotAnImage, not a 500.
         mariner_core::services::ImageServiceError::FetchFailed { url, detail } => {
             ApiError::BadGateway(format!("origin fetch failed for {url}: {detail}"))
         }
@@ -572,7 +566,6 @@ mod tests {
 
         let uri = format!("/api/v1/items/{}/images/poster", item.id);
 
-        // Miss → fetch, cache, serve.
         let res = get(&app, &uri, Some(&token)).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(
@@ -583,7 +576,6 @@ mod tests {
         );
         assert_eq!(body_bytes(res).await, PNG_BYTES);
 
-        // Hit → serve the cached bytes without touching the origin again.
         let res = get(&app, &uri, Some(&token)).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_bytes(res).await, PNG_BYTES);
@@ -612,7 +604,6 @@ mod tests {
         .await
         .expect("seed metadata");
 
-        // No image rows: the route 302s to the metadata's poster URL.
         let res = get(
             &app,
             &format!("/api/v1/items/{}/images/poster", item.id),
@@ -688,8 +679,6 @@ mod tests {
         let (state, token, _db, _cache_dir) = state_with_images().await;
         let app = router().with_state(state);
 
-        // No item, no image rows, no metadata fallback: nothing to redirect
-        // to — 404.
         let missing = ItemId::new();
         let res = get(
             &app,
@@ -701,8 +690,6 @@ mod tests {
         let body = crate::test_helpers::body_json(res).await;
         assert_eq!(body["code"], "not_found");
     }
-
-    // -- Phase 5: the art picker (list / variant / select) ----------
 
     #[tokio::test]
     async fn list_item_images_returns_variants_with_selection() {
@@ -745,7 +732,6 @@ mod tests {
         let variants = body.as_array().expect("variants array");
         assert_eq!(variants.len(), 3);
 
-        // Every variant url is the local route to this item's variant endpoint.
         for v in variants {
             let url = v["url"].as_str().expect("variant url");
             assert!(
@@ -754,9 +740,8 @@ mod tests {
             );
         }
 
-        // Best-of-kind marks exactly one of the two equal poster rows selected
-        // (for ties the `find_best_item_kind` ORDER BY picks one) and the lone
-        // backdrop is its kind's best by default.
+        // Best-of-kind selects exactly one of the two equal posters (ties break
+        // in `find_best_item_kind`'s ORDER BY); the lone backdrop is selected.
         let posters: Vec<_> = variants.iter().filter(|v| v["kind"] == "poster").collect();
         assert_eq!(posters.len(), 2);
         let selected_posters: Vec<_> = posters.iter().filter(|v| v["selected"] == true).collect();
@@ -791,7 +776,6 @@ mod tests {
 
         let uri = format!("/api/v1/items/{}/images/variant/{image_id}", item.id);
 
-        // Miss → fetch the row's origin, cache, serve.
         let res = get(&app, &uri, Some(&token)).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(
@@ -802,7 +786,6 @@ mod tests {
         );
         assert_eq!(body_bytes(res).await, PNG_BYTES);
 
-        // Hit → serve the cached bytes without touching the origin again.
         let res = get(&app, &uri, Some(&token)).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_bytes(res).await, PNG_BYTES);
@@ -831,8 +814,8 @@ mod tests {
     #[tokio::test]
     async fn select_poster_variant_writes_override() {
         let (state, token, db, _cache_dir) = state_with_images().await;
-        // The select route writes an override and the assertions read it back
-        // through the metadata + item routes, so mount all three routers.
+        // Mount all three routers: the assertions read the override back
+        // through metadata and item.
         let app = router()
             .merge(crate::routes::overrides::router())
             .merge(crate::routes::items::router())
@@ -859,7 +842,6 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // The raw override view exposes the promoted row's origin url.
         let res = get(
             &app,
             &format!("/api/v1/items/{}/metadata", item.id),
@@ -876,7 +858,6 @@ mod tests {
             .expect("poster_url override row");
         assert_eq!(poster_override["override_value"], poster_url);
 
-        // The item's effective art is the local route (presence = art exists).
         let res = get(&app, &format!("/api/v1/items/{}", item.id), Some(&token)).await;
         assert_eq!(res.status(), StatusCode::OK);
         let body = crate::test_helpers::body_json(res).await;
@@ -892,8 +873,8 @@ mod tests {
     #[tokio::test]
     async fn select_backdrop_variant_writes_override() {
         let (state, token, db, _cache_dir) = state_with_images().await;
-        // The select route writes an override and the assertions read it back
-        // through the metadata + item routes, so mount all three routers.
+        // Mount all three routers: the assertions read the override back
+        // through metadata and item.
         let app = router()
             .merge(crate::routes::overrides::router())
             .merge(crate::routes::items::router())
@@ -902,10 +883,8 @@ mod tests {
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
         let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
         seed_media_metadata(&db.handle, &item.id, "Example Title").await;
-        // Two backdrop rows: the user promotes the lower-scored one, which is
-        // NOT the best-of-kind row the proxy serves by default — the promoted
-        // URL must still be what the backdrop route resolves to (the
-        // backdrop-override bug).
+        // Two backdrops; the promoted one is the lower-scored, so the served
+        // art must follow the override, not the best-of-kind row.
         let backdrop_url = "https://example.com/backdrops/example_title-pick.jpg";
         let backdrop_id =
             seed_item_image_scored(&db.handle, &item.id, "backdrop", backdrop_url, 5.0).await;
@@ -926,7 +905,6 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // The raw override view exposes the promoted row's origin url.
         let res = get(
             &app,
             &format!("/api/v1/items/{}/metadata", item.id),
@@ -943,7 +921,6 @@ mod tests {
             .expect("backdrop_url override row");
         assert_eq!(backdrop_override["override_value"], backdrop_url);
 
-        // The item's effective art is the local route (presence = art exists).
         let res = get(&app, &format!("/api/v1/items/{}", item.id), Some(&token)).await;
         assert_eq!(res.status(), StatusCode::OK);
         let body = crate::test_helpers::body_json(res).await;
@@ -955,9 +932,6 @@ mod tests {
             "item backdrop_url is the local route"
         );
 
-        // The backdrop proxy route honors the promotion: even though the
-        // best (highest-scored) backdrop row still exists, the served art
-        // redirects to the promoted row's origin URL.
         let res = get(
             &app,
             &format!("/api/v1/items/{}/images/backdrop", item.id),
@@ -1002,7 +976,6 @@ mod tests {
         let (state, token, db, _cache_dir) = state_with_images().await;
         let app = router().with_state(state);
 
-        // A row that does not exist at all.
         let res = put(
             &app,
             &format!(
@@ -1015,7 +988,6 @@ mod tests {
         .await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-        // A row that exists but belongs to a different item.
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
         let item = seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
         let other = seed_media_item(&db.handle, &lib.id, "/movies/dunkirk.mkv").await;
@@ -1036,8 +1008,6 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
-    // -- people headshots ------------------------------
-
     #[tokio::test]
     async fn get_person_headshot_serves_cached_bytes_after_first_request_fills_cache() {
         let server = MockServer::start().await;
@@ -1057,7 +1027,6 @@ mod tests {
 
         let uri = format!("/api/v1/people/{}/images/headshot", person.id);
 
-        // Miss → fetch, cache, serve.
         let res = get(&app, &uri, Some(&token)).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(
@@ -1068,7 +1037,6 @@ mod tests {
         );
         assert_eq!(body_bytes(res).await, PNG_BYTES);
 
-        // Second request is a cache hit — the origin is not contacted again.
         let res = get(&app, &uri, Some(&token)).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_bytes(res).await, PNG_BYTES);
@@ -1076,10 +1044,8 @@ mod tests {
 
     #[tokio::test]
     async fn get_item_backdrop_serves_cached_bytes_after_first_request_fills_cache() {
-        // Regression (2026-08-27): the chain-to-poster check fired whenever
-        // the fallback was None — true for every rowed backdrop too — so
-        // backdrop requests redirected to the poster route and backdrops were
-        // never served. A backdrop row must fall through to the cache.
+        // Regression: the chain check fired whenever `fallback` was None — true
+        // for a rowed backdrop too — so backdrops were never served.
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/backdrop.png"))
@@ -1098,7 +1064,6 @@ mod tests {
 
         let uri = format!("/api/v1/items/{}/images/backdrop", item.id);
 
-        // Miss → fetch, cache, serve.
         let res = get(&app, &uri, Some(&token)).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(
@@ -1109,7 +1074,6 @@ mod tests {
         );
         assert_eq!(body_bytes(res).await, PNG_BYTES);
 
-        // Second request is a cache hit — the origin is not contacted again.
         let res = get(&app, &uri, Some(&token)).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_bytes(res).await, PNG_BYTES);
@@ -1120,8 +1084,6 @@ mod tests {
         let (state, token, db, _cache_dir) = state_with_images().await;
         let app = router().with_state(state);
 
-        // Legacy person: headshot_url column set, no `people_images` row —
-        // the route 302s to the stored origin URL.
         let origin = "https://img.example/keanu.jpg";
         let person = seed_person_with_headshot(&db.handle, "Test Person", origin).await;
 
@@ -1143,7 +1105,6 @@ mod tests {
         let (state, token, db, _cache_dir) = state_with_images().await;
         let app = router().with_state(state);
 
-        // A person with no headshot anywhere: no row, no column URL — 404.
         let person = seed_person(&db.handle, "No Photo").await;
 
         let res = get(

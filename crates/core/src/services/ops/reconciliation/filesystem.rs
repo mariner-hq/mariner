@@ -1,10 +1,7 @@
-//! Filesystem sweeps for startup reconciliation.
+//! Bound-checked, path-contained sweeps over one cache root at startup.
 //!
-//! Every function here is a bound-checked, path-contained pass over one cache
-//! root. Deletion is deliberately narrow: only direct `UUID` children of a
-//! canonical root (HLS sessions, remux item dirs) and app-minted file shapes
-//! are candidates; symlinks are never followed and the root itself is never a
-//! candidate.
+//! Only direct `UUID` children of a canonical root and app-minted file shapes
+//! are candidates; symlinks are never followed and the root is never a candidate.
 
 use super::{HlsSweep, RemuxSweep, StartupReport, TempShape, TempSweep};
 use crate::services::RemuxService;
@@ -14,14 +11,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-// ---------------------------------------------------------------------------
-// HLS sweep
-// ---------------------------------------------------------------------------
-
 pub(super) struct HlsScan {
     /// Canonicalised cache root; `None` when the directory does not exist.
     root: Option<PathBuf>,
-    /// App-minted session directories (direct `UUID`-named children).
+    /// Direct `UUID`-named session directories.
     pub(super) dirs: Vec<PathBuf>,
 }
 
@@ -71,7 +64,7 @@ pub(super) async fn scan_hls(
             }
         };
         report.hls.scanned += 1;
-        // `file_type` does not follow symlinks: a symlinked entry is foreign
+        // `file_type` does not follow symlinks, so a symlinked entry is foreign
         // and is never descended into or removed.
         let file_type = match entry.file_type().await {
             Ok(file_type) => file_type,
@@ -109,9 +102,8 @@ pub(super) async fn sweep_hls(
         .checked_sub(spec.grace)
         .unwrap_or(UNIX_EPOCH);
     for dir in scan.dirs {
-        // Defensive re-check: the root was canonicalised, the name is a UUID,
-        // and the parent check ran at scan time. A path that no longer sits
-        // directly under the root is never removed.
+        // Defensive re-check: only a path still directly under the canonical
+        // root with an app id is removed.
         if dir.parent() != Some(root.as_path()) || !dir.file_name().is_some_and(is_app_id) {
             report.hls.foreign_entries_skipped += 1;
             continue;
@@ -146,10 +138,6 @@ pub(super) async fn sweep_hls(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Remux sweep
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RemuxKind {
     /// `.mp4` without a `.done` or `.failed` marker — an interrupted job.
@@ -162,7 +150,6 @@ enum RemuxKind {
 
 pub(super) struct RemuxItemScan {
     dir: PathBuf,
-    /// `.mp4` files inside the item dir.
     pub(super) files: Vec<PathBuf>,
 }
 
@@ -258,7 +245,7 @@ pub(super) async fn scan_remux(
             };
             scanned += 1;
             // Only regular files are candidates; symlinks and directories are
-            // foreign and never removed (remove_file does not follow links).
+            // foreign and never removed (`remove_file` does not follow links).
             let Ok(file_type) = file.file_type().await else {
                 continue;
             };
@@ -358,8 +345,8 @@ pub(super) async fn sweep_remux(
                         .ok()
                         .and_then(|metadata| metadata.modified().ok());
                     if marker_modified.is_some_and(|modified| modified <= retry_cutoff) {
-                        // A failed attempt's partial is unusable; clear both
-                        // so the next request retries from scratch.
+                        // A failed attempt's partial is unusable; clearing both
+                        // makes the next request retry from scratch.
                         match tokio::fs::remove_file(file).await {
                             Ok(()) => {
                                 report.remux.tombstones_removed += 1;
@@ -405,8 +392,8 @@ pub(super) async fn sweep_remux(
             removed_any = true;
         }
 
-        // `remove_dir` (not `remove_dir_all`): a directory with any survivor
-        // — including a foreign file this sweep must not touch — stays.
+        // `remove_dir`, not `remove_dir_all`: a dir with any survivor —
+        // including a foreign file this sweep must not touch — stays.
         if removed_any {
             match tokio::fs::remove_dir(&item.dir).await {
                 Ok(()) => report.remux.empty_item_dirs_removed += 1,
@@ -426,8 +413,8 @@ pub(super) async fn sweep_remux(
     }
 }
 
-/// Remove `.done` / `.failed` markers whose target `.mp4` is already gone,
-/// once they are past their policy window. Returns whether anything went.
+/// Removes `.done`/`.failed` markers whose target `.mp4` is already gone, once
+/// past their policy window; returns whether anything was removed.
 async fn sweep_orphan_markers(
     item_dir: &Path,
     retry_cutoff: &SystemTime,
@@ -454,8 +441,8 @@ async fn sweep_orphan_markers(
         } else {
             continue;
         };
-        // Only an orphan marker (target already gone) is swept here; markers
-        // beside a live target follow that target's own policy above.
+        // Only an orphan marker is swept here; a marker beside a live target
+        // follows that target's policy above.
         if tokio::fs::try_exists(&target).await.unwrap_or(true) {
             continue;
         }
@@ -495,10 +482,6 @@ async fn remove_marker(marker: &Path, report: &mut StartupReport) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// App temporary files
-// ---------------------------------------------------------------------------
-
 pub(super) async fn sweep_temp(spec: &TempSweep, max_entries: usize, report: &mut StartupReport) {
     let root = match tokio::fs::canonicalize(&spec.root).await {
         Ok(root) => root,
@@ -522,8 +505,8 @@ pub(super) async fn sweep_temp(spec: &TempSweep, max_entries: usize, report: &mu
     }
 }
 
-/// Walk at most `depth` levels under `dir`, removing only app-minted temp
-/// files. The recursion itself is bounded by `budget`.
+/// Walks at most `depth` levels under `dir`, removing only app-minted temp
+/// files; the recursion is bounded by `budget`.
 async fn sweep_temp_dir(
     dir: &Path,
     shape: TempShape,
@@ -606,13 +589,8 @@ fn is_temp_name(name: &OsStr, shape: TempShape) -> bool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/// Whether an entry name is an identifier this app mints (`UUID`): session
-/// dirs are UUID v4, remux item dirs are UUID v7 `ItemId`s. Anything else is
-/// foreign and never removed.
+/// An entry name this app mints (`UUID`): session dirs are v4, remux item dirs
+/// are v7 `ItemId`s; anything else is foreign and never removed.
 fn is_app_id(name: &OsStr) -> bool {
     name.to_str()
         .is_some_and(|name| Uuid::parse_str(name).is_ok())

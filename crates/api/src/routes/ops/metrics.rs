@@ -1,15 +1,6 @@
-//! Metrics endpoint — Prometheus text exposition.
-//!
-//! Admin-only for 0.1.0. The exposition reveals deployment shape (pool usage,
-//! live transcode sessions, queue depth), so it is not public; it is also not
-//! loopback-only because Mariner normally runs in a container behind a reverse
-//! proxy, where the scrape does not originate from loopback. Operators scrape
-//! it with an admin session cookie.
-//!
-//! The registry itself lives in `AppState` (`mariner_core::metrics::Metrics`);
-//! this handler refreshes the runtime gauges from live service accessors and
-//! then encodes. A gauge is only set when its source is available — there is
-//! no invented fallback value.
+//! Metrics endpoint — Prometheus text exposition, admin-only because it reveals
+//! deployment shape. Not loopback-only: Mariner normally runs behind a reverse proxy.
+//! Gauges are refreshed from live accessors on scrape; an absent source leaves a gauge unset.
 
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
@@ -43,18 +34,15 @@ async fn get_metrics(
 
     let metrics = state.metrics.clone();
 
-    // Runtime gauges are refreshed on scrape rather than maintained by every
-    // producer: the sources (pool, session registry, queue table) already own
-    // the truth, so there is no second copy to drift.
+    // Gauges are read from their owners on scrape, so there is no second copy to drift.
     metrics.set_uptime_seconds(state.system_service.uptime_seconds());
     let pool_size = state.pool.size();
     let pool_idle = u32::try_from(state.pool.num_idle()).unwrap_or(pool_size);
     metrics.set_db_pool(pool_size, pool_idle);
     metrics.set_hls_active_sessions(state.hls_service.active_sessions());
 
-    // Queue depth is a cheap grouped read (the same one `/jobs/summary`
-    // serves). A failed read leaves the last scrape's values in place rather
-    // than turning the metrics endpoint into a 500.
+    // A failed queue read leaves the last scrape's values instead of turning
+    // the endpoint into a 500.
     if let Ok(summary) = state.queue_service.summary().await {
         metrics.set_job_queue_depth(summary.queued, summary.waiting, summary.running);
     }

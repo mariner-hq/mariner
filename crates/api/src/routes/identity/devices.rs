@@ -1,9 +1,6 @@
-//! Device management endpoints.
-//!
-//! Self-service: the caller's own devices under `/api/v1/me/devices/*`.
-//! Admin: every device under `/api/v1/devices/*`. Device tokens link sessions
-//! to a device but are never auth credentials, so these routes only expose the
-//! device list and its revoke/rename/merge actions.
+//! Device management endpoints — the caller's own devices under
+//! `/api/v1/me/devices/*` and every device under `/api/v1/devices/*`. Device
+//! tokens link sessions to a device but are never auth credentials.
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
@@ -262,7 +259,6 @@ mod tests {
             "the same device token is reused across logins"
         );
 
-        // One device, two sessions.
         let res = app
             .clone()
             .oneshot(
@@ -282,7 +278,6 @@ mod tests {
         assert_eq!(devices[0]["label"], "Chrome on macOS");
         let device_id = devices[0]["id"].as_str().unwrap().to_owned();
 
-        // Revoking the device signs out every session on it.
         let res = app
             .clone()
             .oneshot(

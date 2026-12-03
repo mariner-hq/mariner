@@ -1,7 +1,4 @@
-//! Shared file-serving helper with Range support.
-//!
-//! Extracted from the downloads route when backups gained a second consumer.
-//! Both consumers serve attachment-style files with byte-range support.
+//! Shared file-serving helper with Range support for attachment-style files.
 
 use crate::error::ApiError;
 use crate::routes::content_disposition;

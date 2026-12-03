@@ -1,20 +1,7 @@
-//! W3C trace-context propagation and OpenTelemetry request-span enrichment.
-//!
-//! Compiled only with the `telemetry` feature. The router's request span is
-//! created unconditionally (it also drives the structured request log), so
-//! this module *enriches* that span rather than adding a second one:
-//!
-//! - the inbound `traceparent` becomes the span's remote parent, so a client
-//!   trace continues in this process;
-//! - the route **template** (`MatchedPath`, never the raw path) becomes
-//!   `http.route`;
-//! - `trace_id`/`span_id` are recorded as span fields so the existing log
-//!   lines carry the correlation ids without a second logging stack;
-//! - the response status is recorded before the span closes.
-//!
-//! Everything here is a no-op without an installed OpenTelemetry layer: the
-//! feature can be compiled in while `[telemetry] enabled = false`, and the
-//! trace-id lookup then returns an empty context.
+//! W3C trace-context propagation and OpenTelemetry request-span enrichment,
+//! compiled only with the `telemetry` feature. It enriches the router's existing
+//! request span (remote parent, route template, trace ids) rather than adding a
+//! second one, and is a no-op without an installed OpenTelemetry layer.
 
 use axum::http::{HeaderMap, Method, StatusCode};
 use opentelemetry::Context;
@@ -52,16 +39,14 @@ pub fn extract_context(headers: &HeaderMap) -> Context {
 /// OpenTelemetry context is read): `set_parent` only applies to a span that has
 /// not been built yet.
 pub fn enrich_request_span(span: &Span, headers: &HeaderMap, method: &Method, route: Option<&str>) {
-    // A malformed or absent traceparent is not an error — it just means this
-    // request starts a new trace. The layer may also be absent entirely.
+    // A malformed or absent traceparent is not an error — the request simply
+    // starts a new trace. The layer may also be absent entirely.
     let _ = span.set_parent(extract_context(headers));
 
     let route = route.unwrap_or("unmatched");
-    // Semantic attributes go straight to the OTel span (`set_attribute`), not
-    // through tracing fields: the existing request log already prints the
-    // method and path, so duplicating them in every log line would only add
-    // noise. `otel.*` fields stay tracing fields because the bridge layer
-    // consumes them to build the span itself.
+    // Semantic attrs go straight to the OTel span; the request log already
+    // prints method and path, so duplicating them there would only add noise.
+    // `otel.*` fields stay tracing fields — the bridge layer consumes them.
     span.set_attribute("http.route", route.to_owned());
     span.set_attribute("http.method", method.as_str().to_owned());
     span.record("otel.kind", "server");
@@ -70,10 +55,9 @@ pub fn enrich_request_span(span: &Span, headers: &HeaderMap, method: &Method, ro
         tracing::field::display(format_args!("{} {}", method.as_str(), route)),
     );
 
-    // Correlation ids for the request log lines. The span guarantees these
-    // fields exist (declared `Empty` at creation); without the OpenTelemetry
-    // layer `context()` returns an invalid span context and nothing is
-    // recorded.
+    // Correlation ids for the request log lines. The span declares these fields
+    // (`Empty` at creation); without the OTel layer the context is invalid and
+    // nothing is recorded.
     let context = span.context();
     let span_context = context.span().span_context().clone();
     if span_context.is_valid() {
@@ -214,8 +198,7 @@ mod tests {
         };
         assert_eq!(response.status(), StatusCode::OK);
         // The tracing middleware wraps the response body and keeps the span
-        // alive until it is dropped; the span (and its export) only completes
-        // after the body goes away.
+        // alive until it is dropped; the span only exports after that.
         drop(response);
 
         provider.force_flush().expect("flush succeeds");

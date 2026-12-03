@@ -1,5 +1,4 @@
-//! Identity resource routes: authentication, the current user, sessions, and
-//! user administration.
+//! Identity resource routes: authentication, the current user, sessions, users.
 
 pub mod auth;
 pub mod devices;
