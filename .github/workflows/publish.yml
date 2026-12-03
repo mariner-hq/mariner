@@ -93,11 +93,10 @@ jobs:
           # Always: <sha> + latest.
           TAGS="$BASE_IMAGE:$COMMIT_SHA,$BASE_IMAGE:latest"
 
-          # On a semver tag (vX.Y.Z) also publish a consumer-pinable version
-          # tag. Consumers reference this instead of :latest so upgrades are
-          # deliberate (bump the tag in the consumer repo, like jellyfin:10.11.8).
+          # On a semver tag (vX.Y.Z) also publish the version consumers pin,
+          # without the leading v: :0.1.0.
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF#refs/tags/}"
+            VERSION="${GITHUB_REF#refs/tags/v}"
             TAGS="$TAGS,$BASE_IMAGE:$VERSION"
           fi
 
