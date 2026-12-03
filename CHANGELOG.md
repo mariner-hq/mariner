@@ -13,6 +13,11 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
+## [0.1.1] — 2026-12-03
+
+Patch release: the repository-wide comment audit, a deterministic job-run
+history, and the records from 0.1.0.
+
 ### Fixed
 
 - Job-run history is written before the job's state transition, so a poller can no longer observe a terminal status before its run row; attempts and run order are deterministic.

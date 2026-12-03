@@ -566,7 +566,7 @@ Docker. Release artifacts are versioned tarballs named
 `mariner-v<VERSION>-<TARGET>.tar.gz`:
 
 ```
-mariner-v0.1.0-x86_64-unknown-linux-musl.tar.gz
+mariner-v0.1.1-x86_64-unknown-linux-musl.tar.gz
 ```
 
 Each tarball contains: the `mariner` binary, `web/dist/` (the built web UI
@@ -578,10 +578,10 @@ Each tarball contains: the `mariner` binary, `web/dist/` (the built web UI
 **Verify checksums before running anything:**
 
 ```bash
-curl -LO https://…/mariner-v0.1.0-x86_64-unknown-linux-musl.tar.gz
+curl -LO https://…/mariner-v0.1.1-x86_64-unknown-linux-musl.tar.gz
 curl -LO https://…/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt
-# → mariner-v0.1.0-x86_64-unknown-linux-musl.tar.gz: OK
+# → mariner-v0.1.1-x86_64-unknown-linux-musl.tar.gz: OK
 ```
 
 Every artifact also has a sidecar `…tar.gz.sha256` with its individual
