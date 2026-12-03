@@ -5,13 +5,9 @@ import { PARTY_PRESENCE_EVENT_NAMES } from "@/features/party/lib/party-types";
 import { partyKeys } from "@/lib/query-keys";
 
 /**
- * Party presence lifecycle sync: the server publishes
- * `party.created` / `party.ended` on the viewer-scoped `/api/v1/events` feed
- * when a room appears or is torn down. Non-members have no per-party room
- * channel, so this is how the nav indicator and the item-page join affordance
- * learn a party appeared/disappeared near-instantly instead of waiting for
- * the visible-party poll. The poll stays as a backstop (event gaps, reconnect
- * windows). Mounted once in the app shell; the payloads are presence-only and
+ * Party presence lifecycle sync: invalidates the visible-party list when the
+ * server publishes `party.created` / `party.ended` on the viewer-scoped
+ * `/api/v1/events` feed. Mounted once in the app shell; the payloads are
  * deliberately unread here — the shared list query refetches the summaries.
  */
 export function usePartyPresenceSync(): void {

@@ -47,7 +47,6 @@ export function usePartyJoin() {
   });
 }
 
-/** Flip the caller's ready state. */
 export function usePartyReady() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -71,7 +70,6 @@ export function usePartyStart() {
   });
 }
 
-/** Leave the party. */
 export function usePartyLeave() {
   const queryClient = useQueryClient();
   return useMutation({

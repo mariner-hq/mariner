@@ -16,27 +16,10 @@ import { fetchPartyDetail, usePartyDetail } from "@/features/party/hooks/use-par
 import { PARTY_CHAT_CACHE_MAX } from "@/features/party/lib/party-constants";
 
 /**
- * The room-channel consumer hook (plan §10.2). Owns:
- *
- * 1. The per-party SSE subscription (only while the caller is a member — the
- *    route 404s non-members by design).
- * 2. Cache merges: `party.updated`/`party.live`/`party.transport` update the
- *    `partyKeys.detail` row so every `usePartyDetail` consumer (lobby,
- *    overlay) reflects the room without its own polling.
- * 3. Reconnect recovery: the connection itself is the server-side reconnect
- *    signal, so on open/error the hook refetches the detail and applies the
- *    snapshot — missed events are recovered within one heartbeat. NEVER a
- *    join POST (join only creates a NEW seat).
- * 4. Eviction surfacing: a browser EventSource retries a 404 forever without
- *    telling the page, so on SSE error the hook refetches the detail; when
- *    the caller's seat is gone (or the party is), it stops the stream and
- *    returns `evicted`/`ended` instead of an infinite silent retry loop. A
- *    transient refetch failure (network blip, 5xx) NEVER evicts — the
- *    browser's own retry is the recovery path for those.
- *
- * Transport/live/ended events are forwarded to the optional `onEvent`
- * handler for the player's imperative media work; everything else reads the
- * merged detail query.
+ * The room-channel consumer hook: owns the per-party SSE subscription, merges
+ * room events into the `partyKeys.detail` cache, recovers from reconnects by
+ * refetching the detail, and surfaces eviction. Transport/live/ended events
+ * are forwarded to `onEvent` for the player's imperative media work.
  */
 
 export type PartyRoomStatus = "connecting" | "connected" | "evicted" | "ended";
@@ -69,7 +52,6 @@ export interface UsePartyRoomResult {
   endedReason: PartyEndReason | null;
 }
 
-/** Merge one room event into the cached detail row (pure — unit-testable). */
 export function mergePartyEvent(
   current: PartyDetail,
   event: PartyUpdatedEvent | { event: "party.transport"; transport: PartyDetail["transport"] } | { event: "party.live"; transport: PartyDetail["transport"] },
@@ -158,7 +140,6 @@ export function usePartyRoom(
     }
   }, [partyId, queryClient]);
 
-  // Reset the terminal statuses when the room changes (new party id).
   useEffect(() => {
     setStatus("connecting");
     setEndedReason(null);

@@ -4,23 +4,10 @@ import { parsePartyRoomEvent, partyEventsUrl, PARTY_EVENT_NAMES } from "@/featur
 import type { PartyEventName, PartyRoomEvent } from "@/features/party/lib/party-types";
 
 /**
- * The party room channel: ONE `EventSource` per party id on
- * `/api/v1/parties/{id}/events`, ref-counted across every subscriber in the
- * tab, with event-name routing on the `event:` field — the per-party sibling
- * of `use-event-source.ts`. The global domain-event source stays
- * untouched; this channel is separate because it is membership-scoped and
- * carries the room's control/sync events.
- *
- * The connection IS the seat's liveness signal server-side: the server
- * treats a new connection for an already-seated user as the reconnect
- * signal and clears the seat's grace clock (plan §7.6). So a reconnect needs
- * NO client action beyond the browser's own retry — never POST join on
- * reconnect (join only creates a NEW seat). Reconnect recovery = refetching
- * the party detail on open, which the room hook (`use-party-room`) owns.
- *
- * `onopen`/`onerror` listeners let the hook refetch on reconnect and detect
- * eviction (a browser EventSource retries a 404 forever without telling the
- * page). `closePartyStream` force-closes an evicted/ended room's connection.
+ * The party room channel: one ref-counted `EventSource` per party id, with
+ * event-name routing on the `event:` field. The connection is the seat's
+ * liveness signal server-side, so reconnect needs no client action beyond
+ * the browser's retry; `use-party-room` owns recovery and eviction.
  */
 
 type Handler = (event: PartyRoomEvent) => void;
@@ -100,14 +87,12 @@ export function subscribeToParty(partyId: string, name: PartyEventName, handler:
   };
 }
 
-/** Register a connection-open observer (fires per reconnect). */
 export function onPartyOpen(partyId: string, fn: () => void): () => void {
   const room = ensureRoom(partyId);
   room.opens.add(fn);
   return () => room.opens.delete(fn);
 }
 
-/** Register a connection-error observer (fires per failed reconnect). */
 export function onPartyError(partyId: string, fn: () => void): () => void {
   const room = ensureRoom(partyId);
   room.errors.add(fn);

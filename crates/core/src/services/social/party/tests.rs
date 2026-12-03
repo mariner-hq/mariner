@@ -267,7 +267,6 @@ async fn create_requires_visibility_and_rejects_music_tracks() {
 
     let svc = ctx.service(FakeOps::default());
 
-    // Admin sees it.
     let view = svc
         .create(&admin_actor(&admin.id), item.clone())
         .await
@@ -276,14 +275,12 @@ async fn create_requires_visibility_and_rejects_music_tracks() {
     assert_eq!(view.seats.len(), 1);
     assert_eq!(view.seats[0].user_id, admin.id);
 
-    // A standard user without the library grant gets a 404-class error.
     let err = svc
         .create(&ctx.actor(&standard), item.clone())
         .await
         .unwrap_err();
     assert!(matches!(err, PartyError::ItemUnavailable(_)), "got {err:?}");
 
-    //.. but not after a grant.
     mariner_db::models::user_library::grant(&ctx.handle, standard.id.clone(), lib.id.clone())
         .await
         .expect("grant");
@@ -476,7 +473,6 @@ async fn summary_seat_count_counts_connected_watchers_only() {
         .await
         .expect("join mom");
 
-    // No SSE connections yet (fresh create/join): zero watching.
     let summaries = svc.list(&admin_actor(&alice.id)).await;
     let s = summaries.iter().find(|s| s.id == party_id).unwrap();
     assert_eq!(s.seat_count, 0, "no connected seat, no watcher");
@@ -521,7 +517,6 @@ async fn join_seat_taken_and_ready_flow() {
         .expect("join");
     assert_eq!(joined.seats.len(), 2);
 
-    // Duplicate seat for the same user is rejected.
     let err = svc
         .join(&admin_actor(&mom.id), &party_id)
         .await
@@ -536,7 +531,6 @@ async fn join_seat_taken_and_ready_flow() {
     assert!(mom_seat.ready);
     assert!(!mom_seat.connected);
 
-    // A stranger cannot ready or leave.
     let stranger = test_support::seed_user(&ctx.handle, "stranger", true).await;
     let err = svc
         .set_ready(&admin_actor(&stranger.id), &party_id, true)
@@ -651,7 +645,6 @@ async fn control_play_pause_broadcasts_and_guards() {
     let party = svc.create(&admin_actor(&alice.id), item).await.unwrap();
     let party_id = party.id;
 
-    // Control in Lobby is rejected.
     let err = svc
         .control(
             &admin_actor(&alice.id),
@@ -693,7 +686,6 @@ async fn control_play_pause_broadcasts_and_guards() {
     assert_eq!(transport["playing"], false);
     assert_eq!(transport["paused_by"]["user_id"], alice.id.to_string());
 
-    // A non-participant cannot control.
     let stranger = test_support::seed_user(&ctx.handle, "stranger", true).await;
     let err = svc
         .control(
@@ -731,7 +723,6 @@ async fn chat_text_and_reactions_broadcast_and_backfill() {
     .expect("start");
     let mut rx = subscribe(&ctx, &party_id).await;
 
-    // A text message — RTL body with an emoji; the wire is plain UTF-8.
     svc.send_chat(
         &admin_actor(&mom.id),
         &party_id,
@@ -776,7 +767,6 @@ async fn chat_text_and_reactions_broadcast_and_backfill() {
     assert_eq!(view.recent_chat[0].body, "أحبك ❤️");
     assert_eq!(view.recent_chat[1].kind, PartyChatKind::Reaction);
 
-    // A non-participant cannot chat.
     let stranger = test_support::seed_user(&ctx.handle, "stranger", true).await;
     let err = svc
         .send_chat(
@@ -1366,8 +1356,6 @@ async fn sweep_remints_a_gone_session_then_gives_up() {
     .await
     .expect("start");
 
-    // Crash the session (admin kill / ffmpeg death): the fake drops it
-    // from its live set, so session_completed reports None.
     let sid = {
         let rooms = ctx.registry.rooms.read().await;
         let session_id = rooms
@@ -1385,8 +1373,6 @@ async fn sweep_remints_a_gone_session_then_gives_up() {
     };
     ops.end_session(&sid, &alice.id, true).await.unwrap();
 
-    // Each sweep attempts a re-mint that fails; past the ceiling the
-    // party ends stream_failed and the room is removed.
     let mut sweeps = 0;
     for _ in 0..=PARTY_MINT_RETRY_CEILING + 1 {
         svc.sweep_tick(Instant::now(), &ctx.stream, &ctx.playback, &ctx.events)
@@ -1404,9 +1390,6 @@ async fn sweep_remints_a_gone_session_then_gives_up() {
         ctx.registry.rooms.read().await.is_empty(),
         "party ended after the retry ceiling"
     );
-    // The initial mint succeeded; every re-mint failed with Busy, so no
-    // further Start call was ever recorded — the retry ceiling is what
-    // ended the party.
     let starts = ops
         .calls
         .lock()
@@ -1454,7 +1437,6 @@ async fn recover_session_defers_busy_without_consuming_the_retry_ceiling() {
     .await
     .expect("start");
 
-    // Crash the session (admin kill).
     let sid = {
         let rooms = ctx.registry.rooms.read().await;
         let session_id = rooms
@@ -1531,7 +1513,6 @@ async fn last_leave_racing_start_never_orphans_the_mint() {
         async { svc.leave(&actor, &party_id).await },
     );
     let _ = start_res;
-    // Let an in-flight teardown settle.
     tokio::time::sleep(Duration::from_millis(60)).await;
 
     assert!(ctx.registry.rooms.read().await.is_empty(), "room torn down");
@@ -1664,7 +1645,6 @@ async fn per_user_room_quota_limits_create_and_join() {
     .await;
 
     let svc = ctx.service(FakeOps::default());
-    // Alice opens the cap's worth of rooms on distinct items.
     let mut party_ids = Vec::new();
     for n in 0..PARTY_MAX_ACTIVE_ROOMS_PER_USER {
         let item =
@@ -1725,7 +1705,6 @@ async fn per_seat_sse_connections_are_capped() {
         !svc.note_connect(&party_id, &alice.id).await,
         "past the cap the connect is refused"
     );
-    // The refused connect did not mutate the seat.
     let rooms = ctx.registry.rooms.read().await;
     let party = rooms.get(&party_id).unwrap().lock().await;
     let seat = party.seats.iter().find(|s| s.user_id == alice.id).unwrap();
@@ -1762,7 +1741,6 @@ async fn chat_strips_bidi_override_controls() {
     )
     .await
     .expect("send");
-    // An override-only body is stripped to emptiness → rejected.
     let err = svc
         .send_chat(
             &admin_actor(&alice.id),
@@ -1940,7 +1918,6 @@ async fn sweep_recovery_preserves_paused_state() {
     .await
     .expect("pause");
 
-    // Crash the shared session.
     let sid = {
         let rooms = ctx.registry.rooms.read().await;
         let session_id = rooms
@@ -2004,7 +1981,6 @@ async fn registry_transport_playing_tracks_the_room_timeline() {
     let party = svc.create(&admin_actor(&alice.id), item).await.unwrap();
     let party_id = party.id;
 
-    // Lobby — no session yet.
     assert_eq!(
         ctx.registry.transport_playing(&party_id).await,
         None,
@@ -2077,7 +2053,6 @@ async fn concurrent_far_seeks_serialize_session_replacement() {
     )
     .await
     .expect("start");
-    // Park the timeline at 120 s so both seeks are out-of-window.
     {
         let rooms = ctx.registry.rooms.read().await;
         let mut party = rooms.get(&party_id).unwrap().lock().await;

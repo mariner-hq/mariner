@@ -6,14 +6,10 @@ import { partyKeys } from "@/lib/query-keys";
 import type { PartyDetail } from "@/features/party/lib/party-types";
 
 /**
- * Party detail fetch + cache helper. The detail row is the lobby's
- * source of truth for seats/state; live updates arrive through the room SSE
- * and are merged into the same cache key (`use-party-room`), so this query is
- * deliberately the initial snapshot + reconnect refresh — never a poller.
- *
- * The one exception: the LIVE-room lobby passes a `refetchInterval` (the room
- * SSE is not opened there — presence means watching), so the parked page
- * polls the detail until it leaves or rejoins the player.
+ * Party detail fetch + cache helper. The detail row is the lobby's snapshot;
+ * `use-party-room` merges live room events into the same cache key, so this
+ * query is the initial snapshot plus reconnect refresh — never a poller,
+ * except the live-room lobby's observer-scoped `refetchInterval`.
  */
 
 export async function fetchPartyDetail(partyId: string): Promise<PartyDetail> {

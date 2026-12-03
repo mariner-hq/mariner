@@ -1,28 +1,3 @@
-//! Server-authoritative watch-together parties.
-//!
-//! A party is an in-memory room: one item, a set of participant seats, and a
-//! server-owned playback timeline. The server is the clock — it broadcasts
-//! authoritative transport snapshots (play/pause/position) over a per-party
-//! broadcast channel, and every client is a view of that state, never a peer.
-//!
-//! Rooms are deliberately NOT persisted (same posture as the HLS session
-//! registry): a server restart drops them. The only collaborators crossing
-//! module boundaries are the HLS session machinery (mint/end/completion via
-//! [`PartySessionOps`]) and the item/user repositories used by the access
-//! checks every join/start performs.
-//!
-//! The room channel is deliberately NOT the viewer-scoped
-//! `EventBus`/SSE fan-out: that channel is filtered by `EventAudience`, but
-//! party transport state must reach only current participants (server-side
-//! membership, not UI filtering). HlsService reads participant membership
-//! through [`PartyRegistry`] so its serving gate can accept any current
-//! participant of a party-owned session without a core-service cycle.
-//! Presence-only lifecycle events (`party.created` / `party.ended`) DO ride
-//! the viewer-scoped `/api/v1/events` stream with an `Authenticated`
-//! audience — discovery is for non-members (the nav indicator / item-page
-//! join affordance), and the payloads carry party id/state only: never item
-//! identity or transport state.
-//!
 //! Lock discipline: the per-room [`Mutex`] is never held across an await of
 //! the session ops or a DB query. State-changing flows lock → validate +
 //! snapshot → unlock → await → re-lock → apply/broadcast — the room mutex

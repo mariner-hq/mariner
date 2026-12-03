@@ -28,26 +28,10 @@ function isPartyGone(error: unknown): boolean {
 }
 
 /**
- * The party lobby (design P17.1, plan §10.1) — `/party/$id`, under the app
- * shell. Two views over one detail row:
- *
- * - Member: item art + title, the seat stack with ready states, the caller's
- *   ready toggle, Start (any seat; ≥ 2 seats), Leave.
- * - Non-member: Join — with the "already started — join live?" confirm when
- *   the party is Live (mid-session join lands at the current position).
- *
- * Live updates arrive through the room SSE (merged into the detail cache by
- * `usePartyRoom`); this page does no polling EXCEPT while parked on an
- * already-live room, where the room SSE is deliberately not opened (the SSE
- * arms the caller's seat — presence means watching) and a light detail poll
- * keeps the hub honest instead. When the room goes Live every member
- * navigates to the player (`/player/{item}?party={id}`) — from the
- * `party.live` event and from the merged state after a join/Start. A member
- * who ARRIVES at an already-live room (nav dropdown, direct URL) stays on
- * the lobby with an explicit "Back to watching" — never an auto-punt into
- * the full-bleed player. That hub seat is NOT armed: it decays after the
- * 30 s disconnect grace unless the member returns to the player ("Back to
- * watching" within the grace re-arms; after it, the view becomes Join live).
+ * The party lobby over one detail row: members get the seat stack, ready
+ * toggle, Start and Leave; non-members get Join (with the live-join confirm).
+ * The live-room hub exception to SSE-owned presence is in
+ * docs/features/party-mode.md ("Seats & the disconnect grace").
  */
 export function PartyLobbyPage() {
   const { id: partyId } = useParams({ from: "/auth-guard/shell/party/$id" });
@@ -412,8 +396,6 @@ export function PartyLobbyPage() {
         </div>
       </div>
 
-      {/* Mid-session join confirm (P17.2) — a joiner is never dropped into a
-          running room silently. */}
       <ConfirmDialog
         open={joinLiveOpen}
         onOpenChange={setJoinLiveOpen}

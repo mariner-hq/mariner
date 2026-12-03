@@ -1,12 +1,9 @@
 import type { components } from "@/types/api";
 
 /**
- * Typed views of the party room-channel SSE payloads (server → clients).
- *
- * Every message the room channel sends is `event: <name>` + `data: <json>`,
- * where the JSON embeds the same `event` name plus the payload (plan §8.6).
- * The payload shapes mirror the API DTOs (party.updated ≈ the detail body
- * minus item art); the generated API types are reused where they match.
+ * Typed views of the party room-channel SSE payloads (server → clients): each
+ * message is `event: <name>` + `data: <json>`, and the payload shapes mirror
+ * the generated API DTOs.
  */
 
 export type PartySeat = components["schemas"]["PartySeatDto"];
@@ -80,13 +77,11 @@ export interface PartyLiveEvent {
   transport: PartyTransport;
 }
 
-/** A room-chat message or reaction (player surface). */
 export interface PartyChatEvent {
   event: "party.chat";
   message: PartyChatMessage;
 }
 
-/** The room ended. */
 export interface PartyEndedEvent {
   event: "party.ended";
   reason: PartyEndReason;
@@ -165,7 +160,6 @@ export function parsePartyRoomEvent(payload: unknown): PartyRoomEvent | null {
   }
 }
 
-/** The per-party SSE endpoint URL. */
 export function partyEventsUrl(partyId: string): string {
   return `/api/v1/parties/${partyId}/events`;
 }

@@ -15,16 +15,6 @@ import type { PartyChatMessage } from "@/features/party/lib/party-types";
  * Room-chat state for the player: the message feed + the
  * send/reaction intents.
  *
- * The feed reads the `partyKeys.chat` cache — written by `usePartyRoom` on
- * every `party.chat` SSE event (append) and REPLACED on reconnect backfill
- * (the detail's `recent_chat` ring). Nothing here ever merges into the party
- * detail row, so message volume cannot churn the seat/transport chrome.
- *
- * Sends are control-POST intents with NO optimistic append: the server
- * stamps the message (id + seat display name) and every participant — the
- * sender included — receives the authoritative echo over the room SSE. On a
- * miss (SSE blip), the reconnect backfill covers it.
- *
  * ── The paced outbox ─────────────────────────────────────────────────────
  * The server enforces per-member anti-flood floors on ONE shared clock (text
  * 300 ms, reaction 1 s; 429 on overrun) and expects the client to pace bursts
@@ -172,7 +162,6 @@ export function usePartyChat(partyId: string) {
     flush(new ApiError("cancelled", "Party room changed"));
   }, [partyId, flush]);
 
-  // Clear a pending pacing hold on unmount.
   useEffect(() => clearTimer, [clearTimer]);
 
   const enqueue = useCallback(
@@ -213,7 +202,6 @@ export function usePartyChat(partyId: string) {
     sending: outbox > 0,
     /** The last send terminally failed (server unreachable / rejected). */
     sendError: send.isError,
-    /** Clear the surfaced error after the user retries or edits. */
     resetSendError: () => send.reset(),
   };
 }

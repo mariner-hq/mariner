@@ -66,7 +66,6 @@ describe("subscribeToParty", () => {
   it("drops malformed payloads without throwing", () => {
     const handler = vi.fn();
     const off = subscribeToParty("p-1", "party.updated", handler);
-    // Bypass emit() to simulate a raw malformed message.
     FakeEventSource.instances[0].listeners
       .get("party.updated")
       ?.forEach((fn) => fn(new MessageEvent("party.updated", { data: "not json{" })));

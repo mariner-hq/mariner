@@ -70,13 +70,6 @@ function RefreshOnOpen({ refetch }: { refetch: () => Promise<unknown> }) {
   return null;
 }
 
-/**
- * Nav-level party discovery (plan §10.4): a "watch together" indicator in the
- * shell top bar, listing every active party the caller can join (title, state,
- * seat count) and navigating to its lobby. Hidden entirely when no party is
- * active — the poll keeps running so a party appearing elsewhere shows up
- * within the interval (in-memory rooms; cheap).
- */
 export function PartyNavIndicator() {
   const { data: parties = [], refetch } = useActiveParties();
   if (parties.length === 0) return null;

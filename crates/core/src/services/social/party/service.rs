@@ -514,10 +514,6 @@ impl PartyService {
     /// snapshot would overwrite the room with the pre-mint state (a pause
     /// during crash recovery or a far-seek re-mint snapping the room back to
     /// playing).
-    // (gauntlet M8: no such allowance exists — the stream routes'
-    // long signatures are Axum extractor contracts, not a private-service
-    // precedent; the collaborator trio is threaded as-is and kept honest by
-    // the module's own lock discipline).
     async fn apply_mint(
         &self,
         party_id: &PartyId,
@@ -629,7 +625,6 @@ impl PartyService {
         )
         .await?;
         if item.album_id.is_some() {
-            // Parties are for video.
             return Err(PartyError::InvalidItemKind);
         }
         let title = self.party_item_label(&item).await;

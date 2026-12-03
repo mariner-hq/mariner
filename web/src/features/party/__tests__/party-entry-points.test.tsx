@@ -125,8 +125,6 @@ describe("PartyNavIndicator", () => {
     renderUi(<PartyNavIndicator />);
     const trigger = await screen.findByRole("button", { name: strings.party.partyActiveLabel });
 
-    // Opening the dropdown refetches — the row then shows the live count (3),
-    // not the stale 0 the user would have seen before the fix.
     fireEvent.click(trigger);
     expect(await screen.findByText("3")).toBeInTheDocument();
     expect(api("party.parties.get")).toHaveBeenCalledTimes(2);

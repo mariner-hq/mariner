@@ -89,7 +89,6 @@ pub struct PartySession {
     /// Ladder tier names (the quality selector's option labels).
     pub tier_names: Vec<String>,
     pub playing: bool,
-    /// Timeline position at `base_timestamp`.
     pub base_seconds: f64,
     pub base_timestamp: Instant,
     /// Who paused last — for the "paused by X" pill; cleared on resume.

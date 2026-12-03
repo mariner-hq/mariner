@@ -69,8 +69,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** Fire the connection-level error handler (the module assigns source.onerror
- *  to fan out to the hook's error observers). */
 function fireError() {
   const instance = FakeEventSource.instances[0];
   instance.onerror?.(new Event("error"));
@@ -142,7 +140,6 @@ describe("usePartyRoom chat routing", () => {
     renderHook(() => usePartyRoom("p-1"), { wrapper });
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
 
-    // Some messages already delivered over the SSE before the blip.
     act(() => {
       FakeEventSource.instances[0].emit("party.chat", { message: chatMessage(0, "before blip") });
     });
@@ -241,7 +238,6 @@ describe("usePartyRoom", () => {
 
   it("never opens a stream for a non-member (join view only)", async () => {
     const api = setupApi();
-    // The caller has no seat in the party.
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(partyDetail({ seats: [seat("u-2", "Bob")], created_by: { user_id: "u-2", display_name: "Bob" } })),
     );
@@ -277,7 +273,6 @@ describe("usePartyRoom", () => {
       expect(queryClient.getQueryData<PartyDetail>(partyKeys.detail("p-1"))?.seats).toBeDefined(),
     );
 
-    // Post-connect truth: the caller is present and both seats are ready.
     detailGet.mockResolvedValue(
       apiOk(
         partyDetail({
@@ -325,7 +320,6 @@ describe("usePartyRoom", () => {
     const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
 
-    // The seat was swept (grace expiry) while away — the refetch reports it.
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(partyDetail({ seats: [seat("u-2", "Bob")] })),
     );
@@ -342,8 +336,6 @@ describe("usePartyRoom", () => {
     const { result } = renderHook(() => usePartyRoom("p-1"), { wrapper });
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
 
-    // The seat was swept while away — the refetch reports it and the stream is
-    // force-closed (terminal).
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(partyDetail({ seats: [seat("u-2", "Bob")] })),
     );
