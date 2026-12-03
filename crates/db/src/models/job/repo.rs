@@ -874,7 +874,8 @@ pub async fn recent_runs(
 ) -> Result<Vec<JobRun>, ModelError> {
     sqlx::query_as::<_, JobRun>(
         "SELECT id, job_id, attempt, started_at, finished_at, status, error, summary \
-         FROM job_runs WHERE job_id = ?1 ORDER BY started_at DESC, id DESC LIMIT ?2",
+         FROM job_runs WHERE job_id = ?1 \
+         ORDER BY started_at DESC, attempt DESC, id DESC LIMIT ?2",
     )
     .bind(job_id.as_str())
     .bind(limit.clamp(1, MAX_RUNS_LIMIT))
