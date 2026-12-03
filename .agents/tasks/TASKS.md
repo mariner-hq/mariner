@@ -10,11 +10,14 @@ No standalone task active; the 0.1.1 train below is the current work.
 
 ## Release 0.1.1 (in flight)
 
-- Comment sweep across Rust and web (ADR-012 enforcement).
-- Player probe-fallback fix (MAR-157 follow-up).
+- Comment sweep across Rust and web (ADR-012 enforcement; ~14.8k comment lines removed, 44%).
+- Queue retry-history determinism (terminal status vs run-row write race).
 - Records reconcile for the 0.1.0 release.
+- Verification pass on `main`: the sweep is the first full gate run since the 0.1.0 tag.
 
 ## Lane 1 — Table Stakes
+
+- MAR-178 — Probe state on the item: persist the probe outcome (`probe_state` + error/attempts) and expose it on `TechnicalInfoResponse`, so the player skips the wait for unprobeable files and the on-demand probe stops re-enqueueing doomed work. Proper fix for the null-summary spinner, superseding the client-side grace.
 
 - MAR-053 — Selectable audio tracks + per-show/per-item track memory (subtitle half shipped; audio blocked on audio-index serving).
 - MAR-088 — Multi-language UI + auto locale detection.
@@ -36,7 +39,7 @@ No standalone task active; the 0.1.1 train below is the current work.
 _Deferred to 0.2.0 (0.1.0 shipped 2026-12-03 without them):_
 
 - MAR-147 — Final cleanup & debt: **backend half done** (BrowseService split, typed smart-playlist, browse/collection indexes; A1/A2/P1/P2). Remaining: per-feature web hook split, SearchPage dialog. The comment/doc sweep is handled by the 0.1.1 comment sweep.
-- MAR-157 — Streaming environment gate: **matrix/recorder artifact shipped** (`docs/features/device-matrix.md`); the actual browser/device/hardware runs, content re-verify and remux lifecycle evidence remain (details in `docs/features/streaming-validation.md`). The player probe-fallback fix is the 0.1.1 follow-up.
+- MAR-157 — Streaming environment gate: **matrix/recorder artifact shipped** (`docs/features/device-matrix.md`); the actual browser/device/hardware runs, content re-verify and remux lifecycle evidence remain (details in `docs/features/streaming-validation.md`). The unprobeable-file player path is MAR-178.
 - MAR-166 — Onboarding journey polish.
 
 ## Lane 2 — Trust & Transparency

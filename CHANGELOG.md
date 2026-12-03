@@ -15,11 +15,11 @@ the section is still expected to exist before the tag is cut (see the
 
 ### Fixed
 
-- The player no longer waits forever when the probe returns no summary.
+- Job-run history is written before the job's state transition, so a poller can no longer observe a terminal status before its run row; attempts and run order are deterministic.
 
 ### Changed
 
-- Repository-wide in-code comment audit under ADR-012.
+- Repository-wide in-code comment audit under ADR-012 (~44% fewer comment lines; no behavior change).
 - Documentation and task records reconciled for the 0.1.0 release.
 
 ## [0.1.0] — 2026-12-03
