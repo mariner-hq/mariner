@@ -470,6 +470,8 @@ async fn a_failed_job_retries_and_succeeds() {
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     let runs = service.runs(&id, 10).await.expect("runs");
     assert_eq!(runs.len(), 2);
+    let attempts: Vec<i64> = runs.iter().map(|run| run.attempt).collect();
+    assert_eq!(attempts, [2, 1], "attempt history is newest-first");
     let statuses: Vec<&str> = runs.iter().map(|run| run.status.as_str()).collect();
     assert_eq!(statuses, ["succeeded", "failed"], "newest first");
     service.shutdown().await;

@@ -796,6 +796,9 @@ impl QueueService {
                     self.record_run(&row, "failed", Some(error), None).await;
                 }
             } else {
+                // History before the terminal status: a reader that observes
+                // the job as cancelled must already see this attempt's row.
+                self.record_run(&row, "cancelled", None, None).await;
                 let finished = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at)
                     .await
                     .unwrap_or(false);
@@ -804,7 +807,6 @@ impl QueueService {
                     event.status = JobStatus::Cancelled;
                     self.emit_job_updated(event).await;
                 }
-                self.record_run(&row, "cancelled", None, None).await;
             }
             self.finish_local(&row.id);
             return;
@@ -817,6 +819,7 @@ impl QueueService {
             .as_ref()
             .is_some_and(|current| current.cancel_requested || current.status != JobStatus::Running)
         {
+            self.record_run(&row, "cancelled", None, None).await;
             let finished = job::finish(wa, &row.id, JobStatus::Cancelled, None, finished_at)
                 .await
                 .unwrap_or(false);
@@ -825,7 +828,6 @@ impl QueueService {
                 event.status = JobStatus::Cancelled;
                 self.emit_job_updated(event).await;
             }
-            self.record_run(&row, "cancelled", None, None).await;
             self.finish_local(&row.id);
             self.refresh_signal().await;
             return;
@@ -844,6 +846,19 @@ impl QueueService {
             }
             Verdict::Cancelled => (JobStatus::Cancelled, None),
         };
+
+        let run_status = match status {
+            JobStatus::Succeeded => "succeeded",
+            JobStatus::Failed => "failed",
+            JobStatus::Cancelled => "cancelled",
+            JobStatus::Queued | JobStatus::Running => "failed",
+        };
+        // Attempt history first. Both transitions below can make this job
+        // claimable or final — a retry becomes visible to the dispatcher, and
+        // a terminal status is what the UI polls for — so a reader must never
+        // observe the new state without its run row.
+        self.record_run(&row, run_status, error.as_deref(), summary.as_deref())
+            .await;
 
         // Retry a retryable failure in place (backoff), otherwise record it.
         let retry = status == JobStatus::Failed && row.attempts < row.max_attempts;
@@ -875,14 +890,6 @@ impl QueueService {
             }
         }
 
-        let run_status = match status {
-            JobStatus::Succeeded => "succeeded",
-            JobStatus::Failed => "failed",
-            JobStatus::Cancelled => "cancelled",
-            JobStatus::Queued | JobStatus::Running => "failed",
-        };
-        self.record_run(&row, run_status, error.as_deref(), summary.as_deref())
-            .await;
         self.finish_local(&row.id);
         self.refresh_signal().await;
     }
@@ -946,10 +953,10 @@ impl QueueService {
             return;
         };
         let now = Self::now();
-        let attempt = job::count_runs(&self.pool, &row.id)
-            .await
-            .unwrap_or(0)
-            .saturating_add(1);
+        // The claim's attempt number, not a fresh `COUNT(*)`: reading the
+        // count here races with the previous attempt's insert when a retry
+        // starts within the same second, and produced duplicate attempt rows.
+        let attempt = row.attempts.max(1);
         if let Err(error) = job::insert_run(
             wa,
             &NewJobRun {
