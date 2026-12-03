@@ -52,9 +52,9 @@ upstream tools (Jellyfin, Navidrome, Immich) are handled:
 
 | Who | What | Where |
 |---|---|---|
-| Producer (this repo) | `.github/workflows/publish.yml` — builds `mariner-app`, pushes `:<sha>` + `:latest` on `main`, `:vX.Y.Z` on semver tags; scans the digest, signs it, and publishes SBOMs (§Release integrity) | `ghcr.io/mariner-hq/mariner-app` |
+| Producer (this repo) | `.github/workflows/publish.yml` — builds `mariner-app`, pushes `:<sha>` + `:latest` on `main`, `:X.Y.Z` on semver tags; scans the digest, signs it, and publishes SBOMs (see Release integrity) | `ghcr.io/mariner-hq/mariner-app` |
 | Producer (separate repo) | [`mariner-ffmpeg`](https://github.com/mariner-hq/mariner-ffmpeg) — builds the ffmpeg artifact image (manual, per ffmpeg version) | `ghcr.io/mariner-hq/mariner-ffmpeg` |
-| Consumer (separate repo) | a `docker-compose.yml` pinning an image tag (e.g. `mariner-app:v0.4.0`), plus the `MARINER_*` env block and the deploy webhook | your own repo |
+| Consumer (separate repo) | a `docker-compose.yml` pinning an image tag (e.g. `mariner-app:0.4.0`), plus the `MARINER_*` env block and the deploy webhook | your own repo |
 
 Upgrading Mariner = bumping the pinned tag in the consumer repo, exactly
 like upgrading Jellyfin — deployments stay deliberate, and no deploy

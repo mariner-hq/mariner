@@ -61,6 +61,7 @@
 - MAR-126 — Steady-state memory audit + NAS measurement
 - MAR-050 — Transcode-reason transparency: client-derived `PlaybackReason` explaining each item's direct/remux/HLS decision, a "Why?" disclosure in the quality tab, and a playback-mode badge with tooltip on item detail (web-only; no server decision needed)
 - MAR-076 — Metadata visibility + match-confidence: items with no usable metadata (no row, or a bare fallback with an empty title) are hidden from every user-facing listing (browse engine, search, home rails, favorites); shows stay visible when they carry metadata even if some episodes are missing. Ambiguous matches surface a "best-effort match, pending review" badge on the item/show/season detail heroes. ADR-083.
+- MAR-144 — HLS seek audio loss: could not be reproduced after the streaming lifecycle work; treated as fixed (2026-12-03). Reopen if it recurs.
 
 ## Lane 3 — Together
 - MAR-032 — Auth (sessions, Argon2id)

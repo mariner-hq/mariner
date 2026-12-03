@@ -80,17 +80,14 @@ non-pass value.
 | Check id | Pass condition | Evidence to capture |
 |---|---|---|
 | `start_under_5s` | Cold play (no warm remux/HLS cache; note if it was a cache hit) to first frame in **under 5 s** | Screen recording with a visible timer and the server request log timestamps |
-| `seek_10s_60s` | Seek backward and forward by **10 s and 60 s** from at least two positions. The player lands at the requested offset and audio/video resume together. Remux: run after the file finalizes or as a cache hit — the documented seek-disabled "~1 min" hint during growth is accepted behavior, not a failure. HLS: MAR-144 currently breaks this (see below) | Screen recording covering all four seeks, or a player log with `currentTime` before/after |
-| `pause_resume` | Pause for at least 30 s, then resume at the same position with audio intact | Screen recording; note if audio is missing until a second pause/resume (MAR-144) |
+| `seek_10s_60s` | Seek backward and forward by **10 s and 60 s** from at least two positions. The player lands at the requested offset and audio/video resume together. Remux: run after the file finalizes or as a cache hit — the documented seek-disabled "~1 min" hint during growth is accepted behavior, not a failure. HLS seek was reported to lose audio; it could not be reproduced after the streaming lifecycle work, so it is expected to pass. Record a fail if it recurs | Screen recording covering all four seeks, or a player log with `currentTime` before/after |
+| `pause_resume` | Pause for at least 30 s, then resume at the same position with audio intact | Screen recording; note if audio is missing until a second pause/resume |
 | `no_desync_30min` | 30 minutes of continuous playback with no audio/video drift; note any observed drift | Wall-clock/screen recording and, where available, container timestamps |
 | `error_state_honest` | Force one failure in the session (stop the server, request an unprobeable item, or break the network). The client shows a visible, actionable error — never an endless spinner or a silent black frame | Screen recording + client console/network log |
 | `no_orphan_ffmpeg` | After close, error, and a seek storm, no Mariner ffmpeg child is left behind | `pgrep -af ffmpeg` before/after plus the server process tree |
 
 Known current violations to account for, not to hide:
 
-- **MAR-144** — HLS seek can lose audio until pause/resume. Any HLS cell's
-  `seek_10s_60s` check is expected to fail until it is fixed; record the run
-  as `fail` with this note rather than skipping the check.
 - **Null-summary spinner** — an item with no probe data leaves the web player
   waiting with no timeout/fallback (known limitation in
   [streaming-validation](streaming-validation.md)). That violates
@@ -202,8 +199,9 @@ support.
 
 Route-specific watch items before spending a run:
 
-- **HLS** — MAR-144 makes the seek check fail predictably; record it as a fail
-  with the ticket, not as a pass.
+- **HLS** — A seek was reported to lose audio; it could not be reproduced after
+  the streaming lifecycle work, so treat it as expected to pass. Record a fail
+  if it recurs.
 - **HEVC / AV1** — MAR-128's Edge/Safari matrix verification and MAR-145's AV1
   dav1d fallback re-verify are still open; note the path/decode mechanism in
   `notes` so the result is attributable.
@@ -218,7 +216,6 @@ Route-specific watch items before spending a run:
 | Item | State | Cells / checks it gates |
 |---|---|---|
 | **MAR-128** — HLS codec selection (HEVC/AV1) | Code complete and unit-tested; Edge/Safari browser-matrix verification and doc-cell sync were absorbed into MAR-157 | Edge/Safari `hls`, `hevc`, `av1` cells |
-| **MAR-144** — HLS seek loses audio until pause/resume | Open; needs client-side repro + fix | `seek_10s_60s` (and often `pause_resume`) in every `hls` cell |
 | **MAR-145** — Streaming NAS re-verify | Three fixes landed and are unit-tested; live NAS/browser re-verification (ac3 5.1 PCE reorder, AV1 dav1d fallback, keyframe-less AV1 trickplay, Firefox remux, remux seek contract, MI Rogue Nation recurrence) absorbed into MAR-157 | Firefox `remux`; AV1 `hls`; `remux` seek checks; audio checks (also blocked by MAR-053) |
 | **MAR-157** — Pre-release streaming environment gate | The umbrella gate that owns the actual browser/device/hardware runs; details in [streaming-validation](streaming-validation.md) | Every cell — T10 supplies the format, MAR-157 supplies the runs |
 | **MAR-052** — Casting/device pairing | Not shipped | Chromecast row |
