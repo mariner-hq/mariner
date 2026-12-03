@@ -64,7 +64,7 @@ env:
 jobs:
   build-and-push:
     name: Build & push
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     permissions:
       contents: read
       packages: write
@@ -114,7 +114,7 @@ jobs:
 
   sbom:
     name: SBOM — CycloneDX inventory
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     permissions:
       contents: read
     steps:
@@ -140,7 +140,7 @@ jobs:
   image-scan:
     name: Container — CVE scan + image SBOM
     needs: [build-and-push]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     permissions:
       contents: read
       packages: write # pull the (private) GHCR image
@@ -201,7 +201,7 @@ jobs:
   sign-image:
     name: Sign image + attest SBOM (cosign keyless)
     needs: [build-and-push, image-scan, sbom]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     permissions:
       contents: read
       packages: write # push the signature/attestation to GHCR
@@ -246,7 +246,7 @@ jobs:
     # workflow artifacts (90 days) instead of creating a release.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-and-push, image-scan, sbom, sign-image]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     permissions:
       contents: write # create/append the GitHub release
       id-token: write # keyless blob signatures
