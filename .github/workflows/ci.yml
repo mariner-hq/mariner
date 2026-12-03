@@ -102,6 +102,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-bin: false
           shared-key: rust-clippy
       - name: Clippy
         run: bash scripts/verify/rust-clippy.sh
@@ -232,6 +233,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-bin: false
           shared-key: rust-msrv
       - name: Check on MSRV
         run: cargo check --workspace --locked
@@ -244,6 +246,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-bin: false
           shared-key: rust-api-check
       - name: Check (no test-utils)
         run: bash scripts/verify/rust-check.sh
@@ -260,6 +263,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-bin: false
           shared-key: rust-sqlx-offline
       # Version-pinned to the workspace sqlx minor: the `.sqlx` format is
       # version-coupled. Not in taiki-e/install-action's manifest, so cargo
@@ -287,6 +291,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-bin: false
           shared-key: rust-telemetry-matrix
       - name: Default build + no OTel deps + feature build/tests
         run: bash scripts/verify/otel-feature-matrix.sh
@@ -406,6 +411,7 @@ jobs:
           tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.152
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-bin: false
           shared-key: rust-coverage
       - name: Build the instrumented nextest archive
         run: bash scripts/ci/rust-coverage-archive.sh target/coverage-archive.tar.zst
@@ -477,6 +483,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-bin: false
           shared-key: rust-doc-tests
       - name: Doc tests
         run: cargo test --workspace --doc
@@ -489,6 +496,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-bin: false
           shared-key: openapi-drift
       - uses: pnpm/action-setup@v6
         with:
