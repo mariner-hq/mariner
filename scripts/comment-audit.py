@@ -8,12 +8,6 @@ Default
     internal-comment lines, doc-comment lines, and comment percentage.
 ``--json``
     The same census as machine-readable JSON.
-``--dangling``
-    List comment lines that cite identifiers a reader cannot resolve:
-    ``MAR-###``, ``ADR-###`` (only allowed when the line is a link, per
-    ADR-012), ``Issue ###``, ``WI-##``, and plan-native tokens such as
-    ``R5``/``P7``/``A2``. Real codec names (``AV1``, ``VP9``, ``H264``,
-    ``HEVC``, ``P9``) are allow-listed so they do not false-positive.
 ``--verify [base]``
     Prove a branch is comment-only (default base: ``main``). For every
     changed source file, read the base blob (``git show <base>:<path>``)
@@ -86,13 +80,6 @@ GENERATED_RE = re.compile(
 MINIFIED_RE = re.compile(r"(?i)\.min\.(?:js|mjs|cjs|css)$")
 
 RAW_STRING_RE = re.compile(r'(?:b|c)?r(?P<hashes>#*)"')
-
-MAR_RE = re.compile(r"\bMAR-(\d+)\b")
-ADR_RE = re.compile(r"\bADR-(\d{3})\b")
-ISSUE_RE = re.compile(r"\bIssue\s+(\d+)\b", re.IGNORECASE)
-WI_RE = re.compile(r"\bWI-(\d+)\b")
-PLAN_RE = re.compile(r"\b[RSPATOC]\d+[a-z]?\b")
-CODEC_ALLOWLIST = {"AV1", "VP9", "H264", "HEVC", "P9"}
 
 
 @dataclass(frozen=True)
@@ -545,97 +532,6 @@ def print_table(data: dict[str, object]) -> None:
     )
 
 
-def _read_corpus() -> set[str]:
-    tokens: set[str] = set()
-    paths = list((ROOT / ".agents" / "tasks").glob("*.md"))
-    paths.extend((ROOT / ".agents" / "decisions").glob("*.md"))
-    paths.extend((ROOT / "docs").rglob("*.md"))
-    for path in paths:
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        tokens.update(f"MAR-{value}" for value in MAR_RE.findall(text))
-        tokens.update(f"WI-{value}" for value in WI_RE.findall(text))
-    return tokens
-
-
-def _known_adr_numbers() -> set[int]:
-    numbers: set[int] = set()
-    for path in (ROOT / ".agents" / "decisions").glob("*.md"):
-        match = re.match(r"(\d{3})-", path.name)
-        if match:
-            numbers.add(int(match.group(1)))
-    return numbers
-
-
-def _is_link(line: str, token: str) -> bool:
-    escaped = re.escape(token)
-    return bool(
-        re.search(r"\[[^\]]*" + escaped + r"[^\]]*\]\([^)]+\)", line)
-        or re.search(r"<[^>]*" + escaped + r"[^>]*>", line)
-    )
-
-
-def dangling() -> list[tuple[str, int, str, str]]:
-    corpus = _read_corpus()
-    adr_numbers = _known_adr_numbers()
-    findings: list[tuple[str, int, str, str]] = []
-    seen: set[tuple[str, int, str]] = set()
-
-    for path, text, lang in iter_code_files():
-        rel = path.relative_to(ROOT).as_posix()
-        result = strip_comments(text, lang)
-        starts = line_starts(text)
-        lines = text.split("\n")
-
-        for comment in result.comments:
-            body = text[comment.start : comment.end]
-            for pattern, reason in (
-                (ADR_RE, "adr"),
-                (MAR_RE, "mar"),
-                (WI_RE, "wi"),
-                (ISSUE_RE, "issue"),
-                (PLAN_RE, "plan"),
-            ):
-                for match in pattern.finditer(body):
-                    token = match.group(0)
-                    if pattern is PLAN_RE and token in CODEC_ALLOWLIST:
-                        continue
-                    absolute = comment.start + match.start()
-                    line_no = bisect.bisect_right(starts, absolute)
-                    line = lines[line_no - 1] if line_no - 1 < len(lines) else ""
-
-                    if reason == "adr":
-                        number = int(match.group(1))
-                        if number not in adr_numbers:
-                            detail = "ADR does not exist"
-                        elif not _is_link(line, token):
-                            detail = "ADR cited without a link (ADR-012)"
-                        else:
-                            continue
-                    elif reason == "mar":
-                        if token in corpus:
-                            continue
-                        detail = "MAR id not in tracked tasks/decisions/docs"
-                    elif reason == "wi":
-                        if token in corpus:
-                            continue
-                        detail = "WI id not in tracked tasks/decisions/docs"
-                    elif reason == "issue":
-                        detail = "issue numbers are not resolvable from the repo"
-                    else:
-                        detail = "plan-native token with no tracked plan"
-
-                    key = (rel, line_no, token)
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    findings.append((rel, line_no, token, detail))
-
-    return sorted(findings)
-
-
 def non_ws(text: str) -> str:
     return "".join(text.split())
 
@@ -756,15 +652,10 @@ def verify(base: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Comment census, dangling-citation audit, and comment-only verifier."
+        description="Comment census and comment-only verifier (ADR-012)."
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--json", action="store_true", help="emit the census as JSON")
-    mode.add_argument(
-        "--dangling",
-        action="store_true",
-        help="list comment lines citing identifiers a reader cannot resolve",
-    )
     mode.add_argument(
         "--verify",
         nargs="?",
@@ -776,13 +667,6 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.verify is not None:
         return verify(args.verify)
-    if args.dangling:
-        findings = dangling()
-        for rel, line_no, token, detail in findings:
-            print(f"{rel}:{line_no}: {token} ({detail})")
-        print(f"{len(findings)} dangling comment reference(s)")
-        return 0
-
     data = census()
     if args.json:
         print(json.dumps(data, indent=2))

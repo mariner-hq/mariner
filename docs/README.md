@@ -68,6 +68,6 @@ Tracked task history lives in `.agents/tasks/` and `.agents/decisions/` (ADRs);
   [`features/`](features/), linked from this index.
 - **Ship a feature → update this index** if you added or moved any doc.
 - **Comment-only sweeps are provable:** run
-  `python3 scripts/comment-audit.py --verify <base>`. `--dangling` lists
-  citations a reader cannot resolve, and the default/`--json` census tracks
-  comment density per directory.
+  `python3 scripts/comment-audit.py --verify <base>`. The default/`--json`
+  census tracks comment density per directory; dangling task/plan identifiers
+  in comments are rejected by the ADR-012 guard (`scripts/adr/plan-id-scan.py`).
