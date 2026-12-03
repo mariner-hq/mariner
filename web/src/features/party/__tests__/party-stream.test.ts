@@ -66,7 +66,6 @@ describe("subscribeToParty", () => {
   it("drops malformed payloads without throwing", () => {
     const handler = vi.fn();
     const off = subscribeToParty("p-1", "party.updated", handler);
-    // Bypass emit() to simulate a raw malformed message.
     FakeEventSource.instances[0].listeners
       .get("party.updated")
       ?.forEach((fn) => fn(new MessageEvent("party.updated", { data: "not json{" })));
@@ -90,8 +89,7 @@ describe("subscribeToParty", () => {
     closePartyStream("p-1");
     expect(FakeEventSource.instances[0].closed).toBe(true);
 
-    // A new subscriber re-opens a fresh connection; the stale unsubscribe must
-    // not decrement the new room's ref count (which would close it early).
+    // A stale unsubscribe must not decrement the new room's ref count.
     const later = vi.fn();
     const unsubscribeLater = subscribeToParty("p-1", "party.updated", later);
     expect(FakeEventSource.instances).toHaveLength(2);

@@ -5,13 +5,6 @@ import { usePartyCreate } from "@/features/party/hooks/use-party-actions";
 import { usePartyForItem } from "@/features/party/hooks/use-active-parties";
 import { strings } from "@/lib/strings";
 
-/**
- * The item page's watch-together affordance (plan §10.4), beside Play on
- * video items: creates a party when none exists for this item, or links to
- * the existing party's lobby ("Join — N watching"). The visible-party list is
- * polled while the page is open, so a party started elsewhere appears here
- * within the interval.
- */
 export function WatchTogetherButton({ itemId }: { itemId: string }) {
   const navigate = useNavigate();
   const party = usePartyForItem(itemId);
