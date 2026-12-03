@@ -6,7 +6,13 @@
 
 ## Active (in flight)
 
-N/A
+No standalone task active; the 0.1.1 train below is the current work.
+
+## Release 0.1.1 (in flight)
+
+- Comment sweep across Rust and web (ADR-012 enforcement).
+- Player probe-fallback fix (MAR-157 follow-up).
+- Records reconcile for the 0.1.0 release.
 
 ## Lane 1 — Table Stakes
 
@@ -26,6 +32,12 @@ N/A
 - MAR-175 — Investigate fast party mode vs. slow solo sessions.
 - MAR-176 — Load more revolution.
 - MAR-177 — Mark watched.
+
+_Deferred to 0.2.0 (0.1.0 shipped 2026-12-03 without them):_
+
+- MAR-147 — Final cleanup & debt: **backend half done** (BrowseService split, typed smart-playlist, browse/collection indexes; A1/A2/P1/P2). Remaining: per-feature web hook split, SearchPage dialog. The comment/doc sweep is handled by the 0.1.1 comment sweep.
+- MAR-157 — Streaming environment gate: **matrix/recorder artifact shipped** (`docs/features/device-matrix.md`); the actual browser/device/hardware runs, content re-verify and remux lifecycle evidence remain (details in `docs/features/streaming-validation.md`). The player probe-fallback fix is the 0.1.1 follow-up.
+- MAR-166 — Onboarding journey polish.
 
 ## Lane 2 — Trust & Transparency
 
@@ -71,8 +83,3 @@ N/A
 - MAR-163 — Hardware-probe exponential-backoff recovery (HLS).
 - MAR-170 — Clients.
 
-## Release Prep
-
-- MAR-147 — Final cleanup & debt: **backend half done** (BrowseService split, typed smart-playlist, browse/collection indexes; A1/A2/P1/P2). Remaining: comment/doc sweep, per-feature web hook split, SearchPage dialog.
-- MAR-157 — Pre-release streaming environment gate: **matrix/recorder artifact shipped** (`docs/features/device-matrix.md`); actual browser/device/hardware runs, content re-verify and remux lifecycle evidence remain (details in `docs/features/streaming-validation.md`).
-- MAR-166 — Pre-0.1.0 onboarding journey polish.

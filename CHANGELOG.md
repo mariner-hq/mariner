@@ -13,6 +13,15 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
+### Fixed
+
+- The player no longer waits forever when the probe returns no summary.
+
+### Changed
+
+- Repository-wide in-code comment audit under ADR-012.
+- Documentation and task records reconciled for the 0.1.0 release.
+
 ## [0.1.0] — 2026-12-03
 
 First release: a self-hosted media server for movies, TV, and music.

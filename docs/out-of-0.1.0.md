@@ -1,5 +1,7 @@
 # Out of 0.1.0
 
+Status: 0.1.0 shipped on 2026-12-03; this remains the historical record of what was consciously deferred.
+
 This is the public record of work consciously deferred from the 0.1.0 release.
 Each item has a reason, an owner, and a decision date.
 
