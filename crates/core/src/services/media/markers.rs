@@ -1,12 +1,9 @@
 //! Media marker service — skip intro/credits markers.
 //!
-//! Owns the read/manual-marker use cases: listing an item's markers in player
-//! precedence order (manual > detection > embedded, D-2) and setting/clearing
-//! admin overrides. The automatic detection pipeline (phase 2A/2B of the
-//! plan) lives in the same module: the stable `IntroCreditsDetector` contract
-//! (D-9), the prototype `SimilarityDetector`, the `MarkerAnalysisRunner` that
-//! decodes audio windows, and the freshness-gated `MarkerAnalysisService` that
-//! produces `detection` markers per season through the shared job queue.
+//! Owns the read/manual-override use cases and the automatic detection
+//! pipeline: the `IntroCreditsDetector` contract, the `MarkerAnalysisRunner`
+//! that decodes audio windows, and the freshness-gated per-season analysis
+//! service fed through the shared job queue.
 
 use crate::services::ops::jobs::WATCHED_PRIORITY;
 use crate::services::{EnqueueRequest, JobContext, JobError, JobOutcome, QueueError, QueueService};
@@ -40,14 +37,12 @@ type WatchGate = Arc<dyn Fn(&ItemId) -> bool + Send + Sync>;
 /// Queue kind token for one season-analysis job.
 pub const JOB_KIND: &str = "marker_analysis";
 
-/// Errors from the marker service.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum MarkerServiceError {
     #[error(transparent)]
     Model(#[from] ModelError),
-    /// Marker times that violate the interval invariants (D-4) or the item's
-    /// probed duration.
+    /// Times that violate the interval invariants or the probed duration.
     #[error("invalid marker: {0}")]
     InvalidMarker(String),
     /// A detection/analysis failure (extraction, fingerprinting, persistence).
@@ -55,18 +50,16 @@ pub enum MarkerServiceError {
     Analysis(String),
 }
 
-/// An interval for a manual skip marker — both ends required (D-4: skip
-/// markers are intervals; an end is the skip target).
+/// A manual skip-marker interval: both ends required, because the end is the
+/// skip target.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MarkerTimes {
     pub start_seconds: f64,
     pub end_seconds: f64,
 }
 
-/// A per-kind manual marker update — tri-state so a single-kind PUT (the
-/// UI's only path) never touches the other kind's manual layer (H5):
-/// `Leave` = absent from the request, `Clear` = explicit `null`, `Set` =
-/// explicit times.
+/// Tri-state so a single-kind PUT never touches the other kind's manual layer:
+/// `Leave` = absent from the request, `Clear` = explicit `null`, `Set` = times.
 #[derive(Debug, Clone, Copy)]
 pub enum ManualUpdate {
     Leave,
@@ -74,10 +67,8 @@ pub enum ManualUpdate {
     Set(MarkerTimes),
 }
 
-/// The analysis state of an item's season, as surfaced to the player (the
-/// read-side self-heal contract, D-10): `Absent`/`Pending` mean the client
-/// should keep polling (analysis was just enqueued / is in flight);
-/// `Completed`/`Failed` are terminal — stop polling.
+/// The state the player polls on: `Absent`/`Pending` mean keep polling (analysis
+/// was just enqueued or is in flight), `Completed`/`Failed` are terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarkerAnalysisState {
     Absent,
@@ -97,7 +88,6 @@ impl MarkerAnalysisState {
     }
 }
 
-/// Marker read + manual-override use cases.
 #[derive(Clone)]
 pub struct MarkerService {
     pool: SqlitePool,
@@ -109,16 +99,14 @@ impl MarkerService {
         MarkerService { pool, write_actor }
     }
 
-    /// The pool — exposed for the parental-viewability gate in the API layer
-    /// (same convention as `TrickplayService::pool`).
+    /// Exposed for the parental-viewability gate in the API layer.
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
 
-    /// Resolve an item and gate it on LIBRARY ACCESS (H3/iDOR): a caller who
-    /// cannot see the item's library gets the same not-found as a missing
-    /// item — no existence oracle, and the gate runs BEFORE any read-side
-    /// self-heal could spawn whole-season analysis for that item.
+    /// A caller who cannot see the item's library gets the same not-found as a
+    /// missing item, so there is no existence oracle. The gate runs BEFORE any
+    /// read-side self-heal could spawn whole-season analysis for that item.
     pub async fn assert_item_accessible(
         &self,
         item_id: ItemId,
@@ -142,8 +130,8 @@ impl MarkerService {
         Ok(())
     }
 
-    /// All markers for an item, in player precedence order per kind:
-    /// manual > detection > embedded, then by start time (D-2).
+    /// Player precedence per kind: manual > detection > embedded, then by start
+    /// time.
     pub async fn get_markers(
         &self,
         item_id: ItemId,
@@ -151,10 +139,8 @@ impl MarkerService {
         Ok(media_marker::find_by_item(&self.pool, item_id).await?)
     }
 
-    /// The item's season analysis state — the read-side signal the player
-    /// polls on (trickplay parity: 404/pending → poll, ready → stop).
-    /// Movies (no season — detection is TV-only, plan A.4) and absent rows
-    /// report a terminal state.
+    /// Movies (no season — detection is TV-only) and absent rows report a
+    /// terminal state.
     pub async fn analysis_status(&self, item_id: &ItemId) -> MarkerAnalysisState {
         let Some(season_id) =
             mariner_db::models::media_item::find_season_id(&self.pool, item_id.clone())
@@ -173,13 +159,10 @@ impl MarkerService {
         }
     }
 
-    /// Set or clear manual intro/credits markers (D-2, non-destructive).
-    ///
-    /// Per kind, [`ManualUpdate::Set`] replaces the `manual` layer (embedded
-    /// and detection rows stay, hidden by precedence); [`ManualUpdate::Clear`]
-    /// removes the `manual` layer only, restoring the automatic markers;
-    /// [`ManualUpdate::Leave`] leaves that kind untouched — the caller sends
-    /// only the kinds it means to change.
+    /// Non-destructive per kind: [`ManualUpdate::Set`] replaces the `manual`
+    /// layer (embedded and detection rows stay, hidden by precedence),
+    /// [`ManualUpdate::Clear`] removes only that layer and restores the automatic
+    /// markers, and [`ManualUpdate::Leave`] leaves the kind untouched.
     pub async fn set_manual_markers(
         &self,
         item_id: ItemId,
@@ -228,8 +211,8 @@ impl MarkerService {
         }
     }
 
-    /// Interval invariants: start >= 0, end > start, and end within the item's
-    /// probed duration when one is known.
+    /// Interval invariants: start >= 0, end > start, and end within the probed
+    /// duration when known.
     async fn validate_times(
         &self,
         item_id: ItemId,
@@ -260,20 +243,16 @@ impl MarkerService {
 }
 
 // ---------------------------------------------------------------------------
-// Phase 2A/2B — automatic cross-episode detection
+// Automatic cross-episode detection
 // ---------------------------------------------------------------------------
 
-/// Decodes [offset, offset+window_seconds) of the item's primary audio stream
-/// to mono s16le 8 kHz PCM — the input for [`fingerprint_pcm`]. Injectable
-/// for tests.
+/// Decodes [offset, offset+window_seconds) of the item's primary audio stream to
+/// mono s16le 8 kHz PCM, the input for [`fingerprint_pcm`].
 ///
-/// `audio_track` is the probed ffprobe stream index of the track to analyze
-/// (the item's already-probed primary audio — the same definition HLS/remux
-/// use, `0:a:0` in container order); `None` falls back to ffmpeg's default
-/// first-audio-stream selection so unprobed files keep working. Selection is
-/// never guessed from stream order here: the detector must analyze the track
-/// the player actually presents, or markers could be computed on a track the
-/// user never hears.
+/// `audio_track` is the probed ffprobe stream index (the item's primary audio, as
+/// HLS/remux define it); `None` falls back to ffmpeg's default first audio
+/// stream. Never guess from stream order here — the detector must analyze the
+/// track the player presents, or markers describe audio the user never hears.
 #[async_trait]
 pub trait MarkerAnalysisRunner: Send + Sync {
     async fn extract_window(
@@ -284,15 +263,13 @@ pub trait MarkerAnalysisRunner: Send + Sync {
         audio_track: Option<i64>,
     ) -> Result<Vec<u8>, MarkerServiceError>;
 
-    /// The longest qualifying black-frame run within the window (structural
-    /// credits, addendum D-13/D-15). `None` when no run reaches
-    /// `min_run_seconds`. Scan cost is bounded: subsampled decode of the
-    /// window only, never a whole-file pass.
+    /// The longest qualifying black-frame run in the window, `None` below
+    /// `min_run_seconds`. Cost is bounded: a subsampled decode of the window,
+    /// never a whole-file pass.
     ///
-    /// Two-tier thresholding (ATTWN field finding): `pic_th` is the PHASE-1
-    /// existence gate (relaxed — text-over-black credits); `refine_pic_th` is
-    /// the STRICT threshold for the backward start-refinement probe, where
-    /// dark non-credits scenes previously chained into the run.
+    /// Two-tier: `pic_th` is the relaxed phase-1 existence gate (text-over-black
+    /// credits), `refine_pic_th` the strict threshold for the backward start
+    /// refinement, where dark non-credits scenes can chain into the run.
     #[allow(clippy::too_many_arguments)]
     async fn detect_black_run(
         &self,
@@ -306,10 +283,8 @@ pub trait MarkerAnalysisRunner: Send + Sync {
         refine_pic_th: f64,
     ) -> Result<Option<BlackRun>, MarkerServiceError>;
 
-    /// Start time of the last quiet stretch ≥ 2 s in the window (addendum
-    /// D-14 — a boundary hint only, never a marker by itself). `audio_track`
-    /// is the same probed stream index `extract_window` uses — the silence
-    /// hint must come from the same track that was fingerprinted.
+    /// Start of the last quiet stretch ≥ 2 s in the window — a boundary hint,
+    /// never a marker. Must come from the same track that was fingerprinted.
     async fn detect_silence(
         &self,
         path: &Path,
@@ -319,9 +294,8 @@ pub trait MarkerAnalysisRunner: Send + Sync {
     ) -> Result<Option<f64>, MarkerServiceError>;
 }
 
-/// ffmpeg-backed runner. The audio window (D-8) is audio-only decode; the
-/// structural pass (D-15) is a subsampled blackdetect over the credits window
-/// only — bounded, measured in the corpus pass, never a whole-file video scan.
+/// The audio window is an audio-only decode; the structural pass is a subsampled
+/// blackdetect over the credits window only.
 #[derive(Debug, Clone, Default)]
 pub struct FfmpegMarkerAnalysisRunner;
 
@@ -380,7 +354,6 @@ impl MarkerAnalysisRunner for FfmpegMarkerAnalysisRunner {
     }
 }
 
-/// Map a media extraction error into the service error.
 fn map_extract_error(e: mariner_media::markers::MarkerExtractError) -> MarkerServiceError {
     MarkerServiceError::Analysis(e.to_string())
 }
@@ -389,7 +362,6 @@ fn map_extract_error(e: mariner_media::markers::MarkerExtractError) -> MarkerSer
 // Phase 2B — per-season analysis service + on-demand queue
 // ---------------------------------------------------------------------------
 
-/// Snapshot of the analysis pipeline — mirrors `TrickplayPoolStatus`.
 #[derive(Debug, Clone, Default)]
 pub struct MarkerPoolStatus {
     pub queue_depth: u64,
@@ -398,8 +370,8 @@ pub struct MarkerPoolStatus {
     pub failed: u64,
 }
 
-/// The outcome of routing one season through the D-10 enqueue predicate —
-/// the sweep needs to stop (not churn) when the queue is full.
+/// Routing outcome for one season; the sweep needs to stop when the queue is
+/// full instead of churning.
 enum SeasonEnqueue {
     /// A task is queued (accepted by this call, or already in flight).
     Queued,
@@ -409,8 +381,8 @@ enum SeasonEnqueue {
     PoolFull,
 }
 
-/// In-memory status counters for the admin status endpoint. The `jobs` table
-/// is the authoritative queue; these only drive the panel's aggregate view.
+/// The `jobs` table is the authoritative queue; these only drive the panel's
+/// aggregate view.
 #[derive(Default)]
 struct MarkerCounters {
     enqueued: AtomicU64,
@@ -419,38 +391,29 @@ struct MarkerCounters {
     failed: AtomicU64,
 }
 
-/// Structural credits detection tuning (addendum D-11..D-17): a
-/// single-episode black-frame fallback for credits whose music is
-/// episode-specific. Initial guesses — tuned in the corpus pass.
+/// Structural credits detection tuning: single-episode black-frame evidence for
+/// credits whose music is episode-specific.
 #[derive(Debug, Clone, Copy)]
 pub struct StructuralConfig {
-    /// Master switch — independent of audio `auto_detect` so either can be
-    /// disabled alone.
+    /// Independent of audio `auto_detect`, so either can be disabled alone.
     pub auto_detect: bool,
-    /// Minimum sustained black-run length (s) inside the credits window.
-    /// Not the primary FP gate — `end_anchor_seconds` is (a narrative fade
-    /// deep inside the window fails the anchor regardless of length).
+    /// Minimum sustained black-run length (s) inside the credits window. Not the
+    /// real FP gate — a narrative fade deep inside the window fails
+    /// `end_anchor_seconds` regardless of length.
     pub min_run_seconds: u32,
-    /// A run qualifies only when it ends within this many seconds of the
-    /// file end — rejects short narrative fades far from EOF that pass the
-    /// length gate (corpus B.12.5: Al-Zeer E36 at 162 s from EOF).
+    /// A run qualifies only when it ends within this many seconds of the file
+    /// end, which rejects narrative fades far from EOF that pass the length gate.
     pub end_anchor_seconds: u32,
-    /// Black-frame sampling rate (fps) — resource/precision tradeoff (D-15).
+    /// Black-frame sampling rate (fps) — precision versus decode cost.
     pub scan_fps: f64,
-    /// Silence detection narrows the search start (D-14 — a hint, never a
-    /// requirement).
+    /// Silence narrows where the search starts — a hint, never a requirement.
     pub use_silence_hint: bool,
-    /// ffmpeg `blackdetect` picture-black ratio — the PHASE-1 existence gate
-    /// (two-tier mechanism). Corpus-validated at 0.90 (2026-09-02): 0.80 was
-    /// measured and reverted — it admits dark non-credits scenes (Carnival
-    /// Row E02/E05 ran ~175 s early) without recovering text-over-black
-    /// credits (real ATTWN is below 80 % black). The two thresholds stay
-    /// distinct so a future content-based discriminator can relax phase 1
-    /// alone.
+    /// Phase-1 existence gate, corpus-validated at 0.90: 0.80 admitted dark
+    /// non-credits scenes without recovering text-over-black credits. Kept
+    /// distinct from the refine threshold so phase 1 can be relaxed alone.
     pub blackdetect_pic_th: f64,
-    /// The STRICT picture-black ratio for the start-refinement probe — the
-    /// chain is where dark non-credits scenes previously chained in, so it
-    /// stays at the pre-two-tier value (0.90) even when phase 1 is relaxed.
+    /// The strict ratio for the start-refinement probe — that chain is where dark
+    /// non-credits scenes creep in, so it stays at 0.90 even if phase 1 relaxes.
     pub blackdetect_refine_pic_th: f64,
     /// ffmpeg `blackdetect` per-pixel threshold.
     pub blackdetect_pix_th: f64,
@@ -471,55 +434,46 @@ impl Default for StructuralConfig {
     }
 }
 
-/// Audio-analysis + retry tuning for [`MarkerAnalysisService`] — one
-/// cohesive object for the constructor, fed from `[markers]`
-/// config at the wiring boundary. Defaults are corpus-validated; see
-/// `config::MarkersConfig` for the authoritative values and history.
+/// Audio-analysis + retry tuning for [`MarkerAnalysisService`], fed from
+/// `[markers]` config. The authoritative defaults live in
+/// `config::MarkersConfig`.
 #[derive(Debug, Clone)]
 pub struct AnalysisSettings {
-    /// Intro scan window cap (seconds) — content-relative, D-6.
     pub intro_window_seconds: u32,
-    /// Credits scan window cap (seconds) — end-anchored, D-6.
+    /// Cap in seconds; the window is anchored to the end of the file.
     pub credits_window_seconds: u32,
-    /// Window fraction — binds only below 2× the cap (short-form content).
+    /// Binds only below 2× the cap (short-form content).
     pub intro_window_fraction: f64,
     pub credits_window_fraction: f64,
-    /// Minimum episodes in a season for cross-episode detection (D-6).
     pub min_episodes_for_detection: u32,
-    /// Fraction of *other* episodes that must agree per position (D-6).
+    /// Fraction of *other* episodes that must agree per position.
     pub consensus_ratio: f64,
     /// Hamming bound for "the same second of audio".
     pub fingerprint_tolerance: u32,
-    /// Season-coverage classification prior (min_season_coverage, D-6).
+    /// Season-coverage classification prior.
     pub min_season_coverage: f64,
-    /// Hard ceiling on automatic retries of failed analysis (D-7).
     pub max_analysis_attempts: u32,
-    /// Exponential backoff base (seconds) for failed-analysis retries (D-7).
     pub analysis_backoff_base_seconds: u64,
 }
 
-/// The per-season analysis service (D-7 freshness + D-10 single enqueue path).
 #[derive(Clone)]
 pub struct MarkerAnalysisService {
     pool: SqlitePool,
     write_actor: WriteActorHandle,
     runner: Arc<dyn MarkerAnalysisRunner>,
     detector: Arc<dyn IntroCreditsDetector>,
-    /// Shared, so a clone captured by the job registry sees the queue attached
-    /// later in boot (the queue needs the registry to exist first).
+    /// Shared so the executor captured by the job registry sees the queue
+    /// attached later in boot.
     queue: Arc<std::sync::OnceLock<QueueService>>,
-    /// Per-kind queue concurrency (`[markers] max_concurrent`).
     max_concurrent: usize,
     counters: Arc<MarkerCounters>,
     /// Algorithm version — bump to force a library-wide re-analysis.
     algorithm_version: i64,
     settings: AnalysisSettings,
-    /// Structural credits settings (addendum D-11..D-17) — fused with the
-    /// audio verdict per episode (D-11 amendment), not a fallback.
+    /// Fused with the audio verdict per episode, not a fallback.
     structural: StructuralConfig,
-    /// Optional "item is being watched now" signal — the season containing the
-    /// watched item is enqueued at [`WATCHED_PRIORITY`] so the queue's
-    /// politeness gate runs it during playback while deferring other seasons.
+    /// The season containing a watched item is enqueued at [`WATCHED_PRIORITY`]
+    /// so the politeness gate runs it during playback and defers the rest.
     watch_gate: Arc<std::sync::OnceLock<WatchGate>>,
 }
 
@@ -557,19 +511,18 @@ impl MarkerAnalysisService {
         self
     }
 
-    /// Override the detector (2A experiments — the stable contract, D-9).
+    /// Override the detector (experiments behind the stable contract).
     pub fn with_detector(mut self, detector: Arc<dyn IntroCreditsDetector>) -> Self {
         self.detector = detector;
         self
     }
 
-    /// The DB pool — exposed so the status route can query failed rows
-    /// (same convention as `MarkerService::pool`).
+    /// Exposed so the status route can query failed rows.
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
 
-    /// Failed (show, season) rows of a library — the status route's D-7
+    /// Failed (show, season) rows of a library, for the status route's
     /// "surfaced for investigation" list.
     pub async fn failed_by_library(
         &self,
@@ -582,20 +535,19 @@ impl MarkerAnalysisService {
         )
     }
 
-    /// Attach the on-demand queue. Shared by every clone, so the executor
-    /// captured by the job registry becomes queue-aware once boot attaches it.
+    /// Shared by every clone, so the captured executor becomes queue-aware once
+    /// boot attaches the queue.
     pub fn with_queue(self, queue: QueueService) -> Self {
         let _ = self.queue.set(queue);
         self
     }
 
-    /// Set the per-kind queue concurrency (`[markers] max_concurrent`).
+    /// Per-kind queue concurrency (`[markers] max_concurrent`).
     pub fn with_max_concurrent(mut self, max_concurrent: usize) -> Self {
         self.max_concurrent = max_concurrent.max(1);
         self
     }
 
-    /// Per-kind queue concurrency.
     pub fn max_concurrent(&self) -> usize {
         self.max_concurrent
     }
@@ -614,7 +566,6 @@ impl MarkerAnalysisService {
         self.watch_gate.get().is_some_and(|gate| gate(item_id))
     }
 
-    /// Snapshot of the analysis pipeline for the admin status endpoint.
     pub fn status(&self) -> MarkerPoolStatus {
         let processed = self.counters.processed.load(Ordering::Relaxed);
         MarkerPoolStatus {
@@ -629,7 +580,6 @@ impl MarkerAnalysisService {
         }
     }
 
-    /// Execute one queued `marker_analysis` job for a season.
     pub async fn run_job(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
         if ctx.is_cancelled() {
             return Ok(JobOutcome::default());
@@ -656,8 +606,8 @@ impl MarkerAnalysisService {
         }
     }
 
-    /// The canonical entry point (D-10): resolve the item's season and funnel
-    /// through the single freshness predicate. No-op for movies (no season).
+    /// Resolve the item's season and funnel through the single freshness
+    /// predicate. No-op for movies (no season).
     pub async fn ensure_season_analyzed(&self, item_id: ItemId) {
         let Some(season_id) = mariner_db::models::media_item::find_season_id(&self.pool, item_id)
             .await
@@ -668,11 +618,10 @@ impl MarkerAnalysisService {
         self.maybe_enqueue_season(season_id).await;
     }
 
-    /// THE predicate (D-10): every trigger — the GET-markers read-side
-    /// self-heal and the admin sweep — funnels through here. No episode-count
-    /// floor: analysis below `min_episodes_for_detection` is still meaningful
-    /// (structural credits, D-12). Returns whether a task was accepted by the
-    /// queue (skipped/dropped/unconfigured → false).
+    /// The single predicate every trigger funnels through (GET-markers self-heal
+    /// and the admin sweep). No episode-count floor, because structural credits
+    /// still work below `min_episodes_for_detection`. Returns whether the queue
+    /// accepted a task.
     pub async fn maybe_enqueue_season(&self, season_id: SeasonId) -> bool {
         matches!(
             self.maybe_enqueue_inner(&season_id).await,
@@ -680,9 +629,8 @@ impl MarkerAnalysisService {
         )
     }
 
-    /// Enqueue one season through the shared queue. Returns whether a fresh job
-    /// was created (an active duplicate coalesces and reports `false`).
-    /// `QueueError::Full` propagates so the sweep can stop.
+    /// Returns whether a fresh job was created (an active duplicate coalesces and
+    /// reports `false`). `QueueError::Full` propagates so the sweep can stop.
     async fn submit_season(
         &self,
         show_id: &crate::ShowId,
@@ -709,11 +657,9 @@ impl MarkerAnalysisService {
         Ok(outcome.is_created())
     }
 
-    /// The auto-trigger path of D-10: freshness predicate → queue accept →
-    /// durable `pending` row (in that order — a full queue must never leave a
-    /// phantom `pending` row that would re-churn the season on every trigger,
-    /// and a crash between accept and the row write recovers like any other
-    /// lost task: the next trigger sees no row and re-enqueues).
+    /// Freshness predicate → queue accept → durable `pending` row, in that order:
+    /// a full queue must not leave a phantom `pending` row, and a crash between
+    /// accept and the row write recovers because the next trigger re-enqueues.
     async fn maybe_enqueue_inner(&self, season_id: &SeasonId) -> SeasonEnqueue {
         if self.queue().is_none() {
             return SeasonEnqueue::NotNeeded;
@@ -735,10 +681,9 @@ impl MarkerAnalysisService {
         {
             return SeasonEnqueue::NotNeeded;
         }
-        // Attempt-count policy (H1): a re-enqueue with UNCHANGED evidence (a
-        // due retry of a failed row, or crash recovery of a pending one) must
-        // preserve the stored count so the ceiling engages; anything else (no
-        // row, or changed hash/version) starts fresh at zero.
+        // A re-enqueue with unchanged evidence (due retry, crash recovery) must
+        // preserve the stored count so the ceiling engages; anything else starts
+        // fresh at zero.
         let attempts = match &row {
             Some(r)
                 if r.episode_set_hash == fingerprint
@@ -751,9 +696,8 @@ impl MarkerAnalysisService {
         match self.submit_season(&show_id, season_id).await {
             Ok(created) => {
                 if created {
-                    // Durable `pending` row (D-7 DB-as-queue): a crash during
-                    // analysis leaves it pending and the next trigger
-                    // re-enqueues.
+                    // The DB is the queue: a crash during analysis leaves this
+                    // pending and the next trigger re-enqueues.
                     let _ = mark_pending(
                         &self.write_actor,
                         &show_id,
@@ -772,10 +716,9 @@ impl MarkerAnalysisService {
         }
     }
 
-    /// Admin force re-analysis (plan B.3.3 `force_failed`): reset the retry
-    /// gate FIRST (`mark_pending` zeroes `attempt_count` and sets `pending`,
-    /// D-7 ceiling bypass) — even when the queue is full, the pending row
-    /// guarantees the next trigger enqueues the season past its old ceiling.
+    /// Admin force re-analysis: reset the retry gate FIRST (`mark_pending` zeroes
+    /// `attempt_count` and sets `pending`), so even a full queue leaves a row
+    /// that gets the season enqueued past its old ceiling.
     pub async fn force_analyze_season(&self, season_id: SeasonId) -> bool {
         matches!(self.force_enqueue(&season_id).await, SeasonEnqueue::Queued)
     }
@@ -807,12 +750,10 @@ impl MarkerAnalysisService {
         }
     }
 
-    /// Admin sweep (plan B.3.3): enqueue every candidate season of a library
-    /// through the single predicate (D-10), capped by `max`. Returns
-    /// `(candidates, enqueued)` for the response. `force_failed` resets the
-    /// retry gate of every candidate first (ceiling bypass). Stops at the
-    /// first full channel — remaining candidates would only burn DB reads
-    /// before being dropped.
+    /// Enqueue every candidate season of a library through the single predicate,
+    /// capped by `max`; returns `(candidates, enqueued)`. `force_failed` resets
+    /// the retry gate of each candidate first. Stops at the first full queue —
+    /// later candidates would only burn DB reads before being dropped.
     pub async fn sweep_library(
         &self,
         library_id: LibraryId,
@@ -838,14 +779,12 @@ impl MarkerAnalysisService {
         (candidates.len(), enqueued)
     }
 
-    /// The D-10 freshness predicate, isolated for testing: is the season
-    /// already fresh (skip enqueue)?
+    /// Is the season already fresh (skip enqueue)?
     ///
-    /// - `completed` + matching hash/version → fresh (incl. nothing-found).
-    /// - `pending` → never fresh (crash recovery; deduped by the pool).
-    /// - `failed` → fresh exactly when a retry is NOT due: past the hard
-    ///   ceiling or still in backoff (a failed row must never churn on every
-    ///   playback); new evidence (hash/version change) always resets the gate.
+    /// `completed` + matching hash/version → fresh (including nothing-found);
+    /// `pending` → never (crash recovery); `failed` → fresh exactly when no retry
+    /// is due (past the ceiling or still in backoff). New evidence — a hash or
+    /// version change — always resets the gate.
     fn season_is_fresh(&self, row: &MarkerAnalysis, fingerprint: &str) -> bool {
         let hash_ok = row.episode_set_hash == fingerprint;
         let version_ok = row.algorithm_version == self.algorithm_version;
@@ -859,8 +798,8 @@ impl MarkerAnalysisService {
         }
     }
 
-    /// Retry policy for failed rows (D-7): exponential backoff with a hard
-    /// ceiling; fingerprint changes are handled by the caller.
+    /// Exponential backoff with a hard ceiling; fingerprint changes are the
+    /// caller's business.
     fn retry_allowed(&self, row: &MarkerAnalysis) -> bool {
         retry_allowed(
             row.attempt_count,
@@ -871,7 +810,6 @@ impl MarkerAnalysisService {
         )
     }
 
-    /// `(show_id, probed episode count)` for a season.
     async fn season_shape(&self, season_id: &SeasonId) -> Option<(crate::ShowId, i64)> {
         let season = tv_season::find_by_id(&self.pool, season_id.clone())
             .await
@@ -880,9 +818,8 @@ impl MarkerAnalysisService {
             .await
             .ok()?;
         let item_ids: Vec<ItemId> = items.iter().map(|item| item.id.clone()).collect();
-        // A failed batch read degrades to an empty map — the same tolerant
-        // behavior as the per-item read this replaces, which skipped
-        // unreadable items.
+        // A failed batch read degrades to an empty map, so unreadable items are
+        // skipped rather than failing the season.
         let infos = technical_info::find_for_items_batch(&self.pool, &item_ids)
             .await
             .unwrap_or_default();
@@ -897,8 +834,8 @@ impl MarkerAnalysisService {
         Some((season.show_id, count))
     }
 
-    /// Item ids of a season's episodes — the politeness gate's per-season
-    /// input (trickplay parity: the watched season analyzes during playback).
+    /// The politeness gate's per-season input: a watched season analyzes during
+    /// playback.
     async fn season_item_ids(&self, season_id: &SeasonId) -> Vec<ItemId> {
         match media_item::find_by_season_id(&self.pool, season_id.clone()).await {
             Ok(items) => items.into_iter().map(|i| i.id).collect(),
@@ -906,8 +843,8 @@ impl MarkerAnalysisService {
         }
     }
 
-    /// Stable hash of the season's `(episode_id, mtime, size, duration)`
-    /// entries — the freshness/invalidation identity (D-7).
+    /// Stable hash of the season's `(episode_id, mtime, size, duration)` entries
+    /// — the freshness/invalidation identity.
     async fn episode_set_fingerprint(
         &self,
         season_id: &SeasonId,
@@ -930,10 +867,9 @@ impl MarkerAnalysisService {
         Ok(mariner_markers::stable_hash(&entries.join("\n")))
     }
 
-    /// The per-season analysis pass (2A standalone → 2B worker path): extract
-    /// windows, fingerprint, detect, write markers, record status. Per-episode
-    /// extraction failures degrade to non-voting (D-7 two-tier); analysis-level
-    /// failures record `failed`.
+    /// The per-season pass: extract windows, fingerprint, detect, write markers,
+    /// record status. Per-episode extraction failures degrade to non-voting;
+    /// analysis-level failures record `failed`.
     pub async fn analyze_season(&self, season_id: &SeasonId) -> Result<(), MarkerServiceError> {
         let items = media_item::find_by_season_id(&self.pool, season_id.clone()).await?;
         let season = tv_season::find_by_id(&self.pool, season_id.clone()).await?;
@@ -951,19 +887,17 @@ impl MarkerAnalysisService {
             if duration < 60.0 {
                 continue;
             }
-            // The probed primary audio track (first audio stream by index —
-            // the same definition HLS/remux use); `None` falls back to
-            // `0:a:0` in the runner. The eval diagnostics record the index +
-            // language so a low-recall season can be checked for
-            // track-selection mismatch in seconds, not reverse-engineered.
+            // The probed primary audio track (first by index, as HLS/remux define
+            // it); `None` falls back to `0:a:0` in the runner. The eval
+            // diagnostics record index + language so a low-recall season can be
+            // checked for track-selection mismatch.
             let audio_track =
                 technical_info::find_audio_tracks_by_media_item_id(&self.pool, item.id.clone())
                     .await
                     .ok()
                     .and_then(|tracks| tracks.first().map(|t| t.track_index));
-            // Computed as a pair: independent floors previously overlapped
-            // the intro and credits windows for 60–120 s episodes, extracting
-            // the same audio twice (B.9.5 follow-up).
+            // Computed as a pair: independent floors overlapped the windows for
+            // 60–120 s episodes and extracted the same audio twice.
             let (intro_window, credits_window) = window_pair(
                 duration,
                 self.settings.intro_window_seconds,
@@ -972,7 +906,7 @@ impl MarkerAnalysisService {
                 self.settings.credits_window_fraction,
             );
 
-            // Per-episode extraction failures do not fail the season (D-7).
+            // One episode's extraction failure must not fail the season.
             let opening = match self
                 .runner
                 .extract_window(Path::new(&item.path), 0.0, intro_window, audio_track)
@@ -1009,10 +943,9 @@ impl MarkerAnalysisService {
             });
         }
 
-        // Audio consensus (D-6). Skipped below the episode floor — structural
-        // detection still runs for credits in that case (D-12). The pairwise
-        // alignment is CPU-bound and scales with the season — off the async
-        // worker thread.
+        // Audio consensus, skipped below the episode floor (structural credits
+        // still run). The pairwise alignment is CPU-bound and scales with the
+        // season, so it goes off the async worker thread.
         let outcome = if signals.len() < self.settings.min_episodes_for_detection as usize {
             None
         } else {
@@ -1027,18 +960,16 @@ impl MarkerAnalysisService {
             Some(detected)
         };
 
-        // Structural pass (D-11 amendment): runs for EVERY episode — audio
-        // and structural evidence are fused per episode below. Never gated by
-        // the consensus floor (D-12).
+        // Runs for EVERY episode — evidence is fused per episode below. Never
+        // gated by the consensus floor.
         let structural = if self.structural.auto_detect {
             self.structural_credits_pass(&items, &infos).await
         } else {
             Vec::new()
         };
 
-        // Fuse audio + structural credits per episode (D-11 amendment):
-        // audio consensus can find only a shared subset of the credits (the
-        // 13RW color-card tail), so neither signal unconditionally wins.
+        // Audio consensus can find only a shared subset of the credits, so
+        // neither signal wins unconditionally — see `fuse_credits`.
         let structural_by_item: HashMap<ItemId, (Interval, f64)> = structural
             .into_iter()
             .map(|(id, intv, conf)| (id, (intv, conf)))
@@ -1058,8 +989,8 @@ impl MarkerAnalysisService {
                 }
             }
         }
-        // Episodes the audio pass never reached (extraction failure, or a
-        // below-floor season) — structural stands alone (D-12).
+        // Episodes the audio pass never reached (extraction failure, below-floor
+        // season) — structural stands alone.
         for (item_id, (intv, conf)) in structural_by_item {
             if !fused_credits.iter().any(|(id, _, _, _)| *id == item_id) {
                 fused_credits.push((item_id, intv, CreditsMethod::Structural, conf));
@@ -1077,8 +1008,8 @@ impl MarkerAnalysisService {
             )
             .await;
         if let Err(e) = result {
-            // An analysis-level failure is recorded as `failed` (D-7) — never
-            // conflated with "nothing found" — so retries stay gated.
+            // Recorded as `failed`, never conflated with "nothing found", so
+            // retries stay gated.
             let fingerprint = self
                 .episode_set_fingerprint(season_id)
                 .await
@@ -1098,15 +1029,12 @@ impl MarkerAnalysisService {
         Ok(())
     }
 
-    /// The structural credits pass (addendum D-11..D-17, amended 2026-09-01):
-    /// scan every episode's credits window for a sustained black-frame run.
-    /// Originally fallback-only (audio-first); the fusion rule in
-    /// `analyze_season` now combines both signals — structural must run even
-    /// where audio succeeded, or a partial audio marker (the shared tail)
-    /// would preempt the fuller structural one. Not gated by the audio
-    /// consensus floor (D-12), credits-only (D-13). Per-episode failures
-    /// degrade to non-voting (D-7 two-tier, reused). Returns
-    /// `(item_id, content-time interval, diagnostic confidence)`.
+    /// Scan every episode's credits window for a sustained black-frame run.
+    ///
+    /// Not a fallback: structural runs even where audio succeeded, or a partial
+    /// audio marker (the shared tail) would preempt the fuller structural one.
+    /// Credits-only, never gated by the consensus floor. Per-episode failures
+    /// degrade to non-voting. Returns `(item_id, interval, confidence)`.
     async fn structural_credits_pass(
         &self,
         items: &[mariner_db::models::media_item::MediaItem],
@@ -1123,8 +1051,7 @@ impl MarkerAnalysisService {
             if duration < 60.0 {
                 continue;
             }
-            // Same probed primary track as the audio pass — the silence hint
-            // must come from the track that was fingerprinted.
+            // Same track as the audio pass — the hint must match the fingerprint.
             let audio_track =
                 technical_info::find_audio_tracks_by_media_item_id(&self.pool, item.id.clone())
                     .await
@@ -1137,9 +1064,9 @@ impl MarkerAnalysisService {
             );
             let offset = (duration - credits_window as f64).max(0.0);
 
-            // D-14: silence narrows where to look — a hint, never a gate.
-            // The last quiet beat is usually the credits boundary; scanning
-            // from it also skips any earlier narrative fade-to-black.
+            // Silence narrows where to look, never gates: the last quiet beat is
+            // usually the credits boundary, and starting there skips an earlier
+            // narrative fade-to-black.
             let search_start = if self.structural.use_silence_hint {
                 self.runner
                     .detect_silence(Path::new(&item.path), offset, credits_window, audio_track)
@@ -1169,18 +1096,16 @@ impl MarkerAnalysisService {
                 Ok(Some(run)) => run,
                 Ok(None) => continue,
                 Err(e) => {
-                    // Two-tier: one episode's structural failure doesn't fail
-                    // the season (D-7, reused).
+                    // One episode's structural failure must not fail the season.
                     tracing::debug!(%item.id, error = %e, "marker: structural scan failed — episode skipped");
                     continue;
                 }
             };
             let start = offset + search_start + run.start_seconds;
             let end = offset + search_start + run.end_seconds;
-            // End-anchor gate: the run must end near the file end. A
-            // narrative fade deep inside the credits window passes the length
-            // gate but fails this — the Al-Zeer E36 false positive sits 162 s
-            // from EOF, real credits end ≤ ~104 s from it (corpus B.12.5).
+            // End-anchor gate: a narrative fade deep inside the credits window
+            // passes the length gate but sits far from EOF, while real credits end
+            // within ~104 s of it.
             if (duration - end).max(0.0) > self.structural.end_anchor_seconds as f64 {
                 tracing::debug!(
                     %item.id,
@@ -1202,15 +1127,14 @@ impl MarkerAnalysisService {
         found
     }
 
-    /// Write detection markers and mark the season `completed`. `outcome ==
-    /// None` → completed, nothing found on the audio side. `credits` carries
-    /// the per-episode fused decision (audio-only, structural-only, or fused
-    /// — D-11 amendment).
+    /// Write detection markers and mark the season `completed` (`outcome == None`
+    /// means nothing found on the audio side). `credits` carries the per-episode
+    /// fused decision.
     ///
-    /// Every season item's `detection` layer of BOTH kinds is REPLACED — an
-    /// episode with no decision this run gets an empty slice, so a re-analysis
-    /// can never leave stale rows from an earlier algorithm version or episode
-    /// set behind (M8). Manual/embedded rows are untouched (D-2).
+    /// Every item's `detection` layer of BOTH kinds is REPLACED — an episode with
+    /// no decision gets an empty slice — so a re-analysis cannot leave stale rows
+    /// from an earlier algorithm version or episode set. Manual and embedded rows
+    /// are untouched.
     async fn record_completed(
         &self,
         season_id: &SeasonId,
@@ -1224,7 +1148,7 @@ impl MarkerAnalysisService {
         let (mut intro_found, mut credits_found) = (false, false);
         let audio_confidence = outcome.map(|o| o.confidence).unwrap_or(0.0);
 
-        // Intro decisions by item (parallel to signals, D-6).
+        // Intro decisions by item, parallel to `signals`.
         let mut intros_by_item: HashMap<ItemId, Interval> = HashMap::new();
         if let Some(outcome) = outcome {
             for (signal, intro) in signals.iter().zip(outcome.intros.iter()) {
@@ -1233,8 +1157,7 @@ impl MarkerAnalysisService {
                 }
             }
         }
-        // Fused credits decisions by item — audio, structural, or both (D-11
-        // amendment); the single source of credits markers.
+        // The single source of credits markers: audio, structural, or both.
         let mut credits_by_item: HashMap<ItemId, (Interval, CreditsMethod, f64)> = HashMap::new();
         for (item_id, intv, method, confidence) in credits {
             credits_by_item.insert(item_id.clone(), (*intv, *method, *confidence));
@@ -1332,8 +1255,8 @@ impl MarkerAnalysisService {
     }
 }
 
-/// Pure retry-policy decision (D-7): exponential backoff with a hard
-/// ceiling. `attempt_count` is the number of prior failed attempts.
+/// Exponential backoff with a hard ceiling; `attempt_count` is the number of
+/// prior failed attempts.
 fn retry_allowed(
     attempt_count: i64,
     analyzed_at: Option<i64>,
@@ -1353,8 +1276,8 @@ fn retry_allowed(
 }
 
 /// The configured window for an episode of `duration` seconds: capped, then
-/// proportional below 2× the cap (short-form content), floored at 60 s
-/// (B.2.6 step 2). Always ≤ duration for duration ≥ 60.
+/// proportional below 2× the cap, floored at 60 s. Always ≤ duration for
+/// duration ≥ 60.
 pub fn window_for(duration: f64, cap_seconds: u32, fraction: f64) -> u32 {
     let proportional = (duration * fraction).floor() as u32;
     cap_seconds
@@ -1362,15 +1285,12 @@ pub fn window_for(duration: f64, cap_seconds: u32, fraction: f64) -> u32 {
         .min(duration.max(0.0) as u32)
 }
 
-/// The (intro, credits) window pair for an episode, computed TOGETHER so the
-/// two extraction ranges can never overlap. `window_for` alone is per-window
-/// and, for episodes in the 60–120 s band, both windows floor to 60 s — the
-/// closing range `[duration − credits, duration]` then re-extracts the intro
-/// tail as "credits" content (same PCM, double-counted; the intro theme is
-/// detected as a credits run. 2A follow-up, B.9.5). Clamping each window to
-/// ⌊duration/2⌋ keeps `[0, intro)` and `[duration − credits, duration)`
-/// disjoint by *shrinking* both windows symmetrically — less audio to
-/// fingerprint, never wrong audio. Inert for duration ≥ 120 s.
+/// The (intro, credits) pair, computed together so the ranges never overlap.
+///
+/// With independent 60 s floors, a 60–120 s episode extracted the same PCM twice
+/// and the intro theme showed up as a credits run. Clamping each window to
+/// ⌊duration/2⌋ shrinks both symmetrically — less audio, never wrong audio — and
+/// is inert for duration ≥ 120 s.
 pub fn window_pair(
     duration: f64,
     intro_cap_seconds: u32,
@@ -1396,9 +1316,8 @@ fn detection_marker(kind: MarkerKind, interval: Interval, confidence: f64) -> Ne
     }
 }
 
-/// A structural-credits marker (addendum D-11..D-17): single-episode
-/// black-frame evidence, provenance-tagged so the corpus pass can measure
-/// recall per method (D-17). Confidence is diagnostic only (D-16).
+/// A structural-credits marker: black-frame evidence, provenance-tagged so
+/// recall can be measured per method. Confidence is diagnostic only.
 fn structural_marker(interval: Interval, confidence: f64) -> NewMarker {
     NewMarker {
         kind: MarkerKind::Credits,
@@ -1411,9 +1330,8 @@ fn structural_marker(interval: Interval, confidence: f64) -> NewMarker {
     }
 }
 
-/// Which evidence produced an episode's credits decision (D-11 amendment).
-/// Diagnostic provenance — never read by the player, the API DTO, or D-2
-/// precedence.
+/// Which evidence produced an episode's credits decision. Diagnostic provenance
+/// — never read by the player, the API DTO, or precedence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CreditsMethod {
@@ -1425,29 +1343,23 @@ pub enum CreditsMethod {
     Fused,
 }
 
-/// One episode's fused credits decision.
 #[derive(Debug, Clone, Copy)]
 pub struct FusedCredits {
     pub interval: Interval,
     pub method: CreditsMethod,
-    /// Diagnostic confidence — the stronger of the two signals' values.
+    /// The stronger of the two signals' values; diagnostic only.
     pub confidence: f64,
 }
 
-/// Contiguous/overlap tolerance for the audio + structural credits fusion.
-/// Intervals within this gap are the same credits sequence; beyond it they
-/// are different segments and the longer one wins.
+/// Intervals within this gap are the same credits sequence; beyond it they are
+/// different segments and the longer one wins.
 pub const CREDITS_FUSION_GAP: f64 = 10.0;
 
-/// The credits fusion rule (D-11 amendment, 2026-09-01 corpus finding):
-/// audio consensus can find only a *shared subset* of the credits — the
-/// color-card tail on 13RW (~30 s of shared audio while the full credits
-/// run 86–113 s) — so the old audio-first ordering let a partial audio
-/// marker preempt the more complete structural one. Both signals are gated
-/// evidence; the better skip target covers more:
-/// - overlapping or contiguous intervals (gap ≤ [`CREDITS_FUSION_GAP`]) → union;
-/// - disjoint beyond the gap → the longer interval wins;
-/// - a single signal → itself.
+/// Audio consensus can find only a *shared subset* of the credits, so neither
+/// signal wins unconditionally — the better skip target covers more.
+///
+/// Overlapping or contiguous intervals (gap ≤ [`CREDITS_FUSION_GAP`]) union;
+/// disjoint ones keep the longer interval; a single signal passes through.
 pub fn fuse_credits(
     audio: Option<(Interval, f64)>,
     structural: Option<(Interval, f64)>,
@@ -1488,8 +1400,7 @@ pub fn fuse_credits(
                     confidence,
                 })
             } else {
-                // Disjoint segments — the longer interval is the stronger
-                // claim about where the credits are.
+                // Disjoint — the longer interval is the stronger claim.
                 let a_len = a.end_seconds - a.start_seconds;
                 let s_len = s.end_seconds - s.start_seconds;
                 if a_len >= s_len {
@@ -1510,9 +1421,8 @@ pub fn fuse_credits(
     }
 }
 
-/// A fused audio+structural credits marker (D-11 amendment): both signals
-/// contributed to the interval — the corpus pass must distinguish it from
-/// either method alone.
+/// Both signals contributed, so the corpus pass can tell it apart from either
+/// method alone.
 fn fused_marker(interval: Interval, confidence: f64) -> NewMarker {
     NewMarker {
         kind: MarkerKind::Credits,
@@ -1566,8 +1476,7 @@ mod tests {
 
     #[test]
     fn fuse_credits_rule() {
-        // D-11 amendment — the fusion rule, in isolation:
-        // single-signal cases pass through.
+        // The fusion rule in isolation; single-signal cases pass through.
         let a = Interval {
             start_seconds: 100.0,
             end_seconds: 200.0,
@@ -1733,11 +1642,8 @@ mod tests {
 
     #[tokio::test]
     async fn maybe_enqueue_season_accepts_below_floor_seasons() {
-        // D-12 through the on-demand path: with the read-side self-heal now
-        // the primary feed (trickplay model), a 2-episode season — below the
-        // audio floor of 3 — must still be enqueued, because structural
-        // credits are meaningful there. The enqueue predicate previously
-        // rejected it (scan-fed model); that gate is gone.
+        // A 2-episode season, below the audio floor of 3, must still be enqueued
+        // because structural credits are meaningful there.
         let db = crate::test_support::test_db().await;
         let (_show, season, _ids) = seed_show_season_episodes(&db, 2).await;
         let runner = FakeRunner::default();
@@ -1809,10 +1715,8 @@ mod tests {
 
     #[tokio::test]
     async fn retry_enqueue_through_the_queue_preserves_attempt_count() {
-        // H1 through the D-10 path: a due retry of a `failed` row (or crash
-        // recovery of a `pending` one) with UNCHANGED evidence must preserve
-        // the stored attempt_count. The old code wrote 0 on every enqueue, so
-        // the count oscillated and the retry ceiling never engaged.
+        // A due retry with UNCHANGED evidence must preserve `attempt_count`, or
+        // the count oscillates and the retry ceiling never engages.
         let db = crate::test_support::test_db().await;
         let (show_id, season, _ids) = seed_show_season_episodes(&db, 2).await;
         let svc = structural_svc(
@@ -1909,12 +1813,9 @@ mod tests {
 
     #[test]
     fn window_pair_never_overlaps_the_two_extraction_ranges() {
-        // The regression (B.9.5 follow-up): with independent 60 s floors, a
-        // 90 s episode extracted [0,60) as "intro" and [30,90) as "credits" —
-        // 30 s of the same PCM double-counted, so the intro theme was
-        // detectable as a spurious credits run. The pair must keep
-        // `[0, intro)` and `[duration − credits, duration)` disjoint for
-        // EVERY duration, asserted against both offsets together.
+        // With independent 60 s floors, a 90 s episode extracted [0,60) as intro
+        // and [30,90) as credits — the same PCM double-counted. The pair must keep
+        // both ranges disjoint for EVERY duration.
         for duration in [60.0, 90.0, 119.0, 120.0, 200.0, 600.0, 5400.0] {
             let (intro, credits) = window_pair(duration, 300, 0.5, 300, 0.5);
             assert!(
@@ -1923,8 +1824,8 @@ mod tests {
             );
         }
 
-        // The exact regression cases, with defaults: d=90 previously 60/60
-        // (30 s overlap); d=60 previously identical windows (100% overlap).
+        // The exact regression cases: unclamped, d=90 gives 60/60 (30 s overlap)
+        // and d=60 gives identical windows (100% overlap).
         assert_eq!(window_pair(90.0, 300, 0.5, 300, 0.5), (45, 45));
         assert_eq!(window_pair(60.0, 300, 0.5, 300, 0.5), (30, 30));
         assert_eq!(window_pair(119.0, 300, 0.5, 300, 0.5), (59, 59));
@@ -1949,20 +1850,19 @@ mod tests {
         assert_eq!(window_for(60.0, 300, 0.5), 60);
     }
 
-    // ── Structural credits tests (addendum D-11..D-17) ────────────────────
+    // ── Structural credits tests ──────────────────────────────────────────
 
-    /// A canned runner: per-path black runs / silences, extract returns one
-    /// second of silence (enough for a single fingerprint hash).
+    /// A canned runner: per-path black runs / silences; extract returns one second
+    /// of silence, enough for a single fingerprint hash.
     #[derive(Clone, Default)]
     struct FakeRunner {
         /// path → black run (window-local); missing = none found.
         black: Arc<std::sync::Mutex<std::collections::HashMap<String, Option<BlackRun>>>>,
         /// path → silence start (window-local); missing = none.
         silence: Arc<std::sync::Mutex<std::collections::HashMap<String, Option<f64>>>>,
-        /// paths whose blackdetect errors (two-tier, D-7).
+        /// paths whose blackdetect errors (the two-tier path).
         fail_black: Arc<std::sync::Mutex<HashSet<String>>>,
-        /// (path, offset, window) of each blackdetect call — pins the
-        /// position gate (D-13).
+        /// (path, offset, window) per call — pins the position gate.
         black_calls: Arc<std::sync::Mutex<Vec<(String, f64, u32)>>>,
         /// (pic_th, refine_pic_th) per blackdetect call — pins the two-tier
         /// threshold wiring (phase-1 relaxed, refinement strict).
@@ -2152,9 +2052,9 @@ mod tests {
 
     #[tokio::test]
     async fn structural_credits_cover_below_floor_seasons_and_tag_provenance() {
-        // D-12: a 2-episode season (below the audio floor of 3) still gets
-        // structural credits. D-13: the scan is anchored at the credits
-        // window (offset = duration − window). D-17: provenance tagged.
+        // A 2-episode season still gets structural credits, the scan is anchored
+        // at the credits window (offset = duration − window), and provenance is
+        // tagged.
         let db = crate::test_support::test_db().await;
         let (_show, season, ids) = seed_show_season_episodes(&db, 2).await;
         let runner = FakeRunner::default();
@@ -2193,10 +2093,8 @@ mod tests {
 
     #[tokio::test]
     async fn analyze_season_batches_technical_info_and_skips_unprobed_episode() {
-        // The season paths used to read technical info one query per episode;
-        // they now go through technical_info::find_for_items_batch. An episode
-        // with no probe row is absent from that batch and must simply not
-        // vote (absence still means "no probe"), never fail the season.
+        // An episode with no probe row is absent from the batch read and must
+        // simply not vote, never fail the season.
         use crate::test_support::now_secs;
         use mariner_db::models::media_item::{self, NewMediaItem};
 
@@ -2272,14 +2170,8 @@ mod tests {
 
     #[tokio::test]
     async fn structural_two_tier_thresholds_reach_the_runner() {
-        // D-16 two-tier mechanism (2026-09-02): the service must hand the
-        // runner the CONFIG's phase-1 pic_th AND its distinct refine
-        // threshold — never hardcoded values. Corpus history: 0.80 phase-1
-        // was measured and reverted (admits Carnival Row's dark pre-credits
-        // scenes; real ATTWN is below 80 % black, so it stayed missed), so
-        // both default to the corpus-validated 0.90 — but the SURFACE stays
-        // two-valued for a future content-based discriminator to relax phase
-        // 1 alone.
+        // The runner must receive the config's phase-1 and refine thresholds, never
+        // hardcoded values, so a future discriminator can relax phase 1 alone.
         let db = crate::test_support::test_db().await;
         let (_show, season, _ids) = seed_show_season_episodes(&db, 2).await;
         let runner = FakeRunner::default();
@@ -2300,12 +2192,8 @@ mod tests {
 
     #[test]
     fn structural_config_exposes_distinct_thresholds() {
-        // The two-tier mechanism's surface: phase-1 existence gate and the
-        // start-refinement chain are SEPARATE config values, so relaxing one
-        // never silently relaxes the other. Both default to the
-        // corpus-validated 0.90 (2026-09-02 — 0.80 was measured and
-        // reverted); the separation is what survives, for the day a
-        // content-based discriminator gives phase 1 a reason to be lax.
+        // Phase 1 and the start-refinement chain are SEPARATE config values, so
+        // relaxing one never silently relaxes the other. Both default to 0.90.
         let c = StructuralConfig::default();
         assert!((c.blackdetect_pic_th - 0.90).abs() < 1e-9);
         assert!((c.blackdetect_refine_pic_th - 0.90).abs() < 1e-9);
@@ -2313,11 +2201,9 @@ mod tests {
 
     #[tokio::test]
     async fn credits_fusion_disjoint_longer_wins() {
-        // D-11 amendment: both signals run and are fused. Episode 2 (index
-        // 1) has audio credits [2000, 2100] (100 s) AND a structural run
-        // [2340, 2380] (40 s) — disjoint beyond the 10 s gap, so the LONGER
-        // interval (audio) wins and is tagged Audio. Episodes 1 and 3 have
-        // no audio → structural-only markers.
+        // Episode 2 has audio credits [2000, 2100] (100 s) and a structural run
+        // [2340, 2380] (40 s) — disjoint beyond the 10 s gap, so audio wins.
+        // Episodes 1 and 3 have no audio → structural-only markers.
         let db = crate::test_support::test_db().await;
         let (_show, season, ids) = seed_show_season_episodes(&db, 3).await;
         let outcome = DetectionOutcome {
@@ -2431,9 +2317,8 @@ mod tests {
 
     #[tokio::test]
     async fn structural_scan_is_anchored_to_the_credits_window() {
-        // D-13: the blackdetect pass is invoked only on the credits window —
-        // a mid-episode narrative fade never enters the scan. (The runner
-        // records every call's offset/window.)
+        // The pass runs only on the credits window, so a mid-episode narrative
+        // fade never enters the scan.
         let db = crate::test_support::test_db().await;
         let (_show, season, _ids) = seed_show_season_episodes(&db, 2).await;
         let runner = FakeRunner::default();
@@ -2467,8 +2352,8 @@ mod tests {
 
     #[tokio::test]
     async fn structural_failure_does_not_fail_the_season() {
-        // D-7 two-tier, reused: one episode's blackdetect error leaves only
-        // that episode without a structural marker.
+        // One episode's blackdetect error leaves only that episode without a
+        // structural marker.
         let db = crate::test_support::test_db().await;
         let (_show, season, ids) = seed_show_season_episodes(&db, 2).await;
         let runner = FakeRunner::default();
@@ -2498,8 +2383,8 @@ mod tests {
 
     #[tokio::test]
     async fn structural_silence_hint_narrows_the_scan_start() {
-        // D-14: a quiet beat narrows where we look — the black run is mapped
-        // relative to the silence start.
+        // A quiet beat narrows where we look: the black run maps relative to the
+        // silence start.
         let db = crate::test_support::test_db().await;
         let (_show, season, ids) = seed_show_season_episodes(&db, 2).await;
         let runner = FakeRunner::default();
@@ -2532,7 +2417,7 @@ mod tests {
             runner,
             None,
             StructuralConfig {
-                use_silence_hint: true, // D-14 exercised explicitly (default off)
+                use_silence_hint: true, // exercised explicitly (default off)
                 ..StructuralConfig::default()
             },
         );

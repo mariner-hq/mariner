@@ -1,6 +1,5 @@
-//! Media processing and delivery services: HLS sessions, streaming, playback
-//! sessions, remux/transcode runners, subtitles, trickplay, downloads, probing,
-//! and marker analysis.
+//! Media processing and delivery: HLS, streaming, playback, remux/transcode,
+//! subtitles, trickplay, downloads, probing and marker analysis.
 
 pub mod download;
 pub mod hls;

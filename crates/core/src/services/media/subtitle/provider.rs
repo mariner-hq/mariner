@@ -3,12 +3,8 @@ use mariner_db::models::provider_id::{self, ProviderIdEntity};
 use mariner_db::models::tv_season;
 use mariner_db::models::tv_show;
 
-/// The show-level search anchor for an episode.
-///
-/// A subtitle provider searches a *series* — show title, show year, season and
-/// episode, plus the show's remote ids. Searching with the bare episode title
-/// (what the episode's own metadata row carries) starves results, so episodes
-/// are always resolved up to their show before a provider query is built.
+/// A subtitle provider searches a *series*, so episodes are resolved up to their
+/// show first. Searching the bare episode title starves results.
 struct EpisodeAnchor {
     show_title: String,
     show_year: Option<i64>,
@@ -18,14 +14,9 @@ struct EpisodeAnchor {
 }
 
 impl SubtitleService {
-    /// Search the configured subtitle providers for an item.
-    ///
-    /// Movies search on their own remote ids (IMDb/TMDb) with a title/year
-    /// fallback. Episodes search on their **show's** anchor — show title/year,
-    /// season/episode, and the show's remote ids — never the bare episode
-    /// title. The file hash is not sent — it is a strict provider-side filter
-    /// and starves results. Candidates are returned best-match first (download
-    /// count desc).
+    /// Movies search on their own remote ids with a title/year fallback; episodes
+    /// on their show's anchor. The file hash is never sent — it is a strict
+    /// provider-side filter and starves results. Candidates come best-match first.
     pub async fn search(
         &self,
         item_id: ItemId,
@@ -74,9 +65,7 @@ impl SubtitleService {
         Ok(candidates)
     }
 
-    /// Resolve an episode item up to its show anchor (season → show +
-    /// the show's remote ids). Returns `None` for non-episodes and for
-    /// episodes whose season/show row is missing.
+    /// `None` for non-episodes and for episodes whose season or show row is gone.
     async fn episode_anchor(
         &self,
         item: &media_item::MediaItem,
@@ -106,10 +95,8 @@ impl SubtitleService {
         }))
     }
 
-    /// Resolve an entity's IMDb/TMDb ids from the `provider_ids` registry.
-    /// Callers pass [`ProviderIdEntity::Movie`] for movies and
-    /// [`ProviderIdEntity::Show`] for a series (an episode searches with the
-    /// show's ids, not its own).
+    /// From the `provider_ids` registry. Episodes pass
+    /// [`ProviderIdEntity::Show`] — they search with the show's ids, not their own.
     async fn remote_ids(
         &self,
         entity: ProviderIdEntity,
@@ -145,8 +132,7 @@ impl SubtitleService {
         self.authorize_present_item(&item_id, restriction, viewer)
             .await?;
 
-        // Bound provider fetches per item — a client-supplied candidate must
-        // not fill the cache or exhaust the shared provider quota unboundedly.
+        // A client picks the candidate, so bound fetches per item.
         let downloaded = subtitle::count_downloaded_by_item(&self.pool, item_id.clone()).await?;
         if downloaded >= MAX_DOWNLOADED_SUBTITLES_PER_ITEM {
             return Err(SubtitleServiceError::DownloadQuotaExceeded);
@@ -216,8 +202,8 @@ impl SubtitleService {
             })
     }
 
-    /// Fetch a provider candidate as WebVTT **without** storing it — the
-    /// item-detail preview. SRT/ASS payloads are converted natively.
+    /// The item-detail preview: WebVTT without storing anything. SRT/ASS payloads
+    /// convert natively.
     pub async fn preview(
         &self,
         item_id: ItemId,
@@ -255,10 +241,9 @@ impl SubtitleService {
         }
     }
 
-    /// Delete a provider-**downloaded** subtitle track (its row and cached
-    /// file). Embedded streams and sidecar files are owned by the probe/scanner
-    /// and are rejected — removing those rows would just make discovery
-    /// recreate them.
+    /// Delete a provider-downloaded track and its cached file. Embedded and
+    /// sidecar tracks are owned by the probe/scanner: removing their rows would
+    /// only make discovery recreate them.
     pub async fn delete(
         &self,
         item_id: ItemId,

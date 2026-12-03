@@ -109,9 +109,7 @@ async fn options_offer_the_ladder_the_original_and_codecs() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Prepared copies: queue hand-off, admission, dedupe
-// ---------------------------------------------------------------------------
 
 use crate::services::{ExecutorRegistry, Job, JobOutcome, QueueConfig, QueuePolicy, QueueService};
 use mariner_db::models::technical_info;
@@ -472,9 +470,7 @@ async fn a_deleted_download_does_not_block_requesting_it_again() {
     );
 }
 
-// ---------------------------------------------------------------------------
 // Live hints (`download.updated`)
-// ---------------------------------------------------------------------------
 
 /// Records every owner-scoped download hint published on the bus.
 #[derive(Clone)]

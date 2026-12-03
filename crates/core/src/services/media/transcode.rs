@@ -1,11 +1,6 @@
-//! Transcode service — capability-decision layer + ffmpeg orchestration.
-//!
-//! One business capability: determine whether a probed source can be served
-//! directly to a client with a given profile, and if not, spawn a transcode
-//! subprocess via the injected [`TranscodeRunner`].
-//!
-//! The runner is injectable so tests can substitute a stub without a real
-//! ffmpeg on `PATH` — the same pattern as `ProbeService` / `ProbeRunner`.
+//! Transcode service — capability decisions (direct play / remux / transcode)
+//! plus ffmpeg orchestration via an injectable [`TranscodeRunner`], so tests
+//! need no real ffmpeg on `PATH`.
 
 use crate::shutdown::ShutdownCoordinator;
 use mariner_db::models::technical_info::MediaTechnicalInfo;
@@ -25,25 +20,20 @@ use tokio::sync::Semaphore;
 // Public types
 // ---------------------------------------------------------------------------
 
-/// A client's requested output format — "what one container+codec combo
-/// do you want" (v1 design decision: single profile, not a matrix).
+/// One requested output container + codec combination (a single profile, not
+/// a matrix of renditions).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscodeProfile {
-    /// Target container, e.g. "mp4", "webm", "mkv".
     pub container: String,
-    /// Target video codec, e.g. "h264", "h265", "vp9".
     /// `None` for audio-only streams.
     pub video_codec: Option<String>,
-    /// Target audio codec, e.g. "aac", "mp3", "opus".
     /// `None` for video-only streams.
     pub audio_codec: Option<String>,
 }
 
-/// Errors from the transcode service layer (wraps runner errors).
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum TranscodeServiceError {
-    /// The runner could not spawn or complete the transcode.
     #[error(transparent)]
     Runner(#[from] TranscodeError),
 
@@ -56,38 +46,30 @@ pub enum TranscodeServiceError {
 // Encoder / container mappings
 // ---------------------------------------------------------------------------
 
-/// Maximum number of concurrent transcode sessions.
-///
-/// Process-per-request with no limit would exhaust RAM under load
-/// (two simultaneous 4K software transcodes can saturate a modest
-/// server). This semaphore gates `start_transcode` — requests beyond
-/// the limit wait for a slot. Same pattern as `ProbeService` (which
-/// uses a semaphore of 8 for ffprobe).
+/// Cap on concurrent transcode sessions: process-per-request with no limit
+/// exhausts RAM under load (two 4K software transcodes can saturate a modest
+/// server), so requests beyond the limit wait for a slot.
 const MAX_CONCURRENT_TRANSCODES: usize = 2;
 
-/// Transcoding capability — software + optional hardware acceleration.
-///
-/// Owns the decision logic, ffmpeg flag construction, and a
-/// try-hardware-then-software fallback chain. The software runner is always
-/// present. The hardware runner is `None` when no mechanism passed its
-/// startup probe.
+/// Transcoding capability: decision logic, ffmpeg flag construction, and the
+/// try-hardware-then-software fallback chain. The hardware runner is `None`
+/// when no mechanism passed its startup probe.
 #[derive(Clone)]
 pub struct TranscodeService {
     software_runner: Arc<dyn TranscodeRunner>,
     hardware_runner: Option<Arc<dyn TranscodeRunner>>,
-    /// The active hardware mechanism + device index, used to resolve encoder
-    /// names and device flags at transcode time. `None` when software-only.
+    /// Active mechanism + device index, resolved to encoder names and device
+    /// flags at transcode time. `None` when software-only.
     hardware: Option<(Mechanism, u32)>,
     semaphore: Arc<Semaphore>,
-    /// Root shutdown signal. When wired, every spawned direct transcode gets a
-    /// watcher that stops its child (`SIGTERM` → bounded `SIGKILL`) as soon as
-    /// the shutdown begins, even if the HTTP response stream is not polled.
+    /// When wired, every spawned direct transcode gets a watcher that stops
+    /// its child (`SIGTERM` → bounded `SIGKILL`) once shutdown begins, even if
+    /// the response stream is never polled.
     shutdown: Option<ShutdownCoordinator>,
 }
 
-/// Resolve a requested video codec to the software encoder this artifact
-/// actually ships. VP8/VP9 map to libvpx, which the bundled ffmpeg does not
-/// build, and the direct path has no VP8/VP9 hardware mapping — reject them up
+/// Map a requested codec to the software encoder this artifact ships. VP8/VP9
+/// map to libvpx, which the bundled ffmpeg does not build, so reject them up
 /// front with a 422 instead of spawning a missing encoder and returning a 500.
 fn direct_video_encoder(codec: &str) -> Result<&'static str, TranscodeServiceError> {
     let encoder = video_encoder_for(codec).ok_or_else(|| {
@@ -102,8 +84,8 @@ fn direct_video_encoder(codec: &str) -> Result<&'static str, TranscodeServiceErr
 }
 
 impl TranscodeService {
-    /// Create a software-only transcode service (used when hardware
-    /// acceleration is unavailable or for testing).
+    /// Software-only service, used when hardware acceleration is unavailable
+    /// or under test.
     pub fn new(runner: Arc<dyn TranscodeRunner>) -> Self {
         Self {
             software_runner: runner,
@@ -114,17 +96,16 @@ impl TranscodeService {
         }
     }
 
-    /// Attach the root shutdown coordinator: a direct transcode's child is
-    /// stopped by a watcher when shutdown begins, independent of whether the
-    /// response stream is still being polled.
+    /// Attach the root shutdown coordinator: a transcode's child is stopped by
+    /// a watcher when shutdown begins, whether or not the response stream is
+    /// still polled.
     pub fn with_shutdown(mut self, coordinator: ShutdownCoordinator) -> Self {
         self.shutdown = Some(coordinator);
         self
     }
 
-    /// Register a shutdown watcher for one live transcode session. The watcher
-    /// exits as soon as the session is dropped, so a normal playback leaves no
-    /// long-lived task behind.
+    /// Register a shutdown watcher for one live session. It exits as soon as
+    /// the session is dropped, so normal playback leaves no long-lived task.
     fn watch_transcode(&self, session: &TranscodeSession) {
         let Some(coordinator) = self.shutdown.clone() else {
             return;
@@ -148,10 +129,8 @@ impl TranscodeService {
         });
     }
 
-    /// Create a service with both software and a hardware runner for the
-    /// given mechanism.
-    /// `start_transcode` tries the hardware runner first, falling back
-    /// to software on failure.
+    /// Service with both runners for the given mechanism; `start_transcode`
+    /// tries the hardware runner first and falls back to software on failure.
     pub fn with_hardware(
         software: Arc<dyn TranscodeRunner>,
         hardware: Arc<dyn TranscodeRunner>,
@@ -167,19 +146,15 @@ impl TranscodeService {
         }
     }
 
-    /// Create a service using the default ffmpeg runner from `PATH`
-    /// (software-only — used when NVENC detection fails at startup).
+    /// Service using the default ffmpeg runner from `PATH`, software-only.
     pub fn with_default_runner() -> Self {
         Self::new(Arc::new(mariner_media::transcode::FfmpegRunner::new()))
     }
 
-    /// Decide whether the probed source can be served directly to a client
-    /// that only supports `profile`.
-    ///
-    /// Returns `true` if the source container contains the profile's
-    /// container token, and both video and audio codecs match (case-
-    /// insensitive). Returns `true` if no probe data is available (can't
-    /// compare — safest fallback is direct play).
+    /// Can a source with `source` tech info be served directly to a client
+    /// that only supports `profile`? Container and both codecs must match
+    /// case-insensitively; no probe data returns `true` because direct play is
+    /// the safe fallback when there is nothing to compare.
     pub fn can_direct_play(
         source: Option<&MediaTechnicalInfo>,
         profile: &TranscodeProfile,
@@ -190,8 +165,7 @@ impl TranscodeService {
             None => return true,
         };
 
-        // Container match: split probe's comma-separated tokens, check if
-        // any token equals the profile container (case-insensitive).
+        // Probe containers are comma-separated tokens (e.g. "mov,mp4,m4a,...").
         let container_match = tech
             .container
             .as_deref()
@@ -203,7 +177,6 @@ impl TranscodeService {
             return false;
         }
 
-        // Video codec match.
         let video_match = match (&tech.video_codec, &profile.video_codec) {
             (None, None) => true,
             (Some(src), Some(prof)) => src.eq_ignore_ascii_case(prof),
@@ -214,7 +187,6 @@ impl TranscodeService {
             return false;
         }
 
-        // Audio codec match.
         match (&tech.audio_codec, &profile.audio_codec) {
             (None, None) => true,
             (Some(src), Some(prof)) => src.eq_ignore_ascii_case(prof),
@@ -222,23 +194,15 @@ impl TranscodeService {
         }
     }
 
-    /// Decide whether the probed source can be remuxed (`-c copy`, no
-    /// re-encode) into the profile's container.
-    ///
-    /// The remux path sits between direct play and transcode: the browser
-    /// can play the source's *codecs* but not its *container* (e.g.
-    /// h264/aac in matroska). Because the copy never re-encodes, the profile
-    /// codecs must match the source codecs exactly and be a pair the MP4
-    /// muxer + browsers accept (see [`remuxable_pair`]).
-    ///
-    /// Returns `false` (→ transcode) when the profile is not an mp4 target,
-    /// the source container is already browser-direct-playable (handled by
-    /// [`Self::can_direct_play`]), or the codecs don't fit the whitelist.
+    /// Can the source be remuxed (`-c copy`, no re-encode) into the profile's
+    /// container? This sits between direct play and transcode: the browser can
+    /// decode the codecs but not the container (e.g. h264/aac in matroska).
+    /// Returns `false` for non-mp4 targets, sources that already direct-play,
+    /// and codec pairs outside the whitelist (see [`remuxable_pair`]).
     pub fn can_remux(source: Option<&MediaTechnicalInfo>, profile: &TranscodeProfile) -> bool {
         let tech = match source {
             Some(t) => t,
-            // No probe data — direct play is the safe default (see
-            // `can_direct_play`); remux needs to know the codecs to decide.
+            // Remux needs the codecs to decide; no probe data means transcode.
             None => return false,
         };
 
@@ -247,12 +211,9 @@ impl TranscodeService {
             return false;
         }
 
-        // The source container must be remuxable but NOT already playable:
-        // a source whose tokens include mp4/mov direct-plays (handled by
-        // [`Self::can_direct_play`]) must never be treated as a remux
-        // candidate — the decision layer stays self-consistent even if a
-        // future caller skips the direct-play check. Single pass, no
-        // allocation (sonic L12).
+        // A source whose tokens include mp4/mov already direct-plays, so it
+        // must never be a remux candidate: the decision layer stays
+        // self-consistent even if a caller skips the direct-play check.
         let container = tech.container.as_deref().unwrap_or("");
         let mut remuxable_container = false;
         for token in container.split(',').map(str::trim) {
@@ -270,9 +231,8 @@ impl TranscodeService {
             return false;
         }
 
-        // Video: the profile's target codec must be remuxable AND equal the
-        // source codec (a stream copy cannot convert). Audio-only sources
-        // have no video to remux.
+        // A stream copy cannot convert codecs, so the profile's target codec
+        // must equal the source's and be on the browser-safe whitelist.
         let (Some(src_video), Some(prof_video)) = (&tech.video_codec, &profile.video_codec) else {
             return false;
         };
@@ -284,8 +244,8 @@ impl TranscodeService {
             return false;
         }
 
-        // Audio: the profile's target audio codec must equal the source's
-        // (both present, or both absent for a video-only remux).
+        // Audio must match too: both present, or both absent for a video-only
+        // remux.
         match (&tech.audio_codec, &profile.audio_codec) {
             (None, None) => true,
             (Some(src_audio), Some(prof_audio)) => {
@@ -296,10 +256,8 @@ impl TranscodeService {
         }
     }
 
-    /// Resolve the target content type from a profile's container.
-    ///
-    /// Returns `audio/*` MIME types when the profile has audio but no
-    /// video codec (e.g. `?container=mp4&audio_codec=aac` → `audio/mp4`).
+    /// Content type for a profile; audio profiles (no video codec) get
+    /// `audio/*`, e.g. `?container=mp4&audio_codec=aac` → `audio/mp4`.
     pub fn content_type_for(profile: &TranscodeProfile) -> &'static str {
         let has_video = profile.video_codec.is_some();
         match profile.container.to_lowercase().as_str() {
@@ -314,15 +272,10 @@ impl TranscodeService {
         }
     }
 
-    /// Start a transcode for `input` targeting `profile`.
-    ///
-    /// Resolves encoder names and container flags, gates concurrency via
-    /// a semaphore, then tries the hardware runner (if available and
-    /// codec-compatible) before falling back to software. `start_seconds` > 0
-    /// fast-seeks the input so an anchored session (WI-5 v2 remux fallback)
-    /// resumes at the playhead instead of from 0. `audio_channels` (the
-    /// source's primary-audio channel count from the probe) caps the AAC
-    /// re-encode at 6ch (Issue 20).
+    /// Resolve encoders and container flags, gate concurrency on the
+    /// semaphore, then try hardware (if codec-compatible) before software.
+    /// `start_seconds` > 0 fast-seeks so an anchored session resumes at the
+    /// playhead; `audio_channels` caps the AAC re-encode at 6ch.
     pub async fn start_transcode(
         &self,
         input: &Path,
@@ -363,17 +316,17 @@ impl TranscodeService {
 
         let extra_flags = build_extra_flags(base_flags, sw_video_enc, audio_enc, audio_channels);
 
-        // Try hardware path if available and codec-compatible. `hardware` is
-        // always set whenever `hardware_runner` is (they're built together),
-        // so resolve both in one match.
+        // Try hardware if available and codec-compatible. `hardware` is always
+        // set whenever `hardware_runner` is (they're built together), so
+        // resolve both in one match.
         if let (Some(hw), Some((mechanism, device))) =
             (self.hardware_runner.as_ref(), self.hardware)
             && let Some((hw_video, hw_input_flags, hw_flags)) =
                 hardware_encoder_for(sw_video_enc, mechanism, device)
         {
-            // Device paths/flags are runtime strings (e.g. the resolved
-            // `-vaapi_device` path) that must outlive the ffmpeg run —
-            // build owned values here and borrow them into the runner call.
+            // Device flags are runtime strings (e.g. the resolved
+            // `-vaapi_device` path) that outlive the call, so build owned
+            // values and borrow them into the runner.
             let input_refs: Vec<&str> = hw_input_flags.iter().map(|s| s.as_str()).collect();
             let mut flags: Vec<String> = extra_flags.iter().map(|s| s.to_string()).collect();
             flags.extend(hw_flags);
@@ -427,12 +380,9 @@ impl TranscodeService {
 // Hardware encoder mapping
 // ---------------------------------------------------------------------------
 
-/// Map a resolved software encoder name to its NVENC equivalent.
-///
-/// Takes ffmpeg encoder names (e.g. `"libx264"`), not profile codec
-/// names (e.g. `"h264"`), because the caller has already resolved the
-/// software encoder through [`video_encoder_for`].
-/// Returns `None` for codecs NVENC doesn't support (vp8, vp9).
+/// Map a software encoder name (`"libx264"`, already resolved via
+/// [`video_encoder_for`]) to its NVENC equivalent; `None` for codecs NVENC
+/// cannot encode (vp8, vp9).
 pub(crate) fn nvenc_video_encoder_for(sw_encoder: &str) -> Option<&'static str> {
     match sw_encoder {
         "libx264" => Some("h264_nvenc"),
@@ -442,18 +392,11 @@ pub(crate) fn nvenc_video_encoder_for(sw_encoder: &str) -> Option<&'static str> 
     }
 }
 
-/// Resolve the hardware encoder identity for the direct-transcode path from
-/// the software encoder name, the active mechanism, and the device index.
-///
-/// Returns `(encoder_name, pre_input_flags, extra_flags)`:
-/// - `pre_input_flags` are emitted before `-i` (device init) — VAAPI's
-///   `-vaapi_device`; empty for NVENC.
-/// - `extra_flags` ride the output section — NVENC's `-gpu`, and VAAPI's
-///   `format=nv12,hwupload` filter so the encoder gets hardware surfaces.
-///
-/// Returns `None` when the mechanism/codec has no direct-transcode wiring
-/// (the caller falls back to software). Mirrors `hardware::h264_encoder`'s
-/// VAAPI device resolution so the path matches the HLS encode.
+/// Hardware encoder identity for the direct-transcode path, as
+/// `(encoder_name, pre_input_flags, extra_flags)`. Pre-input flags (VAAPI's
+/// `-vaapi_device`) must precede `-i`; extra flags (NVENC's `-gpu`, VAAPI's
+/// `format=nv12,hwupload` upload filter) ride the output section. `None` when
+/// the mechanism/codec has no wiring, so the caller falls back to software.
 pub(crate) fn hardware_encoder_for(
     sw_encoder: &str,
     mechanism: Mechanism,
@@ -473,9 +416,8 @@ pub(crate) fn hardware_encoder_for(
             ],
             vec!["-vf".into(), "format=nv12,hwupload".into()],
         ),
-        // V4L2 M2M takes CPU frames directly (no hwupload / no device flag);
-        // ffmpeg auto-selects the right /dev/video* node. Only wired for H.264
-        // — the most common Pi/ARM target — other codecs fall back to software.
+        // V4L2 M2M takes CPU frames directly (no hwupload, no device flag);
+        // ffmpeg auto-selects the /dev/video* node. Only wired for H.264.
         Mechanism::V4L2M2M => (
             v4l2_m2m_video_encoder_for(sw_encoder)?,
             Vec::new(),
@@ -496,20 +438,15 @@ pub(crate) fn vaapi_video_encoder_for(sw_encoder: &str) -> Option<&'static str> 
     }
 }
 
-/// Map a resolved software encoder to its V4L2 memory-to-memory equivalent
-/// (Raspberry Pi / ARM SoCs). ffmpeg's `h264_v4l2m2m` is the widely-supported
-/// path; H.265/VT-`hevc_v4l2m2m` exists but is less universally available, so
-/// we wire only H.264 for now (others fall back to software).
+/// Map a software encoder to its V4L2 memory-to-memory equivalent (Raspberry
+/// Pi / ARM SoCs). `h264_v4l2m2m` is the widely supported path, so only H.264
+/// is wired; other codecs fall back to software.
 pub(crate) fn v4l2_m2m_video_encoder_for(sw_encoder: &str) -> Option<&'static str> {
     match sw_encoder {
         "libx264" => Some("h264_v4l2m2m"),
         _ => None,
     }
 }
-
-// ---------------------------------------------------------------------------
-// Flag construction helper
-// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -524,10 +461,6 @@ mod tests {
     use std::sync::Arc;
     #[allow(unused_imports)]
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    // ------------------------------------------------------------------
-    // can_direct_play
-    // ------------------------------------------------------------------
 
     fn probe(container: &str, video: &str, audio: &str) -> MediaTechnicalInfo {
         MediaTechnicalInfo {
@@ -673,13 +606,8 @@ mod tests {
             video_codec: Some("h264".into()),
             audio_codec: Some("aac".into()),
         };
-        // None.unwrap_or("") → empty string → no tokens match
         assert!(!TranscodeService::can_direct_play(Some(&src), &profile));
     }
-
-    // ------------------------------------------------------------------
-    // can_remux
-    // ------------------------------------------------------------------
 
     fn mp4_profile(video: &str, audio: &str) -> TranscodeProfile {
         TranscodeProfile {
@@ -864,10 +792,6 @@ mod tests {
         ));
     }
 
-    // ------------------------------------------------------------------
-    // Unsupported target
-    // ------------------------------------------------------------------
-
     #[tokio::test]
     async fn unsupported_container_returns_error() {
         let service = TranscodeService::new(Arc::new(StubTranscodeRunner));
@@ -903,10 +827,6 @@ mod tests {
             other => panic!("expected UnsupportedTarget, got {other:?}"),
         }
     }
-
-    // ------------------------------------------------------------------
-    // content_type_for
-    // ------------------------------------------------------------------
 
     #[test]
     fn content_type_for_mp4() {
@@ -961,10 +881,6 @@ mod tests {
         );
     }
 
-    // ------------------------------------------------------------------
-    // NVENC encoder mapping
-    // ------------------------------------------------------------------
-
     #[test]
     fn nvenc_encoder_h264() {
         assert_eq!(nvenc_video_encoder_for("libx264"), Some("h264_nvenc"));
@@ -987,8 +903,6 @@ mod tests {
 
     #[test]
     fn hardware_encoder_for_returns_name_and_device_flags_for_nvenc() {
-        // NVENC: encoder name + `-gpu <device>` in the output flags, no
-        // pre-input flags.
         let (name, input_flags, flags) =
             hardware_encoder_for("libx264", Mechanism::Nvenc, 2).unwrap();
         assert_eq!(name, "h264_nvenc");
@@ -998,8 +912,6 @@ mod tests {
 
     #[test]
     fn hardware_encoder_for_vaapi_uploads_and_init_device() {
-        // VAAPI: `-vaapi_device` must precede `-i`, and the encoder needs a
-        // `format=nv12,hwupload` graph (it only consumes hardware surfaces).
         let (name, input_flags, flags) =
             hardware_encoder_for("libx264", Mechanism::Vaapi, 3).unwrap();
         assert_eq!(name, "h264_vaapi");
@@ -1025,24 +937,17 @@ mod tests {
     #[test]
     fn v4l2_m2m_encoder_h264() {
         assert_eq!(v4l2_m2m_video_encoder_for("libx264"), Some("h264_v4l2m2m"));
-        // Only H.264 is wired for V4L2 M2M; other codecs fall back to software.
         assert_eq!(v4l2_m2m_video_encoder_for("libx265"), None);
     }
 
     #[test]
     fn hardware_encoder_for_v4l2_m2m_cpu_frames_no_device_flags() {
-        // V4L2 M2M feeds CPU frames directly: no pre-input device init and no
-        // hwupload filter (unlike VAAPI). ffmpeg auto-selects the /dev/video* node.
         let (name, input_flags, flags) =
             hardware_encoder_for("libx264", Mechanism::V4L2M2M, 1).unwrap();
         assert_eq!(name, "h264_v4l2m2m");
         assert!(input_flags.is_empty());
         assert!(flags.is_empty());
     }
-
-    // ------------------------------------------------------------------
-    // Hardware/software routing
-    // ------------------------------------------------------------------
 
     /// A runner that records how many times it was called and returns a
     /// pre-configured result.
@@ -1129,9 +1034,7 @@ mod tests {
 
     #[tokio::test]
     async fn vaapi_routes_to_hardware_with_upload_graph() {
-        // VAAPI is wired into direct transcode: even the recording runner is
-        // a hardware runner, so with a VAAPI mechanism the hardware path is
-        // taken.
+        // Any configured mechanism routes to the hardware runner here.
         let sw = Arc::new(RecordingRunner::new_success());
         let hw = Arc::new(RecordingRunner::new_success());
         let service = TranscodeService::with_hardware(sw.clone(), hw.clone(), Mechanism::Vaapi, 0);

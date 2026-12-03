@@ -1,19 +1,12 @@
 //! Child-process lifecycle for long-lived media work.
 //!
-//! Every long-running ffmpeg/ffprobe child (HLS producer, remux, direct
-//! transcode, downloads, probe) follows the same stop contract at shutdown:
-//!
-//! 1. Ask the child to stop gracefully (`SIGTERM` on Unix) and wait a bounded
-//!    [`StopPolicy::grace`].
-//! 2. If it has not exited, `SIGKILL` it and wait a further bounded
-//!    [`StopPolicy::kill_grace`].
-//! 3. If the kernel still has not reported an exit (a child stuck in
-//!    uninterruptible `D` state on a hung mount), stop waiting and report
-//!    [`ChildStop::Unreaped`]. Nothing in the shutdown path is allowed to wait
-//!    forever.
-//!
-//! A reaped child's pid is returned to the OS. A child that never reaps is
-//! still `SIGKILL`ed; it cannot outlive its mount once the mount recovers.
+//! Every long-running ffmpeg/ffprobe child (HLS, remux, transcode, downloads,
+//! probe) follows one stop contract at shutdown: `SIGTERM` and wait a bounded
+//! [`StopPolicy::grace`], then `SIGKILL` and wait a bounded
+//! [`StopPolicy::kill_grace`]. If the kernel still reports no exit (a child stuck
+//! in uninterruptible `D` state on a hung mount), stop waiting and report
+//! [`ChildStop::Unreaped`] — nothing in the shutdown path may wait forever. Such
+//! a child is still `SIGKILL`ed and cannot outlive its mount.
 
 use std::process::ExitStatus;
 use std::time::Duration;
@@ -21,13 +14,10 @@ use std::time::Duration;
 use tokio::process::Child;
 use tokio::time::timeout;
 
-/// The default stop contract for long-lived media children.
-///
-/// Two seconds is enough for ffmpeg to flush a segment or close an MP4, and
-/// one second is enough for the kernel to reap a `SIGKILL`ed process on
-/// healthy storage. Both bounds are deliberately short: shutdown latency is a
-/// deploy-quality property, and none of these children hold work that must be
-/// finalized at exit (partial outputs are deleted by their owners).
+/// The default stop contract for long-lived media children: two seconds lets
+/// ffmpeg flush a segment or close an MP4, one second is enough for the kernel to
+/// reap a `SIGKILL`ed process on healthy storage. Both are deliberately short —
+/// no child holds work that must be finalised (owners delete partial outputs).
 pub const DEFAULT_STOP_POLICY: StopPolicy =
     StopPolicy::new(Duration::from_secs(2), Duration::from_secs(1));
 
@@ -41,7 +31,6 @@ pub struct StopPolicy {
 }
 
 impl StopPolicy {
-    /// Build a stop policy from the two bounded waits.
     pub const fn new(grace: Duration, kill_grace: Duration) -> Self {
         Self { grace, kill_grace }
     }
@@ -61,27 +50,24 @@ impl Default for StopPolicy {
 /// The outcome of asking a child to stop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChildStop {
-    /// The child had already exited; its status was reaped.
     AlreadyExited(ExitStatus),
     /// The child exited within the graceful `SIGTERM` window.
     Terminated(ExitStatus),
     /// The child ignored `SIGTERM` (or it could not be delivered) and was
     /// `SIGKILL`ed; the exit status was reaped.
     Killed(ExitStatus),
-    /// The child did not report an exit inside the bounded kill window — a
-    /// process stuck in uninterruptible (`D`) state on a hung mount. The
-    /// `SIGKILL` was delivered; a final `wait` would block forever, so the
-    /// caller must not wait.
+    /// No exit was reported inside the bounded kill window — a process stuck in
+    /// uninterruptible (`D`) state on a hung mount. A final `wait` would block
+    /// forever, so the caller must not wait.
     Unreaped(String),
 }
 
 impl ChildStop {
-    /// Whether the child's exit status was collected (no zombie is left).
+    /// Whether the exit status was collected (no zombie left).
     pub fn is_reaped(&self) -> bool {
         !matches!(self, Self::Unreaped(_))
     }
 
-    /// The exit status, when one was collected.
     pub fn status(&self) -> Option<ExitStatus> {
         match self {
             Self::AlreadyExited(status) | Self::Terminated(status) | Self::Killed(status) => {
@@ -94,27 +80,26 @@ impl ChildStop {
 
 /// Ask `child` to stop, then guarantee it is either reaped or bounded.
 ///
-/// Safe to call exactly once per child; a later `wait`/`try_wait` on the same
-/// [`Child`] observes the reaped status. The future never waits longer than
-/// [`StopPolicy::worst_case`].
+/// Safe to call exactly once per child; a later `wait`/`try_wait` sees the reaped
+/// status. The future never waits longer than [`StopPolicy::worst_case`].
 pub async fn stop_child(child: &mut Child, policy: StopPolicy) -> ChildStop {
     // Already gone: collect the status (this reaps a zombie).
     match child.try_wait() {
         Ok(Some(status)) => return ChildStop::AlreadyExited(status),
         Ok(None) => {}
-        // A wait error (e.g. the child handle was already reaped elsewhere) is
-        // not worth another blocking wait; fall through to the kill path,
-        // which tolerates ESRCH.
+        // A wait error (e.g. the handle was already reaped elsewhere) is not worth
+        // another blocking wait; fall through to the kill path, which tolerates
+        // ESRCH.
         Err(_) => {}
     }
 
-    // Graceful request first. Non-Unix platforms have no SIGTERM equivalent in
-    // this layer, so they go straight to `start_kill`.
+    // Graceful request first. Non-Unix platforms have no SIGTERM equivalent here,
+    // so they go straight to `start_kill`.
     #[cfg(unix)]
     {
         if let Err(error) = request_termination(child) {
-            // ESRCH = already exited between `try_wait` and the signal; the
-            // bounded wait below collects it without a spurious kill.
+            // ESRCH = already exited between `try_wait` and the signal; the bounded
+            // wait below collects it without a spurious kill.
             if error.raw_os_error() != Some(libc::ESRCH) {
                 tracing::debug!(error = %error, "SIGTERM to media child failed; killing");
                 let _ = child.start_kill();
@@ -134,8 +119,8 @@ pub async fn stop_child(child: &mut Child, policy: StopPolicy) -> ChildStop {
         Err(_) => {}
     }
 
-    // Grace expired: escalate. `start_kill` is idempotent-ish (ESRCH is
-    // ignored) and does not reap the child; the bounded wait below does.
+    // Grace expired: escalate. `start_kill` ignores ESRCH and does not reap; the
+    // bounded wait below does.
     if let Err(error) = child.start_kill() {
         tracing::debug!(error = %error, "SIGKILL to media child failed");
     }
@@ -173,10 +158,9 @@ mod tests {
     use std::process::Stdio;
     use std::time::Instant;
 
-    /// Spawn a `/bin/sh` child that stays alive for the test's duration. The
-    /// shell loops instead of `exec`ing `sleep` so the trap it installs can
-    /// actually run (many shells optimise a single trailing command into
-    /// `exec`).
+    /// Spawn a `/bin/sh` child that outlives the test. The shell loops instead of
+    /// `exec`ing `sleep` so the trap it installs can actually run (many shells
+    /// optimise a single trailing command into `exec`).
     fn spawn_fake_ffmpeg(body: &str) -> Child {
         tokio::process::Command::new("/bin/sh")
             .arg("-c")
@@ -189,8 +173,8 @@ mod tests {
             .expect("spawn fake ffmpeg")
     }
 
-    /// Whether `pid` no longer exists (and therefore was reaped, not left as
-    /// a zombie).
+    /// Whether `pid` no longer exists (and was therefore reaped, not left as a
+    /// zombie).
     #[cfg(unix)]
     fn pid_is_gone(pid: u32) -> bool {
         // SAFETY: probe signal 0 against a pid we spawned; no signal is sent.
@@ -268,10 +252,9 @@ mod tests {
 
     #[tokio::test]
     async fn stop_child_never_waits_past_the_policy_on_a_stuck_child() {
-        // A child that ignores SIGTERM *and* whose SIGKILL cannot be observed
-        // immediately is simulated by a tiny kill window: the call must return
-        // an Unreaped result instead of hanging. (A real D-state mount cannot
-        // be created in a unit test.)
+        // A child that ignores SIGTERM *and* whose SIGKILL cannot be observed is
+        // simulated with a tiny kill window: the call must return `Unreaped` rather
+        // than hang. (A real D-state mount cannot be created in a unit test.)
         let mut child = spawn_fake_ffmpeg("trap '' TERM; while :; do sleep 0.05; done");
         let policy = StopPolicy::new(Duration::from_millis(50), Duration::from_millis(1));
         let started = Instant::now();
@@ -280,8 +263,8 @@ mod tests {
             started.elapsed() < Duration::from_secs(2),
             "the stop contract is bounded even when reaping is not observed"
         );
-        // Any outcome is acceptable here; the invariant is the bounded
-        // duration and that the caller is never left waiting.
+        // Any outcome is acceptable; the invariant is the bounded duration and
+        // that the caller is never left waiting.
         let _ = stopped;
         // Do not leave the child (or a zombie) behind for the test runner.
         let _ = child.start_kill();

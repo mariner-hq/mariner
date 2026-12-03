@@ -1,30 +1,11 @@
 //! Subtitle discovery, extraction, and WebVTT conversion.
 //!
-//! Spawns `ffprobe` to enumerate embedded subtitle streams (with forced /
-//! default disposition flags) and `ffmpeg` to extract embedded tracks to
-//! standalone files and convert SRT/ASS sources to WebVTT. This module only
-//! talks to the subprocesses and parses their output — it has no database
-//! knowledge. The on-demand orchestration (discover once, extract once,
-//! convert once, serve the cached file) lives in
-//! the on-demand orchestration lives in the core subtitle service.
-//!
-//! # Host dependency
-//!
-//! `ffprobe` and `ffmpeg` are required host dependencies. Both binaries are
-//! resolved from `PATH` by default; the executable paths are injectable for
-//! tests.
-//!
-//! # Command safety
-//!
-//! Both subprocess calls use `tokio::process::Command` with explicit argument
-//! vectors — no shell, no string interpolation, file paths are passed as
-//! single arguments. Same command-construction rule as [`crate::probe`] and
-//! [`crate::transcode`].
-//!
-//! # Runtime safety
-//!
-//! `tokio::process::Command` is async, so it never blocks executor threads
-//! when called from async contexts.
+//! Spawns `ffprobe` to enumerate embedded subtitle streams (with their forced and
+//! default dispositions) and `ffmpeg` to extract a track and convert SRT/ASS to
+//! WebVTT. Only the subprocess calls and their output parsing live here — no
+//! database knowledge; the discover-once / extract-once orchestration is core's
+//! subtitle service. Both binaries resolve from `PATH` and are injectable for
+//! tests, and arguments are passed as vectors, never through a shell.
 
 use std::path::Path;
 
@@ -37,35 +18,26 @@ use thiserror::Error;
 #[cfg(any(test, feature = "test-utils"))]
 use std::sync::{Arc, atomic::AtomicUsize};
 
-/// The ffprobe binary name resolved from `PATH` by default.
 pub const FFPROBE: &str = "ffprobe";
 
-/// The ffmpeg binary name resolved from `PATH` by default.
 pub const FFMPEG: &str = "ffmpeg";
 
-// ---------------------------------------------------------------------------
-// Runner abstraction
-// ---------------------------------------------------------------------------
+// --- Runner abstraction --------------------------------------------------------
 
 /// Runs the subtitle subprocess operations for one media file.
 ///
-/// Abstracted so the subtitle service can be tested without real ffprobe /
-/// ffmpeg on `PATH` — the same injection style as metadata providers,
-/// [`crate::probe::ProbeRunner`], and [`crate::transcode::TranscodeRunner`].
-/// The default implementation is [`FfmpegSubtitleRunner`].
+/// Abstracted so the service can be tested without real ffprobe/ffmpeg on `PATH`.
 #[async_trait]
 pub trait SubtitleRunner: Send + Sync {
-    /// Probe the container's embedded subtitle streams (language, codec,
-    /// forced/default dispositions).
+    /// Probe the container's embedded subtitle streams (language, codec, forced
+    /// and default dispositions).
     async fn discover_embedded(
         &self,
         input: &Path,
     ) -> Result<Vec<ProbedSubtitleStream>, SubtitleError>;
 
-    /// Extract one embedded subtitle stream to a standalone file in its
-    /// native text format. `format` selects the output encoder; the output
-    /// extension must match (the service derives it via
-    /// [`native_extension`]).
+    /// Extract one embedded stream to a standalone file in its native format;
+    /// the output extension must match `format`.
     async fn extract(
         &self,
         input: &Path,
@@ -74,9 +46,8 @@ pub trait SubtitleRunner: Send + Sync {
         output: &Path,
     ) -> Result<(), SubtitleError>;
 
-    /// Extract one embedded subtitle stream directly to WebVTT in a single
-    /// ffmpeg pass — no intermediate native file. This halves the first-serve
-    /// work versus `extract` + `convert_to_vtt` (each pass reads the source).
+    /// Extract one embedded stream straight to WebVTT in a single ffmpeg pass, with
+    /// no intermediate file — half the work of `extract` + `convert_to_vtt`.
     async fn extract_to_vtt(
         &self,
         input: &Path,
@@ -96,7 +67,6 @@ pub struct FfmpegSubtitleRunner {
 }
 
 impl FfmpegSubtitleRunner {
-    /// Create a runner using the default `ffprobe`/`ffmpeg` binaries from `PATH`.
     pub fn new() -> Self {
         Self {
             ffprobe: FFPROBE.to_owned(),
@@ -104,7 +74,7 @@ impl FfmpegSubtitleRunner {
         }
     }
 
-    /// Create a runner using specific executables (for tests with stubs).
+    /// Use specific executables (stub binaries in tests).
     pub fn with_executables(ffprobe: impl Into<String>, ffmpeg: impl Into<String>) -> Self {
         Self {
             ffprobe: ffprobe.into(),
@@ -165,11 +135,10 @@ impl SubtitleRunner for FfmpegSubtitleRunner {
                 return Err(SubtitleError::UnsupportedFormat(format!("{format:?}")));
             }
         };
-        // Select by absolute stream index (`-map 0:{n}`), NOT the per-type
-        // ordinal (`-map 0:s:{n}`). ffprobe's track_index is the absolute
-        // stream index; `0:s:N` counts N among subtitle streams only and
-        // would select the wrong stream whenever another stream type
-        // precedes the target (verified against ffmpeg 8.0.1).
+        // Select by absolute stream index (`-map 0:{n}`), NOT the per-type ordinal
+        // (`-map 0:s:{n}`): ffprobe's track_index is absolute, and `0:s:N` counts
+        // only subtitle streams, so it would pick the wrong stream whenever another
+        // type precedes the target (verified against ffmpeg 8.0.1).
         let map_arg = format!("0:{track_index}");
 
         let output = tokio::process::Command::new(&self.ffmpeg)
@@ -263,9 +232,7 @@ impl SubtitleRunner for FfmpegSubtitleRunner {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Discovery result types
-// ---------------------------------------------------------------------------
+// --- Discovery result types ----------------------------------------------------
 
 /// A single embedded subtitle stream probed from the container.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -274,15 +241,12 @@ pub struct ProbedSubtitleStream {
     pub track_index: i64,
     /// Raw codec identifier, e.g. "subrip", "ass", "webvtt", "hdmv_pgs_subtitle".
     pub codec: Option<String>,
-    /// ISO 639 language tag from the stream's tags, if reported.
     pub language: Option<String>,
-    /// The stream's `tags.title`, if reported.
     pub title: Option<String>,
-    /// `disposition.forced` — forced tracks are shown even when subs are off.
+    /// Forced tracks are shown even when subtitles are off.
     pub forced: bool,
-    /// `disposition.default` — the player should enable this track by default.
     pub is_default: bool,
-    /// `disposition.hearing_impaired` — SDH/CC tracks.
+    /// SDH/CC tracks.
     pub hearing_impaired: bool,
 }
 
@@ -291,23 +255,15 @@ pub use mariner_types::subtitle::{
     native_extension,
 };
 
-// ---------------------------------------------------------------------------
-// Sidecar filename matching (best-effort)
-// ---------------------------------------------------------------------------
+// --- Sidecar filename matching (best-effort) -----------------------------------
 
 /// Match a sidecar's file stem against the media file's stem.
 ///
-/// Supported conventions (v1):
-/// - `Movie.srt` next to `Movie.mkv` → exact stem match, no language.
-/// - `Movie.en.srt` → language suffix after the media stem.
-/// - `Movie.en.forced.srt` → language suffix + a trailing `forced` marker.
-///
-/// The language segment is matched against common ISO 639-1 (two-letter) and
-/// ISO 639-2/3 (three-letter) codes, case-insensitively. An unrecognized
-/// suffix is **not** an error — the sidecar still matches, but with a
-/// `None` language (never guessed at).
-/// Anything that does not structurally match the media stem returns `None`
-/// (no match — the file is not a sidecar for this media item).
+/// Supported conventions: `Movie.srt` (exact stem), `Movie.en.srt` (language
+/// suffix) and `Movie.en.forced.srt` (language plus a trailing `forced` marker).
+/// The language may be a two- or three-letter ISO code, case-insensitively; an
+/// unrecognized suffix still matches, with no language, rather than guessing.
+/// Anything that does not structurally match the media stem returns `None`.
 ///
 /// Returns `(language, forced)` on a match.
 pub fn match_sidecar_stem(media_stem: &str, sidecar_stem: &str) -> Option<(Option<String>, bool)> {
@@ -329,7 +285,7 @@ pub fn match_sidecar_stem(media_stem: &str, sidecar_stem: &str) -> Option<(Optio
 }
 
 /// Best-effort language-code recognition: common two/three-letter ISO codes,
-/// case-insensitive, returned lowercased. Unrecognized values yield `None`.
+/// case-insensitive, returned lowercased; unrecognized values yield `None`.
 pub fn language_code(s: &str) -> Option<String> {
     let lower = s.to_ascii_lowercase();
     if mariner_types::subtitle::ISO_639_1_CODES.contains(&lower.as_str())
@@ -342,9 +298,8 @@ pub fn language_code(s: &str) -> Option<String> {
 }
 
 /// Common ISO 639-2/639-3 three-letter codes (curated — the full standard is
-/// ~500 entries; these cover the codes commonly seen in sidecar filenames).
-/// Both terminology and bibliographic spellings are included where they
-/// differ (e.g. `deu`/`ger`) — either is accepted as-is.
+/// ~500 entries). Where terminology and bibliographic spellings differ (e.g.
+/// `deu`/`ger`) both are accepted.
 const ISO_639_2_COMMON: &[&str] = &[
     "afr", "alb", "amh", "ara", "arm", "baq", "bel", "ben", "bos", "bul", "bur", "cat", "ces",
     "chi", "cze", "dan", "deu", "dut", "ell", "eng", "est", "eus", "fas", "fil", "fin", "fra",
@@ -355,9 +310,7 @@ const ISO_639_2_COMMON: &[&str] = &[
     "tam", "tel", "tha", "tur", "ukr", "urd", "vie", "wel", "wol", "xho", "yor", "zho", "zul",
 ];
 
-// ---------------------------------------------------------------------------
-// Error type
-// ---------------------------------------------------------------------------
+// --- Error type ----------------------------------------------------------------
 
 /// Errors from the subtitle subprocess layer.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
@@ -372,7 +325,6 @@ pub enum SubtitleError {
     FfprobeFailed {
         /// Exit status description, e.g. "exit status: 1".
         status: String,
-        /// ffprobe's stderr output (may be empty).
         stderr: String,
     },
 
@@ -389,7 +341,6 @@ pub enum SubtitleError {
     FfmpegFailed {
         /// Exit status description, e.g. "exit status: 1".
         status: String,
-        /// ffmpeg's stderr output (may be empty).
         stderr: String,
     },
 
@@ -402,9 +353,7 @@ pub enum SubtitleError {
     UnsupportedFormat(String),
 }
 
-// ---------------------------------------------------------------------------
-// ffprobe JSON model — only the fields this module consumes
-// ---------------------------------------------------------------------------
+// --- ffprobe JSON model — only the fields this module consumes -----------------
 
 #[derive(Debug, Deserialize)]
 struct FfprobeOutput {
@@ -444,7 +393,6 @@ struct FfprobeDisposition {
 }
 
 /// Parse ffprobe's `-show_streams` JSON output, keeping only subtitle streams.
-///
 /// Public so tests can exercise the parser directly with fixture output.
 pub fn parse_ffprobe_subtitle_streams(
     json: &str,
@@ -470,18 +418,11 @@ pub fn parse_ffprobe_subtitle_streams(
     Ok(streams)
 }
 
-// ---------------------------------------------------------------------------
-// Stub runner (test-only)
-// ---------------------------------------------------------------------------
+// --- Stub runner (test-only) ---------------------------------------------------
 
-/// A [`SubtitleRunner`] that never touches real ffprobe/ffmpeg.
-///
-/// - `discover_embedded` reports no embedded streams — use
-///   [`RecordingSubtitleRunner`] (below) when canned streams are needed.
-/// - `extract` writes a minimal valid WebVTT file.
-/// - `convert_to_vtt` copies the input bytes unchanged (identity conversion —
-///   enough for pipeline tests that assert "the cached file serves the
-///   source content").
+/// A [`SubtitleRunner`] that never touches real ffprobe/ffmpeg: it reports no
+/// embedded streams (use [`RecordingSubtitleRunner`] for canned ones), writes a
+/// minimal WebVTT file on extraction, and copies bytes unchanged on conversion.
 ///
 /// Gated behind `test-utils` so production builds never compile it.
 #[cfg(any(test, feature = "test-utils"))]
@@ -523,25 +464,13 @@ impl SubtitleRunner for StubSubtitleRunner {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Recording runner (test-only)
-// ---------------------------------------------------------------------------
+// --- Recording runner (test-only) ----------------------------------------------
 
-/// A [`SubtitleRunner`] that records per-operation call counts and serves
-/// canned embedded streams — the "recording runner" pattern from the
-/// transcode service tests, shared across the core and api test suites via
-/// the `test-utils` feature.
-///
-/// - `discover_embedded` returns the configured canned streams and counts
-///   calls (an optional delay widens the race window for the concurrent-
-///   discovery test).
-/// - `extract` writes a plausible native-format file per [`SubtitleFormat`]
-///   and counts calls.
-/// - `convert_to_vtt` copies the input bytes unchanged (identity conversion)
-///   and counts calls.
-///
-/// Call counters are shared across clones — clone the runner into the
-/// service and keep one copy for assertions.
+/// A [`SubtitleRunner`] that records per-operation call counts and serves canned
+/// embedded streams, shared across the core and api test suites via `test-utils`.
+/// `extract` writes a plausible file per [`SubtitleFormat`]; `convert_to_vtt`
+/// copies the input unchanged. Call counters are shared across clones — clone one
+/// into the service and keep the original for assertions.
 #[cfg(any(test, feature = "test-utils"))]
 #[derive(Clone, Default)]
 pub struct RecordingSubtitleRunner {
@@ -550,8 +479,8 @@ pub struct RecordingSubtitleRunner {
     extract_calls: Arc<AtomicUsize>,
     convert_calls: Arc<AtomicUsize>,
     extract_to_vtt_calls: Arc<AtomicUsize>,
-    /// Optional pause inside `discover_embedded` — concurrency tests widen
-    /// the race window so the per-item discovery lock is genuinely contended.
+    /// Optional pause inside `discover_embedded`, so a concurrency test genuinely
+    /// contends on the per-item discovery lock.
     discover_delay: Option<std::time::Duration>,
 }
 
@@ -654,9 +583,7 @@ impl SubtitleRunner for RecordingSubtitleRunner {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+// --- Tests ---------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -874,12 +801,9 @@ mod tests {
         }
     }
 
-    // ── Real-binary integration (ffprobe/ffmpeg on PATH) ─────────────────
-    //
-    // These tests exercise the actual subprocess commands against real
-    // binaries. ffprobe and ffmpeg are required host dependencies, so they
-    // are present in production; when a binary is absent (e.g. bare CI) the
-    // tests pass without asserting rather than fail spuriously.
+    // Real-binary integration: these run the actual subprocess commands against
+    // ffprobe/ffmpeg. When a binary is absent (bare CI) the tests return early
+    // instead of failing spuriously.
 
     async fn ffmpeg_available() -> bool {
         tokio::process::Command::new(FFMPEG)

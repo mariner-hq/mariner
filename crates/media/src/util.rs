@@ -2,21 +2,18 @@
 
 use std::path::Path;
 
-/// Best-effort page-cache eviction for a file whose contents were just read
-/// in one pass (trickplay sprite decode, ffprobe probing).
+/// Best-effort page-cache eviction for a file that was just read in one pass
+/// (trickplay sprite decode, ffprobe probing).
 ///
-/// cgroup memory accounting charges file-backed pages to the container that
-/// read them, and the kernel keeps them until memory pressure arrives. A
-/// full-library trickplay pass decodes whole video files end-to-end, so
-/// without this the container shows as holding gigabytes of "memory" long
-/// after the work finished — reclaimable, but indistinguishable from a leak
-/// in `docker stats`/Grafana. Dropping the pages after a one-shot bulk read
-/// keeps the idle footprint honest.
+/// cgroup memory accounting charges file-backed pages to the container that read
+/// them, and the kernel keeps them until memory pressure arrives. A full-library
+/// trickplay pass would otherwise leave the container showing gigabytes of
+/// "memory" in `docker stats`/Grafana — reclaimable, but indistinguishable from a
+/// leak. Playback reads (direct play / HLS) deliberately do NOT call this: there
+/// the cache is useful for seeks and repeat watches.
 ///
-/// `posix_fadvise(POSIX_FADV_DONTNEED)` is a hint: a failure to open or
-/// advise is logged at debug and ignored — never an error the caller must
-/// handle. Playback reads (direct play / HLS) deliberately do NOT call this —
-/// the cache is useful there (seek + repeat watch of recent items).
+/// `posix_fadvise(POSIX_FADV_DONTNEED)` is only a hint, so an open or advise
+/// failure is logged at debug and never propagated.
 #[cfg(unix)]
 pub fn drop_file_page_cache(path: &Path) {
     use std::os::fd::AsRawFd;
@@ -53,12 +50,10 @@ pub fn drop_file_page_cache(path: &Path) {
 #[cfg(not(unix))]
 pub fn drop_file_page_cache(_path: &Path) {}
 
-/// Best-effort page-cache drop for every file under `dir`: the HLS session's
-/// segment files' pages stay counted against the container until the dir is
-/// unlinked, so drop them at teardown right before `remove_dir_all`. The walk
-/// is async; the per-file fadvise is async-signal-safe
-/// and never blocks. Missing dirs and read errors are ignored — best-effort
-/// by design.
+/// Best-effort page-cache drop for every file under `dir`: an HLS session's
+/// segment pages stay counted against the container until the dir is unlinked, so
+/// drop them right before `remove_dir_all`. Missing dirs and read errors are
+/// ignored — best-effort by design.
 pub async fn drop_dir_page_cache(dir: &Path) {
     let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
         return;
@@ -87,17 +82,16 @@ mod tests {
 
     #[test]
     fn drop_file_page_cache_is_lenient_on_missing_file() {
-        // Must never panic or propagate an error for a path that doesn't exist
-        // — it's a best-effort hint on a one-shot bulk read.
+        // Must never panic or propagate for a path that does not exist — it is a
+        // best-effort hint on a one-shot bulk read.
         drop_file_page_cache(Path::new("/nonexistent/mariner-fadvise-test"));
     }
 
     #[cfg(unix)]
     #[test]
     fn drop_file_page_cache_accepts_existing_file() {
-        // Read a real file (populating the page cache), then drop — the call
-        // must succeed without error. The syscall semantics themselves are
-        // kernel-guaranteed; this guards the open/advise plumbing.
+        // Read a real file (populating the page cache), then drop it. The syscall
+        // semantics are kernel-guaranteed; this guards the open/advise plumbing.
         let path = std::env::temp_dir().join(format!(
             "mariner-fadvise-test-{}-{}",
             std::process::id(),
@@ -114,9 +108,8 @@ mod tests {
 
     #[tokio::test]
     async fn drop_dir_page_cache_walks_files_and_is_lenient() {
-        // The HLS session teardown walks the dir and drops each segment's
-        // pages — must never panic or propagate for real dirs, missing dirs,
-        // or non-dir paths.
+        // The HLS teardown walks the dir and drops each segment's pages — must
+        // never panic for real dirs, missing dirs, or non-dir paths.
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = tmp.path().join("segments");
         std::fs::create_dir_all(&dir).unwrap();

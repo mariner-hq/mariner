@@ -1,18 +1,15 @@
-//! Retention: expiry, the global cache budget and orphan/temp-file sweeps.
-//!
-//! Split from `mod.rs` so the only artifact-deleting code lives together; these
-//! methods run on the maintenance task, never on a request path.
+//! Retention: expiry, the global cache budget and orphan/temp-file sweeps. The
+//! only artifact-deleting code lives here; it runs on the maintenance task,
+//! never on a request path.
 
 use super::*;
 
 /// Containers a prepared copy may use (mirrors `CODEC_CANDIDATES`).
 const ARTIFACT_EXTENSIONS: &[&str] = &["mp4", "webm", "mkv"];
 
-/// `{download-id}.{ext}` — the only final-artifact shape this service writes.
-///
-/// The sweep deletes by name, so it must never touch anything else: a cache
-/// dir pointed at a data volume by mistake would otherwise unlink the database
-/// and media files. Foreign names are simply ignored.
+/// The only final-artifact shape this service writes. The sweep deletes by name,
+/// so it must never touch anything else — a cache dir pointed at a data volume
+/// would otherwise unlink the database and media files.
 fn is_artifact_name(name: &str) -> bool {
     let mut parts = name.split('.');
     let (Some(stem), Some(ext), None) = (parts.next(), parts.next(), parts.next()) else {
@@ -33,8 +30,8 @@ pub(crate) fn is_partial_name(name: &str) -> bool {
 }
 
 impl DownloadService {
-    /// Retention sweep: expired artifacts, crash orphans, stale temp files,
-    /// unreferenced final artifacts and the global cache budget.
+    /// Expired artifacts, crash orphans, stale temp files, unreferenced artifacts
+    /// and the global cache budget.
     pub async fn cleanup_expired(&self) -> Result<usize, DownloadServiceError> {
         let now = Self::now();
         let mut cleaned = 0;
@@ -44,9 +41,9 @@ impl DownloadService {
             self.purge(&row).await;
             cleaned += 1;
         }
-        // A crash between insert and enqueue leaves a row with no job. Do not
-        // mistake the rarer crash *after* enqueue for one: if its job is still
-        // active the worker will adopt the row on its first run.
+        // A crash between insert and enqueue leaves a row with no job. A crash
+        // after enqueue is not an orphan: an active job means the worker adopts
+        // the row on its first run.
         for row in download::find_orphans(&self.pool, now - 3_600).await? {
             let key = format!(
                 "download:{}:{}:{}",
@@ -72,12 +69,10 @@ impl DownloadService {
         }
     }
 
-    /// Delete finished artifacts no row references (e.g. the row was removed
-    /// mid-encode, so the rename landed after the row vanished).
+    /// The row can be removed mid-encode, leaving the renamed file unreferenced.
     async fn sweep_orphan_artifacts(&self, older_than: i64) -> usize {
-        // Resolve names inside the blocking task: `canonicalize` walks every
-        // path component synchronously and must not run on a runtime thread.
-        // Doing it here also canonicalises each path exactly once.
+        // Canonicalize inside the blocking task: it walks every path component
+        // synchronously and must not block a runtime thread.
         let referenced_paths: Vec<String> = match download::all_file_paths(&self.pool).await {
             Ok(paths) => paths,
             Err(_) => return 0,

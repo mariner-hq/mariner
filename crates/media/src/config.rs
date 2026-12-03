@@ -1,7 +1,5 @@
-//! Media leaf configuration sections.
-//!
-//! Owned by `mariner-media`; composed into core's `Config` and enumerated by
-//! core's `EDITABLE_SETTINGS` / `ConfigStore`.
+//! Media leaf configuration sections, owned by `mariner-media` and composed
+//! into core's `Config`.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -10,47 +8,35 @@ const fn default_true() -> bool {
     true
 }
 
-/// Subtitle configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SubtitlesConfig {
-    /// Directory where extracted/converted subtitle files are cached.
-    ///
-    /// Extracted embedded tracks and WebVTT conversions are written here on
-    /// first request and reused thereafter — never into the media directory
-    /// itself. The per-item subdirectory structure is created on demand.
-    ///
-    /// Default: `./data/subtitles`.
+    /// Where extracted tracks and WebVTT conversions are cached, written on first
+    /// request and reused; never into the media directory. Default:
+    /// `./data/subtitles`.
     #[serde(default = "default_subtitles_cache_dir")]
     pub cache_dir: PathBuf,
 
-    /// Pre-extract embedded text subtitles to WebVTT in the background after
-    /// discovery, so a track's first play is a cache read instead of a
-    /// full-file ffmpeg pass. Bounded by the subtitle job semaphore; bitmap
-    /// tracks are skipped. Requires a restart to apply.
-    ///
-    /// Default: `true`.
+    /// Pre-extract embedded text subtitles to WebVTT after discovery, so a first
+    /// play is a cache read rather than a full ffmpeg pass. Runs under the subtitle
+    /// job semaphore; bitmap tracks are skipped. Needs a restart. Default: `true`.
     #[serde(default = "default_true")]
     pub pre_extract: bool,
 
-    /// External provider download configuration.
     #[serde(default)]
     pub download: SubtitleDownloadConfig,
 }
 
-/// Per-provider subtitle download settings.
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct SubtitleProviderConfig {
-    /// Enable this provider. Off by default — it reaches the network and, for
-    /// keyed providers, requires an API key.
+    /// Off by default — it reaches the network and, for keyed providers, needs a key.
     #[serde(default)]
     pub enabled: bool,
 
-    /// Provider API key (never logged). Empty = the provider is not built.
+    /// Never logged. Empty means the provider is not built.
     #[serde(default)]
     pub api_key: String,
 
-    /// Optional base URL override (self-hosted compatible endpoints). Default:
-    /// the provider's built-in URL.
+    /// Override for self-hosted compatible endpoints; defaults to the provider's URL.
     #[serde(default)]
     pub base_url: Option<String>,
 }
@@ -73,13 +59,10 @@ impl std::fmt::Debug for SubtitleProviderConfig {
     }
 }
 
-/// Provider subtitle download configuration (the `[subtitles.download]`
-/// section).
+/// The `[subtitles.download]` section.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct SubtitleDownloadConfig {
-    /// Preferred ISO 639-1 languages for search/download.
-    ///
-    /// Default: empty (no language filter).
+    /// Preferred ISO 639-1 languages for search and download; empty means no filter.
     #[serde(default)]
     pub languages: Vec<String>,
 
@@ -110,101 +93,59 @@ fn default_subtitles_cache_dir() -> PathBuf {
     PathBuf::from("./data/subtitles")
 }
 
-/// HLS adaptive-bitrate streaming configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct HlsConfig {
-    /// Directory where HLS segments and playlists are cached per session.
-    ///
-    /// Each playback session gets its own subdirectory under this root.
-    /// Directories are cleaned up when the session expires per
-    /// `segment_ttl_seconds`.
-    ///
-    /// Default: `./data/hls`.
+    /// Per-session HLS root: each session gets its own subdirectory, cleaned up
+    /// after `segment_ttl_seconds` of inactivity. Default: `./data/hls`.
     #[serde(default = "default_hls_cache_dir")]
     pub cache_dir: PathBuf,
 
-    /// Time-to-live for HLS segment directories in seconds.
-    ///
-    /// After this many seconds of inactivity (no segment/playlist request),
-    /// the session directory is eligible for cleanup. The default is one hour.
-    ///
-    /// Default: `3600` (1 hour).
+    /// Seconds without a segment or playlist request before a session directory
+    /// is eligible for cleanup. Default: `3600` (1 hour).
     #[serde(default = "default_hls_segment_ttl")]
     pub segment_ttl_seconds: u64,
 
-    /// How many HLS transcode sessions may run at once (the single-transcode
-    /// slot). Each session is one ffmpeg process encoding the full rendition
-    /// ladder (1080p/720p/480p), so raising this multiplies CPU load — tune
-    /// for the host. The player keeps one session per tab; extra tabs queue
-    /// until a slot frees (503 `Busy`, which the client retries).
-    ///
-    /// Default: `1`.
+    /// How many HLS sessions may run at once — each is one ffmpeg process
+    /// encoding the full ladder, so raising this multiplies CPU load. Extra tabs
+    /// queue behind a 503 `Busy` the client retries. Default: `1`.
     #[serde(default = "default_hls_max_concurrent_sessions")]
     pub max_concurrent_sessions: usize,
 
-    /// Per-user cap on concurrent HLS transcode sessions, independent of the
-    /// global [`max_concurrent_sessions`](Self::max_concurrent_sessions).
-    ///
-    /// Without it, a single user could open many tabs/devices (each with its
-    /// own `client_session_id`) and hold every global slot, starving other
-    /// users of the transcode pool. Completed sessions release their slot, so
-    /// the cap counts live transcodes only.
-    ///
-    /// Default: `1`.
+    /// Per-user cap on concurrent HLS sessions, independent of the global limit.
+    /// Without it one user could open many tabs (each with its own
+    /// `client_session_id`) and hold every global slot. Only live transcodes count —
+    /// completed sessions release their slot. Default: `1`.
     #[serde(default = "default_hls_max_sessions_per_user")]
     pub max_sessions_per_user: usize,
 
-    /// How long a paused player may go without requesting a segment before
-    /// the transcode is suspended (SIGSTOP). Playlist polls don't count —
-    /// only `.ts` segment requests keep the grace alive.
-    ///
-    /// Default: `20` (seconds).
+    /// How long a paused player may go without requesting a `.ts` segment before
+    /// the transcode is suspended (SIGSTOP); playlist polls do not count.
+    /// Default: `20`.
     #[serde(default = "default_hls_pause_grace")]
     pub pause_grace_seconds: u64,
 
-    /// How long a session (live or completed) may go without any request
-    /// before its transcode is killed and the session dir removed. Replaces
-    /// the old hardcoded 180 s idle timeout — completed sessions are reaped
-    /// after this grace instead of lingering until the TTL cleanup.
-    ///
-    /// Default: `180` (seconds).
+    /// How long a session may go without any request before its transcode is
+    /// killed and its directory removed. Default: `180`.
     #[serde(default = "default_hls_teardown_grace")]
     pub teardown_grace_seconds: u64,
 
-    /// Whether the HLS ladder keeps frames on the GPU end-to-end (Fix F):
-    /// `-hwaccel_output_format vaapi` + `scale_vaapi` per tier, no download →
-    /// CPU scale → `hwupload` round-trip. Only applies to VAAPI; a GPU-ladder
-    /// session that fails at startup falls back to the CPU chain, then
-    /// software. Requires a restart to apply.
-    ///
-    /// Default: `true`.
+    /// Whether the ladder keeps frames on the GPU end-to-end (`scale_vaapi` per
+    /// tier, no CPU round-trip). VAAPI only; a failed GPU ladder falls back to the
+    /// CPU chain, then software.
     #[serde(default = "default_hls_full_gpu_ladder")]
     pub full_gpu_ladder: bool,
 
-    /// Source audio codecs whose bitstream the HLS ladder copies into every
-    /// variant instead of re-encoding to 128k AAC stereo (`-c:a copy`, WI-6 /
-    /// ) — preserves 5.1 ac3/eac3 where the client can play it. The
-    /// TS muxer carries ac3/eac3 and the auto-generated master playlist's
-    /// `CODECS` attribute reflects the real codec. dts/truehd stay AAC (no
-    /// browser MSE support; TrueHD can't mux to TS). Comma-separated in the
-    /// env var. Requires a restart to apply.
-    ///
-    /// Default: **empty (passthrough OFF)** since Issue 12 — desktop Chrome's
-    /// MSE has no AC-3 decode path, so an ac3/eac3 whitelist makes hls.js
-    /// filter out every variant (endless loading). Set it (e.g. `ac3,eac3`)
-    /// only for clients that can carry the bitstream (Safari, TV apps).
+    /// Source audio codecs copied into every variant instead of re-encoded to 128k
+    /// AAC stereo (`-c:a copy`), preserving 5.1 ac3/eac3 where the client can play
+    /// it; dts/truehd stay AAC (no browser MSE support). Empty by default: desktop
+    /// Chrome cannot decode AC-3, so hls.js would filter out every variant. Enable
+    /// only for clients that carry the bitstream.
     #[serde(default = "default_hls_audio_passthrough_codecs")]
     pub audio_passthrough_codecs: Vec<String>,
 
-    /// The HLS ladder's output video codec: `h264` (the
-    /// always-available default), `hevc`, or `av1`. HEVC/AV1 are hardware-only
-    /// — the artifact's software HEVC/AV1 encoders are far too slow for a live
-    /// ladder — and are verified with a per-codec probe at startup; a
-    /// mechanism that can't encode the selected codec (e.g. AV1 on the NAS's
-    /// VCN-2, or HEVC on a V4L2M2M box) falls back to the H.264 ladder.
-    /// Requires a restart to apply.
-    ///
-    /// Default: `"h264"`.
+    /// The ladder's output video codec: `h264` (default), `hevc` or `av1`. HEVC/AV1
+    /// are hardware-only and verified with a per-codec probe; a mechanism that
+    /// cannot encode the codec falls back to the H.264 ladder.
     #[serde(default = "default_hls_output_video_codec")]
     pub output_video_codec: String,
 }
@@ -245,10 +186,9 @@ const fn default_hls_full_gpu_ladder() -> bool {
     true
 }
 
-/// Source audio codecs the HLS ladder copies instead of re-encoding to AAC
-///  EMPTY by default since Issue 12: ac3/eac3 passthrough
-/// is unplayable on desktop Chrome (MSE has no AC-3), so the feature is
-/// opt-in for clients that can carry the bitstream (Safari, TV apps).
+/// Source audio codecs the ladder copies instead of re-encoding to AAC. Empty by
+/// default: ac3/eac3 passthrough is unplayable on desktop Chrome (MSE has no AC-3),
+/// so the feature is opt-in for clients that can carry the bitstream.
 pub fn default_hls_audio_passthrough_codecs() -> Vec<String> {
     Vec::new()
 }
@@ -265,38 +205,27 @@ const fn default_hls_max_sessions_per_user() -> usize {
     1
 }
 
-/// mkv→fMP4 remux (Direct Stream) configuration.
-///
-/// Sources whose codecs the browser can play but whose container it can't
-/// (e.g. h264/aac in matroska) are remuxed — `-c copy`, no re-encode — into a
-/// fragmented MP4 that is cached on disk and served through the same Range
-/// machinery as direct play.
+/// mkv→fMP4 remux (Direct Stream) configuration: sources the browser can play
+/// but whose container it cannot are copied (`-c copy`, no re-encode) into a
+/// cached fragmented MP4 served through the same Range machinery as direct play.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RemuxConfig {
-    /// Directory where remuxed fMP4 files are cached, one subdirectory per
-    /// media item (`<item_id>/<mtime>-<size>.mp4` — the key encodes the
-    /// source file identity so a changed file gets a fresh remux).
-    ///
+    /// Where remuxed fMP4 files are cached, one subdirectory per media item
+    /// (`<item_id>/<mtime>-<size>.mp4`, keyed so a changed file re-remuxes).
     /// Default: `./data/remux`.
     #[serde(default = "default_remux_cache_dir")]
     pub cache_dir: PathBuf,
 
-    /// How many remux subprocesses may run at once. A remux is mux-only
-    /// (`-c copy`) — far cheaper than a transcode — but it still reads the
-    /// whole source file, so an unbounded count would thrash disk I/O.
-    ///
-    /// Default: `2`.
+    /// How many remux subprocesses may run at once. A remux is far cheaper than a
+    /// transcode, but it reads the whole source, so an unbounded count would
+    /// thrash disk I/O. Default: `2`.
     #[serde(default = "default_remux_max_concurrent")]
     pub max_concurrent: usize,
 
-    /// Time-to-live for cached remux files in seconds. A remuxed fMP4 is a
-    /// pure function of the source file (keyed by mtime+size), so staleness
-    /// is detected on write; this TTL is the second-line eviction that keeps
-    /// the cache from growing without bound (~1× the source size per file).
-    /// The background cleanup task removes files older than this on a half-TTL
-    /// cadence.
-    ///
-    /// Default: `604800` (7 days).
+    /// Time-to-live for cached remux files. Staleness is already caught on write by
+    /// the mtime+size key; this TTL is the second-line eviction that stops the cache
+    /// growing without bound (~1× the source per file), reaped on a half-TTL
+    /// cadence. Default: `604800` (7 days).
     #[serde(default = "default_remux_ttl_seconds")]
     pub ttl_seconds: u64,
 }
@@ -325,36 +254,26 @@ const fn default_remux_ttl_seconds() -> u64 {
 
 /// Hardware-acceleration selection for one direction (encoding or decoding).
 ///
-/// The admin UI exposes this as one row: an enabled toggle plus a driver
-/// dropdown listing the **detected** devices ([`crate::hardware::detect_devices`]),
-/// so the user picks a GPU by name and Mariner resolves the device index — the
-/// raw index is never exposed. `device` stores the stable id
-/// `"<mechanism>:<index>"` (e.g. `"nvenc:0"`, `"vaapi:1"`).
+/// The admin UI shows one row: an enabled toggle plus a dropdown of the detected
+/// devices ([`crate::hardware::detect_devices`]), so the user picks a GPU by name
+/// and Mariner resolves the index. `device` stores the id `"<mechanism>:<index>"`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct HardwareAccelSelection {
-    /// Whether hardware acceleration is enabled for this direction. When
-    /// false the operation always runs in software.
-    ///
-    /// Default: `true` (auto-detect — the historical behaviour).
+    /// Whether hardware acceleration is enabled for this direction; false means the
+    /// operation always runs in software. Default: `true`.
     #[serde(default = "default_true")]
     pub enabled: bool,
 
-    /// The selected device id: `"none"` (auto-detect — Mariner probes the
-    /// candidate mechanisms at startup and picks the first that passes) or
-    /// `"<mechanism>:<index>"` for a specific detected device.
-    ///
-    /// Default: `"none"` (auto-detect).
+    /// `"none"` (auto-detect: probe the candidates at startup and use the first that
+    /// passes) or `"<mechanism>:<index>"` for a specific device.
     #[serde(default = "default_hardware_device")]
     pub device: String,
 }
 
-/// Unified hardware-acceleration configuration (the `[hardware]` section).
-///
-/// One block owns every accelerated operation in Mariner: hardware encoding
-/// (HLS ladder, direct transcode) is [`encoding`](Self::encoding), hardware
-/// decoding (trickplay sprite generation) is [`decoding`](Self::decoding).
-/// There is no per-feature hwaccel config anymore — features read their
-/// direction's selection, so a single admin block controls the whole server.
+/// Unified hardware-acceleration configuration (the `[hardware]` section): one
+/// block owns every accelerated operation — [`encoding`](Self::encoding) for the
+/// HLS ladder and direct transcode, [`decoding`](Self::decoding) for trickplay.
+/// There is no per-feature hwaccel config.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct HardwareConfig {
     /// Hardware-accelerated encoding (HLS ladder + direct transcode).
@@ -365,9 +284,8 @@ pub struct HardwareConfig {
     #[serde(default)]
     pub decoding: HardwareAccelSelection,
 
-    /// When true Mariner probes the selected mechanisms once at startup and
-    /// only enables them if the probe passes (init-level, not just "compiled
-    /// in"). Default: `true`.
+    /// Probe the selected mechanisms once at startup and only enable them if the
+    /// probe passes (compiled-in is not enough). Default: `true`.
     #[serde(default = "default_true")]
     pub probe: bool,
 }
@@ -395,7 +313,6 @@ impl Default for HardwareConfig {
     }
 }
 
-/// Trickplay scrubbing thumbnails configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TrickplayConfig {
     #[serde(default = "default_trickplay_cache_dir")]
@@ -418,20 +335,17 @@ pub struct TrickplayConfig {
     pub filter_threads: u32,
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Wall-clock budget (seconds) for one hardware-accelerated generation
-    /// job. A hwaccel job that takes this long or longer is treated as
-    /// pathologically slow: the circuit-breaker degrades the trickplay
-    /// pipeline to software decode for the rest of the run (until restart or
-    /// device change). `0` disables the slowness guard (hard failures still
-    /// degrade). Applied at startup — changes need a restart.
+    /// Wall-clock budget (seconds) for one hardware-accelerated generation job. A
+    /// job at or beyond this is treated as pathologically slow and trips the
+    /// circuit-breaker, which degrades trickplay to software decode until restart or
+    /// a device change. `0` disables the slowness guard (hard failures still
+    /// degrade). Applied at startup.
     #[serde(default = "default_trickplay_hwaccel_time_budget")]
     pub hwaccel_time_budget_secs: u64,
-    /// Auto-heal grace period (seconds) after a hwaccel degrade: once this
-    /// elapses the circuit-breaker re-probes and re-arms even with an
-    /// unchanged device set, so a transient driver/GPU hiccup can't stick
-    /// trickplay on software decode forever (B1). `0` disables auto-heal
-    /// (device-change re-arming only). Applied at startup — changes need a
-    /// restart.
+    /// Auto-heal grace period (seconds) after a hwaccel degrade: once it elapses the
+    /// circuit-breaker re-probes even with an unchanged device set, so a transient
+    /// driver/GPU hiccup cannot stick trickplay on software forever. `0` disables
+    /// auto-heal (device-change re-arming only). Applied at startup.
     #[serde(default = "default_trickplay_hwaccel_recovery_grace")]
     pub hwaccel_recovery_grace_secs: u64,
 }

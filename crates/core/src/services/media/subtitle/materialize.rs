@@ -1,20 +1,11 @@
 use super::*;
 
 impl SubtitleService {
-    /// Resolve the servable WebVTT file for a subtitle track, extracting and
-    /// converting on demand — both cached, so a second request reuses the
-    /// files from the first.
-    ///
-    /// - Embedded track, not yet extracted → ffmpeg extracts to a standalone
-    ///   native-format file under the cache dir (recorded in `file_path`).
-    /// - SRT/ASS source → ffmpeg converts to WebVTT under the cache dir
-    ///   (recorded in `converted_path`). Native-VTT sources skip conversion
-    ///   entirely — ffmpeg is never invoked for them.
-    /// - Unsupported formats (bitmap subs like `hdmv_pgs_subtitle`) are
-    ///   listed at discovery but rejected here with
-    ///   [`SubtitleServiceError::UnsupportedFormat`].
-    ///   A `restriction` reports restricted items as not found. `viewer`/`is_admin`
-    ///   enforce the grants model (see [`Self::list`]).
+    /// Resolve the servable WebVTT file for a track, extracting or converting on
+    /// demand and caching both, so a second request reuses the first's file.
+    /// Embedded tracks materialize in one ffmpeg pass; SRT/ASS sources convert
+    /// natively, falling back to ffmpeg; native VTT is served as-is. Unsupported
+    /// formats (bitmap subs) are listed at discovery but rejected here.
     pub async fn serve(
         &self,
         item_id: ItemId,
@@ -42,9 +33,8 @@ impl SubtitleService {
                     path: PathBuf::from(cached),
                 });
             }
-            // Serialize against the background warmer: without this, both can
-            // write the same deterministic `.vtt` and the API may read a
-            // half-written file.
+            // Serialize against the background warmer, or both can write the same
+            // `.vtt` and the API may read a half-written file.
             let _track_lock = self.acquire_track_lock(&track.id).await;
             if let Some(cached) =
                 subtitle::find_by_id_and_item(&self.pool, track.id.clone(), item_id.clone())
@@ -83,8 +73,8 @@ impl SubtitleService {
                 path: PathBuf::from(cached),
             }),
             None => {
-                // Same per-track serialization as embedded: two concurrent
-                // first-serves of one sidecar must not write the same `.vtt`.
+                // Two concurrent first-serves of one sidecar must not write the
+                // same `.vtt`.
                 let _track_lock = self.acquire_track_lock(&track.id).await;
                 if let Some(cached) =
                     subtitle::find_by_id_and_item(&self.pool, track.id.clone(), item_id.clone())
@@ -97,9 +87,8 @@ impl SubtitleService {
                 }
                 let output = self.convert_path(item_id.clone(), track.id.clone());
                 self.create_cache_dir(item_id).await?;
-                // Native text conversion first — no ffmpeg for SRT/ASS files.
-                // The parse is CPU-bound; the file read is async, the convert
-                // runs on the blocking pool.
+                // Native conversion first: no ffmpeg for SRT/ASS. The parse is
+                // CPU-bound, so it runs on the blocking pool.
                 if matches!(format, SubtitleFormat::Srt | SubtitleFormat::Ass)
                     && let Ok(text) = tokio::fs::read_to_string(&source).await
                 {
@@ -130,13 +119,11 @@ impl SubtitleService {
         }
     }
 
-    /// Materialize a subtitle track as a **native** file for ffmpeg's
-    /// `subtitles=` burn-in filter, caching it under the subtitle cache dir.
-    ///
-    /// Sidecar / downloaded text tracks already have a standalone file and are
-    /// returned directly (even `.vtt` — libavformat decodes it). Embedded text
-    /// tracks are extracted once to their native format. Bitmap / unsupported
-    /// formats are rejected — there is nothing to burn.
+    /// Materialize a track as a native file for ffmpeg's `subtitles=` burn-in
+    /// filter, cached under the subtitle cache dir. Text tracks that already have
+    /// a standalone file are returned directly (libavformat decodes `.vtt` too);
+    /// embedded text is extracted once. Bitmap formats are rejected — there is
+    /// nothing to burn.
     pub(crate) async fn materialize_for_burn(
         &self,
         item_id: ItemId,
@@ -184,9 +171,8 @@ impl SubtitleService {
         Ok(output)
     }
 
-    /// Warm a bounded batch of embedded text tracks that lack a converted
-    /// WebVTT file — the background pre-extraction pass. Returns the number of
-    /// items queued.
+    /// The background pre-extraction pass: warm up to `limit` items whose embedded
+    /// tracks lack WebVTT. Returns how many items were queued.
     pub async fn warm_pending(&self, limit: i64) -> Result<usize, SubtitleServiceError> {
         if !self.pre_extract {
             return Ok(0);
@@ -203,14 +189,11 @@ impl SubtitleService {
         Ok(count)
     }
 
-    /// Warm the WebVTT cache for embedded text tracks that lack a converted
-    /// file, in the background. `list` runs before the player serves a track,
-    /// so by the time the user picks one the cache is usually ready and the
-    /// first play is a cache read instead of a full-file ffmpeg pass.
-    ///
-    /// Idempotent and cheap once warm: tracks with a `converted_path` are
-    /// filtered out before the task is spawned. Bitmap/unsupported formats are
-    /// skipped. Bounded by the same job semaphore as `serve`.
+    /// Warm the WebVTT cache in the background: `list` runs before the player
+    /// serves a track, so by the time the user picks one the first play is usually
+    /// a cache read instead of a full ffmpeg pass. Tracks already converted (and
+    /// unsupported formats) are filtered out, and the work shares `serve`'s job
+    /// semaphore.
     pub(super) fn spawn_warm(&self, item_id: ItemId, item_path: String, tracks: Vec<Subtitle>) {
         if !self.pre_extract {
             return;
@@ -234,9 +217,8 @@ impl SubtitleService {
         let this = self.clone();
         tokio::spawn(async move {
             for (track_id, track_index, output) in pending {
-                // Serialize against `serve`: acquire the per-track lock and
-                // re-check so a concurrent serve (or an earlier warm) that
-                // already materialized the file is not overwritten.
+                // Under the per-track lock, re-check so a concurrent serve or
+                // earlier warm that already materialized the file is not redone.
                 let _track_lock = this.acquire_track_lock(&track_id).await;
                 if let Ok(Some(fresh)) =
                     subtitle::find_by_id_and_item(&this.pool, track_id.clone(), item_id.clone())
@@ -267,7 +249,6 @@ impl SubtitleService {
         });
     }
 
-    /// The on-disk path for a converted WebVTT file:
     /// `{cache_dir}/{item_id}/{track_id}.vtt`.
     fn convert_path(&self, item_id: ItemId, track_id: SubtitleId) -> PathBuf {
         self.cache_dir

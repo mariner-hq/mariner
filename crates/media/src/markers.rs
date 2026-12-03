@@ -1,10 +1,9 @@
 //! Marker audio/black-run extraction via `ffmpeg`.
 //!
-//! The process half of marker detection: decode an audio window to raw PCM,
-//! scan a window for black-frame runs (`blackdetect`), and find the last
-//! quiet stretch (`silencedetect`). Returns plain data — the pure detection
-//! algorithm lives in `mariner-markers`, and the orchestration in
-//! `mariner-core`.
+//! The process half of marker detection: decode an audio window to raw PCM, scan
+//! for black-frame runs (`blackdetect`), and find the last quiet stretch
+//! (`silencedetect`). Pure data out — the detection algorithm lives in
+//! `mariner-markers` and the orchestration in `mariner-core`.
 
 use std::path::Path;
 
@@ -43,8 +42,8 @@ impl FfmpegMarkerExtractor {
         window_seconds: u32,
         audio_track: Option<i64>,
     ) -> Result<Vec<u8>, MarkerExtractError> {
-        // Explicit by probed stream index when known; `0:a:0` (first audio
-        // stream, the platform's primary-audio definition) as the fallback.
+        // Explicit by probed stream index when known; `0:a:0` (first audio stream,
+        // the platform's primary-audio definition) as the fallback.
         let map = audio_track
             .map(|index| format!("0:{index}"))
             .unwrap_or_else(|| "0:a:0".to_owned());
@@ -72,9 +71,9 @@ impl FfmpegMarkerExtractor {
     }
 
     /// The longest qualifying black-frame run within the window (structural
-    /// credits). `None` when no run reaches `min_run_seconds`.
+    /// credits); `None` when no run reaches `min_run_seconds`.
     ///
-    /// `pic_th` is the phase-1 existence gate; `refine_pic_th` is the strict
+    /// `pic_th` is the phase-1 existence gate; `refine_pic_th` is the stricter
     /// threshold for the backward start-refinement probe.
     #[allow(clippy::too_many_arguments)]
     pub async fn detect_black_run(
@@ -132,8 +131,8 @@ impl FfmpegMarkerExtractor {
                 start_seconds: start,
                 end_seconds: end,
             };
-            // End-anchored selection: among qualifying runs the one ending
-            // nearest the window end wins; ties break toward the longer run.
+            // End-anchored selection: among qualifying runs, the one ending nearest
+            // the window end wins; ties break toward the longer run.
             let better = best
                 .map(|b| {
                     let dist_run = (window_seconds as f64 - run.end_seconds).abs();
@@ -199,8 +198,8 @@ impl FfmpegMarkerExtractor {
         Ok(best)
     }
 
-    /// Start time of the last quiet stretch ≥ 2 s in the window (a boundary
-    /// hint only, never a marker by itself).
+    /// Start time of the last quiet stretch ≥ 2 s in the window — a boundary hint
+    /// only, never a marker by itself.
     pub async fn detect_silence(
         &self,
         path: &Path,

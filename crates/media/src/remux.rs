@@ -1,7 +1,7 @@
 //! Remux subprocess runner (mkv -> fragmented MP4, `-c copy`).
 //!
-//! The ffmpeg process half of the remux path; core's `RemuxService` owns
-//! caching, concurrency, and cancellation.
+//! The ffmpeg half of the remux path; core's `RemuxService` owns caching,
+//! concurrency, and cancellation.
 
 use std::path::Path;
 
@@ -24,7 +24,7 @@ pub enum RemuxRunError {
     RemuxFailed {
         /// Exit status description, e.g. "exit status: 1".
         status: String,
-        /// Captured stderr (the actionable diagnostic — `-loglevel error`).
+        /// Captured stderr — the actionable diagnostic at `-loglevel error`.
         stderr: String,
     },
 
@@ -32,29 +32,24 @@ pub enum RemuxRunError {
     #[error("failed to spawn remux: {0}")]
     SpawnError(String),
 
-    /// The job was cancelled (a re-anchor replaced it, or shutdown) — not a
-    /// remux failure; the partial output is removed either way.
+    /// The job was cancelled (a re-anchor replaced it, or shutdown) — not a remux
+    /// failure; the partial output is removed either way.
     #[error("remux cancelled")]
     Cancelled,
 }
 
-// ---------------------------------------------------------------------------
-// Runner abstraction
-// ---------------------------------------------------------------------------
+// --- Runner abstraction ---
 
 /// Runs one remux subprocess: `ffmpeg -ss <anchor>? -c copy <input> → <output>`.
 ///
-/// Abstracted so the service is testable without ffmpeg on `PATH` — the same
-/// injection style as [`mariner_media::transcode::TranscodeRunner`] and
-/// [`mariner_media::probe::ProbeRunner`].
+/// Abstracted so the service is testable without ffmpeg on `PATH`.
 #[async_trait]
 pub trait RemuxRunner: Send + Sync {
     /// Remux `input` into `output` (a fragmented MP4), anchored at
-    /// `start_seconds` (fast input seek — keyframe-aligned; the mp4 muxer
-    /// rebases timestamps to ~0, so media time 0 = content `start_seconds`).
-    /// The implementation must leave `output` absent or incomplete on error —
-    /// the service removes a partial output before propagating. When `cancel`
-    /// fires, the child is killed and [`RemuxRunError::Cancelled`] returned.
+    /// `start_seconds` by a fast input seek. The seek is keyframe-aligned and the
+    /// mp4 muxer rebases timestamps to ~0, so media time 0 = content
+    /// `start_seconds`. On error the output must be absent or incomplete; when
+    /// `cancel` fires the child is killed and [`RemuxRunError::Cancelled`] returned.
     async fn remux(
         &self,
         input: &Path,
@@ -71,15 +66,13 @@ pub struct FfmpegRemuxRunner {
 }
 
 impl FfmpegRemuxRunner {
-    /// Create a runner that uses the default `ffmpeg` binary from `PATH`.
     pub fn new() -> Self {
         Self {
             executable: TRANSCODER.to_owned(),
         }
     }
 
-    /// Create a runner that uses a specific executable (for testing with a
-    /// custom path or stub binary).
+    /// Use a specific executable (a custom path or a stub binary in tests).
     pub fn with_executable(executable: impl Into<String>) -> Self {
         Self {
             executable: executable.into(),
@@ -102,30 +95,28 @@ impl RemuxRunner for FfmpegRemuxRunner {
             .arg("-y")
             .arg("-loglevel")
             .arg("error");
-        // Fast input seek: anchor the remux at the playhead (resume / far
-        // seek). Keyframe granularity is fine — GOPs are a few seconds, and
-        // the mp4 muxer rebases timestamps to ~0, so the player's window
-        // offset (media 0 = content `start_seconds`) holds exactly like HLS.
+        // Fast input seek to the playhead (resume / far seek). Keyframe
+        // granularity is fine — GOPs are a few seconds and the mp4 muxer rebases
+        // timestamps to ~0, so media 0 = content `start_seconds`, exactly like HLS.
         if start_seconds > 0.0 {
             cmd.arg("-ss").arg(format!("{start_seconds:.3}"));
         }
         cmd.arg("-i")
-            // Anchor a relative dash-prefixed path so it can't be parsed as
-            // an ffmpeg option (same hardening as the transcode command).
+            // Anchor a relative dash-prefixed path so ffmpeg cannot parse it as an
+            // option (same hardening as the transcode command).
             .arg(anchored_input(input))
-            // First video + first audio only: the capability decision is made
-            // on the primary streams, and a secondary stream that the MP4
-            // muxer can't carry (e.g. a subtitle codec) would fail the whole
-            // remux. `?` makes the audio map optional for video-only sources.
-            // Subtitles are deliberately dropped — the player loads those via
-            // the subtitle API, which extracts from the ORIGINAL file.
+            // First video + first audio only: the capability decision is made on
+            // the primary streams, and a secondary stream the MP4 muxer cannot
+            // carry would fail the whole remux. `?` makes the audio map optional
+            // for video-only sources. Subtitles are dropped deliberately — the
+            // player loads those from the ORIGINAL file via the subtitle API.
             .arg("-map")
             .arg("0:v:0")
             .arg("-map")
             .arg("0:a:0?")
-            // Stream copy — no re-encode. The MP4 flags make the file
-            // playable while it's still growing (empty_moov at the front) and
-            // fragment boundaries align with keyframes.
+            // Stream copy, no re-encode. The flags make the file playable while it
+            // is still growing (empty_moov at the front) and align fragment
+            // boundaries with keyframes.
             .arg("-c")
             .arg("copy")
             .arg("-movflags")
@@ -145,7 +136,7 @@ impl RemuxRunner for FfmpegRemuxRunner {
             _ => RemuxRunError::SpawnError(e.to_string()),
         })?;
 
-        // Drain stderr concurrently (capped): `wait_with_output` does this
+        // Drain stderr concurrently (capped): `wait_with_output` would do this
         // implicitly, but the run races cancellation, so the child must not
         // deadlock on a full stderr pipe while we wait.
         let stderr = child
@@ -164,10 +155,9 @@ impl RemuxRunner for FfmpegRemuxRunner {
         let status = tokio::select! {
             res = child.wait() => res.map_err(|e| RemuxRunError::SpawnError(e.to_string()))?,
             _ = cancel.cancelled() => {
-                // Shutdown / re-anchor: SIGTERM first so ffmpeg closes the
-                // partial MP4, then a bounded SIGKILL, then a bounded reap.
-                // The stderr drain is still awaited below so the runner never
-                // leaves a task behind.
+                // Shutdown / re-anchor: SIGTERM first so ffmpeg closes the partial
+                // MP4, then a bounded SIGKILL and reap. The stderr drain is still
+                // awaited so the runner never leaves a task behind.
                 let stopped =
                     crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY)
                         .await;
