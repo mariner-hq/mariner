@@ -67,3 +67,7 @@ Tracked task history lives in `.agents/tasks/` and `.agents/decisions/` (ADRs);
   `mariner.toml.example`; deep technical write-ups → a doc in
   [`features/`](features/), linked from this index.
 - **Ship a feature → update this index** if you added or moved any doc.
+- **Comment-only sweeps are provable:** run
+  `python3 scripts/comment-audit.py --verify <base>`. `--dangling` lists
+  citations a reader cannot resolve, and the default/`--json` census tracks
+  comment density per directory.

@@ -51,3 +51,27 @@ enforced_by:
 
 - 2026-08-16 — citing an ADR/task is allowed when it explains *why*.
 - 2026-10-03 — the ADR series became one file per decision.
+
+### 2026-12-03 — comment sweep bar
+
+A comment earns its line only if deleting it would leave a reader wondering why
+the code exists or what it does. Apply these in order:
+
+- **Delete first:** a comment that restates the next statement, names the
+  identifier it sits on, narrates history or diffs ("previously", "used to",
+  "changed in"), or cites a task/plan identifier the reader cannot resolve.
+- **Keep:** the *why* for surprising code (locking, ordering, async, FFI or
+  process boundaries, races), a magic threshold and its tradeoff, an
+  external-behavior workaround, and a bug pin in a regression test.
+- **Relocate, then delete:** an invariant that exists only in a comment moves
+  to `docs/architecture.md` before the comment is deleted.
+- **Protected:** `// SAFETY:` blocks, `eslint-disable` directives with their
+  reason, `NOT FOUND; needs human confirmation` markers, and `#[allow]`
+  justifications are never swept.
+- **Doc comments:** one sentence of contract per public item; module `//!`
+  stays 1-3 lines.
+
+Enforcement for a comment-only sweep: `python3 scripts/comment-audit.py
+--verify <base>` proves the diff only removes or rewrites comments. The
+ADR-012 guard will be extended to reject dangling plan IDs in a follow-up PR;
+this amendment does not change the guard.
