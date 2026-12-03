@@ -15,14 +15,12 @@ import type { components } from "@/types/api";
 
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 
-/** Add / edit library — a modal overlay
- *  (the design renders the form as a centered panel, not a page). The route
- *  stays deep-linkable: `/admin/libraries/new?library={id}` opens the modal. */
+/** Add / edit library modal overlay. The route stays deep-linkable:
+ *  `/admin/libraries/new?library={id}` opens it. */
 export function AdminLibraryFormPage() {
   const { library } = useSearch({ from: "/auth-guard/shell/admin/libraries/new" });
   const { data: existing } = useLibrary(library ?? "");
-  // Keyed by the search param: the route is reused for add and per-library
-  // edit, so the form's local state must reset when the target changes.
+  // Keyed by the search param: one route serves add and edit, so local state must reset.
   return <LibraryForm key={library ?? "new"} existing={existing} editMode={library !== undefined} />;
 }
 
@@ -33,16 +31,15 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
   const [path, setPath] = useState(existing?.path ?? "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  // The detected-folders panel is one-way: clicking "Detect folders" reveals
-  // it and it stays open (a toggle that hides the list on the second click was
-  // the bad UX — the panel follows the typed path instead).
+  // The detected-folders panel is one-way: it follows the typed path and stays
+  // open until closed (a second-click toggle was the bad UX).
   const [detectOpen, setDetectOpen] = useState(false);
   const { data: detectedFolders = [], isFetching: detecting } = useDetectedFolders(detectOpen ? path : undefined);
   const createLibrary = useCreateLibrary();
   const updateLibrary = useUpdateLibrary();
 
-  // The row arrives asynchronously (real API) — seed the form once it lands
-  // ; the key on the search param handles navigation, not arrival.
+  // The row arrives asynchronously — seed the form once it lands; the key on
+  // the search param handles navigation, not arrival.
   useEffect(() => {
     if (!existing) return;
     setName(existing.name);
@@ -50,9 +47,8 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
     setPath(existing.path);
   }, [existing]);
 
-  // Path-lock mirror (plan §5.5): the server rejects path changes once the
-  // library has content — disable the field up front instead of relying on
-  // the 409 round-trip.
+  // Path-lock mirror: the server rejects path changes once the library has
+  // content — disable the field up front instead of relying on the 409.
   const pathLocked = existing !== undefined && existing.path !== "" && existing.item_count > 0;
 
   function close() {

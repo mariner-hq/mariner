@@ -11,7 +11,6 @@ import type { components } from "@/types/api";
 
 type SubtitleResponse = components["schemas"]["SubtitleResponse"];
 
-/** The profile subtitle preferences that steer the initial track. */
 export interface SubtitleSelectionPreference {
   mode?: SubtitlePreferenceMode;
   preferredLanguage?: string;
@@ -19,12 +18,7 @@ export interface SubtitleSelectionPreference {
   audioLanguage?: string | null;
 }
 
-/**
- * Subtitle state: the selected track, the sync offset and the appearance
- * preferences (persisted per browser), plus the default-track auto-select.
- * Split out of the provider so the provider owns the playback
- * lifecycle, not the subtitle UI.
- */
+/** Selected track, sync offset and appearance preferences (persisted per browser), plus the default-track auto-select. */
 export function useSubtitleState(
   activeItemId: string,
   subtitleTracks: SubtitleResponse[] | undefined,
@@ -38,8 +32,6 @@ export function useSubtitleState(
   } = preference;
   const [subtitle, setSubtitleState] = useState<string | null>(null);
   const [subtitleOffset, setSubtitleOffsetState] = useState(0);
-  /* Subtitle appearance — a rendering preference, persisted per browser
-     (localStorage), so it survives reloads and applies to every item. */
   const [subtitleStyle, setSubtitleStyleState] = useState<SubtitleStyle>(() => {
     try {
       const raw = window.localStorage.getItem(SUBTITLE_STYLE_KEY);
@@ -49,20 +41,15 @@ export function useSubtitleState(
     }
     return DEFAULT_SUBTITLE_STYLE;
   });
-  /** True once the user has explicitly picked a subtitle (including Off) —
-   *  suppresses the default-track auto-select so "Off" stays off. */
+  /** True once the user explicitly picked a track (including Off); suppresses auto-select so "Off" stays off. */
   const subtitleChosenRef = useRef(false);
 
-  // A new item starts with no selection and the auto-select re-armed.
   useEffect(() => {
     subtitleChosenRef.current = false;
     setSubtitleState(null);
     setSubtitleOffsetState(0);
   }, [activeItemId]);
 
-  /* Auto-select the initial track once tracks arrive, unless the user has
-     already chosen (including choosing Off). The profile preferences decide
-     which track. */
   useEffect(() => {
     if (subtitleChosenRef.current || subtitle !== null) return;
     const track = selectSubtitleTrack(

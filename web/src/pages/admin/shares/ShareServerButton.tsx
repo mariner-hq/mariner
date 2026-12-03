@@ -7,8 +7,7 @@ import { strings } from "@/lib/strings";
 import { ShareQr } from "@/pages/admin/shares/ShareQr";
 import { shareLink, type ShareTokenResponse } from "@/pages/admin/shares/share-token-utils";
 
-/** A one-button "share my server" invite: mints a 7-day server-wide token and
- *  opens a sheet with the link and a scannable QR. */
+/** One-button server invite: mints a 7-day server-wide token and shows its link + QR. */
 const INVITE_EXPIRY_SECONDS = 7 * 24 * 3600;
 
 export function ShareServerButton() {

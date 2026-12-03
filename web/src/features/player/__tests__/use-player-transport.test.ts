@@ -84,10 +84,9 @@ describe("usePlayerTransport", () => {
 
   it("re-anchors an HLS seek into not-yet-loaded segments (skip-click bug)", () => {
     const { view, videoRef, setStartSeconds } = setup();
-    // The transcoder has only produced/buffered [0, 120] so far. A skip click
-    // to 2000 must NOT rely on hls.js waiting for the segment (it snaps to
-    // whatever exists, landing after the target) — the session restarts at
-    // the target so the server fast-forwards the transcode there.
+    // The transcoder has only produced [0, 120]. A skip to 2000 must NOT rely
+    // on hls.js waiting for the segment (it snaps to the existing fragment,
+    // landing short) — the session restarts at the target instead.
     Object.defineProperty(videoRef.current, "buffered", {
       value: {
         length: 1,
@@ -166,8 +165,7 @@ describe("usePlayerTransport", () => {
     const { view, videoRef, setStartSeconds, endSessionRef } = setup();
     // The transcoder has buffered [0, 2550] of a 2590 s item. A scrub/skip to
     // the last seconds re-anchors at `end − HLS_END_RUNWAY_S` (2589) — tail
-    // sessions are servable since the server no longer kills fast successful
-    // encodes as "startup failures" (v1 retest 2026-09-03).
+    // sessions are servable, so this does not stall.
     Object.defineProperty(videoRef.current, "buffered", {
       value: {
         length: 1,
@@ -208,17 +206,15 @@ describe("usePlayerTransport", () => {
     expect(videoRef.current.currentTime).toBe(100);
   });
 
-  /* ---- seekExact — the deterministic skip-intro/credits seek.
-     Unlike the scrub-bar seek it tolerates NO slack band past the buffered
-     edge: a skip target there would make hls.js snap to whatever fragment
-     exists (the click-pushes-forward-in-batches bug), so the session
-     re-anchors at the target instead (media 0 == target). ---- */
+  /* ---- seekExact — the deterministic skip-intro/credits seek. Unlike the
+     scrub-bar seek it tolerates NO slack past the buffered edge: hls.js would
+     snap to the fragment that exists (the click-pushes-forward bug), so the
+     session re-anchors at the target instead. ---- */
 
   it("seekExact re-anchors a skip target just past the buffered edge (no slack band)", () => {
     const { view, videoRef, setStartSeconds, endSessionRef, dispatch, autoPlayRef, playingRef } = setup();
-    // The scrub-bar seek would tolerate this 20 s gap (inside the +30 s
-    // slack) and wait for the segment — the skip seek must NOT: hls.js snaps
-    // to the available edge and the click lands short. Re-anchor exactly.
+    // The scrub-bar seek tolerates this 20 s gap (inside the +30 s slack);
+    // the skip seek must not — hls.js snaps to the available edge.
     Object.defineProperty(videoRef.current, "buffered", {
       value: {
         length: 1,
@@ -252,11 +248,8 @@ describe("usePlayerTransport", () => {
   it("seekExact re-anchors a skip into the content's final seconds at end − 1", () => {
     const { view, videoRef, setStartSeconds, endSessionRef, dispatch } = setup();
     // Credits running to the file end: the skip target sits in the final
-    // second. It re-anchors at `end − HLS_END_RUNWAY_S` (2589 of 2590) — the
-    // canonical near-end landing — instead of clamping to the buffered edge
-    // (the old "lands at the transcode frontier" behavior) or stalling (the
-    // server no longer kills fast successful tail encodes as startup
-    // failures, v1 retest 2026-09-03).
+    // second. It re-anchors at `end − HLS_END_RUNWAY_S` (2589 of 2590) instead
+    // of clamping to the buffered edge or stalling.
     Object.defineProperty(videoRef.current, "buffered", {
       value: {
         length: 1,

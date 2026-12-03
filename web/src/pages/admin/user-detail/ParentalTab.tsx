@@ -24,9 +24,8 @@ export interface ParentalTabProps {
   user: UserResponse;
 }
 
-/** Parental-controls tab — persona/avatar, maximum content rating, and session
- *  PIN, saved through `PUT /api/v1/users/{id}` with a real error surface
- *  (strings.admin.users.errorSaving). */
+/** Parental-controls tab — persona/avatar, max rating, and session PIN, saved
+ *  through the full-replace user PUT with a real error surface. */
 export function ParentalTab({ userId, user }: ParentalTabProps) {
   const updateUser = useUpdateUser();
   // Seeded from the server row at mount; the tab remounts per user (the page
@@ -34,8 +33,8 @@ export function ParentalTab({ userId, user }: ParentalTabProps) {
   const [maxRating, setMaxRating] = useState(user.profile.max_content_rating ?? "");
   const [kind, setKind] = useState(user.profile.kind);
   const [avatarKey, setAvatarKey] = useState<string | null>(user.profile.avatar_key ?? null);
-  // The API never exposes the PIN hash — the field starts empty and only a
-  // fresh value is sent; an empty field sends `null` (clears it).
+  // The API never exposes the PIN hash — the field starts empty and only a fresh
+  // value is sent; empty clears it.
   const [pin, setPin] = useState("");
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);

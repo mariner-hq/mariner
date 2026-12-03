@@ -53,7 +53,6 @@ describe("ArtPickerDialog", () => {
 
     expect(await screen.findByRole("heading", { name: strings.detail.artPickerPosters })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.detail.artPickerBackdrops })).toBeInTheDocument();
-    // The selected variants are marked pressed; the note stays hidden.
     expect(screen.getByRole("button", { name: "Select Posters 1" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Select Posters 2" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText(strings.detail.artPickerCustomArt)).not.toBeInTheDocument();
@@ -95,8 +94,7 @@ describe("ArtPickerDialog", () => {
 
   it("selects a variant on click — PUTs the override and refetches the highlight", async () => {
     // First load: nothing selected. Refetches after the select (both the
-    // images and the detail invalidation reach the picker's key) resolve to
-    // the overridden list with p1 selected.
+    // images and the detail invalidation reach the picker's key) resolve to p1.
     imagesGetMock
       .mockResolvedValueOnce(apiOk([makeImageVariant({ id: "p1", kind: "poster", selected: false })]))
       .mockResolvedValue(apiOk([makeImageVariant({ id: "p1", kind: "poster", selected: true })]));
@@ -107,8 +105,7 @@ describe("ArtPickerDialog", () => {
     const option = await screen.findByRole("button", { name: "Select Posters 1" });
     fireEvent.click(option);
 
-    // The mutation runs async — wait for the PUT, then for the refetched list
-    // to move the highlight (the dialog stays open).
+    // Wait for the PUT, then for the refetched list to move the highlight (dialog stays open).
     await vi.waitFor(() => {
       expect(selectPutMock).toHaveBeenCalledWith("item-1", "p1");
     });

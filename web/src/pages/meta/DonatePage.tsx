@@ -9,7 +9,7 @@ const PROVIDERS = [
   { name: strings.support.kofi, icon: Coffee, note: strings.support.kofiOneOff },
 ] as const;
 
-/** Donation / support page — community funded, never paywalled (15). */
+/** Donation / support page — community funded, never paywalled. */
 export function DonatePage() {
   return (
     <div className="maritime-gradient vignette relative flex min-h-screen flex-col items-center justify-center overflow-hidden p-gutter-mobile">
@@ -24,8 +24,8 @@ export function DonatePage() {
         <div className="rounded-xl border border-outline-variant/30 bg-surface-container-high p-8 shadow-2xl">
           <h1 className="text-headline-lg font-headline-lg text-on-surface">{strings.support.title}</h1>
           <p className="mt-2 text-body-md text-on-surface-variant">{strings.support.body}</p>
-          {/* Real donation links land with — never fabricate URLs.
-              Until then the cards are informational, not dead buttons. */}
+          {/* Real donation links land with the release — never fabricate URLs;
+              until then the cards are informational, not dead buttons. */}
           <div className="mt-6 space-y-3">
             {PROVIDERS.map(({ name, icon: Icon, note }) => (
               <div

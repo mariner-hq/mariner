@@ -8,7 +8,6 @@ import type { components } from "@/types/api";
 
 type PersonResponse = components["schemas"]["PersonResponse"];
 
-/** A person (actor/director) — headshot, name, credit count. */
 export function usePerson(id: string) {
   return useQuery({
     queryKey: personKeys.detail(id),
@@ -17,8 +16,6 @@ export function usePerson(id: string) {
   });
 }
 
-/** Resolve person ids to names for display (filter chips, playlist summaries).
- *  One cached detail query per distinct id, shared with [`usePerson`]. */
 export function usePersonNames(ids: string[]) {
   const unique = [...new Set(ids)].filter((id) => id.length > 0);
   const queries = useQueries({
@@ -38,7 +35,7 @@ export function usePersonNames(ids: string[]) {
 }
 
 /** People matching a search term — the person-filter picker's option source.
- *  Disabled for very short terms so it does not fire on every keystroke. */
+ *  Disabled under two characters so it does not fire on every keystroke. */
 export function usePersonSearch(query: string) {
   const trimmed = query.trim();
   return useQuery({
@@ -54,8 +51,8 @@ export function usePersonSearch(query: string) {
 const PEOPLE_PER_PAGE = 24;
 
 /** People in the requested sort order, server-paginated with local offset
- *  accumulation — the people list page. `roles` narrows to people holding a
- *  matching credit (`actor`, `director`, `writer`, …). */
+ *  accumulation. `roles` narrows to people holding a matching credit
+ *  (`actor`, `director`, `writer`, …). */
 export function usePeopleList(sort: string, roles: string[]) {
   return usePaginatedQuery<PersonResponse>({
     queryKey: personKeys.list(sort, roles),

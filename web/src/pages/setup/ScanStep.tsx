@@ -40,7 +40,6 @@ export function ScanStep({
 
   const itemsFound = state.itemsAdded ?? state.filesFound ?? 0;
 
-  // Phase line: dynamic per lifecycle.
   const phaseLine = complete
     ? `${strings.setup.phaseComplete} · ${itemsFound} items found`
     : walking
@@ -65,7 +64,6 @@ export function ScanStep({
       </div>
       <Progress value={percent} indeterminate={indeterminate} className="h-2" />
 
-      {/* Background processing status — per-pool lines after scan completes. */}
       {complete && (
         <div className="space-y-1 rounded-lg border border-outline-variant/30 bg-surface-container px-4 py-3 text-xs text-on-surface-variant">
           {enrichTotal > 0 && (
@@ -74,12 +72,11 @@ export function ScanStep({
               {strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)}
             </p>
           )}
-          {/* Show-first (TV) episodes-written line: shown whenever any library
-              in the scan reported episodes — a mixed movie+TV scan shows BOTH
-              this and the item line above (gating on isShowFirstRun alone
-              would hide it whenever movies are present). The terminal marker
-              flips the spinner to a check, and the completed variant mirrors
-              the admin cards' persisted summary. */}
+          {/* Show-first (TV) episodes-written line, shown whenever any library
+              reported episodes — a mixed movie+TV scan shows both this and the
+              item line above (gating on isShowFirstRun alone would hide it when
+              movies are present). The terminal marker flips the spinner to a
+              check. */}
           {enrichEpisodesWritten !== undefined && enrichEpisodesWritten > 0 && (
             <p className="flex items-center gap-1.5">
               {phase === "complete" ? (
@@ -101,7 +98,6 @@ export function ScanStep({
         </div>
       )}
 
-      {/* Walk issues + scan-start failures + enrichment failures. */}
       {(issues > 0 || startFailureCount > 0 || enrichFailed > 0) && (
         <ul className="space-y-1.5 rounded-lg border border-outline-variant/30 bg-surface-container px-4 py-3 text-sm text-on-surface-variant">
           {issues > 0 && (

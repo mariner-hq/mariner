@@ -54,8 +54,7 @@ const ALICE = {
   updated_at: 0,
 };
 
-// Mirrors the app's route nesting (router.ts) so the page's
-// `useParams({ from: "/auth-guard/shell/admin/users/$id" })` resolves.
+// Mirrors the app's route nesting (router.ts) so `useParams` resolves.
 function renderAdminUserDetail() {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
@@ -142,7 +141,6 @@ describe("AdminUserDetailPage", () => {
     fireEvent.click(screen.getByRole("tab", { name: strings.admin.users.libraryAccess }));
     expect(await screen.findByText("Movies")).toBeInTheDocument();
 
-    // Toggle the grant off, then save the empty grant list.
     fireEvent.click(screen.getByRole("switch", { name: "Movies" }));
     fireEvent.click(screen.getByRole("button", { name: strings.admin.users.save }));
 

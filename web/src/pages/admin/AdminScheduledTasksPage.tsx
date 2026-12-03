@@ -32,12 +32,10 @@ type ScheduleSpec = components["schemas"]["ScheduleSpecDto"];
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** The scan kind is scoped to a library; other subject kinds to date use the
- *  free-text scope. Kept as a named constant so the two places that branch on
- *  it can never drift. */
+/** The scan kind is scoped to a library; other subject kinds use the free-text scope.
+ *  A named constant so the two places that branch on it cannot drift. */
 const SCAN_KIND = "scan";
 
-/** Short human description of a typed schedule. */
 function describeSchedule(spec: ScheduleSpec): string {
   switch (spec.kind) {
     case "interval":
@@ -52,8 +50,7 @@ function describeSchedule(spec: ScheduleSpec): string {
   }
 }
 
-/** Largest whole unit for the interval editor (days → hours → minutes) so the
- *  value the user sees matches the value they set. */
+/** Largest whole unit for the interval editor, so the shown value matches what was set. */
 type IntervalUnit = "minutes" | "hours" | "days";
 const UNIT_SECONDS: Record<IntervalUnit, number> = { minutes: 60, hours: 3600, days: 86400 };
 
@@ -67,10 +64,9 @@ function splitInterval(seconds: number): { amount: number; unit: IntervalUnit } 
   return { amount: Math.max(1, Math.round(seconds / UNIT_SECONDS.minutes)), unit: "minutes" };
 }
 
-/** "HH:MM" for a native time input. */
 const toTime = (hour: number, minute: number) => `${pad(hour)}:${pad(minute)}`;
 
-/** Parse a native time input ("HH:MM"); bad input falls back to midnight. */
+/** Bad input falls back to midnight. */
 function fromTime(value: string): { hour: number; minute: number } {
   const [hour, minute] = value.split(":").map(Number);
   return {
@@ -79,8 +75,7 @@ function fromTime(value: string): { hour: number; minute: number } {
   };
 }
 
-/** A labelled form field: the label stacks above its control with a comfortable
- *  gap (a bare inline `<label>` sat the text flush against the input). */
+/** Label stacks above its control (a bare inline label sat flush against the input). */
 function Field({
   label,
   className,
@@ -98,8 +93,7 @@ function Field({
   );
 }
 
-/** Interval row: a number plus a unit select, so the user never thinks in raw
- *  seconds. The backend floor (60 s) is applied as they type. */
+/** Number + unit select so users never think in raw seconds; the 60 s backend floor is applied as they type. */
 function IntervalEditor({
   seconds,
   onChange,
@@ -139,9 +133,8 @@ function IntervalEditor({
   );
 }
 
-/** Typed schedule editor shared by the create and edit dialogs. Each frequency
- *  shows only the fields it needs, with visible labels — "every day" is a time
- *  picker, not two unexplained number boxes. */
+/** Typed schedule editor shared by create and edit; each frequency shows only its
+ *  fields, with visible labels. */
 function ScheduleEditor({
   value,
   onChange,
@@ -246,25 +239,21 @@ export function AdminScheduledTasksPage() {
 
   const selectedKind = kinds.find((kind) => kind.kind === createKind);
   const isScan = selectedKind?.kind === SCAN_KIND;
-  // Page-level error for the inline actions; the create dialog owns its own
-  // error so a failed add is shown inside the still-open modal, not behind it.
+  // Page-level error for inline actions; the create dialog shows its own inside the modal.
   const actionError = update.error ?? run.error ?? remove.error;
 
   const libraryName = (id: string) => libraries.find((l) => l.id === id)?.name ?? id;
 
-  // Libraries that do not already have a scan task — the only valid subjects
-  // for a new scan task.
+  // Libraries without a scan task are the only valid subjects for a new one.
   const scanSubjectsUsed = new Set(
     tasks.filter((task) => task.kind === SCAN_KIND).map((task) => task.subject),
   );
   const selectableLibraries = libraries.filter((library) => !scanSubjectsUsed.has(library.id));
 
-  // Kinds that still have room for another task: a global kind may exist only
-  // once, and a scan kind only once per library. Prevents offering a task the
-  // backend would reject as a duplicate.
+  // Kinds with room left: a global kind exists only once and a scan kind once per
+  // library, so the UI never offers a task the backend rejects as duplicate.
   const availableKinds = kinds.filter((kind) => {
-    // Queue-only kinds have no default schedule and need a caller payload;
-    // offering them here would create a task that fails on every tick.
+    // Queue-only kinds have no default schedule, so a task would fail on every tick.
     if (kind.queueable && kind.default_spec == null) return false;
     if (kind.kind === SCAN_KIND) return selectableLibraries.length > 0;
     if (kind.requires_subject) return true;

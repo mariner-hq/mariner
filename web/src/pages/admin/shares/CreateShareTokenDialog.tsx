@@ -19,8 +19,7 @@ import {
 import { ShareQr } from "@/pages/admin/shares/ShareQr";
 
 /** Create-share dialog: scope (library/item) + target pickers backed by real
- *  library/item data + expiry chips; posts to `POST /api/v1/share-tokens` and
- *  shows the created link with a copy action. */
+ *  data + expiry chips; posts to `POST /api/v1/share-tokens` and shows the link. */
 export function CreateShareTokenDialog({
   open,
   onOpenChange,

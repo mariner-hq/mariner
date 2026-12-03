@@ -14,12 +14,10 @@ const defaults: ShowResponse = {
   updated_at: 0,
 };
 
-/** Build a ShowResponse with sensible defaults. Only override what differs. */
 export function makeShow(overrides: Partial<ShowResponse> = {}): ShowResponse {
   return { ...defaults, ...overrides };
 }
 
-/** Defaults for a TV library entry's season + its episodes. */
 const seasonDefaults: SeasonResponse = {
   id: "season-1",
   show_id: "show-1",
@@ -29,8 +27,7 @@ const seasonDefaults: SeasonResponse = {
   updated_at: 0,
 };
 
-/** Build a TV library entry carrying its show → seasons → episodes subtree.
- *  The episode count is derived, not stored on the show. */
+/** Build a TV library entry carrying its show → seasons → episodes subtree (the episode count is derived, not stored on the show). */
 export function makeTvEntry(
   overrides: Partial<{
     show: ShowResponse;

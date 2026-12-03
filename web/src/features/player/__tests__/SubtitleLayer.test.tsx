@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-// Imported BEFORE the component-under-test (which pulls in the mocked
-// client) — vitest hoists vi.mock above imports, so the factory needs this
-// binding initialized before the mock is first requested.
+// Imported before the component-under-test so the vi.mock factory's binding
+// is initialized before the mock is first requested (vitest hoists vi.mock).
 import { createClientMockShape } from "@/test/mocks/client";
 import { render, screen, waitFor } from "@testing-library/react";
 import {
@@ -31,8 +30,7 @@ function subtitleMock() {
   return vi.mocked(shape.subtitles.items.subtitles.getById.get);
 }
 
-/** Minimal contexts: the layer reads `state.subtitleStyle` from the player
- *  context and `position` from the high-frequency telemetry context. */
+/** Minimal contexts: `subtitleStyle` from the player context, `position` from telemetry. */
 function renderLayer(position: number, subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE) {
   const value = { state: { subtitleStyle } } as unknown as PlayerContextValue;
   const positionValue = { position, buffered: 0, duration: 0, sessionStart: 0, seekingDisabled: false };
@@ -113,8 +111,7 @@ describe("SubtitleLayer", () => {
     expect(box?.className).toContain("text-yellow-300");
     expect(box?.className).toContain("bg-black");
 
-    // High position lifts the overlay off the bottom edge (no crop, no black
-    // bar — the cue box floats over the video).
+    // High position lifts the overlay off the bottom edge instead of cropping it.
     await waitFor(() => expect(box?.parentElement?.className).toContain("subtitle-anchor-high"));
   });
 

@@ -1,7 +1,6 @@
 /**
- * localStorage persistence for scan progress — the wizard seeds from it on
- * mount and survives a refresh mid-scan. Split from `use-scan.ts` so the
- * persistence logic is a pure, testable module.
+ * localStorage persistence for scan progress, so the wizard survives a refresh
+ * mid-scan; pure and separately testable from the scan hook.
  */
 
 import { isScanProgressState, type ScanProgressState } from "@/hooks/scan-state";

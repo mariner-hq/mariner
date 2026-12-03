@@ -12,8 +12,8 @@ export interface PersonCardProps {
   className?: string;
 }
 
-/** A person cell — headshot, name, credit count. The whole card opens the
- *  person page, mirroring PosterCard's grid-cell interaction. */
+/** A person cell — headshot, name, credit count; the whole card opens the
+ *  person page, mirroring PosterCard's interaction. */
 export function PersonCard({ person, onClick, className }: PersonCardProps) {
   const name = capitalizeName(person.name);
   return (

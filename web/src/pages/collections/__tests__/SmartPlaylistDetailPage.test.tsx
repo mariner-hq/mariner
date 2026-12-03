@@ -35,8 +35,7 @@ const genresMock = mocks("genres.list.get");
 
 const PAGE_SIZE = 24;
 
-/** Silences the harness's "no notFoundComponent" warning when a test
- *  navigates to a route that isn't in the mini route tree. */
+/** Silences the harness's "no notFoundComponent" warning when a test navigates to a route outside the mini tree. */
 const NotFoundStub = () => null;
 const PLAYLIST = {
   id: "pl-1",
@@ -68,8 +67,7 @@ beforeEach(() => {
   itemsGetMock.mockResolvedValue(apiOk({ items: [makeMovieEntry({ id: "item-1", title: "The Matrix" })], total: 1, offset: 0, limit: PAGE_SIZE }));
 });
 
-// Mirrors the app's route nesting (router.ts): auth-guard → shell →
-// smart-playlists/$id, so the page's `useParams({ from:... })` resolves.
+// Mirrors the app's route nesting (router.ts) so the page's `useParams({ from: ... })` resolves.
 function renderSmartPlaylistDetailPage(id = "pl-1") {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
@@ -116,8 +114,7 @@ describe("SmartPlaylistDetailPage", () => {
 
     renderSmartPlaylistDetailPage();
 
-    // A stored rule must read as names — a UUID in the summary tells the user
-    // nothing about what they saved.
+    // A stored rule must read as names — a UUID in the summary tells the user nothing.
     expect(
       await screen.findByText(
         strings.collections.ruleFieldSummary(

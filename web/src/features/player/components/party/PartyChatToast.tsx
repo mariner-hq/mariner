@@ -22,27 +22,17 @@ interface ToastItem {
 }
 
 /**
- * Incoming-message previews (player, live party): when TEXT messages land
- * while the chat drawer is closed, skip-pill-style chips show the sender and
- * body for [`PARTY_MESSAGE_TOAST_MS`] — a watching member learns a message
- * exists without opening the drawer (the top-bar unread dot alone is easy to
- * miss mid-scene). Clicking opens the chat. Reactions never toast: they
- * already fly over the picture. Self-subscribes to the chat cache so it
- * updates without re-rendering the memoized shell.
- *
- * Arrivals STACK: each new text adds a pill above the previous one, and every
- * pill auto-dismisses on its own timer (newest arrivals are never lost to a
- * "last message wins" pill). Beyond [`PARTY_MESSAGE_TOAST_MAX`] the oldest
- * pills drop — they are readable in the drawer; the newest matter mid-scene.
- * It floats bottom-right but inset from the corner (`right-16`) so it reads
- * as a player-surface chip, not an OS toast hugging the screen edge (v1
- * feedback 2026-09-06).
+ * Incoming TEXT previews while the chat drawer is closed: each arrival stacks a
+ * pill with its own auto-dismiss timer, oldest dropped past the max, and
+ * reactions never toast. Self-subscribes to the chat cache so it updates without
+ * re-rendering the memoized shell; the `right-16` inset keeps it reading as a
+ * player-surface chip rather than an OS toast at the screen edge.
  */
 export function PartyChatToast({ partyId, open, onOpen }: PartyChatToastProps) {
   const { messages } = usePartyChat(partyId);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  // Newest TEXT message id handled — reactions are skipped (they have their
-  // own overlay) and old history must never re-toast.
+  // Newest TEXT id handled — reactions are skipped (their own overlay) and old
+  // history must never re-toast.
   const lastTextIdRef = useRef(-1);
   const timersRef = useRef(new Map<number, ReturnType<typeof setTimeout>>());
 
@@ -59,10 +49,8 @@ export function PartyChatToast({ partyId, open, onOpen }: PartyChatToastProps) {
     timersRef.current.clear();
   }, []);
 
-  // Advance the watermark + decide on pills. On mount AND on a same-instance
-  // party switch (which re-keys the hooks without remounting) the room's
-  // current history is absorbed silently — pills announce only text that
-  // arrives from then on, and a switch never replays the new room's backlog.
+  // On mount and on a same-instance party switch the room's current history is
+  // absorbed silently, so a switch never replays the new room's backlog.
   useEffect(() => {
     if (partyIdRef.current !== partyId) {
       partyIdRef.current = partyId;
@@ -72,7 +60,6 @@ export function PartyChatToast({ partyId, open, onOpen }: PartyChatToastProps) {
       return;
     }
     if (open) {
-      // Being read in the drawer — no pills.
       setToasts([]);
       clearTimers();
       return;
@@ -94,7 +81,6 @@ export function PartyChatToast({ partyId, open, onOpen }: PartyChatToastProps) {
     timersRef.current.set(pill.id, timer);
   }, [partyId, latestText, open, clearTimers]);
 
-  // Clear pending timers on unmount (the player/room is gone).
   useEffect(() => {
     const timers = timersRef.current;
     return () => {

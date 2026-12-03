@@ -1,7 +1,6 @@
 import { RoadmapList } from "@/components/RoadmapList";
 import { strings } from "@/lib/strings";
 
-/** Roadmap & changelog (15). */
 export function RoadmapPage() {
   return (
     <div className="mx-auto max-w-2xl py-4">

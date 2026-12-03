@@ -11,15 +11,13 @@ export interface PinInputProps {
   autoFocus?: boolean;
 }
 
-/** PIN entry — large centered dots, error + lockout states (§9). The visible
- *  button is the single tab stop; the real input stays sr-only but is removed
- *  from the tab order (tabIndex={-1}) so keyboard users get one control with
- *  a visible focus ring, not two stops and an invisible one. */
+/** PIN entry — large centered dots, error + lockout states. The visible button is
+ *  the single tab stop; the sr-only input is removed from the tab order for one
+ *  visible focus ring. */
 export function PinInput({ length = 6, value, onChange, label, error, autoFocus }: PinInputProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [focused, setFocused] = useState(false);
-  // Clamp in render too — a parent can pass an over-long value that bypasses
-  // onChange (initial state), which would otherwise overflow the dots.
+  // Clamp in render too — an initial value can bypass `onChange` and overflow.
   const normalized = value.slice(0, length);
   const chars = normalized.padEnd(length, " ").split("");
 

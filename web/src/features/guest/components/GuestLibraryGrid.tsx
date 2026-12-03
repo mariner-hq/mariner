@@ -11,9 +11,8 @@ import { useGuestLibraryItems } from "@/features/guest/hooks/use-guest";
 import { useDebouncedValue } from "@/features/guest/hooks/use-debounced-value";
 import { strings } from "@/lib/strings";
 
-/** The shared-library grid. Movies/music open the token player directly; TV
- *  entries open the show page (seasons → episodes → player). Includes a
- *  debounced title search and "load more" paging. */
+/** The shared-library grid: movies/music open the token player, TV entries open
+ *  the show page. Includes a debounced title search and "load more" paging. */
 export function GuestLibraryGrid({
   token,
   libraryId,

@@ -10,7 +10,6 @@ const PATTERNS = [
   strings.errorPages.patterns.limits,
 ];
 
-/** Showcase of plain-language error patterns (16). */
 export function ErrorPatternsPage() {
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden">

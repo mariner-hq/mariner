@@ -12,8 +12,7 @@ export const STATUS_VARIANT = {
   revoked: "destructive",
 } as const satisfies Record<TokenStatus, "accent" | "muted" | "destructive">;
 
-/** Derive a token's status from its rows: revocation wins over expiry; an
- *  unrevoked token with a past `expires_at` is expired. */
+/** Revocation wins over expiry; an unrevoked token past `expires_at` is expired. */
 export function tokenStatus(token: ShareTokenResponse, now = Date.now()): TokenStatus {
   if (token.revoked_at != null) return "revoked";
   if (token.expires_at != null && token.expires_at * 1000 <= now) return "expired";
@@ -26,16 +25,14 @@ export function statusLabel(status: TokenStatus): string {
   return strings.admin.shares.revoked;
 }
 
-/** Human label for a token's scope kind. */
 export function scopeLabel(scopeType: string): string {
   if (scopeType === "server") return strings.admin.shares.serverScope;
   if (scopeType === "item") return strings.admin.shares.itemScope;
   return strings.admin.shares.libraryScope;
 }
 
-/** What the token points at: the library name when it resolves against the
- *  library list, the whole server for a server token, otherwise the raw id —
- *  never fabricated copy. */
+/** What the token points at: the library name when it resolves, the whole server
+ *  for a server token, otherwise the raw id — never fabricated copy. */
 export function targetLabel(token: ShareTokenResponse, libraries: LibraryResponse[]): string {
   if (token.scope_type === "server") return strings.admin.shares.serverScope;
   if (token.scope_type === "library") {
@@ -51,7 +48,6 @@ export const SCOPE_OPTIONS = [
 ] as const;
 export type ScopeType = (typeof SCOPE_OPTIONS)[number]["value"];
 
-/** Narrow a raw select value to the scope union. */
 export function isScope(value: string): value is ScopeType {
   return SCOPE_OPTIONS.some((option) => option.value === value);
 }
@@ -64,8 +60,8 @@ export const EXPIRY_OPTIONS = [
 ] as const;
 export type ExpiryValue = (typeof EXPIRY_OPTIONS)[number]["value"];
 
-/** The share link sent to a guest — the guest UI page (token-scoped browse
- *  and stream), not the raw API endpoint. */
+/** The share link sent to a guest — the guest UI page (token-scoped browse and
+ *  stream), not the raw API endpoint. */
 export function shareLink(token: string): string {
   return `${window.location.origin}/share/${token}`;
 }

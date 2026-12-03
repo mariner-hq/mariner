@@ -31,7 +31,6 @@ const mocks = createClientMocks(clientRef.current!);
 const listGetMock = mocks("settings.list.get");
 const updatePutMock = mocks("settings.update.put");
 
-/** Only the keys the simple page owns — everything else is invisible there. */
 const SETTINGS: SettingsResponse = {
   editable: [
     { key: "server.name", value: "Mariner", source: "db", restart_required: false, kind: "string", is_set: true, section: "general" },
@@ -77,12 +76,10 @@ describe("SettingsSimplePage", () => {
     expect(screen.getByRole("region", { name: strings.settings.simple.playback })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: strings.settings.simple.storage })).toBeInTheDocument();
 
-    // No dotted registry keys, no advanced search, no provenance badges.
     expect(screen.queryByText("trickplay.enabled")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(strings.settings.searchPlaceholder)).not.toBeInTheDocument();
     expect(screen.queryByText(/source:/i)).not.toBeInTheDocument();
 
-    // The mode toggle reads "on" on the simple page.
     expect(screen.getByRole("switch", { name: strings.settings.simple.mode })).toBeChecked();
   });
 
@@ -92,7 +89,6 @@ describe("SettingsSimplePage", () => {
 
     const moviesSection = await screen.findByRole("region", { name: strings.settings.simple.movies });
     const description = strings.settings.simple.trickplayDesc;
-    // The explanation copy is hidden until the label's icon is hovered.
     expect(within(moviesSection).queryByText(description)).not.toBeInTheDocument();
 
     const label = within(moviesSection).getByText(strings.settings.simple.trickplay);
@@ -163,8 +159,7 @@ describe("SettingsSimplePage", () => {
     fireEvent.click(within(playbackSection).getByRole("button", { name: strings.settings.save }));
     await within(playbackSection).findByText(strings.settings.settings.restartRequired);
 
-    // The snapshot refetch re-syncs the untouched draft to the saved value
-    // before the switch is touched again.
+    // The snapshot refetch re-syncs the untouched draft to the saved value before the next click.
     await waitFor(() => expect(hardwareSwitch).toBeChecked());
     fireEvent.click(hardwareSwitch);
     expect(within(playbackSection).queryByText(strings.settings.settings.restartRequired)).not.toBeInTheDocument();
@@ -207,7 +202,6 @@ describe("SettingsSimplePage", () => {
 
     fireEvent.click(await screen.findByRole("switch", { name: strings.settings.simple.mode }));
 
-    // The advanced page renders its search box and the full card set.
     expect(await screen.findByLabelText(strings.settings.searchPlaceholder)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: strings.settings.settings.serverCard })).toBeInTheDocument();
   });

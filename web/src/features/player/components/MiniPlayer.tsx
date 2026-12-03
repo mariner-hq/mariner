@@ -5,14 +5,10 @@ import { usePlayer } from "@/features/player/hooks/use-player";
 import { itemDisplayTitle } from "@/lib/item-title";
 import { strings } from "@/lib/strings";
 
-/**
- * Floating mini-player bar over the provider-owned video when the whole
- * player is minimized (PiP): restore, transport, close. The video keeps
- * playing; the rest of Mariner stays browsable behind the card.
- *
- * Memoized: it reads no per-tick values, so the provider's 4 Hz position
- * re-renders bail out here — the card only re-renders on real state changes.
- */
+/** Floating bar over the provider-owned video while the player is minimized
+ *  (PiP); the video keeps playing and the app stays browsable behind it.
+ *  Memoized because it reads no per-tick values, so 4 Hz position re-renders
+ *  bail out here. */
 export const MiniPlayer = memo(function MiniPlayer() {
   const navigate = useNavigate();
   const { item, season, party, state, actions } = usePlayer();
@@ -24,8 +20,7 @@ export const MiniPlayer = memo(function MiniPlayer() {
     void navigate({ to: "/player/$id", params: { id: item.id } });
   }, [item, exitMini, navigate]);
 
-  // Episodes lead with their show anchor, matching the full player — never a
-  // bare episode title. Party mode's server-composed label wins when present.
+  // Episodes lead with their show anchor; party's server-composed label wins.
   const itemName = item ? (itemDisplayTitle(item) ?? "") : "";
   const episodeLabel =
     item?.season_id != null && item.episode_number != null && season
@@ -39,10 +34,8 @@ export const MiniPlayer = memo(function MiniPlayer() {
 
   return (
     <div className="absolute inset-0">
-      {/* Click anywhere on the video to restore the full player —
-          a convenience gesture; the bar's restore button is the
-          accessible path, so this overlay stays out of the accessibility
-          tree. */}
+      {/* Click-to-restore convenience gesture; the bar's restore button is the
+          accessible path, so this overlay is aria-hidden. */}
       <div
         aria-hidden="true"
         className="absolute inset-0 cursor-pointer"

@@ -41,7 +41,6 @@ const RESTORE_ACCEPTED: RestoreAcceptedResponse = {
   message: "restore will be applied on the next restart",
 };
 
-/** Wrapper exposing the QueryClient so cache behavior can be asserted. */
 function createWrapper(queryClient: QueryClient) {
   return ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client: queryClient }, children);

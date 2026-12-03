@@ -12,28 +12,22 @@ import { cn } from "@/lib/utils";
 
 export interface ContinueWatchingCardProps {
   item: PosterCardData & { runtime?: number | null };
-  /** Rail context line (`Show · S2E5`) — replaces the year / time-left meta and
-   *  joins the accessible name, so the context is not visual-only. */
+  /** Rail context line (`Show · S2E5`) — replaces the year/time-left meta and joins the accessible name. */
   context?: string;
-  /** Watched fraction 0–1; renders the slim progress bar along the art's
-   *  bottom edge and the "x min left" meta line. */
+  /** Watched fraction 0–1; also drives the "x min left" meta line. */
   progress?: number;
   onClick?: () => void;
   onPlay?: () => void;
   className?: string;
-  /** Eagerly load + synchronously decode the art (horizontal strips — same
-   *  Chromium black-frame rationale as PosterCard's `eager`). */
+  /** Eagerly load + synchronously decode the art (horizontal strips — same Chromium black-frame reason as PosterCard). */
   eager?: boolean;
 }
 
-/** Wide 16:9 continue-watching card — title sits on the art over a bottom
- *  scrim with a slim progress bar anchored to the thumbnail's bottom edge.
- *  Hover/focus reveals one affordance: the center play button (the bottom-
- *  right "Continue" pill was removed — one action, not two). */
+/** Wide 16:9 continue-watching card; hover/focus reveals one affordance, the center play button. */
 export function ContinueWatchingCard({ item, context, progress, onClick, onPlay, className, eager = false }: ContinueWatchingCardProps) {
   const setHoveredSrc = useSetPosterHover();
-  // Continue-watching is file-level, so episodes appear here too — fall back
-  // to the season, then the show, when an episode has no art (UI-only).
+  // Continue-watching is file-level, so episodes appear here too — fall back to the
+  // season, then the show, when an episode has no art (UI-only).
   const posterUrl = useEpisodePoster(item);
   const displayTitle = itemDisplayTitle(item);
   const hasProgress = typeof progress === "number";
@@ -81,8 +75,8 @@ export function ContinueWatchingCard({ item, context, progress, onClick, onPlay,
         {/* Bottom scrim — keeps the on-art title legible over bright stills. */}
         <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-background/95 via-background/35 to-transparent" />
 
-        {/* Hover play overlay — visibility (not just opacity) gates it so
-            hidden controls never trap focus (same pattern as PosterCard). */}
+        {/* Hover play overlay — visibility (not just opacity) gates it so hidden
+            controls never trap focus (same pattern as PosterCard). */}
         {onPlay && (
           <div className="pointer-events-none invisible absolute inset-0 flex items-center justify-center bg-overlay-scrim/40 opacity-0 backdrop-blur-sm transition-fade-hide duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
             <button
@@ -99,8 +93,6 @@ export function ContinueWatchingCard({ item, context, progress, onClick, onPlay,
           </div>
         )}
 
-        {/* Title + time-remaining cluster, anchored to the card's bottom edge
-            (above the progress bar). */}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 p-3">
           {displayTitle && (
             <p className="truncate text-sm font-semibold text-on-surface drop-shadow">{displayTitle}</p>

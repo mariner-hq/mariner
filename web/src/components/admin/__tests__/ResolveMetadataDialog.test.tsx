@@ -86,7 +86,6 @@ describe("ResolveMetadataDialog", () => {
     await screen.findByText(strings.admin.healthReal.providerEmpty);
 
     expect(screen.queryByRole("button", { name: strings.admin.healthReal.apply })).not.toBeInTheDocument();
-    // The query/id inputs are hidden too — nothing to resolve against.
     expect(screen.queryByLabelText(strings.admin.healthReal.query)).not.toBeInTheDocument();
   });
 
@@ -110,7 +109,6 @@ describe("ResolveMetadataDialog", () => {
     await waitFor(() => expect(searchMock).toHaveBeenCalledWith("item-1", { provider: "TMDb", query: "inception" }));
     expect(await screen.findAllByText("Inception")).toHaveLength(2);
 
-    // Picking a candidate fills the provider-id field; apply persists it.
     fireEvent.click(screen.getByRole("button", { name: /27205/ }));
     expect(screen.getByLabelText(strings.admin.healthReal.providerId)).toHaveValue("27205");
     fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.apply }));
@@ -138,7 +136,6 @@ describe("ResolveMetadataDialog", () => {
     await waitFor(() =>
       expect(showSearchMock).toHaveBeenCalledWith("show-1", { provider: "TVDB", query: "new show" }),
     );
-    // The candidate row is rendered and selectable.
     expect(await screen.findByRole("button", { name: /tvdb-tv-99/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /tvdb-tv-99/ }));

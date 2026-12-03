@@ -5,7 +5,6 @@ import { Download, Film, Heart, Home, Library, Tags, Users } from "lucide-react"
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-/** Primary desktop rail navigation (11). */
 export const PRIMARY_NAV = [
   { to: "/", label: strings.shell.nav.home, icon: Home },
   { to: "/library", label: strings.shell.nav.libraries, icon: Film },
@@ -16,9 +15,8 @@ export const PRIMARY_NAV = [
   { to: "/downloads", label: strings.downloads.title, icon: Download },
 ] as const;
 
-/** Bottom-nav subset — Home + Libraries + Favorites, drawn from PRIMARY_NAV
- *  so icons/Labels never drift from the rail. Admin is appended when the
- *  user is an admin (same condition as the rail). */
+/** Bottom-nav subset drawn from PRIMARY_NAV so icons/labels never drift from
+ *  the rail; the admin entry is appended by the caller. */
 export const BOTTOM_NAV = PRIMARY_NAV.filter(
   (item) => item.to === "/" || item.to === "/library" || item.to === "/favorites",
 );
@@ -26,8 +24,7 @@ export const BOTTOM_NAV = PRIMARY_NAV.filter(
 /** A navigation destination (a `PRIMARY_NAV` entry). */
 export type NavItem = (typeof PRIMARY_NAV)[number];
 
-/** Theme `navSet` filters. The theme's layout role picks one; components
- *  never branch on a persona or theme id. */
+/** Theme `navSet` filters; components never branch on a persona or theme id. */
 export const SIMPLE_NAV: readonly NavItem[] = PRIMARY_NAV.filter((item) =>
   ["/", "/library", "/favorites", "/downloads"].includes(item.to),
 );
@@ -49,10 +46,9 @@ export function isActive(pathname: string, to: string): boolean {
   return to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`);
 }
 
-/** Rail link — highlights when its route is active (`exact` matches only the
- *  exact path, e.g. the admin Overview entry). In the collapsed icon dock the
- *  label leaves the DOM: the link keeps its name via `aria-label` and native
- *  `title`, so mouse and screen-reader users both reach every destination. */
+/** Rail link that highlights when active (`exact` matches only the exact path).
+ *  When collapsed the label leaves the DOM, so `aria-label` and native `title`
+ *  keep it reachable for screen-reader and mouse users. */
 export function RailLink({
   to,
   label,
@@ -73,9 +69,8 @@ export function RailLink({
   return (
     <Link
       to={to}
-      // Keep TanStack's internal active state (which drives its automatic
-      // aria-current) in sync with the manual match below: exact for "/" and
-      // the admin Overview entry, prefix for everything else.
+      // Keep TanStack's active state (which drives aria-current) in sync with
+      // the manual match: exact for "/", prefix otherwise.
       activeOptions={{ exact: exact ?? to === "/" }}
       aria-label={collapsed ? label : undefined}
       title={collapsed ? label : undefined}

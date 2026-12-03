@@ -111,7 +111,6 @@ describe("PeopleListPage", () => {
     await vi.waitFor(() => {
       expect(screen.getByText("Last Person")).toBeInTheDocument();
     });
-    // The header count reflects the total, not the loaded page size.
     expect(screen.getByText(strings.peopleList.count(25))).toBeInTheDocument();
   });
 

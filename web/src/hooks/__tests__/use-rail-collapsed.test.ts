@@ -43,8 +43,7 @@ describe("useRailCollapsed", () => {
   });
 
   it("keeps the expanded default when storage is unavailable", () => {
-    // A throwing localStorage (private mode / disabled cookies) must not break
-    // the toggle — read falls back to expanded, writes are swallowed.
+    // A throwing localStorage (private mode) must not break the toggle.
     const brokenStorage = {
       getItem: () => {
         throw new Error("denied");

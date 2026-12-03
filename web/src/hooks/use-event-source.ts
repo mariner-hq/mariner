@@ -1,24 +1,13 @@
 import { useEffect, useRef } from "react";
 
 /**
- * Single SSE integration point: one `EventSource` on
- * `/api/v1/events`, ref-counted across every subscriber, with event-name
- * routing on the `event:` field the server sends.
- *
- * The server frames each message as `event: <name>` + `data: <json>` where
- * the JSON also embeds `"event": "<name>"`, so the browser fires a named
- * event and `MessageEvent.data` is the serialized payload.
- *
- * Events are invalidation HINTS, not a durable log. The browser reconnects
- * transient failures automatically; a fatal HTTP status (401/403) leaves
- * `EventSource` permanently CLOSED, so this wrapper recreates the connection
- * with exponential backoff. Subscribers can register a reconnect observer and
- * refetch their authoritative REST snapshot after a gap, or an unavailable
- * observer for the give-up path (the REST polls remain the fallback).
+ * Single SSE integration point: one ref-counted `EventSource` on `/api/v1/events`, routing on the
+ * `event:` field. Events are invalidation hints, not a durable log; a fatal close (401/403) leaves the
+ * browser CLOSED, so this wrapper recreates it with exponential backoff, and subscribers can refetch
+ * after a gap via the open observer (or give up via the unavailable observer).
  */
 
 export interface SsePayload {
-  /** The event name (mirrors the `event:` field). */
   event?: string;
   [key: string]: unknown;
 }
@@ -49,17 +38,14 @@ function attachLifecycle(es: EventSource): void {
     const reconnected = openedOnce;
     openedOnce = true;
     reconnectAttempt = 0;
-    // A reconnect is a recovery point: every observer refetches its snapshot,
-    // so events missed during the gap cannot leave stale UI. The initial open
-    // is not a reconnect — the mount fetch already ran, and notifying every
-    // hook here would double every page-load query.
+    // A reconnect is a recovery point: every observer refetches, so events missed during the gap
+    // cannot leave stale UI. The initial open is not a reconnect — the mount fetch already ran.
     if (reconnected) {
       for (const fn of openListeners) fn();
     }
   };
   es.onerror = () => {
-    // Transient errors leave the browser retrying (CONNECTING). A fatal
-    // status (401/403) closes it permanently; recreate it ourselves.
+    // Transient errors leave the browser retrying (CONNECTING); a fatal status (401/403) closes it permanently.
     if (!isClosed(es) || source !== es) return;
     source = null;
     scheduleReconnect();
@@ -91,8 +77,7 @@ function ensureSource(): EventSource {
 function scheduleReconnect(): void {
   if (reconnectTimer !== undefined || subscribers === 0) return;
   if (reconnectAttempt >= MAX_SSE_RECONNECT_ATTEMPTS) {
-    // The browser gave up permanently (revoked/expired session, persistent
-    // 5xx). Stop retrying; the subscribers' REST polls are the fallback.
+    // Retry budget spent (revoked/expired session, persistent 5xx): the subscribers' REST polls are the fallback.
     for (const fn of unavailableListeners) fn();
     return;
   }
@@ -108,8 +93,7 @@ function scheduleReconnect(): void {
 
 /** Subscribe to one SSE event name. Returns an unsubscribe function. */
 export function subscribeToEvents(name: string, handler: Handler): () => void {
-  // Non-browser runtimes (SSR, jsdom without a polyfill) get no live updates;
-  // queries remain the source of truth.
+  // Non-browser runtimes (SSR, jsdom without a polyfill) get no live updates; queries stay the source of truth.
   if (typeof EventSource === "undefined") {
     return () => {};
   }
@@ -117,14 +101,13 @@ export function subscribeToEvents(name: string, handler: Handler): () => void {
   const listener: MessageListener = (event: MessageEvent<string>) => {
     let payload: SsePayload;
     try {
-      // The `event:` field already filtered this message — no re-check needed.
+      // The `event:` field already filtered this message.
       payload = JSON.parse(event.data) as SsePayload;
     } catch {
-      // Malformed payload — drop it. The stream is live-only and best-effort.
+      // Malformed payload — drop it; the stream is live-only and best-effort.
       return;
     }
-    // Handler errors propagate to the browser console — don't silently swallow
-    // them (the try/catch above only guards the JSON parse).
+    // Handler errors propagate to the console; only the JSON parse is guarded here.
     handler(payload);
   };
 
@@ -133,8 +116,7 @@ export function subscribeToEvents(name: string, handler: Handler): () => void {
   handlers.set(name, listeners);
   subscribers += 1;
 
-  // A fresh subscription after the previous source gave up gets a new
-  // attempt budget (the user may have re-authenticated or a server recovered).
+  // A fresh subscription after a give-up gets a new attempt budget (re-authenticated user, recovered server).
   if (!source && reconnectTimer === undefined) reconnectAttempt = 0;
 
   const existing = source;
@@ -145,9 +127,7 @@ export function subscribeToEvents(name: string, handler: Handler): () => void {
   }
 
   return () => {
-    // The current source may be a replacement created after a fatal close;
-    // remove from the map (so a later reconnect does not reattach it) and
-    // from whichever source is live now.
+    // Drop from the map too (so a reconnect does not reattach it), and from whichever source is live now.
     source?.removeEventListener(name, listener);
     const current = handlers.get(name);
     current?.delete(listener);
@@ -175,7 +155,6 @@ export function subscribeToEventSourceOpen(fn: OpenListener): () => void {
   };
 }
 
-/** Register a give-up observer (fires once the fatal-close retries exhaust). */
 export function subscribeToEventSourceUnavailable(fn: UnavailableListener): () => void {
   unavailableListeners.add(fn);
   return () => {
@@ -184,11 +163,8 @@ export function subscribeToEventSourceUnavailable(fn: UnavailableListener): () =
 }
 
 /**
- * Subscribe a React component to SSE events. `names` is an inline array from
- * the caller; the subscription is keyed on the joined names, not the array
- * identity, so the connection survives re-renders. `onOpen` fires after a
- * reconnect (not the initial open) — use it to refetch the authoritative
- * snapshot. `onUnavailable` fires once the fatal-close retry budget is spent.
+ * Subscribe a component to SSE events. `names` is usually an inline array, so the subscription is keyed
+ * on the joined names rather than array identity. `onOpen` fires after a reconnect, not the initial open.
  */
 export function useSseEvents(
   names: readonly string[],
@@ -199,9 +175,8 @@ export function useSseEvents(
   const handlerRef = useRef(handler);
   const onOpenRef = useRef(onOpen);
   const onUnavailableRef = useRef(onUnavailable);
-  // Latest-handler ref, written after commit (never during render) so renders
-  // stay pure — the SSE callback always dispatches through the newest
-  // handler (events arrive asynchronously, so the effect has run by then).
+  // Latest-handler refs, written after commit (never during render) so renders stay pure; SSE callbacks
+  // arrive asynchronously, so the effect has already run.
   useEffect(() => {
     handlerRef.current = handler;
   }, [handler]);
@@ -211,8 +186,7 @@ export function useSseEvents(
   useEffect(() => {
     onUnavailableRef.current = onUnavailable;
   }, [onUnavailable]);
-  // Stable key: the joined names. `names` itself is usually an inline array
-  // literal — depending on it would resubscribe on every render.
+  // Stable key: the joined names — depending on the inline array would resubscribe on every render.
   const key = names.join("\u0000");
 
   useEffect(() => {

@@ -97,8 +97,7 @@ beforeEach(() => {
   enrichMock.mockReset();
   showSearchMock.mockReset();
   showApplyMock.mockReset();
-  // `useHealth` subscribes to the SSE feed for live refresh; jsdom has no
-  // EventSource.
+  // `useHealth` subscribes to the SSE feed for live refresh; jsdom has no EventSource.
   FakeEventSource.instances = [];
   vi.stubGlobal("EventSource", FakeEventSource);
 });
@@ -308,7 +307,7 @@ describe("use-health hooks", () => {
     });
     invalidateSpy.mockClear();
 
-    // Intermediate tick: high-frequency progress, not a state change.
+    // Intermediate ticks are high-frequency progress, not a state change.
     FakeEventSource.instances[0].emit("enrichment.progress", {
       library_id: "lib-1",
       done: 10,
@@ -317,7 +316,6 @@ describe("use-health hooks", () => {
     });
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: healthKeys.all });
 
-    // Terminal tick: the run finalized, re-read the report.
     FakeEventSource.instances[0].emit("enrichment.progress", {
       library_id: "lib-1",
       done: 40,
@@ -326,7 +324,6 @@ describe("use-health hooks", () => {
     });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });
 
-    // A completed scan invalidates too, and a reconnect re-reads the snapshot.
     invalidateSpy.mockClear();
     FakeEventSource.instances[0].emit("scan.completed", { library_id: "lib-1" });
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });

@@ -5,14 +5,12 @@ import { CollectionPickerDialog } from "@/components/collections/CollectionPicke
 import { strings } from "@/lib/strings";
 
 export interface AddToCollectionButtonProps {
-  /** The membership target: a media item (movie/music — never an episode) or
-   *  a whole TV show. */
+  /** The membership target: a media item (movie/music — never an episode) or a TV show. */
   targetKind: "item" | "show";
   targetId: string;
 }
 
-/** Hero-style "Add to collection" button + its picker dialog — the movie and
- *  show detail pages' affordance, styled like the favorite button. */
+/** Hero-style "Add to collection" button plus its picker dialog, used by the movie and show detail pages. */
 export function AddToCollectionButton({ targetKind, targetId }: AddToCollectionButtonProps) {
   const [open, setOpen] = useState(false);
 

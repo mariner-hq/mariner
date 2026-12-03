@@ -14,11 +14,8 @@ import {
 } from "@/pages/setup/library-types";
 
 interface FoldersStepProps {
-  /** The working folder list (seeded from detected folders, extended by manual adds). */
   folders: FolderDraft[];
-  /** Per-folder outcome of the create-library pass. */
   states: Partial<Record<string, FolderCreateState>>;
-  /** True while library-creation requests are in flight. */
   creating: boolean;
   onAdd: (path: string, type: LibraryType) => void;
   onRemove: (path: string) => void;
@@ -27,11 +24,9 @@ interface FoldersStepProps {
 }
 
 /**
- * Wizard step 2 (P15.2/P11.2): folder input with a type chip row, the
- * detected-and-manual folder list, and the Continue action.
- *
- * Owns the ephemeral input state (`folder` + `folderType`); delegates
- * the persisted list and creation orchestration to the parent wizard.
+ * Wizard step 2: folder input with a type chip row, the folder list, and
+ * Continue. Owns only the ephemeral input state; the persisted list and
+ * creation orchestration belong to the parent wizard.
  */
 export function FoldersStep({
   folders,

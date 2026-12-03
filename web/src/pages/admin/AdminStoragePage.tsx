@@ -21,8 +21,7 @@ import type { components } from "@/types/api";
 
 type AdminDownloadResponse = components["schemas"]["AdminDownloadResponse"];
 
-/** Storage dashboard — per-library bytes, cache usage, disk gauge, and the
- *  admin download list (real data, no migration simulator). */
+/** Storage dashboard: per-library bytes, cache usage, disk gauge, and the admin download list. */
 export function AdminStoragePage() {
   const { data: storage, isPending, isError, refetch } = useSystemStorage();
   const {
@@ -237,16 +236,13 @@ function DownloadRow({ download, onDelete, deleting }: { download: AdminDownload
   );
 }
 
-/** Capitalised label for a backend cache key (downloads/subtitles/hls/trickplay) —
- *  unknown future keys fall back to a title-cased name. */
+/** Capitalised label for a backend cache key; unknown future keys fall back to a title-cased name. */
 function cacheLabel(name: string): string {
   const labels = strings.admin.storageReal.cacheLabels;
   if (name in labels) return labels[name as keyof typeof labels];
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-/** Plain-language explanation for a cache key — unknown keys fall back to a
- *  generic sentence. */
 function cacheHint(name: string): string {
   const hints = strings.admin.storageReal.cacheHints;
   if (name in hints) return hints[name as keyof typeof hints];

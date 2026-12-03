@@ -1,7 +1,7 @@
 import type { HTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
-/** Admin table primitives — cards on mobile via the wrapping page (§9/§11). */
+/** Admin table primitives; pages wrap these to render cards on mobile. */
 export function Table({ className, ...props }: HTMLAttributes<HTMLTableElement>) {
   return (
     <div className="w-full overflow-x-auto rounded-lg border border-outline-variant/40">

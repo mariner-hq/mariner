@@ -94,8 +94,8 @@ describe("AdminScanPage", () => {
 
   it("renders the server 409 message when a scan is rejected (busy backstop)", async () => {
     listGetMock.mockResolvedValue(apiOk([makeLibrary({})]));
-    // A sub-second cold-mount window where the ticker is empty but the server
-    // still has a pool active → the click yields the busy 409.
+    // A sub-second window where the local ticker is empty but the server still has
+    // a pool active, so the click yields the busy 409.
     scanMock.mockRejectedValue({
       code: "conflict",
       message:
@@ -121,7 +121,6 @@ describe("AdminScanPage", () => {
 
     renderAdminScan();
 
-    // Scan page no longer renders schedules — it links to the tasks page.
     expect(
       await screen.findByRole("button", { name: strings.admin.scan.runNow }),
     ).toBeInTheDocument();

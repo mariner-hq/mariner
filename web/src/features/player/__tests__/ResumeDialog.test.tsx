@@ -12,10 +12,9 @@ describe("ResumeDialog", () => {
   });
 
   it("keeps its buttons interactive inside the pointer-transparent player shell", () => {
-    // The dialog renders inside PlayerShell, whose root is pointer-events-none
-    // (clicks on the video area toggle play/pause). The dialog opts back in so
-    // its buttons stay clickable in a real browser — jsdom doesn't hit-test,
-    // so assert the user-facing behavior: the choices fire their handlers.
+    // The dialog renders inside PlayerShell (pointer-events-none root) and opts
+    // back in so its buttons stay clickable; jsdom can't hit-test, so assert the
+    // handlers fire.
     const onResume = vi.fn();
     const onRestart = vi.fn();
     render(

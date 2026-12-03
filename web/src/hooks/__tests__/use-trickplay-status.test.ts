@@ -69,8 +69,7 @@ describe("use-trickplay-status hook", () => {
       await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
       expect(statusMock).toHaveBeenCalledTimes(1);
 
-      // No run active and the queue is drained — the gate returns false, so
-      // the 10s interval never fires.
+      // No run active and the queue drained — the gate returns false, so the interval never fires.
       await vi.advanceTimersByTimeAsync(20_000);
       expect(statusMock).toHaveBeenCalledTimes(1);
     } finally {
@@ -90,7 +89,6 @@ describe("use-trickplay-status hook", () => {
       await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
       expect(statusMock).toHaveBeenCalledTimes(1);
 
-      // Active run → the interval keeps polling.
       await vi.advanceTimersByTimeAsync(10_000);
       expect(statusMock).toHaveBeenCalledTimes(2);
 
@@ -100,7 +98,6 @@ describe("use-trickplay-status hook", () => {
       await vi.advanceTimersByTimeAsync(10_000);
       expect(statusMock).toHaveBeenCalledTimes(3);
 
-      // Queue drained → the gate returns false → polling stops.
       statusMock.mockResolvedValue(apiOk({ ...STATUS, queue_depth: 0 }));
       await vi.advanceTimersByTimeAsync(20_000);
       expect(statusMock).toHaveBeenCalledTimes(4);

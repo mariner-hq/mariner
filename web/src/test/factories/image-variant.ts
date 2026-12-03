@@ -15,8 +15,7 @@ const defaults: ImageVariantResponse = {
   selected: false,
 };
 
-/** Build an ImageVariantResponse with sensible defaults. Only override what
- *  differs (the art picker's grid rows). */
+/** Build an ImageVariantResponse with defaults; override only what differs. */
 export function makeImageVariant(overrides: Partial<ImageVariantResponse> = {}): ImageVariantResponse {
   return { ...defaults, ...overrides };
 }

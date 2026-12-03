@@ -31,7 +31,6 @@ describe("PosterCard", () => {
     const item = { ...mockItems[0], poster_url: null };
     const { container } = renderWithProvider(<PosterCard item={item} />);
 
-    // No <img> when there is no art — the placeholder frame renders instead.
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     expect(container.querySelector("svg")).toBeInTheDocument();
     expect(screen.getAllByText("The Silent Void")).toHaveLength(2);
@@ -40,8 +39,7 @@ describe("PosterCard", () => {
   it("renders the title and overview inside the hover overlay", () => {
     renderWithProvider(<PosterCard item={mockItems[0]} onPlay={vi.fn()} />);
 
-    // The play button is the overlay's only interactive child — its parent
-    // is the scrim that carries the title + overview summary.
+    // The play button is the overlay's only interactive child, so its parent is the scrim.
     const overlay = screen.getByRole("button", { name: "Play The Silent Void" }).parentElement;
     expect(overlay).not.toBeNull();
     if (overlay) {
@@ -65,16 +63,14 @@ describe("PosterCard", () => {
     const onSelect = vi.fn();
     renderWithProvider(<PosterCard item={mockItems[0]} onClick={onSelect} />);
 
-    // The whole-card button navigates to detail — its name says so, unlike
-    // the hover play button which actually starts playback.
+    // The whole-card button opens detail; the hover play button starts playback.
     screen.getByRole("button", { name: "Open The Silent Void details" }).click();
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
   it("forces a uniform aspect via the aspect prop, overriding the media-derived one", () => {
-    // A TV episode (season_id set) defaults to the wide video aspect; an
-    // explicit aspect prop overrides it so a mixed grid (favorites) can render
-    // every card at the same movie-poster shape.
+    // An episode defaults to the wide video aspect; an explicit aspect prop
+    // overrides it so a mixed grid (favorites) renders one card shape.
     const episode = { ...mockItems[0], season_id: "s-1" };
     const { container } = renderWithProvider(<PosterCard item={episode} aspect="aspect-2/3" />);
 
@@ -84,12 +80,11 @@ describe("PosterCard", () => {
   });
 
   it("renders the localized 'Episode N' fallback for an unnamed episode", () => {
-    // The empty-title "unnamed" marker: providers omit names for many
-    // non-English series and the API surfaces it as a null title.
+    // Providers omit names for many non-English series, so the API surfaces a
+    // null title that must fall back to "Episode N".
     const episode = { ...mockItems[0], title: null, season_id: "s-1", episode_number: 7 };
     renderWithProvider(<PosterCard item={episode} />);
 
-    // The fallback appears in the meta line under the art + the hover overlay.
     expect(screen.getAllByText(strings.show.episodeTitle(7))).toHaveLength(2);
   });
 
@@ -125,7 +120,6 @@ describe("PosterCard", () => {
       poster_url: null,
       art_chain_resolved: true,
     };
-    // The mocks are shared module state — clear earlier tests' calls.
     seasonGet.mockClear();
     showGet.mockClear();
 

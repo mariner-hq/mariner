@@ -1,16 +1,10 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { focusablesIn } from "@/lib/focus";
 
-/**
- * Modal focus management shared by the Dialog primitive and the player side
- * panels: moves focus into the panel on open, traps Tab (with wrap-around),
- * closes on Escape, restores focus to the previously-focused element on
- * close, and locks body scroll while open.
- *
- * `onClose` is kept in a ref so callers can pass inline callbacks without
- * re-running the effect. `panelRef` must be attached to a focusable element
- * (tabIndex={-1} is the usual pattern).
- */
+/** Modal focus management shared by the Dialog primitive and the player side panels: moves focus
+ *  into the panel on open, traps Tab (wrapping), closes on Escape, restores focus on close, and
+ *  locks body scroll. `onClose` lives in a ref so inline callbacks don't re-run the effect, and
+ *  `panelRef` must point at a focusable element (tabIndex={-1}). */
 export function useModalFocus(open: boolean, panelRef: RefObject<HTMLElement | null>, onClose: () => void) {
   const onCloseRef = useRef(onClose);
   useEffect(() => {
@@ -22,7 +16,6 @@ export function useModalFocus(open: boolean, panelRef: RefObject<HTMLElement | n
     const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const panel = panelRef.current;
 
-    // Move focus into the panel (the panel itself — it's focusable via tabIndex).
     panel?.focus();
 
     const onKey = (event: KeyboardEvent) => {

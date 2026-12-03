@@ -30,9 +30,9 @@ import type { components } from "@/types/api";
 
 type ThemeSummary = components["schemas"]["ThemeSummaryResponse"];
 
-/** Admin appearance: choose the server theme or import a package. Selecting a
- *  file previews it live; activating reloads so the render-blocking boot
- *  script applies it before the first paint. */
+/** Admin appearance: pick the server theme or import a package. A picked file
+ *  previews live; activation reloads so the render-blocking boot script applies
+ *  it before the first paint. */
 export function AdminAppearancePage() {
   const { data: themes = [], isPending, isError, refetch } = useThemes();
   const activeTheme = themes.find((theme) => theme.active) ?? null;
@@ -80,9 +80,8 @@ export function AdminAppearancePage() {
         const pkg = parseThemePackage(text);
         setPending(pkg);
 
-        // A standalone package can be previewed immediately. An extended
-        // package needs the server's full built-in/upload catalog, so it is
-        // previewed after activation.
+        // An extended package needs the server's full built-in/upload catalog,
+        // so it is previewed after activation.
         if (pkg.extends) {
           setPreviewTheme(null);
           setPreviewError(strings.admin.appearance.previewExtended);

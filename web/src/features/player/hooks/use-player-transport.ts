@@ -20,16 +20,15 @@ interface TransportParams {
   playingRef: RefObject<boolean>;
   /** Resume/finalize/re-anchor seek to apply once the next stream is ready. */
   pendingSeekRef: RefObject<number | null>;
-  /** True once the growing remux became finalized (WI-5 v2) — native seeks. */
+  /** True once the growing remux finalized — the whole file is seekable. */
   finalizedRef: RefObject<boolean>;
   setStartSeconds: Dispatch<SetStateAction<number | null>>;
   dispatch: MediaDispatch;
 }
 
 /**
- * Transport actions — play/pause, seeking and fullscreen, all wrapping the
- * <video> element and the HLS session lifecycle. Reads state through refs so
- * the callbacks stay stable.
+ * Transport actions (play/pause, seek, fullscreen) over the <video> element and
+ * the HLS session lifecycle; state is read through refs so callbacks stay stable.
  */
 export function usePlayerTransport({
   videoRef,
@@ -59,14 +58,10 @@ export function usePlayerTransport({
   }, [videoRef]);
 
   /**
-   * Shared seek core. `exact = false` is the scrub/arrow-key path: native
-   * seeks tolerate the +`SEEK_EDGE_SLACK_S` band past the buffered edge (a
-   * small forward nudge may wait a beat for the next segment). `exact = true`
-   * is the skip-intro/credits path: the seek
-   * must land AT the marker end in one click, so nothing beyond the actually
-   * appended bytes is left to hls.js's live-window snapping — any target past
-   * the buffered edge restarts the session anchored there (media 0 == target,
-   * the mid-episode-resume mechanism — deterministic and exact).
+   * Shared seek core. `exact = false` (scrub/arrow keys) tolerates a small band
+   * past the buffered edge; `exact = true` (skip intro/credits) must land AT the
+   * target in one click, so anything beyond the appended bytes re-anchors the
+   * session there (media 0 == target).
    */
   const seekTo = useCallback(
     (contentSeconds: number, exact: boolean) => {
@@ -75,7 +70,6 @@ export function usePlayerTransport({
       const target = Math.max(0, Math.min(contentSeconds, total || contentSeconds));
       const mediaTarget = target - start;
 
-      // Direct play seeks natively — the whole file is on the server.
       if (modeRef.current === "direct") {
         if (!video) return;
         try {
@@ -89,8 +83,7 @@ export function usePlayerTransport({
       if (modeRef.current === "remux") {
         if (!video) return;
         if (finalizedRef.current) {
-          // Finalized (WI-5 v2): the whole anchored file is seekable over
-          // Range — native seek, like direct play.
+          // Finalized: the whole anchored file is seekable over Range.
           try {
             video.currentTime = Math.max(0, mediaTarget);
           } catch {
@@ -99,12 +92,8 @@ export function usePlayerTransport({
           return;
         }
         // Growing: within the downloaded bytes seeks natively (the remux
-        // outpaces playback 50–200×, so the buffer is almost always ahead);
-        // beyond them — or before the window start — the session re-anchors:
-        // the attach effect re-runs on startSeconds change and the server
-        // cancels the old job and starts one at the new anchor (WI-5 v2
-        // contract: the seek bar is disabled during growth, so this is the
-        // keyboard/API escape hatch).
+        // outpaces playback, so the buffer is almost always ahead); beyond them
+        // — or before the window start — the session re-anchors at the target.
         const bufferedEnd =
           video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
         const reAnchor = (anchor: number) => {
@@ -114,9 +103,8 @@ export function usePlayerTransport({
           setStartSeconds(anchor);
         };
         if (exact) {
-          // Skip semantics: only a target inside already-downloaded bytes
-          // seeks natively (exact there); everything else re-anchors — the
-          // remux never waits on its own growth for a skip.
+          // Skip semantics: only a target inside downloaded bytes seeks natively;
+          // everything else re-anchors — a skip never waits on remux growth.
           if (mediaTarget >= 0 && mediaTarget <= bufferedEnd) {
             try {
               video.currentTime = mediaTarget;
@@ -140,24 +128,15 @@ export function usePlayerTransport({
         return;
       }
 
-      // HLS: a segment only exists once the transcoder has produced it AND
-      // the client has buffered it. Native `currentTime` is exact INSIDE
-      // buffered data only; beyond it, hls.js (live-window mode — no ENDLIST
-      // until the transcode finishes) snaps to whatever fragment exists, which
-      // is what made skip clicks land short in batches (v1 retest 2026-09-03):
-      // each click pushed forward by the one new segment the transcoder had
-      // emitted since the last click, until the window was finally passed.
+      // HLS: a segment exists only once the transcoder produced it AND the
+      // client buffered it. A native seek is exact inside buffered data only;
+      // beyond it hls.js (live-window mode, no ENDLIST until the transcode
+      // finishes) snaps to whatever fragment exists.
       const bufferedEnd =
         video && video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) : 0;
-      // Re-anchor targets are capped to leave at least `HLS_END_RUNWAY_S` of
-      // content after the anchor: a session re-anchored in the very last
-      // second still has something to encode. Mid-file targets are never
-      // touched by the cap — it only bites for skips/scrubs aimed at the
-      // final second (credits-to-EOF → lands at `end − 1 s`, plays out,
-      // `ended` fires). A fast tail session used to stall at loading, but the
-      // root cause was server-side — the startup-failure fallback killed
-      // successful tail encodes (v1 retest 2026-09-02/03, fixed in the HLS
-      // service) — so re-anchoring near the end is safe now.
+      // Re-anchors leave at least `HLS_END_RUNWAY_S` of content after the anchor
+      // so the new session still has something to encode; mid-file targets are
+      // untouched, so this only bites for skips aimed at the final second.
       const reAnchor = (anchor: number) => {
         autoPlayRef.current = playingRef.current;
         endSessionRef.current();
@@ -167,9 +146,8 @@ export function usePlayerTransport({
       };
 
       if (exact) {
-        // Deterministic skip: inside the appended bytes → native (exact).
-        // Past the buffered edge → restart the session AT the target (media 0
-        // == target — exact regardless of the transcode state).
+        // Deterministic skip: inside the appended bytes → native (exact); past
+        // the edge → restart the session AT the target (media 0 == target).
         if (target < start) {
           reAnchor(target);
           return;
@@ -187,10 +165,8 @@ export function usePlayerTransport({
         return;
       }
 
-      // Scrub/arrow-key path: a native seek is exact inside buffered data,
-      // and a target within the slack band past the buffered edge may wait a
-      // beat for the next segment; only targets beyond that (or before the
-      // window start) re-anchor.
+      // Scrub/arrow-key path: native seeks are exact inside buffered data; only
+      // targets past the slack band (or before the window) re-anchor.
       if (target < start || mediaTarget > bufferedEnd + SEEK_EDGE_SLACK_S) {
         reAnchor(target);
         return;
@@ -206,13 +182,8 @@ export function usePlayerTransport({
     [videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, pendingSeekRef, finalizedRef, dispatch, setStartSeconds],
   );
 
-  /** Scrubbing / replay / forward — a nudge within the slack band may wait a
-   *  beat for the next segment instead of restarting the session. */
   const seek = useCallback((contentSeconds: number) => seekTo(contentSeconds, false), [seekTo]);
-  /** The skip-intro/credits seek: deterministic — lands AT the
-   *  marker end in one click (native inside buffered data, exact session
-   *  re-anchor beyond it, final-slack targets play out from the buffered
-   *  edge). Never exposed to the scrub bar. */
+  /** Skip-intro/credits seek: exact in one click, never exposed to the scrub bar. */
   const seekExact = useCallback((contentSeconds: number) => seekTo(contentSeconds, true), [seekTo]);
 
   const toggleFullscreen = useCallback(() => {
@@ -230,8 +201,7 @@ export function usePlayerTransport({
       const video = videoRef.current;
       const { startSeconds: start, totalDuration: total } = liveRef.current;
       const current = (video?.currentTime ?? 0) + start;
-      // With no probed total yet, don't clamp (the window grows); with one,
-      // keep the target inside the movie.
+      // With no probed total yet the window grows, so don't clamp; otherwise stay inside the movie.
       const target = total > 0 ? Math.max(0, Math.min(total, current + delta)) : Math.max(0, current + delta);
       seek(target);
     },

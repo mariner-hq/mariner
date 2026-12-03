@@ -3,13 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { PartyPauseCard } from "@/features/player/components/party/PartyPauseCard";
 import { strings } from "@/lib/strings";
 
-/**
- * The unified party-paused control: while a participant paused the
- * room, this card replaces the plain center play button — one two-line
- * control ("who paused 🎬" over a Resume-together CTA) — so there is no
- * separate bottom pill to reconcile. Solo playback never renders it (the
- * shell only mounts it in party mode).
- */
+/** Stand-in for the center play button while a party is paused; the shell only mounts it in party mode. */
 describe("PartyPauseCard", () => {
   it("names the actor who paused and resumes via the CTA", () => {
     const onResume = vi.fn();
@@ -27,8 +21,7 @@ describe("PartyPauseCard", () => {
   });
 
   it("reads 'episode' instead of 'movie' while a TV episode plays", () => {
-    // A party can watch a movie or a TV episode — the paused copy follows the
-    // item kind, never a hardcoded "movie" (the round-9 report).
+    // Paused copy follows the item kind, never a hardcoded "movie".
     const { rerender } = render(
       <PartyPauseCard actorName="Mom" pausedByMe={false} isEpisode chromeVisible onResume={() => {}} />,
     );

@@ -10,12 +10,9 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        // M3 filled (primary periwinkle). Matches the screen exports.
         default: "bg-primary text-primary-foreground hover:bg-primary/90",
-        // Brand action button — the screen exports' primary CTA color.
         accent: "bg-accent-sea-glass text-on-primary hover:bg-accent-sea-glass/90 active:scale-95",
-        // Light pill for CTAs sitting on artwork (hero play) — the inverse-
-        // surface tokens exist exactly for emphasis against imagery.
+        // Light pill for CTAs on artwork; inverse-surface exists for that.
         inverse: "bg-inverse-surface text-inverse-on-surface hover:bg-inverse-surface/90 active:scale-95",
         outline: "border border-outline-variant bg-background text-on-surface hover:bg-surface-container",
         ghost: "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",

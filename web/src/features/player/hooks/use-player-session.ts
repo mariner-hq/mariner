@@ -17,19 +17,13 @@ interface SessionParams {
   endSessionRef: RefObject<() => void>;
   autoPlayRef: RefObject<boolean>;
   pendingSeekRef: RefObject<number | null>;
-  /** The decided playback mode — read by `dismissError` to pick the retry path. */
   mode: PlaybackMode;
-  /** Retry fallback for a failed direct/remux attempt: switch to HLS. */
   fallbackToHls: () => void;
   refetchHls: () => Promise<unknown>;
 }
 
-/**
- * Session lifecycle actions — open/close/leave, the mini-player transitions,
- * the resume choice, and error retry. Owns the router hooks (the mini-player
- * navigates away from the player page) and the mini-flag snapshot for
- * `leave`.
- */
+/** Session lifecycle actions: open/close/leave, mini transitions, resume choice, error retry.
+ *  Owns the router hooks and the mini-flag snapshot `leave` reads. */
 export function usePlayerSession({
   isMini,
   setIsMini,
@@ -49,36 +43,28 @@ export function usePlayerSession({
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Latest-value snapshot for `leave` — playback continues in the floating
-  // card once the mini-player is active.
+  // Latest-value snapshot for `leave` — playback continues in the floating card once mini is active.
   const isMiniRef = useRef(false);
   isMiniRef.current = isMini;
 
-  /* Resume dialog: the choice decides where playback starts. Nothing is
-     playing yet — nothing to park or rewind. Direct play parks the content
-     position to apply once metadata loads; remux (WI-5 v2) and HLS start
-     their window at `startSeconds`, so media time 0 IS the resume point. */
+  /* Resume dialog: nothing is playing yet, so nothing to park or rewind. Remux and HLS start
+     their window at `startSeconds`, so media time 0 IS the resume point; direct play parks a
+     position applied once metadata loads. */
   const resumeFromPosition = useCallback(
     (fromSeconds: number) => {
       setResumeOpen(false);
       autoPlayRef.current = true;
       endSessionRef.current();
-      // `0` = start of the anchored window (remux; HLS also receives it and
-      // ignores it), `null` = no seek — only direct play parks a real position.
+      // `0` = start of the anchored window, `null` = no seek — only direct play parks a real position.
       pendingSeekRef.current = mode === "direct" ? (fromSeconds > 0 ? fromSeconds : null) : 0;
       setStartSeconds(Math.max(0, fromSeconds));
     },
     [setResumeOpen, autoPlayRef, endSessionRef, pendingSeekRef, setStartSeconds, mode],
   );
 
-  /* Retry after a failure. The retry path depends on the playback mode:
-     - HLS: mint a fresh session (new session id → new master URL → the
-       attach effect re-runs).
-     - Direct / remux: `refetchHls` is a no-op (no HLS session exists — the
-       query is disabled in those modes), so re-attaching the same src would
-       just fail again. Fall back to the transcode pipeline — the same
-       fallback the mode decision uses when probing fails — which always
-       works. */
+  /* Retry after a failure. HLS mints a fresh session (new id → new master URL → the attach
+     effect re-runs). Direct/remux have no HLS session to refetch, so re-attaching the same src
+     would just fail again — fall back to the transcode pipeline, which always works. */
   const dismissError = useCallback(() => {
     dispatch({ type: "dismissError" });
     if (mode === "direct" || mode === "remux") {
@@ -91,8 +77,7 @@ export function usePlayerSession({
   const open = useCallback(
     (itemId: string) => {
       setIsMini(false);
-      // Restoring the mini-player for the same item keeps the session; a
-      // different item resets via the activeItemId effect.
+      // Same item keeps the session; a different item resets via the activeItemId effect.
       setActiveItemId((prev) => (prev === itemId ? prev : itemId));
     },
     [setIsMini, setActiveItemId],
@@ -117,8 +102,8 @@ export function usePlayerSession({
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     setSettingsOpen(false);
     setIsMini(true);
-    // The mini-player floats over the rest of the app — leave the player
-    // page (PlayerPage's leave() sees the mini flag and keeps the session).
+    // The mini-player floats over the rest of the app — leave the player page
+    // (PlayerPage's leave() sees the mini flag and keeps the session).
     if (location.pathname.startsWith("/player")) void navigate({ to: "/" });
   }, [location.pathname, navigate, setSettingsOpen, setIsMini]);
 

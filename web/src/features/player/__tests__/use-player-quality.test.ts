@@ -26,9 +26,8 @@ function setup() {
   const view = renderHook(() =>
     usePlayerQuality({ hlsRef, hlsSessionRef, manualLevelRef, videoRef, setActiveQuality }),
   );
-  // A realistic hls.js level list: heights match the ladder tiers (hls.js
-  // exposes parsed variands in its own order; here it happens to align at
-  // [1080p, 720p]).
+  // A realistic hls.js level list: heights match the ladder tiers, aligned at
+  // [1080p, 720p] here.
   hlsRef.current = {
     nextLevel: null,
     levels: [
@@ -81,8 +80,7 @@ describe("usePlayerQuality", () => {
 
   it("resolves the hls.js level by height, not by ladder index, when hls.js reorders levels", async () => {
     const { view, hlsRef, manualLevelRef, setActiveQuality } = setup();
-    // hls.js reordered the parsed levels (its ABR heuristic put 480p first),
-    // so ladder index 1 ("720p") is hls.js level index 2.
+    // hls.js reordered levels (480p first), so ladder index 1 ("720p") is level 2.
     (hlsRef.current as unknown as { levels: Array<{ height: number; bitrate: number; name: string }> }).levels = [
       { height: 480, bitrate: 1_400_000, name: "" },
       { height: 1080, bitrate: 5_000_000, name: "" },
@@ -94,8 +92,8 @@ describe("usePlayerQuality", () => {
     });
 
     act(() => view.result.current.setQuality("1"));
-    // The 720p choice must map to hls.js level 2 (height 720), and the poll
-    // still uses the ladder tier URL (active_tiers[1] = "720p").
+    // The 720p choice maps to hls.js level 2 (height 720), while the poll uses
+    // the ladder tier URL (active_tiers[1] = "720p").
     await waitFor(() => expect(hlsRef.current?.nextLevel).toBe(2));
     expect(tierPlaylistMock).toHaveBeenCalledWith(
       "sess-1",

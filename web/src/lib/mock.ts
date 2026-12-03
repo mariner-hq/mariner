@@ -1,9 +1,4 @@
-/**
- * Typed dummy data for the scaffolding run (no API integration yet).
- * Shapes come from the generated OpenAPI types so the later API
- * swap is mechanical. Artwork is seeded picsum placeholders; titles mirror
- * the shipped screen exports where they exist.
- */
+/** Typed dummy data; shapes come from the generated OpenAPI types so a later API swap stays mechanical. */
 import type { components } from "@/types/api";
 import { ART_BASE_URL } from "@/lib/constants";
 import type { RoadmapRelease } from "@/lib/roadmap";
@@ -12,8 +7,7 @@ type ItemResponse = components["schemas"]["ItemResponse"];
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 
 const poster = (seed: string) => `${ART_BASE_URL}/${seed}/342/513`;
-// Real clock at module load so relative-time fixtures (devices, requests,
-// activity) render sane values against `formatRelativeTime` (epoch-based).
+// Real clock at module load so relative-time fixtures render sane values against `formatRelativeTime`.
 const now = Math.floor(Date.now() / 1000);
 
 function item(
@@ -248,14 +242,12 @@ export const mockItems: ItemResponse[] = [
   }),
 ];
 
-/** In-progress items for the continue-watching row (5%–95% of duration). */
 export const mockContinueWatching: ItemResponse[] = [
   { ...mockItems[0], favorited: true },
   mockItems[2],
   mockItems[8],
 ];
 
-/** Small helper: progress fraction per item id for watched bars. */
 export const mockProgress: Record<string, number> = {
   "item-silent-void": 0.45,
   "item-neon-rain": 0.12,
@@ -274,9 +266,7 @@ export function itemsForLibrary(libraryId: string): ItemResponse[] {
   return mockItems.filter((entry) => entry.library_id === libraryId);
 }
 
-/* ── Party mode (area 17): gesture-remote context ───────────────────────── */
 
-/** Now-playing mini-card on the gesture remote (area 17). */
 export const mockRemoteNowPlaying = {
   title: "The Silent Sea",
   episodeLine: "S1:E3 • 45:12",
@@ -284,7 +274,6 @@ export const mockRemoteNowPlaying = {
 };
 
 
-/* ── Activity feed (area 09) ──────────────────────────────────────────── */
 
 export type ActivityKind = "playback" | "scan" | "download" | "favorite" | "enrich" | "share";
 
@@ -307,7 +296,6 @@ export const mockActivity: ActivityEntry[] = [
   { id: "act-6", kind: "share", title: "Share link created: Movies", detail: "Expires in 7 days", time: now - 172_800 },
 ];
 
-/* ── Onboarding / meta (area 15) ──────────────────────────────────────── */
 
 export interface DetectedFolder {
   path: string;
@@ -321,8 +309,7 @@ export const mockDetectedFolders: DetectedFolder[] = [
   { path: "/mnt/media/tv", type: "tv", size_bytes: 1_800_000_000_000, item_count: 86 },
 ];
 
-/** Roadmap entries — mock-backed until the real release source lands. The
- *  model itself lives in `lib/roadmap.ts` (production code owns its types). */
+/** Roadmap entries are mock-backed until a real release source lands; the model lives in `lib/roadmap.ts`. */
 export const mockRoadmapReleases: RoadmapRelease[] = [
   {
     version: "0.9",

@@ -11,9 +11,8 @@ export interface PlayerPlayButtonProps {
   onPlay: () => void;
 }
 
-/** Central play/pause overlay shown while playback is idle (07 main controls).
- *  The container is pointer-transparent so the top-bar chrome stays clickable
- *  while paused — only the button itself accepts pointer events. */
+/** Central play overlay. The container is pointer-transparent so the top-bar
+ *  chrome stays clickable while paused; only the button accepts events. */
 export const PlayerPlayButton = memo(function PlayerPlayButton({ visible, chromeVisible, onPlay }: PlayerPlayButtonProps) {
   if (!visible) return null;
   return (

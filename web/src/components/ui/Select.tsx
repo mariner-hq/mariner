@@ -11,7 +11,6 @@ export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement
   placeholder?: string;
 }
 
-/** Dark select field — grants, schedules, quality (design-system.md §9). */
 export function Select({ options, placeholder, className, ...props }: SelectProps) {
   const normalized: SelectOption[] = useMemo(
     () => options.map((option) => (typeof option === "string" ? { value: option, label: option } : option)),

@@ -4,8 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { strings } from "@/lib/strings";
 
-/** Guest-page chrome: logo header with a back action and a content area.
- *  The back action always returns to the token's scope root. */
+/** Guest-page chrome; the back action always returns to the token's scope root. */
 export function GuestFrame({
   token,
   title,

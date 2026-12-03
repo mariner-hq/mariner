@@ -31,10 +31,8 @@ function asString(value: unknown): string {
 
 const SLIDER_DEBOUNCE_MS = 400;
 
-/** Range slider that reports changes only after the user stops dragging
- *  (and on unmount), so a drag writes one preference, not one per step.
- *  Bounds and the display suffix come from the caller — the registry owns
- *  the limits, this control only draws them. */
+/** Range slider that reports changes only after the user stops dragging (and on
+ *  unmount), so a drag writes one preference; bounds come from the registry. */
 function DebouncedSlider({
   value,
   label,
@@ -53,8 +51,8 @@ function DebouncedSlider({
   onCommit: (value: number) => void;
 }) {
   const [local, setLocal] = useState(value);
-  // The row is keyed by its value, so a server/optimistic change remounts this
-  // control and re-seeds `local` — no prop→state sync effect.
+  // The row is keyed by its value, so a change remounts this control and re-seeds
+  // `local` — no prop→state sync effect.
 
   const commitRef = useRef(onCommit);
   commitRef.current = onCommit;
@@ -102,8 +100,8 @@ function DebouncedSlider({
   );
 }
 
-/** Renders the control a preference's kind calls for. Unknown kinds fall back
- *  to a read-only value so a new backend preference is never silently lost. */
+/** Renders the control a preference's kind calls for; an unknown kind falls back to
+ *  a read-only value so a new backend preference is never silently lost. */
 export function PreferenceField({ preference, onChange, disabled }: PreferenceFieldProps) {
   const label = preferenceLabel(preference.key);
 
@@ -158,8 +156,8 @@ export function PreferenceField({ preference, onChange, disabled }: PreferenceFi
       );
     case "select": {
       const value = asString(preference.value);
-      // The registry ships the allowed tokens on the DTO; fall back to the
-      // current value so an unknown key still renders something selectable.
+      // The registry ships the allowed tokens; an unknown key falls back to its
+      // current value so it still renders something selectable.
       const options = oneOfOptions(preference.options);
       const effective = options.length > 0 ? options : value ? [{ value, label: value }] : [];
       return (

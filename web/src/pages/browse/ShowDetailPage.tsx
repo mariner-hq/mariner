@@ -85,7 +85,6 @@ export function ShowDetailPage() {
         )}
       </div>
 
-      {/* The show's cast/crew — the episode-aggregated rollup from the API. */}
       <CreditsSection cast={data.cast} crew={data.crew} />
 
       <RelatedItems
@@ -97,8 +96,7 @@ export function ShowDetailPage() {
   );
 }
 
-/** Seasons without art fall back to the show's poster (same chain as the
- *  episode grid), then the Mariner mark. */
+/** Seasons without art fall back to the show's poster, then the Mariner mark. */
 function SeasonCard({ season, posterFallback }: { season: SeasonResponse; posterFallback?: string | null }) {
   const navigate = useNavigate();
   return (
@@ -108,8 +106,7 @@ function SeasonCard({ season, posterFallback }: { season: SeasonResponse; poster
       onClick={() => void navigate({ to: "/season/$id", params: { id: season.id } })}
       className="group text-left"
     >
-      {/* Aspect lives on the frame so a missing poster's logo fills the same
-          portrait box as the enriched seasons. */}
+      {/* Aspect lives on the frame so a missing poster's logo fills the same portrait box as enriched seasons. */}
       <div className="aspect-2/3 w-full overflow-hidden rounded-lg border border-outline-variant/20 bg-surface-container shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5">
         <ArtImage
           src={season.poster_url ?? posterFallback}

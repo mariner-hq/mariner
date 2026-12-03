@@ -18,14 +18,9 @@ export interface JobListFilter {
   offset?: number;
 }
 
-/** One page of the on-demand job queue (admin only).
- *
- * Live-updates on the server's admin `job.updated` event: the queue publishes
- * it on enqueue, claim, the throttled (≤1/s) progress write, waiting/retry and
- * every terminal verdict, so the list refetches as work moves. The 2 s/5 s
- * poll is now only a fallback for a dropped stream (it keeps the panel alive
- * when SSE is unavailable); reconnect (`onOpen`) refetches the snapshot.
- * The interval stops as soon as no row is active. */
+/** One page of the admin job queue, live via `job.updated` (enqueue, claim,
+ *  throttled progress, terminal verdicts). The 2 s/5 s poll is only a fallback
+ *  for a dropped stream; reconnect refetches the snapshot. */
 export function useJobs(filter: JobListFilter = {}) {
   const queryClient = useQueryClient();
   const invalidate = () => {
@@ -44,9 +39,8 @@ export function useJobs(filter: JobListFilter = {}) {
           offset: filter.offset,
         }),
       ),
-    // Fallback poll while the panel is mounted: a job can be enqueued from
-    // another tab (a download started by any user), so the backstop must still
-    // notice new work if the event stream drops. Background tabs pause.
+    // Work can be enqueued from another tab, so the backstop must still notice
+    // it if the stream drops. Background tabs pause.
     refetchInterval: (query) => {
       const jobs = query.state.data?.jobs;
       const active = jobs?.some(
@@ -58,9 +52,8 @@ export function useJobs(filter: JobListFilter = {}) {
   });
 }
 
-/** Queue totals for the admin header — driven by `job.updated`, with the same
- *  poll kept as a fallback so the counts stay live while the table is filtered
- *  or paginated. */
+/** Driven by `job.updated` with the same poll fallback, so the counts stay
+ *  live while the table is filtered or paginated. */
 export function useJobSummary(active: boolean) {
   const queryClient = useQueryClient();
   const invalidate = () => {
@@ -75,7 +68,6 @@ export function useJobSummary(active: boolean) {
   });
 }
 
-/** Attempt history for one job; disabled until a job is selected. */
 export function useJobRuns(jobId: string | null) {
   return useQuery({
     queryKey: jobKeys.runs(jobId ?? ""),
@@ -85,7 +77,6 @@ export function useJobRuns(jobId: string | null) {
   });
 }
 
-/** Ask a queued/running job to stop. */
 export function useCancelJob() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -99,7 +90,7 @@ export function useCancelJob() {
   });
 }
 
-/** Retry a failed/cancelled job in place (fresh budgets, history kept). */
+/** Fresh budgets, history kept. */
 export function useRetryJob() {
   const queryClient = useQueryClient();
   return useMutation({

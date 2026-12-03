@@ -13,8 +13,7 @@ import type { components } from "@/types/api";
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 type DetectedFolder = components["schemas"]["DetectedFolderResponse"];
 
-/** Directory name of a path (wizard library names mirror the backend
- *  heuristic: name = the folder's basename). */
+/** Directory name of a path — the wizard names libraries by basename. */
 function basename(path: string): string {
   const trimmed = path.replace(/\/+$/, "");
   const last = trimmed.split("/").pop();
@@ -28,24 +27,20 @@ export interface UseWizardFoldersResult {
   addFolder: (path: string, type: LibraryType) => void;
   changeType: (path: string, type: LibraryType) => void;
   removeFolder: (path: string) => void;
-  /** Create a library per not-yet-created folder, then report the created ids
-   *  and whether every row resolved to "created" (failed rows stay visible
-   *  with their server message inline; retry skips the already-created ones).
-   *  The caller advances the wizard only when `allCreated` is true. */
+  /** Create a library per not-yet-created folder, then report the created ids and
+   *  whether every row resolved to "created" (failed rows stay visible with their
+   *  message; retry skips created ones). The caller advances only when all succeed. */
   createPendingLibraries: () => Promise<{ createdIds: string[]; allCreated: boolean }>;
 }
 
-/** Wizard step-2 folder state: the working list seeded from the
- *  detect-folders probe, per-row creation state, and the batch create that
- *  runs on Continue. */
+/** Wizard step-2 folder state: the seeded working list, per-row state, batch create. */
 export function useWizardFolders(detectedFolders: DetectedFolder[]): UseWizardFoldersResult {
   const createLibrary = useCreateLibrary();
   const [folders, setFolders] = useState<FolderDraft[]>([]);
   const [states, setStates] = useState<Partial<Record<string, FolderCreateState>>>({});
   const [creating, setCreating] = useState(false);
 
-  // Seed the working list from the real detect-folders probe once it lands
-  // (detected folders are pre-added, type suggestion editable — P15.2).
+  // Seed the working list once from the real detect-folders probe (type editable).
   useEffect(() => {
     if (detectedFolders.length === 0) return;
     setFolders((current) =>

@@ -1,6 +1,4 @@
-/** Formatting helpers. */
-
-/** `mm:ss` (or `h:mm:ss` past an hour) for player times and durations. */
+/** `mm:ss` (or `h:mm:ss` past an hour). */
 export function formatTime(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
   const hours = Math.floor(s / 3600);
@@ -11,9 +9,7 @@ export function formatTime(totalSeconds: number): string {
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-/** Human-duration label for server uptime — "3h 12m", "2d 4h", "45m", "0m".
- *  `formatTime` is player-oriented (mm:ss); this is the admin overview's
- *  readable uptime. */
+/** Uptime/remaining-style label ("2d 4h"), unlike `formatTime`'s clock format. */
 export function formatDuration(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
   const days = Math.floor(s / 86_400);
@@ -36,18 +32,14 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`;
 }
 
-/** Locale-aware date ("Aug 7, 2026") — §6: dates use Intl with a
- *  locale value, never hand-rolled or locale-less formatting. */
+/** Locale-aware date via Intl — never hand-rolled. */
 export function formatDate(unixSeconds: number, locale = "en"): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(unixSeconds * 1000));
 }
 
-/** Relative time like "3h ago" or "in 2 days" — locale-aware.
- *
- *  `now` is injectable so tests can pin the reference moment. The sign matters:
- *  a future timestamp (an expiry, a next run) must read "in …", never "now".
- *  The previous `max(0, …)` clamped every future instant to "now", which made
- *  every unexpired download look like it expired immediately. */
+/** Relative time like "3h ago" or "in 2 days". `now` is injectable for tests.
+ *  The sign matters: clamping future instants to "now" made unexpired
+ *  downloads look expired immediately. */
 export function formatRelativeTime(unixSeconds: number, locale = "en", now = Date.now()): string {
   const delta = unixSeconds - now / 1000; // positive = future
   const magnitude = Math.abs(delta);
@@ -59,15 +51,13 @@ export function formatRelativeTime(unixSeconds: number, locale = "en", now = Dat
   return rtf.format(Math.round(delta / 604800), "week");
 }
 
-/** True when an activity stamp is fresh enough to call "active now" — the
- *  window is slightly wider than the server's 60s last-seen throttle so an
+/** The 90 s window is wider than the server's 60 s last-seen throttle, so an
  *  actively-used device never reads "1 minute ago". */
 export function isActiveNow(unixSeconds: number, now = Date.now()): boolean {
   return now / 1000 - unixSeconds < 90;
 }
 
-/** Remaining watch time from runtime in minutes and watched fraction (0–1),
- *  e.g. "1h 12m". */
+/** Remaining watch time from runtime in minutes and watched fraction (0–1). */
 export function formatRemaining(runtimeMinutes: number, progress: number): string {
   const total = Math.max(0, Math.round(runtimeMinutes * (1 - progress)));
   const hours = Math.floor(total / 60);
@@ -76,10 +66,8 @@ export function formatRemaining(runtimeMinutes: number, progress: number): strin
   return `${minutes}m`;
 }
 
-/** Title-case a string for display ("action" → "Action", "science fiction" →
- *  "Science Fiction"). Genre names are stored lowercase server-side (enrichment
- *  normalizes them for dedup + smart-playlist matching), so presentation
- *  title-cases them. Known all-caps acronyms stay capitalized. */
+/** Genres are stored lowercase server-side (for dedup + smart-playlist
+ *  matching), so presentation title-cases them; known acronyms stay short. */
 export function titleCase(value: string): string {
   return value
     .split(/\s+/)
@@ -88,14 +76,12 @@ export function titleCase(value: string): string {
     .join(" ");
 }
 
-/** Year from a release date ("2015-06-01" → 2015); null when unparsable. */
 export function extractYear(releaseDate: string | null | undefined): number | null {
   if (!releaseDate) return null;
   const match = /^(\d{4})/.exec(releaseDate.trim());
   return match ? Number(match[1]) : null;
 }
 
-/** Human-readable codec label ("h264" → "H.264", "aac" → "AAC"). */
 const CODEC_LABELS: Record<string, string> = {
   h264: "H.264",
   avc1: "H.264",
@@ -119,7 +105,6 @@ export function formatCodec(codec: string | null | undefined): string | null {
   return CODEC_LABELS[codec.toLowerCase()] ?? codec.toUpperCase();
 }
 
-/** Human-readable metadata-provider label ("tmdb" → "TMDb"). */
 const PROVIDER_LABELS: Record<string, string> = {
   tmdb: "TMDb",
   itunes: "iTunes",
@@ -127,10 +112,8 @@ const PROVIDER_LABELS: Record<string, string> = {
   tvdb: "TVDB",
   musicbrainz: "MusicBrainz",
 };
-/** Capitalise a person's name without mangling acronyms or mixed case — only
- *  all-lowercase words get a leading capital, so "ahmed hassan" → "Ahmed
- *  Hassan" while "RZA" and "DiCaprio" stay as stored (the naive titleCase
- *  was dropped in M2 for exactly this reason). */
+/** Only all-lowercase words get a leading capital, so "ahmed hassan" → "Ahmed
+ *  Hassan" while "RZA" and "DiCaprio" stay as stored. */
 export function capitalizeName(value: string): string {
   return value
     .split(/\s+/)
@@ -144,8 +127,7 @@ export function formatProvider(provider: string | null | undefined): string | nu
   return PROVIDER_LABELS[provider.toLowerCase()] ?? titleCase(provider);
 }
 
-/** "en" → "English" via the browser's locale data;
- *  falls back to the raw code when the browser doesn't know it. */
+/** Falls back to the raw code when the browser has no locale data. */
 export function displayLanguage(code: string | null | undefined): string | null {
   if (!code) return null;
   try {
@@ -155,7 +137,6 @@ export function displayLanguage(code: string | null | undefined): string | null 
   }
 }
 
-/** "us" → "United States" (region codes are uppercased for the API). */
 export function displayRegion(code: string | null | undefined): string | null {
   if (!code) return null;
   const normalized = code.toUpperCase();
@@ -166,8 +147,7 @@ export function displayRegion(code: string | null | undefined): string | null {
   }
 }
 
-/** Common language → flag emoji (best-effort; `null` when unknown). The
- *  language→country mapping is the conventional one (en→GB, ar→SA, …). */
+/** Conventional language→country mapping (en→GB, ar→SA, …). */
 const LANGUAGE_COUNTRY: Record<string, string> = {
   en: "GB", fr: "FR", de: "DE", es: "ES", it: "IT", pt: "PT", nl: "NL",
   ru: "RU", uk: "UA", pl: "PL", cs: "CZ", sk: "SK", hu: "HU", ro: "RO",
@@ -178,7 +158,6 @@ const LANGUAGE_COUNTRY: Record<string, string> = {
   sl: "SI", sq: "AL", mk: "MK", cy: "GB", ga: "IE",
 };
 
-/** "en" → "🇬🇧", "ar" → "🇸🇦". `null` when the language has no mapped flag. */
 export function languageFlag(code: string | null | undefined): string | null {
   if (!code) return null;
   const country = LANGUAGE_COUNTRY[code.toLowerCase()];
@@ -190,14 +169,13 @@ export function languageFlag(code: string | null | undefined): string | null {
     .join("");
 }
 
-/** Compact money label: "$250.0M", "$12,345". */
 export function formatCurrency(value: number | null | undefined): string | null {
   if (value == null) return null;
   if (Math.abs(value) >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
   return `$${value.toLocaleString()}`;
 }
 
-/** File extension of a media path ("/media/movies/foo.mkv" → "MKV"). */
+/** Uppercased, or null when the path has no extension. */
 export function fileExtension(path: string | null | undefined): string | null {
   if (!path) return null;
   const last = path.split("/").pop();

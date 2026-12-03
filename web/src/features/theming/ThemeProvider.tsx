@@ -12,17 +12,15 @@ declare global {
   }
 }
 
-/** Read the boot payload. It is same-origin server data, but the runtime guard
- *  keeps a malformed/missing asset from poisoning the DOM. */
+/** Read the boot payload; the guard keeps a malformed/missing asset out of the DOM. */
 function readBootTheme(): ResolvedTheme | null {
   if (typeof window === "undefined") return null;
   const boot = window.__MARINER_THEME__;
   return isResolvedTheme(boot) ? boot : null;
 }
 
-/** Owns the active theme. The render-blocking boot script has already applied
- *  it before first paint; this provider re-applies only when needed, exposes
- *  the manifest to the SPA, and hosts the admin preview override. */
+/** Owns the active theme: the render-blocking boot script already applied it,
+ *  so this re-applies only when needed and hosts the admin preview override. */
 export function ThemeProvider({
   theme,
   children,
@@ -39,8 +37,7 @@ export function ThemeProvider({
   const [preview, setPreview] = useState<ResolvedTheme | null>(null);
   const resolved = preview ?? boot;
   // Track whether the last paint came from a preview, so restoring the boot
-  // theme always re-applies — even when the preview shares its id (iterating
-  // on the active package's own JSON).
+  // theme always re-applies — even when the preview shares its id.
   const paintedPreview = useRef(false);
 
   useEffect(() => {
@@ -50,9 +47,8 @@ export function ThemeProvider({
       paintedPreview.current = true;
       return;
     }
-    // The boot payload already painted this exact package before first paint;
-    // re-writing every property would force a document-wide style recalc for
-    // no visual change. A preview restore always re-applies.
+    // The boot payload already painted this package; re-writing every property
+    // would force a document-wide style recalc. A preview restore re-applies.
     if (!paintedPreview.current && document.documentElement.dataset.theme === resolved.id) {
       return;
     }

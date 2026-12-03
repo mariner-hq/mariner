@@ -68,8 +68,8 @@ export function PersonPage() {
 
   const contentLoading = gridIsLoading(credits.length, { isLoading: creditsLoading, isFetching, total });
 
-  // The person record gates the page; the credits grid then loads in place, so
-  // a filter change never tears the toolbar down mid-edit.
+  // The person record gates the page; the credits grid loads in place so a
+  // filter change never tears the toolbar down.
   if (personLoading) {
     return (
       <div className="pb-8">

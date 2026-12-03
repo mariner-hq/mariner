@@ -4,7 +4,6 @@ import type { components } from "@/types/api";
 
 type ReadOnlySettingResponse = components["schemas"]["ReadOnlySettingResponse"];
 
-/** The Sign-in card's read-only context — OIDC status + configured providers. */
 export function OidcPanel({ readOnly }: { readOnly: ReadOnlySettingResponse[] }) {
   const byKey = new Map(readOnly.map((entry) => [entry.key, entry.value]));
   const oidcEnabled = byKey.get("oidc.enabled") === true;

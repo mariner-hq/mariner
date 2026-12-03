@@ -16,9 +16,8 @@ import type { components } from "@/types/api";
 
 type HealthItemResponse = components["schemas"]["HealthItemResponse"];
 
-/** A resolvable item — one of the health page's movie rows or TV-show rows,
- *  whose metadata the admin can fix manually. `kind` routes the resolve
- *  dialog to the item vs show backend endpoints. */
+/** A movie row or TV-show row whose metadata the admin can fix manually;
+ *  `kind` routes the dialog to the item vs show endpoint. */
 interface ResolvableItem {
   id: string;
   label: string;
@@ -26,9 +25,8 @@ interface ResolvableItem {
   libraryType?: "movie" | "tv" | "music";
 }
 
-/** Media health check — the unified "Needs review" section (movies + TV
- *  shows columns, both paginated), and missing files. "Refresh" refetches the
- *  report; removals and manual metadata resolves route through the API. */
+/** Media health check — the needs-review columns (movies + TV shows) and
+ *  missing files. Refresh refetches the report. */
 export function AdminHealthPage() {
   const { data, isPending, isError, refetch } = useHealth();
   const removeItem = useRemoveHealthItem();
@@ -38,8 +36,8 @@ export function AdminHealthPage() {
 
   const pending = isPending || removeItem.isPending;
 
-  // Refresh the summary + missing bucket AND both needs-review columns (the
-  // columns own their query keys under the same health root).
+  // Refresh the summary, missing bucket and both needs-review columns (they
+  // share the health key root).
   function refresh() {
     void queryClient.invalidateQueries({ queryKey: healthKeys.all });
   }
@@ -86,10 +84,8 @@ export function AdminHealthPage() {
             </p>
           </div>
 
-          {/* One needs-review section — movies and TV shows side by side.
-              The old needs-review / unresolved-metadata split is gone: every
-              entry that ends in the manual rematch modal lives here, split by
-              library type with real pagination. */}
+          {/* One needs-review section — every entry that ends in the manual
+              rematch modal lives here, split by library type with pagination. */}
           <section aria-label={strings.admin.healthReal.needsReview}>
             <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.healthReal.needsReview}</h2>
             <p className="mt-0.5 text-sm text-on-surface-variant">{strings.admin.healthReal.needsReviewBody}</p>
@@ -132,8 +128,7 @@ export function AdminHealthPage() {
   );
 }
 
-/** One needs-review column (Movies | TV Shows). Each column pages its own
- *  list; rows open the manual-resolve dialog. */
+/** One needs-review column (Movies | TV Shows); each pages its own list. */
 function NeedsReviewColumn({
   type,
   onResolve,
@@ -251,8 +246,7 @@ function NeedsReviewColumn({
   );
 }
 
-/** One row in a needs-review column — a movie item (with its bucket badge) or
- *  a TV-show rollup (with the extras badge). */
+/** One needs-review row — a movie item (bucket badge) or a TV-show rollup. */
 interface NeedsReviewRow {
   id: string;
   title: string;
@@ -275,7 +269,6 @@ function bucketLabel(bucket: string): string {
   }
 }
 
-/** One health bucket (missing files) with one action per item. */
 function HealthBucket({
   title,
   body,

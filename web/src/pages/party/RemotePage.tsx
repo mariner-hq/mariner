@@ -10,7 +10,7 @@ import { ART_BASE_URL } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { useRemoteNowPlaying } from "@/pages/party/use-remote-now-playing";
 
-/** Mobile gesture remote for a cast device (17). */
+/** Mobile gesture remote for a cast device. */
 export function RemotePage() {
   const { data: nowPlaying } = useRemoteNowPlaying();
   const [paused, setPaused] = useState(false);
@@ -61,7 +61,7 @@ export function RemotePage() {
         </div>
       </main>
 
-      {/* Now-playing mini card (17) */}
+      {/* Now-playing mini card */}
       <footer className="relative z-10 mx-4 mb-4 rounded-xl border border-outline-variant/30 bg-surface-container-high/90 p-4 backdrop-blur">
         <div className="flex items-center gap-3">
           <ArtImage src={`${ART_BASE_URL}/${nowPlaying.seed}/96/96`} alt="" className="h-14 w-14 rounded-lg object-cover" />

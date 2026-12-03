@@ -11,10 +11,10 @@ type PlaybackStateResponse = components["schemas"]["PlaybackStateResponse"];
 type TrickplayManifestResponse = components["schemas"]["TrickplayManifestResponse"];
 type MarkersResponse = components["schemas"]["MarkersResponse"];
 
-/** The settings drawer's tabs — the subtitles affordance opens on its own tab. */
+/** Settings drawer tabs; the subtitles affordance opens on its own tab. */
 export type SettingsTab = "quality" | "audio" | "subtitles" | "chapters";
 
-/** A selectable quality tier — "Auto" (-1) plus one entry per HLS rendition. */
+/** A quality tier: "Auto" (-1) plus one entry per HLS rendition. */
 export interface QualityOption {
   id: string;
   label: string;
@@ -22,16 +22,14 @@ export interface QualityOption {
   description?: string;
 }
 
-/** The quality option id that maps to hls.js `currentLevel = -1` (auto). */
+/** Maps to hls.js `currentLevel = -1` (auto). */
 export const AUTO_QUALITY_ID = "auto";
 
-/** Subtitle appearance options (settings → subtitles → style). A rendering
- *  preference persisted locally per browser — never server state. */
+/** A rendering preference persisted per browser, never server state. */
 export interface SubtitleStyle {
   size: "sm" | "md" | "lg";
   color: "white" | "yellow";
   background: "translucent" | "solid" | "none";
-  /** How high above the bottom edge the cues sit. */
   position: "low" | "high";
 }
 
@@ -42,49 +40,38 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
   position: "low",
 };
 
-/**
- * Playback context — the whole player engine lives in `PlayerProvider`
- * (mounted at the auth-guard level, so the `<video>` element and the HLS
- * session survive navigation between the player page and the rest of the
- * app). `usePlayer()` is the consumer hook; the provider owns every data
- * fetch, the hls.js lifecycle, position persistence, and the UI state the
- * chrome components consume.
- */
+/** The player engine's public surface. `PlayerProvider` owns every fetch, the
+ *  hls.js lifecycle and position persistence; it mounts at auth-guard level so
+ *  the `<video>` and HLS session survive navigation. */
 export interface PlayerContextValue {
-  /* ---- Data ---- */
   item: ItemResponse | null;
   season: components["schemas"]["SeasonDetailResponse"] | null;
   subtitleTracks: SubtitleResponse[];
   trickplay: TrickplayManifestResponse | null;
-  /** Skip intro/credits markers, precedence-ordered per kind (manual > detection >
-   *  embedded). `null` while loading or when markers are unavailable/disabled. */
+  /** Precedence-ordered per kind (manual > detection > embedded); `null` while
+   *  loading or when markers are unavailable/disabled. */
   markers: MarkersResponse | null;
-  /** Embedded chapters for the current item, in start order (empty when the
-   *  file has none). */
+  /** In start order; empty when the file has none. */
   chapters: Chapter[];
   nextUp: ItemResponse | null;
   nextUpSeason: components["schemas"]["SeasonDetailResponse"] | null;
-  /** Runtime in minutes of the next-up item (probed) — `undefined` when
-   *  unknown; the up-next card hides the runtime then. */
+  /** `undefined` when unprobed, and the card then hides the runtime. */
   nextUpDurationMinutes: number | undefined;
   playbackState: PlaybackStateResponse | null;
   hlsError: boolean;
   shouldOfferResume: boolean;
-  /** The position the resume dialog offers (continue-watching launch hint or
-   *  the playback-state fetch); `null` = nothing to resume. */
+  /** Continue-watching hint or playback-state fetch; `null` = nothing to resume. */
   resumePosition: number | null;
   qualityLevels: QualityOption[];
   activeQuality: string;
-  /** Whether hls.js drives playback — false on direct and Safari-native HLS,
-   *  where the quality ladder is informational, not interactive. */
+  /** False on direct play and Safari-native HLS, where the quality ladder is
+   *  informational only. */
   qualityControllable: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
 
-  /* ---- Party mode ---- */
   party: PlayerPartyState | null;
 
-  /* ---- State ---- */
   state: {
     playing: boolean;
     volume: number;
@@ -97,42 +84,36 @@ export interface PlayerContextValue {
     videoError: string | null;
     settingsOpen: boolean;
     settingsTab: SettingsTab;
-    /** The party chat drawer is open (mutually exclusive with settings). */
+    /** Mutually exclusive with settings. */
     chatOpen: boolean;
     nextUpVisible: boolean;
     resumeOpen: boolean;
     autoplayNext: boolean;
-    /** Seconds to wait before the next episode auto-plays; 0 = immediately. */
+    /** Seconds before the next episode auto-plays; 0 = immediately. */
     nextUpWait: number;
     subtitle: string | null;
-    /** Manual subtitle sync offset in seconds (positive = subtitles early). */
+    /** Seconds; positive = subtitles early. */
     subtitleOffset: number;
-    /** Subtitle appearance — size/color/background/height (per-browser pref). */
     subtitleStyle: SubtitleStyle;
     loading: boolean;
     isHlsReady: boolean;
-    /** Mini-player mode: the whole player is a floating card the user can
-     *  browse over; the player page is left behind. */
+    /** Mini-player mode: the player is a floating card over the browsable app. */
     isMini: boolean;
-    /** How this item is being played and why — decided under the hood from
-     *  the browser's codec support; users never choose it. `null` =
-     *  undecided. */
+    /** Decided from the browser's codec support — users never choose it;
+     *  `null` = undecided. */
     playback: PlaybackExplanation | null;
   };
 
-  /* ---- Derived ---- */
   derived: {
     showChrome: boolean;
   };
 
-  /* ---- Actions ---- */
   actions: {
     poke: () => void;
     togglePlay: () => void;
     seek: (seconds: number) => void;
-    /** The skip-intro/credits seek: deterministic — always lands AT
-     *  the marker end in one click, never left to hls.js's live-window
-     *  snapping. See usePlayerTransport. */
+    /** Skip-intro/credits seek: always lands AT the marker end, never left to
+     *  hls.js's live-window snapping. */
     seekExact: (seconds: number) => void;
     seekBy: (delta: number) => void;
     replay: () => void;
@@ -159,79 +140,62 @@ export interface PlayerContextValue {
     resumeFromPosition: (seconds: number) => void;
     refetchHls: () => void;
     dismissError: () => void;
-    /** Open the player for an item (called by the player page on mount).
-     *  No-op when the item is already active (mini-player restore). */
+    /** No-op when the item is already active (mini-player restore). */
     open: (itemId: string) => void;
-    /** Leave the player page: end the session unless the mini-player is
-     *  active, in which case playback continues in the floating card. */
+    /** Ends the session unless the mini-player is active, in which case
+     *  playback continues in the floating card. */
     leave: () => void;
-    /** Close the mini-player (end the session and clear state). */
     closeMini: () => void;
-    /** Minimize the whole player into the floating card. */
     enterMini: () => void;
-    /** Restore the mini-player back to the full player page. */
     exitMini: () => void;
-    /** Enter watch-together mode (called by the player page when `?party=` is
-     *  present). `itemId` anchors the party's lifecycle: a different item
-     *  clears party mode. */
+    /** `itemId` anchors the party's lifecycle: a different item clears party mode. */
     openParty: (itemId: string, partyId: string) => void;
-    /** Explicit leave: POST the departure best-effort, then the caller
-     *  navigates. No-op outside party mode. */
+    /** POSTs the departure best-effort, then the caller navigates; no-op
+     *  outside party mode. */
     leaveParty: () => Promise<void>;
-    /** Confirm-before-leave: show the leave dialog, then run `afterLeave` after
-     *  the departure settles — success or failure. Every exit from a party
-     *  surface (chrome Back/Close, mini-player close) goes through this so
-     *  leaving is always a willing action. */
+    /** Confirm-before-leave: runs `afterLeave` once the departure settles either
+     *  way. Every party exit goes through this so leaving is always willing. */
     requestPartyLeave: (afterLeave: () => void) => void;
   };
 }
 
-/** Party-mode state the chrome consumes (overlay + failure views). */
 export interface PlayerPartyState {
   active: boolean;
-  /** The room id — chat hooks key off it (empty only while inactive). */
+  /** Chat hooks key off it; empty only while inactive. */
   id: string;
-  /** The room is Live — the overlay chrome only renders while live. */
+  /** The overlay chrome only renders while the room is Live. */
   live: boolean;
-  /** Seat stack (avatar list). Empty while the room data is loading. */
+  /** Empty while the room data is loading. */
   seats: PartySeat[];
-  /** Who paused the room, or null (playing / not paused by anyone). */
+  /** null = playing / nobody paused it. */
   pausedBy: PartyMember | null;
-  /** Server-authoritative play state (drives the synced badge). */
+  /** Server-authoritative; drives the synced badge. */
   playing: boolean;
-  /** Terminal-room copy (evicted / stream_failed): the failure overlay
-   *  replaces the generic retry with a back-to-title action. Null = healthy. */
+  /** Terminal-room copy (evicted / stream_failed): the failure overlay replaces
+   *  the generic retry with back-to-title. Null = healthy. */
   failureMessage: string | null;
-  /** The party's server-composed display label (`party.item_title` —
-   *  `party_item_label` in the service), the single title source the lobby
-   *  and nav use. The top bar adopts it while the room is active so the
-   *  player can never read differently from the lobby beside it. */
+  /** The server-composed label the lobby and nav also use, so the player can
+   *  never read differently from the lobby beside it. */
   itemTitle: string | null;
-  /** A transport-control POST (play/pause/seek intent) is in flight — the
-   *  pause card's resume CTA disables while it is (no double intents). */
+  /** A transport POST is in flight; the pause card's resume CTA disables to
+   *  prevent double intents. */
   controlPending: boolean;
 }
 
-/**
- * The player's high-frequency playback telemetry, split out of
- * `PlayerContextValue` so the ~4 Hz position ticks re-render only the seek
- * bar and the subtitle layer — every other chrome consumer subscribes to
- * `usePlayer()` and stays out of the tick path.
- */
+/** High-frequency telemetry split out of `PlayerContextValue` so ~4 Hz ticks
+ *  re-render only the seek bar and subtitle layer. */
 export interface PlayerPositionContextValue {
-  /** Content-time position (media time + session start). */
+  /** Content time (media time + session start). */
   position: number;
-  /** Content-time total (probed duration) — never the growing window. */
+  /** Probed duration — never the growing window. */
   duration: number;
-  /** Content-time buffered edge (media buffered end + session start). */
+  /** Content-time buffered edge (media end + session start). */
   buffered: number;
-  /** The current session's start offset in content seconds (0 = from the
-   *  beginning). Media-element time is relative to the session window, so
-   *  every position read/write is offset by this. */
+  /** Session start in content seconds. Media-element time is relative to the
+   *  session window, so every position read/write is offset by this. */
   sessionStart: number;
-  /** Whether the seek bar is inert: true while a remux (Direct Stream) is
-   *  still growing — the file isn't seekable until the background job
-   *  finishes (WI-5 v2), so scrubbing is disabled with a "~1 min" hint. */
+  /** Inert while a remux (Direct Stream) is still growing: the file isn't
+   *  seekable until the background job finishes. */
   seekingDisabled: boolean;
 }
 
@@ -239,12 +203,8 @@ export const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 export const PlayerPositionContext = createContext<PlayerPositionContextValue | null>(null);
 
-/**
- * Consume the player's high-frequency playback telemetry. Only components
- * that need per-tick values (the seek bar via PlayerControls, the subtitle
- * layer) should call this — everything else uses `usePlayer()` so it never
- * re-renders on position ticks.
- */
+/** For per-tick consumers only (seek bar, subtitle layer); everything else
+ *  uses `usePlayer()` so it never re-renders on position ticks. */
 export function usePlayerPosition(): PlayerPositionContextValue {
   const value = useContext(PlayerPositionContext);
   if (!value) {
@@ -253,11 +213,8 @@ export function usePlayerPosition(): PlayerPositionContextValue {
   return value;
 }
 
-/**
- * Consume the player engine. Only valid inside `PlayerProvider` — the
- * provider is mounted at the auth-guard level so the player page and the
- * mini-player share one playback session.
- */
+/** Only valid inside `PlayerProvider`, mounted at auth-guard level so the page
+ *  and mini-player share one playback session. */
 export function usePlayer(): PlayerContextValue {
   const value = useContext(PlayerContext);
   if (!value) {

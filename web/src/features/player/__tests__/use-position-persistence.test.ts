@@ -155,9 +155,7 @@ describe("usePositionPersistence", () => {
   });
 
   it("persists on pagehide in direct mode — no session to end, the position must still land", () => {
-    // Direct mode has no HLS session: the provider passes itemActive=true and
-    // an endSession that no-ops. The save itself must still fire — this was
-    // the gap (the listener used to require an HLS session).
+    // Direct mode has no HLS session, but pagehide must still persist the position.
     setup({ itemActive: true });
     act(() => {
       window.dispatchEvent(new Event("pagehide"));

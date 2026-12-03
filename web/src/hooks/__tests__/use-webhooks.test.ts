@@ -49,8 +49,8 @@ beforeEach(() => {
 });
 
 /** renderHook with a spy-able QueryClient so mutation tests can assert the
- *  exact invalidation call (webhookKeys.all). Wrapper is built with
- *  createElement because this file is `.ts` — no JSX syntax allowed. */
+ *  exact invalidation call (webhookKeys.all). Built with createElement because
+ *  this file is `.ts` — no JSX. */
 function renderMutationHook<Result>(hook: () => Result) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");

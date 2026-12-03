@@ -6,8 +6,7 @@ import { makeItem, makeMovieEntry, makeShow, makeTvEntry } from "@/test/factorie
 import { entryId } from "@/lib/library-item";
 import { strings } from "@/lib/strings";
 
-/** A TV entry with 6 episodes across its seasons — the episode-count meta
- *  line reads from the seasons subtree, not a show field. */
+/** A TV entry with 6 episodes across two seasons — the meta line reads the seasons subtree. */
 function makeShowEntry() {
   return makeTvEntry({
     show: makeShow({ id: "show-1", title: "The Expanse", library_id: "lib-tv" }),
@@ -33,7 +32,6 @@ describe("LibraryGrid", () => {
   it("renders show entries with the episode-count meta line", () => {
     renderWithProvider(<LibraryGrid entries={[makeShowEntry()]} view="grid" onSelect={() => {}} />);
 
-    // The title renders both in the hover overlay and under the art.
     expect(screen.getAllByText("The Expanse").length).toBeGreaterThan(0);
     expect(screen.getByText("6 episodes")).toBeInTheDocument();
   });
@@ -80,11 +78,9 @@ describe("LibraryGrid", () => {
       />,
     );
 
-    // Movie card: hover play + overflow menu trigger present.
     expect(screen.getByRole("button", { name: "Play Inception" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "More actions for Inception" })).toBeInTheDocument();
-    // Show card: no play (plays open the show detail instead), but it gets
-    // the overflow menu (add-to-collection etc.).
+    // Show card: no play (plays open the show detail), but it gets the overflow menu.
     expect(screen.queryByRole("button", { name: "Play The Expanse" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "More actions for The Expanse" })).toBeInTheDocument();
   });

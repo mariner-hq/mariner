@@ -13,7 +13,6 @@ describe("DropdownMenuItem", () => {
       </DropdownMenu>,
     );
 
-    // Open the menu first
     fireEvent.click(screen.getByRole("button", { name: "Test menu" }));
 
     const item = screen.getByRole("menuitem", { name: "Disabled action" });

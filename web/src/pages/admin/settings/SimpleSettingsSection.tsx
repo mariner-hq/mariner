@@ -24,38 +24,33 @@ function errorMessage(error: unknown): string {
 
 export interface SimpleSettingsSectionProps {
   title: string;
-  /** The simple-mode row defs this section owns, in display order. */
   defs: SimpleSettingDef[];
-  /** The editable snapshot entries for this section's keys. */
   settings: SettingValueResponse[];
 }
 
-/** One simple-mode section — a plain title, friendly rows (label + a hover
- *  tooltip with the plain-language explanation left, control right), and a
- *  footer Save that commits every dirty row. Deliberately no source badges
- *  or Reset: simple mode hides technical concepts. */
+/** One simple-mode section: friendly rows and a footer Save for every dirty row.
+ *  No source badges or Reset — simple mode hides technical concepts. */
 export function SimpleSettingsSection({ title, defs, settings }: SimpleSettingsSectionProps) {
   const updateSetting = useUpdateSetting();
   const [drafts, setDrafts] = useState<Record<string, unknown>>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [saving, setSaving] = useState(false);
-  // True after a successful save that included at least one restart-required
-  // field — the section footer shows a single "Restart required" badge next
-  // to "All changes are saved" until the user edits a row again.
+  // True after a save that included at least one restart-required field — the
+  // footer shows one "Restart required" badge until the user edits a row again.
   const [justSavedRestartRequired, setJustSavedRestartRequired] = useState(false);
 
-  // Drafts track the displayed values: after a save the snapshot refetches
-  // and untouched drafts re-sync. A touched draft is never clobbered by
-  // another section's refetch (any save invalidates the whole snapshot).
+  // Drafts track the displayed values: a refetch re-syncs untouched ones, but a
+  // touched draft is never clobbered by another section's save (it invalidates the
+  // whole snapshot).
   useEffect(() => {
     setDrafts((prev) => {
       const next: Record<string, unknown> = { ...prev };
       for (const def of defs) {
         const setting = settings.find((entry) => entry.key === def.key);
         if (setting !== undefined && !touched[def.key]) {
-          // Toggles keep the raw boolean (the Switch + dirty check compare
-          // booleans); everything else keeps the display string.
+          // Toggles keep the raw boolean (Switch + dirty check compare booleans);
+          // everything else keeps the display string.
           next[def.key] = def.kind === "toggle" ? setting.value : simpleDisplayValue(def, setting.value);
         }
       }

@@ -37,9 +37,8 @@ const STANDARD_USER = makeUser({ id: "u-1", username: "sam", is_admin: false });
 
 /** Render AccessTab and keep the QueryClient so the test can force a grants
  *  refetch mid-save. `structuralSharing: false` makes every refetch deliver a
- *  fresh `data` reference — the seed effect re-runs, which is exactly the
- *  condition the draft-clobber guard must survive (a deep-equal refetch would
- *  be deduped and never exercise the effect). */
+ *  fresh `data` reference — the seed effect re-runs, which is the condition the
+ *  draft-clobber guard must survive (a deep-equal refetch would be deduped). */
 function renderAccessTab() {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -105,7 +104,6 @@ describe("AccessTab", () => {
 
     renderAccessTab();
 
-    // Wait for the server grants to seed the draft (Movies checked).
     await waitFor(() =>
       expect(screen.getByRole("switch", { name: "Movies" })).toHaveAttribute("aria-checked", "true"),
     );
@@ -133,8 +131,7 @@ describe("AccessTab", () => {
     await waitFor(() => expect(screen.getByRole("switch", { name: "TV Shows" })).toBeDisabled());
 
     // The grants query refetches mid-save and the server snapshot still only
-    // grants Movies. The draft must survive the refetch — the toggled switch
-    // stays on.
+    // grants Movies — the draft must survive, so the toggled switch stays on.
     await act(async () => {
       await queryClient.invalidateQueries({ queryKey: adminUserKeys.settings("u-1") });
     });

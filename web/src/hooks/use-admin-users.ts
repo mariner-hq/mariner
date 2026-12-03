@@ -26,9 +26,9 @@ export function useAdminUser(id: string) {
   });
 }
 
-/** The library ids a user has access to — `GET /api/v1/users/{id}/libraries`
- *  (admin or self). Lives under `adminUserKeys.settings` so the Access tab's
- *  save mutation can invalidate exactly this entry. */
+/** The library ids a user has access to (admin or self). Lives under
+ *  `adminUserKeys.settings` so the Access tab's save mutation invalidates
+ *  exactly this entry. */
 export function useUserLibraries(id: string) {
   return useQuery({
     queryKey: adminUserKeys.settings(id),
@@ -88,9 +88,8 @@ export function useDeleteUser() {
   });
 }
 
-/** Most recent recorded activity per user — the admin list's "Last active"
- *  column. Reads the real `last_seen_at`, not the session start.
- *  A user with no sessions shows a fallback in the page. */
+/** Most recent recorded activity per user for the "Last active" column — the
+ *  real `last_seen_at`, not the session start; users with no sessions fall back. */
 export function useLastActiveByUser(): Map<string, number> {
   const { data: sessions } = useSessions();
   const lastActive = new Map<string, number>();

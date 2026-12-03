@@ -17,11 +17,9 @@ import { profileKindLabel } from "@/features/profile/lib/kind-label";
 
 type TabId = "parental" | "access" | "screen-time" | "stats";
 
-/** Edit user — parental controls, library access, screen time, stats. */
 export function AdminUserDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/admin/users/$id" });
-  // Keyed by id: the route is reused across users, so the tabs' form state
-  // must reset when the target changes (browser back/forward, edit → edit).
+  // Keyed by id: the route is reused across users, so tab form state must reset on target change.
   return <UserDetail key={id} id={id} />;
 }
 
@@ -30,8 +28,7 @@ function UserDetail({ id }: { id: string }) {
   const [tab, setTab] = useState<TabId>("parental");
 
   if (isPending) {
-    // No header is known yet (the user row is in flight) — the skeleton
-    // includes a title block so the page still reads as a page.
+    // The user row (and its header) is still in flight; showTitle keeps the page reading as a page.
     return <PageSkeleton shape="form" showTitle />;
   }
 
@@ -76,7 +73,6 @@ function UserDetail({ id }: { id: string }) {
       <AdminNav className="lg:hidden" />
       <Tabs tabs={tabs} value={tab} onValueChange={setTab} />
 
-      {/* Content spans the same width as the tab bar — no narrow column. */}
       <div className="mt-6 space-y-8">
         {tab === "parental" && <ParentalTab userId={id} user={user} />}
         {tab === "access" && <AccessTab userId={id} user={user} />}

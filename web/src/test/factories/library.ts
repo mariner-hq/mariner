@@ -24,7 +24,6 @@ const defaults: LibraryResponse = {
   updated_at: 0,
 };
 
-/** Build a LibraryResponse with sensible defaults. Only override what differs. */
 export function makeLibrary(overrides: Partial<LibraryResponse> = {}): LibraryResponse {
   return { ...defaults, ...overrides };
 }

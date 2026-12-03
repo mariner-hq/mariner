@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-// Imported BEFORE the module-under-test (which pulls in the mocked client) —
-// vitest hoists vi.mock above imports, so the factory needs this binding
-// initialized before the mock is first requested.
+// Imported before the module-under-test — vitest hoists vi.mock above imports,
+// so the mock factory needs this binding initialized before it is requested.
 import { createClientMockShape } from "@/test/mocks/client";
 import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
 

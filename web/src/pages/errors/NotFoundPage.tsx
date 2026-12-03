@@ -2,7 +2,6 @@ import { Compass } from "lucide-react";
 import { BackHomeLink, ErrorBrand, ErrorLayout } from "@/components/errors/ErrorLayout";
 import { strings } from "@/lib/strings";
 
-/** 404 — "This page drifted offshore" (16). */
 export function NotFoundPage() {
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden">

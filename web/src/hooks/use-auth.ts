@@ -8,8 +8,7 @@ type UserResponse = components["schemas"]["UserResponse"];
 type LoginRequest = components["schemas"]["LoginRequest"];
 type RegisterRequest = components["schemas"]["RegisterRequest"];
 
-/** The authenticated user (from the session cookie); errors when logged out
- *  (401) — AuthGuard redirects to /login on that error. */
+/** The authenticated user from the session cookie; 401 when logged out, which is what AuthGuard redirects on. */
 export function useCurrentUser() {
   return useQuery({
     queryKey: authKeys.me,
@@ -57,31 +56,25 @@ export function useRegister() {
   });
 }
 
-/** First-run detection: the backend exposes no "zero users" signal,
- *  so probe /auth/register with an invalid payload. The user-count check runs
- *  before password validation, so 422 means registration is still open and
- *  403 means it closed; validation runs before the insert, so the probe can
- *  never create an account. Network errors resolve to "closed" so the login
- *  form still renders when the server is unreachable. */
+/** First-run detection: the backend exposes no "zero users" signal, so probe /auth/register with an
+ *  invalid payload — 422 means registration is still open and 403 means it closed. The user-count
+ *  check runs before password validation, so the probe can never create an account. Network errors
+ *  resolve to "closed" so the login form still renders when the server is unreachable. */
 export function useRegistrationOpen() {
   return useQuery({
     queryKey: authKeys.registrationOpen,
     queryFn: async () => {
       try {
         assertOk(await client.auth.register.post({ username: "probe", password: "x" }));
-        // 201 is unreachable (short passwords are rejected before insert),
-        // but a success would mean registration is open.
+        // 201 is unreachable (short passwords are rejected before insert), but success would mean open.
         return true;
       } catch (error) {
         return isApiError(error) && error.code === "unprocessable_entity";
       }
     },
-    // A closed server answers every probe with 403 — don't re-POST on every
-    // login visit or window focus. The register mutation flips the cache to
-    // false itself once the first admin exists, so a few minutes of staleness
-    // only affects the first-run → registered transition, which the mutation
-    // already covers. The queryFn resolves a boolean on every path (errors
-    // included), so there is nothing to retry.
+    // A closed server answers every probe with 403 — don't re-POST on every login visit or
+    // window focus. The register mutation flips the cache itself, and the queryFn resolves a
+    // boolean on every path, so there is nothing to retry.
     staleTime: 5 * 60 * 1000,
   });
 }

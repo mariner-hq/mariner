@@ -4,12 +4,10 @@ import { LoginPage } from "@/pages/auth/LoginPage";
 import { RegisterPage } from "@/pages/auth/RegisterPage";
 import { rootRoute } from "./layout.routes";
 
-/** /login search params: why the user landed here (session expiry, P1.5) and
- *  where to send them after signing in. `redirect` is restricted to same-
- *  origin paths before it can reach the page or window.location. */
+/** /login search params: why the user landed here and where to send them after
+ *  signing in. `redirect` is restricted to same-origin paths before it reaches the page. */
 export type LoginSearch = { reason?: "expired"; redirect?: string };
 
-// Sign-in flow (designs area 01: auth & first run).
 export const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login",

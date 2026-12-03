@@ -11,17 +11,12 @@ import {
   type FilterParams,
 } from "@/lib/browse-model";
 
-/**
- * The active-filter chip row — one removable chip per clause plus a "clear
- * all". Removing a chip is the per-filter undo; the URL is the state, so the
- * browser back button undoes too. Chip text is derived from the clause, so a
- * renamed genre never shows a stale label.
- */
+/** The active-filter chip row; the URL is the state, so browser back undoes a removal too.
+ *  Chip text is derived from the clause, so a renamed genre never shows a stale label. */
 export function FilterChips({
   filters,
   onChange,
 }: {
-  /** The clause params from the URL. */
   filters: FilterParams;
   onChange: (next: FilterParams) => void;
 }) {

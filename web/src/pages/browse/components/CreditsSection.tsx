@@ -6,11 +6,9 @@ import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle } from "./ItemD
 type CastSummary = components["schemas"]["CastSummary"];
 type CrewSummary = components["schemas"]["CrewSummary"];
 
-/** Cast + crew grids for the show/season detail pages. The credits are the
- *  episode-aggregated rollup (deduped by person; crew by person+job) served by
- *  `ShowDetailResponse`/`SeasonDetailResponse` — no dedicated show-level cast
- *  tables. Rendered with the same collapse/expand + person-link behavior as
- *  the item detail page, so a huge cast never dominates the page. */
+/** Cast and crew grids for show/season pages, fed by the episode-aggregated
+ *  rollup (deduped by person; crew by person+job). Collapse/expand keeps a huge
+ *  cast from dominating the page. */
 export function CreditsSection({ cast, crew }: { cast: CastSummary[]; crew: CrewSummary[] }) {
   const [castExpanded, setCastExpanded] = useState(false);
   const [crewExpanded, setCrewExpanded] = useState(false);

@@ -14,23 +14,16 @@ import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 export interface PartyChatPanelProps {
-  /** The active room (party mode, Live, full player). */
   partyId: string;
-  /** The caller's user id — their own lines get the "You" treatment. */
   myUserId: string;
   open: boolean;
   onClose: () => void;
 }
 
 /**
- * The party chat drawer (player surface). Two affordances over one room
- * channel: text lines, and the reaction strip whose taps ALSO land a
- * "X reacted ❤️" chat line (the fly animation is the garnish; this feed is
- * the record — accessible, persistent in the ring, backfilled on rejoin).
- *
- * Message bodies are `dir="auto"`: Arabic flows RTL, Latin and emoji mix in
- * naturally — the row's alignment stays sender-based; only the text
- * direction is per-message (never a forced rtl on the row).
+ * Two affordances over one room channel: text lines and the reaction strip, whose taps also
+ * land a chat line — the fly animation is garnish, the chat feed is the record.
+ * Bodies are `dir="auto"`; row alignment stays sender-based, only text direction is per message.
  */
 export const PartyChatPanel = memo(function PartyChatPanel({
   partyId,
@@ -63,13 +56,11 @@ export const PartyChatPanel = memo(function PartyChatPanel({
     setDraft("");
     resetSendError();
     try {
-      // Enqueues into the paced outbox — resolves once the server accepted it
-      // (a throttle is absorbed and retried inside the queue).
+      // Enqueues into the paced outbox — resolves once the server accepted it.
       await sendText(body);
     } catch {
-      // A queued send terminally failed (party ended / unreachable). Restore
-      // the message ONLY if the box is still empty — never clobber something
-      // the user typed while the outbox drained. `sendError` surfaces why.
+      // A queued send terminally failed (party ended / unreachable). Restore the message ONLY
+      // if the box is still empty — never clobber something typed while the outbox drained.
       setDraft((current) => (current.trim().length === 0 ? body : current));
     }
   }, [draft, resetSendError, sendText]);
@@ -77,9 +68,8 @@ export const PartyChatPanel = memo(function PartyChatPanel({
   const fireReaction = useCallback(
     (emoji: string) => {
       resetSendError();
-      // Fire-and-forget into the paced outbox: a burst enqueues and drains at
-      // the server's reaction pace instead of erroring. A terminal rejection
-      // surfaces through `sendError`; there is nothing to restore.
+      // Fire-and-forget into the paced outbox: a burst enqueues and drains at the server's
+      // reaction pace; a terminal rejection surfaces through `sendError`.
       void react(emoji).catch(() => {});
     },
     [react, resetSendError],
@@ -98,7 +88,6 @@ export const PartyChatPanel = memo(function PartyChatPanel({
       </div>
 
       <div className="border-t border-outline-variant/40 p-3">
-        {/* Reaction strip — tap to react (fires the fly animation AND a line). */}
         <div className="mb-2 flex items-center justify-between gap-1">
           <div className="flex items-center gap-0.5" role="toolbar" aria-label={strings.party.chat.title}>
             {PARTY_REACTION_EMOJIS.map((emoji) => (
@@ -129,9 +118,7 @@ export const PartyChatPanel = memo(function PartyChatPanel({
             void submit();
           }}
         >
-          {/* Mirrors the server's scalar cap (`PARTY_CHAT_MAX_LEN`) so an
-              over-long message fails fast client-side instead of round-
-              tripping into a generic 422. */}
+          {/* Mirrors the server cap (`PARTY_CHAT_MAX_LEN`) so an over-long message fails fast instead of a generic 422. */}
           <input
             type="text"
             value={draft}
@@ -161,8 +148,7 @@ export const PartyChatPanel = memo(function PartyChatPanel({
   );
 });
 
-/** One chat line — a text message, or the "X reacted ❤️" form of a reaction.
- *  The body is `dir="auto"` so mixed LTR/RTL text flows correctly. */
+/** One chat line: a text message, or the "X reacted ❤️" form of a reaction. */
 function ChatLine({ message, mine }: { message: PartyChatMessage; mine: boolean }) {
   const isReaction = message.kind === "reaction";
   const label = mine ? strings.party.you : message.display_name;

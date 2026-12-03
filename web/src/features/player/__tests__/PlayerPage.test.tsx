@@ -72,9 +72,8 @@ vi.mock("hls.js", () => {
   return { default: MockHls };
 });
 
-// The server transcodes lazily — the page shows a warm-up state until the
-// master playlist exists. Resolve immediately by default; the warm-up test
-// overrides the mock to hold the stream in its starting state.
+// Transcoding is lazy — the page warms up until the master playlist exists.
+// Default to ready; the warm-up test overrides this to hold the stream.
 vi.mock("@/features/player/lib/hls-manifest", () => ({
   waitForManifestReady: vi.fn(async () => true),
 }));
@@ -129,8 +128,7 @@ function setupMocks(overrides?: { item?: Partial<ItemResponse> }) {
   });
   api("streaming.items.hls.get").mockResolvedValue({ data: mockHlsSession(), error: undefined });
   api("streaming.hls.deleteById.delete").mockResolvedValue({ data: undefined, error: undefined });
-  // The subtitle layer fetches the selected track's WebVTT through the
-  // generated client (parseAs text) — a ready VTT by default.
+  // The subtitle layer fetches the selected track's WebVTT as text.
   api("subtitles.items.subtitles.getById.get").mockResolvedValue({
     data: "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\nHello",
     error: undefined,
@@ -166,8 +164,7 @@ function renderPlayerPage(itemId = "item-1") {
   const authGuardRoute = createRoute({
     getParentRoute: () => rootRoute,
     id: "auth-guard",
-    // The real layout wraps the auth-guard outlet in the player provider,
-    // which owns the video element and chrome.
+    // The real layout wraps the auth-guard outlet in the player provider.
     component: () => (
       <PlayerProvider>
         <Outlet />
@@ -215,7 +212,6 @@ describe("PlayerPage", () => {
     api("items.getById.get").mockReturnValue(new Promise(() => {}));
 
     renderPlayerPage();
-    // Only the branded spinner shows — the visible copy was removed.
     const status = await screen.findByRole("status");
     expect(status).toHaveAttribute("aria-label", strings.player.buffering);
     expect(screen.queryByText(strings.player.buffering)).not.toBeInTheDocument();
@@ -223,17 +219,14 @@ describe("PlayerPage", () => {
 
   it("keeps the branded loader while the server warms up the transcode", async () => {
     setupMocks();
-    // Hold the manifest poll open: the server is still encoding the first
-    // segment (software transcodes can take tens of seconds).
+    // Hold the manifest poll open: software transcodes can take tens of seconds.
     vi.mocked(waitForManifestReady).mockReturnValueOnce(new Promise<boolean>(() => {}));
 
     renderPlayerPage();
-    // Wait until the attach effect has consumed the one-shot never-resolving
-    // poll mock — otherwise it would leak into the next test.
+    // Consume the one-shot poll mock so it can't leak into the next test.
     await waitFor(() => expect(waitForManifestReady).toHaveBeenCalled());
     expect(await screen.findByRole("status")).toBeInTheDocument();
-    // No "starting stream" copy and not a failure — the session just isn't
-    // ready yet.
+    // Still warming up — neither "starting stream" copy nor a failure.
     expect(screen.queryByText(strings.player.startingStream)).not.toBeInTheDocument();
     expect(screen.queryByText(strings.player.streamTimeout)).not.toBeInTheDocument();
   });
@@ -262,8 +255,7 @@ describe("PlayerPage", () => {
     setupMocks();
     renderPlayerPage();
 
-    // TV episodes lead with the SHOW: `13 Reasons Why (S1E1): Tape 1, Side A`
-    // style — never a bare episode title with no show/season context.
+    // Episodes lead with the show and season/episode, never a bare title.
     expect(await screen.findByRole("heading", { name: "The Expanse (S3E4): Reload" })).toBeInTheDocument();
   });
 
@@ -280,8 +272,7 @@ describe("PlayerPage", () => {
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: strings.player.resumeFrom("12:34") }));
-    // The session starts at the resume position — the server fast-forwards
-    // the transcode there, so playback begins exactly where it left off.
+    // The server fast-forwards the transcode to the resume position.
     await waitFor(() =>
       expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
         "item-1",
@@ -301,7 +292,6 @@ describe("PlayerPage", () => {
     renderPlayerPage();
     await screen.findByText(strings.player.resumeTitle);
 
-    // Escape dismisses the dialog (design 07 P7.2: dismiss = start over).
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() =>
       expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
@@ -317,10 +307,9 @@ describe("PlayerPage", () => {
       data: { media_item_id: "item-1", position_seconds: 2_570, duration_seconds: 2_590, completed: false, updated_at: 0 },
       error: undefined,
     });
-    // The near-end request (2_570 of a 2_590 s item) lands past the file's
-    // real video end — the server clamps the session to 2_560 and reports
-    // that in the response. The UI must adopt the REPORTED anchor: the
-    // window the element actually plays starts there.
+    // A near-end request lands past the file's real video end; the server
+    // clamps to 2_560 and reports that. The UI must adopt the reported anchor,
+    // since that is where the played window actually starts.
     api("streaming.items.hls.get").mockResolvedValue({
       data: mockHlsSession({ start_seconds: 2_560 }),
       error: undefined,
@@ -330,8 +319,7 @@ describe("PlayerPage", () => {
     await screen.findByText(strings.player.resumeTitle);
     fireEvent.click(screen.getByRole("button", { name: strings.player.resumeFrom("42:50") }));
 
-    // The request still carries the resume target — the server decides where
-    // the transcode can actually start.
+    // The request still carries the resume target; the server clamps it.
     await waitFor(() =>
       expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
         "item-1",
@@ -340,9 +328,8 @@ describe("PlayerPage", () => {
     );
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
 
-    // …but the counter maps off the session's reported start: media 4 s in
-    // reads 2_564 (2_560 + 4), never 2_574 — a seek to the end stops at the
-    // real content end instead of running past the seek-bar total.
+    // The counter maps off the reported start: 4 s in reads 2_564, not 2_574,
+    // so a seek to the end stops at the real content end.
     const video = videoEl();
     Object.defineProperty(video, "duration", { value: 2_590, configurable: true });
     video.currentTime = 4;
@@ -375,8 +362,8 @@ describe("PlayerPage", () => {
     fireEvent(videoEl(), new Event("ended"));
 
     expect(await screen.findByText(strings.player.upNext)).toBeInTheDocument();
-    // The bottom-controls toggle also reads "Play" while paused — the card's
-    // button is the last match in the DOM.
+    // The controls toggle also reads "Play" while paused; the card's button
+    // is the last match in the DOM.
     const playButtons = screen.getAllByRole("button", { name: strings.detail.play });
     fireEvent.click(playButtons[playButtons.length - 1]);
 
@@ -469,8 +456,7 @@ describe("PlayerPage", () => {
     });
 
     renderPlayerPage();
-    // The tier list comes from the session response immediately (no need to
-    // wait for the manifest to parse).
+    // The tier list comes from the session response, not the parsed manifest.
     await waitFor(() => expect(api("streaming.items.hls.get")).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole("button", { name: strings.player.settings }));
@@ -484,10 +470,9 @@ describe("PlayerPage", () => {
 
   it("auto-selects a servable subtitle track and lists unsupported bitmap tracks as disabled", async () => {
     const api = setupMocks();
-    // The bitmap default would 422 on fetch — the player must skip it and
-    // auto-select the first servable default instead. Both are marked default
-    // so the array order is what decides: bitmap first would win without the
-    // servable-format filter.
+    // A bitmap default would 422 on fetch, so the player must skip it and
+    // auto-select the first servable default. Both are `is_default`, so order
+    // alone would pick the bitmap without the servable-format filter.
     api("subtitles.items.subtitles.get").mockResolvedValue({
       data: [
         { id: "sub-bitmap", media_item_id: "item-1", language: "en", format: "hdmv_pgs_subtitle", source: "embedded", forced: false, is_default: true, servable: false, hearing_impaired: false, created_at: 0, updated_at: 0 },
@@ -497,7 +482,6 @@ describe("PlayerPage", () => {
     });
 
     renderPlayerPage();
-    // The auto-selected (and therefore fetched) track is the servable one.
     await waitFor(() =>
       expect(api("subtitles.items.subtitles.getById.get")).toHaveBeenCalledWith(
         "item-1",
@@ -509,8 +493,7 @@ describe("PlayerPage", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.player.settings }));
     fireEvent.click(await screen.findByRole("tab", { name: strings.player.subtitles }));
     expect(screen.getByText("German")).toBeInTheDocument();
-    // The bitmap track is listed by the server but not servable — it stays as
-    // a disabled row with an honest note instead of silently disappearing.
+    // The bitmap track stays as a disabled row with a note, not hidden.
     expect(screen.getByRole("button", { name: /English/ })).toBeDisabled();
     expect(screen.getByText(strings.player.subtitleNotSupported)).toBeInTheDocument();
   });
@@ -520,8 +503,8 @@ describe("PlayerPage", () => {
     renderPlayerPage();
     await waitFor(() => expect(hlsMockRef.current).not.toBeNull());
 
-    // jsdom never flips `paused` on the synthetic play event — drive both the
-    // event (hook state) and the property (togglePlay's branch) to "playing".
+    // jsdom never flips `paused`; drive both the event (hook state) and the
+    // property (togglePlay's branch) to "playing".
     Object.defineProperty(videoEl(), "paused", { value: false, configurable: true });
     fireEvent(videoEl(), new Event("play"));
 

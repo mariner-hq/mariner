@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 
 export interface ViewOption<T extends string> {
   value: T;
-  /** Accessible name for the option button (icon-only control). */
+  /** Accessible name for the icon-only button. */
   label: string;
   icon: LucideIcon;
 }
@@ -15,7 +15,6 @@ export function ViewToggle<T extends string>({
   options,
   onChange,
 }: {
-  /** Accessible name for the button group. */
   label: string;
   value: T;
   options: readonly ViewOption<T>[];

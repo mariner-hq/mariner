@@ -1,17 +1,10 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { hashKey, useQueryClient, type QueryKey } from "@tanstack/react-query";
 
-/**
- * Read query data with reactivity to direct cache writes (setQueryData).
- *
- * Why this exists: TanStack's `useQuery` observer does not re-render on
- * cache writes in the current React 19.2 + React Query 5.101 stack (verified
- * empirically in this repo — the cache updates, the observer doesn't), while
- * refetch-driven updates (invalidateQueries) propagate fine. This hook
- * subscribes to the QueryCache directly (its public API), so optimistic
- * cache updates render everywhere. Prefer invalidateQueries-driven mutations
- * at the API swap; use this hook for the cache-write cases.
- */
+/** Read query data with reactivity to direct cache writes (setQueryData).
+ *  TanStack's `useQuery` observer does not re-render on those in this React 19 +
+ *  React Query 5 stack, while refetch-driven updates propagate — so this
+ *  subscribes to the QueryCache itself. Prefer invalidateQueries where possible. */
 export function useQueryCacheData<T>(queryKey: QueryKey): T | undefined {
   const queryClient = useQueryClient();
   const subscribe = useCallback(

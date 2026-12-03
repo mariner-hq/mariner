@@ -6,10 +6,8 @@ import { useTheme } from "@/features/theming/hooks/use-theme";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-/** Mobile bottom nav — the shell's nav subset + Admin (11). When the theme's
- *  nav role is `bottom`, the same bar is the primary navigation at every
- *  breakpoint and follows the theme's `navSet`; the `targets` role grows the
- *  tap targets for kid/grandparent packs. */
+/** Mobile bottom nav: the shell's nav subset + Admin. When the theme's nav role is
+ *  `bottom` it is the primary navigation everywhere and follows the theme's `navSet`. */
 export const ShellBottomNav = memo(function ShellBottomNav({
   isAdmin,
   primary = false,

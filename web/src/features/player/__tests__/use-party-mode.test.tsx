@@ -70,9 +70,6 @@ vi.mock("@/features/player/lib/hls-manifest", () => ({
 
 import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
 
-/* ------------------------------------------------------------------ */
-/*  Fixtures */
-/* ------------------------------------------------------------------ */
 
 function mockItem(overrides: Partial<ItemResponse> = {}): ItemResponse {
   return {
@@ -169,9 +166,6 @@ function setupApi() {
   return api;
 }
 
-/* ------------------------------------------------------------------ */
-/*  Harness: PlayerPage equivalent — opens the item in party mode. */
-/* ------------------------------------------------------------------ */
 
 type PlayerResult = Omit<ReturnType<typeof usePlayer>, "state"> & {
   state: ReturnType<typeof usePlayer>["state"] & ReturnType<typeof usePlayerPosition>;
@@ -232,8 +226,7 @@ function videoEl(): HTMLVideoElement {
 
 function setReady(video: HTMLVideoElement, readyState: number) {
   Object.defineProperty(video, "readyState", { value: readyState, configurable: true });
-  // jsdom clamps currentTime writes to the duration — give the element a real
-  // one so drift seeks land (same trick as the solo media-state helper).
+  // jsdom clamps currentTime writes to the duration — give it a real one so drift seeks land.
   Object.defineProperty(video, "duration", { value: 2_590, configurable: true });
 }
 
@@ -253,17 +246,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/* ------------------------------------------------------------------ */
-/*  Tests */
-/* ------------------------------------------------------------------ */
 
 describe("player party mode", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-    // A test that holds a specific session's manifest open replaces the
-    // default; every other test expects the ready manifest.
+    // Tests that hold a manifest open override this; the default expects ready.
     vi.mocked(waitForManifestReady).mockImplementation(async () => true);
     vi.stubGlobal(
       "fetch",
@@ -288,15 +277,12 @@ describe("player party mode", () => {
 
   it("drops party mode when ?party= belongs to a DIFFERENT item — never attaches to its session", async () => {
     const api = setupApi();
-    // The party detail proves the room is for another item (stale share,
-    // forged URL) — the guard must not play that item's stream here.
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(partyDetail({ item_id: "item-OTHER", item_title: "Some Other Movie" })),
     );
     const { resultRef } = renderPartyPlayer("party-1");
 
     await waitFor(() => expect(resultRef.current?.party).toBeNull());
-    // No SSE for the mismatched room and no attach to its shared session.
     expect(FakeEventSource.instances).toHaveLength(0);
     expect(hlsMockRef.current?.loadSource).toBeUndefined();
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
@@ -308,8 +294,7 @@ describe("player party mode", () => {
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
 
     const video = videoEl();
-    // The room is playing AND this member's element is genuinely playing — a
-    // toggle means PAUSE (a control intent).
+    // Room playing and element playing → a toggle is a PAUSE control intent.
     fireEvent.play(video);
     await waitFor(() => expect(resultRef.current?.state.playing).toBe(true));
 
@@ -317,12 +302,10 @@ describe("player party mode", () => {
     await vi.waitFor(() =>
       expect(api("party.parties.control.post")).toHaveBeenCalledWith("party-1", { action: "pause" }),
     );
-    // The intent left the element alone (the transport broadcast applies the
-    // pause) — the click only routed the control POST.
+    // The intent leaves the element alone; the broadcast transport applies the pause.
     expect(HTMLMediaElement.prototype.pause).not.toHaveBeenCalled();
-    expect(resultRef.current?.state.playing).toBe(true); // element untouched
+    expect(resultRef.current?.state.playing).toBe(true);
 
-    // Seek intents route out too (skip pills / scrub use the same layer).
     act(() => {
       resultRef.current?.actions.seek(600);
     });
@@ -336,9 +319,8 @@ describe("player party mode", () => {
     const { resultRef } = renderPartyPlayer("party-1");
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
 
-    // Autoplay-blocked live join: the transport says playing while the
-    // element is genuinely paused — the click means "start my playback", and
-    // must NOT send a room-wide pause.
+    // Autoplay-blocked live join: transport says playing while the element is genuinely
+    // paused, so the click means "start my playback" and must NOT send a room-wide pause.
     expect(resultRef.current?.state.playing).toBe(false);
     const playSpy = vi.mocked(HTMLMediaElement.prototype.play);
     playSpy.mockClear();
@@ -354,7 +336,6 @@ describe("player party mode", () => {
     const { resultRef } = renderPartyPlayer("party-1");
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
 
-    // The server pauses (paused_by Bob) — the element must pause.
     emit("party.transport", {
       transport: transport({
         playing: false,
@@ -365,7 +346,6 @@ describe("player party mode", () => {
     await vi.waitFor(() => expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled());
     await vi.waitFor(() => expect(resultRef.current?.party?.pausedBy?.display_name).toBe("Bob"));
 
-    // Resume via the intercepted togglePlay → play intent.
     act(() => {
       resultRef.current?.actions.togglePlay();
     });
@@ -375,11 +355,9 @@ describe("player party mode", () => {
   });
 
   it("publishes the party position at once on a live join of a paused room (scrubber not 00:00)", async () => {
-    // A paused room is heartbeat-silent — a joiner never gets a later
-    // transport, and no timeupdate fires while the element sits paused. The
-    // position state must be seeded from the join's own transport, or the
-    // scrubber would stay at its initial 00:00 even though the frame is at
-    // the party position.
+    // A paused room is heartbeat-silent, and no timeupdate fires while the element sits
+    // paused, so the position must be seeded from the join's own transport or the scrubber
+    // stays at 00:00.
     const api = setupApi();
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(
@@ -396,14 +374,13 @@ describe("player party mode", () => {
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
 
     expect(resultRef.current?.position).toBe(42);
-    expect(resultRef.current?.sessionStart).toBe(0); // the window started at 0
+    expect(resultRef.current?.sessionStart).toBe(0);
   });
 
   it("shows the click target on the scrubber during a party seek (no revert while the element lands)", async () => {
-    // : a far seek re-mints server-side, so the authoritative transport
-    // arrives only once the new window's first segment exists. The scrubber
-    // must sit at the click target during that window (solo re-anchors
-    // instantly) instead of reverting to the old playhead, then jumping.
+    // A far seek re-mints server-side, so the authoritative transport arrives only once
+    // the new window's first segment exists; the scrubber must sit at the click target
+    // until then instead of reverting and jumping.
     const api = setupApi();
     const { resultRef } = renderPartyPlayer("party-1");
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
@@ -415,18 +392,15 @@ describe("player party mode", () => {
     await vi.waitFor(() =>
       expect(api("party.parties.control.post")).toHaveBeenCalledWith("party-1", { action: "seek", position: 600 }),
     );
-    // The scrubber is already at the click target (optimistic).
     expect(resultRef.current?.position).toBe(600);
 
-    // The old playhead's timeupdate must not drag the thumb back while the
-    // element has not landed at the target.
+    // The old playhead's timeupdate must not drag the thumb back while the element has not landed.
     act(() => {
       video.currentTime = 42;
       fireEvent.timeUpdate(video);
     });
     expect(resultRef.current?.position).toBe(600);
 
-    // Once the element reaches the target, live tracking resumes.
     act(() => {
       video.currentTime = 600;
       fireEvent.timeUpdate(video);
@@ -454,23 +428,19 @@ describe("player party mode", () => {
     // Big jump (server seek to 600) — beyond tolerance, snap to the anchor.
     emit("party.transport", { transport: transport({ position_seconds: 600 }) });
     await vi.waitFor(() => expect(video.currentTime).toBe(600));
-    // The reducer position follows via the element's timeupdate event (jsdom
-    // doesn't fire it for currentTime writes — drive it like the solo tests).
+    // jsdom doesn't fire timeupdate for currentTime writes — drive it manually.
     fireEvent(video, new Event("timeupdate"));
     await vi.waitFor(() => expect(resultRef.current?.state.position).toBe(600));
   });
 
   it("caps a near-end seek so the shared re-mint keeps an end runway", async () => {
-    // : solo far-seeks cap re-anchor targets at `end − 1 s`
-    // (HLS_END_RUNWAY_S) so the tail transcode has content to encode; the
-    // party seek must send the same capped target — a re-mint anchored in the
-    // final second produces no segments and stalls the whole room at loading.
+    // Solo far-seeks cap re-anchor targets at `end − 1 s` (HLS_END_RUNWAY_S) so the tail
+    // has content to encode; a party seek must send the same capped target, since a re-mint
+    // anchored in the final second produces no segments and stalls the room at loading.
     const api = setupApi();
     const { resultRef } = renderPartyPlayer("party-1");
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
 
-    // The fixture's probed duration is 2590 s — seeking to the very end sends
-    // 2589 (end − 1), never 2590.
     act(() => {
       resultRef.current?.actions.seek(2_590);
     });
@@ -488,8 +458,8 @@ describe("player party mode", () => {
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalledWith("/api/v1/hls/party-sess/master.m3u8"));
     expect(resultRef.current?.sessionStart).toBe(0);
 
-    // Far seek by anyone → the server re-mints at 120 and broadcasts the new
-    // session. The player must re-anchor: new master URL + window start 120.
+    // Far seek by anyone → the server re-mints at 120 and broadcasts the new session;
+    // the player must re-anchor on the new master URL and window start.
     emit("party.transport", {
       transport: transport({
         position_seconds: 120,
@@ -534,17 +504,14 @@ describe("player party mode", () => {
     });
     expect(api("party.parties.leave.post")).toHaveBeenCalledWith("party-1");
 
-    // Unmounting the player page (leave/close path) must not DELETE the party
-    // session — the room's departure signal is the SSE close, server-side.
+    // Unmounting the player page must not DELETE the party session — the SSE close is the departure signal.
     unmount();
     expect(api("streaming.hls.deleteById.delete")).not.toHaveBeenCalled();
   });
 
   it("counts only CONNECTED seats as watching — a member not in the player is not presence", async () => {
-    // : presence means watching. Bob left the player (his seat is no
-    // longer armed by a room SSE — it is Away within its grace), so the
-    // caller's presence stack must show Alice alone, never a phantom "2
-    // watching" (the stale-count complaint).
+    // Presence means watching: Bob's seat is not armed by a room SSE (Away in its
+    // grace), so the presence stack must not show a phantom "2 watching".
     const api = setupApi();
     api("party.parties.getById.get").mockResolvedValue(
       apiOk(
@@ -567,20 +534,14 @@ describe("player party mode", () => {
   });
 
   it("shows the pause card while THIS member is still loading a re-minted window (no spinner over a paused room)", async () => {
-    //  round-8: a paused room is ROOM state. One member mid re-anchor
-    // (buffering the new window's first frame) used to stare at the loading
-    // spinner while the other saw "X paused — Resume together" — the pause
-    // card was gated behind the local player's ready state. A paused room
-    // cannot make progress until someone resumes, so the card must be the
-    // foreground for the still-loading member too.
+    // A paused room is ROOM state, so its card must stay in the foreground even for a
+    // member still loading a re-minted window; gating it on local readiness would hide it behind the spinner.
     setupApi();
     renderPartyPlayer("party-1");
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalledWith("/api/v1/hls/party-sess/master.m3u8"));
 
-    // A far seek re-mints (new session id). Hold the NEW session's manifest
-    // open (keyed by id — mount effects may poll once more, so a bare
-    // mockReturnValueOnce could be consumed early) so this member stays in
-    // the attaching/preparing state.
+    // Hold the NEW session's manifest open, keyed by id: mount effects may poll once
+    // more, so a bare mockReturnValueOnce could be consumed early.
     const firstInstance = hlsMockRef.current;
     vi.mocked(waitForManifestReady).mockImplementation(async (sessionId: string) =>
       sessionId === "party-sess-2" ? new Promise<boolean>(() => {}) : true,
@@ -593,24 +554,22 @@ describe("player party mode", () => {
         session: { session_id: "party-sess-2", session_start_seconds: 120, tier_names: ["1080p"] },
       }),
     });
-    // The swap tore the old window down (its hls.js instance is destroyed)…
+    // The swap tore the old window down…
     await vi.waitFor(() => expect(firstInstance?.destroy).toHaveBeenCalled());
-    // …and no replacement instance exists yet — the new window is still held
-    // in its manifest wait, so the element reports waiting (buffering).
+    // …and no replacement exists yet — the new window is held in its manifest wait,
+    // so the element reports waiting (buffering).
     expect(hlsMockRef.current).toBe(firstInstance);
     fireEvent(videoEl(), new Event("waiting"));
 
-    // The room is paused: the card is the foreground even mid-load…
+    // The room is paused: the card is the foreground even mid-load.
     expect(screen.getByText(strings.party.pausedBy("Bob"))).toBeInTheDocument();
-    // …never the "starting stream" spinner that used to bury it.
+    // …never the "starting stream" spinner (the regression this pins).
     expect(screen.queryByText(strings.player.startingStream)).not.toBeInTheDocument();
   });
 
   it("never offers up-next in party mode — the fetch is disabled and the card never shows at media end", async () => {
-    // : a party is single-item with no queue. A member whose media
-    // ends must NOT be offered a solo advance to the next episode (which
-    // would drop the shared room behind their back); the next-up query is
-    // disabled and the media end stays in the normal ended state.
+    // A party is single-item with no queue, so a member whose media ends must NOT be
+    // offered a solo advance to the next episode; the next-up query stays disabled.
     const api = setupApi();
     api("playback.items.next_up.get").mockResolvedValue(apiOk(mockItem({ id: "item-2", title: "Next Episode" })));
     renderPartyPlayer("party-1");
@@ -623,8 +582,8 @@ describe("player party mode", () => {
   });
 
   it("the top-bar close (X) opens the confirm, POSTs the leave, and lands on the item page", async () => {
-    // X routes through the dialog, and the exit target is the item page —
-    // never the lobby, which the last leaver tears down (404).
+    // X routes through the dialog; the exit target is the item page — never the lobby,
+    // which the last leaver tears down (404).
     const api = setupApi();
     renderPartyPlayer("party-1");
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
@@ -640,9 +599,8 @@ describe("player party mode", () => {
   });
 
   it("leaves only through the confirm dialog — the departure POST waits for its Leave button", async () => {
-    // : leaving a party is a deliberately confirmed action. Requesting
-    // a leave (chrome Back/Close, mini close) opens the dialog; the POST
-    // fires only on its Leave button, and the continuation runs afterwards.
+    // Leaving a party is deliberately confirmed: the request opens the dialog, and the
+    // POST (plus the continuation) fires only on its Leave button.
     const api = setupApi();
     const { resultRef } = renderPartyPlayer("party-1");
     await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
@@ -691,8 +649,7 @@ describe("player party mode", () => {
     });
     expect(resultRef.current?.state.isMini).toBe(true);
 
-    // The mini close stops watching — in a party that is a leave, so the
-    // close is gated on the same confirm before the room is dropped.
+    // The mini close stops watching — in a party that is a leave, so it is gated on the same confirm.
     fireEvent.click(screen.getByRole("button", { name: strings.player.miniClose }));
     await screen.findByText(strings.party.leaveConfirmTitle);
     expect(api("party.parties.leave.post")).not.toHaveBeenCalled();
@@ -701,7 +658,6 @@ describe("player party mode", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.common.cancel }));
     await vi.waitFor(() => expect(screen.queryByText(strings.party.leaveConfirmTitle)).not.toBeInTheDocument());
     expect(api("party.parties.leave.post")).not.toHaveBeenCalled();
-    // Still in the mini player — nothing was closed.
     expect(resultRef.current?.state.isMini).toBe(true);
     expect(document.querySelector('[data-testid="player-stage"]')).not.toBeNull();
   });

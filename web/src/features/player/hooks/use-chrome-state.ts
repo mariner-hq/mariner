@@ -3,13 +3,9 @@ import { useCallback, useEffect, useState } from "react";
 import type { SettingsTab } from "@/features/player/hooks/use-player";
 
 /**
- * Player chrome state: the settings/chat drawers, the next-up card,
- * autoplay-next and the idle auto-hide timer. Split out of the provider
- *  so the provider owns the playback lifecycle, not the overlay UI.
- *
- * Autoplay-next is profile-backed: the provider passes the preference value
- * and a write callback; without them the hook falls back to local state (the
- * local-state fallback the unit test pins).
+ * Player overlay state: drawers, next-up, autoplay-next and the idle auto-hide
+ * timer. Autoplay-next is profile-backed when the provider passes a value and
+ * writer, otherwise local state.
  */
 export interface ChromeStateOptions {
   autoplayNext?: boolean;
@@ -34,7 +30,7 @@ export function useChromeState(options: ChromeStateOptions = {}) {
     [onAutoplayNextChange],
   );
 
-  /* Chrome auto-hide after 2.5s idle (design 07 main controls). */
+  /* Chrome auto-hides after 2.5s idle. */
   const poke = useCallback(() => setIdle(false), []);
   useEffect(() => {
     if (idle) return;
@@ -42,10 +38,9 @@ export function useChromeState(options: ChromeStateOptions = {}) {
     return () => clearTimeout(timeout);
   }, [idle]);
 
-  /* Chrome toggles — stable no-arg wrappers so memoized children can pass
-     them without recreating closures on every render. The drawers are
-     mutually exclusive: one right-side drawer at a time (both push the stage
-     with the same `right-80` rule). */
+  /* Stable no-arg wrappers so memoized children can pass them without
+     recreating closures. The drawers are mutually exclusive: one right-side
+     drawer at a time (both push the stage with the same `right-80` rule). */
   const openSettings = useCallback(() => {
     setChatOpen(false);
     setSettingsTab("quality");

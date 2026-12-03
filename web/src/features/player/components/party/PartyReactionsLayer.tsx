@@ -6,35 +6,20 @@ import {
   PARTY_REACTION_VISIBLE_MS,
 } from "@/features/party/lib/party-constants";
 
-/**
- * The Google-Meet-style fly-over reaction layer (party player stage): when a
- * room member sends a reaction, its emoji briefly floats over the picture —
- * bottom-center, pointer-transparent, no sound, no layout shift — then fades.
- *
- * The reaction ALSO lands as a chat line ("Noura reacted ❤️"): this layer is
- * the garnish, the feed is the record (accessible, persisted in the ring,
- * backfilled). Only reactions that arrive AFTER this component mounts animate
- * — pre-existing history is seeded silent, so a mid-room mount never replays
- * the room's backlog. `prefers-reduced-motion` disables the layer entirely
- * (the chat line still carries the reaction).
- */
+/** Meet-style fly-over for party reactions; the chat line is the record, this is garnish.
+ *  Only reactions arriving after mount animate, so a mid-room mount never replays the backlog. */
 export function PartyReactionsLayer({ partyId }: { partyId: string }) {
   const { messages } = usePartyChat(partyId);
   const [reactions, setReactions] = useState<{ id: number; emoji: string }[]>([]);
   const [animate, setAnimate] = useState(true);
-  // Only messages strictly NEWER than the last seen id spawn — seeded to the
-  // newest message present at MOUNT so history never replays (and the first
-  // reaction after an empty mount still animates).
+  // Only messages strictly NEWER than the last seen id spawn — seeded to the newest
+  // message at MOUNT so history never replays (and the first reaction after an empty mount still animates).
   const lastSeenRef = useRef(-1);
-  // Pending expiry timers keyed by nothing — a fired timer removes itself, so
-  // the set only ever holds live timers (gauntlet N6: a long watch session
-  // must not grow an array of stale handles).
+  // Pending expiry timers; a fired timer removes itself, so a long watch session never accrues stale handles.
   const timersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
 
-  // Per-room snapshot: on mount AND whenever the room changes (a same-
-  // instance party switch re-keys the hooks without remounting), absorb the
-  // current history — only reactions that arrive from then on animate, so a
-  // switch never replays the new room's backlog. Declared before the spawn
+  // Per-room snapshot: on mount AND on room change (a same-instance party switch re-keys
+  // the hooks without remounting) absorb the current history. Declared before the spawn
   // effect so both run in the same commit with the seed already applied.
   const partyIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -62,8 +47,8 @@ export function PartyReactionsLayer({ partyId }: { partyId: string }) {
     const spawned = fresh.map((m) => ({ id: m.id, emoji: m.body }));
     const spawnedIds = new Set(spawned.map((s) => s.id));
     setReactions((current) => [...current, ...spawned].slice(-PARTY_REACTION_MAX_VISIBLE));
-    // Each batch expires on its own timer (a burst keeps every item the same
-    // lifetime; a cap drops the oldest visually — the chat lines remain).
+    // Each batch expires on its own timer (a burst keeps every item the same lifetime;
+    // the cap drops the oldest visually — the chat lines remain).
     const timer = setTimeout(() => {
       timersRef.current.delete(timer);
       setReactions((current) => current.filter((r) => !spawnedIds.has(r.id)));
@@ -71,7 +56,6 @@ export function PartyReactionsLayer({ partyId }: { partyId: string }) {
     timersRef.current.add(timer);
   }, [messages]);
 
-  // Clear pending expiry timers on unmount (the room/player is gone).
   useEffect(() => {
     const timers = timersRef.current;
     return () => {

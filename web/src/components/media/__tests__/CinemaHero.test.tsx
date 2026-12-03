@@ -21,8 +21,7 @@ const show: CinemaHeroSlide = {
   playable: false,
 };
 
-/** CinemaHero mounts item-level favorite hearts, which read the query cache —
- *  every render needs a query client (mutation calls aren't fired here). */
+/** The favorite hearts read the query cache, so every render needs a client. */
 function renderHero(slides: CinemaHeroSlide[], overrides: Partial<Parameters<typeof CinemaHero>[0]> = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -54,7 +53,6 @@ describe("CinemaHero", () => {
     expect(screen.getByRole("heading", { name: "Wilada Min Alkhawra" })).toBeInTheDocument();
     expect(screen.getByText("Drama")).toBeInTheDocument();
     expect(screen.getByText("2025 · PG")).toBeInTheDocument();
-    // Playable slides carry the quick-favorite heart.
     expect(screen.getByRole("button", { name: strings.itemActions.addFavorite })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: strings.itemActions.play }));
@@ -82,11 +80,9 @@ describe("CinemaHero", () => {
   it("navigates between slides with the chevron and the dots", () => {
     renderHero([playable, show]);
 
-    // The next chevron cycles to the second slide.
     fireEvent.click(screen.getByRole("button", { name: strings.home.heroNext }));
     expect(screen.getByRole("heading", { name: "A Whole Show" })).toBeInTheDocument();
 
-    // Dots navigate directly and mark the active slide.
     fireEvent.click(screen.getByRole("button", { name: strings.home.heroSlide(1) }));
     expect(screen.getByRole("heading", { name: "Wilada Min Alkhawra" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.home.heroSlide(1) })).toHaveAttribute("aria-current", "true");
@@ -104,13 +100,12 @@ describe("CinemaHero", () => {
     renderHero([playable, show]);
     expect(screen.getByRole("heading", { name: "Wilada Min Alkhawra" })).toBeInTheDocument();
 
-    // 10s later the spotlight has moved on…
     act(() => {
       vi.advanceTimersByTime(10_000);
     });
     expect(screen.getByRole("heading", { name: "A Whole Show" })).toBeInTheDocument();
 
-    // …and another 10s wraps back to the first slide (endless loop).
+    // Another 10s wraps back to the first slide (endless loop).
     act(() => {
       vi.advanceTimersByTime(10_000);
     });
@@ -137,8 +132,7 @@ describe("CinemaHero", () => {
     const art = [...container.querySelectorAll("img")].find((img) => !img.className.includes("blur"));
     if (!art) throw new Error("expected the slide artwork <img>");
 
-    // A 2:3 poster (400×600) must fill the panel with the WHOLE image
-    // visible — stretched (`object-fill`), never zoom-cropped.
+    // A 2:3 poster must fill the panel whole — stretched, never zoom-cropped.
     fireImageLoad(art, 400, 600);
 
     expect(art.className).toContain("object-fill");
@@ -150,8 +144,8 @@ describe("CinemaHero", () => {
     const art = [...container.querySelectorAll("img")].find((img) => !img.className.includes("blur"));
     if (!art) throw new Error("expected the slide artwork <img>");
 
-    // A 16:9 backdrop (1600×900) fills the panel as before — no blur fill;
-    // a wider-than-16:9 backdrop would otherwise be cover-zoomed.
+    // A 16:9 backdrop fills the panel without blur; a wider one would be
+    // cover-zoomed.
     fireImageLoad(art, 1600, 900);
 
     expect(art.className).toContain("object-fill");
@@ -159,9 +153,8 @@ describe("CinemaHero", () => {
   });
 });
 
-/** jsdom never loads real images, so `naturalWidth`/`naturalHeight` stay 0 —
- *  stub them on the element before firing the load event the browser would
- *  fire once the file decodes. */
+/** jsdom never loads images, so `naturalWidth`/`naturalHeight` stay 0 — stub
+ *  them before firing the load event a real decode would fire. */
 function fireImageLoad(img: HTMLImageElement, width: number, height: number) {
   Object.defineProperty(img, "naturalWidth", { value: width, configurable: true });
   Object.defineProperty(img, "naturalHeight", { value: height, configurable: true });

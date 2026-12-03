@@ -9,7 +9,6 @@ import type { TrickplayManifest } from "@/features/player/lib/trickplay";
 
 export interface PlayerControlsProps {
   playing: boolean;
-  /** Trickplay manifest for seek-preview thumbnails (null hides them). */
   trickplay: TrickplayManifest | null;
   volume: number;
   muted: boolean;
@@ -20,7 +19,7 @@ export interface PlayerControlsProps {
   onToggleMute: () => void;
   onOpenSettings: () => void;
   onOpenSubtitles: () => void;
-  /** PiP minimizes the whole player — the button renders only once wired. */
+  /** PiP minimizes the whole player; the button renders only once wired. */
   onTogglePip?: () => void;
   onToggleFullscreen: () => void;
   onReplay: () => void;
@@ -28,13 +27,13 @@ export interface PlayerControlsProps {
   className?: string;
 }
 
-/** How long the volume popup stays open after the pointer leaves it, so the
- *  mouse can cross the gap to the slider without the popup vanishing. */
+/** Grace period after the pointer leaves the volume popup so the mouse can
+ *  cross the gap to the slider without it vanishing. */
 const VOLUME_HOVER_GRACE_MS = 350;
 
-/** Bottom player control bar — seek + transport + settings (07 main controls).
- *  Reads position/duration/buffered from the high-frequency telemetry context
- *  so the seek bar updates at 4 Hz without re-rendering the chrome above it. */
+/** Bottom player control bar; reads position/duration/buffered from the
+ *  telemetry context so the seek bar updates at 4 Hz without re-rendering the
+ *  chrome above it. */
 export const PlayerControls = memo(function PlayerControls({
   playing,
   trickplay,
@@ -54,10 +53,9 @@ export const PlayerControls = memo(function PlayerControls({
   className,
 }: PlayerControlsProps) {
   const { position, buffered, duration, sessionStart, seekingDisabled } = usePlayerPosition();
-  // Hover-intent for the volume popup: opening is instant, closing waits a
-  // grace period (cancelled on re-entry) so the pointer can travel from the
-  // icon to the slider. Keyboard focus opens it too (the input stays in the
-  // tab order).
+  // Hover-intent: open instantly, close after a grace period (cancelled on
+  // re-entry) so the pointer can travel from the icon to the slider; keyboard
+  // focus opens it too.
   const [volumeOpen, setVolumeOpen] = useState(false);
   const volumeCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const openVolume = useCallback(() => {
@@ -117,9 +115,6 @@ export const PlayerControls = memo(function PlayerControls({
             <RotateCw className="h-5 w-5" />
           </button>
 
-          {/* Volume — a vertical popup slider (hover/focus to open) with a
-              hover grace period, so the mouse can cross the gap to the track
-              without the popup vanishing. Min at the bottom, louder upward. */}
           <div
             className="relative"
             onMouseEnter={openVolume}
@@ -135,12 +130,9 @@ export const PlayerControls = memo(function PlayerControls({
             >
               {muted || volume === 0 ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
             </button>
-            {/* Popup — gated by opacity + pointer-events (not display) so the
-                slider stays mounted, but inert + aria-hidden while closed: an
-                invisible control must not be reachable by keyboard or announced
-                by screen readers. Keyboard users open it by tabbing to the mute
-                button (onFocus opens the popup), then one more Tab lands on the
-                now-visible slider. */}
+            {/* Opacity + pointer-events keep the slider mounted but inert and
+                aria-hidden while closed, so keyboard/AT cannot reach it; focus
+                opens it, then one more Tab lands on the slider. */}
             <div
               inert={!volumeOpen}
               aria-hidden={volumeOpen ? undefined : true}

@@ -101,7 +101,6 @@ describe("useEpisodeArt", () => {
 
     const { result } = renderHookWithProvider(() => useEpisodeArt({ poster_url: null, season_id: "s1" }));
 
-    // The show has a poster but no backdrop — the backdrop falls back to it.
     await waitFor(() => expect(result.current.backdrop).toBe("https://show-poster.jpg"));
     expect(result.current.poster).toBe("https://show-poster.jpg");
   });
@@ -117,7 +116,7 @@ describe("useEpisodeArt", () => {
 
   it("never fetches for server-resolved home payloads — missing art is final", () => {
     // /home resolves the episode → season → show chain server-side and marks
-    // the item; an art-less episode here means nothing exists up the chain.
+    // the item, so an art-less episode here means nothing exists up the chain.
     const { result } = renderHookWithProvider(() =>
       useEpisodeArt({ poster_url: null, backdrop_url: null, season_id: "s1", art_chain_resolved: true }),
     );
@@ -141,7 +140,6 @@ describe("useEpisodeArt", () => {
     );
 
     expect(result.current.poster).toBe("/api/v1/shows/show-1/images/poster");
-    // : the backdrop mirrors the resolved poster as its last resort.
     expect(result.current.backdrop).toBe("/api/v1/shows/show-1/images/poster");
     expect(seasonGet).not.toHaveBeenCalled();
     expect(showGet).not.toHaveBeenCalled();

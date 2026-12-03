@@ -9,7 +9,6 @@ const defaults: DetectedFolderResponse = {
   item_count: 3,
 };
 
-/** Build a DetectedFolderResponse with sensible defaults. */
 export function makeDetectedFolder(
   overrides: Partial<DetectedFolderResponse> = {},
 ): DetectedFolderResponse {

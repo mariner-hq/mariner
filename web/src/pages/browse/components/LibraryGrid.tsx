@@ -23,17 +23,14 @@ export interface LibraryGridProps {
   view: ViewMode;
   progressMap?: Record<string, number>;
   onSelect: (entry: LibraryEntry) => void;
-  /** Hover play affordance — shows open their detail page instead. */
+  /** Hover play affordance; shows open their detail page instead. */
   onPlay?: (item: ItemResponse) => void;
   onFavorite?: (item: ItemResponse) => void;
-  /** Overflow-menu content — movies and shows both get one (e.g. add to
-   *  collection); the caller decides what the entry kind may do. */
+  /** Overflow-menu content for both movies and shows; the caller decides what each kind may do. */
   menuContent?: (entry: LibraryEntry) => ReactNode;
-  /** Per-entry meta line override (e.g. a person's role on their credits
-   *  page). Defaults to the entry's derived meta line (episode count). */
+  /** Per-entry meta line override (e.g. a person's role on a credits page). */
   metaForEntry?: (entry: LibraryEntry) => string | undefined;
-  /** A corner action rendered over each card in grid view (e.g. the
-   *  collection grid's remove button). Omitted in list view. */
+  /** Corner action rendered over each card in grid view; omitted in list view. */
   overlayAction?: (entry: LibraryEntry) => ReactNode;
   /** Empty-state CTA — the page owns what it does (e.g. start a scan). */
   emptyAction?: ReactNode;

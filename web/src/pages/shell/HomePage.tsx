@@ -23,11 +23,9 @@ type ItemResponse = components["schemas"]["ItemResponse"];
 /** Hero carousel depth — the server already caps featured, this guards. */
 const HERO_SLIDES = 6;
 
-/** Home favorites rail cap — the top of the user's list, not the full grid. */
 const FAVORITES_ROW_LIMIT = 12;
 
-/** Hero meta line — year · rating; runtime only for playable items (TV
- *  shows carry no runtime). */
+/** Hero meta line: year · rating, plus runtime for movies/music (TV shows carry none). */
 function heroMeta(entry: LibraryItemResponse): string {
   if (isTvEntry(entry)) {
     const show = entry.show;
@@ -42,10 +40,8 @@ function heroMeta(entry: LibraryItemResponse): string {
     .join(" · ");
 }
 
-/** Map the featured entries onto cinema-hero slides. Whole TV shows surface as
- *  the show (not an episode) and are not directly playable; movie/music
- *  entries unwrap to the playable item. The server guarantees poster +
- *  backdrop art for every featured entry, so the backdrop is the art. */
+/** Map featured entries to hero slides: whole shows surface as the show and are
+ *  not playable, movie/music entries unwrap to the playable item. */
 function buildHeroSlides(entries: LibraryItemResponse[]): CinemaHeroSlide[] {
   return entries.slice(0, HERO_SLIDES).map((entry) => {
     if (isTvEntry(entry)) {
@@ -68,14 +64,13 @@ function buildHeroSlides(entries: LibraryItemResponse[]): CinemaHeroSlide[] {
       overview: item.overview ?? null,
       artUrl: item.backdrop_url ?? item.poster_url,
       playable: true,
-      // The hero's quick-favorite heart (item-level; shows aren't favoritable).
       favorited: item.favorited,
     };
   });
 }
 
-/** Watched-fraction map for the continue-watching row, derived from the feed
- *  rows' own saved positions (no cache indirection, no extra request). */
+/** Watched-fraction map for continue-watching, from the feed rows' saved
+ *  positions — no extra request. */
 function progressFrom(rows: ItemResponse[]): Record<string, number> {
   const map: Record<string, number> = {};
   for (const item of rows) {
@@ -88,8 +83,7 @@ function progressFrom(rows: ItemResponse[]): Record<string, number> {
   return map;
 }
 
-/** Context-label map for the up-next row, derived from the feed's own payload
- *  (no extra request); unlabelled items keep their usual meta line. */
+/** Context-label map for up-next from the feed payload — no extra request. */
 function contextsFrom(rows: ItemResponse[]): Record<string, string> {
   const map: Record<string, string> = {};
   for (const item of rows) {
@@ -101,17 +95,15 @@ function contextsFrom(rows: ItemResponse[]): Record<string, string> {
 
 export function HomePage() {
   const { data: user } = useCurrentUser();
-  // The whole home page is one request: the server decides what is
-  // presentable per section (see GET /api/v1/home). `?? []` guards are the
-  // swap insurance so no section crashes on undefined data.
+  // The whole home page is one request; the `?? []` guards stop a section from
+  // crashing on undefined data.
   const feed = useHomeFeed();
   const navigate = useNavigate();
   const theme = useTheme();
   const heroMode = theme?.layout.hero ?? "cinema";
 
-  // Deriving these lists behind memos keeps the section memos below stable
-  // (a bare `feed.data?.featured ?? []` inline would be a fresh array every
-  // render and defeat useMemo).
+  // Deriving these lists behind memos keeps the section memos below stable: an
+  // inline `feed.data?.featured ?? []` would be a fresh array every render.
   const feedData = feed.data;
   const featured = useMemo(() => feedData?.featured ?? [], [feedData]);
   const continueWatching = useMemo(() => feedData?.continue_watching ?? [], [feedData]);
@@ -122,8 +114,7 @@ export function HomePage() {
   const totalItems = libraries.reduce((n, library) => n + library.item_count, 0);
 
   const heroSlides = useMemo(() => buildHeroSlides(featured), [featured]);
-  // The ambient backdrop echoes the hero's art by default — card hovers take
-  // over from there.
+  // The ambient backdrop echoes the hero art until a card hover takes over.
   const defaultWash = heroSlides.find((slide) => slide.artUrl)?.artUrl ?? null;
   usePosterDefault(defaultWash);
   const progress = useMemo(() => progressFrom(continueWatching), [continueWatching]);
@@ -133,15 +124,14 @@ export function HomePage() {
     void navigate({ to: "/item/$id", params: { id } });
   }
 
-  /** Route a browse entry by kind: whole shows → /show/$id, items → /item/$id. */
   function goToEntry(id: string, isShow: boolean) {
     void navigate({ to: isShow ? "/show/$id" : "/item/$id", params: { id } });
   }
 
   function goToPlayer(id: string) {
-    // The continue-watching row already carries the saved position — hand it
-    // to the player so the resume dialog opens with the RIGHT position instead
-    // of depending on a second round-trip that can disagree with the list.
+    // The continue-watching row already carries the saved position, so hand it to
+    // the player: the resume dialog opens at the right spot without a second
+    // round-trip that could disagree with the list.
     const row = continueWatching.find((item) => item.id === id);
     if (row?.position_seconds != null && row.position_seconds > 0) {
       setPlaybackLaunch(id, row.position_seconds, row.duration_seconds ?? 0);
@@ -149,13 +139,11 @@ export function HomePage() {
     void navigate({ to: "/player/$id", params: { id } });
   }
 
-  // The empty state must only appear once the feed resolved — while loading
-  // (or on a failed fetch) the role-aware CTA would flash on a server that
-  // already has content (or a flaky network).
+  // Wait for the feed before showing the empty state, or the role-aware CTA
+  // would flash on a server that already has content.
   if (feed.isLoading) {
     return (
       <div className="space-y-12 py-4">
-        {/* Hero slab skeleton, then one poster rail. */}
         <div className="hero-stage animate-pulse rounded-2xl bg-surface-container-high" />
         <div className="space-y-4">
           <div className="h-4 w-56 animate-pulse rounded bg-surface-container-high" />
@@ -192,9 +180,8 @@ export function HomePage() {
     libraryRows.length === 0;
 
   if (libraries.length === 0 || totalItems === 0 || nothingToShow) {
-    // Role-aware empty state. Two distinct cases:
-    //   (a) No libraries at all → admin can create the first.
-    //   (b) Libraries exist but have no items yet → scan them (or wait).
+    // Two empty cases: no libraries at all (an admin can create the first), or
+    // libraries with no items yet (scan them, or wait).
     const isAdmin = user?.is_admin === true;
     const hasLibraries = libraries.length > 0;
     return (
@@ -259,8 +246,8 @@ export function HomePage() {
         />
       )}
 
-      {/* Up next — the server owns the sequence walk and omits shows the row
-          would duplicate from continue watching; empty renders no section. */}
+      {/* Up next — the server owns the sequence walk and omits shows already in
+          continue watching; empty renders no section. */}
       {upNext.length > 0 && (
         <MediaRow
           variant="wide"
@@ -283,8 +270,7 @@ export function HomePage() {
         />
       )}
 
-      {/* One "recently added" row per library — each library titles its own
-          row (the server returns every library, never a merged first-three). */}
+      {/* One "recently added" row per library, each titled by its own library. */}
       {libraryRows.map((row) => (
         <MediaRow
           key={row.library.id}

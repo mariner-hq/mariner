@@ -137,8 +137,7 @@ describe("HomePage onboarding tour", () => {
   });
 
   it("shows the tour on an empty library (self-contained walkthrough)", async () => {
-    // No libraries at all: HomePage renders the empty state, and the mock-UI
-    // tour still runs because it no longer depends on live content.
+    // No libraries at all: the empty state renders and the tour still runs anyway.
     homeGetMock.mockResolvedValue(
       apiOk({ libraries: [], featured: [], continue_watching: [], favorites: [], recently_added: [] }),
     );

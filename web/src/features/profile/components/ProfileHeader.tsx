@@ -9,7 +9,6 @@ export interface ProfileHeaderProps {
   avatarKey: string | null;
 }
 
-/** The profile page masthead: avatar, viewer name, and persona badge. */
 export function ProfileHeader({ displayName, kind, avatarKey }: ProfileHeaderProps) {
   return (
     <header className="flex items-center gap-4">

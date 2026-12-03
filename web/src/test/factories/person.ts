@@ -10,7 +10,6 @@ const defaults: PersonResponse = {
   updated_at: 0,
 };
 
-/** Build a PersonResponse with sensible defaults. Only override what differs. */
 export function makePerson(overrides: Partial<PersonResponse> = {}): PersonResponse {
   return { ...defaults, ...overrides };
 }

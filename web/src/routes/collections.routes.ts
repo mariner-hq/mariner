@@ -10,7 +10,6 @@ import { browseSearchDefaults, validateBrowseSearch } from "@/lib/browse-search"
 import { DEFAULT_SORT } from "@/lib/browse-model";
 import { COLLECTIONS_DEFAULT_SEARCH } from "@/pages/collections/collection-sort";
 
-// Collections & smart playlists (designs area 08).
 export const collectionsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/collections",
@@ -51,7 +50,7 @@ export const smartPlaylistDetailRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/smart-playlists/$id",
   // A playlist's saved rules and sorts define its listing, so the URL carries
-  // only the view override — never a sort/filter the page would ignore.
+  // only the view override.
   validateSearch: (search: Record<string, unknown>) => ({
     view: isViewMode(search.view) ? search.view : "grid",
   }),
@@ -59,8 +58,7 @@ export const smartPlaylistDetailRoute = createRoute({
   component: SmartPlaylistDetailPage,
 });
 
-// Edit reuses the builder; a static segment under `$id` cannot shadow the
-// detail route.
+// Edit reuses the builder; a static segment under `$id` cannot shadow it.
 export const smartPlaylistEditRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/smart-playlists/$id/edit",

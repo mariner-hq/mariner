@@ -39,7 +39,6 @@ import { apiOk } from "@/test/api";
 
 const mocks = createClientMocks(clientRef.current!);
 
-// The home page renders from one /home feed response.
 const homeGetMock = mocks("home.list.get");
 
 import { useCurrentUser } from "@/hooks/use-auth";
@@ -90,8 +89,8 @@ describe("AuthGuard", () => {
     homeGetMock.mockResolvedValue(
       apiOk({
         libraries: [library],
-        // Home's curated surfaces only show presentable content (metadata +
-        // art), so the fixture entry carries a poster + backdrop.
+        // Home's curated surfaces only show presentable content (metadata + art),
+        // so the fixture entry carries a poster + backdrop.
         featured: [
           makeMovieEntry({
             id: "i1",
@@ -109,7 +108,6 @@ describe("AuthGuard", () => {
 
     renderApp();
 
-    // Protected content rendered: the home hero (featured content) is up.
     expect(await screen.findByText(strings.home.featured)).toBeInTheDocument();
     expect((await screen.findAllByText("The Silent Void")).length).toBeGreaterThan(0);
   });
@@ -119,16 +117,14 @@ describe("AuthGuard", () => {
 
     const { router } = renderApp();
 
-    // The guard's redirect effect navigates to the login route. The plain
-    // login renders — no session-expired banner, because a missing session is
-    // also the normal logged-out baseline (only real mid-session 401s from the
-    // API middleware carry reason=expired).
+    // The guard's redirect effect navigates to the login route. The plain login renders — no
+    // session-expired banner, because a missing session is the normal logged-out baseline (only
+    // real mid-session 401s from the API middleware carry reason=expired).
     expect(await screen.findByRole("button", { name: "Sign In" })).toBeInTheDocument();
     expect(screen.queryByText(strings.auth.sessionExpired)).not.toBeInTheDocument();
 
-    // The redirect carries the original target so login can send the user
-    // back after signing in (P1.5) — this guard-side construction is covered
-    // here; the middleware-side variant lives in lib/api.test.ts.
+    // The redirect carries the original target so login can send the user back after signing in;
+    // the middleware-side variant lives in lib/api.test.ts.
     await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
     expect(router.state.location.searchStr).toContain("redirect=%2F");
   });

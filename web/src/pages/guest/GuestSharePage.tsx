@@ -77,7 +77,6 @@ export function GuestSharePage() {
     );
   }
 
-  // The invitation landing before showing the content.
   if (!entered) {
     return (
       <div className="maritime-gradient vignette relative flex min-h-screen flex-col overflow-hidden">
@@ -135,7 +134,6 @@ export function GuestSharePage() {
     );
   }
 
-  // A shared library.
   return (
     <GuestFrame token={token} title={data.library?.name ?? strings.guest.browseTitle}>
       <GuestLibraryGrid token={token} libraryId={null} />

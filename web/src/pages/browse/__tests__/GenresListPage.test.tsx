@@ -52,7 +52,6 @@ describe("GenresListPage", () => {
 
     expect(await screen.findByRole("heading", { name: strings.genresList.title })).toBeInTheDocument();
     expect(screen.getByText(strings.genresList.count(2))).toBeInTheDocument();
-    // Names are title-cased for display.
     expect(screen.getByText("Science Fiction")).toBeInTheDocument();
     expect(screen.getByText("Action")).toBeInTheDocument();
     expect(screen.getAllByText(strings.genresList.itemCount(5)).length).toBeGreaterThan(0);

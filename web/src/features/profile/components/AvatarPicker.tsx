@@ -4,9 +4,8 @@ import { strings } from "@/lib/strings";
 import { AVATAR_KEYS, avatarSrc } from "@/features/profile/lib/avatar-art";
 
 export interface AvatarPickerProps {
-  /** The selected built-in key; `null` = initials fallback. */
+  /** `null` = initials fallback. */
   value: string | null;
-  /** Name used for the initials fallback preview. */
   displayName: string;
   onSelect: (key: string | null) => void;
   disabled?: boolean;
@@ -27,11 +26,8 @@ const AVATAR_KEY_INDEX = new Map<string, number>(
   AVATAR_KEYS.map((key, index) => [key, index]),
 );
 
-/** Built-in avatar grid with an initials-fallback choice.
- *
- *  Keyboard: a roving tabindex keeps one option tabbable; arrow keys move
- *  between options (ArrowUp/Down step by a row of six). Selecting never
- *  depends on color alone — the initials option carries a text label. */
+/** Built-in avatar grid plus an initials choice. A roving tabindex keeps one
+ *  option tabbable; arrows move, and Up/Down step by a row of six. */
 export function AvatarPicker({ value, displayName, onSelect, disabled }: AvatarPickerProps) {
   const index = value === null ? undefined : AVATAR_KEY_INDEX.get(value);
   const activeIndex = index === undefined ? 0 : index + 1;

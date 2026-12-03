@@ -25,28 +25,23 @@ import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
 export interface ShellTopBarProps {
-  /** Search submit (the input state lives here — typing must not re-render the shell). */
+  /** Search submit; input state is local so typing doesn't re-render the shell. */
   onSearch: (query: string) => void;
-  /** Activity feed shown in the bell dropdown (already sliced to the top entries). */
+  /** Already sliced to the top entries. */
   activity: ActivityEntry[];
   onMarkAllRead: () => void;
   onSignOut: () => void;
-  /** Open the caller's own profile page. */
   onOpenProfile: () => void;
-  /** Replay the product tour (help). */
   onReplayTour: () => void;
   displayName: string;
-  /** Resolved avatar URL for the capsule (null renders initials). */
+  /** Null renders initials. */
   avatarUrl?: string | null;
   username: string;
   easyReading: boolean;
   onToggleEasyReading: () => void;
   isAdmin: boolean;
-  /** True when the active theme's layout uses the rail (shows the dock toggle). */
   hasRail: boolean;
-  /** Desktop rail dock expanded — drives the header offset and the toggle icon. */
   railCollapsed: boolean;
-  /** Collapse/expand the desktop rail (the shell owns the shared state). */
   onToggleRail: () => void;
 }
 
@@ -67,10 +62,8 @@ function ActivityLink() {
   );
 }
 
-/** Round glass icon trigger shared by the bell and the admin link — a fixed
- *  40×40 flex box keeps each icon pixel-centered on the same axis as the
- *  account capsule (a padded inline span would sit it on the text baseline).
- *  The wrapper button owns the accessible name, so the visuals are inert. */
+/** Round glass icon trigger; a 40×40 flex box keeps icons centered on the account
+ *  capsule's axis (a padded inline span would sit them on the text baseline). */
 function IconTrigger({ children }: { children: ReactNode }) {
   return (
     <span className="relative flex h-10 w-10 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors chrome-hover-border chrome-hover hover:text-on-surface">
@@ -79,11 +72,8 @@ function IconTrigger({ children }: { children: ReactNode }) {
   );
 }
 
-/** Top bar — glass chrome over the content column: rail toggle, centered
- *  search, activity bell, profile capsule with the account dropdown (11).
- *  It starts at the rail's right edge on desktop and follows the dock width
- *  when the rail collapses; the glass is near-transparent (frosted blur, no
- *  solid slab) so artwork scrolls beneath it (cinema spec). */
+/** Top bar — glass chrome over the content column: rail toggle, search, activity bell,
+ *  profile capsule. It starts at the rail's right edge and follows the dock width. */
 export const ShellTopBar = memo(function ShellTopBar({
   onSearch,
   activity,
@@ -101,11 +91,9 @@ export const ShellTopBar = memo(function ShellTopBar({
   railCollapsed,
   onToggleRail,
 }: ShellTopBarProps) {
-  // Search input state is local so keystrokes only re-render this component —
-  // the rail, bottom nav, and page content stay put.
+  // Search state is local so keystrokes only re-render this component.
   const [query, setQuery] = useState("");
-  // Unread count feeds the trigger's accessible name — the dot is decorative
-  // (aria-hidden), the label carries the state.
+  // Unread count feeds the trigger's accessible name; the dot itself is aria-hidden.
   const unreadCount = activity.filter((entry) => entry.unread).length;
 
   return (
@@ -124,7 +112,6 @@ export const ShellTopBar = memo(function ShellTopBar({
         </span>
       </Link>
 
-      {/* Rail dock toggle — only when the theme's layout uses the rail. */}
       {hasRail && (
         <button
           type="button"
@@ -142,9 +129,7 @@ export const ShellTopBar = memo(function ShellTopBar({
         </button>
       )}
 
-      {/* Center stage — the search grows to fill the space between the left
-          chrome and the account cluster, staying centered in that space at
-          every breakpoint. */}
+      {/* Search grows to fill the space between the left chrome and the account cluster. */}
       <div className="flex min-w-0 flex-1 justify-center px-2 md:px-4">
         <form
           onSubmit={(event) => {
@@ -154,9 +139,8 @@ export const ShellTopBar = memo(function ShellTopBar({
           className="topbar-search group relative hidden w-full sm:block"
           role="search"
         >
-          {/* z-10 is load-bearing: the input's backdrop-blur and this
-              button's transform both paint at z-index 0, so the
-              later-in-DOM input would cover the icon and swallow the click. */}
+          {/* z-10 is load-bearing: the input's backdrop-blur and the button's transform
+              both paint at z-index 0, so the later input would cover the icon. */}
           <button
             type="submit"
             aria-label={strings.shell.searchLabel}
@@ -176,7 +160,6 @@ export const ShellTopBar = memo(function ShellTopBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 md:gap-2.5">
-        {/* Help / product tour — replays the guided tour. */}
         <button
           type="button"
           onClick={onReplayTour}
@@ -211,7 +194,6 @@ export const ShellTopBar = memo(function ShellTopBar({
           <ActivityList entries={activity} showHeader={false} />
           <ActivityLink />
         </Popover>
-        {/* Watch-together indicator — hidden when no party is active. */}
         <PartyNavIndicator />
         {isAdmin && (
           <Link
@@ -225,8 +207,7 @@ export const ShellTopBar = memo(function ShellTopBar({
         <DropdownMenu
           label={strings.shell.profile.menuLabel}
           trigger={
-            // Account capsule: avatar + display name + chevron. The wrapper
-            // button owns the accessible name; the capsule is presentational.
+            // The wrapper button owns the accessible name; the capsule is presentational.
             <span className="flex h-10 items-center gap-2 rounded-full border py-1 pl-1 pr-2.5 text-on-surface backdrop-blur-md transition-colors chrome-border chrome-surface chrome-hover-border chrome-hover md:pr-3.5">
               <Avatar name={displayName} src={avatarUrl} size="sm" className="h-7 w-7 rounded-full border-0 md:h-8 md:w-8" />
               <span className="hidden max-w-36 truncate text-sm font-medium md:block">{displayName}</span>

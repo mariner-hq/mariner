@@ -47,8 +47,8 @@ export function useSetPreference() {
         queryClient.setQueryData(profileKeys.preferences, context.previous);
       }
     },
-    // The PUT response is authoritative — write it into the cache instead of
-    // invalidating (which would trigger a redundant GET).
+    // The PUT response is authoritative — write it into the cache instead of a
+    // redundant invalidation GET.
     onSuccess: (applied) => {
       queryClient.setQueryData<Preference[]>(profileKeys.preferences, (old) =>
         old?.map((pref) =>
@@ -61,8 +61,8 @@ export function useSetPreference() {
   });
 }
 
-/** Reset one preference to its registry default. The response carries the
- *  default value, which is written straight into the cache. */
+/** Reset one preference to its registry default; the response value is written
+ *  straight into the cache. */
 export function useResetPreference() {
   const queryClient = useQueryClient();
   return useMutation<PreferenceAppliedResponse, ApiErrorBody, string>({

@@ -6,7 +6,6 @@ import type { components } from "@/types/api";
 
 type ThemeSummary = components["schemas"]["ThemeSummaryResponse"];
 
-/** Catalog rows for the admin Appearance page. */
 export function ThemeCatalogList({
   themes,
   activating,

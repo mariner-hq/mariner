@@ -6,12 +6,11 @@ import type { components } from "@/types/api";
 
 type DuplicateResolutionAction = components["schemas"]["DuplicateResolutionAction"];
 
-/** Duplicate detection is an admin-cold full scan; keep the result fresh for a
- *  few minutes so focus-refetch does not re-run it on every tab switch. */
+/** Detection is an admin-cold full scan, so keep the result fresh for minutes to stop
+ *  focus-refetch re-running it on every tab switch. */
 const DUPLICATES_STALE_MS = 5 * 60 * 1000;
 
-/** Unresolved probable duplicate groups — the admin Duplicates page's list.
- *  Detection is identity-first (same provider match) then size+duration. */
+/** Unresolved duplicate groups; detection is identity-first, then size+duration. */
 export function useDuplicates() {
   return useQuery({
     queryKey: duplicateKeys.all,
@@ -20,8 +19,7 @@ export function useDuplicates() {
   });
 }
 
-/** Groups the admin has already resolved — the subtle undo list (bounded
- *  server-side). */
+/** Resolved groups — the undo list (bounded server-side). */
 export function useResolvedDuplicates() {
   return useQuery({
     queryKey: duplicateKeys.resolved,
@@ -30,10 +28,9 @@ export function useResolvedDuplicates() {
   });
 }
 
-/** Resolve a duplicate group: acknowledge (keep all) or remove the listed
- *  members (DB rows only — files stay on disk). Persisted, so the group never
- *  returns. Refetches both lists, the library counters, and — on a removal —
- *  the removed items' details and the browse listings. */
+/** Acknowledge (keep all) or remove members (DB rows only — files stay on disk); the
+ *  resolution persists, so the group never returns. Refetches both lists, library
+ *  counters, and on a removal the removed items and browse listings. */
 export function useResolveDuplicates() {
   const queryClient = useQueryClient();
   return useMutation({

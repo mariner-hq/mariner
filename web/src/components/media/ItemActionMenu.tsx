@@ -7,12 +7,9 @@ import { cn } from "@/lib/utils";
 type ItemResponse = components["schemas"]["ItemResponse"];
 
 export interface ItemActionMenuProps {
-  /** The playable media item (movie/music) the menu acts on. Undefined for
-   *  whole-show cards — those hide play/download (no single playable file) and
-   *  only offer container actions like add-to-collection. */
+  /** Undefined for whole-show cards, which hide play/download (no single
+   *  playable file) and only offer container actions. */
   item?: ItemResponse;
-  /** Whether this card is a whole TV show (no single playable file). When
-   *  true, play/download are hidden. */
   isShow?: boolean;
   onPlay?: () => void;
   onToggleFavorite?: () => void;

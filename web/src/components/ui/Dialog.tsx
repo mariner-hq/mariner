@@ -7,29 +7,26 @@ import { strings } from "@/lib/strings";
 export interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Required: a role="dialog" must always have an accessible name. */
+  /** Required: a role="dialog" needs an accessible name. */
   title: string;
   description?: string;
   children?: ReactNode;
   className?: string;
 }
 
-/** Centered modal over a dim scrim — PIN, share, rematch, forms (§9/§6).
- *  Manages focus per design-system.md §13: focus moves in on open, Tab is
- *  trapped inside, and focus returns to the trigger on close. */
+/** Centered modal over a dim scrim. Focus moves in on open, Tab is trapped, and
+ *  focus returns to the trigger on close. */
 export function Dialog({ open, onOpenChange, title, description, children, className }: DialogProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  // Latest-callback ref: the document keydown listener and the focus restore
-  // depend on the callback identity, so keep it fresh without re-running the
-  // effect (and re-locking scroll) on every render.
+  // Latest-callback ref so the keydown listener and focus restore don't re-run
+  // the effect (and re-lock scroll) on every render.
   const onOpenChangeRef = useRef(onOpenChange);
   useEffect(() => {
     onOpenChangeRef.current = onOpenChange;
   });
 
-  // Focus moves in, Tab is trapped, Escape closes, focus restores on close
-  // (shared by the player side panels — one implementation, design-system.md §13).
+  // Focus move-in, trap, Escape and restore (shared with the player side panels).
   useModalFocus(open, panelRef, () => onOpenChangeRef.current(false));
 
   if (!open) return null;
@@ -41,8 +38,7 @@ export function Dialog({ open, onOpenChange, title, description, children, class
       aria-labelledby={title ? titleId : undefined}
       className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center p-4"
     >
-      {/* Scrim: click-to-close but never a tab stop — otherwise Shift+Tab from
-          the panel would escape the trap onto the backdrop. */}
+      {/* Scrim click closes, but it is never a tab stop or Shift+Tab would escape the trap. */}
       <button
         type="button"
         aria-label={strings.common.closeDialog}

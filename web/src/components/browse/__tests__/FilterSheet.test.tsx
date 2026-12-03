@@ -27,7 +27,7 @@ const GENRE = {
 };
 
 /** The sheet's write path is stateful (the URL is the state), so the harness
- *  feeds every change back in — exactly what a page does. */
+ *  feeds every change back in. */
 function Harness({ onParams }: { onParams?: (params: Record<string, string>) => void }) {
   const [params, setParams] = useState<Record<string, string>>({});
   return (
@@ -73,7 +73,6 @@ describe("FilterSheet", () => {
     });
     expect(onParams).toHaveBeenLastCalledWith({ year_gte: "1990", year_lte: "1999" });
 
-    // Clearing a bound removes exactly that param.
     fireEvent.change(within(sheet).getByLabelText(strings.browse.rangeFrom), { target: { value: "" } });
     expect(onParams).toHaveBeenLastCalledWith({ year_lte: "1999" });
   });

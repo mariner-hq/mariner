@@ -1,12 +1,7 @@
 import type { Dispatch } from "react";
 
-/**
- * The player's media state — everything driven by <video>/hls.js events and
- * the transport/volume actions. One reducer makes the transitions explicit
- * and keeps the fragmentary setters out of the hook parameters: the video
- * events, attach and action hooks all dispatch against a single stable
- * function instead of carrying nine setter props.
- */
+/** The player's media state, driven by <video>/hls.js events and transport
+ *  actions. One reducer keeps all setters off the hook's parameter list. */
 export interface MediaState {
   playing: boolean;
   /** Content-time position (media time + session start). */
@@ -48,7 +43,6 @@ export type MediaAction =
   | { type: "waiting" }
   /** canplay / playing / seeked — the element can render frames again. */
   | { type: "ready" }
-  /** Explicit volume + muted pair (setVolume, changeVolume, volumechange). */
   | { type: "volume"; volume: number; muted: boolean }
   | { type: "toggleMute" }
   | { type: "fullscreen"; isFullscreen: boolean }
@@ -57,8 +51,7 @@ export type MediaAction =
   /** Retry — clear the error and go back to buffering. */
   | { type: "dismissError" }
   | { type: "preparing"; preparing: boolean }
-  /** Per-item reset (navigating between items keeps the provider instance).
-   *  Volume/mute/fullscreen survive — they're browser-level preferences. */
+  /** Per-item reset (the provider instance survives); volume/mute/fullscreen persist. */
   | { type: "reset" };
 
 export function mediaReducer(state: MediaState, action: MediaAction): MediaState {

@@ -10,13 +10,11 @@ function formatHours(seconds: number): string {
   return `${HOURS_FORMAT.format(hours)}h`;
 }
 
-/** Short, locale-aware month label from a `YYYY-MM` key. */
 function monthLabel(month: string): string {
   const [year, index] = month.split("-").map(Number);
   return new Date(year, index - 1, 1).toLocaleDateString(undefined, { month: "short" });
 }
 
-/** Personal, non-gamified watch summary — totals plus a gentle six-month bar. */
 export function ActivityCard() {
   const { data, isLoading, isError } = useMyStats();
 

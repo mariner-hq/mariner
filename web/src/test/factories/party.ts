@@ -3,7 +3,6 @@ import type { components } from "@/types/api";
 export type PartyDetail = components["schemas"]["PartyDetailResponse"];
 export type PartySeat = PartyDetail["seats"][number];
 
-/** One party seat; connected by default (the lobby tests' common case). */
 export function makePartySeat(
   userId: string,
   name: string,
@@ -13,7 +12,6 @@ export function makePartySeat(
   return { user_id: userId, display_name: name, ready, connected };
 }
 
-/** A lobby-state party with two seats (Alice, Bob), neither ready. */
 export function makePartyDetail(overrides: Partial<PartyDetail> = {}): PartyDetail {
   return {
     id: "p-1",

@@ -16,16 +16,12 @@ import { FilterSheet } from "./FilterSheet";
 import { SortMenu } from "./SortMenu";
 
 interface BrowseToolbarProps {
-  /** The page-rendered heading block (title + count) — each surface keeps its
-   *  own header design; the toolbar owns only the controls. Omit when the page
-   *  already renders its own header above (the person page's avatar block). */
+  /** Omit when the page already renders its own header above (the person page's avatar block). */
   heading?: ReactNode;
-  /** Serialized sort list (URL form). */
   sort: string;
-  /** The clause params from the URL; omitted by a surface with no clause
-   *  vocabulary (the people index), which renders the row without filters. */
+  /** Omitted by a surface with no clause vocabulary (the people index). */
   filters?: FilterParams;
-  /** Grid/list state; omitted by a surface with a single layout. */
+  /** Omitted by a surface with a single layout. */
   view?: ViewMode;
   onSortChange: (sort: string) => void;
   onFiltersChange?: (filters: FilterParams) => void;
@@ -35,9 +31,8 @@ interface BrowseToolbarProps {
 }
 
 /**
- * The shared browse toolbar: heading, compound filters, multi-key sort, and
- * the grid/list switcher. Every in-scope listing surface renders this so the
- * controls cannot drift between pages.
+ * The shared browse toolbar: heading, compound filters, multi-key sort, and the
+ * grid/list switcher, so the controls cannot drift between pages.
  */
 export function BrowseToolbar({
   heading,

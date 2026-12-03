@@ -50,17 +50,15 @@ describe("PartyChatPanel", () => {
     renderPanel(queryClient);
 
     await waitFor(() => expect(screen.getByText("أحبك ❤️")).toBeInTheDocument());
-    // dir="auto" on the text body — the browser's bidi algorithm, never a
-    // forced rtl row.
+    // dir="auto" lets the browser's bidi algorithm decide; never a forced rtl row.
     expect(screen.getByText("أحبك ❤️").getAttribute("dir")).toBe("auto");
-    // Reactions render as the chat line (the fly layer is the garnish).
+    // Reactions render as a chat line (the fly layer is the garnish).
     expect(screen.getByText(strings.party.chat.reactedLine(strings.party.you, "🔥"))).toBeInTheDocument();
   });
 
   it("shows the empty-room copy and hides the drawer when closed", () => {
     const queryClient = new QueryClient();
     const { onClose } = renderPanel(queryClient, false);
-    // Closed drawer renders nothing (the PlayerDrawer nulls out).
     expect(screen.queryByText(strings.party.chat.emptyRoom)).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
   });
@@ -76,14 +74,13 @@ describe("PartyChatPanel", () => {
     await waitFor(() =>
       expect(api("party.parties.chat.post")).toHaveBeenCalledWith("p-1", { kind: "text", body: "بحبك" }),
     );
-    // A 204 send SUCCEEDS: the draft clears and no error surfaces (regression
-    // guard — the endpoint is body-less, so the shared assertOk helper must
-    // not be used on it).
+    // A 204 send SUCCEEDS: the draft clears and no error surfaces. Regression
+    // guard — the endpoint is body-less, so `assertOk` must not be used.
     await waitFor(() => expect(input).toHaveValue(""));
     expect(screen.queryByText(strings.party.chat.sendFailed)).not.toBeInTheDocument();
 
-    // A reaction right after a text is paced to the server's reaction floor
-    // (1 s — it would have been a 429 before the outbox) and then lands.
+    // A reaction right after a text is paced to the server's 1 s reaction floor
+    // (it would have been a 429 before the outbox).
     fireEvent.click(screen.getByRole("button", { name: strings.party.chat.reactWith("❤️") }));
     await waitFor(
       () =>
@@ -128,12 +125,10 @@ describe("PartyChatPanel", () => {
       const input = screen.getByRole("textbox");
       fireEvent.change(input, { target: { value: "hello" } });
       fireEvent.submit(input.closest("form")!);
-      // First attempt lands immediately and is throttled.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });
       expect(api("party.parties.chat.post")).toHaveBeenCalledTimes(1);
-      // The outbox waits out the floor and retries — the send succeeds.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(PARTY_SEND_TEXT_INTERVAL_MS + 100);
       });
@@ -142,7 +137,7 @@ describe("PartyChatPanel", () => {
         kind: "text",
         body: "hello",
       });
-      // No error surfaced, and the draft stays cleared (it was accepted).
+      // The draft stays cleared — the send was accepted.
       expect(screen.queryByText(strings.party.chat.sendFailed)).not.toBeInTheDocument();
       expect(input).toHaveValue("");
     } finally {
@@ -160,8 +155,7 @@ describe("PartyChatPanel", () => {
       tapFire();
       tapFire();
       tapFire();
-      // The first tap posts immediately; the rest are queued behind the
-      // reaction floor.
+      // The first tap posts immediately; the rest queue behind the reaction floor.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });

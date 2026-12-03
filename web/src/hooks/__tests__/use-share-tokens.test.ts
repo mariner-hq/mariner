@@ -50,7 +50,6 @@ const TOKENS: ShareTokenResponse[] = [
   },
 ];
 
-/** Wrapper exposing the QueryClient so invalidation can be asserted. */
 function createWrapper(queryClient: QueryClient) {
   return ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client: queryClient }, children);

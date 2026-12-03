@@ -60,8 +60,7 @@ beforeEach(() => {
   vi.mocked(useCurrentUser).mockReturnValue(authSession({ username: "alice", display_name: "Alice" }) as never);
 });
 
-// Mirrors the app's route nesting (router.ts) so the page's
-// `useSearch({ from: "/auth-guard/shell/library" })` resolves.
+// Mirrors the app's route nesting so the page's `useSearch` resolves.
 function renderLibraryPage(initialPath = "/library") {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
@@ -73,7 +72,6 @@ function renderLibraryPage(initialPath = "/library") {
       library: typeof search.library === "string" ? search.library : "",
       ...validateBrowseSearch(search, RECENT_SORT),
     }),
-    // Mirrors the app route: only the state in use reaches the URL.
     search: {
       middlewares: [stripSearchParams({ ...browseSearchDefaults(RECENT_SORT), library: "" })],
     },
@@ -95,7 +93,6 @@ describe("LibraryPage", () => {
 
     renderLibraryPage();
 
-    // The poster-grid skeleton should appear while items are loading.
     await vi.waitFor(() => {
       expect(document.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
     });
@@ -158,7 +155,6 @@ describe("LibraryPage", () => {
 
     renderLibraryPage("/library?library=lib-tv");
 
-    // Wait for the library switch and browse query to resolve.
     await vi.waitFor(() => expect(browseListMock).toHaveBeenCalled());
     const expanse = await screen.findAllByText("The Expanse", {}, { timeout: 3000 });
     expect(expanse.length).toBeGreaterThan(0);
@@ -192,7 +188,6 @@ describe("LibraryPage", () => {
 
     renderLibraryPage();
 
-    // Wait for items to render, then verify "Load more" is absent.
     await screen.findAllByText("Test Item");
     expect(screen.queryByText("Load more")).not.toBeInTheDocument();
   });
@@ -207,8 +202,8 @@ describe("LibraryPage", () => {
   });
 
   it("keeps the filter popover open while the filtered grid reloads", async () => {
-    // The first page resolves; the reload after a filter change must not tear
-    // the toolbar down (that is what closed the popover after every click).
+    // The first page resolves; the reload after a filter change must not tear the
+    // toolbar down (that closed the popover after every click).
     browseListMock.mockResolvedValue(
       apiOk({ items: [makeMovieEntry({ id: "a" })], limit: BROWSE_PAGE_SIZE, offset: 0, total: 1 }),
     );
@@ -267,8 +262,7 @@ describe("LibraryPage", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.library.listView }));
 
     await waitFor(() => {
-      // The chosen view and the library in use only; the untouched sort stays
-      // out of the URL entirely.
+      // Only the chosen view and library; the untouched sort stays out of the URL.
       expect(router.state.location.searchStr).toBe("?library=lib-movies&view=list");
     });
   });
@@ -277,7 +271,6 @@ describe("LibraryPage", () => {
     const { router } = renderLibraryPage("/library");
     await screen.findByRole("button", { name: strings.library.sortBy });
 
-    // Open the sort menu and pick a non-default field.
     fireEvent.click(screen.getByRole("button", { name: strings.library.sortBy }));
     fireEvent.change(screen.getByLabelText(strings.browse.sortPrimary), {
       target: { value: "year" },
@@ -291,7 +284,6 @@ describe("LibraryPage", () => {
   it("keeps a filter in the URL while in use and drops it when cleared", async () => {
     const { router } = renderLibraryPage("/library?kind_in=movie");
 
-    // The chip text is derived from the clause (type token → label).
     await screen.findByText(strings.browse.filterTypeChip("Movies"));
     expect(new URLSearchParams(router.state.location.searchStr).get("kind_in")).toBe("movie");
 
@@ -310,7 +302,6 @@ describe("LibraryPage", () => {
 
     const loadMoreBtn = await screen.findByText("Load more");
 
-    // Set up the second page response before clicking.
     const page2 = [makeMovieEntry({ id: "page2-item" })];
     browseListMock.mockResolvedValue(apiOk({ items: page2, limit: BROWSE_PAGE_SIZE, offset: BROWSE_PAGE_SIZE, total: 45 }));
 

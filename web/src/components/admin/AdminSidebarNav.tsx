@@ -2,10 +2,8 @@ import { ADMIN_NAV_GROUPS, ADMIN_NAV_OVERVIEW } from "@/components/admin/admin-n
 import { RailLink } from "@/components/shell/ShellNav";
 import { cn } from "@/lib/utils";
 
-/** Grouped admin navigation for the desktop rail (lg+). Replaces the primary
- *  nav while an admin route is active (ShellRail); the mobile pill bar shares
- *  the same item definitions (`components/admin/admin-nav.ts`). When the rail
- *  is docked (`collapsed`) the group headers drop and the entries center. */
+/** Grouped admin nav for the desktop rail (lg+), replacing the primary nav on admin
+ *  routes; the mobile pill bar shares its item definitions. */
 export function AdminSidebarNav({ collapsed = false }: { collapsed?: boolean }) {
   return (
     <div

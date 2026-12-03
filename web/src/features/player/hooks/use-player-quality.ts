@@ -17,11 +17,9 @@ interface QualityParams {
   setActiveQuality: Dispatch<SetStateAction<string>>;
 }
 
-/** Sum of a variant playlist's segment durations — the transcoded window's
- *  end in media-time seconds. The lazy transcode appends a segment only once
- *  it's fully written, so this is also "how far the tier is ready". Scans the
- *  string instead of splitting it — the poll runs every 500 ms during a
- *  quality switch. */
+/** Sum of a variant playlist's segment durations — how far the tier is ready,
+ *  since the lazy transcode appends a segment only once fully written. Scans
+ *  rather than splits: the poll runs every 500 ms. */
 function playlistWindowEndSeconds(text: string): number {
   let total = 0;
   let searchFrom = 0;
@@ -38,12 +36,9 @@ function playlistWindowEndSeconds(text: string): number {
   return total;
 }
 
-/**
- * Quality selection — the smooth switch waits until the target tier's
- * segment covers the current position before committing, so the current
- * quality keeps playing the whole time (no buffer flush, no stall on the
- * transcode); gives up after the deadline and switches anyway, best effort.
- */
+/** Quality selection: a smooth switch waits until the target tier's segments
+ *  cover the current position, so the current quality keeps playing without a
+ *  buffer flush or stall; it gives up at the deadline and switches anyway. */
 export function usePlayerQuality({
   hlsRef,
   hlsSessionRef,
@@ -55,19 +50,17 @@ export function usePlayerQuality({
     async (levelIndex: number) => {
       const hls = hlsRef.current;
       const session = hlsSessionRef.current;
-      // `levelIndex` is the ladder index the poll URL is derived from. The
-      // hls.js level index may differ (hls.js reorders levels), so resolve it
-      // by height once and reuse it for the real switch.
+      // `levelIndex` is the ladder index the poll URL is derived from; hls.js
+      // may reorder levels, so resolve its index by height once and reuse it.
       const targetHlsIndex = resolveHlsLevelIndex(hls?.levels, session?.tiers, String(levelIndex));
       const tier = session?.tiers[levelIndex];
-      // No session/tier yet, or the parsed levels don't cover the choice —
-      // skip rather than set a wrong index.
+      // No session/tier yet, or the levels don't cover the choice — skip
+      // rather than set a wrong index.
       if (!hls || !session || !tier || targetHlsIndex === null) return;
       const deadline = Date.now() + QUALITY_SWITCH_WAIT_MS;
       for (;;) {
         try {
-          // Tier playlist through the generated client; parseAs
-          // text — m3u8 is a text media format, not JSON.
+          // Tier playlist through the generated client — m3u8 is text, not JSON.
           const res = await client.streaming.hls.path.get(
             session.sessionId,
             `${tier}/playlist.m3u8`,
@@ -82,9 +75,8 @@ export function usePlayerQuality({
           // Playlist not ready (or the session died) — poll again below.
         }
         if (Date.now() >= deadline) {
-          // Deadline reached with the tier still not covering the position —
-          // switch anyway, best effort, when this choice and session are
-          // still current.
+          // Deadline reached and the tier still doesn't cover the position —
+          // switch anyway, best effort, if this choice is still current.
           if (manualLevelRef.current === String(levelIndex) && hlsRef.current === hls) {
             hls.nextLevel = targetHlsIndex;
           }
@@ -93,8 +85,7 @@ export function usePlayerQuality({
         if (hlsRef.current !== hls) return;
         await new Promise((resolve) => setTimeout(resolve, QUALITY_SWITCH_POLL_MS));
       }
-      // Only commit when this choice is still the user's and the session
-      // didn't change while we waited.
+      // Only commit while this choice is still the user's and the session held.
       if (manualLevelRef.current !== String(levelIndex) || hlsRef.current !== hls) return;
       hls.nextLevel = targetHlsIndex;
     },
@@ -104,8 +95,8 @@ export function usePlayerQuality({
   const setQuality = useCallback(
     (id: string) => {
       manualLevelRef.current = id;
-      // Reflect the CHOICE in the selector immediately — hls.js level events
-      // never drive the highlight.
+      // Reflect the CHOICE immediately — hls.js level events never drive the
+      // highlight.
       setActiveQuality(id);
       const hls = hlsRef.current;
       if (!hls) return;
@@ -113,8 +104,8 @@ export function usePlayerQuality({
         hls.nextLevel = -1;
         return;
       }
-      // The quality id is the ladder index — switchLevelWhenReady resolves the
-      // real hls.js level index from it by height.
+      // The quality id is the ladder index; the switch resolves hls.js's own
+      // index from it by height.
       void switchLevelWhenReady(Number(id));
     },
     [switchLevelWhenReady, hlsRef, manualLevelRef, setActiveQuality],

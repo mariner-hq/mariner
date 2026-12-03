@@ -8,15 +8,11 @@ export interface SimpleSettingDef {
   key: string;
   /** Plain-language row label — never the dotted registry key. */
   label: string;
-  /** One-line plain-language explanation shown in a hover tooltip next to
-   *  the label (same treatment as the advanced view's field hints). */
+  /** One-line plain-language explanation shown in a hover tooltip. */
   description: string;
-  /** Control + value semantics: `toggle` = bool switch; `number` = numeric
-   *  input; `text` = free text; `days` = numeric input in whole days (the raw
-   *  value is seconds or hours and converts via `daysFactor`). */
+  /** `days` takes whole days and converts to the raw unit (seconds/hours) via
+   *  `daysFactor`. */
   kind: "toggle" | "number" | "text" | "days";
-  /** Raw-value → days divisor when `kind === "days"` (ttl: seconds, session
-   *  expiry: hours, retention: already days). */
   daysFactor?: number;
 }
 
@@ -25,9 +21,8 @@ export interface SimpleSection {
   settings: SimpleSettingDef[];
 }
 
-/** The simple-mode sections — a curated, plain-language subset of the
- *  editable registry (crates/core/config.rs `EDITABLE_SETTINGS`). Rows map
- *  1:1 to setting keys; a key missing from the snapshot is skipped. */
+/** A curated subset of the editable registry; rows map 1:1 to setting keys, and
+ *  a key missing from the snapshot is skipped. */
 export const SIMPLE_SECTIONS: SimpleSection[] = [
   {
     title: strings.settings.simple.server,
@@ -126,8 +121,6 @@ export const SIMPLE_SECTIONS: SimpleSection[] = [
   },
 ];
 
-/** The value as shown in the simple page — `days` defs round the raw value
- *  to whole days, everything else is the plain value string. */
 export function simpleDisplayValue(def: SimpleSettingDef, value: unknown): string {
   if (def.kind === "days") {
     const raw = typeof value === "number" ? value : Number(valueString(value));
@@ -136,8 +129,6 @@ export function simpleDisplayValue(def: SimpleSettingDef, value: unknown): strin
   return valueString(value);
 }
 
-/** The payload sent to `PUT /settings/{key}` — `days` defs convert back to
- *  the raw unit; everything else reuses the shared kind-based conversion. */
 export function simplePayloadValue(def: SimpleSettingDef, setting: SettingValueResponse, draft: unknown): unknown {
   if (def.kind === "days") return Number(valueString(draft)) * (def.daysFactor ?? 1);
   return payloadValue(setting.kind, draft);

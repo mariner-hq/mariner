@@ -16,9 +16,7 @@ const KIND_OPTIONS = [
   { value: "grandparent", label: strings.profile.kinds.grandparent },
 ];
 
-/** Create-user dialog: username, password, display name, role, and
- *  persona/avatar. The form state is fresh on every open — a
- *  dismissed draft must not stick (the page resets it in the open handler). */
+/** The page resets form state on every open, so a dismissed draft never sticks. */
 export function AddUserDialog({
   open,
   onOpenChange,

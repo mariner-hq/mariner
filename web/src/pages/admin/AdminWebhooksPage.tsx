@@ -28,8 +28,6 @@ type WebhookConfigResponse = components["schemas"]["WebhookConfigResponse"];
 type TestOutcome = "delivered" | "failed";
 type TestResult = { outcome: TestOutcome; reason?: string };
 
-/** Webhook destinations for domain events — live configs, create/delete/test
- *  routed through the API. */
 export function AdminWebhooksPage() {
   const { data: webhooks = [], isPending, isError, refetch } = useWebhooks();
   const createWebhook = useCreateWebhook();
