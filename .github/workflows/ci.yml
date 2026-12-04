@@ -8,9 +8,8 @@
 # Docker + Trivy, which are not part of the local verify gate.
 #
 # Compilation is duplicated across the Rust jobs by design: wall-clock and
-# cache clarity are worth more than runner minutes. The runner comes from the
-# `CI_RUNNER` repository variable (a JSON label array); it points at the
-# self-hosted pool, where each runner takes one job at a time.
+# cache clarity are worth more than runner minutes. Runner policy depends on
+# repository visibility; see AGENTS.md and the production-excellence plan §3.8.
 # Swatinem/rust-cache shares the cargo registry; each job still owns its target
 # directory.
 
@@ -43,7 +42,7 @@ jobs:
   # unrelated PR from going red on an upstream advisory.
   changes:
     name: Detect changed areas
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     outputs:
       docker: ${{ steps.diff.outputs.docker }}
       web_deps: ${{ steps.diff.outputs.web_deps }}
@@ -74,7 +73,7 @@ jobs:
 
   adr-guards:
     name: ADR — format, index, guards
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -83,7 +82,7 @@ jobs:
 
   rust-fmt:
     name: Rust — fmt
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -94,7 +93,7 @@ jobs:
 
   rust-clippy:
     name: Rust — clippy
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -102,14 +101,13 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-bin: false
           shared-key: rust-clippy
       - name: Clippy
         run: bash scripts/verify/rust-clippy.sh
 
   cargo-deny:
     name: Supply chain — advisories, bans, licenses, sources
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: taiki-e/install-action@v2
@@ -120,7 +118,7 @@ jobs:
 
   cargo-audit:
     name: Supply chain — RustSec audit
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: taiki-e/install-action@v2
@@ -142,7 +140,7 @@ jobs:
   # §"Supply-chain gates" (ADR-104).
   secret-scan:
     name: Supply chain — secret scan (gitleaks)
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
@@ -182,7 +180,7 @@ jobs:
 
   sast:
     name: Supply chain — SAST (semgrep)
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     continue-on-error: true
     env:
       SEMGREP_SEND_METRICS: "off"
@@ -227,26 +225,24 @@ jobs:
 
   rust-msrv:
     name: Rust — MSRV
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.99.0
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-bin: false
           shared-key: rust-msrv
       - name: Check on MSRV
         run: cargo check --workspace --locked
 
   rust-api-check:
     name: Rust — production-mode API check
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-bin: false
           shared-key: rust-api-check
       - name: Check (no test-utils)
         run: bash scripts/verify/rust-check.sh
@@ -257,13 +253,12 @@ jobs:
   # `cargo sqlx prepare --check`; a missing or stale `.sqlx/` fails.
   sqlx-offline:
     name: Rust — SQLx offline metadata is current
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-bin: false
           shared-key: rust-sqlx-offline
       # Version-pinned to the workspace sqlx minor: the `.sqlx` format is
       # version-coupled. Not in taiki-e/install-action's manifest, so cargo
@@ -277,7 +272,7 @@ jobs:
 
   migration-schema:
     name: Rust — migration baseline matches 0.1.0 schema
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Applied migrations match the frozen schema
@@ -285,20 +280,19 @@ jobs:
 
   rust-telemetry-matrix:
     name: Rust — telemetry feature matrix
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-bin: false
           shared-key: rust-telemetry-matrix
       - name: Default build + no OTel deps + feature build/tests
         run: bash scripts/verify/otel-feature-matrix.sh
 
   web-typecheck:
     name: Web — typecheck
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -316,7 +310,7 @@ jobs:
 
   web-lint:
     name: Web — lint
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -334,7 +328,7 @@ jobs:
 
   web-coverage:
     name: Web — tests + coverage
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -352,7 +346,7 @@ jobs:
 
   web-build:
     name: Web — production build
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -372,7 +366,7 @@ jobs:
     name: Web — production dependency audit
     needs: changes
     if: needs.changes.outputs.web_deps == 'true'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -397,7 +391,7 @@ jobs:
   # process); CI-only helpers live in scripts/ci/.
   rust-coverage-build:
     name: Rust — coverage archive
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -411,7 +405,6 @@ jobs:
           tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.152
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-bin: false
           shared-key: rust-coverage
       - name: Build the instrumented nextest archive
         run: bash scripts/ci/rust-coverage-archive.sh target/coverage-archive.tar.zst
@@ -425,7 +418,7 @@ jobs:
   rust-test-shard:
     name: Rust — tests (shard ${{ matrix.shard }}/6)
     needs: rust-coverage-build
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -454,7 +447,7 @@ jobs:
   rust-coverage-merge:
     name: Rust — coverage gate (merged)
     needs: [rust-coverage-build, rust-test-shard]
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -477,26 +470,24 @@ jobs:
 
   rust-doc-tests:
     name: Rust — doc tests
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-bin: false
           shared-key: rust-doc-tests
       - name: Doc tests
         run: cargo test --workspace --doc
 
   openapi-drift:
     name: API — generated artifacts are current
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-bin: false
           shared-key: openapi-drift
       - uses: pnpm/action-setup@v6
         with:
@@ -521,7 +512,7 @@ jobs:
     name: Container — OS package CVE scan
     needs: changes
     if: needs.changes.outputs.docker == 'true'
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Set up Docker Buildx

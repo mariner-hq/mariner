@@ -30,7 +30,7 @@ permissions:
 jobs:
   criterion:
     name: Criterion — ${{ matrix.bench }}
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -43,7 +43,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-bin: false
           shared-key: criterion
 
       - name: Run bench (report-only)

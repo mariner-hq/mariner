@@ -64,7 +64,7 @@ env:
 jobs:
   build-and-push:
     name: Build & push
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
@@ -114,7 +114,7 @@ jobs:
 
   sbom:
     name: SBOM — CycloneDX inventory
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
@@ -140,7 +140,7 @@ jobs:
   image-scan:
     name: Container — CVE scan + image SBOM
     needs: [build-and-push]
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write # pull the (private) GHCR image
@@ -154,14 +154,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      # The image was built and pushed by a DIFFERENT runner (buildx `push`),
-      # so it is not in this job's Docker daemon. Trivy's remote fallback does
-      # not pick up the docker login credentials under the action's shell and
-      # fails UNAUTHORIZED; pulling the digest first makes the local daemon the
-      # first (and successful) lookup.
-      - name: Pull the pushed image
-        run: docker pull "$IMAGE@${{ needs.build-and-push.outputs.digest }}"
 
       # The gate: CRITICAL/HIGH findings that have a fix fail the workflow.
       # `ignore-unfixed: true` is the documented default -- an advisory the
@@ -209,7 +201,7 @@ jobs:
   sign-image:
     name: Sign image + attest SBOM (cosign keyless)
     needs: [build-and-push, image-scan, sbom]
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write # push the signature/attestation to GHCR
@@ -254,7 +246,7 @@ jobs:
     # workflow artifacts (90 days) instead of creating a release.
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-and-push, image-scan, sbom, sign-image]
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: ubuntu-latest
     permissions:
       contents: write # create/append the GitHub release
       id-token: write # keyless blob signatures
