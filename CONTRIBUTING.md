@@ -35,10 +35,10 @@ Two things to know before you start:
 
 ## Before your first PR
 
-1. **Read the task queue** -- [`.agents/tasks/TASKS.md`](.agents/tasks/TASKS.md)
-   tracks every task by ID (`MAR-###`). If your change maps to a pending
-   task, say so in the PR; if it doesn't, that's fine -- just describe the
-   problem you're solving.
+1. **Read the task queue** -- the project tracker (project `MAR`) tracks every
+   task by ID (`MAR-###`). If your change maps to a pending task, say so in
+   the PR; if it doesn't, that's fine -- just describe the problem you're
+   solving.
 3. **Read the architecture decision records** --
    [`.agents/decisions/README.md`](.agents/decisions/README.md). These are binding.
    A PR that contradicts an ADR will be sent back.
@@ -98,9 +98,8 @@ pipeline), it needs a written decision **before** the code:
    issue or PR before writing the implementation.
 2. **Wait for agreement.** A single-maintainer project keeps decision
    power with the maintainer -- there is no governance committee (a
-   deliberate stance, recorded in MAR-042's out-of-scope note in
-   `.agents/tasks/COMPLETED.md`). The maintainer will either accept,
-   counter-propose, or reject.
+   deliberate stance, recorded in the project's decision records and shipped
+   history). The maintainer will either accept, counter-propose, or reject.
 3. **Land the ADR with the code.** Once agreed, add the ADR file with its
    front-matter (`id`, `title`, `status`, `area`, `date`, `enforced_by`),
    write the rule under `## Rule`, and add the executable guard or test that

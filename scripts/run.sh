@@ -20,16 +20,14 @@ fi
 echo "OK - clean starting state"
 
 echo ""
-echo "Current active task:"
-echo "---"
-sed -n '/^## Active/,/^## Lane 1/p' .agents/tasks/TASKS.md | head -40
-echo "---"
+echo "Active work lives in the project tracker (project MAR):"
+echo "  https://example.invalid"
 echo ""
 
 echo "NOTE: The agent should be pointed at DeepSeek with model"
 echo  "'deepseek-v4-flash' (routine) or 'deepseek-v4-pro' (architectural)"
-echo "— see .agents/decisions/010-model-provider.md. Paste the active task above"
-echo "into the agent panel and drive it there."
+echo "— see .agents/decisions/010-model-provider.md. Open the active issue in"
+echo "the project tracker and drive the agent there."
 echo ""
 echo "When the agent finishes:"
 echo "  1. Run:    bash scripts/verify.sh"

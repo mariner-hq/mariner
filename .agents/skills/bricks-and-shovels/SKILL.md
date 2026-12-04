@@ -1,11 +1,11 @@
 ---
 name: bricks-and-shovels
-description: Drives a feature from task to implementation. Collects the task from `.agents/tasks/TASKS.md` plus any related docs and context, deeply analyzes the codebase's current state against the task's target, reports a very short findings summary with candidate approaches and rough effort estimates, then lets the human choose between starting implementation or switching to plan mode for a full planning document. Use when the user says /bricks-and-shovels or asks to implement a task end to end with this workflow.
+description: Drives a feature from task to implementation. Collects the task from the project tracker plus any related docs and context, deeply analyzes the codebase's current state against the task's target, reports a very short findings summary with candidate approaches and rough effort estimates, then lets the human choose between starting implementation or switching to plan mode for a full planning document. Use when the user says /bricks-and-shovels or asks to implement a task end to end with this workflow.
 ---
 
 # Feature Implementation
 
-Take a feature from a task in `.agents/tasks/TASKS.md` to working code, with two human
+Take a feature from a task in `the project tracker` to working code, with two human
 checkpoints: one after analysis, one after implementation. The point of the checkpoints
 is that the human decides the direction and the agent does the work — never the other
 way round.
@@ -19,7 +19,7 @@ not as part of a wrap-up. Editing files is expected; touching git history is not
 Ask before doing anything else, using plain text questions. Ask for all of these in one
 go:
 
-- **Task ID/reference** — required. A MAR-XXX task from `.agents/tasks/TASKS.md`, or a
+- **Task ID/reference** — required. A MAR-XXX task from `the project tracker`, or a
   freeform description if there is no tracked task yet. Do not proceed without it; if
   the human insists there is no task, ask them to state the requirement in writing and
   treat that text as the task.
@@ -31,10 +31,10 @@ Accept "none" for the optional items and move on. Ask once.
 
 ### Fetching the references
 
-- **Task**: read the task line from `.agents/tasks/TASKS.md` — each entry there is a
+- **Task**: read the task line from `the project tracker` — each entry there is a
   headline, not a spec. Pull the acceptance criteria, design decisions, and
-  out-of-scope notes from the docs that entry references (ROADMAP.md lanes,
-  `docs/`, plans) rather than expecting them inline in the task file.
+  out-of-scope notes from the docs that entry references (`docs/roadmap.md` lanes,
+  `docs/`, plans) rather than expecting them inline in the issue.
 - **Architecture decisions**: read `.agents/decisions/` in full. Every ADR matters,
   but pay extra attention to the ones that touch the area of the task (layer split,
   error handling, providers, DTOs, services, config integrity, etc.).
@@ -211,7 +211,7 @@ predate your change, say so rather than quietly leaving it.
 ### After completing
 
 - Update `.agents/context.md` with current state (terse, no bloat).
-- Move the finished task to `.agents/tasks/COMPLETED.md`.
+- Move the finished issue to Done in the project tracker.
 - Sync all related documentation: `mariner.toml.example` for any new config fields,
   `docs/architecture.md` for any architecture-affecting change, `docs/benchmarks.md` for
   new performance data, `README.md` for any user-facing feature changes.

@@ -37,5 +37,5 @@ implementation can start: -->
 
 ## Related task
 
-<!-- Does this map to a pending MAR-### in .agents/tasks/TASKS.md, or should
-it be added to the queue? -->
+<!-- Does this map to a pending issue in the project tracker, or should it be
+filed there? -->

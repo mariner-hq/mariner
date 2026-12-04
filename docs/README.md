@@ -5,6 +5,13 @@ Pick your role:
 
 ---
 
+## 🧭 Where Mariner is going
+
+[Roadmap](roadmap.md) -- the five lanes, what has shipped in each, and what is
+next. The live work queue lives in the project tracker.
+
+---
+
 ## 🖥️ I want to run Mariner
 
 | Doc | What it covers |
@@ -50,10 +57,9 @@ breaking changes require a version bump.
 | [Out of 0.1.0](out-of-0.1.0.md) | The public record of conscious deferrals and the cut order |
 | [CONTRIBUTING](../CONTRIBUTING.md) | Licensing, the ADR process, mandatory tests, doc-sync rules |
 
-Tracked task history lives in `.agents/tasks/` and `.agents/decisions/` (ADRs);
-`.agents/context.md` is agent-local and gitignored. Working plans (gitignored, local only) live in
-[`plans/`](plans/); plans of shipped tasks are in
-[`plans/archive/`](plans/archive/).
+Decision records (ADRs) live in `.agents/decisions/`; `.agents/context.md` is
+agent-local and gitignored. Working plans (gitignored, local only) live in
+[`plans/`](plans/); plans of shipped tasks are in [`plans/archive/`](plans/archive/).
 
 ---
 
