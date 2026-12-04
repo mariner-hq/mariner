@@ -155,6 +155,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The image was built and pushed by a DIFFERENT runner (buildx `push`),
+      # so it is not in this job's Docker daemon. Trivy's remote fallback does
+      # not pick up the docker login credentials under the action's shell and
+      # fails UNAUTHORIZED; pulling the digest first makes the local daemon the
+      # first (and successful) lookup.
+      - name: Pull the pushed image
+        run: docker pull "$IMAGE@${{ needs.build-and-push.outputs.digest }}"
+
       # The gate: CRITICAL/HIGH findings that have a fix fail the workflow.
       # `ignore-unfixed: true` is the documented default -- an advisory the
       # base image cannot patch yet cannot be fixed by a Mariner commit, and
