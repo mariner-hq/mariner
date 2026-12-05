@@ -6,14 +6,14 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 The publish workflow (`.github/workflows/publish.yml`) uses the section for a
 tag as the GitHub release body, so the heading must read exactly
-`## [<version>]` — an optional ` — YYYY-MM-DD` may follow. A tag without a
+`## [<version>]`; an optional date suffix may follow. A tag without a
 matching section falls back to GitHub's generated notes instead of failing;
 the section is still expected to exist before the tag is cut (see the
-"Building a release" section in `docs/deployment.md`).
+"Building a release" section in `docs/packaging.md`).
 
 ## [Unreleased]
 
-## [0.1.1] — 2026-12-03
+## [0.1.1]: 2026-12-03
 
 Patch release: the repository-wide comment audit, a deterministic job-run
 history, and the records from 0.1.0.
@@ -27,7 +27,7 @@ history, and the records from 0.1.0.
 - Repository-wide in-code comment audit under ADR-012 (~44% fewer comment lines; no behavior change).
 - Documentation and task records reconciled for the 0.1.0 release.
 
-## [0.1.0] — 2026-12-03
+## [0.1.0]: 2026-12-03
 
 First release: a self-hosted media server for movies, TV, and music.
 

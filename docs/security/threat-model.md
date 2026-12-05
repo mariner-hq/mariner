@@ -1,8 +1,7 @@
 # Mariner threat model
 
 > Living document. Review it at every auth, streaming, guest-share, provider, theme-package or
-> plugin-seam change. The production-excellence plan's security items (S1–S11) and the external
-> auth/streaming reviews are the current assurance inputs.
+> plugin-seam change. External auth and streaming reviews are the current assurance inputs.
 
 ## Purpose and scope
 
@@ -46,19 +45,19 @@ untrusted input).
 
 ## Adversaries
 
-1. **Unauthenticated network attacker** — scans the public endpoint, probes auth/rate limits,
+1. **Unauthenticated network attacker**, scans the public endpoint, probes auth/rate limits,
    tries SSRF via image/webhook/provider URLs, slowloris, oversized bodies.
-2. **Authenticated low-privilege user or guest** — tries to read over-ceiling or ungranted
+2. **Authenticated low-privilege user or guest**, tries to read over-ceiling or ungranted
    content, enumerate other users' activity, reuse/guess HLS segments, escalate via admin routes.
-3. **Malicious or compromised upstream** — metadata provider returns hostile HTML/URLs/oversized
+3. **Malicious or compromised upstream**, metadata provider returns hostile HTML/URLs/oversized
    bodies; subtitle archive is a zip bomb; image redirects to loopback/metadata.
-4. **Malicious media file** — malformed container/codec/subtitle data that crashes or exploits
+4. **Malicious media file**, malformed container/codec/subtitle data that crashes or exploits
    ffmpeg/ffprobe; a playlist path that escapes the session dir.
-5. **Compromised guest token** — replayed against other items, after revocation, or against
+5. **Compromised guest token**, replayed against other items, after revocation, or against
    admin/user surfaces.
-6. **Admin mistake or malicious admin** — accidental library write, secret leakage in logs,
+6. **Admin mistake or malicious admin**, accidental library write, secret leakage in logs,
    destructive migration/setting, unsafe theme/plugin package.
-7. **Local/host attacker** — out of scope for application controls, but the app must not make it
+7. **Local/host attacker**, out of scope for application controls, but the app must not make it
    easier (no secrets in world-readable files, no root, no world-writable caches).
 
 ## Controls (current and planned)
@@ -67,18 +66,18 @@ untrusted input).
   route; missing/foreign/over-ceiling collapse to 404 (ADR-061/071/074/085). Guest scopes and
   revocation. Admin gate on admin mutations.
 - **SSRF:** one validated boundary for outbound fetches; no proxy, no redirects, private/CGNAT/
-  metadata/loopback blocked; resolve-then-connect TOCTOU closed (S1/L1).
+  metadata/loopback blocked; resolve-then-connect TOCTOU closed.
 - **Input bounds:** browse filter depth/children, image/subtitle/theme body caps, upload caps,
-  search query cap, bounded request bodies, timeouts (S4/S6/S11/R8).
+  search query cap, bounded request bodies, and timeouts.
 - **Streaming:** per-user/global session caps, pause/teardown watchdogs, per-request grant
-  rechecks, last-reader cancellation, segment completeness, source-loss detection (R3).
+  rechecks, last-reader cancellation, segment completeness, source-loss detection.
 - **Filesystem:** library roots read-only by default; any export opt-in and root-contained;
-  symlink/traversal tests; `:ro` integration/chaos runs (S10, ADR-105).
+  symlink/traversal tests; `:ro` integration/chaos runs (ADR-105).
 - **Processes:** no shell; validated argv; child bounds; stderr drained; SIGTERM drain and
-  crash reconciliation (R1/R2/R4).
-- **Data:** parameterized SQL; compile-time-checked static SQL (A4); migrations reviewed;
-  backup/restore drill (R6).
-- **Secrets:** write-only settings, masked responses, log redaction test (S9).
+  crash reconciliation.
+- **Data:** parameterized SQL; compile-time-checked static SQL; migrations reviewed;
+  backup/restore drill.
+- **Secrets:** write-only settings, masked responses, log redaction test.
 - **Web:** CSP with nonce/hash where feasible; no `unsafe-inline` widening; CSRF posture
   documented; no raw HTML injection from metadata.
 - **Supply chain/release:** cargo-deny/audit, SBOM, signing, container CVE scan, secret/SAST
@@ -88,7 +87,7 @@ untrusted input).
 
 ## Assumptions
 
-- TLS terminates at a reverse proxy the operator controls; `docs/remote-access.md` documents it.
+- TLS terminates at a reverse proxy the operator controls; the [remote access guide](https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/remote-access.md) documents it.
 - The host, container runtime and reverse proxy are trusted; we do not defend against root.
 - Upstream providers are untrusted; their responses are data, never code.
 - The operator grants library access deliberately; the default is deny.
@@ -102,11 +101,11 @@ validation, admin mutation routes, filesystem writes, or the container image's p
 
 ## Open risks tracked by the program
 
-S4 browse-filter DoS, S6 image body cap, N2 season-artwork rating, N3 enrichment grant, L1
-webhook IP/TOCTOU, L3 OIDC state compare, R9 hung-mount health, R8 inbound abuse limits, and the
-theming package parser (S9/T1/T2). S5 (SSE activity leak) is closed by the viewer-scoped stream
-and server-side `EventAudience` filtering (ADR-106). See the production-excellence plan for owners
-and acceptance tests.
+Browse-filter denial of service, image body caps, season-artwork rating, enrichment grants,
+webhook IP and TOCTOU handling, OIDC state comparison, hung-mount health, inbound abuse limits,
+and the theming package parser. The SSE activity leak is closed by the viewer-scoped stream and
+server-side `EventAudience` filtering (ADR-106). Each open item needs a named owner and an
+acceptance test.
 
 ## Out of scope
 

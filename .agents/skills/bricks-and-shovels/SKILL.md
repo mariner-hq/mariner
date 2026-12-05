@@ -33,7 +33,7 @@ Accept "none" for the optional items and move on. Ask once.
 
 - **Task**: read the task line from `the project tracker` — each entry there is a
   headline, not a spec. Pull the acceptance criteria, design decisions, and
-  out-of-scope notes from the docs that entry references (`docs/roadmap.md` lanes,
+  out-of-scope notes from the docs that entry references (`https://github.com/mariner-hq/mariner-docs/blob/main/docs/roadmap.md` lanes,
   `docs/`, plans) rather than expecting them inline in the issue.
 - **Architecture decisions**: read `.agents/decisions/` in full. Every ADR matters,
   but pay extra attention to the ones that touch the area of the task (layer split,

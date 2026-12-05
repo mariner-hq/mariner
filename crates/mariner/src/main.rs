@@ -1124,7 +1124,7 @@ async fn run() {
         tracing::error!(
             "direct TLS is not implemented yet — remove `server.tls_cert_path`/\
              `server.tls_key_path` from your config and terminate TLS at a reverse proxy \
-             (see docs/remote-access.md)"
+             (see https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/remote-access.md)"
         );
         std::process::exit(1);
     }
@@ -1327,13 +1327,13 @@ fn print_external_tools_error(err: &mariner_core::external::ExternalToolsError) 
     eprintln!();
     eprintln!("They are deliberately NOT bundled with the single-binary release:");
     eprintln!("a GPL ffmpeg build would be incompatible with Mariner's MIT/Apache-2.0");
-    eprintln!("dual license (see docs/deployment.md for the full rationale).");
+    eprintln!("dual license (see docs/packaging.md for the full rationale).");
     eprintln!();
     eprintln!("Install them with your system package manager (e.g. `sudo apt install");
     eprintln!("ffmpeg` on Debian/Ubuntu), or see https://ffmpeg.org/download.html");
     eprintln!("for prebuilt binaries for every platform.");
     eprintln!();
-    eprintln!("Full install guide: docs/deployment.md");
+    eprintln!("Full install guide: https://github.com/mariner-hq/mariner-docs");
     eprintln!();
 }
 

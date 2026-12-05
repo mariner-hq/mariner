@@ -79,7 +79,7 @@ pub struct GenerateTrickplayRequest {
 }
 
 /// How many items a single manual pass enqueues — the sweep's bounded batch
-/// (docs/features/trickplay.md). Oversized libraries take repeated passes.
+/// (https://github.com/mariner-hq/mariner-docs/blob/main/docs/features/trickplay.md). Oversized libraries take repeated passes.
 const TRICKPLAY_PASS_BATCH: i64 = 500;
 
 /// Upper bound on members resolved in one request — matches the group-member

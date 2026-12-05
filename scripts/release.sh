@@ -17,7 +17,7 @@
 #   --skip-notes      skip release-notes generation
 #   -h, --help        show this help
 #
-# Prerequisites (documented in docs/deployment.md):
+# Prerequisites (documented in docs/packaging.md):
 #   - rustup + the target's rust-std   (auto-added via `rustup target add`)
 #   - musl targets need a musl C toolchain: either `musl-gcc` (Debian/Ubuntu
 #     package `musl-tools`) or `cross` (Docker-based; recommended for

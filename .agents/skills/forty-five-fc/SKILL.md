@@ -58,7 +58,7 @@ Read, in full:
    leaked as a raw 500 with a debug string — that is information disclosure).
 4. `docs/architecture.md` — data flow, config, error mapping, streaming;
    needed to understand where untrusted data crosses trust boundaries.
-5. `docs/remote-access.md` — TLS, reverse proxies, headers, Cloudflare
+5. `https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/remote-access.md` — TLS, reverse proxies, headers, Cloudflare
    Tunnel; the HTTP-security-header posture lives here.
 6. `mariner.toml.example` — where provider keys and secrets are configured.
 
@@ -348,7 +348,7 @@ deps. Every item: severity, file:line, weakness, attack path, code, fix.]
 injection / SSRF / CSRF / info disclosure / logic / DoS / secrets / unsafe]
 
 ## 4. Cross-cutting & Infrastructure
-[HTTP security headers, CORS, TLS posture per docs/remote-access.md, logging
+[HTTP security headers, CORS, TLS posture per https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/remote-access.md, logging
 of secrets/PII, config/secret hygiene, static-file serving protections]
 
 ## 5. Unverified

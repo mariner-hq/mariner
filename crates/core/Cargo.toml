@@ -19,7 +19,7 @@ test-utils = [
 ]
 # Optional OTLP trace export. Off by default: the three OTel crates below are
 # optional, so a default build neither compiles nor links them. See
-# docs/telemetry.md for the cost and configuration.
+# https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/observability.md for the cost and configuration.
 telemetry = [
     "dep:opentelemetry",
     "dep:opentelemetry_sdk",

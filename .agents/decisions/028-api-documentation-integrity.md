@@ -13,9 +13,9 @@ enforced_by:
 
 ## Rule
 
-The OpenAPI spec at `/api/v1/openapi.json` and the getting-started guide
-at `docs/api-getting-started.md` are the **public contract** for
-third-party clients. They must never drift from the real router.
+The OpenAPI spec at `/api/v1/openapi.json` and the API overview in the
+`mariner-docs` repository are the **public contract** for third-party clients.
+They must never drift from the real router.
 
 ### When you add or change a route handler
 
@@ -43,9 +43,10 @@ third-party clients. They must never drift from the real router.
 
 ### When you change the client-facing API surface
 
-- **`docs/api-getting-started.md`** -- If the change affects the worked
-  example (list → browse → stream), the session/auth lifecycle, the
-  pagination contract, or the versioning stance, update the guide.
+- **`mariner-docs` API overview** -- If the change affects the worked example
+  (list → browse → stream), the session/auth lifecycle, the pagination
+  contract, or the versioning stance, update the guide in the `mariner-docs`
+  repository.
 
 ### When you change DTOs, error responses, or status codes
 

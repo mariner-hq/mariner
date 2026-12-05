@@ -9,7 +9,7 @@
 #
 # Compilation is duplicated across the Rust jobs by design: wall-clock and
 # cache clarity are worth more than runner minutes. Runner policy depends on
-# repository visibility; see AGENTS.md and the production-excellence plan §3.8.
+# repository visibility; see AGENTS.md.
 # Swatinem/rust-cache shares the cargo registry; each job still owns its target
 # directory.
 
@@ -136,7 +136,7 @@ jobs:
   # pre-existing false positives allowlisted with reasons in .gitleaks.toml;
   # semgrep: 0 findings across 645 TS/JS files. Flip both to blocking by
   # deleting the `continue-on-error` line once a green cycle is recorded; the
-  # exit criteria and allowlist policy live in docs/deployment.md
+  # exit criteria and allowlist policy live in docs/packaging.md
   # §"Supply-chain gates" (ADR-104).
   secret-scan:
     name: Supply chain — secret scan (gitleaks)

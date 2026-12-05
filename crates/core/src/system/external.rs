@@ -1,7 +1,7 @@
 //! Runtime external-dependency checks. The single-binary distribution does not
 //! vendor ffmpeg/ffprobe: a GPL build would clash with Mariner's MIT/Apache-2.0
 //! license, so they are a required separate install resolved from `PATH` (the
-//! Docker image does bundle them — see `docs/deployment.md`).
+//! Docker image does bundle them — see `docs/packaging.md`).
 //!
 //! [`check_external_tools`] runs once at startup so a missing ffmpeg fails with one
 //! plain-language message instead of a cryptic subprocess error on first use.
@@ -28,7 +28,7 @@ impl std::fmt::Display for ExternalToolsError {
         write!(
             f,
             "missing required external tool(s) on PATH: {} — ffmpeg/ffprobe are a required \
-             separate install for the single-binary distribution (see docs/deployment.md)",
+             separate install for the single-binary distribution (see docs/packaging.md)",
             self.missing.join(", ")
         )
     }

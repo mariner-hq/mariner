@@ -1,7 +1,7 @@
 # Mariner — Docker Compose example (MAR-039)
 #
 # Copy this file into your own compose project and adjust the volumes and
-# environment to match your setup. Full guide: docs/deployment.md.
+# environment to match your setup. Full guide: https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/docker.md.
 #
 # Configuration is the standard MARINER_* env-var surface — the same layering
 # as a mariner.toml file (env var → file → default, MAR-002). No Docker-specific
@@ -30,7 +30,7 @@ services:
 
       # Trust the Docker bridge gateway (172.17.0.1) so X-Forwarded-* headers
       # from a reverse proxy resolve to the real client IP — exactly the value
-      # from docs/remote-access.md. Compose-created and macvlan networks have
+      # from https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/remote-access.md. Compose-created and macvlan networks have
       # different gateways — check with:
       #   docker network inspect <network> | grep Gateway
       MARINER_SERVER__TRUSTED_PROXIES: "172.17.0.1"
@@ -38,7 +38,7 @@ services:
       # Externally-visible base URL used to build absolute URLs in responses.
       # Set this only when Mariner is proxied behind a domain — the value
       # below is a placeholder and would produce wrong absolute URLs if left
-      # as-is. See docs/remote-access.md.
+      # as-is. See https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/remote-access.md.
       # MARINER_SERVER__PUBLIC_URL: "https://media.example.com"
 
       # Semicolon-separated library roots (must exist inside the container).

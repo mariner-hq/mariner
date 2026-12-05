@@ -4,7 +4,7 @@
 # `mariner-app` Docker image to GHCR (ghcr.io/mariner-hq). Deployment is
 # the consumer's job — a separate repo (like the Jellyfin/Navidrome compose
 # files in the repository root) pins the image tag and owns the Dokploy
-# webhook. See docs/deployment.md §"Distribution" for the split.
+# webhook. See docs/packaging.md §"Distribution" for the split.
 #
 # Tags published:
 #   - every `main` push:  `:<sha>` and `:latest`
@@ -19,7 +19,7 @@
 # The image lives in the mariner-hq org, so the org's GITHUB_TOKEN scope
 # covers pushing ghcr.io/mariner-hq/mariner-app.
 #
-# Release integrity (ADR-104, docs/deployment.md §"Release integrity"):
+# Release integrity (ADR-104, docs/packaging.md §"Release integrity"):
 #   - `sbom` generates CycloneDX SBOMs with cargo-cyclonedx via
 #     `scripts/sbom.sh`; they are workflow artifacts on every run and GitHub
 #     release assets on `vX.Y.Z` tags.
@@ -41,7 +41,7 @@
 # Multi-arch is deliberately NOT enabled: an arm64 image needs an arm64
 # `mariner-ffmpeg` artifact, which the ffmpeg repo does not publish yet.
 # Add `platforms: linux/amd64,linux/arm64` only once that artifact exists
-# (ADR-104 §6; docs/deployment.md §"Multi-arch — gated on the ffmpeg
+# (ADR-104 §6; docs/packaging.md §"Multi-arch — gated on the ffmpeg
 # artifact"). `scripts/adr/guards/adr-104.sh` fails the build if `platforms:`
 # appears before then.
 

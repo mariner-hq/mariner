@@ -53,7 +53,7 @@ in the PR body if a checked item isn't obvious): -->
       and the rationale is stated here.
 - [ ] **ffmpeg/ffprobe touched** -- external binaries stay unbundled
       (ADR-029): resolved from PATH, clean error when missing, documented in
-      `docs/deployment.md`.
+      `docs/packaging.md`.
 
 ## How I verified
 

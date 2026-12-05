@@ -36,7 +36,7 @@ Two things to know before you start:
 ## Before your first PR
 
 1. **Read the task queue** -- the project tracker (project `MAR`) tracks every
-   task by ID (`MAR-###`). If your change maps to a pending task, say so in
+   task by its tracker ID. If your change maps to a pending task, say so in
    the PR; if it doesn't, that's fine -- just describe the problem you're
    solving.
 3. **Read the architecture decision records** --
@@ -69,7 +69,7 @@ live at the repo root, and every workspace crate declares
 ### The ffmpeg / GPL boundary -- read before proposing dependencies
 
 Mariner shells out to external binaries (ffmpeg, ffprobe) but **never
-vendors them** into its own artifacts (ADR-029, MAR-039/MAR-040):
+vendors them** into its own artifacts (ADR-029):
 
 - The **single-binary** distribution path requires ffmpeg/ffprobe as a
   separate install and deliberately never bundles them -- a GPL ffmpeg
@@ -106,7 +106,7 @@ pipeline), it needs a written decision **before** the code:
    proves it. A rule that cannot be mechanically checked must be marked
    `status: policy` with `enforced_by: []`. Then run
    `python3 scripts/adr/adr.py index --write` to regenerate
-   `.agents/decisions/README.md` — never edit that table by hand. The
+   `.agents/decisions/README.md`, never edit that table by hand. The
    implementation must follow the ADR; it is binding for everyone, including
    the maintainer.
 
@@ -190,13 +190,16 @@ must leave all documentation points updated. In practice:
 - **`docs/architecture.md`** is the system's stable-shape reference. If
   your change touches schema, scanning, metadata providers, error
   types/status mapping, crate structure, config resolution, data flow,
-  or the repository layer, update the corresponding section -- the ADR-012
+  or the repository layer, update the corresponding section. The ADR-012
   checklist table names exactly which section covers what. An outdated
   diagram is worse than no diagram. Do **not** append feature-recap
-  sections to it -- a feature that needs prose goes in
-  `docs/features/<name>.md` (ADR-012 no-bloat rule).
-- **`docs/README.md`** is the doc index. Any task that adds or moves a doc
-  updates the index in the same change.
+  sections to it (ADR-012 no-bloat rule).
+- **`docs/README.md`** is the engineering doc index. Any task that adds or
+  moves an engineering doc updates the index in the same change.
+- **User-facing documentation** (install, configure, features, API guide,
+  roadmap) lives in the separate
+  [`mariner-docs`](https://github.com/mariner-hq/mariner-docs) repository.
+  Do not add user guides to `docs/` or `README.md`.
 - **`.agents/context.md`** is updated after every task with the new
   state, terse and factual.
 - **In-code comments** stay short and to the point; other brands and
@@ -224,7 +227,7 @@ misplaced TOML keys, and env-var test pollution is a real failure mode:
    env-var override.
 
 (Provider-related config keys belong in the `[providers]` section -- see
-the MAR-037 provider-gateway notes.)
+the provider-gateway notes.)
 
 ## API surface changes
 
@@ -256,16 +259,16 @@ bash scripts/verify.sh --only=rust-test,web-lint
 
 The gates are separate scripts you can run alone:
 
-- `scripts/verify/rust-check.sh` — `cargo check --workspace` + production-mode `cargo check -p api`
-- `scripts/verify/rust-fmt.sh` — `cargo fmt --all -- --check`
-- `scripts/verify/rust-clippy.sh` — `cargo clippy --workspace --all-targets -- -D warnings`
-- `scripts/verify/rust-test.sh` — `cargo test --workspace` (the fallback runner)
-- `scripts/verify/rust-nextest.sh` — `cargo nextest run --workspace` + `cargo test --workspace --doc`; `verify.sh` picks it automatically when `cargo-nextest` is installed
-- `scripts/verify/guards.sh` — ADR format/index/guards
-- `scripts/verify/crate-graph.sh` — the ADR-073 edge table
-- `scripts/verify/web-{typecheck,lint,test,build}.sh` — the web gates
-- `scripts/verify/openapi-drift.sh` — regenerates the spec/client and fails on drift
-- `scripts/verify/rust-coverage.sh` / `web-coverage.sh` — run the tests and enforce the coverage floors (used by `--all` and CI; the plain test gates are scoped/local). The Rust coverage gate drives nextest when it is installed, so the suite runs once; doc-tests run separately because nextest cannot run them.
+- `scripts/verify/rust-check.sh`, `cargo check --workspace` + production-mode `cargo check -p api`
+- `scripts/verify/rust-fmt.sh`, `cargo fmt --all -- --check`
+- `scripts/verify/rust-clippy.sh`, `cargo clippy --workspace --all-targets -- -D warnings`
+- `scripts/verify/rust-test.sh`, `cargo test --workspace` (the fallback runner)
+- `scripts/verify/rust-nextest.sh`, `cargo nextest run --workspace` + `cargo test --workspace --doc`; `verify.sh` picks it automatically when `cargo-nextest` is installed
+- `scripts/verify/guards.sh`, ADR format/index/guards
+- `scripts/verify/crate-graph.sh`, the ADR-073 edge table
+- `scripts/verify/web-{typecheck,lint,test,build}.sh`, the web gates
+- `scripts/verify/openapi-drift.sh`, regenerates the spec/client and fails on drift
+- `scripts/verify/rust-coverage.sh` / `web-coverage.sh`, run the tests and enforce the coverage floors (used by `--all` and CI; the plain test gates are scoped/local). The Rust coverage gate drives nextest when it is installed, so the suite runs once; doc-tests run separately because nextest cannot run them.
 
 Scheduled, non-gating depth checks live outside `verify.sh`: Miri on the
 pure-Rust crates (`.github/workflows/miri.yml`, pinned nightly) and criterion
@@ -283,7 +286,7 @@ reviews your diff strictly against AGENTS.md and the ADRs.
 ## Submitting a pull request
 
 1. Use the [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
-2. Reference the task ID (`MAR-###`) if one exists.
+2. Reference the tracker ID if one exists.
 3. Keep PRs focused: one logical change per PR, with tests and docs in
    the same PR.
 4. Check the appropriate boxes in the template -- if you're unsure

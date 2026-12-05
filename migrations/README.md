@@ -8,7 +8,7 @@ migrations that built the schema between July and November 2026 (MAR-131); those
 files are now only in git history.
 
 The consolidation is by **entity**, not one system-wide dump: each file holds
-one entity (or a cohesive entity group) in its *current, final* shape — its
+one entity (or a cohesive entity group) in its *current, final* shape, its
 tables, columns, defaults, `CHECK` constraints, foreign keys, `ON DELETE`
 actions, unique/composite primary keys, explicit and partial unique indexes,
 and, where they belong to that entity, its triggers. A table's indexes and
@@ -73,7 +73,7 @@ Grouping notes:
 
 ## Recreate a pre-baseline development database
 
-The repo is WIP and pre-release — there is no production data to preserve.
+The repo is WIP and pre-release, there is no production data to preserve.
 Stop the server, then delete the main SQLite database files and restart:
 
 ```sh
@@ -154,9 +154,9 @@ Roll back by rolling the **data** back with a backup taken before the upgrade:
    validate the schema.
 
 A backup is a schema-versioned artifact: never restore a backup taken after
-newer migrations into an older binary. The full operator procedure — RPO/RTO,
+newer migrations into an older binary. The full operator procedure, RPO/RTO,
 marker behavior, corrupt-DB recovery, `/api/v1/health/ready` + `quick_check`
-verification — lives in [`docs/runbook/recovery.md`](../docs/runbook/recovery.md).
+verification, lives in [the backup and recovery guide](https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/backups.md).
 
 The migration set follows the schema conventions the incremental history ended
 with: TEXT UUID v7 primary keys, `ON DELETE RESTRICT` by default (cascades are

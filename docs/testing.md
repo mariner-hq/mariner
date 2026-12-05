@@ -1,6 +1,6 @@
 # Testing & test-depth tooling
 
-Mariner has one test entry point — `scripts/verify.sh` (ADR-032) — and three
+Mariner has one test entry point, `scripts/verify.sh` (ADR-032), and three
 layers of extra depth behind it: **nextest** for the fast, complete test run,
 **Miri** for undefined-behaviour detection on the pure-Rust crates, and
 **criterion** for report-only micro-benchmarks. This page is the map: what runs,
@@ -13,12 +13,12 @@ it replaces a test, and none of it changes production code.
 
 | Layer | Entry point | PR / push | Scheduled | Blocking? |
 |---|---|---|---|---|
-| Workspace tests + coverage floors | CI: `rust-coverage-build` → `rust-test-shard` ×6 → `rust-coverage-merge`; local: `scripts/verify/rust-coverage.sh` | yes | — | **yes** |
-| Doc tests | CI job `rust-doc-tests` (`cargo test --workspace --doc`) | yes | — | **yes** |
+| Workspace tests + coverage floors | CI: `rust-coverage-build` → `rust-test-shard` ×6 → `rust-coverage-merge`; local: `scripts/verify/rust-coverage.sh` | yes |, | **yes** |
+| Doc tests | CI job `rust-doc-tests` (`cargo test --workspace --doc`) | yes |, | **yes** |
 | Container OS-package CVE scan | `.github/workflows/ci.yml` (CI job `container-deps`) | on Docker/manifest changes | daily (`security-baseline.yml`) | advisory on PRs; **yes** for release |
 | Web production dependency audit | `scripts/verify/web-audit.sh` (CI job `web-audit`) | on lockfile changes | daily (`security-baseline.yml`) | advisory on PRs; **yes** for release |
-| Nextest runner (local / scoped) | `scripts/verify/rust-nextest.sh` | via `verify.sh` when installed | — | yes, when selected |
-| `cargo test` fallback | `scripts/verify/rust-test.sh` | when nextest is absent | — | yes, when selected |
+| Nextest runner (local / scoped) | `scripts/verify/rust-nextest.sh` | via `verify.sh` when installed |, | yes, when selected |
+| `cargo test` fallback | `scripts/verify/rust-test.sh` | when nextest is absent |, | yes, when selected |
 | Miri (UB in pure-Rust crates) | `.github/workflows/miri.yml` | **no** | Mondays 04:17 UTC | **no** (non-gating) |
 | Criterion micro-benchmarks | `.github/workflows/benchmarks.yml`, `crates/mariner-bench/benches/` | **no** | Mondays 03:43 UTC | **no** (report-only) |
 
@@ -71,14 +71,14 @@ bash scripts/verify/rust-test.sh       # the documented fallback (cargo test)
 
 Miri interprets the test binaries and catches undefined behaviour that native
 runs hide (out-of-bounds reads behind a pointer, uninitialised memory, invalid
-aliasing). It is ~10–100× slower, so it runs **scheduled and non-gating**
-(`.github/workflows/miri.yml`) on a pinned nightly — never on a PR.
+aliasing). It is ~10 to 100× slower, so it runs **scheduled and non-gating**
+(`.github/workflows/miri.yml`) on a pinned nightly, never on a PR.
 
 | Crate | Scope | Status (nightly-2026-11-28) |
 |---|---|---|
-| `mariner-types` | ids, enums, serde/theme contracts | **green** — 45 tests, ~6 s |
-| `mariner-naming` | filename parser | **green** — 64 tests, ~11 min with `PROPTEST_CASES=8` |
-| `mariner-markers` | intro/credits detection | **excluded** — see below |
+| `mariner-types` | ids, enums, serde/theme contracts | **green**, 45 tests, ~6 s |
+| `mariner-naming` | filename parser | **green**, 64 tests, ~11 min with `PROPTEST_CASES=8` |
+| `mariner-markers` | intro/credits detection | **excluded**, see below |
 
 **Why `mariner-markers` is excluded.** Two costs, both documented so the
 exclusion can be revisited:
@@ -100,7 +100,7 @@ exclusion can be revisited:
 
 To re-enable the crate, add it back to the matrix with
 `MIRIFLAGS: -Zmiri-deterministic-floats` and a timeout above the measured
-runtime — ideally after the fingerprint moves to integer-only arithmetic.
+runtime, ideally after the fingerprint moves to integer-only arithmetic.
 
 **Why `mariner-naming` is not bit-for-bit fast.** Its property tests default to
 256 cases; the workflow sets `PROPTEST_CASES=8` because Miri is the slow axis
@@ -120,7 +120,7 @@ PROPTEST_CASES=8 cargo +nightly-YYYY-MM-DD miri test -p mariner-types --lib
 PROPTEST_CASES=8 cargo +nightly-YYYY-MM-DD miri test -p mariner-naming --lib
 ```
 
-If a crate starts failing because of a genuine UB report, file it and fix it —
+If a crate starts failing because of a genuine UB report, file it and fix it,
 the scheduled job being red is the whole point of it being non-gating.
 
 ## Criterion micro-benchmarks
@@ -129,7 +129,7 @@ The harness is `crates/mariner-bench/benches/filename_parse.rs`; the parser
 runs once per scanned file and is the pure, allocation-heavy string work that
 represents the hot path. It is **report-only**: no wall-clock assertion, no
 threshold, no CI gate. Timing on shared runners is too noisy to block a PR on,
-and ADR-009 already defines the process — record before/after numbers in
+and ADR-009 already defines the process, record before/after numbers in
 [`docs/benchmarks.md`](benchmarks.md).
 
 ```bash
@@ -145,7 +145,7 @@ Criterion writes one directory per benchmark under
 
 ```
 target/criterion/<group>_<function>/<baseline>/
-  estimates.json   # median, mean, slope, MAD, R² — the machine-readable summary
+  estimates.json   # median, mean, slope, MAD, R²; the machine-readable summary
   sample.json      # per-iteration timings
   benchmark.json   # group/function/throughput metadata
   tukey.json       # per-sample outlier classification
@@ -154,7 +154,7 @@ target/criterion/<group>_<function>/<baseline>/
 With criterion 0.8 the group id and function id are flattened into one
 directory name (`naming/parse_filename` × `movie/scene-release` →
 `naming_parse_filename/movie_scene-release/`), and `<baseline>` defaults to
-`base` or whatever `--save-baseline` named. **Baselines are not committed** —
+`base` or whatever `--save-baseline` named. **Baselines are not committed**,
 they are large, machine-specific, and noisy. The committed record is the
 results table in [`docs/benchmarks.md`](benchmarks.md): date, commit, machine,
 and the criterion median for each case. The scheduled workflow (Mondays 03:43
@@ -164,5 +164,5 @@ runs it locally.
 
 Adding a benchmark: put it in `crates/mariner-bench/benches/`, register a
 `[[bench]]` block with `harness = false` in `crates/mariner-bench/Cargo.toml`,
-and keep it out of the timing-gate conversation — it is evidence, not an
+and keep it out of the timing-gate conversation, it is evidence, not an
 assertion.

@@ -7,7 +7,7 @@ search, and job admission.
 It is deliberately **not** a CI gate. Nothing here is wired into
 `scripts/verify.sh`, GitHub Actions, or the Cargo workspace.
 
-> **Safety — read this first.**
+> **Safety, read this first.**
 > Never point the harness at an instance you do not own. A run consumes CPU,
 > disk I/O, HLS/remux slots, and open sockets. `jobs` / `mixed` with
 > `jobRequests > 0` additionally creates real prepared downloads on the
@@ -59,7 +59,7 @@ path today.
 From the repo root:
 
 ```sh
-# Compose mounts ./mariner.toml and ./data — create them first.
+# Compose mounts ./mariner.toml and ./data; create them first.
 cp mariner.toml.example mariner.toml    # adjust [libraries] / [server]
 mkdir -p data
 
@@ -262,7 +262,7 @@ $EDITOR load/config.arm64.json
 node load/run.mjs mixed --config load/config.arm64.json
 ```
 
-Keep `sessions` at 1–2 and `probeItems` low; the Pi is also the server under
+Keep `sessions` at 1 to 2 and `probeItems` low; the Pi is also the server under
 test. Record the hardware in the run notes (the summary already captures CPU
 model, core count, and memory).
 

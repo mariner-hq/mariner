@@ -1,11 +1,11 @@
 # Scanner & Enrichment Benchmarks
 
-**Purpose (per ADR-009):** measure how well Mariner actually does on five axes —
-**first (cold) scans, incremental scans, test data, real data, enrichment** — so
+**Purpose (per ADR-009):** measure how well Mariner actually does on five axes,
+**first (cold) scans, incremental scans, test data, real data, enrichment**, so
 perf-sensitive changes are checked against recorded numbers before and after, never
 guessed.
 
-Micro-benchmarks for a single hot path — the filename parser — live in
+Micro-benchmarks for a single hot path, the filename parser, live in
 `crates/mariner-bench/benches/` (criterion, report-only, never a merge gate).
 Run them with `cargo bench -p mariner-bench --bench filename_parse`; the
 baseline format and the scheduled workflow are described in
@@ -17,7 +17,7 @@ in this document, as above.
 Criterion medians, report-only. **Recorded 2026-11-29** on the dev sandbox
 (AMD Ryzen 9 7900X, 24 threads, rustc 1.99.0) with
 `cargo bench -p mariner-bench --bench filename_parse -- --save-baseline initial`;
-median of 100 samples. Read same-machine before/after deltas only — the absolute
+median of 100 samples. Read same-machine before/after deltas only, the absolute
 numbers say nothing about the production host.
 
 | Case (`naming/parse_filename`) | Median |
@@ -32,7 +32,7 @@ The raw baseline (`target/criterion/naming_parse_filename/*/initial/estimates.js
 is not committed; it is machine-specific and regenerated on demand.
 
 **Re-run 2026-12-02** on the post-review worktree (same machine): medians were
-1.500 µs, 1.265 µs, 2.739 µs, 1.680 µs, and 0.223 µs in the table's order —
+1.500 µs, 1.265 µs, 2.739 µs, 1.680 µs, and 0.223 µs in the table's order,
 within run-to-run noise of the recorded baseline.
 
 ---
@@ -47,16 +47,16 @@ of ~5,100) on HDD-backed storage.
 
 | Constraint | Value (compose) |
 |---|---|
-| CPU limit | 5 cores — results measured under a 5-core cap |
+| CPU limit | 5 cores, results measured under a 5-core cap |
 | Memory limit | 4G |
-| GPU | VAAPI passthrough — HW encode/decode enabled (auto-detect) |
+| GPU | VAAPI passthrough, HW encode/decode enabled (auto-detect) |
 | Media | read-only NAS mount (HDD) |
 | State | data volume → `/app/data` (DB + all caches) |
 | Image | pinned release build |
 | Enrichment (effective) | `max_concurrent=4`, `per_item_timeout_s=120`, probe concurrency 8, probe timeout 30 s |
 | Trickplay | `max_concurrent=2`, interval 10 s, 320×180 thumbs |
 
-All production runs happened inside these limits — do not compare them to the
+All production runs happened inside these limits, do not compare them to the
 synthetic dev-box numbers without accounting for the 5-core cap, HDD I/O, and the
 VAAPI device.
 
@@ -69,12 +69,12 @@ VAAPI device.
 | Full scan, 10k files | < 3 s | ✅ synthetic: ~6.2k files in 48 ms · prod: ~800-file library ≈ 50 s walk (HDD) |
 | Incremental scan | ~0 (skip everything) | ✅ synthetic 44 ms, zero inserts · prod re-run guard proven (probe-if-missing: ~0.6 s for ~6.2k) |
 | Enrichment stub (pipeline overhead) | < 5 ms/item | ⏳ not yet measured |
-| Enrichment live (per-item, TMDb) | < 2 s/item | ⏳ not yet measured cleanly (production runs dominated by early matching bugs — see Real data) |
+| Enrichment live (per-item, TMDb) | < 2 s/item | ⏳ not yet measured cleanly (production runs dominated by early matching bugs, see Real data) |
 | Idle RAM | ~20 MB anon | ✅ measured: ~43 MiB anon post-teardown; ~500 MiB docker-stats = reclaimable page cache |
 
 The rows above are the scan/enrichment north-star numbers. The viewer/operator
-bars — HLS segments, seeking, idle RSS, the job queue, playback writes, and
-the scan/enrichment error budget — are in
+bars, HLS segments, seeking, idle RSS, the job queue, playback writes, and
+the scan/enrichment error budget, are in
 [Performance targets (O4)](#performance-targets-o4).
 
 ---
@@ -83,7 +83,7 @@ the scan/enrichment error budget — are in
 
 The north-star table is about how fast a scan is. This section is the review
 bar for what a **viewer** and an **operator** feel: playback latency, seek
-latency, idle memory, the job queue, playback writes, and the error budget —
+latency, idle memory, the job queue, playback writes, and the error budget,
 each with the exact measurement that produces its number.
 
 **No cell in this section is a result presented as a target.** A `Current`
@@ -96,8 +96,8 @@ The measurement engine is the T8 load harness in
 writes one JSON + CSV artifact per run
 (`load/results/<run-id>.csv`, columns
 `scenario,op,requests,ok,expected,errors,errorRate,saturated,p50Ms,p95Ms,p99Ms,…`;
-latency is time-to-first-byte). The harness is deliberately **not a CI gate**
-— a reviewer runs it by hand against an instance they own and records the
+latency is time-to-first-byte). The harness is deliberately **not a CI gate**;
+ a reviewer runs it by hand against an instance they own and records the
 artifact. Bars below are review gates, not assertions the code enforces.
 
 Two distinct things live in the artifact: the config's `thresholds` block
@@ -111,11 +111,11 @@ Check the op row, not the totals row, for a per-op target.
 |---|---|---|---|---|---|
 | O4.1 | HLS segment latency | p99 < 500 ms for **successful** (200) segment requests | `node load/run.mjs hls --config load/config.json --duration 120` → CSV row `hls,segment`. The bar applies only when that row's `errors` is `0`, so every latency sample is a 200. Cross-check: `/api/v1/metrics`, `mariner_http_request_duration_seconds_bucket{method="GET",route="/api/v1/hls/:session_id/*path",le="0.5"}` | none recorded | **not-yet-measured** |
 | O4.2 | Seek-to-first-frame, server side | p95 < 2 s | `node load/run.mjs seek --config load/config.json --workers 8 --duration 90` → conservatively check **Σ p99** of `seek/hls.start` + `seek/hls.master` + `seek/hls.playlist` + `seek/hls.segment` < 2 s. Rigorous: a union bound over the four ops puts ≤ 4% of seeks above that sum, so the sum bounds the p95. It is the **server-side floor** of a seek (session start → first segment byte); client poll waits (`playlistPollMs`, `hlsSeekGapMs`) and decoder presentation are outside the harness. Direct-play seeks are the `seek/seek.range` row (Range TTFB) | none recorded | **not-yet-measured** |
-| O4.3 | Scan / enrichment error rate | < 1% per run, per the [definition below](#error-rate-definition) | terminal structured log lines: `library scanned` (`issues`/`files_found`), `probe batch finished` (`failed`/`done`), `bulk enrichment finished` (`failed`/`done`; `shows_failed`/`shows_done`+`shows_failed` for show-first TV runs) | scan: 0 issues over ~6,200 files (§1, synthetic; production walk issues are not in §2) · probe: 5 of ~6,200 (§3) and 5 of ~7,000 (§2) · enrichment: ~40 failed of ~1,100 movies and 2 failed of 70+ shows on the first production run (§2) | scan + probe: **measured, inside the bar** (≈0.07–0.08%) · enrichment: **not-yet-measured** — the only enrichment run predates the matching fixes and the extras walk filter, so its failure counts are not values for the current code |
-| O4.4 | Idle RSS | ≤ 80 MiB `mariner_process_resident_memory_bytes` (RSS — the north-star row's ~20 MB is *anon*, a smaller quantity), sampled ≥ 60 s after a scan finishes, with no playback and no requests in flight | `curl -sS -b jar http://127.0.0.1:7797/api/v1/metrics \| grep mariner_process_resident_memory_bytes` (admin session; the gauge is bytes, so 83886080) | highest recorded **live** RSS is 76 MiB mid-scan (§2); anon is ~43 MiB post-teardown (§2) | **partially measured** — the 76 MiB peak sits under the 80 MiB ceiling, but no idle reading has been recorded, so the idle cell stays `not-yet-measured` |
-| O4.5 | Job queue latency under a scan burst | p99 < 5 s, admission (`POST …/download` → `202`) to first run started | start a real scan (`POST /api/v1/libraries/{id}/scan`), then burst: `node load/run.mjs jobs --config load/config.json --allow-writes --requests 20 --cleanup`. Queue latency = `started_at − created_at` per job from `GET /api/v1/admin/jobs?limit=200` (unix **seconds** — whole-second resolution). Exclude jobs with `waiting_reason = "playback_active"`: the politeness gate parks them on purpose, which is not queue contention | none recorded | **not-yet-measured** |
-| O4.6 | Playback-write latency under the same scan burst | p99 < 250 ms | timed `PUT /api/v1/items/{id}/playback-state` loop (one upsert per call) while the scan and job burst are live; the per-call timings give the p99. Cross-check **for free** from `/api/v1/metrics`: scrape before and after the burst and difference `mariner_http_request_duration_seconds_bucket{method="PUT",route="/api/v1/items/:id/playback-state",le="0.25"}` against that route's `_count` — ≥ 99% in the bucket is the bar | none recorded | **not-yet-measured** |
-| O4.7 | arm64 / low-power (P13) | the profile's own thresholds, on the run totals: p50 ≤ 1.5 s · p95 ≤ 6 s · p99 ≤ 12 s · error rate < 2%, at ≥ 30 requests | `cp load/config.arm64.example.json load/config.arm64.json` then `node load/run.mjs mixed --config load/config.arm64.json` ([load/README §5](../load/README.md#5-arm64--low-power-profile)) | none recorded | **not-yet-measured** — no arm64 hardware has run the harness. Those numbers are the profile's thresholds, not results; on a software-transcode Pi, HLS is a capacity signal rather than a latency target |
+| O4.3 | Scan / enrichment error rate | < 1% per run, per the [definition below](#error-rate-definition) | terminal structured log lines: `library scanned` (`issues`/`files_found`), `probe batch finished` (`failed`/`done`), `bulk enrichment finished` (`failed`/`done`; `shows_failed`/`shows_done`+`shows_failed` for show-first TV runs) | scan: 0 issues over ~6,200 files (§1, synthetic; production walk issues are not in §2) · probe: 5 of ~6,200 (§3) and 5 of ~7,000 (§2) · enrichment: ~40 failed of ~1,100 movies and 2 failed of 70+ shows on the first production run (§2) | scan + probe: **measured, inside the bar** (≈0.07 to 0.08%) · enrichment: **not-yet-measured**, the only enrichment run predates the matching fixes and the extras walk filter, so its failure counts are not values for the current code |
+| O4.4 | Idle RSS | ≤ 80 MiB `mariner_process_resident_memory_bytes` (RSS, the north-star row's ~20 MB is *anon*, a smaller quantity), sampled ≥ 60 s after a scan finishes, with no playback and no requests in flight | `curl -sS -b jar http://127.0.0.1:7797/api/v1/metrics \| grep mariner_process_resident_memory_bytes` (admin session; the gauge is bytes, so 83886080) | highest recorded **live** RSS is 76 MiB mid-scan (§2); anon is ~43 MiB post-teardown (§2) | **partially measured**, the 76 MiB peak sits under the 80 MiB ceiling, but no idle reading has been recorded, so the idle cell stays `not-yet-measured` |
+| O4.5 | Job queue latency under a scan burst | p99 < 5 s, admission (`POST …/download` → `202`) to first run started | start a real scan (`POST /api/v1/libraries/{id}/scan`), then burst: `node load/run.mjs jobs --config load/config.json --allow-writes --requests 20 --cleanup`. Queue latency = `started_at − created_at` per job from `GET /api/v1/admin/jobs?limit=200` (unix **seconds**, whole-second resolution). Exclude jobs with `waiting_reason = "playback_active"`: the politeness gate parks them on purpose, which is not queue contention | none recorded | **not-yet-measured** |
+| O4.6 | Playback-write latency under the same scan burst | p99 < 250 ms | timed `PUT /api/v1/items/{id}/playback-state` loop (one upsert per call) while the scan and job burst are live; the per-call timings give the p99. Cross-check **for free** from `/api/v1/metrics`: scrape before and after the burst and difference `mariner_http_request_duration_seconds_bucket{method="PUT",route="/api/v1/items/:id/playback-state",le="0.25"}` against that route's `_count`, ≥ 99% in the bucket is the bar | none recorded | **not-yet-measured** |
+| O4.7 | arm64 / low-power (P13) | the profile's own thresholds, on the run totals: p50 ≤ 1.5 s · p95 ≤ 6 s · p99 ≤ 12 s · error rate < 2%, at ≥ 30 requests | `cp load/config.arm64.example.json load/config.arm64.json` then `node load/run.mjs mixed --config load/config.arm64.json` ([load/README §5](../load/README.md#5-arm64--low-power-profile)) | none recorded | **not-yet-measured**, no arm64 hardware has run the harness. Those numbers are the profile's thresholds, not results; on a software-transcode Pi, HLS is a capacity signal rather than a latency target |
 
 **Where the bars come from.** They are review bars chosen at or above what has
 already been measured, never below it: 80 MiB RSS is above the documented
@@ -132,7 +132,7 @@ preparation uses the policy default of 0. While a full scan's probe backlog is
 still queued, an admitted download therefore waits behind it, so the latency
 O4.5 measures is expected to be minutes on today's priorities. The bar stays
 at 5 s because it is what a user experiences; a breach means the interactive
-kind needs priority over background probes — not that the bar should be
+kind needs priority over background probes, not that the bar should be
 relaxed.
 
 ### Error-rate definition
@@ -197,7 +197,7 @@ sort -n /tmp/mariner-playback-writes.txt \
 ```
 
 Each run writes `load/results/<run-id>.json` and `.csv` and records the
-command line, config hash, seed, CPU model, cores, and memory — keep the
+command line, config hash, seed, CPU model, cores, and memory, keep the
 artifact with the reading. The `jobs` burst creates real prepared downloads on
 the target instance; run it only against an instance you own
 (`--cleanup` deletes what it made). Compare runs only at the same seed, same
@@ -218,32 +218,32 @@ rules, no dashboards, no bundled Prometheus/Grafana stack, and no paging
 contract. The O4 bars are gates a human applies to an artifact or a scrape;
 an operator who wants alerts points their own Prometheus at
 `/api/v1/metrics` and owns the rules. (Optional OTLP traces are a separate,
-off-by-default compile feature — see [telemetry.md](telemetry.md).)
+off-by-default compile feature, see [the observability guide](https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/observability.md).)
 
 ---
 
-## 1. Test data — synthetic `mariner-bench`
+## 1. Test data: synthetic `mariner-bench`
 
-`./mariner-bench --movies <path> --tv <path> -d ./test.db` (release build,
+`./mariner-bench --movies <path> --tv <path> -d./test.db` (release build,
 ~6,200 real files).
 
 ### Cold start (full insert)
 
-- **Total: ~48 ms** for ~6,200 files (~127k files/sec), 0 issues — a clean
+- **Total: ~48 ms** for ~6,200 files (~127k files/sec), 0 issues, a clean
   scan. The smaller movie library runs in ~16 ms (~64k files/sec); the TV
   library in ~31 ms (~165k files/sec).
 
 ### Incremental (change detection, same DB)
 
-- **~44 ms** — every existing file skipped, 0 inserts, 0 issues.
+- **~44 ms**, every existing file skipped, 0 inserts, 0 issues.
 
 Change-detection overhead is negligible (runs within ~4 ms); the smaller movie
-library shows lower per-library throughput — fixed overhead dominates a short
+library shows lower per-library throughput, fixed overhead dominates a short
 run.
 
 ---
 
-## 2. Real data — production deployment
+## 2. Real data: production deployment
 
 Fresh DB wipe; four libraries, **~7,000 items**. All figures are wall-clock
 times captured from the scan/enrichment event logs; file counts are
@@ -252,64 +252,64 @@ approximate.
 | Library | Items | Walk + enqueue | Probe batch | Probe failures |
 |---|---|---|---|---|
 | TV | ~800 | ~50 s | all probed | 0 |
-| Movies | ~90 | — | all probed | 0 |
+| Movies | ~90 |, | all probed | 0 |
 | TV Shows | ~5,100 | ~20 min | all probed | 4 |
-| Movies | ~1,100 | — | all probed | 1 |
+| Movies | ~1,100 |, | all probed | 1 |
 
 Total scan (walk + probe + enrichment enqueue): **≈ 49 min** (user dashboard:
 all libraries done in 42 min). The TV-Shows walk (~20 min for ~5,100 files)
-dominates — an HDD directory-tree walk under the 5-core cap.
+dominates, an HDD directory-tree walk under the 5-core cap.
 
 ### Enrichment completion per library
 
 | Library | Elapsed from scan start | Result |
 |---|---|---|
-| TV | ~44 s | 5 shows done / 4 failed · ~200 episodes written (show-first enrichment — item counter reads 0 by design) |
+| TV | ~44 s | 5 shows done / 4 failed · ~200 episodes written (show-first enrichment, item counter reads 0 by design) |
 | Movies | ~5 min | ~two-thirds enriched · ~30 failed |
 | TV Shows | ~19 min | 70+ shows done / 2 failed · **~4,500 episodes written** · ~250 standalone extras failed (unparseable by design) |
 | Movies | ~48 min | ~1,000 of ~1,100 enriched · ~40 failed |
 
-Aggregate rates (including failures — the first real run with the new matching
-algorithm, heavily polluted by the known bugs below): ~2.7–3.1 s/item for
+Aggregate rates (including failures, the first real run with the new matching
+algorithm, heavily polluted by the known bugs below): ~2.7 to 3.1 s/item for
 movies, ~16 s/show for TV incl. the full episode tree (~4,500 episodes in
 19 min).
 
 **Failures:** on that first run, ~30 movie items hit a TVDb movie-fallback
 parse abort, a handful hit a `provider_ids` OR-chain "Expression tree is too
-large" error, and the rest were catalog gaps + ambiguous matches — all three
+large" error, and the rest were catalog gaps + ambiguous matches, all three
 matching bugs are since fixed, and the numbers should be re-measured.
 
 **Memory / CPU during the run:** **76 MiB mid-scan** · **~530 MiB during the
-heaviest enrichment** · **~500 MiB steady post-scan** · **0.0118 cores idle** —
+heaviest enrichment** · **~500 MiB steady post-scan** · **0.0118 cores idle**,
 vs multi-GB retained on the old build. The ~500 MiB is reclaimable kernel page
 cache (images + probe/enrichment reads); anon is ~43 MiB (measured
 post-teardown).
 
-**Trickplay in the scan path:** generated on-demand (serve-404) — not at scan
-time. Per-sprite cost: 7–115 s software, 11–52 s with HW decode (4K 10-bit
+**Trickplay in the scan path:** generated on-demand (serve-404), not at scan
+time. Per-sprite cost: 7 to 115 s software, 11 to 52 s with HW decode (4K 10-bit
 worst). Pre-generation at scan time is an open item.
 
 ---
 
 ## 3. Enrichment
 
-### Stub mode — pipeline overhead (zero network)
+### Stub mode: pipeline overhead (zero network)
 
-`./mariner-bench --movies <path> --tv <path> -d ./test.db --enrich` uses
+`./mariner-bench --movies <path> --tv <path> -d./test.db --enrich` uses
 `StubProvider` (canned data); real filenames mostly miss → `NotFound`, which
 still exercises the full attempt path (parse → NFO → provider search → error).
 
-- **~1.2 s for ~1,100 movies (~870 items/sec)** — pipeline overhead only.
+- **~1.2 s for ~1,100 movies (~870 items/sec)**, pipeline overhead only.
 
-### Live mode — real providers
+### Live mode: real providers
 
 Requires provider keys (`MARINER_PROVIDERS__TMDB__KEY` / `__TVDB__KEY`); every
 item makes ≥1 HTTP call. Without credentials, items fail instantly with
-`provider not configured` — the recorded run below is therefore **~100% technical
+`provider not configured`, the recorded run below is therefore **~100% technical
 probing** (first-run probe cost + the probe-if-missing guard), not provider
 throughput.
 
-**Recorded run — ~6,200 files, live mode without credentials:**
+**Recorded run, ~6,200 files, live mode without credentials:**
 
 | Run | Enrichment elapsed | Probe phase | Result |
 |---|---|---|---|
@@ -317,7 +317,7 @@ throughput.
 | Incremental (same DB) | ~0.6 s | ~0.2 s | all fresh, **zero re-probes** |
 
 Probe cost is file-size dependent, not count dependent (82 ms/item large movies vs
-35 ms/item TV vs 9–13 ms/item small files) — ffprobe header reads over the NAS are
+35 ms/item TV vs 9 to 13 ms/item small files), ffprobe header reads over the NAS are
 the bottleneck, Mariner's orchestration is negligible. The probe-if-missing guard
 makes daily re-runs effectively free.
 
@@ -325,17 +325,17 @@ makes daily re-runs effectively free.
 
 The production run (section 2) is the only real-provider measurement so far, and
 its rates are distorted by the early matching bugs (now fixed). Re-measure
-per-library enrichment completion after those fixes land — same table, same
+per-library enrichment completion after those fixes land, same table, same
 method.
 
 ---
 
 ## Methodology
 
-- **Scanner-only:** `./mariner-bench --movies <path> --tv <path> -d ./results.db`;
+- **Scanner-only:** `./mariner-bench --movies <path> --tv <path> -d./results.db`;
   run 1 = cold full insert into an empty DB, run 2 = same command same DB (all
   files must skip). Dataset = extension-matched real media files, exact counts.
-- **Enrichment stub:** `--enrich` with `StubProvider` — pipeline overhead, zero
+- **Enrichment stub:** `--enrich` with `StubProvider`, pipeline overhead, zero
   network. Technical probes run for every item regardless of metadata outcome;
   probe-if-missing skips items whose stored probe is fresh.
 - **Enrichment live:** `--enrich --live` with real keys; measures provider
@@ -347,7 +347,7 @@ method.
 
 ---
 
-## 4. Search — FTS5 spike (2026-10-09, ADR-081)
+## 4. Search: FTS5 spike (2026-10-09, ADR-081)
 
 Scratch validation of SQLite FTS5 behavior before committing the search
 architecture. Executed against SQLite **3.46.1** CLI; the bundled engine is
@@ -372,7 +372,7 @@ Damerau-Levenshtein rerank fallback (ADR-081).
 ### Real dev dataset (2026-10-09)
 
 Measured against a **read-only snapshot of the local dev database** after
-applying the search migrations — real enriched metadata, not synthetic rows.
+applying the search migrations, real enriched metadata, not synthetic rows.
 
 | Table | Rows |
 |---|---|
@@ -400,8 +400,8 @@ p50 0.97 ms, p95 1.06 ms** before the in-process Damerau-Levenshtein rerank.
 
 `EXPLAIN QUERY PLAN` confirms the intended access paths:
 
-- The `MATCH` is served by the FTS index — `SCAN search_index VIRTUAL TABLE
-  INDEX 0:M5`, materialized per branch — never a table scan.
+- The `MATCH` is served by the FTS index, `SCAN search_index VIRTUAL TABLE
+  INDEX 0:M5`, materialized per branch, never a table scan.
 - All joins are index-driven (`media_items` season index, `media_metadata`
   unique index, `libraries`/`people`/cast/crew covering indexes).
 - The per-provider filter probes `provider_scores` on its UNIQUE
@@ -409,7 +409,7 @@ p50 0.97 ms, p95 1.06 ms** before the in-process Damerau-Levenshtein rerank.
 - A **direct** `ORDER BY mariner_score` uses `idx_media_metadata_mariner_score`
   / `idx_tv_shows_mariner_score`, but the browse union's compound `ORDER BY`
   still uses a temp b-tree (the `UNION ALL` materialization defeats
-  index-ordered scans — the same caveat recorded for `idx_media_items_browse`).
+  index-ordered scans, the same caveat recorded for `idx_media_items_browse`).
 
 Caveats: the dataset is small (150 items), so these are correctness/latency
 sanity numbers, not a scale stress test; and this snapshot predates the score
@@ -430,14 +430,14 @@ aggregate write:
 | Shape | Before | After |
 |---|---|---|
 | metadata upsert + aggregate write | ~1.1 ms/item (growing) | **0.051 ms/item (flat)** |
-| …with the `WHEN(title/overview changed)` update guard | — | **0.021 ms/item** |
+| …with the `WHEN(title/overview changed)` update guard |, | **0.021 ms/item** |
 
 The aggregate write changes no indexed column, so guarding the FTS update trigger
 (`WHEN old.title IS NOT new.title OR old.overview IS NOT new.overview`) skips the
 rebuild entirely (`measured`, SQLite 3.46, 3,000 items).
 
-`EXPLAIN QUERY PLAN` for the trigger delete is now a rowid seek —
-`SCAN search_index VIRTUAL TABLE INDEX 0:=` with the map on its PK index —
+`EXPLAIN QUERY PLAN` for the trigger delete is now a rowid seek,
+`SCAN search_index VIRTUAL TABLE INDEX 0:=` with the map on its PK index,
 instead of `SCAN search_index VIRTUAL TABLE INDEX 0:`. The rebuilt index also
 drops episodes (never returned) and person rows (no reader), so the 150-item dev
 snapshot indexes 25 rows (19 movies + 6 shows) instead of 998.
@@ -446,12 +446,12 @@ snapshot indexes 25 rows (19 movies + 6 shows) instead of 998.
 
 ---
 
-## 5. Browse pagination — keyset vs offset (2026-11-29)
+## 5. Browse pagination: keyset vs offset (2026-11-29)
 
 Synthetic, in-process (SQLite 3.46, the 0.1.0 per-entity migrations),
 **20,000 movie items** (each with a metadata row) + **2,000 TV shows**, one
 movie and one TV library, `ANALYZE` run, page size 24, warm cache, 50 iterations
-per shape. This measures the SQL shape only — not the hydration round-trips.
+per shape. This measures the SQL shape only, not the hydration round-trips.
 
 | Query | Offset (`OFFSET 4800`) | Keyset (cursor at the same row) | Speed-up |
 |---|---|---|---|
@@ -462,10 +462,10 @@ per shape. This measures the SQL shape only — not the hydration round-trips.
 `idx_media_items_browse (library_id, created_at)` (and the new
 `idx_tv_shows_browse (library_id, created_at)` for the show branch), so page N
 reads at most a page per branch. Effective title is `COALESCE(override,
-mm.title)` — an expression no index can serve — so the keyset predicate can only
+mm.title)`, an expression no index can serve, so the keyset predicate can only
 halve the scanned rows; the honest number is 1.6×, not a headline.
 
-`EXPLAIN QUERY PLAN`, `added DESC`, page 200 — before (OFFSET):
+`EXPLAIN QUERY PLAN`, `added DESC`, page 200, before (OFFSET):
 
 ```
 |--CO-ROUTINE (subquery-4)
@@ -503,7 +503,7 @@ rows) instead of the whole union. **Page consistency:** the cursor walk tests
 (`keyset_walk_across_a_tie_boundary_is_gap_free`,
 `keyset_walk_descending_rating_ties_is_gap_free`,
 `keyset_walk_over_null_sort_values_is_gap_free`) reproduce the full listing
-exactly — no gaps, no duplicates — across a title tie that spans the item/show
+exactly, no gaps, no duplicates, across a title tie that spans the item/show
 branch boundary, a DESC sort where every row shares one rating, and the
 non-NULL → NULL boundary.
 
@@ -520,26 +520,25 @@ state)`; the read path is a map lookup plus an `Arc::clone`.
 
 Measured on the HDD dev box, `--release`, in-process (real router through
 `tower`'s `oneshot`, anonymous viewer, warm catalog), 2,000 `boot.js` requests
-and 20,000–200,000 micro-iterations. Allocation counts come from a counting
-global allocator in the temporary harness (removed after capture). Before =
-`feat/production-excellence` @ `e7fdab7d`.
+and 20,000 to 200,000 micro-iterations. Allocation counts come from a counting
+global allocator in the temporary harness (removed after capture). Before = the baseline commit used for this comparison.
 
 | Path | Before | After | Change |
 |---|---|---|---|
-| `ThemeRegistry::resolve()` (one package) | 18.2 µs · 479 allocs | **0.013 µs · 0 allocs** | ~1,400× faster; token-map clone gone |
+| `ThemeRegistry::resolve` (one package) | 18.2 µs · 479 allocs | **0.013 µs · 0 allocs** | ~1,400× faster; token-map clone gone |
 | Resolve + serialize + render a script (cold) | 22.5 µs · 491 allocs | **2.8 µs · 12 allocs** | ~8× faster |
-| `GET /api/v1/theme/boot.js` end to end | 73.7 µs · 673 allocs | **~40 µs · 347 allocs** (39.9–46.9 µs across runs) | ~1.9× faster; remaining cost is middleware + one engine-state read |
+| `GET /api/v1/theme/boot.js` end to end | 73.7 µs · 673 allocs | **~40 µs · 347 allocs** (39.9 to 46.9 µs across runs) | ~1.9× faster; remaining cost is middleware + one engine-state read |
 
 The end-to-end row still includes the auth middleware, the engine kill-switch
 read, and the response body copy; the render itself no longer allocates a token
 map or a JSON payload per request.
 
 **Cache bound:** the rendered-script cache holds at most
-`packages × 3 personas` entries — 30 with the 10 built-ins, plus 3 per upload —
+`packages × 3 personas` entries, 30 with the 10 built-ins, plus 3 per upload,
 cleared by every import/activate/delete/kill-switch write. The engine state is
 part of the key, but the kill switch invalidates the cache, so at most one state
 is live per generation. At ~5.2 KB per script that is ~156 KB for the built-in
-catalog, a hard ceiling rather than a hint. `invalidate()` bumps a generation
+catalog, a hard ceiling rather than a hint. `invalidate` bumps a generation
 that is part of every key, so a script rendered from a pre-mutation registry can
 never be served.
 
@@ -549,10 +548,10 @@ never be served.
 
 - **Scanning is not the bottleneck.** Synthetic cold scan 48 ms / ~6.2k files;
   production walk dominated by HDD I/O (~5,000 files ~20 min) and capped at 5
-  cores — both are environment, not code.
+  cores, both are environment, not code.
 - **Change detection is free** (44 ms synthetic; ~0.6 s re-run guard for ~6.2k).
 - **Enrichment is the open question.** The first real run (~49 min total, worst
-  library 48 min) is not a fair baseline — most failures trace to two code bugs
+  library 48 min) is not a fair baseline, most failures trace to two code bugs
   plus catalog gaps, all fixed. Re-measure after the fixes; the per-library
   enrichment table in section 2 is the template.
 - **Memory is healthy and explained:** ~43 MiB anon + reclaimable page cache; the

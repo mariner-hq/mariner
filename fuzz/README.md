@@ -81,18 +81,18 @@ Useful flags: `-max_total_time=600` (seconds), `-rss_limit_mb=4096`,
 
 Seeds live under `fuzz/corpus/<target>/` and are committed:
 
-- `naming` — real-world movie/TV/music filenames, multi-byte UTF-8, the
+- `naming`, real-world movie/TV/music filenames, multi-byte UTF-8, the
   `ß`/`SS` case-folding regression, a nested path.
-- `filter_tree` — clauses, an `in` list, and a nested AND/OR group matching
+- `filter_tree`, clauses, an `in` list, and a nested AND/OR group matching
   `FilterNode`'s serde shape.
-- `range` — closed/open/suffix ranges, a single byte, wrong unit, malformed.
-- `hls_path` — manifests, variant playlists, parent/absolute/percent-encoded
+- `range`, closed/open/suffix ranges, a single byte, wrong unit, malformed.
+- `hls_path`, manifests, variant playlists, parent/absolute/percent-encoded
   traversal attempts, a valid session UUID.
-- `nfo_xml` — the Example Title/minimal fixtures from `crates/providers/src/nfo.rs`,
+- `nfo_xml`, the Example Title/minimal fixtures from `crates/providers/src/nfo.rs`,
   an unsupported `<episodedetails>` root, malformed XML.
-- `fts_match` — plain, punctuation, unicode, operator-looking text, and the
+- `fts_match`, plain, punctuation, unicode, operator-looking text, and the
   token cap.
-- `theme_package` — a minimal valid manifest, a token+CSS package, and rejected
+- `theme_package`, a minimal valid manifest, a token+CSS package, and rejected
   shapes (mirrors the `themes/*.json` schema).
 
 Small seeds only: keep each file well under a few hundred bytes and regenerate

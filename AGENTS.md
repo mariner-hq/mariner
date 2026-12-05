@@ -1,16 +1,16 @@
 # Mariner -- Agent Instructions
 
-## Founding premise (the first ADR — unnumbered; read first)
+## Founding premise (the first ADR: unnumbered; read first)
 
-**This repo is a WIP — not published, not live, not prod, not even
+**This repo is a WIP, not published, not live, not prod, not even
 ALPHA/RC.** There are no users, no deployed system, and no existing data we
 must preserve. That means: breaking changes are welcome, legacy-data
 migrations/backfills are a smell (delete the migration, break the old
 state), and **every line of code is judged on code quality and architecture
-above all** — the "we can't, it would break prod" hedge does not exist here.
+above all**, the "we can't, it would break prod" hedge does not exist here.
 When a clean architecture and a compatibility hack disagree, the clean
 architecture wins. The repo IS the artifact. See the founding premise (the
-first, unnumbered ADR) in `.agents/decisions/founding-premise.md` — it
+first, unnumbered ADR) in `.agents/decisions/founding-premise.md`, it
 governs every ADR below.
 
 ## Repo structure
@@ -30,7 +30,7 @@ crates/
   db/           -- mariner-db: models/repositories, write actor, pool init
   mariner-bench/  dev harness: scanner throughput + marker corpus (ADR-009)
                   (the crate graph is enforced by scripts/check-crate-graph.sh)
-web/            -- React SPA (MAR-074, ADR-031): Vite + TypeScript + Tailwind;
+web/            -- React SPA (ADR-031): Vite + TypeScript + Tailwind;
                   built to web/dist, served by the binary at /. Large
                   features live in web/src/features/<name>/ (ADR-065) with
                   their components/, hooks/, lib/ and __tests__/ inside.
@@ -40,23 +40,24 @@ openapi/
   spec.json       -- checked-in OpenAPI spec, source for the web API client
 migrations/     -- sqlx migrations (SQLite schema)
 docs/
-  README.md        -- doc index (map by reader role -- run it / build a client / contribute)
+  README.md        -- engineering doc index
   architecture.md  -- system's stable shape: crates, schema, flows, config, errors, repos
-  deployment.md    -- Docker + single-binary distribution paths, ffmpeg decision
-  remote-access.md -- TLS, reverse proxies, Cloudflare Tunnel
-  benchmarks.md    -- scan-speed / idle-RAM results vs Jellyfin, updated per ADR-009
-  api-getting-started.md -- client-facing API guide
-  features/        -- feature deep-dives (parental-controls, guest-sharing, ...)
-  plans/           -- active plans; shipped plans go to plans/archive/
+  testing.md       -- test strategy, nextest/Miri/criterion, CI gates
+  benchmarks.md    -- measured performance, updated per ADR-009
+  chaos.md         -- failure-injection harness and scenario matrix
+  packaging.md     -- release process, SBOM, signing, multi-arch, ffmpeg decision
+  security/        -- threat model
+  plans/           -- gitignored local scratch; never published
 .agents/
-  context.md    -- agent-local working state (gitignored); the tracked record is
-                   tasks/TASKS.md + tasks/COMPLETED.md and the ADR index
+  context.md    -- agent-local working state (gitignored)
   decisions/    -- one architecture decision (ADR) per file; index in
                    decisions/README.md, founding premise in
                    decisions/founding-premise.md
-  tasks/        -- task queue: ROADMAP.md (vision), TASKS.md (active + backlog,
-                   the queue you update day-to-day), COMPLETED.md (shipped work)
   skills/       -- reusable agent skills (e.g. eagle-eye)
+
+User-facing documentation (install, configure, features, API guide, roadmap)
+lives in the separate `mariner-docs` repository. `docs/` in this repository is
+engineering documentation only.
 scripts/
   run.sh        -- pre-flight automation + hands off to the agent
   verify.sh     -- scoped post-task verification gate (ADR-032)
@@ -65,8 +66,8 @@ LICENSE-APACHE
 ```
 
 ## Toolchain
-Stable Rust channel for the Rust workspace (`crates/`). Cargo only there —
-no JS tooling inside the Rust crates. The web UI (`web/`, MAR-074 / ADR-031)
+Stable Rust channel for the Rust workspace (`crates/`). Cargo only there,
+no JS tooling inside the Rust crates. The web UI (`web/`, ADR-031)
 is a separate pnpm-managed TypeScript package that the Cargo workspace does
 not touch. Don't reach for nightly features without an ADR justifying it.
 - Build: `cargo build --workspace`
@@ -88,24 +89,23 @@ script under `scripts/verify/` (`rust-check`, `rust-fmt`, `rust-clippy`,
 `openapi-drift`, `rust-coverage`, `web-coverage`) and can be run alone. Use
 `--only=`, `--skip=`, `--serial`, or `--all` as needed. CI runs each gate
 as its own job through the same scripts. Miri and criterion are scheduled,
-non-gating workflows — see `docs/testing.md`.
+non-gating workflows, see `docs/testing.md`.
 
 ## Before writing any code
-1. Check `.agents/context.md` if present (agent-local, gitignored); the tracked state is
-   `.agents/tasks/TASKS.md` + the ADR index.
+1. Check `.agents/context.md` if present (agent-local, gitignored); the tracked
+   state is the project tracker and the ADR index.
 2. Read `.agents/decisions/README.md` (generated index) then the ADRs whose
    **Area** matches the task -- architecture decisions, follow without
    exception. ADRs use a fixed front-matter + `## Rule` / `## Enforcement`
    format; the index and enforcement registry are checked by
    `python3 scripts/adr/adr.py check`.
-3. Read `.agents/tasks/TASKS.md` -- identify the first pending task under
-   `## Active (in flight)`; classify its scope (backend / frontend / mixed /
-   infra) from what the task touches — it decides which verification gates
-   and doc-sync checklist apply when you finish. (Mapping: backend →
-   rust+bridge, frontend → web, mixed → rust+bridge+web, infra → docs; see
-   ADR-032 for scope classes.)
-4. For any API/streaming/metadata task, check `docs/` for existing notes
-   before inventing a protocol or provider shape
+3. Pick the next issue from the project tracker and classify its scope
+   (backend / frontend / mixed / infra) from what it touches. Scope decides
+   which verification gates and doc-sync checklist apply when you finish.
+   (Mapping: backend → rust+bridge, frontend → web, mixed → rust+bridge+web,
+   infra → docs; see ADR-032 for scope classes.)
+4. For any API/streaming/metadata task, check `docs/` and the `mariner-docs`
+   repository for existing notes before inventing a protocol or provider shape
 5. Read `docs/architecture.md` if your task touches schema, scanning,
    providers, error mapping, config, or data flow -- it describes the
    current state you're building on
@@ -140,28 +140,28 @@ Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
 
 ### Web (web/)
 - Generated API types only: `openapi/spec.json` and `web/src/types/api.ts`
-  are generated artifacts — never hand-edited. Backend changes that alter
+  are generated artifacts, never hand-edited. Backend changes that alter
   routes, DTOs, or error variants MUST run
   `bash bin/gen-openapi.sh && cd web && pnpm run codegen` BEFORE verifying
   (ADR-028/031) and commit both regenerated files.
-- Data fetching goes through the generated openapi-fetch client only — the
+- Data fetching goes through the generated openapi-fetch client only, the
   structured `client` in `web/src/lib/client.ts` is preferred, wrapped in
   TanStack Query. No raw `fetch()` to API endpoints from components, no
   hand-written API shape interfaces.
-- **Pages never import `lib/mock` or `lib/client` values** — they consume
+- **Pages never import `lib/mock` or `lib/client` values**, they consume
   `hooks/use-*.ts` (mock-backed via `initialData` until the API swap, which
   then only touches hook bodies). Components receive data via props.
   Auth/session state lives only at the session boundary (use-auth, AuthGuard,
-  auth-page redirect effects) — never in data hooks or content pages.
+  auth-page redirect effects), never in data hooks or content pages.
   Query keys are centralized in `web/src/lib/query-keys.ts` (ADR-033 §4).
 - The full convention set lives in ADR-031 (`### Frontend conventions`):
   `@/` alias, `import type`, zero type escapes (no `any` / non-null
   assertions), no floating promises, Vitest + Testing Library tests for
   every new hook/component/route. Those rules are enforced by
-  `pnpm run lint` + `pnpm run typecheck` and gate every task — never
+  `pnpm run lint` + `pnpm run typecheck` and gate every task, never
   disable a rule to silence a warning; fix the violation.
 - Code organisation (component shape, state ownership, hooks vs context,
-  theme tokens, i18n strings module) is ADR-033 — read it before building
+  theme tokens, i18n strings module) is ADR-033, read it before building
   any screen. Large features live in `web/src/features/<name>/` (ADR-065):
   the global `src/hooks/` and `src/lib/` hold only shared code.
 - Styling: Tailwind v4 utilities via `cn()`. No CSS modules, no inline
@@ -170,13 +170,13 @@ Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
   its primary export (`LibrarySwitcher.tsx`, never `library-switcher.tsx`);
   test files mirror the file under test (`LibrarySwitcher.test.tsx`).
   Hooks stay `use-kebab-case.ts`; lib and routes files stay kebab-case.
-- User-facing strings live in a single module (i18n-ready per MAR-074)
+- User-facing strings live in a single module (i18n-ready)
   even while the UI is English-only.
 
 ### General
 - Code organisation is ADR-075: crate boundaries (ADR-073), bounded-context
   grouping of modules, and decomposition of any module owning more than one
-  responsibility (or ~1,000 non-test lines) — always preserving public paths
+  responsibility (or ~1,000 non-test lines), always preserving public paths
   with re-exports so a move never churns call sites. No `utils`/`helpers`/
   `common` modules.
 - No `unsafe` without a comment justifying it and a linked issue. Trivial,
@@ -189,7 +189,7 @@ fully justifies the call (amended 2026-08-17).
 No `.clone()`-to-satisfy-the-borrow-checker without a comment. Try
   references/lifetimes first.
 - Exception to the clone rule: entity id newtypes (ADR-030) wrap `String`
-  and are deliberately non-`Copy` — a `.clone()` on an id is required by
+  and are deliberately non-`Copy`, a `.clone()` on an id is required by
 the type, not lazy borrowing, and needs no comment.
 
 ## Anti-fabrication rule
@@ -207,13 +207,13 @@ is independently runnable from `scripts/verify/`. The gates are:
 
 - Rust changes (`crates/`, `migrations/`, …) → cargo check/fmt/clippy/test
   (`test` = nextest when installed, `cargo test` fallback)
-- Web changes (`web/`)                         → pnpm typecheck/lint/audit/test/build
+- Web changes (`web/`) → pnpm typecheck/lint/audit/test/build
 - API-surface changes (`crates/api/`, `openapi/`) → cargo gates +
   `openapi-drift` + web typecheck/lint. Regenerate BEFORE verifying
-  (`bash bin/gen-openapi.sh && cd web && pnpm run codegen`) — ADR-031
-- Coverage (`--all` / CI)                       → rust-coverage + web-coverage (these run the tests; the plain test gates are scoped/local)
-- Scheduled, non-gating depth                  → Miri + criterion workflows (never PR-blocking; `docs/testing.md`)
-- Docs/infra-only changes                      → ADR guards only
+  (`bash bin/gen-openapi.sh && cd web && pnpm run codegen`), ADR-031
+- Coverage (`--all` / CI) → rust-coverage + web-coverage (these run the tests; the plain test gates are scoped/local)
+- Scheduled, non-gating depth → Miri + criterion workflows (never PR-blocking; `docs/testing.md`)
+- Docs/infra-only changes → ADR guards only
 
 `bash scripts/verify.sh --all` runs the full gate (release, or a change
 spanning both packages). Do not mark a task done until the applicable
@@ -241,20 +241,22 @@ note in `## Enforcement`. Policy ADRs are binding but reviewed, not CI-gated.
   new offenders fail.
 
 ## After completing a task
-- If you keep a local `.agents/context.md`, update it; the tracked record is TASKS.md/
-  COMPLETED.md and the ADR index.
-- Move the finished task to `.agents/tasks/COMPLETED.md`
+- If you keep a local `.agents/context.md`, update it. The tracked record is
+  the project tracker and the ADR index.
+- Close the issue in the project tracker when the work is done.
 - If you added/changed an ADR: run
   `python3 scripts/adr/adr.py index --write` and make sure its guard passes
   (`bash scripts/adr/run-guards.sh`).
 - Sync the documentation for the scope your task touched:
   - Backend (`Scope: backend` / `mixed`): `mariner.toml.example` for new
     config fields, `docs/architecture.md` for schema/flow changes (ADR-012
-    checklist), `docs/benchmarks.md` for new performance data
+    checklist), `docs/benchmarks.md` for new performance data, and
+    `docs/packaging.md` for release changes
   - Frontend (`Scope: frontend` / `mixed`): regenerated client when the
     API surface changed (ADR-031), `docs/architecture.md` for
     static-serving behavior changes
-  - User-facing feature changes (either scope): `README.md`
+  - User-facing feature or behavior changes (either scope): update the
+    `mariner-docs` repository, not `docs/` or `README.md`
 
 ### Config-field checklist (anti-drift)
 
@@ -263,7 +265,7 @@ When adding or changing a config field:
 1. **TOML placement** -- In `mariner.toml.example`, top-level fields
    (`libraries`, `log_level`, …)
    MUST appear **before** the first `[section]` header. Provider keys
-   belong in the `[providers]` section (see MAR-037). Fields that belong
+   belong in the `[providers]` section. Fields that belong
    in a section (`[server]`, `[database]`, …) MUST go inside it. Naming
    the wrong section or nesting a top-level key under a section causes
    serde to silently drop it.

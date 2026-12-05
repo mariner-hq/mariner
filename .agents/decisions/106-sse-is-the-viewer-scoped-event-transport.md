@@ -44,7 +44,7 @@ enforced_by:
   serializes and is registered in `DomainEventName`.
 - `crates/api/src/routes/ops/events.rs` — non-admin receives public events and
   never admin-only events.
-- `docs/api/events.md` — the client-facing reconnect/snapshot and platform
+- the [realtime events reference](https://github.com/mariner-hq/mariner-docs/blob/main/docs/reference/events.md) — the client-facing reconnect/snapshot and platform
   contract.
 
 ## Consequences

@@ -5,7 +5,7 @@
 # Design decisions:
 #   • One image, no variant matrix — software transcoding always available,
 #     hardware transcoding (NVENC, MAR-029) opt-in via GPU passthrough at
-#     runtime (NVIDIA Container Toolkit). Documented in docs/deployment.md.
+#     runtime (NVIDIA Container Toolkit). Documented in https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/docker.md.
 #   • The runtime stage bundles dynamically linked ffmpeg/ffprobe built from
 #     upstream source in the separate `mariner-ffmpeg` repo (published to
 #     GHCR) — Mariner shells out to them from PATH (MAR-021/028/029/030).
@@ -194,7 +194,7 @@ RUN ffmpeg -version >/dev/null \
 #   ./data/mariner.db   → SQLite database (MAR-003)
 #   ./data/subtitles    → subtitle cache  (MAR-030)
 #   ./data/hls          → HLS segment cache (MAR-031)
-# so a single /app/data volume mount covers all three. See docs/deployment.md
+# so a single /app/data volume mount covers all three. See https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/docker.md
 # §Volume conventions.
 WORKDIR /app
 
@@ -204,7 +204,7 @@ COPY --from=web-builder /build/dist /app/web/dist
 
 # Non-root runtime user (uid 1000). /app is writable so the relative ./data
 # defaults work out of the box; bind-mounted data dirs must be writable by
-# this uid (docs/deployment.md §Volume conventions). Home/XDG cache point at a
+# this uid (https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/docker.md §Volume conventions). Home/XDG cache point at a
 # writable dir so Mesa's radeonsi shader cache and friends don't try to create
 # /home/mariner (which doesn't exist / isn't writable) and spam "Permission
 # denied" shutdowns.

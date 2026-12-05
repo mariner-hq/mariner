@@ -8,7 +8,7 @@ development snapshots.
 
 | Version | Supported |
 |---|---|
-| 0.1.x (released 2026-12-03) | Yes — latest patch |
+| 0.1.x (released 2026-12-03) | Yes, latest patch |
 | Development snapshots (`main`, unreleased tags) | No formal support; fixes land on `main` |
 
 Only the latest 0.1.x release receives security fixes. Older tags are not patched.
@@ -63,4 +63,4 @@ Out of scope:
 - Auth failures, foreign resources, and over-ceiling content collapse to the same 404.
 - Secrets are write-only and masked in admin responses and logs.
 
-See `docs/security/threat-model.md` and the production-excellence plan for the current control set.
+See `docs/security/threat-model.md` for the current control set.

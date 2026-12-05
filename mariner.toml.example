@@ -163,7 +163,7 @@ format = "text"
 # Optional OTLP trace export. Requires a binary built with the `telemetry`
 # feature (`cargo build -p mariner --features telemetry`); on a default build
 # this whole section is ignored and the server never touches OpenTelemetry.
-# Startup-only: changing it needs a restart. See docs/telemetry.md.
+# Startup-only: changing it needs a restart. See https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/observability.md.
 # [telemetry]
 # Master switch. When false (default) no exporter or background thread exists.
 # Environment variable: MARINER_TELEMETRY__ENABLED

@@ -15,11 +15,11 @@
 #   list     render recorded results as a Markdown table
 #
 # The results file is JSONL, append-only. The matrix prose lives in
-# docs/features/device-matrix.md; this helper never touches it.
+# docs/plans/qa/device-matrix.md; this helper never touches it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RESULTS="$ROOT/docs/features/device-matrix/results.jsonl"
+RESULTS="$ROOT/docs/plans/qa/device-matrix/results.jsonl"
 
 usage() {
   cat <<'EOF'
@@ -329,7 +329,7 @@ def main() -> int:
         if not records:
             print(
                 "No device results recorded yet - every matrix cell is "
-                "not-run or blocked (see docs/features/device-matrix.md)."
+                "not-run or blocked (see docs/plans/qa/device-matrix.md)."
             )
             return 0
         print("| Device | Cell | Result | App / OS | Server commit | Checks | Evidence | Notes |")
@@ -405,7 +405,7 @@ def main() -> int:
     print(f"Appended to {path}:")
     print(json.dumps(record, ensure_ascii=False, indent=2))
     print(
-        "\nNext: update this device/cell in docs/features/device-matrix.md "
+        "\nNext: update this device/cell in docs/plans/qa/device-matrix.md "
         f"to '{record['result'].upper()}' if this is the latest row for it."
     )
     return 0

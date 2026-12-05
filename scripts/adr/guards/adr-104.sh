@@ -41,7 +41,7 @@ grep -q 'semgrep scan' "$CI" || fail "CI must run a semgrep scan"
 grep -q 'semgrep==1.187.0' "$CI" || fail "semgrep must be pinned by version"
 
 # 5. Multi-arch stays deferred until the arm64 ffmpeg artifact exists (Rule 7;
-#    docs/deployment.md §"Multi-arch — gated on the ffmpeg artifact").
+#    docs/packaging.md §"Multi-arch").
 if grep -qE '^[[:space:]]*platforms:' "$PUBLISH"; then
     fail "platforms: is gated on an arm64 mariner-ffmpeg artifact — see ADR-104 rule 7"
 fi

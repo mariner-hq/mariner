@@ -2,18 +2,18 @@
 
 Every architecture decision is one file in `.agents/decisions/` with YAML
 front-matter and a `## Rule` / `## Enforcement` body. The index
-(`.agents/decisions/README.md`) is generated — never edit it by hand.
+(`.agents/decisions/README.md`) is generated, never edit it by hand.
 
 ## Add an ADR
 
 1. Copy `.agents/decisions/_TEMPLATE.md` to `NNN-kebab-title.md`.
 2. Fill the front-matter:
-   - `id` — the three-digit number (must match the filename).
-   - `title` — must match the `# ADR-NNN: <title>` heading exactly.
-   - `status` — `accepted`, `amended`, `superseded`, or `deprecated`.
-   - `area` — `backend`, `api`, `frontend`, `process`, `docs`, or `release`.
-   - `date` — `YYYY-MM-DD`.
-   - `enforced_by` — one or more paths that exist: an executable guard under
+   - `id`, the three-digit number (must match the filename).
+   - `title`, must match the `# ADR-NNN: <title>` heading exactly.
+   - `status`, `accepted`, `amended`, `superseded`, or `deprecated`.
+   - `area`, `backend`, `api`, `frontend`, `process`, `docs`, or `release`.
+   - `date`, `YYYY-MM-DD`.
+   - `enforced_by`, one or more paths that exist: an executable guard under
      `scripts/adr/guards/` or a test file. A rule with no mechanical check is
      still an ADR, but it must be `status: policy` with an empty
      `enforced_by`.
@@ -41,13 +41,13 @@ bash scripts/adr/run-guards.sh             # run every ADR guard
 
 ## Registers that require an entry
 
-- `scripts/adr/rust-deps.txt` — every `[workspace.dependencies]` entry, with
+- `scripts/adr/rust-deps.txt`, every `[workspace.dependencies]` entry, with
   a reason (ADR-062).
-- `scripts/adr/web-deps.txt` — every `web/package.json` dependency, with a
+- `scripts/adr/web-deps.txt`, every `web/package.json` dependency, with a
   reason (ADR-062).
-- `scripts/adr/cascade-allowlist.txt` — every `table.column` that uses
+- `scripts/adr/cascade-allowlist.txt`, every `table.column` that uses
   `ON DELETE CASCADE` (ADR-074).
-- `scripts/adr/module-size-allowlist.txt` — existing modules over the ~1,000
+- `scripts/adr/module-size-allowlist.txt`, existing modules over the ~1,000
   non-test-line trigger (ADR-075). New offenders fail; remove the entry when
   the file drops below the trigger.
 - Policy ADRs: `status: policy` and `enforced_by: []`. They are binding

@@ -8,7 +8,8 @@
  *
  *   node scripts/theme-fixtures.mjs
  *
- * Output: `docs/features/themes/<id>.png` (relative to the repo root).
+ * Output: `docs/public/themes/<id>.png` in the sibling `mariner-docs`
+ * repository. Set `THEME_FIXTURE_OUT` to override the directory.
  */
 
 import { execFileSync } from "node:child_process";
@@ -18,7 +19,9 @@ import path from "node:path";
 const webRoot = process.cwd();
 const repoRoot = path.resolve(webRoot, "..");
 const themesDir = path.join(repoRoot, "themes");
-const outDir = path.join(repoRoot, "docs", "features", "themes");
+const outDir = process.env.THEME_FIXTURE_OUT
+  ? path.resolve(process.env.THEME_FIXTURE_OUT)
+  : path.resolve(repoRoot, "..", "mariner-docs", "docs", "public", "themes");
 const chrome = process.env.CHROME_BIN ?? "google-chrome";
 
 function loadThemes() {

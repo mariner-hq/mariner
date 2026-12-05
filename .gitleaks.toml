@@ -12,7 +12,7 @@
 #   2. Every entry carries a reason. Do not allowlist by regex when a path
 #      allowlist expresses the same intent — a regex hides future leaks.
 #   3. Allowlists are reviewed with the same rigour as code. See
-#      docs/deployment.md §"Secret scan posture".
+#      docs/packaging.md §"Secret scan posture".
 
 [extend]
 # Keep the upstream rule set; the entries below are additive.

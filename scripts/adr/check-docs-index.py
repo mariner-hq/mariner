@@ -28,6 +28,9 @@ def main() -> int:
         if path == INDEX:
             continue
         rel = path.relative_to(DOCS).as_posix()
+        # docs/plans/ is gitignored local scratch, never published.
+        if rel == "plans" or rel.startswith("plans/"):
+            continue
         covered = rel in links
         if not covered:
             # A directory link covers everything below it.

@@ -17,8 +17,8 @@ supplies the external binaries** (ffmpeg/ffprobe):
 
 | Path | ffmpeg/ffprobe | Since |
 |---|---|---|
-| Docker image (`Dockerfile`, `docs/deployment.md`) | **Bundled** -- Debian's `ffmpeg` package | MAR-039 |
-| Single binary (`scripts/release.sh`, `docs/deployment.md`) | **Required separate install** -- never vendored | MAR-040 |
+| Docker image (`Dockerfile`, `docs/packaging.md`) | **Bundled** -- Debian's `ffmpeg` package | MAR-039 |
+| Single binary (`scripts/release.sh`, `docs/packaging.md`) | **Required separate install** -- never vendored | MAR-040 |
 
 ### Decisions
 
@@ -51,7 +51,7 @@ supplies the external binaries** (ffmpeg/ffprobe):
 - A feature that shells out to an external binary (ffmpeg, ffprobe, or
   anything new) MUST treat it as required-but-unbundled: resolved from
   `PATH` at runtime, a clean error path when missing, documented as a
-  separate install in `docs/deployment.md`,
+  separate install in `docs/packaging.md`,
   and present in the Docker image.
 - New *mandatory* external tools must be added to
   `mariner_core::external::REQUIRED_EXTERNAL_TOOLS` so the startup check

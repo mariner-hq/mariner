@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ConfigError;
 
-/// OTLP trace export configuration (see `docs/telemetry.md` for the feature,
+/// OTLP trace export configuration (see https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/observability.md for the feature,
 /// its cost, and the collector endpoint contract).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TelemetryConfig {
