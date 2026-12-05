@@ -370,7 +370,7 @@ pub struct MarkersConfig {
     #[serde(default = "default_markers_max_concurrent")]
     pub max_concurrent: usize,
     /// Intro scan window cap: `min(cap, duration × fraction)` seconds are
-    /// decoded. 600 s because Example Title cold opens push the intro to 356 s.
+    /// decoded. 600 s because long cold opens can push the intro past 300 s.
     #[serde(default = "default_markers_intro_window_seconds")]
     pub intro_scan_window_seconds: u32,
     /// Credits scan window cap, anchored at the episode end.
@@ -385,7 +385,7 @@ pub struct MarkersConfig {
     #[serde(default = "default_markers_min_episodes")]
     pub min_episodes_for_detection: u32,
     /// Fraction of *other* episodes that must agree for consensus. 0.5 is
-    /// corpus-tuned: 0.6 misses Example Title's fragile intro, 0.5 detects it.
+    /// tuned: 0.6 misses fragile shared intros, 0.5 detects them.
     #[serde(default = "default_markers_consensus_ratio")]
     pub consensus_ratio: f64,
     /// Hamming bound for "the same second of audio" — re-encoded copies differ

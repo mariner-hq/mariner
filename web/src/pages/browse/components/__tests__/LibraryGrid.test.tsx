@@ -9,7 +9,7 @@ import { strings } from "@/lib/strings";
 /** A TV entry with 6 episodes across two seasons — the meta line reads the seasons subtree. */
 function makeShowEntry() {
   return makeTvEntry({
-    show: makeShow({ id: "show-1", title: "Example Title", library_id: "lib-tv" }),
+    show: makeShow({ id: "show-1", title: "Example Show", library_id: "lib-tv" }),
     seasons: [
       { season: { season_number: 1 }, episodes: [makeItem({ id: "e1" }), makeItem({ id: "e2" }), makeItem({ id: "e3" })] },
       { season: { season_number: 2 }, episodes: [makeItem({ id: "e4" }), makeItem({ id: "e5" }), makeItem({ id: "e6" })] },
@@ -32,21 +32,21 @@ describe("LibraryGrid", () => {
   it("renders show entries with the episode-count meta line", () => {
     renderWithProvider(<LibraryGrid entries={[makeShowEntry()]} view="grid" onSelect={() => {}} />);
 
-    expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Example Show").length).toBeGreaterThan(0);
     expect(screen.getByText("6 episodes")).toBeInTheDocument();
   });
 
   it("renders unified list rows for both entry types", () => {
     renderWithProvider(
       <LibraryGrid
-        entries={[makeMovieEntry({ id: "m1", title: "Example Title", year: 2010 }), makeShowEntry()]}
+        entries={[makeMovieEntry({ id: "m1", title: "Example Movie", year: 2010 }), makeShowEntry()]}
         view="list"
         onSelect={() => {}}
       />,
     );
 
-    expect(screen.getByText("Example Title")).toBeInTheDocument();
-    expect(screen.getByText("Example Title")).toBeInTheDocument();
+    expect(screen.getByText("Example Movie")).toBeInTheDocument();
+    expect(screen.getByText("Example Show")).toBeInTheDocument();
     expect(screen.getByText("6 episodes")).toBeInTheDocument();
   });
 
@@ -70,18 +70,18 @@ describe("LibraryGrid", () => {
     const onPlay = vi.fn();
     renderWithProvider(
       <LibraryGrid
-        entries={[makeMovieEntry({ id: "m1", title: "Example Title" }), makeShowEntry()]}
+        entries={[makeMovieEntry({ id: "m1", title: "Example Movie" }), makeShowEntry()]}
         view="grid"
         onSelect={() => {}}
         onPlay={onPlay}
-        menuContent={(item) => <div>menu-{item.kind === "tv" ? "Example Title" : "Example Title"}</div>}
+        menuContent={(item) => <div>menu-{item.kind === "tv" ? "Example Show" : "Example Movie"}</div>}
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Play Example Title" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "More actions for Example Title" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play Example Movie" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /More actions for Example (Movie|Show)/ })).toHaveLength(2);
     // Show card: no play (plays open the show detail), but it gets the overflow menu.
-    expect(screen.queryByRole("button", { name: "Play Example Title" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "More actions for Example Title" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Play Example Show" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /More actions for Example (Movie|Show)/ })).toHaveLength(2);
   });
 });

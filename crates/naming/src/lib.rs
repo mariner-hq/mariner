@@ -1158,8 +1158,11 @@ mod tests {
 
     #[test]
     fn tv_season_parent_dir_season_no_space() {
-        let result = parse_filename(Path::new("/tv/Example Title/Season03/E01.mkv"), &LibraryType::Tv)
-            .expect("should parse");
+        let result = parse_filename(
+            Path::new("/tv/Example Title/Season03/E01.mkv"),
+            &LibraryType::Tv,
+        )
+        .expect("should parse");
         assert_eq!(result.title, "Example Title");
         assert_eq!(result.season, Some(3));
         assert_eq!(result.episodes, vec![1]);
@@ -1167,8 +1170,11 @@ mod tests {
 
     #[test]
     fn tv_season_parent_dir_season_dot() {
-        let result = parse_filename(Path::new("/tv/Example Title/Season.1/E01.mkv"), &LibraryType::Tv)
-            .expect("should parse");
+        let result = parse_filename(
+            Path::new("/tv/Example Title/Season.1/E01.mkv"),
+            &LibraryType::Tv,
+        )
+        .expect("should parse");
         assert_eq!(result.title, "Example Title");
         assert_eq!(result.season, Some(1));
         assert_eq!(result.episodes, vec![1]);
@@ -1176,8 +1182,11 @@ mod tests {
 
     #[test]
     fn tv_season_parent_dir_season_underscore() {
-        let result = parse_filename(Path::new("/tv/Example Title/Season_1/E01.mkv"), &LibraryType::Tv)
-            .expect("should parse");
+        let result = parse_filename(
+            Path::new("/tv/Example Title/Season_1/E01.mkv"),
+            &LibraryType::Tv,
+        )
+        .expect("should parse");
         assert_eq!(result.title, "Example Title");
         assert_eq!(result.season, Some(1));
         assert_eq!(result.episodes, vec![1]);
@@ -1185,8 +1194,11 @@ mod tests {
 
     #[test]
     fn tv_season_parent_dir_series() {
-        let result = parse_filename(Path::new("/tv/Example Title/Series 1/E01.mkv"), &LibraryType::Tv)
-            .expect("should parse");
+        let result = parse_filename(
+            Path::new("/tv/Example Title/Series 1/E01.mkv"),
+            &LibraryType::Tv,
+        )
+        .expect("should parse");
         assert_eq!(result.title, "Example Title");
         assert_eq!(result.season, Some(1));
         assert_eq!(result.episodes, vec![1]);
@@ -1207,7 +1219,10 @@ mod tests {
     #[test]
     fn tv_season_parent_dir_specials_is_ignored() {
         // "Specials" has no numeric season, so it must not parse.
-        let result = parse_filename(Path::new("/tv/Example Title/Specials/E01.mkv"), &LibraryType::Tv);
+        let result = parse_filename(
+            Path::new("/tv/Example Title/Specials/E01.mkv"),
+            &LibraryType::Tv,
+        );
         assert!(result.is_none());
     }
 

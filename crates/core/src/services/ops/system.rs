@@ -444,7 +444,10 @@ mod tests {
 
     #[test]
     fn normalize_folder_strips_year_parenthetical() {
-        assert_eq!(normalize_folder_name("Example Title (1999)"), "example title");
+        assert_eq!(
+            normalize_folder_name("Example Title (1999)"),
+            "example title"
+        );
         assert_eq!(normalize_folder_name("Example Title"), "example title");
         assert_eq!(normalize_folder_name("South.Park"), "south park");
         assert_eq!(normalize_folder_name("The 100"), "the 100");

@@ -9,7 +9,7 @@
 //! Usage:
 //! ```text
 //! cargo run --release -p mariner-bench --bin marker_detect \
-//!     "/home/user/Mariner/tv/Example Title (2014)/Season 01"
+//!     "/srv/media/tv/Example Show/Season 01"
 //! ```
 //!
 //! Optional trailing args: `[consensus_ratio] [min_episodes]` (defaults 0.5, 3);
@@ -59,7 +59,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.is_empty() {
         eprintln!(
             "usage: marker_detect <season-dir> [consensus_ratio] [min_episodes] [match_tolerance] [min_season_coverage] [min_run_len]\n\
-             e.g. marker_detect '/home/user/Mariner/tv/Example Title (2014)/Season 01'\n\
+             e.g. marker_detect '/srv/media/tv/Example Show/Season 01'\n\
              defaults: consensus_ratio=0.5 min_episodes=3 match_tolerance=12 min_season_coverage=0.5 min_run_len=15 (production config)\n\
              corpus scoring: marker_detect --eval ground-truth.json [min_run_len]  (writes eval-report.json)\n\
              A/B the intro floor: marker_detect --eval ground-truth.json 20  (back to the pre-adoption 20 s)"
@@ -480,7 +480,7 @@ fn print_season_scan(scan: &SeasonScan, params: ScanParams) {
         params.min_season_coverage
     );
     println!(
-        "structural/fused credits: {} episode(s) via the D-11 black-run pass (* structural-only, + audio+structural fused, unmarked = audio-only)",
+        "structural/fused credits: {} episode(s) via the black-run pass (* structural-only, + audio+structural fused, unmarked = audio-only)",
         scan.structural_or_fused
     );
     println!("consensus votes: {:?}", outcome.diagnostics.votes);

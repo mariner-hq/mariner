@@ -77,8 +77,13 @@ async fn enrich_item_with_nfo_skips_provider() {
     let handle = db.handle.clone();
     let dir = TempDir::new().expect("temp dir");
 
-    let (_lib, _item) =
-        setup_library_with_item(&handle, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
+    let (_lib, _item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Example Title (2010).mkv",
+    )
+    .await;
 
     let nfo_path = mariner_providers::nfo_path_for(&dir.path().join("Example Title (2010).mkv"));
     let nfo_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -781,8 +786,13 @@ async fn already_enriched_item_is_skipped() {
     let handle = db.handle.clone();
     let dir = TempDir::new().expect("temp dir");
 
-    let (_lib, item) =
-        setup_library_with_item(&handle, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
+    let (_lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Example Title (2010).mkv",
+    )
+    .await;
 
     test_support::upsert_media_metadata(
         &db.handle,
@@ -1055,8 +1065,13 @@ async fn movie_uses_tmdb_only() {
     let handle = db.handle.clone();
     let dir = TempDir::new().expect("temp dir");
 
-    let (_lib, item) =
-        setup_library_with_item(&handle, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
+    let (_lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Example Title (2010).mkv",
+    )
+    .await;
 
     // Panics if reached — proves the other providers are never called.
     struct PanicProvider;
@@ -1207,8 +1222,13 @@ async fn needs_review_item_is_re_enriched() {
     let handle = db.handle.clone();
     let dir = TempDir::new().expect("temp dir");
 
-    let (_lib, item) =
-        setup_library_with_item(&handle, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
+    let (_lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Example Title (2010).mkv",
+    )
+    .await;
 
     test_support::upsert_media_metadata(
         &db.handle,
@@ -1329,8 +1349,13 @@ async fn provider_failure_writes_filename_title_fallback_but_still_fails() {
     let handle = db.handle.clone();
     let dir = TempDir::new().expect("temp dir");
 
-    let (_lib, item) =
-        setup_library_with_item(&handle, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
+    let (_lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Example Title (2010).mkv",
+    )
+    .await;
 
     struct FailingProvider;
     #[async_trait::async_trait]
@@ -1445,8 +1470,13 @@ async fn enrich_item_rejects_restricted_items() {
     let pool = db.pool.clone();
     let handle = db.handle.clone();
     let dir = TempDir::new().expect("temp dir");
-    let (_lib, item) =
-        setup_library_with_item(&handle, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
+    let (_lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Example Title (2010).mkv",
+    )
+    .await;
 
     test_support::insert_media_metadata(
         &db.handle,

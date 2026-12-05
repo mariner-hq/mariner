@@ -20,13 +20,12 @@ fi
 echo "OK - clean starting state"
 
 echo ""
-echo "Active work lives in the project tracker (project MAR):"
-echo "  https://example.invalid"
+echo "Active work lives in the project tracker."
 echo ""
 
 echo "NOTE: The agent should be pointed at DeepSeek with model"
 echo  "'deepseek-v4-flash' (routine) or 'deepseek-v4-pro' (architectural)"
-echo "— see .agents/decisions/010-model-provider.md. Open the active issue in"
+echo ",  see .agents/decisions/010-model-provider.md. Open the active issue in"
 echo "the project tracker and drive the agent there."
 echo ""
 echo "When the agent finishes:"

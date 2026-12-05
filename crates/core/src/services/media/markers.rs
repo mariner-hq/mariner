@@ -1114,7 +1114,7 @@ impl MarkerAnalysisService {
                 );
                 continue;
             }
-            let confidence = ((end - start) / credits_window as f64).clamp(0.0, 1.0); // diagnostic only (D-16)
+            let confidence = ((end - start) / credits_window as f64).clamp(0.0, 1.0); // diagnostic only
             found.push((
                 item.id.clone(),
                 Interval {
@@ -1511,7 +1511,7 @@ mod tests {
         assert_eq!(d.interval.start_seconds, 100.0);
         assert_eq!(d.interval.end_seconds, 200.0);
 
-        // Contiguous (gap 0) — the Example Title shape: union, tagged Fused.
+        // Contiguous (gap 0): union, tagged Fused.
         let tail = Interval {
             start_seconds: 200.0,
             end_seconds: 230.0,
@@ -1662,7 +1662,7 @@ mod tests {
 
         assert!(
             svc.maybe_enqueue_season(season.clone()).await,
-            "below-floor season must be accepted (D-12)"
+            "below-floor season must be accepted"
         );
 
         assert!(
@@ -1790,7 +1790,7 @@ mod tests {
         queue.set_politeness(Arc::new(|_job| true));
         assert!(
             svc.maybe_enqueue_season(season.clone()).await,
-            "failed row with due retry must be re-enqueued (D-7)"
+            "failed row with due retry must be re-enqueued"
         );
         let row = find_by_season(&db.pool, season.clone())
             .await
@@ -2252,7 +2252,7 @@ mod tests {
 
     #[tokio::test]
     async fn credits_fusion_contiguous_union_writes_fused_marker() {
-        // The Example Title shape: audio finds the shared color-card tail [2320, 2380]
+        // The color-card shape: audio finds the shared tail [2320, 2380]
         // while structural finds the fuller credits [2280, 2320] — contiguous
         // (gap 0) and end-anchored (2400 − 2320 = 80 s ≤ 120), so the fusion
         // writes ONE union marker [2280, 2380] tagged Fused. The old
@@ -2435,7 +2435,7 @@ mod tests {
 
     #[tokio::test]
     async fn structural_end_anchor_rejects_runs_far_from_end() {
-        // The Example Title E36 case: a 40 s black run is long enough to pass the
+        // A real episode case: a 40 s black run is long enough to pass the
         // length gate but sits deep inside the credits window (2400 − 2150 =
         // 250 s from EOF > the 120 s anchor) — no marker. The end-anchor, not
         // the length gate, is the real FP discriminator.

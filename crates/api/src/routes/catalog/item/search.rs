@@ -176,7 +176,7 @@ mod tests {
             lib.id.clone(),
             "Example Title",
             Some(2010),
-            "/movies/example_title.mkv",
+            "/movies/example_title_1.mkv",
         )
         .await;
         seed_item_in_library(
@@ -185,7 +185,7 @@ mod tests {
             lib.id.clone(),
             "Example Title",
             Some(2014),
-            "/movies/example_title.mkv",
+            "/movies/example_title_2.mkv",
         )
         .await;
         seed_item_in_library(
@@ -194,7 +194,7 @@ mod tests {
             lib.id.clone(),
             "Example Title",
             Some(2008),
-            "/movies/example_title.mkv",
+            "/movies/example_title_3.mkv",
         )
         .await;
         seed_item_in_library(
@@ -203,7 +203,7 @@ mod tests {
             lib.id,
             "Example Title",
             Some(2020),
-            "/movies/example_title.mkv",
+            "/movies/example_title_4.mkv",
         )
         .await;
 
@@ -223,7 +223,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/search?q=incept")
+                    .uri("/api/v1/search?q=example")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -233,7 +233,7 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        assert_eq!(body["total"], 1);
+        assert_eq!(body["total"], 4);
         assert_eq!(body["items"][0]["item"]["title"], "Example Title");
     }
 
@@ -503,7 +503,7 @@ mod tests {
             lib.id.clone(),
             "Example Title",
             Some(1999),
-            "/movies/example_title.mkv",
+            "/movies/example_title_1.mkv",
         )
         .await;
         seed_item_in_library(
@@ -512,7 +512,7 @@ mod tests {
             lib.id.clone(),
             "Example Title",
             Some(2008),
-            "/movies/example_title.mkv",
+            "/movies/example_title_2.mkv",
         )
         .await;
         seed_item_in_library(
@@ -521,7 +521,7 @@ mod tests {
             lib.id,
             "Example Title",
             Some(1972),
-            "/movies/example_title.mkv",
+            "/movies/example_title_3.mkv",
         )
         .await;
 
@@ -542,7 +542,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/search?q=the&limit=2")
+                    .uri("/api/v1/search?q=example&limit=2")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -560,7 +560,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/search?q=the&limit=2&offset=2")
+                    .uri("/api/v1/search?q=example&limit=2&offset=2")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -608,7 +608,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/search?q=INCEPT")
+                    .uri("/api/v1/search?q=EXAMPLE")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -1178,13 +1178,9 @@ mod tests {
         let tv_lib =
             mariner_core::test_support::seed_library(&db.handle, "Search TV", LibraryType::Tv, "")
                 .await;
-        let show = mariner_core::test_support::seed_tv_show(
-            &db.handle,
-            &tv_lib.id,
-            "Example Title",
-            None,
-        )
-        .await;
+        let show =
+            mariner_core::test_support::seed_tv_show(&db.handle, &tv_lib.id, "Example Title", None)
+                .await;
         let season = mariner_core::test_support::seed_tv_season(&db.handle, &show.id, 1).await;
         let ep = seed_media_item_with(
             &db.handle,
@@ -1236,7 +1232,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/search?q=ahmed&type=tv")
+                    .uri("/api/v1/search?q=example&type=tv")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -1546,7 +1542,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/search?q=aavtra")
+                    .uri("/api/v1/search?q=exmaple")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -1556,7 +1552,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         // The typo matched nothing, so the service corrected it to Example Title.
-        assert_eq!(body["suggestion"], "avatar");
+        assert_eq!(body["suggestion"], "example");
         assert_eq!(body["total"], 1);
         assert_eq!(body["items"][0]["item"]["title"], "Example Title");
     }
@@ -1595,7 +1591,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/search?q=aavtra")
+                    .uri("/api/v1/search?q=exmaple")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),

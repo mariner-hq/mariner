@@ -1,11 +1,11 @@
 # =============================================================================
-# Mariner configuration — copy this to mariner.toml and edit for your local
-# environment.  mariner.toml is gitignored; this example is the reference.
+# Mariner configuration, copy this to mariner.toml and edit for your local
+# environment. mariner.toml is gitignored; this example is the reference.
 #
 # Three-layer precedence (later overrides earlier):
-#   1. Built-in defaults (hardcoded)
-#   2. mariner.toml          ← you are here
-#   3. MARINER_* env vars    (double-underscore for nested keys)
+# 1. Built-in defaults (hardcoded)
+# 2. mariner.toml ← you are here
+# 3. MARINER_* env vars (double-underscore for nested keys)
 #
 # See crates/core/src/config.rs for the full env-var mapping table.
 # =============================================================================
@@ -13,37 +13,37 @@
 # ── Top-level keys ──────────────────────────────────────────────────────────
 # WARNING: Top-level keys MUST appear before any [section] header in TOML.
 # If placed after a [section], they are silently parsed as belonging to that
-# section and are ignored by serde.  This rule is validated in config.rs tests
+# section and are ignored by serde. This rule is validated in config.rs tests
 # (test_example_toml_structure).
 
 # One or more library root paths. Declared paths are registered as
-# libraries at first boot and scanned once automatically (MAR-101); the
+# libraries at first boot and scanned once automatically; the
 # setup wizard and admin UI create libraries at runtime too.
 # Default: empty
 libraries = ["/media/movies", "/media/tv"]
 
-# Log verbosity level.  One of: trace, debug, info, warn, error
+# Log verbosity level. One of: trace, debug, info, warn, error
 # Default: info
 log_level = "info"
 
 # ── [providers] ──────────────────────────────────────────────────────────────
-# Provider gateway configuration — per-library-type ordered pipeline.
+# Provider gateway configuration, per-library-type ordered pipeline.
 #
 # Each library type has three lists:
-#   match_providers  — search -> id -> fetch_details, first successful match wins
-#   field_enrichers  — add fields like overview, ratings, tags. Always run, merge only.
-#   artwork_fetchers — (future) download images for a known item.
+# match_providers: search -> id -> fetch_details, first successful match wins
+# field_enrichers: add fields like overview, ratings, tags. Always run, merge only.
+# artwork_fetchers: (future) download images for a known item.
 #
 # Keyless providers (always available, no config needed):
-#   musicbrainz, itunes, wikipedia
+# musicbrainz, itunes, wikipedia
 #
 # Keyed providers (auto-enable when key is set via env or TOML):
-#   tmdb, tvdb
+# tmdb, tvdb
 #
 # If a list is empty or the [providers] section is absent, built-in defaults apply:
-#   Movie:  TMDb -> TVDb (match) -> Wikipedia (field enricher)
-#   TV:     TVDb -> TMDb (match) -> Wikipedia (field enricher)
-#   Music:  MusicBrainz -> iTunes (match) -> Wikipedia (field enricher)
+# Movie: TMDb -> TVDb (match) -> Wikipedia (field enricher)
+# TV: TVDb -> TMDb (match) -> Wikipedia (field enricher)
+# Music: MusicBrainz -> iTunes (match) -> Wikipedia (field enricher)
 #
 # Per-provider API keys can be set via env var: MARINER_PROVIDERS__<NAME>__KEY
 
@@ -62,12 +62,12 @@ field_enrichers = [{ name = "wikipedia" }]
 # Example with user API keys:
 # [providers.movie]
 # match_providers = [
-#   { name = "tmdb", key = "eyJ..." },
+# { name = "tmdb", key = "eyJ..." },
 # ]
 
 # ── [server] ────────────────────────────────────────────────────────────────
 # IP address to bind to.
-# Default: 127.0.0.1  (change to 0.0.0.0 for network-wide access)
+# Default: 127.0.0.1 (change to 0.0.0.0 for network-wide access)
 [server]
 bind_address = "127.0.0.1"
 
@@ -75,14 +75,14 @@ bind_address = "127.0.0.1"
 # Default: 7797
 port = 7797
 
-# Server display name — shown in the admin panel and API responses.
+# Server display name, shown in the admin panel and API responses.
 # Runtime-editable (hot) via the settings API.
 # Default: Mariner
 # Environment variable: MARINER_SERVER__NAME
 name = "Mariner"
 
-# ── Remote access (MAR-035) ────────────────────────────────────────────────
-# The fields below are optional — omit them for plain HTTP on loopback.
+# ── Remote access ────────────────────────────────────────────────
+# The fields below are optional, omit them for plain HTTP on loopback.
 
 # TLS certificate and private key (both PEM-encoded).
 # When BOTH are set the server binds with HTTPS (rustls).
@@ -94,7 +94,7 @@ name = "Mariner"
 # IP addresses of reverse proxies whose forwarded headers are trusted.
 # When a request arrives from one of these IPs, the server resolves the
 # real client IP, scheme, and host from X-Forwarded-* headers.
-# Default: empty (all forwarded headers ignored — secure by default)
+# Default: empty (all forwarded headers ignored, secure by default)
 # Environment variable: MARINER_SERVER__TRUSTED_PROXIES (comma-separated)
 #trusted_proxies = ["10.0.0.1"]
 
@@ -111,7 +111,7 @@ name = "Mariner"
 path = "./data/mariner.db"
 
 # Path to the activity-feed / events database (separate file to avoid
-# write contention with the main database — write-actor plan §7).
+# write contention with the main database, write-actor plan §7).
 # Default: ./data/events.db
 events_path = "./data/events.db"
 
@@ -145,7 +145,7 @@ acquire_timeout_seconds = 5
 
 # ── [logging] ────────────────────────────────────────────────────────────────
 # Log output format: "text" (human-readable, ANSI colours for terminals) or
-# "json" (one structured object per line — recommended for Docker and log
+# "json" (one structured object per line, recommended for Docker and log
 # collectors, since docker logs shows it as-is).
 # Default: text
 # Environment variable: MARINER_LOGGING__FORMAT
@@ -174,23 +174,23 @@ format = "text"
 # Environment variable: MARINER_TELEMETRY__OTLP_ENDPOINT
 # otlp_endpoint = "http://127.0.0.1:4318/v1/traces"
 
-# OpenTelemetry `service.name` resource attribute — set it per deployment so
+# OpenTelemetry `service.name` resource attribute, set it per deployment so
 # instances sharing a collector stay distinguishable.
 # Default: mariner
 # Environment variable: MARINER_TELEMETRY__SERVICE_NAME
 # service_name = "mariner"
 
-# Fraction of root traces to sample, 0.0–1.0. Inbound `traceparent` decisions
+# Fraction of root traces to sample, 0.0 to 1.0. Inbound `traceparent` decisions
 # are always honoured (parent-based sampling).
 # Default: 1.0
 # Environment variable: MARINER_TELEMETRY__SAMPLE_RATIO
 # sample_ratio = 1.0
 
 # ── [subtitles] ───────────────────────────────────────────────────────────────
-# Directory where extracted/converted subtitle files are cached (MAR-030).
+# Directory where extracted/converted subtitle files are cached.
 # Embedded subtitle tracks are extracted from the container and SRT/ASS
 # sources are converted to WebVTT here on first request, then served from
-# the cache — never written into the media directory itself.
+# the cache, never written into the media directory itself.
 # Default: ./data/subtitles
 # Environment variable: MARINER_SUBTITLES__CACHE_DIR
 [subtitles]
@@ -239,7 +239,7 @@ api_key = ""
 # Environment variable: MARINER_SUBTITLES__DOWNLOAD__SUBDL__BASE_URL
 # base_url = "https://api.subdl.com/api/v1"
 
-# Podnapisi (keyless) — EXPERIMENTAL, currently DISABLED. The implementation is
+# Podnapisi (keyless), EXPERIMENTAL, currently DISABLED. The implementation is
 # kept but the provider is not built or offered in the UI until it is verified
 # against the live service (its TLS setup is non-standard). The keys below are
 # accepted for forward-compatibility but have no effect today.
@@ -249,7 +249,7 @@ api_key = ""
 # base_url = "https://www.podnapisi.net"
 
 # ── [hls] ────────────────────────────────────────────────────────────────────
-# Directory where HLS segments and playlists are cached (MAR-031).
+# Directory where HLS segments and playlists are cached.
 # Each playback session gets its own subdirectory under this root.
 # Default: ./data/hls
 # Environment variable: MARINER_HLS__CACHE_DIR
@@ -264,7 +264,7 @@ cache_dir = "./data/hls"
 segment_ttl_seconds = 3600
 
 # How long a paused player may go without requesting a segment before the
-# transcode is suspended (SIGSTOP, zero CPU). Playlist polls don't count —
+# transcode is suspended (SIGSTOP, zero CPU). Playlist polls don't count,
 # only .ts segment requests keep the grace alive.
 # Default: 20
 # Environment variable: MARINER_HLS__PAUSE_GRACE_SECONDS
@@ -287,7 +287,7 @@ full_gpu_ladder = true
 
 # How many HLS transcode sessions may run at once.
 # Each session is one ffmpeg process encoding the full rendition ladder
-# (1080p/720p/480p), so raising this multiplies CPU load — tune for the
+# (1080p/720p/480p), so raising this multiplies CPU load, tune for the
 # host. The player keeps one session per browser tab; extra tabs queue until
 # a slot frees (503, retried by the client). Requires a restart to apply.
 # Default: 1
@@ -305,22 +305,22 @@ max_concurrent_sessions = 1
 max_sessions_per_user = 1
 
 # Source audio codecs whose bitstream the HLS ladder copies into every variant
-# instead of re-encoding to 128k AAC stereo (`-c:a copy`, WI-6 / MAR-127) —
+# instead of re-encoding to 128k AAC stereo (`-c:a copy`),
 # preserves 5.1 ac3/eac3 where the CLIENT can play it. The master playlist's
 # CODECS attribute reflects the real codec, so players that can't play it
 # filter the variants out. dts/truehd stay AAC (no browser MSE support;
 # TrueHD can't mux to TS). Comma-separated in the env var.
-# Default: [] (OFF since Issue 12 — desktop Chrome's MSE has no AC-3, so a
+# Default: [] (off by default; desktop Chrome's MSE has no AC-3, so a
 # non-empty whitelist makes hls.js filter out every variant and playback
 # hangs. Set it to ["ac3", "eac3"] only for clients that can carry the
 # bitstream: Safari, TV apps.)
 # Environment variable: MARINER_HLS__AUDIO_PASSTHROUGH_CODECS
 audio_passthrough_codecs = []
 
-# The HLS ladder's output video codec (WI-7 / MAR-128): "h264" (the
-# always-available default), "hevc", or "av1". HEVC/AV1 are hardware-only —
+# The HLS ladder's output video codec: "h264" (the
+# always-available default), "hevc", or "av1". HEVC/AV1 are hardware-only,
 # the artifact's software HEVC/AV1 encoders are far too slow for a live
-# multi-variant ladder — and are verified with a per-codec probe at startup; a
+# multi-variant ladder, and are verified with a per-codec probe at startup; a
 # mechanism that can't encode the selected codec (e.g. AV1 on the NAS's VCN-2,
 # or HEVC on a V4L2M2M box) falls back to the H.264 ladder. Requires a restart
 # to apply.
@@ -329,19 +329,19 @@ audio_passthrough_codecs = []
 output_video_codec = "h264"
 
 # ── [remux] ───────────────────────────────────────────────────────────────────
-# mkv→fMP4 remux (Direct Stream, WI-5 / MAR-119) — the `-c copy` cache between
+# mkv→fMP4 remux (Direct Stream), the `-c copy` cache between
 # direct play and transcode. Sources whose codecs the browser can play but
 # whose container it can't (e.g. h264/aac in matroska) are stream-copied into
-# a fragmented MP4 here — no re-encode — and served through the same Range
+# a fragmented MP4 here, no re-encode, and served through the same Range
 # machinery as direct play.
 # Default: ./data/remux
-# Environment variables: MARINER_REMUX__CACHE_DIR, ...MAX_CONCURRENT,
-#   ...TTL_SECONDS
+# Environment variables: MARINER_REMUX__CACHE_DIR,...MAX_CONCURRENT,
+#...TTL_SECONDS
 [remux]
 cache_dir = "./data/remux"
 
 # How many remux subprocesses may run at once. A remux is mux-only (`-c copy`)
-# — far cheaper than a transcode — but it still reads the whole source file,
+#, far cheaper than a transcode, but it still reads the whole source file,
 # so an unbounded count would thrash disk I/O. Requires a restart to apply.
 # Default: 2
 # Environment variable: MARINER_REMUX__MAX_CONCURRENT
@@ -357,7 +357,7 @@ max_concurrent = 2
 ttl_seconds = 604800
 
 # ── [downloads] ───────────────────────────────────────────────────────────────
-# Offline download configuration (MAR-046).
+# Offline download configuration.
 # Transcoded download files are cached here and served with
 # Content-Disposition: attachment for browser/mobile download.
 # Default: ./data/downloads
@@ -406,13 +406,13 @@ min_free_bytes = 2147483648
 max_cache_bytes = 107374182400
 
 # ── [images] ──────────────────────────────────────────────────────────────────
-# Local artwork cache configuration (ADR-068).
+# Local artwork cache configuration.
 # Posters, backdrops, and episode stills are served through a local
 # fetch-through cache (cache hit → serve; miss → fetch the provider URL,
 # store, serve) so the UI keeps working when the instance is offline.
 # Default: ./data/images
-# Environment variables: MARINER_IMAGES__CACHE_DIR, ...ENABLED,
-#   ...MAX_CONCURRENT_DOWNLOADS, ...MAX_CACHE_MB, ...PREFETCH
+# Environment variables: MARINER_IMAGES__CACHE_DIR,...ENABLED,
+#...MAX_CONCURRENT_DOWNLOADS,...MAX_CACHE_MB,...PREFETCH
 [images]
 cache_dir = "./data/images"
 
@@ -440,12 +440,12 @@ max_cache_mb = 2048
 prefetch = true
 
 # ── [trickplay] ──────────────────────────────────────────────────────────────
-# Trickplay scrubbing thumbnails configuration (MAR-044).
+# Trickplay scrubbing thumbnails configuration.
 # Thumbnail sprites are generated during enrichment and served for seek-bar
 # previews.
 # Default: ./data/trickplay
-# Environment variables: MARINER_TRICKPLAY__CACHE_DIR, ...INTERVAL_SECONDS,
-#   ...THUMB_WIDTH, ...THUMB_HEIGHT, ...TILE_COLUMNS
+# Environment variables: MARINER_TRICKPLAY__CACHE_DIR,...INTERVAL_SECONDS,
+#...THUMB_WIDTH,...THUMB_HEIGHT,...TILE_COLUMNS
 [trickplay]
 cache_dir = "./data/trickplay"
 interval_seconds = 10
@@ -484,7 +484,7 @@ enabled = true
 hwaccel_time_budget_secs = 60
 # Auto-heal grace period (seconds) after a hwaccel degrade: once it elapses,
 # trickplay re-probes the GPU and re-arms hardware decode even if the device
-# set never changed — so a one-off driver/GPU hiccup doesn't stick trickplay
+# set never changed, so a one-off driver/GPU hiccup doesn't stick trickplay
 # on software decode until restart. 0 disables auto-heal (device-change
 # re-arming only). Applies after a restart.
 # Default: 900
@@ -492,22 +492,22 @@ hwaccel_time_budget_secs = 60
 hwaccel_recovery_grace_secs = 900
 
 # ── [markers] ────────────────────────────────────────────────────────────────
-# Skip intro/credits markers configuration (MAR-045).
-# Markers come from three layers (D-2): embedded chapters extracted during
+# Skip intro/credits markers configuration.
+# Markers come from three layers: embedded chapters extracted during
 # probing (with conservative title classification), automatic cross-episode
 # audio analysis (phase 2A/2B), and manual admin overrides. The player shows
-# the Skip Intro/Credits pill only when a marker exists — never a guess.
+# the Skip Intro/Credits pill only when a marker exists, never a guess.
 # Environment variables: MARINER_MARKERS__ENABLED,
-#   ...AUTO_DETECT, ...MAX_CONCURRENT,
-#   ...INTRO_SCAN_WINDOW_SECONDS, ...CREDITS_SCAN_WINDOW_SECONDS,
-#   ...INTRO_WINDOW_FRACTION, ...CREDITS_WINDOW_FRACTION,
-#   ...MIN_EPISODES_FOR_DETECTION, ...CONSENSUS_RATIO,
-#   ...FINGERPRINT_TOLERANCE, ...MIN_SEASON_COVERAGE,
-#   ...MAX_ANALYSIS_ATTEMPTS, ...ANALYSIS_BACKOFF_BASE_SECONDS,
-#   ...AUTO_DETECT_STRUCTURAL, ...STRUCTURAL_MIN_RUN_SECONDS,
-#   ...STRUCTURAL_END_ANCHOR_SECONDS, ...STRUCTURAL_SCAN_FPS,
-#   ...STRUCTURAL_USE_SILENCE_HINT,
-#   ...BLACKDETECT_PIC_TH, ...BLACKDETECT_REFINE_PIC_TH, ...BLACKDETECT_PIX_TH
+#...AUTO_DETECT,...MAX_CONCURRENT,
+#...INTRO_SCAN_WINDOW_SECONDS,...CREDITS_SCAN_WINDOW_SECONDS,
+#...INTRO_WINDOW_FRACTION,...CREDITS_WINDOW_FRACTION,
+#...MIN_EPISODES_FOR_DETECTION,...CONSENSUS_RATIO,
+#...FINGERPRINT_TOLERANCE,...MIN_SEASON_COVERAGE,
+#...MAX_ANALYSIS_ATTEMPTS,...ANALYSIS_BACKOFF_BASE_SECONDS,
+#...AUTO_DETECT_STRUCTURAL,...STRUCTURAL_MIN_RUN_SECONDS,
+#...STRUCTURAL_END_ANCHOR_SECONDS,...STRUCTURAL_SCAN_FPS,
+#...STRUCTURAL_USE_SILENCE_HINT,
+#...BLACKDETECT_PIC_TH,...BLACKDETECT_REFINE_PIC_TH,...BLACKDETECT_PIX_TH
 [markers]
 # Master switch. When false, the marker service is not constructed and the
 # markers endpoints return 503 (same contract as trickplay).
@@ -523,10 +523,9 @@ auto_detect = true
 # Default: 2
 # Environment variable: MARINER_MARKERS__MAX_CONCURRENT
 max_concurrent = 2
-# Intro scan window cap (seconds) — analysis decodes at most the first
-# min(cap, duration x fraction) seconds of each episode. Corpus-tuned (B.11):
-# 600 — Example Title cold opens push the intro as far as 356 s (owner ground
-# truth: E06 05:56, E07 04:39, E08 05:38); a 300 s window excluded them.
+# Intro scan window cap (seconds): analysis decodes at most the first
+# min(cap, duration x fraction) seconds of each episode. Long cold opens can
+# push the intro past 300 s, so the default is 600.
 # Default: 600
 # Environment variable: MARINER_MARKERS__INTRO_SCAN_WINDOW_SECONDS
 intro_scan_window_seconds = 600
@@ -534,7 +533,7 @@ intro_scan_window_seconds = 600
 # Default: 300
 # Environment variable: MARINER_MARKERS__CREDITS_SCAN_WINDOW_SECONDS
 credits_scan_window_seconds = 300
-# Window fraction — only binds below 2× the cap (short-form content);
+# Window fraction, only binds below 2× the cap (short-form content);
 # floor 60 s.
 # Default: 0.5
 # Environment variable: MARINER_MARKERS__INTRO_WINDOW_FRACTION
@@ -542,107 +541,97 @@ intro_window_fraction = 0.5
 # Default: 0.5
 # Environment variable: MARINER_MARKERS__CREDITS_WINDOW_FRACTION
 credits_window_fraction = 0.5
-# Minimum episodes in a season for cross-episode detection (D-6).
+# Minimum episodes in a season for cross-episode detection.
 # Default: 3
 # Environment variable: MARINER_MARKERS__MIN_EPISODES_FOR_DETECTION
 min_episodes_for_detection = 3
 # Fraction of other episodes that must agree for a position to count as
-# consensus (D-6). Corpus-tuned (B.11): 0.5 — 0.6 exceeded the episodes that
-# actually share fragile intro audio (Example Title: 5 of 8 fire at 0.5, verified
-# E01-E03 exact); FP guards stay clean.
+# consensus. Tuned against real libraries: 0.5 catches fragile shared intros
+# while keeping false positives clean.
 # Default: 0.5
 # Environment variable: MARINER_MARKERS__CONSENSUS_RATIO
 consensus_ratio = 0.5
-# Hamming bound for "the same second of audio" — matching is tolerant within
-# this many fingerprint bits because re-encoded copies never match exactly.
-# Corpus-tuned (B.11): 12 sits at the class-1 fix's sweet spot — the 45-bit
-# spectral-only hash scores 96% on acoustically-fragile shared intros
-# (Example Title) and 2/53 on different content.
+# Hamming bound for "the same second of audio": matching tolerates this many
+# fingerprint bits because re-encoded copies never match exactly. Tuned for
+# the 45-bit spectral hash.
 # Default: 12
 # Environment variable: MARINER_MARKERS__FINGERPRINT_TOLERANCE
 fingerprint_tolerance = 12
 # A season's recurring-segment clusters must together cover at least this
 # fraction of its episodes to earn the intro/credits label (classification
-# prior). Kills recurring non-intro content — a musical sting in a minority
-# of episodes is real repetition but not an intro. Precision-first product
-# invariant (P7.7): a season whose recurring segment falls short gets no
+# prior). Kills recurring non-intro content: a musical sting in a minority
+# of episodes is real repetition but not an intro. A season whose recurring
+# segment falls short gets no
 # skip button rather than a wrong one.
 # Default: 0.5
 # Environment variable: MARINER_MARKERS__MIN_SEASON_COVERAGE
 min_season_coverage = 0.5
-# Hard ceiling on automatic retries of failed analysis (D-7). Past it, the
+# Hard ceiling on automatic retries of failed analysis. Past it, the
 # season stays failed and is surfaced via the status route.
 # Default: 5
 # Environment variable: MARINER_MARKERS__MAX_ANALYSIS_ATTEMPTS
 max_analysis_attempts = 5
-# Exponential backoff base (seconds) for failed-analysis retries (D-7):
-# 1h, 2h, 4h, ...
+# Exponential backoff base (seconds) for failed-analysis retries:
+# 1h, 2h, 4h,...
 # Default: 3600
 # Environment variable: MARINER_MARKERS__ANALYSIS_BACKOFF_BASE_SECONDS
 analysis_backoff_base_seconds = 3600
-# Structural credits detection (D-11..D-17): single-episode black-frame
-# detection for credits whose music is episode-specific (invisible to audio
-# consensus). Runs for every episode and is FUSED with the audio verdict per
-# episode (D-11 amendment) — neither signal unconditionally wins.
+# Structural credits detection: single-episode black-frame detection for
+# credits whose music is episode-specific (invisible to audio consensus).
+# Runs for every episode and is fused with the audio verdict per episode;
+# neither signal unconditionally wins.
 # Default: true
 # Environment variable: MARINER_MARKERS__AUTO_DETECT_STRUCTURAL
 auto_detect_structural = true
 # Minimum sustained black-run length (seconds) inside the credits window for
-# a structural marker. Corpus-tuned: 25 s sits between the longest measured
-# narrative fade (Example Title, 23 s) and the shortest real outro (Example Title E24,
-# 27 s; Example Title runs 27-54 s; Example Title 86-113 s). The end-anchor gate below
-# rejects long runs deep inside the window that pass this gate.
+# a structural marker. Tuned to sit between long narrative fades and short
+# real outros; the end-anchor gate below rejects long runs deeper in the
+# window.
 # Default: 25
 # Environment variable: MARINER_MARKERS__STRUCTURAL_MIN_RUN_SECONDS
 structural_min_run_seconds = 25
 # A structural black run qualifies only when it ends within this many seconds
-# of the file end. Kills the false positives the length gate can't: short
-# narrative fades deep inside the credits window (corpus: Example Title E36's 10 s
-# fade sits 162 s from EOF; real credits end <= ~104 s from it).
+# of the file end. This rejects short narrative fades deep inside the credits
+# window while keeping real credits.
 # Default: 120
 # Environment variable: MARINER_MARKERS__STRUCTURAL_END_ANCHOR_SECONDS
 structural_end_anchor_seconds = 120
-# Black-frame sampling rate (fps) — resource/precision tradeoff (D-15).
+# Black-frame sampling rate (fps): resource and precision tradeoff.
 # Default: 1.0
 # Environment variable: MARINER_MARKERS__STRUCTURAL_SCAN_FPS
 structural_scan_fps = 1.0
-# Whether silence detection narrows the black-frame search start (D-14: a
-# hint, never a requirement). Default OFF: the silence pass is an extra ffmpeg
-# decode (~0.3-0.5 s/episode) that never fired on the ~120-episode corpus —
-# the end-anchored blackdetect + end-anchor gate make it redundant.
+# Whether silence detection narrows the black-frame search start. A hint,
+# never a requirement. Default off: the end-anchored blackdetect pass makes
+# the extra decode redundant.
 # Default: false
 # Environment variable: MARINER_MARKERS__STRUCTURAL_USE_SILENCE_HINT
 structural_use_silence_hint = false
-# ffmpeg blackdetect picture-black ratio — the PHASE-1 existence gate (D-16
-# two-tier). Corpus-validated at 0.90 (2026-09-02): 0.80 was measured and
-# reverted — it admits dark non-credits scenes (Example Title dark pre-credits
-# stretches ran ~175 s early) without recovering text-over-black credits
-# (real Example Title typography is below 80 % black). Text-over-black needs a
-# content-based discriminator, not a lower threshold.
+# ffmpeg blackdetect picture-black ratio, the existence gate. Tuned at 0.90:
+# lower values admit dark non-credits scenes without recovering text-over-black
+# credits, which need a content-based discriminator instead.
 # Default: 0.9
 # Environment variable: MARINER_MARKERS__BLACKDETECT_PIC_TH
 blackdetect_pic_th = 0.9
-# ffmpeg blackdetect picture-black ratio for the START-REFINEMENT probe (D-16
-# two-tier): stays STRICT (0.90) even when phase 1 is relaxed, because the
-# backward chain is where dark non-credits scenes previously chained in
-# (Example Title E08, Example Title E10, Example Title E23/E27).
+# ffmpeg blackdetect picture-black ratio for the start-refinement probe.
+# Stays strict even when the existence gate is relaxed, because the backward
+# chain is where dark non-credits scenes previously chained in.
 # Default: 0.9
 # Environment variable: MARINER_MARKERS__BLACKDETECT_REFINE_PIC_TH
 blackdetect_refine_pic_th = 0.9
-# ffmpeg blackdetect per-pixel threshold (D-16).
+# ffmpeg blackdetect per-pixel threshold.
 # Default: 0.1
 # Environment variable: MARINER_MARKERS__BLACKDETECT_PIX_TH
 blackdetect_pix_th = 0.1
 
 # ── [hardware] ───────────────────────────────────────────────────────────────
-# Unified hardware acceleration — ONE block owns every accelerated operation:
+# Unified hardware acceleration, ONE block owns every accelerated operation:
 # encoding (HLS streaming + direct transcode) and decoding (trickplay
 # thumbnail generation). Each direction is an enabled switch plus a driver
 # selection; there is no per-feature hwaccel config anymore. The admin UI
 # lists the GPUs Mariner detects (with names + availability) and writes the
 # chosen device's id here, so the device index is resolved automatically.
 # Environment variables: MARINER_HARDWARE__ENCODING__ENABLED,
-#   ...ENCODING__DEVICE, ...DECODING__ENABLED, ...DECODING__DEVICE, ...PROBE
+#...ENCODING__DEVICE,...DECODING__ENABLED,...DECODING__DEVICE,...PROBE
 [hardware]
 # NVENC floor: the shipped ffmpeg artifact is built against NVENC API 12.1,
 # so the host Linux driver must be >= 530.41.03. An older driver fails the
@@ -657,13 +646,13 @@ probe = true
 
 [hardware.encoding]
 # Hardware-accelerated encoding (HLS ladder + direct transcode).
-# Default: true (auto-detect — the historical behaviour)
+# Default: true (auto-detect, the historical behaviour)
 # Environment variable: MARINER_HARDWARE__ENCODING__ENABLED
 enabled = true
-# The selected device id: "none" (auto-detect — probe the candidate drivers
+# The selected device id: "none" (auto-detect, probe the candidate drivers
 # at startup and pick the first that passes) or "<mechanism>:<index>" from
 # the detected-device list (e.g. "nvenc:0", "vaapi:1"). Pick the id from the
-# admin Hardware card's driver dropdown — the index is resolved by Mariner.
+# admin Hardware card's driver dropdown, the index is resolved by Mariner.
 # Default: none (auto-detect)
 # Environment variable: MARINER_HARDWARE__ENCODING__DEVICE
 device = "none"
@@ -687,7 +676,7 @@ device = "none"
 [enrichment]
 # Maximum number of items enriched in parallel (network I/O phase).
 # Provider-level rate limiting (per-provider RateLimiter in the gateway)
-# still gates individual API calls — this controls how many items can be
+# still gates individual API calls, this controls how many items can be
 # in-flight simultaneously.
 # Default: 1
 # Environment variable: MARINER_ENRICHMENT__MAX_CONCURRENT
@@ -728,13 +717,13 @@ metadata_language = "en-US"
 # Background-job scheduler. Jobs beyond the cap stay due and are picked up by a
 # later 60 s tick; this bounds their combined read-pool pressure.
 [scheduler]
-# Maximum concurrent scheduled jobs (1–8; out-of-range values are clamped).
+# Maximum concurrent scheduled jobs (1 to 8; out-of-range values are clamped).
 # Default: 2
 # Environment variable: MARINER_SCHEDULER__MAX_CONCURRENT_JOBS
 max_concurrent_jobs = 2
 
 # ── [jobs] ───────────────────────────────────────────────────────────────────
-# On-demand job queue (MAR-160). Feature services enqueue one-off work (e.g. a
+# On-demand job queue. Feature services enqueue one-off work (e.g. a
 # download transcode); this global cap bounds how many run at once. Each job
 # kind also has its own concurrency/priority policy declared with its handler.
 [jobs]
@@ -756,13 +745,13 @@ session_expiry_hours = 72
 
 # ── [activity_feed] ──────────────────────────────────────────────────────────
 # Activity-feed retention policy (the event log shown in the admin overview).
-# Both fields are runtime-editable (hot — the next hourly prune run applies).
+# Both fields are runtime-editable (hot, the next hourly prune run applies).
 [activity_feed]
-# Retention window for feed entries, in days. 1–365.
+# Retention window for feed entries, in days. 1 to 365.
 # Default: 30
 # Environment variable: MARINER_ACTIVITY_FEED__RETENTION_DAYS
 retention_days = 30
-# Hard cap on stored feed entries. 100–1_000_000.
+# Hard cap on stored feed entries. 100 to 1_000_000.
 # Default: 10000
 # Environment variable: MARINER_ACTIVITY_FEED__MAX_ROWS
 max_rows = 10000
@@ -774,8 +763,8 @@ max_rows = 10000
 # client_id is required when issuer_url is set (startup fails without it).
 # Default: none (OIDC disabled)
 # Environment variables: MARINER_OIDC__ISSUER_URL, MARINER_OIDC__CLIENT_ID,
-#   MARINER_OIDC__CLIENT_SECRET, MARINER_OIDC__REDIRECT_URI,
-#   MARINER_OIDC__AUTO_PROVISION
+# MARINER_OIDC__CLIENT_SECRET, MARINER_OIDC__REDIRECT_URI,
+# MARINER_OIDC__AUTO_PROVISION
 #[oidc]
 #issuer_url = "https://accounts.google.com"
 #client_id = "your-client-id.apps.googleusercontent.com"

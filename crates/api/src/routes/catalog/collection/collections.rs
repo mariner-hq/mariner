@@ -523,7 +523,10 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["total"], 1);
-        assert_eq!(body["items"][0]["item"]["path"], "/movies/example_title.mkv");
+        assert_eq!(
+            body["items"][0]["item"]["path"],
+            "/movies/example_title.mkv"
+        );
 
         let res = app
             .clone()

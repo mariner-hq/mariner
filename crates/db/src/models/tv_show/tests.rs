@@ -298,7 +298,7 @@ async fn find_by_title_and_library_is_case_insensitive() {
     .await
     .expect("insert show");
 
-    let found = find_by_title_and_library(&pool, "example_title", lib_id.clone())
+    let found = find_by_title_and_library(&pool, "example title", lib_id.clone())
         .await
         .expect("find");
     assert!(found.is_some(), "should find by lowercase");

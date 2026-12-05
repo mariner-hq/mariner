@@ -925,7 +925,7 @@ mod detection_tests {
     #[test]
     fn find_repeating_run_bridges_short_consensus_holes() {
         // A shared intro with a 4 s per-episode difference in the middle must be
-        // reported as ONE run spanning the hole — Example Title's 26 s intro
+        // reported as one run spanning the hole, a 26 s intro
         // otherwise splits into [0,11]+[16,26] and never reaches `MIN_RUN_LEN`.
         let offsets = [0i64, -2, -1, -4];
         let hashes: Vec<Vec<u64>> = offsets
@@ -1387,7 +1387,7 @@ mod detection_tests {
 
     #[test]
     fn refine_run_start_chains_backward_within_cap() {
-        // A segment overlapping the run start extends it (Example Title E02: [160,265]
+        // A segment overlapping the run start extends it (one case: [160,265]
         // vs phase-1 start 183).
         assert_eq!(refine_run_start(&[(160.0, 265.0)], 183.0, 45.0, 2.0), 160.0);
         // Multi-segment chain with gaps ≤ 2 s merges to the earliest start.

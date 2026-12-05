@@ -1813,7 +1813,9 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/3/movie/27205/release_dates"))
             .and(header("Authorization", "Bearer test-token"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(example_title_release_dates_body()))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(example_title_release_dates_body()),
+            )
             .mount(&server)
             .await;
 

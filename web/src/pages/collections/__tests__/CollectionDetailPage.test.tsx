@@ -36,8 +36,8 @@ const itemsDeleteMock = mocks("collections.items.deleteById.delete");
 const deleteCollectionMock = mocks("collections.deleteById.delete");
 
 const COLLECTION = { id: "col-1", name: "Sci-Fi Favorites", item_count: 2, created_at: 1, updated_at: 1 };
-const MOVIE = makeMovieEntry({ id: "item-1", title: "Example Title" });
-const SHOW = makeTvEntry({ show: makeShow({ id: "show-1", title: "Example Title" }) });
+const MOVIE = makeMovieEntry({ id: "item-1", title: "Example Movie" });
+const SHOW = makeTvEntry({ show: makeShow({ id: "show-1", title: "Example Show" }) });
 const PAGE_SIZE = BROWSE_PAGE_SIZE;
 
 /** Silences the harness's "no notFoundComponent" warning when a test
@@ -80,8 +80,8 @@ describe("CollectionDetailPage", () => {
 
     expect(await screen.findByRole("heading", { name: "Sci-Fi Favorites" })).toBeInTheDocument();
     expect(screen.getByText(strings.library.items(2))).toBeInTheDocument();
-    expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Example Movie").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Example Show").length).toBeGreaterThan(0);
     expect(browseListMock).toHaveBeenCalledWith(
       expect.objectContaining({ scope: { kind: "collection", id: "col-1" } }),
     );
@@ -91,7 +91,7 @@ describe("CollectionDetailPage", () => {
     itemsDeleteMock.mockResolvedValue(apiOk(undefined));
     renderCollectionDetailPage();
 
-    fireEvent.click(await screen.findByRole("button", { name: strings.collections.removeItem("Example Title") }));
+    fireEvent.click(await screen.findByRole("button", { name: strings.collections.removeItem("Example Movie") }));
 
     await waitFor(() => expect(itemsDeleteMock).toHaveBeenCalledWith("col-1", "item-1"));
   });
@@ -100,7 +100,7 @@ describe("CollectionDetailPage", () => {
     itemsDeleteMock.mockResolvedValue(apiOk(undefined));
     renderCollectionDetailPage();
 
-    fireEvent.click(await screen.findByRole("button", { name: strings.collections.removeItem("Example Title") }));
+    fireEvent.click(await screen.findByRole("button", { name: strings.collections.removeItem("Example Show") }));
 
     await waitFor(() => expect(itemsDeleteMock).toHaveBeenCalledWith("col-1", "show-1"));
   });

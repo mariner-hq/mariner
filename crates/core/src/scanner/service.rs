@@ -1084,7 +1084,10 @@ mod tests {
             .await
             .expect("find shows");
         assert_eq!(shows.len(), 1, "one show created");
-        assert_eq!(shows[0].title, "Example Title", "title stored original-case");
+        assert_eq!(
+            shows[0].title, "Example Title",
+            "title stored original-case"
+        );
 
         let seasons = mariner_db::models::tv_season::find_by_show_id(&pool, shows[0].id.clone())
             .await

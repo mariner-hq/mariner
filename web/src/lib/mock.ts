@@ -41,7 +41,7 @@ export const mockLibraries: LibraryResponse[] = [
 
 export const mockItems: ItemResponse[] = [
   item({
-    id: "item-example_title",
+    id: "item-example_title-1",
     title: "Example Title",
     library_id: "lib-movies",
     year: 2023,
@@ -82,7 +82,7 @@ export const mockItems: ItemResponse[] = [
     favorited: false,
   }),
   item({
-    id: "item-example_title",
+    id: "item-example_title-2",
     title: "Example Title",
     library_id: "lib-movies",
     year: 2022,
@@ -100,7 +100,7 @@ export const mockItems: ItemResponse[] = [
     favorited: false,
   }),
   item({
-    id: "item-example_title",
+    id: "item-example_title-3",
     title: "Example Title",
     library_id: "lib-movies",
     year: 2021,
@@ -249,8 +249,8 @@ export const mockContinueWatching: ItemResponse[] = [
 ];
 
 export const mockProgress: Record<string, number> = {
-  "item-example_title": 0.45,
-  "item-example_title": 0.12,
+  "item-example_title-1": 0.45,
+  "item-example_title-2": 0.12,
   "item-example_title-s3e1": 0.78,
 };
 

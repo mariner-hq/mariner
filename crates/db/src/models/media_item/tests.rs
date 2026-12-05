@@ -715,7 +715,7 @@ async fn search_by_title_finds_substring_match() {
     let results = search_by_title(
         &db.pool,
         &SearchByTitle {
-            query: "incept",
+            query: "example",
             media_type: None,
             offset: 0,
             limit: 20,

@@ -739,9 +739,13 @@ mod tests {
     async fn person_credits_roll_episodes_up_into_their_show() {
         let (state, token, _db) = authenticated_test_state().await;
         let tv_lib = seed_tv_library(&_db.handle).await;
-        let show =
-            mariner_core::test_support::seed_tv_show(&_db.handle, &tv_lib.id, "Example Title", None)
-                .await;
+        let show = mariner_core::test_support::seed_tv_show(
+            &_db.handle,
+            &tv_lib.id,
+            "Example Title",
+            None,
+        )
+        .await;
         let season = mariner_core::test_support::seed_tv_season(&_db.handle, &show.id, 1).await;
         let ep = seed_episode(
             &_db.handle,

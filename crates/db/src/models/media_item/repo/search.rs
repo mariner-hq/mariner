@@ -434,10 +434,10 @@ mod tests {
 
     #[test]
     fn prefixes_the_last_token_and_quotes_every_token() {
-        assert_eq!(fts_query("incept"), Some("\"incept\"*".to_owned()));
+        assert_eq!(fts_query("examp"), Some("\"examp\"*".to_owned()));
         assert_eq!(
-            fts_query("the dark knight"),
-            Some("\"the\" \"dark\" \"knight\"*".to_owned())
+            fts_query("the example title"),
+            Some("\"the\" \"example\" \"title\"*".to_owned())
         );
     }
 
@@ -455,10 +455,10 @@ mod tests {
 
     #[test]
     fn edit_distance_counts_a_transposition_as_one() {
-        assert_eq!(edit_distance("aavtra", "avatar"), 2);
-        assert_eq!(edit_distance("avatar", "avatar"), 0);
-        assert_eq!(edit_distance("incept", "example_title"), 3);
-        assert_eq!(edit_distance("av", "avatar"), 4);
+        assert_eq!(edit_distance("exampel", "example"), 1);
+        assert_eq!(edit_distance("example", "example"), 0);
+        assert!(edit_distance("example", "example_title") > 0);
+        assert_eq!(edit_distance("ex", "example"), 5);
     }
 
     use proptest::prelude::*;
@@ -561,7 +561,8 @@ mod tests {
 
         let db = test_support::test_db().await;
         let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
-        let item = test_support::seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
+        let item =
+            test_support::seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
         let t = test_support::now_secs();
         test_support::insert_media_metadata(
             &db.handle,
@@ -577,11 +578,11 @@ mod tests {
         .expect("insert metadata");
 
         assert_eq!(
-            super::fuzzy_suggest(&db.pool, "aavtra")
+            super::fuzzy_suggest(&db.pool, "exampel")
                 .await
                 .expect("suggest")
                 .as_deref(),
-            Some("avatar")
+            Some("example")
         );
         // Tokens too short to carry signal are never corrected, and a phrase
         // with no token close to the vocabulary yields nothing.
@@ -607,7 +608,8 @@ mod tests {
 
         let db = test_support::test_db().await;
         let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
-        let item = test_support::seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
+        let item =
+            test_support::seed_media_item(&db.handle, &lib.id, "/movies/example_title.mkv").await;
         let t = test_support::now_secs();
         test_support::insert_media_metadata(
             &db.handle,
@@ -623,11 +625,11 @@ mod tests {
         .expect("insert metadata");
 
         assert_eq!(
-            super::fuzzy_suggest(&db.pool, "can't copkmlain")
+            super::fuzzy_suggest(&db.pool, "the exampel title")
                 .await
                 .expect("suggest")
                 .as_deref(),
-            Some("can't complain"),
+            Some("the example title"),
             "the typo token is rewritten in place; the phrase is preserved"
         );
     }

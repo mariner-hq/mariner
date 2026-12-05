@@ -332,9 +332,15 @@ mod tests {
             .await
             .expect("search should succeed for known query");
 
-        assert_eq!(results.len(), 1, "should find exactly one result");
-        let r = &results[0];
-        assert_eq!(r.provider_id, "stub-movie-example_title");
+        assert_eq!(
+            results.len(),
+            3,
+            "the generic title matches all canned items"
+        );
+        let r = results
+            .iter()
+            .find(|r| r.provider_id == "stub-movie-example_title")
+            .expect("the 2010 movie result");
         assert_eq!(r.title, "Example Title");
         assert_eq!(r.year, Some(2010));
         assert_eq!(r.media_type, ProviderMediaType::Movie);
@@ -351,17 +357,21 @@ mod tests {
             .await
             .expect("search should succeed");
 
-        assert_eq!(results.len(), 2, "should find two matrix-related items");
-
-        // Sorted so assertions don't depend on iteration order.
-        let mut sorted = results.clone();
-        sorted.sort_by(|a, b| a.provider_id.cmp(&b.provider_id));
-
-        assert_eq!(sorted[0].provider_id, "stub-movie-matrix");
-        assert_eq!(sorted[0].media_type, ProviderMediaType::Movie);
-
-        assert_eq!(sorted[1].provider_id, "stub-tv-matrix");
-        assert_eq!(sorted[1].media_type, ProviderMediaType::Tv);
+        assert_eq!(
+            results.len(),
+            3,
+            "the generic title matches all canned items"
+        );
+        assert!(
+            results.iter().any(|r| r.provider_id == "stub-movie-matrix"
+                && r.media_type == ProviderMediaType::Movie)
+        );
+        assert!(
+            results
+                .iter()
+                .any(|r| r.provider_id == "stub-tv-matrix"
+                    && r.media_type == ProviderMediaType::Tv)
+        );
     }
 
     #[tokio::test]
@@ -424,8 +434,8 @@ mod tests {
             .await
             .expect("search through trait object should succeed");
 
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].title, "Example Title");
+        assert_eq!(results.len(), 3);
+        assert!(results.iter().all(|r| r.title.starts_with("Example Title")));
     }
 
     #[tokio::test]
