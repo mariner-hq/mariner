@@ -162,6 +162,11 @@ export const healthKeys = {
   all: ["health"] as const,
   providers: ["health", "providers"] as const,
   needsReview: (type: "movie" | "tv", page: number) => ["health", "needs-review", type, page] as const,
+  pending: (
+    filter: { type?: string; libraryId?: string; bucket?: string },
+    page: number,
+    limit: number,
+  ) => ["health", "pending", filter, page, limit] as const,
 };
 
 export const jobKeys = {

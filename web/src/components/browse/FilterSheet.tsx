@@ -1,14 +1,10 @@
-import { Info, SlidersHorizontal } from "lucide-react";
-import { Popover } from "@/components/ui/Popover";
-import { Tooltip } from "@/components/ui/Tooltip";
-import { TOOLBAR_CONTROL_CLASSES } from "@/components/browse/browse-options";
+import { FilterGroup, FilterPopover, ToggleChip } from "@/components/browse/FilterPopover";
 import { PersonPicker } from "@/components/browse/PersonPicker";
 import { ProviderScoreControl } from "@/components/browse/ProviderScoreControl";
 import { useGenres } from "@/hooks/use-genres";
 import { useLibraries } from "@/hooks/use-libraries";
 import { CONTENT_RATINGS, LIBRARY_TYPE_LABELS, LIBRARY_TYPES } from "@/lib/constants";
 import { strings } from "@/lib/strings";
-import { cn } from "@/lib/utils";
 import {
   DEFAULT_PROVIDER_SCORE,
   filterClauses,
@@ -171,24 +167,8 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
   }
 
   return (
-    <Popover
-      label={strings.browse.filtersTitle}
-      align="right"
-      trigger={
-        <span
-          className={cn(
-            TOOLBAR_CONTROL_CLASSES,
-            activeCount > 0 &&
-              "border-accent-sea-glass/60 bg-accent-sea-glass/10 text-accent-sea-glass",
-          )}
-        >
-          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-          {strings.browse.filters}
-          {activeCount > 0 && (
-            <span className="rounded-full bg-accent-sea-glass/20 px-1.5 text-label-sm">{activeCount}</span>
-          )}
-        </span>
-      }
+    <FilterPopover
+      activeCount={activeCount}
       contentClassName="w-80 max-h-[70vh] overflow-y-auto p-4"
     >
       <div className="space-y-4">
@@ -308,66 +288,7 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
           ))}
         </FilterGroup>
       </div>
-    </Popover>
-  );
-}
-
-function FilterGroup({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <fieldset>
-      <legend className="mb-2 flex items-center gap-1 text-label-md uppercase tracking-wider text-on-surface-variant">
-        {label}
-        {hint && (
-          <Tooltip content={hint}>
-            <button
-              type="button"
-              aria-label={hint}
-              className="text-on-surface-variant transition-colors hover:text-on-surface"
-            >
-              <Info className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </Tooltip>
-        )}
-      </legend>
-      <div className="flex flex-wrap gap-1.5">{children}</div>
-    </fieldset>
-  );
-}
-
-function ToggleChip({
-  active,
-  onClick,
-  ariaLabel,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  ariaLabel?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      aria-label={ariaLabel}
-      onClick={onClick}
-      className={cn(
-        "rounded-full border px-2.5 py-1 text-label-md transition-colors",
-        active
-          ? "border-accent-sea-glass bg-accent-sea-glass/15 text-accent-sea-glass"
-          : "border-outline-variant text-on-surface-variant hover:text-on-surface",
-      )}
-    >
-      {children}
-    </button>
+    </FilterPopover>
   );
 }
 

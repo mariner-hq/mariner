@@ -1,7 +1,7 @@
-import { X } from "lucide-react";
 import { useGenres } from "@/hooks/use-genres";
 import { useLibraries } from "@/hooks/use-libraries";
 import { usePersonNames } from "@/hooks/use-people";
+import { FilterChip } from "@/components/browse/FilterPopover";
 import { strings } from "@/lib/strings";
 import {
   clauseLabel,
@@ -40,20 +40,12 @@ export function FilterChips({
       {clauses.map((clause) => {
         const label = clauseLabel(clause, lookups);
         return (
-          <span
+          <FilterChip
             key={paramKey(clause.field, clause.operator)}
-            className="inline-flex items-center gap-1 rounded-full border border-outline-variant bg-surface-container px-3 py-1 text-label-md text-on-surface"
-          >
-            {label}
-            <button
-              type="button"
-              aria-label={`${strings.browse.removeFilter}: ${label}`}
-              onClick={() => onChange(withoutParam(filters, paramKey(clause.field, clause.operator)))}
-              className="rounded-full p-0.5 text-on-surface-variant transition-colors hover:text-error"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </span>
+            label={label}
+            removeLabel={`${strings.browse.removeFilter}: ${label}`}
+            onRemove={() => onChange(withoutParam(filters, paramKey(clause.field, clause.operator)))}
+          />
         );
       })}
       <button

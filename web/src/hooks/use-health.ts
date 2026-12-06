@@ -27,6 +27,22 @@ export function useHealth() {
     },
     invalidate,
   );
+  // Admin/bulk enrichment runs on the durable queue, so its completion is a
+  // `job.updated` event rather than an enrichment-pool progress tick.
+  useSseEvents(
+    ["job.updated"],
+    (payload) => {
+      if (payload.kind !== "enrich") return;
+      if (
+        payload.status === "succeeded" ||
+        payload.status === "failed" ||
+        payload.status === "cancelled"
+      ) {
+        invalidate();
+      }
+    },
+    invalidate,
+  );
   return useQuery({
     queryKey: healthKeys.all,
     queryFn: async () => assertOk(await client.admin.health.get()),
