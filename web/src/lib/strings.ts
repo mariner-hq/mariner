@@ -1371,9 +1371,6 @@ export const strings = {
       checkedAt: "Checked",
       empty: "No issues",
       emptyFiltered: "No pending items match these filters.",
-      missingNotListed: (n: number) =>
-        `${n} file${n === 1 ? "" : "s"} missing from disk — not listed here.`,
-      note: "File-level validation (bit-perfect checks) isn't available in this build yet.",
       table: {
         item: "Item",
         path: "Path",
@@ -1399,16 +1396,12 @@ export const strings = {
         selected: (n: number) => `${n} selected`,
         clear: "Clear selection",
         autoMatchSelected: "Auto-match selected",
-        autoMatchAll: "Auto-match all pending",
         applyMatches: "Apply matches…",
       },
       autoMatch: {
         selectedTitle: "Auto-match selected items?",
-        allTitle: "Auto-match all pending items?",
         selectedBody: (n: number) =>
           `Re-run matching for ${n} selected item${n === 1 ? "" : "s"}.`,
-        allBody: (n: number) =>
-          `Re-run matching for ${n} pending item${n === 1 ? "" : "s"} matching the current filters.`,
         caution: "Only confident matches are written; ambiguous rows stay flagged for review.",
         confirm: "Start auto-match",
         starting: "Starting…",

@@ -2,33 +2,25 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { strings } from "@/lib/strings";
 
-export type AutoMatchMode = "selected" | "all";
-
 export function AutoMatchConfirmDialog({
-  mode,
+  open,
   count,
   busy,
   error,
   onClose,
   onConfirm,
 }: {
-  mode: AutoMatchMode | null;
+  open: boolean;
   count: number;
   busy: boolean;
   error: string | null;
   onClose: () => void;
   onConfirm: () => void;
 }) {
-  if (mode === null) return null;
+  if (!open) return null;
 
-  const title =
-    mode === "selected"
-      ? strings.admin.healthReal.autoMatch.selectedTitle
-      : strings.admin.healthReal.autoMatch.allTitle;
-  const body =
-    mode === "selected"
-      ? strings.admin.healthReal.autoMatch.selectedBody(count)
-      : strings.admin.healthReal.autoMatch.allBody(count);
+  const title = strings.admin.healthReal.autoMatch.selectedTitle;
+  const body = strings.admin.healthReal.autoMatch.selectedBody(count);
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()} title={title} description={body}>

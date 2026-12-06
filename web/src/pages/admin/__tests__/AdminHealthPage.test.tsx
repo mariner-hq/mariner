@@ -37,7 +37,10 @@ const enqueueMock = mocks("enrichment.admin.list.post");
 const REPORT: HealthReportResponse = {
   summary: "attention",
   checked_at: 1_700_000_000,
-  missing: { count: 1, items: [] },
+  missing: {
+    count: 1,
+    items: [{ id: "missing-1", path: "/media/movies/Gone.mkv", title: "Gone", reason: "missing" }],
+  },
   needs_review: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   fallback: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   missing_metadata: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
@@ -161,17 +164,18 @@ describe("AdminHealthPage", () => {
     expect(screen.getByText("missing poster · 2 episodes without metadata")).toBeInTheDocument();
     expect(screen.getByText("Example Show")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.pipeline)).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.healthReal.missingNotListed(1))).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: strings.admin.healthReal.bulk.autoMatchAll })).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.healthReal.missing)).toBeInTheDocument();
+    expect(screen.getByText("Gone")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.admin.healthReal.remove })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.browse.filtersTitle })).toBeInTheDocument();
   });
 
   it("filters the pending table and resets to the first page", async () => {
     renderAdminHealth();
     await screen.findByText("Example Title");
 
-    fireEvent.change(screen.getByLabelText(strings.admin.healthReal.filters.type), {
-      target: { value: "tv" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: strings.browse.filtersTitle }));
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.filters.tvShows }));
 
     await waitFor(() =>
       expect(pendingGetMock).toHaveBeenLastCalledWith(
@@ -203,29 +207,6 @@ describe("AdminHealthPage", () => {
     expect(screen.getByRole("link", { name: strings.admin.healthReal.queue.open })).toHaveAttribute(
       "href",
       "/admin/queue",
-    );
-  });
-
-  it("queues an auto-match for all rows matching the active filter", async () => {
-    renderAdminHealth();
-    await screen.findByText("Example Title");
-
-    fireEvent.change(screen.getByLabelText(strings.admin.healthReal.filters.type), {
-      target: { value: "movie" },
-    });
-    await waitFor(() =>
-      expect(pendingGetMock).toHaveBeenLastCalledWith(expect.objectContaining({ type: "movie" })),
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.bulk.autoMatchAll }));
-    expect(await screen.findByText(strings.admin.healthReal.autoMatch.allTitle)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.autoMatch.confirm }));
-
-    await waitFor(() =>
-      expect(enqueueMock).toHaveBeenCalledWith({
-        mode: "auto",
-        filter: { kind: "movie" },
-      }),
     );
   });
 
@@ -314,9 +295,8 @@ describe("AdminHealthPage", () => {
     renderAdminHealth();
     await screen.findByText("Example Title");
 
-    fireEvent.change(screen.getByLabelText(strings.admin.healthReal.filters.bucket), {
-      target: { value: "fallback" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: strings.browse.filtersTitle }));
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.bucketFallback }));
 
     expect(await screen.findByText(strings.admin.healthReal.emptyFiltered)).toBeInTheDocument();
   });

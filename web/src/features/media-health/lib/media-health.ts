@@ -4,7 +4,6 @@ import { strings } from "@/lib/strings";
 export type PendingRow = components["schemas"]["PendingEnrichmentRowResponse"];
 export type MetadataCandidate = components["schemas"]["MetadataCandidateResponse"];
 export type EnrichmentTarget = components["schemas"]["EnrichmentTargetRequest"];
-export type EnrichmentFilter = components["schemas"]["EnrichmentFilterRequest"];
 export type BulkEnrichmentRequest = components["schemas"]["BulkEnrichmentRequest"];
 export type MetadataProviders = components["schemas"]["MetadataProvidersResponse"];
 
@@ -46,15 +45,6 @@ export function rowKind(row: PendingRow): "item" | "show" {
 
 export function toTarget(row: PendingRow): EnrichmentTarget {
   return { kind: rowKind(row), id: row.id };
-}
-
-/** The API filter for the active table filters; an empty filter means "all pending". */
-export function toApiFilter(filter: PendingFilter): EnrichmentFilter {
-  return {
-    ...(filter.type ? { kind: filter.type } : {}),
-    ...(filter.libraryId ? { library_id: filter.libraryId } : {}),
-    ...(filter.bucket ? { bucket: filter.bucket } : {}),
-  };
 }
 
 export function rowTypeLabel(row: PendingRow): string {
