@@ -5,7 +5,6 @@ import {
   parsePendingBucket,
   parsePendingType,
   searchQueryForRow,
-  toApiFilter,
   toTarget,
   type PendingRow,
 } from "../lib/media-health";
@@ -49,13 +48,6 @@ describe("media-health helpers", () => {
     expect(candidateTypeLabel("movie")).toBe("Movie");
     expect(candidateTypeLabel("tv")).toBe("TV show");
     expect(candidateTypeLabel("music")).toBe("music");
-  });
-
-  it("maps the table filters to the API filter", () => {
-    expect(toApiFilter({ type: "", libraryId: "", bucket: "" })).toEqual({});
-    expect(
-      toApiFilter({ type: "tv", libraryId: "lib-2", bucket: "needs_review" }),
-    ).toEqual({ kind: "tv", library_id: "lib-2", bucket: "needs_review" });
   });
 
   it("maps a row to a typed target and parses filter values", () => {

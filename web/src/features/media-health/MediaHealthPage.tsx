@@ -1,27 +1,27 @@
 import { useState } from "react";
-import { CircleCheck, RotateCw, Wand2 } from "lucide-react";
+import { CircleCheck, RotateCw } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
-import { useHealth } from "@/hooks/use-health";
+import { useHealth, useRemoveHealthItem } from "@/hooks/use-health";
 import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { usePendingEnrichmentPage, useEnqueueEnrichment } from "./hooks/use-pending-enrichment";
 import {
   EMPTY_PENDING_FILTER,
   rowKey,
-  toApiFilter,
   toTarget,
   type BulkEnrichmentRequest,
   type PendingFilter,
   type PendingRow,
 } from "./lib/media-health";
-import { AutoMatchConfirmDialog, type AutoMatchMode } from "./components/AutoMatchConfirmDialog";
+import { AutoMatchConfirmDialog } from "./components/AutoMatchConfirmDialog";
 import { ApplyJourneyDialog } from "./components/ApplyJourneyDialog";
 import { BulkActionBar } from "./components/BulkActionBar";
 import { EnrichmentStartedBanner } from "./components/EnrichmentStartedBanner";
-import { PendingFilters } from "./components/PendingFilters";
+import { MediaHealthFilters } from "./components/MediaHealthFilters";
+import { MissingFilesSection } from "./components/MissingFilesSection";
 import { PendingTable } from "./components/PendingTable";
 import { PipelineStatus } from "./components/PipelineStatus";
 
@@ -33,7 +33,7 @@ export function MediaHealthPage() {
   const [filter, setFilter] = useState<PendingFilter>(EMPTY_PENDING_FILTER);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Map<string, PendingRow>>(() => new Map());
-  const [autoMode, setAutoMode] = useState<AutoMatchMode | null>(null);
+  const [autoConfirm, setAutoConfirm] = useState(false);
   const [autoError, setAutoError] = useState<string | null>(null);
   const [queueStarted, setQueueStarted] = useState(false);
   const [journeyTargets, setJourneyTargets] = useState<PendingRow[]>([]);
@@ -41,6 +41,8 @@ export function MediaHealthPage() {
 
   const pending = usePendingEnrichmentPage(filter, page);
   const enqueue = useEnqueueEnrichment();
+  const removeMissing = useRemoveHealthItem();
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const rows = pending.data?.rows ?? [];
   const total = pending.data?.total ?? 0;
@@ -93,26 +95,20 @@ export function MediaHealthPage() {
   }
 
   function confirmAutoMatch() {
-    if (autoMode === null) return;
     setAutoError(null);
-    const body: BulkEnrichmentRequest =
-      autoMode === "all"
-        ? { mode: "auto", filter: toApiFilter(filter) }
-        : {
-            mode: "auto",
-            targets: Array.from(selected.values()).map(toTarget),
-          };
+    const body: BulkEnrichmentRequest = {
+      mode: "auto",
+      targets: Array.from(selected.values()).map(toTarget),
+    };
     enqueue.mutate(body, {
       onSuccess: () => {
-        setAutoMode(null);
+        setAutoConfirm(false);
         setQueueStarted(true);
         clearSelection();
       },
       onError: () => setAutoError(strings.admin.healthReal.autoMatch.failed),
     });
   }
-
-  const autoCount = autoMode === "all" ? total : selectedCount;
   const libraries =
     health.data?.libraries.map((library) => ({
       id: library.library_id,
@@ -165,11 +161,6 @@ export function MediaHealthPage() {
             <p className="text-sm text-on-surface-variant">
               {strings.admin.healthReal.checkedAt} {formatRelativeTime(health.data.checked_at)}
             </p>
-            {health.data.missing.count > 0 && (
-              <p className="w-full text-sm text-on-surface-variant">
-                {strings.admin.healthReal.missingNotListed(health.data.missing.count)}
-              </p>
-            )}
           </div>
 
           <section aria-label={strings.admin.healthReal.needsReview} className="space-y-3">
@@ -182,21 +173,12 @@ export function MediaHealthPage() {
                   {strings.admin.healthReal.needsReviewBody}
                 </p>
               </div>
-              <Button
-                variant="outline"
-                className="shrink-0 gap-1.5"
-                disabled={enqueue.isPending || total === 0}
-                onClick={() => {
-                  setAutoError(null);
-                  setAutoMode("all");
-                }}
-              >
-                <Wand2 className="h-4 w-4" aria-hidden="true" />
-                {strings.admin.healthReal.bulk.autoMatchAll}
-              </Button>
+              <MediaHealthFilters
+                filter={filter}
+                libraries={libraries}
+                onChange={updateFilter}
+              />
             </div>
-
-            <PendingFilters filter={filter} libraries={libraries} onChange={updateFilter} />
 
             <BulkActionBar
               selectedCount={selectedCount}
@@ -204,7 +186,7 @@ export function MediaHealthPage() {
               onClear={clearSelection}
               onAutoMatchSelected={() => {
                 setAutoError(null);
-                setAutoMode("selected");
+                setAutoConfirm(true);
               }}
               onApplyMatches={() => openJourney(Array.from(selected.values()))}
             />
@@ -238,20 +220,31 @@ export function MediaHealthPage() {
             )}
           </section>
 
-          <PipelineStatus libraries={health.data.libraries} />
+          <MissingFilesSection
+            items={health.data.missing.items}
+            count={health.data.missing.count}
+            busy={removeMissing.isPending}
+            error={actionError}
+            onRemove={(id) =>
+              removeMissing.mutate(id, {
+                onError: () =>
+                  setActionError(strings.common.unknownError),
+              })
+            }
+          />
 
-          <p className="text-xs text-on-surface-variant">{strings.admin.healthReal.note}</p>
+          <PipelineStatus libraries={health.data.libraries} />
         </div>
       )}
 
       <AutoMatchConfirmDialog
-        mode={autoMode}
-        count={autoCount}
+        open={autoConfirm}
+        count={selectedCount}
         busy={enqueue.isPending}
         error={autoError}
         onClose={() => {
           if (!enqueue.isPending) {
-            setAutoMode(null);
+            setAutoConfirm(false);
             setAutoError(null);
           }
         }}
