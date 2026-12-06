@@ -225,6 +225,20 @@ export const client = {
     },
   },
   enrichment: {
+    admin: {
+      list: {
+        post: (body: components["schemas"]["BulkEnrichmentRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/enrichment", { body, ...init }),
+      },
+      pending: {
+        get: (query: paths["/api/v1/admin/enrichment/pending"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.GET("/api/v1/admin/enrichment/pending", { params: { query }, ...init }),
+      },
+      preview: {
+        post: (body: components["schemas"]["EnrichmentPreviewRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/enrichment/preview", { body, ...init }),
+      },
+    },
     items: {
       enrich: {
         post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

@@ -51,8 +51,10 @@ pub use download::{
 };
 pub use duplicates::{DuplicateService, ResolveDuplicates};
 pub use enrichment::{
-    EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
-    EnrichmentTask, EnrichmentWorkerPool,
+    EnrichmentError, EnrichmentFailure, EnrichmentJobConfig, EnrichmentJobFilter,
+    EnrichmentJobTarget, EnrichmentMode, EnrichmentPreviewRow, EnrichmentQueue, EnrichmentReport,
+    EnrichmentService, EnrichmentTargetKind, EnrichmentTask, EnrichmentWorkerPool, JOB_KIND,
+    MAX_BULK_TARGETS, MAX_PREVIEW_TARGETS, PendingEnrichmentPage,
 };
 pub use error::ServiceError;
 pub use favorite::FavoriteService;
@@ -75,6 +77,9 @@ pub use jobs::{
 pub use library::guess_library_type;
 pub use library::{DetectedFolder, LibraryService, LibraryWithCount, UpdateLibraryParams};
 pub use maintenance::{ImageMaintenance, MaintenanceReport, MaintenanceTask, run_all};
+pub use mariner_db::models::{
+    PendingBucket, PendingKind, PendingMetadataFilter, PendingMetadataRow,
+};
 pub use markers::{
     AnalysisSettings, JOB_KIND as MARKER_ANALYSIS_JOB_KIND, ManualUpdate, MarkerAnalysisService,
     MarkerAnalysisState, MarkerPoolStatus, MarkerService, MarkerServiceError, MarkerTimes,

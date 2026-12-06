@@ -907,6 +907,7 @@ async fn run() {
                     .probe_enabled
                     .then(|| state.probe_service.clone())
                     .flatten(),
+                enrichment: state.enrichment_service.clone(),
             },
             queue_max_concurrent,
         ));
@@ -972,6 +973,16 @@ async fn run() {
         }
         if let Some(service) = state.probe_service.clone() {
             state.probe_service = Some(service.with_queue(queue.clone()));
+        }
+        if let Some(service) = state.enrichment_service.clone() {
+            state.enrichment_service = Some(service.with_queue(queue.clone()));
+        }
+        if let Some(service) = &state.enrichment_service
+            && !service.has_queue()
+        {
+            tracing::error!(
+                "enrichment service has no job queue — admin enrichment will return 503"
+            );
         }
         {
             // The watched item's own sprite/analysis is enqueued at

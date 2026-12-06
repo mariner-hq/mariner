@@ -14,8 +14,8 @@ pub mod theme;
 // Flat re-exports keep the `routes::<name>::…` paths valid now that resources
 // live in context directories.
 pub use catalog::{
-    browse, collections, enrichment, favorites, genres, home, images, items, libraries, markers,
-    music, overrides, people, scan, search, shows, smart_playlists, technical_info,
+    browse, bulk, collections, enrichment, favorites, genres, home, images, items, libraries,
+    markers, music, overrides, people, scan, search, shows, smart_playlists, technical_info,
 };
 pub use identity::{auth, devices, me, sessions, users};
 pub use media::{downloads, hls, playback, serve, stream, subtitles, trickplay};
@@ -37,7 +37,7 @@ use axum::Router;
 use std::time::Duration;
 use tower_http::timeout::TimeoutLayer;
 
-/// Deadline for a non-streaming API request to produce its response.
+/// Deadline for a normal non-streaming API request to produce its response.
 ///
 /// Applies only to the sub-routers in `non_streaming_router`. Media, HLS,
 /// download, subtitle and backup response bodies, plus the SSE streams, are
@@ -45,18 +45,28 @@ use tower_http::timeout::TimeoutLayer;
 /// a request deadline. `tower-http` answers a timed-out request with `408`.
 pub const NON_STREAMING_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Deadline for the admin operations that legitimately fan out over many
+/// upstream calls (bulk enrichment preview). Kept separate from the 30 s
+/// surface so a 100-target preview is not cut off mid-batch.
+pub const LONG_RUNNING_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// Build the versioned API sub-router (`/api/v1/...`).
 ///
-/// Composed from two groups so the inbound timeout never wraps a long-lived
-/// response: the buffered surface gets
-/// [`NON_STREAMING_REQUEST_TIMEOUT`], the streaming surface stays as-is.
+/// Composed from three groups so the inbound timeout matches the work:
+/// ordinary buffered requests get [`NON_STREAMING_REQUEST_TIMEOUT`], the
+/// bulk-enrichment admin surface gets [`LONG_RUNNING_REQUEST_TIMEOUT`], and the
+/// streaming surface stays outside any deadline.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
-        // `Router::layer` applies to the routes added *before* it, so the
-        // streaming group merged below is deliberately outside the deadline.
+        // `Router::layer` applies to the routes added *before* it, so each
+        // group carries its own deadline and the streaming group is unbounded.
         .merge(non_streaming_router().layer(TimeoutLayer::with_status_code(
             axum::http::StatusCode::REQUEST_TIMEOUT,
             NON_STREAMING_REQUEST_TIMEOUT,
+        )))
+        .merge(long_running_router().layer(TimeoutLayer::with_status_code(
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            LONG_RUNNING_REQUEST_TIMEOUT,
         )))
         .merge(streaming_router())
 }
@@ -101,6 +111,13 @@ fn non_streaming_router() -> Router<crate::AppState> {
         .merge(admin::router())
         .merge(scheduled_tasks::router())
         .merge(jobs::router())
+}
+
+/// Admin routes that legitimately fan out over many upstream calls and would
+/// exceed the ordinary 30 s deadline: the bulk-enrichment preview and its
+/// enqueue/pending siblings.
+fn long_running_router() -> Router<crate::AppState> {
+    Router::new().merge(bulk::router())
 }
 
 /// Sub-routers owning at least one response body that streams for an

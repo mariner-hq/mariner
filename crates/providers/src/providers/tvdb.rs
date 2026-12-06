@@ -842,6 +842,8 @@ impl MatchProvider for TvdbProvider {
                     title,
                     year,
                     media_type: provider_media_type.clone(),
+                    // TVDb may return a CDN-relative path; normalize it.
+                    poster_url: Self::absolutize_image_url(r.image_url.clone()),
                 }
             })
             .collect();
@@ -1550,6 +1552,10 @@ mod tests {
         assert_eq!(results[0].title, "Example Title");
         assert_eq!(results[0].year, Some(2010));
         assert_eq!(results[0].media_type, ProviderMediaType::Movie);
+        assert_eq!(
+            results[0].poster_url.as_deref(),
+            Some("https://artworks.thetvdb.com/poster.jpg")
+        );
     }
 
     #[tokio::test]
@@ -1575,6 +1581,10 @@ mod tests {
         assert_eq!(results[0].title, "Example Title");
         assert_eq!(results[0].year, Some(2008));
         assert_eq!(results[0].media_type, ProviderMediaType::Tv);
+        assert_eq!(
+            results[0].poster_url.as_deref(),
+            Some("https://artworks.thetvdb.com/poster.jpg")
+        );
     }
 
     #[tokio::test]

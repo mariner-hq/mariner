@@ -174,7 +174,7 @@ async fn generate_trickplay(
 /// `?`, `#`, `%`, or `..`). This is defense-in-depth for an admin-gated
 /// surface (not cross-host SSRF — the host is fixed), and it keeps an
 /// accidental paste from producing a malformed upstream URL.
-pub fn validate_provider_id_shape(provider_id: &str) -> bool {
+pub(crate) fn validate_provider_id_shape(provider_id: &str) -> bool {
     if provider_id.trim() != provider_id || provider_id.is_empty() || provider_id.contains("..") {
         return false;
     }

@@ -1,6 +1,7 @@
 //! Enrichment service.
 
 use super::*;
+use crate::services::QueueService;
 
 /// Turns a freshly-scanned, metadata-less media_item into a fully populated one.
 ///
@@ -24,6 +25,10 @@ pub struct EnrichmentService {
     /// poster/backdrop so first render is offline-safe. Lenient — a slow or failed
     /// fetch never delays enrichment.
     image_prefetch: Option<ImageService>,
+    /// The durable on-demand queue. Shared through an `Arc` so the registry's
+    /// job-handler clone becomes queue-aware when boot attaches it after the
+    /// registry is built.
+    job_queue: Arc<std::sync::OnceLock<QueueService>>,
 }
 
 impl EnrichmentService {
@@ -43,7 +48,38 @@ impl EnrichmentService {
             worker_pool: Arc::new(Mutex::new(None)),
             write_actor,
             image_prefetch: None,
+            job_queue: Arc::new(std::sync::OnceLock::new()),
         }
+    }
+
+    /// Attach the durable on-demand queue. The registry's executor and the API
+    /// service share this cell, so producers and the handler observe one queue.
+    pub fn with_queue(self, queue: QueueService) -> Self {
+        if self.job_queue.set(queue).is_err() {
+            tracing::warn!("enrichment job queue is already attached; keeping the first");
+        }
+        self
+    }
+
+    /// Whether boot attached the durable queue. A false value is a wiring bug:
+    /// every admin enrichment entry point returns 503 until it is fixed.
+    pub fn has_queue(&self) -> bool {
+        self.job_queue.get().is_some()
+    }
+
+    /// `None` until the binary attaches the queue at boot.
+    pub(super) fn job_queue(&self) -> Option<&QueueService> {
+        self.job_queue.get()
+    }
+
+    /// The provider gateway, for bulk preview resolution.
+    pub(super) fn gateway(&self) -> &Gateway {
+        &self.gateway
+    }
+
+    /// The per-item bound shared by the scan bulk loop and the queued job.
+    pub(super) fn per_item_timeout(&self) -> Duration {
+        self.per_item_timeout
     }
 
     /// The same pool the enrichment writes go through, so handler queries see them.

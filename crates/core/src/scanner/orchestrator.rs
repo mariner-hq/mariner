@@ -986,6 +986,7 @@ mod tests {
                     title: "Quick Movie".into(),
                     year: Some(2020),
                     media_type: ProviderMediaType::Movie,
+                    poster_url: None,
                 }])
             }
             async fn fetch_details(
@@ -1103,6 +1104,7 @@ mod tests {
                     title: "Gated Movie".into(),
                     year: Some(2020),
                     media_type: ProviderMediaType::Movie,
+                    poster_url: None,
                 }])
             }
             async fn fetch_details(
@@ -1446,6 +1448,7 @@ mod tests {
                     title: "Some Show".into(),
                     year: Some(2020),
                     media_type: ProviderMediaType::Tv,
+                    poster_url: None,
                 }])
             }
             async fn fetch_details(
@@ -1593,6 +1596,7 @@ mod tests {
                     title: "Example Title".into(),
                     year: Some(2013),
                     media_type: ProviderMediaType::Tv,
+                    poster_url: None,
                 }])
             }
             async fn fetch_details(

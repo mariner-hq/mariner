@@ -127,6 +127,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/enrichment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enqueue one durable enrichment job (`auto` re-match or explicit `apply`).
+         * @description The route calls the feature service, which owns enqueueing; the client never
+         *     talks to the job queue directly. Returns `202` with the job id
+         *     so the caller can watch `/admin/jobs/{id}` or the queue page.
+         */
+        post: operations["enqueue_bulk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/enrichment/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One page of the unified pending metadata list. Items and TV-show rollups
+         *     share one definition of "pending"; vanished files are never included.
+         */
+        get: operations["pending_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/enrichment/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Synchronous apply preview: resolve each target's provider entry and return
+         *     what would be written, without writing it. At most 100 targets.
+         */
+        post: operations["preview_apply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/health": {
         parameters: {
             query?: never;
@@ -1536,10 +1598,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Run metadata enrichment for a single item, synchronously.
+         * Enqueue metadata enrichment for a single item.
          * @description Re-enrichment is idempotent: genres/cast/crew are cleared before being
-         *     rewritten inside one transaction. Returns 503 when no metadata providers
-         *     are configured on this server.
+         *     rewritten inside one transaction. Returns `202` with the job id; progress,
+         *     cancellation and retry are visible on the admin queue. Admin only.
          */
         post: operations["enrich_item"];
         delete?: never;
@@ -3264,10 +3326,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Admin-triggered show enrichment — enqueues the show (and its seasons)
-         *     plus every episode still missing enrichment, through the background
-         *     enrichment pool. Re-fetches provider metadata without checking the
-         *     deduplication set.
+         * Admin-triggered show enrichment — enqueues the show (and its seasons) plus
+         *     every episode still missing enrichment as a durable `enrich` job.
          */
         post: operations["enrich_show"];
         delete?: never;
@@ -3980,6 +4040,13 @@ export interface components {
             /** @description Whole TV shows in the bucket (episodes rolled up). */
             shows: components["schemas"]["MetadataHealthGroupResponse"];
         };
+        /** @description Enqueue one bulk/async enrichment job. */
+        BulkEnrichmentRequest: {
+            dry_run?: boolean;
+            filter?: null | components["schemas"]["EnrichmentFilterRequest"];
+            mode: components["schemas"]["EnrichmentModeDto"];
+            targets?: components["schemas"]["EnrichmentTargetRequest"][];
+        };
         /** @description One cache directory's on-disk size. */
         CacheUsageResponse: {
             /** Format: int64 */
@@ -4335,6 +4402,55 @@ export interface components {
             /** Format: int64 */
             resolved_at: number;
             resolved_by?: string | null;
+        };
+        /** @description The job id accepted for asynchronous processing. */
+        EnrichmentAcceptedResponse: {
+            job_id: string;
+        };
+        /** @description Server-side pending filter, resolved when the job starts. */
+        EnrichmentFilterRequest: {
+            /** @description `"missing"`, `"needs_review"` or `"fallback"`. */
+            bucket?: string | null;
+            /** @description `"movie"` or `"tv"`. */
+            kind?: string | null;
+            library_id?: string | null;
+        };
+        /**
+         * @description `auto` re-runs matching; `apply` writes an explicit provider choice.
+         * @enum {string}
+         */
+        EnrichmentModeDto: "auto" | "apply";
+        /** @description Synchronous dry-run request for `apply` targets. */
+        EnrichmentPreviewRequest: {
+            targets: components["schemas"]["EnrichmentTargetRequest"][];
+        };
+        /**
+         * @description One resolved preview row. `error` is per target, so one bad id does not hide
+         *     the rest of the batch.
+         */
+        EnrichmentPreviewRowResponse: {
+            error?: string | null;
+            id: string;
+            kind: components["schemas"]["EnrichmentTargetKindDto"];
+            media_type?: string | null;
+            poster_url?: string | null;
+            provider: string;
+            provider_id: string;
+            title?: string | null;
+            /** Format: int64 */
+            year?: number | null;
+        };
+        /** @enum {string} */
+        EnrichmentTargetKindDto: "item" | "show";
+        /**
+         * @description One explicit enrichment target. `provider` and `provider_id` are required
+         *     together in `apply` mode and forbidden in `auto`.
+         */
+        EnrichmentTargetRequest: {
+            id: string;
+            kind: components["schemas"]["EnrichmentTargetKindDto"];
+            provider?: string | null;
+            provider_id?: string | null;
         };
         /**
          * @description Standard JSON error body returned by all API endpoints.
@@ -5085,6 +5201,8 @@ export interface components {
         MetadataCandidateResponse: {
             /** @description "movie" | "tv" | "music" | other free text. */
             media_type: string;
+            /** @description Provider thumbnail for the pick list; `null` when the provider has none. */
+            poster_url?: string | null;
             provider_id: string;
             title: string;
             /** Format: int64 */
@@ -5412,6 +5530,35 @@ export interface components {
             /** Format: double */
             position_seconds: number;
             session?: null | components["schemas"]["PartySessionDto"];
+        };
+        /** @description One page of the unified pending list. */
+        PendingEnrichmentPageResponse: {
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            page: number;
+            rows: components["schemas"]["PendingEnrichmentRowResponse"][];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One pending metadata row (movie item or TV show). */
+        PendingEnrichmentRowResponse: {
+            /** @description `"missing"` | `"needs_review"` | `"fallback"`. */
+            bucket: string;
+            id: string;
+            /** @description `"item"` or `"show"`. */
+            kind: string;
+            library_id: string;
+            library_name: string;
+            /** @description `"movie"` or `"tv"`. */
+            media_type: string;
+            path?: string | null;
+            /**
+             * @description Human-readable detail for shows (missing poster, episode gaps); `null`
+             *     for items, whose `bucket` is the whole reason.
+             */
+            reason?: string | null;
+            title: string;
         };
         /** @description A person as exposed over the API — includes credit count for UI badges. */
         PersonResponse: {
@@ -6802,6 +6949,181 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    enqueue_bulk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkEnrichmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Enrichment job accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrichmentAcceptedResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid targets, filter or mode */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No metadata providers configured or queue unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    pending_page: {
+        parameters: {
+            query?: {
+                /** @description movie | tv */
+                type?: string;
+                /** @description Restrict to one library */
+                library_id?: string;
+                /** @description missing | needs_review | fallback */
+                bucket?: string;
+                /** @description 1-based page (default 1) */
+                page?: number;
+                /** @description Page size (default 25, max 200); 0 = all */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending metadata page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingEnrichmentPageResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown type, bucket or library id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No metadata providers configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    preview_apply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrichmentPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Resolved preview rows */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrichmentPreviewRowResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many targets or a malformed provider id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No metadata providers configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };
@@ -10558,8 +10880,24 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Item enriched */
-            204: {
+            /** @description Enrichment job accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrichmentAcceptedResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10574,26 +10912,8 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Filename cannot be parsed into a search query */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
             /** @description Internal server error */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Upstream provider failure */
-            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15473,8 +15793,24 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Enrichment queued */
+            /** @description Enrichment job accepted */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrichmentAcceptedResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

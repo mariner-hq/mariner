@@ -48,6 +48,9 @@ pub struct ProviderSearchResult {
     pub title: String,
     pub year: Option<i64>,
     pub media_type: ProviderMediaType,
+    /// Small artwork thumbnail for the manual-resolve pick list. Providers that
+    /// cannot supply one leave it `None`; the UI falls back to its placeholder.
+    pub poster_url: Option<String>,
 }
 
 /// The media type classification for a provider result.

@@ -153,7 +153,13 @@ impl Gateway {
     ) -> Result<Vec<ProviderSearchResult>, GatewayError> {
         let provider = self.find_match_provider(name, library_type)?;
         self.pace(provider.name()).await;
-        Ok(provider.search(query, library_type).await?)
+        // A raw search with no hits is an empty result set, not a pipeline
+        // failure: `ProviderError::NotFound` must not become `Exhausted`.
+        match provider.search(query, library_type).await {
+            Ok(results) => Ok(results),
+            Err(ProviderError::NotFound(_)) => Ok(Vec::new()),
+            Err(error) => Err(GatewayError::from(error)),
+        }
     }
 
     /// Fetch full details for a provider id through one named provider
@@ -510,6 +516,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn named_provider_search_returns_empty_on_not_found() {
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![stub_not_found()]);
+        let results = gateway
+            .search_provider("not_found", "no such title", &LibraryType::Movie)
+            .await
+            .expect("a no-hit search is not a gateway failure");
+        assert!(results.is_empty());
+    }
+
+    #[tokio::test]
     async fn gateway_falls_through_on_not_found() {
         let gateway = Gateway::new()
             .with_match_providers(LibraryType::Movie, vec![stub_not_found(), stub_match()]);
@@ -570,6 +587,7 @@ mod tests {
                 title: "Example Title".into(),
                 year: Some(2010),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             }])
         }
         async fn fetch_details(&self, _id: &str) -> Result<ProviderMetadata, ProviderError> {
@@ -620,6 +638,7 @@ mod tests {
                     title: "Example Title".into(),
                     year: Some(2007),
                     media_type: ProviderMediaType::Movie,
+                    poster_url: None,
                 }])
             }
             async fn fetch_details(&self, _id: &str) -> Result<ProviderMetadata, ProviderError> {
@@ -917,6 +936,7 @@ mod tests {
                     title: "Test Movie".into(),
                     year: Some(2020),
                     media_type: ProviderMediaType::Movie,
+                    poster_url: None,
                 }])
             }
             async fn fetch_details(&self, _id: &str) -> Result<ProviderMetadata, ProviderError> {
@@ -982,6 +1002,7 @@ mod tests {
             title: "Example Title".into(),
             year: Some(2010),
             media_type: ProviderMediaType::Movie,
+            poster_url: None,
         }];
         let parsed = parsed("Example Title", Some(2010));
         let sel = select_best(results, &parsed).unwrap();
@@ -998,18 +1019,21 @@ mod tests {
                 title: "Movie".into(),
                 year: Some(1999),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
             ProviderSearchResult {
                 provider_id: "remake".into(),
                 title: "Movie".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
             ProviderSearchResult {
                 provider_id: "reboot".into(),
                 title: "Movie".into(),
                 year: Some(2021),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
         ];
         let parsed = parsed("Movie", Some(1999));
@@ -1027,18 +1051,21 @@ mod tests {
                 title: "Example Title Reloaded".into(),
                 year: Some(2003),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
             ProviderSearchResult {
                 provider_id: "matrix".into(),
                 title: "Example Title".into(),
                 year: Some(1999),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
             ProviderSearchResult {
                 provider_id: "revolutions".into(),
                 title: "Example Title Revolutions".into(),
                 year: Some(2003),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
         ];
         let parsed = parsed("Example Title", Some(1999));
@@ -1058,12 +1085,14 @@ mod tests {
                 title: "Example Title".into(),
                 year: Some(2001),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
             ProviderSearchResult {
                 provider_id: "us-edition".into(),
                 title: "Example Title (US)".into(),
                 year: Some(2005),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
         ];
         let parsed = parsed("Example Title", Some(2005));
@@ -1081,18 +1110,21 @@ mod tests {
                 title: "Movie 2".into(),
                 year: Some(2023),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
             ProviderSearchResult {
                 provider_id: "prequel".into(),
                 title: "Movie 0".into(),
                 year: Some(2001),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
             ProviderSearchResult {
                 provider_id: "exact".into(),
                 title: "Movie".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
         ];
         let parsed = parsed("Movie", Some(2020));
@@ -1109,12 +1141,14 @@ mod tests {
                 title: "Movie".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
             ProviderSearchResult {
                 provider_id: "dup".into(),
                 title: "Movie".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
         ];
         let parsed = parsed("Movie", Some(2020));
@@ -1132,12 +1166,14 @@ mod tests {
                 title: "Movie".into(),
                 year: None,
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
             ProviderSearchResult {
                 provider_id: "b".into(),
                 title: "Movie".into(),
                 year: None,
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             },
         ];
         let parsed = parsed("Movie", None);
@@ -1173,6 +1209,7 @@ mod tests {
                     title: title.clone(),
                     year: *year,
                     media_type: ProviderMediaType::Movie,
+                    poster_url: None,
                 })
                 .collect())
         }
@@ -1255,6 +1292,7 @@ mod tests {
                     title: title.clone(),
                     year: *year,
                     media_type: ProviderMediaType::Movie,
+                    poster_url: None,
                 })
                 .collect())
         }

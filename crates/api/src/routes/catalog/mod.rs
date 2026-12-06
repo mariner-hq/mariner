@@ -25,5 +25,6 @@ pub use item::search;
 pub use item::technical_info;
 pub use library::libraries;
 pub use library::scan;
+pub use metadata::bulk;
 pub use metadata::enrichment;
 pub use metadata::overrides;

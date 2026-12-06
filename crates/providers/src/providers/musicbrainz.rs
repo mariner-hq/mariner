@@ -296,6 +296,7 @@ impl MatchProvider for MusicBrainzProvider {
                     title,
                     year,
                     media_type: ProviderMediaType::Music,
+                    poster_url: None,
                 }
             })
             .collect();

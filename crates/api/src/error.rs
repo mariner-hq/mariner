@@ -193,6 +193,14 @@ fn map_enrichment_error(inner: EnrichmentError) -> ApiError {
         EnrichmentError::NoProviderConfigured(library_type) => ApiError::ServiceUnavailable(
             format!("no provider configured for library type: {library_type:?}"),
         ),
+        EnrichmentError::InvalidRequest(message) => ApiError::UnprocessableEntity(message),
+        EnrichmentError::TimedOut(seconds) => {
+            ApiError::ServiceUnavailable(format!("enrichment timed out after {seconds}s"))
+        }
+        EnrichmentError::QueueNotConfigured => {
+            ApiError::ServiceUnavailable("enrichment job queue is not configured".to_owned())
+        }
+        EnrichmentError::Queue(error) => ApiError::ServiceUnavailable(error.to_string()),
         other => ApiError::Internal(other.to_string()),
     }
 }

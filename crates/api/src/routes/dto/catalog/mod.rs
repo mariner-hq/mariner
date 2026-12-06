@@ -31,6 +31,7 @@ use utoipa::ToSchema;
 
 mod collections;
 mod credits;
+mod enrichment;
 mod genres;
 mod health;
 mod home;
@@ -47,6 +48,7 @@ mod smart_playlists;
 
 pub use collections::*;
 pub use credits::*;
+pub use enrichment::*;
 pub use genres::*;
 pub use health::*;
 pub use home::*;

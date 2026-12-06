@@ -124,6 +124,19 @@ pub enum EnrichmentError {
 
     #[error("no provider configured for library type: {0:?}")]
     NoProviderConfigured(LibraryType),
+
+    #[error("invalid enrichment request: {0}")]
+    InvalidRequest(String),
+
+    #[error("enrichment timed out after {0}s")]
+    TimedOut(u64),
+
+    /// Wiring bug: the binary must attach the on-demand queue at boot.
+    #[error("enrichment job queue is not configured")]
+    QueueNotConfigured,
+
+    #[error(transparent)]
+    Queue(#[from] crate::services::ops::jobs::QueueError),
 }
 
 // Report types
@@ -168,10 +181,12 @@ pub enum EnrichmentTask {
     },
 }
 
+mod bulk;
 mod pool;
 mod queue;
 mod service;
 
+pub use bulk::*;
 pub use pool::*;
 pub use queue::*;
 pub use service::*;

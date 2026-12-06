@@ -438,6 +438,7 @@ async fn cast_and_crew_persist_headshot_and_billing_order() {
                 title: "Cast Crew".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             }])
         }
         async fn fetch_details(
@@ -632,6 +633,7 @@ impl MatchProvider for ScriptedProvider {
             title: self.title.into(),
             year: Some(2021),
             media_type: ProviderMediaType::Movie,
+            poster_url: None,
         }])
     }
     async fn fetch_details(&self, _provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
@@ -872,6 +874,7 @@ async fn tv_falls_back_to_tmdb_when_tvdb_has_no_match() {
                 title: "Show Name".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Tv,
+                poster_url: None,
             }])
         }
         async fn fetch_details(
@@ -955,6 +958,7 @@ async fn music_enrichment_respects_rate_limit() {
                 title: "Test Album".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Music,
+                poster_url: None,
             }])
         }
         async fn fetch_details(
@@ -1143,6 +1147,7 @@ async fn tv_uses_tvdb_first_when_match_found() {
                 title: "Show Name".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Tv,
+                poster_url: None,
             }])
         }
         async fn fetch_details(
@@ -1570,6 +1575,7 @@ async fn enrichment_concurrency_parallelises_within_timing_budget() {
                 title: "Slow Movie".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             }])
         }
         async fn fetch_details(
@@ -1658,6 +1664,7 @@ async fn per_item_timeout_marks_slow_item_as_failed() {
                 title: "Slow Movie".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             }])
         }
         async fn fetch_details(
@@ -1733,6 +1740,7 @@ async fn worker_pool_processes_enqueued_items() {
                 title: "Quick Movie".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             }])
         }
         async fn fetch_details(
@@ -1845,6 +1853,7 @@ async fn reset_counters_discards_stale_tasks() {
                 title: "Gated Movie".into(),
                 year: Some(2020),
                 media_type: ProviderMediaType::Movie,
+                poster_url: None,
             }])
         }
         async fn fetch_details(
@@ -3294,6 +3303,7 @@ impl MatchProvider for GatedProvider {
             title: "Gated".into(),
             year: Some(2020),
             media_type: ProviderMediaType::Tv,
+            poster_url: None,
         }])
     }
     async fn fetch_details(&self, _provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
@@ -4016,4 +4026,383 @@ async fn concurrent_enqueue_show_on_same_library_does_not_clobber_run() {
             .await
             .expect("episode should have been enriched before the run finalized");
     }
+}
+
+// ── Bulk/async enrichment ──────────────────────────────────────────────────
+
+use crate::JobId;
+use crate::services::{CancelToken, JobContext, JobOrigin, ProgressReporter};
+
+fn bulk_job_context(config: &EnrichmentJobConfig) -> JobContext {
+    JobContext {
+        origin: JobOrigin::Queued(JobId::new()),
+        subject: None,
+        config: serde_json::to_value(config).expect("encode job config"),
+        now: test_support::now_secs(),
+        progress: ProgressReporter::noop(),
+        cancel: CancelToken::new(),
+    }
+}
+
+#[tokio::test]
+async fn bulk_filter_job_enriches_a_pending_movie() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let handle = db.handle.clone();
+    let dir = TempDir::new().expect("temp dir");
+    let (_lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Example Title (2010).mkv",
+    )
+    .await;
+    let service = enrichment_service(pool.clone(), handle).await;
+
+    let config = EnrichmentJobConfig {
+        mode: EnrichmentMode::Auto,
+        targets: Vec::new(),
+        filter: Some(EnrichmentJobFilter {
+            kind: Some("movie".to_owned()),
+            ..Default::default()
+        }),
+        dry_run: false,
+    };
+    let outcome = service
+        .run_bulk_job(bulk_job_context(&config))
+        .await
+        .expect("bulk job runs");
+    assert!(outcome.summary.is_some_and(|s| s.contains("1/1")));
+
+    let metadata =
+        mariner_db::models::media_metadata::find_optional_by_media_item_id(&pool, item.id.clone())
+            .await
+            .expect("metadata query")
+            .expect("item should be enriched");
+    assert_eq!(metadata.title, "Example Title");
+}
+
+#[tokio::test]
+async fn bulk_apply_job_writes_the_explicit_match() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let handle = db.handle.clone();
+    let dir = TempDir::new().expect("temp dir");
+    let (_lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Something Else (1999).mkv",
+    )
+    .await;
+    let service = enrichment_service(pool.clone(), handle).await;
+
+    let config = EnrichmentJobConfig {
+        mode: EnrichmentMode::Apply,
+        targets: vec![EnrichmentJobTarget {
+            kind: EnrichmentTargetKind::Item,
+            id: item.id.to_string(),
+            provider: Some("stub".to_owned()),
+            provider_id: Some("stub-movie-example_title".to_owned()),
+        }],
+        filter: None,
+        dry_run: false,
+    };
+    service
+        .run_bulk_job(bulk_job_context(&config))
+        .await
+        .expect("apply job runs");
+
+    let metadata =
+        mariner_db::models::media_metadata::find_optional_by_media_item_id(&pool, item.id.clone())
+            .await
+            .expect("metadata query")
+            .expect("apply should write metadata");
+    assert_eq!(metadata.title, "Example Title");
+    assert!(!metadata.needs_review);
+}
+
+#[tokio::test]
+async fn preview_resolves_the_match_without_writing() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let handle = db.handle.clone();
+    let dir = TempDir::new().expect("temp dir");
+    let (_lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Something Else (1999).mkv",
+    )
+    .await;
+    let service = enrichment_service(pool.clone(), handle).await;
+
+    let rows = service
+        .preview_apply(&[EnrichmentJobTarget {
+            kind: EnrichmentTargetKind::Item,
+            id: item.id.to_string(),
+            provider: Some("stub".to_owned()),
+            provider_id: Some("stub-movie-example_title".to_owned()),
+        }])
+        .await
+        .expect("preview runs");
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].title.as_deref(), Some("Example Title"));
+    assert!(rows[0].poster_url.is_some());
+    assert_eq!(rows[0].error, None);
+    assert!(
+        mariner_db::models::media_metadata::find_optional_by_media_item_id(&pool, item.id)
+            .await
+            .expect("metadata query")
+            .is_none(),
+        "preview must not write"
+    );
+}
+
+#[tokio::test]
+async fn bulk_config_rejects_targets_and_filter_together() {
+    let db = test_support::test_db().await;
+    let service = enrichment_service(db.pool.clone(), db.handle.clone()).await;
+    let config = EnrichmentJobConfig {
+        mode: EnrichmentMode::Auto,
+        targets: vec![EnrichmentJobTarget {
+            kind: EnrichmentTargetKind::Item,
+            id: ItemId::new().to_string(),
+            provider: None,
+            provider_id: None,
+        }],
+        filter: Some(EnrichmentJobFilter::default()),
+        dry_run: false,
+    };
+    let error = service
+        .run_bulk_job(bulk_job_context(&config))
+        .await
+        .expect_err("targets + filter must be rejected");
+    assert!(error.to_string().contains("mutually exclusive"));
+}
+
+#[tokio::test]
+async fn bulk_config_rejects_dry_run_outside_apply() {
+    let db = test_support::test_db().await;
+    let service = enrichment_service(db.pool.clone(), db.handle.clone()).await;
+    let config = EnrichmentJobConfig {
+        mode: EnrichmentMode::Auto,
+        targets: vec![EnrichmentJobTarget {
+            kind: EnrichmentTargetKind::Item,
+            id: ItemId::new().to_string(),
+            provider: None,
+            provider_id: None,
+        }],
+        filter: None,
+        dry_run: true,
+    };
+    let error = service
+        .run_bulk_job(bulk_job_context(&config))
+        .await
+        .expect_err("dry_run outside apply must be rejected");
+    assert!(error.to_string().contains("dry_run"));
+}
+
+#[tokio::test]
+async fn pending_page_lists_items_and_shows_with_filters() {
+    let db = test_support::test_db().await;
+    let handle = db.handle.clone();
+    let movies = test_support::seed_library(&handle, "Movies", LibraryType::Movie, "/movies").await;
+    let tv = test_support::seed_library(&handle, "TV", LibraryType::Tv, "/tv").await;
+    test_support::seed_media_item(&handle, &movies.id, "/movies/Pending.mkv").await;
+    test_support::seed_tv_show(&handle, &tv.id, "Pending Show", None).await;
+    let service = enrichment_service(db.pool.clone(), handle).await;
+
+    let all = service
+        .pending_page(mariner_db::models::PendingMetadataFilter::default(), 1, 0)
+        .await
+        .expect("pending page");
+    assert_eq!(all.total, 2);
+    assert_eq!(all.rows.len(), 2);
+    assert_eq!(
+        all.rows
+            .iter()
+            .find(|row| row.is_show())
+            .map(|row| row.title.as_str()),
+        Some("Pending Show")
+    );
+
+    let movie_only = service
+        .pending_page(
+            mariner_db::models::PendingMetadataFilter {
+                kind: Some(mariner_db::models::PendingKind::Movie),
+                ..Default::default()
+            },
+            1,
+            25,
+        )
+        .await
+        .expect("movie pending page");
+    assert_eq!(movie_only.total, 1);
+    assert_eq!(movie_only.rows[0].kind, "item");
+}
+
+#[tokio::test]
+async fn bulk_config_rejects_more_than_the_target_cap() {
+    let db = test_support::test_db().await;
+    let service = enrichment_service(db.pool.clone(), db.handle.clone()).await;
+    let targets = (0..=MAX_BULK_TARGETS)
+        .map(|_| EnrichmentJobTarget {
+            kind: EnrichmentTargetKind::Item,
+            id: ItemId::new().to_string(),
+            provider: None,
+            provider_id: None,
+        })
+        .collect();
+    let config = EnrichmentJobConfig {
+        mode: EnrichmentMode::Auto,
+        targets,
+        filter: None,
+        dry_run: false,
+    };
+    let error = service
+        .run_bulk_job(bulk_job_context(&config))
+        .await
+        .expect_err("over the cap must be rejected");
+    assert!(error.to_string().contains("at most"));
+}
+
+#[tokio::test]
+async fn queued_bulk_job_enriches_through_the_real_handler() {
+    use crate::services::{Job, QueuePolicy};
+
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let handle = db.handle.clone();
+    let dir = TempDir::new().expect("temp dir");
+    let (_lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Example Title (2010).mkv",
+    )
+    .await;
+    let service = enrichment_service(pool.clone(), handle).await;
+
+    let executor = Job::new(JOB_KIND, "Metadata enrichment")
+        .queue(QueuePolicy::new().with_concurrency(1).with_max_attempts(1))
+        .on({
+            let service = service.clone();
+            move |ctx| {
+                let service = service.clone();
+                async move { service.run_bulk_job(ctx).await }
+            }
+        })
+        .executor();
+    let queue = crate::services::ops::jobs::start_test_queue(vec![executor], &db).await;
+    let service = service.with_queue(queue);
+
+    let config = EnrichmentJobConfig {
+        mode: EnrichmentMode::Auto,
+        targets: vec![EnrichmentJobTarget {
+            kind: EnrichmentTargetKind::Item,
+            id: item.id.to_string(),
+            provider: None,
+            provider_id: None,
+        }],
+        filter: None,
+        dry_run: false,
+    };
+    let job_id = service
+        .enqueue_bulk(config, None)
+        .await
+        .expect("enqueue bulk job");
+    assert!(!job_id.to_string().is_empty());
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if mariner_db::models::media_metadata::find_optional_by_media_item_id(
+            &pool,
+            item.id.clone(),
+        )
+        .await
+        .expect("metadata query")
+        .is_some()
+        {
+            break;
+        }
+        if tokio::time::Instant::now() > deadline {
+            panic!("queued bulk job did not enrich the item");
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+#[tokio::test]
+async fn bulk_job_fails_when_every_target_fails() {
+    let db = test_support::test_db().await;
+    let service = enrichment_service(db.pool.clone(), db.handle.clone()).await;
+    let config = EnrichmentJobConfig {
+        mode: EnrichmentMode::Apply,
+        targets: vec![EnrichmentJobTarget {
+            kind: EnrichmentTargetKind::Item,
+            id: ItemId::new().to_string(),
+            provider: Some("stub".to_owned()),
+            provider_id: Some("stub-movie-example_title".to_owned()),
+        }],
+        filter: None,
+        dry_run: false,
+    };
+    let error = service
+        .run_bulk_job(bulk_job_context(&config))
+        .await
+        .expect_err("an all-failed batch must be a failed job");
+    assert!(error.to_string().contains("0/1"));
+}
+
+#[tokio::test]
+async fn preview_enforces_the_target_bound() {
+    let db = test_support::test_db().await;
+    let service = enrichment_service(db.pool.clone(), db.handle.clone()).await;
+    let target = || EnrichmentJobTarget {
+        kind: EnrichmentTargetKind::Item,
+        id: ItemId::new().to_string(),
+        provider: Some("stub".to_owned()),
+        provider_id: Some("stub-movie-example_title".to_owned()),
+    };
+
+    let allowed: Vec<_> = (0..MAX_PREVIEW_TARGETS).map(|_| target()).collect();
+    let rows = service
+        .preview_apply(&allowed)
+        .await
+        .expect("exactly the cap is allowed");
+    assert_eq!(rows.len(), MAX_PREVIEW_TARGETS);
+
+    let too_many: Vec<_> = (0..=MAX_PREVIEW_TARGETS).map(|_| target()).collect();
+    let error = service
+        .preview_apply(&too_many)
+        .await
+        .expect_err("one over the cap is rejected");
+    assert!(error.to_string().contains("at most"));
+}
+
+#[tokio::test]
+async fn bulk_job_observes_cancellation_before_work() {
+    let db = test_support::test_db().await;
+    let service = enrichment_service(db.pool.clone(), db.handle.clone()).await;
+    let config = EnrichmentJobConfig {
+        mode: EnrichmentMode::Auto,
+        targets: vec![EnrichmentJobTarget {
+            kind: EnrichmentTargetKind::Item,
+            id: ItemId::new().to_string(),
+            provider: None,
+            provider_id: None,
+        }],
+        filter: None,
+        dry_run: false,
+    };
+    let ctx = bulk_job_context(&config);
+    ctx.cancel.cancel();
+    let outcome = service
+        .run_bulk_job(ctx)
+        .await
+        .expect("a cancelled job is not a failure");
+    let summary = outcome.summary.expect("cancelled job summary");
+    assert!(summary.contains("cancelled after 0/1"));
 }
