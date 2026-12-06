@@ -163,7 +163,6 @@ describe("AdminHealthPage", () => {
     expect(screen.getByText("/movies/Example Title (2010).mkv")).toBeInTheDocument();
     expect(screen.getByText("missing poster · 2 episodes without metadata")).toBeInTheDocument();
     expect(screen.getByText("Example Show")).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.healthReal.pipeline)).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.missing)).toBeInTheDocument();
     expect(screen.getByText("Gone")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.admin.healthReal.remove })).toBeInTheDocument();

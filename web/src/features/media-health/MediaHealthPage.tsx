@@ -22,7 +22,6 @@ import { HealthStatusControl } from "./components/HealthStatusControl";
 import { MediaHealthFilters } from "./components/MediaHealthFilters";
 import { MissingFilesSection } from "./components/MissingFilesSection";
 import { PendingTable } from "./components/PendingTable";
-import { PipelineStatus } from "./components/PipelineStatus";
 
 /** The unified Media health surface: summary, filters, one pending table, and
  *  the bulk auto-match/apply flows. Missing-file cleanup intentionally lives
@@ -227,8 +226,6 @@ export function MediaHealthPage() {
               })
             }
           />
-
-          <PipelineStatus libraries={health.data.libraries} />
         </div>
       )}
 
