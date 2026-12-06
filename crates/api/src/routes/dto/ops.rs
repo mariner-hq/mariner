@@ -871,6 +871,8 @@ pub struct MetadataCandidateResponse {
     pub year: Option<i64>,
     /// "movie" | "tv" | "music" | other free text.
     pub media_type: String,
+    /// Provider thumbnail for the pick list; `null` when the provider has none.
+    pub poster_url: Option<String>,
 }
 
 /// The configured match providers (the modal's provider picker).
@@ -915,6 +917,7 @@ impl MetadataCandidateResponse {
             title: r.title.clone(),
             year: r.year,
             media_type: r.media_type.to_string(),
+            poster_url: r.poster_url.clone(),
         }
     }
 }

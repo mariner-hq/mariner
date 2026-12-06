@@ -266,6 +266,7 @@ impl StubProvider {
                 title: m.title.clone(),
                 year: m.year,
                 media_type: m.media_type.clone(),
+                poster_url: m.poster_url.clone(),
             })
             .collect()
     }

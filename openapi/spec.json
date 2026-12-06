@@ -267,6 +267,222 @@
         }
       }
     },
+    "/api/v1/admin/enrichment": {
+      "post": {
+        "tags": [
+          "enrichment"
+        ],
+        "summary": "Enqueue one durable enrichment job (`auto` re-match or explicit `apply`).",
+        "description": "The route calls the feature service, which owns enqueueing; the client never\ntalks to the job queue directly. Returns `202` with the job id\nso the caller can watch `/admin/jobs/{id}` or the queue page.",
+        "operationId": "enqueue_bulk",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkEnrichmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Enrichment job accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrichmentAcceptedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "422": {
+            "description": "Invalid targets, filter or mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No metadata providers configured or queue unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/enrichment/pending": {
+      "get": {
+        "tags": [
+          "enrichment"
+        ],
+        "summary": "One page of the unified pending metadata list. Items and TV-show rollups\nshare one definition of \"pending\"; vanished files are never included.",
+        "operationId": "pending_page",
+        "parameters": [
+          {
+            "name": "type",
+            "in": "query",
+            "description": "movie | tv",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "Restrict to one library",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bucket",
+            "in": "query",
+            "description": "missing | needs_review | fallback",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "1-based page (default 1)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (default 25, max 200); 0 = all",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pending metadata page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingEnrichmentPageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "422": {
+            "description": "Unknown type, bucket or library id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No metadata providers configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/enrichment/preview": {
+      "post": {
+        "tags": [
+          "enrichment"
+        ],
+        "summary": "Synchronous apply preview: resolve each target's provider entry and return\nwhat would be written, without writing it. At most 100 targets.",
+        "operationId": "preview_apply",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrichmentPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Resolved preview rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EnrichmentPreviewRowResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "422": {
+            "description": "Too many targets or a malformed provider id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No metadata providers configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/health": {
       "get": {
         "tags": [
@@ -4366,8 +4582,8 @@
         "tags": [
           "enrichment"
         ],
-        "summary": "Run metadata enrichment for a single item, synchronously.",
-        "description": "Re-enrichment is idempotent: genres/cast/crew are cleared before being\nrewritten inside one transaction. Returns 503 when no metadata providers\nare configured on this server.",
+        "summary": "Enqueue metadata enrichment for a single item.",
+        "description": "Re-enrichment is idempotent: genres/cast/crew are cleared before being\nrewritten inside one transaction. Returns `202` with the job id; progress,\ncancellation and retry are visible on the admin queue. Admin only.",
         "operationId": "enrich_item",
         "parameters": [
           {
@@ -4381,8 +4597,21 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Item enriched"
+          "202": {
+            "description": "Enrichment job accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrichmentAcceptedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
           },
           "404": {
             "description": "Item not found",
@@ -4394,28 +4623,8 @@
               }
             }
           },
-          "422": {
-            "description": "Filename cannot be parsed into a search query",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
           "500": {
             "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Upstream provider failure",
             "content": {
               "application/json": {
                 "schema": {
@@ -10118,7 +10327,7 @@
         "tags": [
           "shows"
         ],
-        "summary": "Admin-triggered show enrichment — enqueues the show (and its seasons)\nplus every episode still missing enrichment, through the background\nenrichment pool. Re-fetches provider metadata without checking the\ndeduplication set.",
+        "summary": "Admin-triggered show enrichment — enqueues the show (and its seasons) plus\nevery episode still missing enrichment as a durable `enrich` job.",
         "operationId": "enrich_show",
         "parameters": [
           {
@@ -10133,7 +10342,20 @@
         ],
         "responses": {
           "202": {
-            "description": "Enrichment queued"
+            "description": "Enrichment job accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrichmentAcceptedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
           },
           "404": {
             "description": "Show not found",
@@ -12373,6 +12595,37 @@
           }
         }
       },
+      "BulkEnrichmentRequest": {
+        "type": "object",
+        "description": "Enqueue one bulk/async enrichment job.",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean"
+          },
+          "filter": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EnrichmentFilterRequest"
+              }
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/EnrichmentModeDto"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnrichmentTargetRequest"
+            }
+          }
+        }
+      },
       "CacheUsageResponse": {
         "type": "object",
         "description": "One cache directory's on-disk size.",
@@ -13415,6 +13668,157 @@
             "format": "int64"
           },
           "resolved_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "EnrichmentAcceptedResponse": {
+        "type": "object",
+        "description": "The job id accepted for asynchronous processing.",
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        }
+      },
+      "EnrichmentFilterRequest": {
+        "type": "object",
+        "description": "Server-side pending filter, resolved when the job starts.",
+        "properties": {
+          "bucket": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`\"missing\"`, `\"needs_review\"` or `\"fallback\"`."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`\"movie\"` or `\"tv\"`."
+          },
+          "library_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "EnrichmentModeDto": {
+        "type": "string",
+        "description": "`auto` re-runs matching; `apply` writes an explicit provider choice.",
+        "enum": [
+          "auto",
+          "apply"
+        ]
+      },
+      "EnrichmentPreviewRequest": {
+        "type": "object",
+        "description": "Synchronous dry-run request for `apply` targets.",
+        "required": [
+          "targets"
+        ],
+        "properties": {
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnrichmentTargetRequest"
+            }
+          }
+        }
+      },
+      "EnrichmentPreviewRowResponse": {
+        "type": "object",
+        "description": "One resolved preview row. `error` is per target, so one bad id does not hide\nthe rest of the batch.",
+        "required": [
+          "kind",
+          "id",
+          "provider",
+          "provider_id"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EnrichmentTargetKindDto"
+          },
+          "media_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "EnrichmentTargetKindDto": {
+        "type": "string",
+        "enum": [
+          "item",
+          "show"
+        ]
+      },
+      "EnrichmentTargetRequest": {
+        "type": "object",
+        "description": "One explicit enrichment target. `provider` and `provider_id` are required\ntogether in `apply` mode and forbidden in `auto`.",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EnrichmentTargetKindDto"
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider_id": {
             "type": [
               "string",
               "null"
@@ -15123,6 +15527,13 @@
             "type": "string",
             "description": "\"movie\" | \"tv\" | \"music\" | other free text."
           },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Provider thumbnail for the pick list; `null` when the provider has none."
+          },
           "provider_id": {
             "type": "string"
           },
@@ -15866,6 +16277,90 @@
                 "$ref": "#/components/schemas/PartySessionDto"
               }
             ]
+          }
+        }
+      },
+      "PendingEnrichmentPageResponse": {
+        "type": "object",
+        "description": "One page of the unified pending list.",
+        "required": [
+          "total",
+          "page",
+          "limit",
+          "rows"
+        ],
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PendingEnrichmentRowResponse"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PendingEnrichmentRowResponse": {
+        "type": "object",
+        "description": "One pending metadata row (movie item or TV show).",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "library_id",
+          "library_name",
+          "media_type",
+          "bucket"
+        ],
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "`\"missing\"` | `\"needs_review\"` | `\"fallback\"`."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`\"item\"` or `\"show\"`."
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "library_name": {
+            "type": "string"
+          },
+          "media_type": {
+            "type": "string",
+            "description": "`\"movie\"` or `\"tv\"`."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Human-readable detail for shows (missing poster, episode gaps); `null`\nfor items, whose `bucket` is the whole reason."
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -18889,7 +19384,7 @@
     },
     {
       "name": "enrichment",
-      "description": "Metadata enrichment — trigger single-item enrichment"
+      "description": "Metadata enrichment — single, bulk and async"
     },
     {
       "name": "share-tokens",

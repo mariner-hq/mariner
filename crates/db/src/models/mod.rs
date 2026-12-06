@@ -25,6 +25,7 @@ pub mod media_item;
 pub mod media_marker;
 pub mod media_metadata;
 pub mod metadata_override;
+pub mod pending_metadata;
 pub mod person;
 pub mod playback_state;
 pub mod profile;
@@ -81,6 +82,7 @@ pub use media_metadata::{MediaMetadata, NewMediaMetadata, UpdateMediaMetadata};
 pub use metadata_override::{
     EffectiveMetadata, MetadataOverride, NewMetadataOverride, OVERRIDE_FIELDS,
 };
+pub use pending_metadata::{PendingBucket, PendingKind, PendingMetadataFilter, PendingMetadataRow};
 pub use person::{
     AggregatedCast, AggregatedCrew, CastWithPerson, CrewWithPerson, MediaItemCast, MediaItemCrew,
     NewMediaItemCast, NewMediaItemCrew, NewPerson, Person, PersonSort, UncreditCastParams,

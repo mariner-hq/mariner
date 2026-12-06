@@ -32,6 +32,10 @@ const TMDB_API_BASE: &str = "https://api.themoviedb.org/3";
 /// prefix — the API never returns absolute artwork URLs.
 const TMDB_IMAGE_BASE: &str = "https://image.tmdb.org/t/p/original";
 
+/// Search-result thumbnails are small enough for a pick list; the detail path
+/// still uses [`TMDB_IMAGE_BASE`].
+const TMDB_THUMB_BASE: &str = "https://image.tmdb.org/t/p/w342";
+
 /// Prefix that scopes movie ids, e.g. `tmdb-movie-550`.
 const PROVIDER_ID_MOVIE_PREFIX: &str = "tmdb-movie-";
 
@@ -60,6 +64,8 @@ struct TmdbSearchResult {
     release_date: Option<String>,
     #[serde(default)]
     first_air_date: Option<String>,
+    #[serde(default)]
+    poster_path: Option<String>,
 }
 
 /// Response for `/3/movie/{movie_id}`; the id is known from the URL path.
@@ -816,6 +822,7 @@ impl MatchProvider for TmdbProvider {
                     title,
                     year,
                     media_type: provider_media_type.clone(),
+                    poster_url: r.poster_path.map(|path| format!("{TMDB_THUMB_BASE}{path}")),
                 }
             })
             .collect();
@@ -1589,6 +1596,10 @@ mod tests {
         assert_eq!(results[0].title, "Example Title");
         assert_eq!(results[0].year, Some(2010));
         assert_eq!(results[0].media_type, ProviderMediaType::Movie);
+        assert_eq!(
+            results[0].poster_url.as_deref(),
+            Some("https://image.tmdb.org/t/p/w342/oYuLEt3zVCKq57qu2F8dT7NIa6f.jpg")
+        );
     }
 
     #[tokio::test]
@@ -1613,6 +1624,10 @@ mod tests {
         assert_eq!(results[0].title, "Example Title");
         assert_eq!(results[0].year, Some(2008));
         assert_eq!(results[0].media_type, ProviderMediaType::Tv);
+        assert_eq!(
+            results[0].poster_url.as_deref(),
+            Some("https://image.tmdb.org/t/p/w342/ggFHVNu6YYI5L9pCfOacjizRGt.jpg")
+        );
     }
 
     #[tokio::test]

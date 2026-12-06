@@ -137,6 +137,7 @@ impl MatchProvider for ItunesProvider {
                         .as_ref()
                         .and_then(|d| d.split('-').next().and_then(|y| y.parse().ok())),
                     media_type: ProviderMediaType::Music,
+                    poster_url: r.artwork_url.as_deref().map(Self::poster_url),
                 })
             })
             .collect();

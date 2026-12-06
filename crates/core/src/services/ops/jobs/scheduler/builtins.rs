@@ -6,9 +6,9 @@ use crate::LibraryId;
 use crate::scanner::{ScanOrchestratorError, ScanOrchestratorService};
 use crate::services::ops::jobs::{Job, JobContext, JobError, JobExecutor, JobOutcome, QueuePolicy};
 use crate::services::{
-    ActivityFeedService, AuthService, DbMaintenance, DownloadService, HlsService, ImageMaintenance,
-    MaintenanceTask, MarkerAnalysisService, ProbeService, RemuxService, SubtitleService,
-    TrickplayService,
+    ActivityFeedService, AuthService, DbMaintenance, DownloadService, EnrichmentService,
+    HlsService, ImageMaintenance, MaintenanceTask, MarkerAnalysisService, ProbeService,
+    RemuxService, SubtitleService, TrickplayService,
 };
 use std::sync::Arc;
 
@@ -30,6 +30,8 @@ pub struct JobDeps {
     pub markers: Option<MarkerAnalysisService>,
     /// `None` when `[enrichment] probe_enabled` is off.
     pub probe: Option<ProbeService>,
+    /// On-demand metadata enrichment (`enrich` kind).
+    pub enrichment: Option<EnrichmentService>,
 }
 
 /// Assemble every built-in job. The one place a new job is registered.
@@ -57,7 +59,23 @@ pub fn builtin_jobs(deps: JobDeps, queue_max_concurrent: usize) -> Vec<Arc<dyn J
     if let Some(probe) = deps.probe {
         jobs.push(probe_job_with_global_limit(probe, queue_max_concurrent));
     }
+    if let Some(enrichment) = deps.enrichment {
+        jobs.push(enrich_job(enrichment));
+    }
     jobs
+}
+
+/// `kind = "enrich"`: metadata re-matching or an explicit apply for one target
+/// list/filter. One job per request; the handler reports progress and checks the
+/// cancel token between targets.
+pub(super) fn enrich_job(enrichment: EnrichmentService) -> Arc<dyn JobExecutor> {
+    Job::new(crate::services::enrichment::JOB_KIND, "Metadata enrichment")
+        .queue(QueuePolicy::new().with_concurrency(1).with_max_attempts(1))
+        .on(move |ctx| {
+            let enrichment = enrichment.clone();
+            async move { enrichment.run_bulk_job(ctx).await }
+        })
+        .executor()
 }
 
 /// `kind = "scan"`: start the library's scan. A busy library is success (the

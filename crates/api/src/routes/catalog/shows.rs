@@ -6,7 +6,8 @@
 use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{
-    PaginatedItemsResponse, SeasonDetailResponse, SeasonResponse, ShowDetailResponse, ShowResponse,
+    EnrichmentAcceptedResponse, PaginatedItemsResponse, SeasonDetailResponse, SeasonResponse,
+    ShowDetailResponse, ShowResponse,
 };
 use crate::routes::pagination::{PaginationParams, clamp_pagination};
 use axum::extract::{Path, Query, State};
@@ -15,7 +16,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use mariner_core::ModelError;
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::{EnrichmentService, ShowService};
+use mariner_core::services::{EnrichmentService, ServiceError, ShowService};
 use mariner_core::{LibraryId, SeasonId, ShowId};
 use serde::Deserialize;
 
@@ -262,16 +263,16 @@ pub async fn get_season_items(
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
-/// Admin-triggered show enrichment — enqueues the show (and its seasons)
-/// plus every episode still missing enrichment, through the background
-/// enrichment pool. Re-fetches provider metadata without checking the
-/// deduplication set.
+/// Admin-triggered show enrichment — enqueues the show (and its seasons) plus
+/// every episode still missing enrichment as a durable `enrich` job.
 #[utoipa::path(
     post,
     path = "/api/v1/shows/{id}/enrich",
     params(("id" = String, Path, description = "Show id")),
     responses(
-        (status = 202, description = "Enrichment queued"),
+        (status = 202, description = "Enrichment job accepted", body = EnrichmentAcceptedResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
         (status = 404, description = "Show not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 503, description = "Enrichment not configured", body = ErrorBody),
@@ -283,18 +284,22 @@ pub async fn enrich_show(
     State(service): State<Option<EnrichmentService>>,
     auth: AuthUser,
     Path(id): Path<String>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<(StatusCode, Json<EnrichmentAcceptedResponse>), ApiError> {
     require_admin(&auth)?;
     let svc = service.ok_or_else(|| {
         ApiError::ServiceUnavailable("no metadata providers configured".to_owned())
     })?;
     let show_id = ShowId::parse_str(&id)?;
-    // Enqueue through the enrichment pool — same worker pool as batch scans.
-    svc.enqueue_show(show_id).await.map_err(|e| {
-        tracing::warn!(error = %e, "failed to enqueue show enrichment");
-        ApiError::Internal("failed to enqueue show enrichment".to_owned())
-    })?;
-    Ok(StatusCode::ACCEPTED)
+    let job_id = svc
+        .enqueue_show_job(show_id, Some(auth.id()))
+        .await
+        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(EnrichmentAcceptedResponse {
+            job_id: job_id.to_string(),
+        }),
+    ))
 }
 
 #[cfg(test)]
