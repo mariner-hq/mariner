@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  candidateTypeLabel,
   displayTitle,
   parsePendingBucket,
   parsePendingType,
@@ -42,6 +43,12 @@ describe("media-health helpers", () => {
   it("keeps a matched title and the show title", () => {
     expect(displayTitle({ ...PATH_ONLY, title: "The Message" })).toBe("The Message");
     expect(displayTitle(SHOW)).toBe("Example Show");
+  });
+
+  it("maps provider media types to user-facing labels", () => {
+    expect(candidateTypeLabel("movie")).toBe("Movie");
+    expect(candidateTypeLabel("tv")).toBe("TV show");
+    expect(candidateTypeLabel("music")).toBe("music");
   });
 
   it("maps the table filters to the API filter", () => {

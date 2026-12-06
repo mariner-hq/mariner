@@ -47,6 +47,7 @@ export function MediaHealthPage() {
   const pageSize = pending.data?.limit ?? 25;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const selectedCount = selected.size;
+  const filterActive = filter.type !== "" || filter.libraryId !== "" || filter.bucket !== "";
   const refreshing = health.isFetching || pending.isFetching;
 
   function updateFilter(next: PendingFilter) {
@@ -164,6 +165,11 @@ export function MediaHealthPage() {
             <p className="text-sm text-on-surface-variant">
               {strings.admin.healthReal.checkedAt} {formatRelativeTime(health.data.checked_at)}
             </p>
+            {health.data.missing.count > 0 && (
+              <p className="w-full text-sm text-on-surface-variant">
+                {strings.admin.healthReal.missingNotListed(health.data.missing.count)}
+              </p>
+            )}
           </div>
 
           <section aria-label={strings.admin.healthReal.needsReview} className="space-y-3">
@@ -223,6 +229,9 @@ export function MediaHealthPage() {
                 onFix={(row) => openJourney([row])}
                 page={page}
                 totalPages={totalPages}
+                emptyLabel={
+                  filterActive ? strings.admin.healthReal.emptyFiltered : undefined
+                }
                 onPrevious={() => setPage((value) => Math.max(1, value - 1))}
                 onNext={() => setPage((value) => Math.min(totalPages, value + 1))}
               />
