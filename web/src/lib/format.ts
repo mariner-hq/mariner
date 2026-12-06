@@ -37,6 +37,14 @@ export function formatDate(unixSeconds: number, locale = "en"): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(unixSeconds * 1000));
 }
 
+/** Absolute date and time via Intl — the honest choice for a status that does not tick. */
+export function formatDateTime(unixSeconds: number, locale = "en"): string {
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(unixSeconds * 1000));
+}
+
 /** Relative time like "3h ago" or "in 2 days". `now` is injectable for tests.
  *  The sign matters: clamping future instants to "now" made unexpired
  *  downloads look expired immediately. */
