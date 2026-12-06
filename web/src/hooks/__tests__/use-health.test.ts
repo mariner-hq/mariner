@@ -332,4 +332,25 @@ describe("use-health hooks", () => {
     FakeEventSource.instances[0].reconnect();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });
   });
+
+  it("useHealth refreshes when an enrich job reaches a terminal state", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    renderHook(() => useHealth(), {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client: queryClient }, children),
+    });
+    invalidateSpy.mockClear();
+
+    FakeEventSource.instances[0].emit("job.updated", { kind: "enrich", status: "running" });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: healthKeys.all });
+
+    FakeEventSource.instances[0].emit("job.updated", { kind: "enrich", status: "succeeded" });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: healthKeys.all });
+
+    invalidateSpy.mockClear();
+    FakeEventSource.instances[0].emit("job.updated", { kind: "probe", status: "succeeded" });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: healthKeys.all });
+  });
 });

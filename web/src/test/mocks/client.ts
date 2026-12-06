@@ -59,6 +59,11 @@ export function createClientMockShape() {
       },
     },
     enrichment: {
+      admin: {
+        list: { post: vi.fn() },
+        pending: { get: vi.fn() },
+        preview: { post: vi.fn() },
+      },
       items: {
         enrich: { post: vi.fn() },
       },

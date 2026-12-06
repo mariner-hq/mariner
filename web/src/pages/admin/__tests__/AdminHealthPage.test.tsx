@@ -16,7 +16,8 @@ import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
 type HealthReportResponse = components["schemas"]["HealthReportResponse"];
-type NeedsReviewPageResponse = components["schemas"]["NeedsReviewPageResponse"];
+type PendingEnrichmentPageResponse = components["schemas"]["PendingEnrichmentPageResponse"];
+type PendingRow = components["schemas"]["PendingEnrichmentRowResponse"];
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -29,16 +30,14 @@ vi.mock("@/lib/client", () => {
 const mocks = createClientMocks(clientRef.current!);
 
 const healthGetMock = mocks("admin.health.get");
-const needsReviewMock = mocks("admin.needs_review.get");
-const providersMock = mocks("admin.metadata.providers.get");
+const pendingGetMock = mocks("enrichment.admin.pending.get");
+const providersGetMock = mocks("admin.metadata.providers.get");
+const enqueueMock = mocks("enrichment.admin.list.post");
 
 const REPORT: HealthReportResponse = {
   summary: "attention",
   checked_at: 1_700_000_000,
-  missing: {
-    count: 1,
-    items: [{ id: "item-1", path: "/media/movies/Gone.mkv", title: "Gone", reason: "missing" }],
-  },
+  missing: { count: 0, items: [] },
   needs_review: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   fallback: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   missing_metadata: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
@@ -47,60 +46,70 @@ const REPORT: HealthReportResponse = {
       library_id: "lib-1",
       name: "Movies",
       scan_status: "idle",
-      enrichment_status: "idle",
+      enrichment_status: "done",
       enrichment_done: 10,
       enrichment_total: 10,
       enrichment_failed: 0,
-      probe_status: "idle",
+      probe_status: "done",
       probe_done: 5,
       probe_total: 5,
+      probe_failed: 0,
+    },
+    {
+      library_id: "lib-2",
+      name: "TV",
+      scan_status: "idle",
+      enrichment_status: "idle",
+      enrichment_done: 0,
+      enrichment_total: 0,
+      enrichment_failed: 0,
+      probe_status: "idle",
+      probe_done: 0,
+      probe_total: 0,
       probe_failed: 0,
     },
   ],
 };
 
-const MOVIE_PAGE: NeedsReviewPageResponse = {
-  type: "movie",
-  total: 2,
-  page: 1,
-  limit: 25,
-  items: [
-    {
-      id: "nr-item-1",
-      title: "Odd (2010)",
-      path: "/media/movies/Example Title (2010).mkv",
-      media_type: "movie",
-      reason: null,
-      bucket: "needs_review",
-    },
-    {
-      id: "fb-1",
-      title: "Stuck (2010)",
-      path: "/media/movies/Stuck File.mkv",
-      media_type: "movie",
-      reason: null,
-      bucket: "fallback",
-    },
-  ],
-  shows: [],
-  orphan_extras: 0,
+const MOVIE_ROW: PendingRow = {
+  id: "movie-1",
+  kind: "item",
+  title: "Example Title",
+  path: "/movies/Example Title (2010).mkv",
+  library_id: "lib-1",
+  library_name: "Movies",
+  media_type: "movie",
+  bucket: "missing",
+  reason: null,
+};
+const FALLBACK_ROW: PendingRow = {
+  id: "movie-2",
+  kind: "item",
+  title: "Fallback Title",
+  path: "/movies/Fallback.mkv",
+  library_id: "lib-1",
+  library_name: "Movies",
+  media_type: "movie",
+  bucket: "fallback",
+  reason: null,
+};
+const SHOW_ROW: PendingRow = {
+  id: "show-1",
+  kind: "show",
+  title: "Example Show",
+  path: null,
+  library_id: "lib-2",
+  library_name: "TV",
+  media_type: "tv",
+  bucket: "needs_review",
+  reason: "missing poster · 2 episodes without metadata",
 };
 
-const TV_PAGE: NeedsReviewPageResponse = {
-  type: "tv",
-  total: 1,
+const PENDING_PAGE: PendingEnrichmentPageResponse = {
+  total: 3,
   page: 1,
   limit: 25,
-  items: [],
-  shows: [
-    {
-      id: "show-1",
-      title: "Example Title",
-      reason: "missing poster · 5 episodes without metadata",
-      unassigned_extras: 245,
-    },
-  ],
-  orphan_extras: 3,
+  rows: [MOVIE_ROW, FALLBACK_ROW, SHOW_ROW],
 };
 
 function renderAdminHealth() {
@@ -108,8 +117,15 @@ function renderAdminHealth() {
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
   const healthRoute = createRoute({ getParentRoute: () => shellRoute, path: "/admin/health", component: AdminHealthPage });
+  const queueRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/admin/queue",
+    component: () => <div>Queue</div>,
+  });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([healthRoute])])]),
+    routeTree: rootRoute.addChildren([
+      authGuardRoute.addChildren([shellRoute.addChildren([healthRoute, queueRoute])]),
+    ]),
     history: createMemoryHistory({ initialEntries: ["/admin/health"] }),
   });
   return renderWithProvider(<RouterProvider router={router} />);
@@ -117,120 +133,178 @@ function renderAdminHealth() {
 
 beforeEach(() => {
   healthGetMock.mockReset();
-  needsReviewMock.mockReset();
-  providersMock.mockReset();
-  needsReviewMock.mockImplementation((query) => {
-    if (query.type === "movie") return Promise.resolve(apiOk(MOVIE_PAGE));
-    return Promise.resolve(apiOk(TV_PAGE));
+  pendingGetMock.mockReset();
+  providersGetMock.mockReset();
+  enqueueMock.mockReset();
+  healthGetMock.mockResolvedValue(apiOk(REPORT));
+  providersGetMock.mockResolvedValue(
+    apiOk({ names: ["TMDb", "TVDB"], defaults: { movie: "TMDb", tv: "TVDB" } }),
+  );
+  pendingGetMock.mockImplementation((query: { type?: string }) => {
+    if (query.type === "tv") {
+      return Promise.resolve(apiOk({ ...PENDING_PAGE, total: 1, rows: [SHOW_ROW] }));
+    }
+    return Promise.resolve(apiOk(PENDING_PAGE));
   });
+  enqueueMock.mockResolvedValue(apiOk({ job_id: "job-1" }));
 });
 
 describe("AdminHealthPage", () => {
-  it("renders the summary, ONE needs-review section with Movies/TV Shows columns, and missing files", async () => {
-    healthGetMock.mockResolvedValue(apiOk(REPORT));
+  it("renders the summary, unified table, reasons and pipeline status", async () => {
     renderAdminHealth();
 
     expect(await screen.findByRole("heading", { name: strings.admin.healthReal.title })).toBeInTheDocument();
     expect(await screen.findByText(strings.admin.healthReal.attention)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.needsReview })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: strings.admin.healthReal.moviesColumn })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: strings.admin.healthReal.tvShowsColumn })).toBeInTheDocument();
-
-    // Movie rows lead with the full file path; the matched title is secondary.
-    expect(await screen.findByText("/media/movies/Example Title (2010).mkv")).toBeInTheDocument();
-    expect(screen.getByText("Odd (2010)")).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.healthReal.bucketNeedsReview)).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.healthReal.bucketFallback)).toBeInTheDocument();
-
     expect(await screen.findByText("Example Title")).toBeInTheDocument();
-    expect(screen.getByText("missing poster · 5 episodes without metadata")).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.healthReal.extrasBadge(245))).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.healthReal.orphanExtras(3))).toBeInTheDocument();
-
-    expect(screen.getByText("Gone")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: strings.admin.healthReal.remove })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: strings.admin.healthReal.runCheck })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: strings.admin.healthReal.pipeline })).not.toBeInTheDocument();
+    expect(screen.getByText("/movies/Example Title (2010).mkv")).toBeInTheDocument();
+    expect(screen.getByText("missing poster · 2 episodes without metadata")).toBeInTheDocument();
+    expect(screen.getByText("Example Show")).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.healthReal.pipeline)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.admin.healthReal.bulk.autoMatchAll })).toBeInTheDocument();
   });
 
-  it("pages the movies column when a page contains more rows than the limit", async () => {
-    healthGetMock.mockResolvedValue(apiOk(REPORT));
-    needsReviewMock.mockImplementation((query) => {
-      if (query.type === "movie") {
-        if (query.page === 1) {
-          return Promise.resolve(
-            apiOk({
-              ...MOVIE_PAGE,
-              items: MOVIE_PAGE.items.slice(0, 1),
-              total: 30,
-            }),
-          );
-        }
-        return Promise.resolve(
-          apiOk({
-            ...MOVIE_PAGE,
-            page: 2,
-            items: [{ ...MOVIE_PAGE.items[1] }],
-            total: 30,
-          }),
-        );
-      }
-      return Promise.resolve(apiOk(TV_PAGE));
+  it("filters the pending table and resets to the first page", async () => {
+    renderAdminHealth();
+    await screen.findByText("Example Title");
+
+    fireEvent.change(screen.getByLabelText(strings.admin.healthReal.filters.type), {
+      target: { value: "tv" },
     });
-    renderAdminHealth();
 
-    expect(await screen.findByText("/media/movies/Example Title (2010).mkv")).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.healthReal.pageLabel(1, 2))).toBeInTheDocument();
-    const next = screen.getByRole("button", { name: strings.admin.healthReal.nextPage });
-    expect(next).not.toBeDisabled();
-
-    fireEvent.click(next);
-    expect(await screen.findByText("/media/movies/Stuck File.mkv")).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.healthReal.pageLabel(2, 2))).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: strings.admin.healthReal.prevPage })).not.toBeDisabled();
-    expect(screen.getByRole("button", { name: strings.admin.healthReal.nextPage })).toBeDisabled();
-  });
-
-  it("opens the manual-resolve dialog for a movie row and a show row", async () => {
-    healthGetMock.mockResolvedValue(apiOk(REPORT));
-    providersMock.mockResolvedValue(
-      apiOk({ names: ["TMDb", "TVDB"], defaults: { movie: "TMDb", tv: "TVDB" } }),
-    );
-    renderAdminHealth();
-
-    const fixButtons = await screen.findAllByRole("button", { name: strings.admin.healthReal.fixMetadata });
-    expect(fixButtons.length).toBeGreaterThanOrEqual(2);
-    fireEvent.click(fixButtons[0]);
-    await screen.findByRole("combobox", { name: strings.admin.healthReal.provider });
-    expect(screen.getByLabelText(strings.admin.healthReal.query)).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole("button", { name: strings.common.closeDialog })[1]);
-
-    fireEvent.click(fixButtons[fixButtons.length - 1]);
-    await screen.findByRole("combobox", { name: strings.admin.healthReal.provider });
-    expect(screen.getByLabelText(strings.admin.healthReal.query)).toBeInTheDocument();
-  });
-
-  it("shows the all-good summary and empty buckets when there are no issues", async () => {
-    healthGetMock.mockResolvedValue(apiOk({ ...REPORT, summary: "ok", missing: { count: 0, items: [] } }));
-    needsReviewMock.mockImplementation((query) =>
-      Promise.resolve(
-        apiOk({
-          type: query.type,
-          total: 0,
-          page: 1,
-          limit: 25,
-          items: [],
-          shows: [],
-          orphan_extras: 0,
-        }),
+    await waitFor(() =>
+      expect(pendingGetMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "tv", page: 1, limit: 25 }),
       ),
     );
+    expect(await screen.findByText("Example Show")).toBeInTheDocument();
+    expect(screen.queryByText("Example Title")).not.toBeInTheDocument();
+  });
+
+  it("selects rows and queues an auto-match for the selection", async () => {
+    renderAdminHealth();
+    await screen.findByText("Example Title");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Example Title" }));
+    expect(await screen.findByText(strings.admin.healthReal.bulk.selected(1))).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.bulk.autoMatchSelected }));
+    expect(await screen.findByText(strings.admin.healthReal.autoMatch.selectedTitle)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.autoMatch.confirm }));
+
+    await waitFor(() =>
+      expect(enqueueMock).toHaveBeenCalledWith({
+        mode: "auto",
+        targets: [{ kind: "item", id: "movie-1" }],
+      }),
+    );
+    expect(await screen.findByText(/Enrichment started/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: strings.admin.healthReal.queue.open })).toHaveAttribute(
+      "href",
+      "/admin/queue",
+    );
+  });
+
+  it("queues an auto-match for all rows matching the active filter", async () => {
+    renderAdminHealth();
+    await screen.findByText("Example Title");
+
+    fireEvent.change(screen.getByLabelText(strings.admin.healthReal.filters.type), {
+      target: { value: "movie" },
+    });
+    await waitFor(() =>
+      expect(pendingGetMock).toHaveBeenLastCalledWith(expect.objectContaining({ type: "movie" })),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.bulk.autoMatchAll }));
+    expect(await screen.findByText(strings.admin.healthReal.autoMatch.allTitle)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.autoMatch.confirm }));
+
+    await waitFor(() =>
+      expect(enqueueMock).toHaveBeenCalledWith({
+        mode: "auto",
+        filter: { kind: "movie" },
+      }),
+    );
+  });
+
+  it("opens the apply journey from a single row", async () => {
+    renderAdminHealth();
+    await screen.findByText("Example Title");
+
+    fireEvent.click(screen.getAllByRole("button", { name: strings.admin.healthReal.fixMetadata })[0]);
+
+    expect(await screen.findByText(strings.admin.healthReal.journey.title)).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.healthReal.journey.step(1, 1))).toBeInTheDocument();
+    expect(await screen.findByLabelText(strings.admin.healthReal.provider)).toBeInTheDocument();
+  });
+
+  it("selects and clears the current page from the header checkbox", async () => {
+    renderAdminHealth();
+    await screen.findByText("Example Title");
+
+    const selectPage = screen.getByRole("checkbox", {
+      name: strings.admin.healthReal.table.selectPage,
+    });
+    fireEvent.click(selectPage);
+    expect(await screen.findByText(strings.admin.healthReal.bulk.selected(3))).toBeInTheDocument();
+
+    fireEvent.click(selectPage);
+    await waitFor(() =>
+      expect(screen.queryByText(strings.admin.healthReal.bulk.selected(3))).not.toBeInTheDocument(),
+    );
+  });
+
+  it("keeps the selection when moving between pages", async () => {
+    pendingGetMock.mockImplementation((query: { page?: number }) => {
+      if (query.page === 2) {
+        return Promise.resolve(apiOk({ ...PENDING_PAGE, page: 2, total: 30, rows: [FALLBACK_ROW] }));
+      }
+      return Promise.resolve(apiOk({ ...PENDING_PAGE, total: 30, rows: [MOVIE_ROW] }));
+    });
+    renderAdminHealth();
+    await screen.findByText("Example Title");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Example Title" }));
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.nextPage }));
+    expect(await screen.findByText("Fallback Title")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Fallback Title" }));
+    expect(await screen.findByText(strings.admin.healthReal.bulk.selected(2))).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.prevPage }));
+    expect(await screen.findByRole("checkbox", { name: "Example Title" })).toBeChecked();
+  });
+
+  it("renders the pending error state", async () => {
+    pendingGetMock.mockRejectedValue(new Error("boom"));
     renderAdminHealth();
 
-    expect(await screen.findByText(strings.admin.healthReal.ok)).toBeInTheDocument();
-    // Both columns settle (their count badges move from "…" to "0") before counting empty states.
-    await waitFor(() => expect(screen.getAllByText("0").length).toBeGreaterThanOrEqual(2));
-    expect(screen.getAllByText(strings.admin.healthReal.empty)).toHaveLength(3);
+    expect(await screen.findByText(strings.error.generic)).toBeInTheDocument();
+  });
+
+  it("pages the pending table", async () => {
+    pendingGetMock.mockImplementation((query: { page?: number }) => {
+      if (query.page === 2) {
+        return Promise.resolve(apiOk({ ...PENDING_PAGE, page: 2, total: 30, rows: [FALLBACK_ROW] }));
+      }
+      return Promise.resolve(apiOk({ ...PENDING_PAGE, total: 30 }));
+    });
+    renderAdminHealth();
+    await screen.findByText("Example Title");
+
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.nextPage }));
+
+    await waitFor(() =>
+      expect(pendingGetMock).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 })),
+    );
+    expect(await screen.findByText("Fallback Title")).toBeInTheDocument();
+  });
+
+  it("shows the empty state when nothing is pending", async () => {
+    pendingGetMock.mockResolvedValue(apiOk({ ...PENDING_PAGE, total: 0, rows: [] }));
+    renderAdminHealth();
+
+    expect(await screen.findByText(strings.admin.healthReal.empty)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: strings.admin.healthReal.nextPage })).not.toBeInTheDocument();
   });
 });
