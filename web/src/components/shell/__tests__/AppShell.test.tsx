@@ -94,7 +94,7 @@ describe("AppShell", () => {
     renderAppShell("/admin");
 
     // Grouped admin nav replaces the primary nav on admin routes.
-    expect(await screen.findByText(strings.admin.navGroups.management)).toBeInTheDocument();
+    expect(await screen.findByText(strings.admin.navGroups.library)).toBeInTheDocument();
     expect(screen.getByText(strings.admin.nav.overview)).toBeInTheDocument();
     expect(screen.getByText(strings.admin.navGroups.system)).toBeInTheDocument();
     expect(screen.queryByText(strings.downloads.title)).not.toBeInTheDocument();

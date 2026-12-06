@@ -42,37 +42,37 @@ export const ADMIN_NAV_OVERVIEW: AdminNavItem = {
  *  these groups, so labels, icons and targets cannot drift. */
 export const ADMIN_NAV_GROUPS: { label: string; items: AdminNavItem[] }[] = [
   {
-    label: strings.admin.navGroups.management,
+    label: strings.admin.navGroups.library,
     items: [
-      { to: "/admin/users", label: strings.admin.nav.users, icon: Users },
       { to: "/admin/libraries", label: strings.admin.nav.libraries, icon: Library },
       { to: "/admin/scan", label: strings.admin.nav.scan, icon: ScanSearch },
-    ],
-  },
-  {
-    label: strings.admin.navGroups.content,
-    items: [
-      { to: "/admin/storage", label: strings.admin.nav.storage, icon: HardDrive },
-      { to: "/admin/backups", label: strings.admin.nav.backups, icon: Archive },
-      { to: "/admin/duplicates", label: strings.admin.nav.duplicates, icon: CopyX },
       { to: "/admin/health", label: strings.admin.nav.health, icon: HeartPulse },
+      { to: "/admin/duplicates", label: strings.admin.nav.duplicates, icon: CopyX },
       { to: "/admin/import", label: strings.admin.nav.import, icon: Import },
     ],
   },
   {
-    label: strings.admin.navGroups.access,
+    label: strings.admin.navGroups.peopleAccess,
     items: [
+      { to: "/admin/users", label: strings.admin.nav.users, icon: Users },
+      { to: "/admin/devices", label: strings.settings.devices, icon: Monitor },
       { to: "/admin/shares", label: strings.admin.nav.shares, icon: Share2 },
       { to: "/admin/requests", label: strings.admin.nav.requests, icon: Inbox },
-      { to: "/admin/webhooks", label: strings.settings.webhooks, icon: Webhook },
+    ],
+  },
+  {
+    label: strings.admin.navGroups.operations,
+    items: [
+      { to: "/admin/queue", label: strings.admin.nav.queue, icon: ListChecks },
+      { to: "/admin/tasks", label: strings.admin.nav.tasks, icon: Clock },
+      { to: "/admin/storage", label: strings.admin.nav.storage, icon: HardDrive },
+      { to: "/admin/backups", label: strings.admin.nav.backups, icon: Archive },
     ],
   },
   {
     label: strings.admin.navGroups.system,
     items: [
-      { to: "/admin/devices", label: strings.settings.devices, icon: Monitor },
-      { to: "/admin/tasks", label: strings.admin.nav.tasks, icon: Clock },
-      { to: "/admin/queue", label: strings.admin.nav.queue, icon: ListChecks },
+      { to: "/admin/webhooks", label: strings.settings.webhooks, icon: Webhook },
       { to: "/admin/sync", label: strings.settings.sync, icon: RefreshCw },
       { to: "/admin/appearance", label: strings.admin.nav.appearance, icon: Palette },
       { to: "/admin/settings", label: strings.settings.title, icon: Settings },

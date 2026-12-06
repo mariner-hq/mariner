@@ -30,17 +30,35 @@ describe("AdminSidebarNav", () => {
     // The router renders the matched route asynchronously — await the first element.
     expect(await screen.findByText(strings.admin.nav.overview)).toBeInTheDocument();
     for (const group of [
-      strings.admin.navGroups.management,
-      strings.admin.navGroups.content,
-      strings.admin.navGroups.access,
+      strings.admin.navGroups.library,
+      strings.admin.navGroups.peopleAccess,
+      strings.admin.navGroups.operations,
       strings.admin.navGroups.system,
     ]) {
       expect(screen.getByText(group)).toBeInTheDocument();
     }
-    expect(screen.getByText(strings.admin.nav.users)).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.nav.storage)).toBeInTheDocument();
-    expect(screen.getByText(strings.settings.webhooks)).toBeInTheDocument();
-    expect(screen.getByText(strings.settings.title)).toBeInTheDocument();
+
+    const expectedOrder = [
+      strings.admin.nav.overview,
+      strings.admin.nav.libraries,
+      strings.admin.nav.scan,
+      strings.admin.nav.health,
+      strings.admin.nav.duplicates,
+      strings.admin.nav.import,
+      strings.admin.nav.users,
+      strings.settings.devices,
+      strings.admin.nav.shares,
+      strings.admin.nav.requests,
+      strings.admin.nav.queue,
+      strings.admin.nav.tasks,
+      strings.admin.nav.storage,
+      strings.admin.nav.backups,
+      strings.settings.webhooks,
+      strings.settings.sync,
+      strings.admin.nav.appearance,
+      strings.settings.title,
+    ];
+    expect(screen.getAllByRole("link").map((link) => link.textContent?.trim())).toEqual(expectedOrder);
   });
 
   it("marks the overview entry active only on the exact /admin route", async () => {
