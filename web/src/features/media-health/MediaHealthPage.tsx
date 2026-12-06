@@ -1,11 +1,9 @@
 import { useState } from "react";
-import { CircleCheck, RotateCw } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { useHealth, useRemoveHealthItem } from "@/hooks/use-health";
-import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { usePendingEnrichmentPage, useEnqueueEnrichment } from "./hooks/use-pending-enrichment";
 import {
@@ -20,6 +18,7 @@ import { AutoMatchConfirmDialog } from "./components/AutoMatchConfirmDialog";
 import { ApplyJourneyDialog } from "./components/ApplyJourneyDialog";
 import { BulkActionBar } from "./components/BulkActionBar";
 import { EnrichmentStartedBanner } from "./components/EnrichmentStartedBanner";
+import { HealthStatusControl } from "./components/HealthStatusControl";
 import { MediaHealthFilters } from "./components/MediaHealthFilters";
 import { MissingFilesSection } from "./components/MissingFilesSection";
 import { PendingTable } from "./components/PendingTable";
@@ -120,16 +119,28 @@ export function MediaHealthPage() {
       title={strings.admin.healthReal.title}
       body={strings.settings.healthBody}
       actions={
-        <Button
-          variant="accent"
-          onClick={() => {
-            void health.refetch();
-            void pending.refetch();
-          }}
-          disabled={refreshing}
-        >
-          {strings.admin.healthReal.runCheck}
-        </Button>
+        health.data ? (
+          <HealthStatusControl
+            summary={health.data.summary}
+            checkedAt={health.data.checked_at}
+            refreshing={refreshing}
+            onRefresh={() => {
+              void health.refetch();
+              void pending.refetch();
+            }}
+          />
+        ) : (
+          <Button
+            variant="outline"
+            onClick={() => {
+              void health.refetch();
+              void pending.refetch();
+            }}
+            disabled={refreshing}
+          >
+            {strings.admin.healthReal.runCheck}
+          </Button>
+        )
       }
     >
       {health.isPending ? (
@@ -146,22 +157,6 @@ export function MediaHealthPage() {
       ) : (
         <div className="space-y-6">
           {queueStarted && <EnrichmentStartedBanner onDismiss={() => setQueueStarted(false)} />}
-
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-outline-variant/30 bg-surface-container p-4">
-            <p className="flex items-center gap-2 font-medium text-on-surface">
-              {health.data.summary === "ok" ? (
-                <CircleCheck className="h-5 w-5 text-tertiary" aria-hidden="true" />
-              ) : (
-                <RotateCw className="h-5 w-5 text-error" aria-hidden="true" />
-              )}
-              {health.data.summary === "ok"
-                ? strings.admin.healthReal.ok
-                : strings.admin.healthReal.attention}
-            </p>
-            <p className="text-sm text-on-surface-variant">
-              {strings.admin.healthReal.checkedAt} {formatRelativeTime(health.data.checked_at)}
-            </p>
-          </div>
 
           <section aria-label={strings.admin.healthReal.needsReview} className="space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">

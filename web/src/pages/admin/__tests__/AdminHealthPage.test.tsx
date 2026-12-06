@@ -264,6 +264,16 @@ describe("AdminHealthPage", () => {
     expect(await screen.findByText(strings.error.generic)).toBeInTheDocument();
   });
 
+  it("refreshes from the header status control", async () => {
+    renderAdminHealth();
+    await screen.findByText("Example Title");
+    const initial = healthGetMock.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: /Refresh/ }));
+
+    await waitFor(() => expect(healthGetMock.mock.calls.length).toBeGreaterThan(initial));
+  });
+
   it("pages the pending table", async () => {
     pendingGetMock.mockImplementation((query: { page?: number }) => {
       if (query.page === 2) {
