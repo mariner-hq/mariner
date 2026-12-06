@@ -54,16 +54,33 @@ docs/
                    decisions/README.md, founding premise in
                    decisions/founding-premise.md
   skills/       -- reusable agent skills (e.g. eagle-eye)
-
-User-facing documentation (install, configure, features, API guide, roadmap)
-lives in the separate `mariner-docs` repository. `docs/` in this repository is
-engineering documentation only.
 scripts/
   run.sh        -- pre-flight automation + hands off to the agent
   verify.sh     -- scoped post-task verification gate (ADR-032)
 LICENSE-MIT
 LICENSE-APACHE
 ```
+
+User-facing documentation (install, configure, features, API guide, roadmap)
+lives in the separate `mariner-docs` repository. `docs/` in this repository is
+engineering documentation only.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in It's a Plan, project `MAR`, through the `itsaplan` MCP server.
+See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The tracker uses the five default triage state labels.
+See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` at the root when present, and ADRs under
+`.agents/decisions/`. See `docs/agents/domain.md`.
 
 ## Toolchain
 Stable Rust channel for the Rust workspace (`crates/`). Cargo only there,

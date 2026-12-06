@@ -23,6 +23,12 @@ annotations. It is the source of truth for endpoints, request bodies, response
 schemas, and status codes. The interactive reference is served at
 `/api/v1/docs`.
 
+## Agent skill setup
+
+- [Issue tracker](agents/issue-tracker.md): It's a Plan, project `MAR`
+- [Triage labels](agents/triage-labels.md): the five triage state labels
+- [Domain docs](agents/domain.md): glossary and ADR consumption rules
+
 ## Decisions and local planning
 
 Architecture decisions live in
