@@ -153,7 +153,13 @@ impl Gateway {
     ) -> Result<Vec<ProviderSearchResult>, GatewayError> {
         let provider = self.find_match_provider(name, library_type)?;
         self.pace(provider.name()).await;
-        Ok(provider.search(query, library_type).await?)
+        // A raw search with no hits is an empty result set, not a pipeline
+        // failure: `ProviderError::NotFound` must not become `Exhausted`.
+        match provider.search(query, library_type).await {
+            Ok(results) => Ok(results),
+            Err(ProviderError::NotFound(_)) => Ok(Vec::new()),
+            Err(error) => Err(GatewayError::from(error)),
+        }
     }
 
     /// Fetch full details for a provider id through one named provider
@@ -507,6 +513,17 @@ mod tests {
             artist_hint: None,
             track_number: None,
         }
+    }
+
+    #[tokio::test]
+    async fn named_provider_search_returns_empty_on_not_found() {
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![stub_not_found()]);
+        let results = gateway
+            .search_provider("not_found", "no such title", &LibraryType::Movie)
+            .await
+            .expect("a no-hit search is not a gateway failure");
+        assert!(results.is_empty());
     }
 
     #[tokio::test]
