@@ -1,5 +1,5 @@
 import { CircleCheck, RefreshCw, RotateCw } from "lucide-react";
-import { formatRelativeTime } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -17,14 +17,14 @@ export function HealthStatusControl({
   onRefresh: () => void;
 }) {
   const ok = summary === "ok";
-  const relative = formatRelativeTime(checkedAt);
+  const checked = checkedAt > 0 ? formatDateTime(checkedAt) : null;
 
   return (
     <button
       type="button"
       onClick={onRefresh}
       disabled={refreshing}
-      title={`${strings.admin.healthReal.checkedAt} ${relative}`}
+      title={checked ? `${strings.admin.healthReal.checkedAt} ${checked}` : undefined}
       className={cn(
         "inline-flex items-center gap-2 rounded-full border border-outline-variant bg-surface-container px-3 py-1.5 text-label-md text-on-surface transition-colors hover:bg-surface-container-high disabled:opacity-60",
         ok ? "text-tertiary" : "text-error",
@@ -36,8 +36,8 @@ export function HealthStatusControl({
         <RotateCw className="h-4 w-4 shrink-0" aria-hidden="true" />
       )}
       <span>{ok ? strings.admin.healthReal.ok : strings.admin.healthReal.attention}</span>
-      {checkedAt > 0 && (
-        <span className="hidden text-xs text-on-surface-variant sm:inline">{relative}</span>
+      {checked && (
+        <span className="hidden text-xs text-on-surface-variant sm:inline">{checked}</span>
       )}
       <RefreshCw
         className={cn("h-3.5 w-3.5 shrink-0 text-on-surface-variant", refreshing && "animate-spin")}
