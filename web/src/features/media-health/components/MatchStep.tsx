@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Loader2, Search } from "lucide-react";
 import { ArtImage } from "@/components/ui/ArtImage";
 import { Button } from "@/components/ui/Button";
@@ -9,6 +9,7 @@ import { useSearchProvider, useSearchShowProvider } from "@/hooks/use-health";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import {
+  candidateTypeLabel,
   defaultProviderFor,
   searchQueryForRow,
   type MatchDraft,
@@ -42,18 +43,13 @@ export function MatchStep({
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!provider && providers) {
-      setProvider(defaultProviderFor(target, providers));
-    }
-  }, [provider, providers, target]);
-
+  const effectiveProvider = provider || defaultProviderFor(target, providers);
   const searching = target.kind === "show" ? searchShow.isPending : searchItem.isPending;
 
   function runSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = query.trim();
-    if (!provider || !trimmed) return;
+    if (!effectiveProvider || !trimmed) return;
     setError(null);
     const onSuccess = (candidates: MetadataCandidate[]) => {
       setResults(candidates);
@@ -62,12 +58,12 @@ export function MatchStep({
     const onError = () => setError(strings.admin.healthReal.searchFailedBody);
     if (target.kind === "show") {
       searchShow.mutate(
-        { showId: target.id, provider, query: trimmed },
+        { showId: target.id, provider: effectiveProvider, query: trimmed },
         { onSuccess, onError },
       );
     } else {
       searchItem.mutate(
-        { itemId: target.id, provider, query: trimmed },
+        { itemId: target.id, provider: effectiveProvider, query: trimmed },
         { onSuccess, onError },
       );
     }
@@ -78,7 +74,7 @@ export function MatchStep({
     setProviderId(candidate.provider_id);
     onUse({
       row: target,
-      provider,
+      provider: effectiveProvider,
       providerId: candidate.provider_id,
       candidate,
     });
@@ -88,7 +84,7 @@ export function MatchStep({
     const id = providerId.trim();
     if (!id) return;
     setSelected(undefined);
-    onUse({ row: target, provider, providerId: id });
+    onUse({ row: target, provider: effectiveProvider, providerId: id });
   }
 
   return (
@@ -102,7 +98,7 @@ export function MatchStep({
         ) : (
           <Select
             id="journey-provider"
-            value={provider}
+            value={effectiveProvider}
             onChange={(event) => {
               setProvider(event.target.value);
               setResults([]);
@@ -132,7 +128,7 @@ export function MatchStep({
                 type="submit"
                 variant="outline"
                 className="shrink-0 gap-1.5"
-                disabled={searching || !provider}
+                disabled={searching || !effectiveProvider}
               >
                 {searching ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -177,7 +173,7 @@ export function MatchStep({
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-medium">{candidate.title}</span>
                           <span className="block text-xs text-on-surface-variant">
-                            {candidate.year ?? "—"} · {candidate.media_type}
+                            {candidate.year ?? "—"} · {candidateTypeLabel(candidate.media_type)}
                           </span>
                         </span>
                         <span className="shrink-0 font-mono text-xs text-on-surface-variant">
@@ -211,7 +207,7 @@ export function MatchStep({
                 type="button"
                 variant="outline"
                 className="shrink-0"
-                disabled={!provider || providerId.trim().length === 0}
+                disabled={!effectiveProvider || providerId.trim().length === 0}
                 onClick={chooseTypedId}
               >
                 {strings.admin.healthReal.journey.useProviderId}

@@ -30,6 +30,8 @@ export function ApplyJourneyDialog({
   const [drafts, setDrafts] = useState<Record<string, MatchDraft>>({});
   const [error, setError] = useState<string | null>(null);
 
+  if (targets.length === 0) return null;
+
   const current = targets[index];
   const draftList = Object.values(drafts);
   const draftCount = draftList.length;

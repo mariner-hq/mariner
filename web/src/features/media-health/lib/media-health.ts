@@ -61,6 +61,12 @@ export function rowTypeLabel(row: PendingRow): string {
   return row.media_type === "tv" ? strings.admin.healthReal.typeTv : strings.admin.healthReal.typeMovie;
 }
 
+export function candidateTypeLabel(mediaType: string): string {
+  if (mediaType === "movie") return strings.admin.healthReal.typeMovie;
+  if (mediaType === "tv") return strings.admin.healthReal.typeTv;
+  return mediaType;
+}
+
 export function bucketLabel(bucket: string): string {
   switch (bucket) {
     case "needs_review":

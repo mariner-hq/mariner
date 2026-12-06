@@ -1370,6 +1370,9 @@ export const strings = {
       runCheck: "Refresh",
       checkedAt: "Checked",
       empty: "No issues",
+      emptyFiltered: "No pending items match these filters.",
+      missingNotListed: (n: number) =>
+        `${n} file${n === 1 ? "" : "s"} missing from disk — not listed here.`,
       note: "File-level validation (bit-perfect checks) isn't available in this build yet.",
       table: {
         item: "Item",

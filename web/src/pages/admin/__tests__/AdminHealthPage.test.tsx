@@ -37,7 +37,7 @@ const enqueueMock = mocks("enrichment.admin.list.post");
 const REPORT: HealthReportResponse = {
   summary: "attention",
   checked_at: 1_700_000_000,
-  missing: { count: 0, items: [] },
+  missing: { count: 1, items: [] },
   needs_review: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   fallback: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   missing_metadata: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
@@ -161,6 +161,7 @@ describe("AdminHealthPage", () => {
     expect(screen.getByText("missing poster · 2 episodes without metadata")).toBeInTheDocument();
     expect(screen.getByText("Example Show")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.pipeline)).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.healthReal.missingNotListed(1))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.admin.healthReal.bulk.autoMatchAll })).toBeInTheDocument();
   });
 
@@ -298,6 +299,26 @@ describe("AdminHealthPage", () => {
       expect(pendingGetMock).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 })),
     );
     expect(await screen.findByText("Fallback Title")).toBeInTheDocument();
+  });
+
+  it("shows a filter-aware empty state", async () => {
+    pendingGetMock.mockImplementation((query: { bucket?: string }) =>
+      Promise.resolve(
+        apiOk(
+          query.bucket === "fallback"
+            ? { ...PENDING_PAGE, total: 0, rows: [] }
+            : PENDING_PAGE,
+        ),
+      ),
+    );
+    renderAdminHealth();
+    await screen.findByText("Example Title");
+
+    fireEvent.change(screen.getByLabelText(strings.admin.healthReal.filters.bucket), {
+      target: { value: "fallback" },
+    });
+
+    expect(await screen.findByText(strings.admin.healthReal.emptyFiltered)).toBeInTheDocument();
   });
 
   it("shows the empty state when nothing is pending", async () => {
