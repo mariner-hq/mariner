@@ -55,8 +55,16 @@ impl EnrichmentService {
     /// Attach the durable on-demand queue. The registry's executor and the API
     /// service share this cell, so producers and the handler observe one queue.
     pub fn with_queue(self, queue: QueueService) -> Self {
-        let _ = self.job_queue.set(queue);
+        if self.job_queue.set(queue).is_err() {
+            tracing::warn!("enrichment job queue is already attached; keeping the first");
+        }
         self
+    }
+
+    /// Whether boot attached the durable queue. A false value is a wiring bug:
+    /// every admin enrichment entry point returns 503 until it is fixed.
+    pub fn has_queue(&self) -> bool {
+        self.job_queue.get().is_some()
     }
 
     /// `None` until the binary attaches the queue at boot.

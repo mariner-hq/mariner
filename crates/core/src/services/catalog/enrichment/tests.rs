@@ -4333,3 +4333,76 @@ async fn queued_bulk_job_enriches_through_the_real_handler() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 }
+
+#[tokio::test]
+async fn bulk_job_fails_when_every_target_fails() {
+    let db = test_support::test_db().await;
+    let service = enrichment_service(db.pool.clone(), db.handle.clone()).await;
+    let config = EnrichmentJobConfig {
+        mode: EnrichmentMode::Apply,
+        targets: vec![EnrichmentJobTarget {
+            kind: EnrichmentTargetKind::Item,
+            id: ItemId::new().to_string(),
+            provider: Some("stub".to_owned()),
+            provider_id: Some("stub-movie-example_title".to_owned()),
+        }],
+        filter: None,
+        dry_run: false,
+    };
+    let error = service
+        .run_bulk_job(bulk_job_context(&config))
+        .await
+        .expect_err("an all-failed batch must be a failed job");
+    assert!(error.to_string().contains("0/1"));
+}
+
+#[tokio::test]
+async fn preview_enforces_the_target_bound() {
+    let db = test_support::test_db().await;
+    let service = enrichment_service(db.pool.clone(), db.handle.clone()).await;
+    let target = || EnrichmentJobTarget {
+        kind: EnrichmentTargetKind::Item,
+        id: ItemId::new().to_string(),
+        provider: Some("stub".to_owned()),
+        provider_id: Some("stub-movie-example_title".to_owned()),
+    };
+
+    let allowed: Vec<_> = (0..MAX_PREVIEW_TARGETS).map(|_| target()).collect();
+    let rows = service
+        .preview_apply(&allowed)
+        .await
+        .expect("exactly the cap is allowed");
+    assert_eq!(rows.len(), MAX_PREVIEW_TARGETS);
+
+    let too_many: Vec<_> = (0..=MAX_PREVIEW_TARGETS).map(|_| target()).collect();
+    let error = service
+        .preview_apply(&too_many)
+        .await
+        .expect_err("one over the cap is rejected");
+    assert!(error.to_string().contains("at most"));
+}
+
+#[tokio::test]
+async fn bulk_job_observes_cancellation_before_work() {
+    let db = test_support::test_db().await;
+    let service = enrichment_service(db.pool.clone(), db.handle.clone()).await;
+    let config = EnrichmentJobConfig {
+        mode: EnrichmentMode::Auto,
+        targets: vec![EnrichmentJobTarget {
+            kind: EnrichmentTargetKind::Item,
+            id: ItemId::new().to_string(),
+            provider: None,
+            provider_id: None,
+        }],
+        filter: None,
+        dry_run: false,
+    };
+    let ctx = bulk_job_context(&config);
+    ctx.cancel.cancel();
+    let outcome = service
+        .run_bulk_job(ctx)
+        .await
+        .expect("a cancelled job is not a failure");
+    let summary = outcome.summary.expect("cancelled job summary");
+    assert!(summary.contains("cancelled after 0/1"));
+}

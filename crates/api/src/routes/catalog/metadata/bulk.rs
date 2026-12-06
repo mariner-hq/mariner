@@ -453,6 +453,90 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn malformed_provider_id_is_rejected_before_enqueue() {
+        let db = test_support::test_db().await;
+        let enrichment = empty_enrichment(&db);
+        let (app, token) = app_with_enrichment(&db, enrichment).await;
+        let target = serde_json::json!({
+            "kind": "item",
+            "id": mariner_core::ItemId::new().to_string(),
+            "provider": "stub",
+            "provider_id": "../x",
+        });
+
+        let enqueue = serde_json::json!({"mode": "apply", "targets": [target.clone()]});
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/enrichment")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(enqueue.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let preview = serde_json::json!({"targets": [target]});
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/enrichment/preview")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(preview.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn unknown_item_and_show_ids_are_404() {
+        let db = test_support::test_db().await;
+        let enrichment = empty_enrichment(&db);
+        let (app, token) = app_with_enrichment(&db, enrichment).await;
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!(
+                        "/api/v1/items/{}/enrich",
+                        mariner_core::ItemId::new()
+                    ))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!(
+                        "/api/v1/shows/{}/enrich",
+                        mariner_core::ShowId::new()
+                    ))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
     async fn preview_returns_the_match_without_writing() {
         let db = test_support::test_db().await;
         let movies =

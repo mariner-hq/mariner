@@ -311,6 +311,12 @@ impl EnrichmentService {
         if !failed_targets.is_empty() {
             summary.push_str(&format!(" — {}", failed_targets.join("; ")));
         }
+        // A batch where every attempted target failed must be a failed job, not a
+        // green one whose only signal is a free-text summary. Cancellation keeps
+        // its own terminal state, so it is not reclassified here.
+        if !ctx.is_cancelled() && done > 0 && completed == 0 {
+            return Err(JobError::new(summary));
+        }
         Ok(JobOutcome {
             summary: Some(summary),
         })
