@@ -803,9 +803,9 @@ export const strings = {
       appearance: "Appearance",
     },
     navGroups: {
-      management: "Management",
-      content: "Content",
-      access: "Access & notifications",
+      library: "Library",
+      peopleAccess: "People & access",
+      operations: "Operations",
       system: "System",
     },
     backToHome: "Back to home",
