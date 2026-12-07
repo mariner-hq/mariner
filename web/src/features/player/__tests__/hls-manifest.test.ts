@@ -47,6 +47,36 @@ describe("waitForManifestReady", () => {
     expect(calls).toBe(3);
   });
 
+  it("polls every 250 ms by default so a late master playlist is picked up promptly", async () => {
+    vi.useFakeTimers();
+    pathMock().mockResolvedValue({
+      data: undefined,
+      error: { code: "not_found", message: "not ready" },
+      response: new Response(null, { status: 404 }),
+    });
+    const promise = waitForManifestReady("sess-1", "master.m3u8", { timeoutMs: 1_000 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(promise).resolves.toBe(false);
+    // Polls at 0, 250, 500, 750 and 1000 ms.
+    expect(pathMock()).toHaveBeenCalledTimes(5);
+  });
+
+  it("keeps polling until the 120 s default deadline", async () => {
+    vi.useFakeTimers();
+    pathMock().mockResolvedValue({
+      data: undefined,
+      error: { code: "not_found", message: "not ready" },
+      response: new Response(null, { status: 404 }),
+    });
+    const promise = waitForManifestReady("sess-1", "master.m3u8", { pollMs: 10_000 });
+    await vi.advanceTimersByTimeAsync(119_999);
+    // Polls at 0 through 110 s; the one at 120 s lands on the deadline.
+    expect(pathMock()).toHaveBeenCalledTimes(12);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(promise).resolves.toBe(false);
+    expect(pathMock()).toHaveBeenCalledTimes(13);
+  });
+
   it("gives up when the playlist never appears before the deadline", async () => {
     vi.useFakeTimers();
     pathMock().mockResolvedValue({
