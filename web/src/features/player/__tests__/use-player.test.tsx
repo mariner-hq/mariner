@@ -814,6 +814,46 @@ describe("PlayerProvider", () => {
     expect(resultRef.current?.sessionStart).toBe(754);
   });
 
+  it("mints exactly one session at the new item's anchor when navigating between items", async () => {
+    const api = setupApi();
+    // Auto-resume, as in the repro: B must mint at its saved position, not A's anchor.
+    seedPreferences(api, [
+      { key: "playback.resume_behaviour", value: "resume", source: "profile", kind: "oneof", section: "playback" },
+    ]);
+    api("items.getById.get").mockImplementation(async (id: string) => ({
+      data: mockItem({ id, title: id === "item-2" ? "Second Movie" : "Test Movie" }),
+      error: undefined,
+    }));
+    api("playback.items.playback_state.get").mockImplementation(async (id: string) =>
+      id === "item-2"
+        ? { data: { ...mockPlaybackState, media_item_id: "item-2", position_seconds: 600 }, error: undefined }
+        : { data: undefined, error: { code: "not_found", message: "no row" } },
+    );
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+      "item-1",
+      expect.objectContaining({ start_seconds: 0 }),
+    );
+
+    // Client-side move: the provider (and item A's state) survives.
+    act(() => {
+      resultRef.current?.actions.open("item-2");
+    });
+
+    const mintsForB = () =>
+      api("streaming.items.hls.get").mock.calls.filter(([itemId]) => itemId === "item-2");
+
+    await waitFor(() => expect(resultRef.current?.item?.id).toBe("item-2"));
+    await waitFor(() =>
+      expect(mintsForB().some(([, params]) => params.start_seconds === 600)).toBe(true),
+    );
+    // A stale anchor would mint B at A's 0 s first and waste a transcode slot.
+    expect(mintsForB()).toHaveLength(1);
+    expect(mintsForB()[0][1]).toMatchObject({ start_seconds: 600 });
+  });
+
   it("restart from the resume dialog starts a session at the beginning", async () => {
     const api = setupApi();
     api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });

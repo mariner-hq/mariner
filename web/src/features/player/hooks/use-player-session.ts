@@ -7,6 +7,7 @@ import type { PlaybackMode } from "@/features/player/lib/direct-play";
 
 interface SessionParams {
   isMini: boolean;
+  activeItemId: string;
   setIsMini: Dispatch<SetStateAction<boolean>>;
   setActiveItemId: Dispatch<SetStateAction<string>>;
   setSettingsOpen: Dispatch<SetStateAction<boolean>>;
@@ -26,6 +27,7 @@ interface SessionParams {
  *  Owns the router hooks and the mini-flag snapshot `leave` reads. */
 export function usePlayerSession({
   isMini,
+  activeItemId,
   setIsMini,
   setActiveItemId,
   setSettingsOpen,
@@ -78,9 +80,12 @@ export function usePlayerSession({
     (itemId: string) => {
       setIsMini(false);
       // Same item keeps the session; a different item resets via the activeItemId effect.
-      setActiveItemId((prev) => (prev === itemId ? prev : itemId));
+      // Clear the old anchor in the same batch as the id change — the HLS query
+      // observes state before the reset effect, so a stale anchor would mint twice.
+      if (activeItemId !== itemId) setStartSeconds(null);
+      setActiveItemId(itemId);
     },
-    [setIsMini, setActiveItemId],
+    [activeItemId, setIsMini, setActiveItemId, setStartSeconds],
   );
 
   const close = useCallback(() => {

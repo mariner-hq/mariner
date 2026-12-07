@@ -642,6 +642,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const { resumeFromPosition, dismissError, open, close, leave, enterMini, exitMini } = usePlayerSession({
     isMini,
+    activeItemId,
     setIsMini,
     setActiveItemId,
     setSettingsOpen,
