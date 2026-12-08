@@ -13,6 +13,28 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
+## [0.2.0]: 2026-12-08
+
+Release: durable bulk metadata enrichment, a rebuilt Media Health workflow, and a faster player start.
+
+### Added
+
+- Durable background enrichment jobs with bulk auto-match and apply, an apply preview, and per-item progress (MAR-240).
+- Async enrichment endpoints for a single item and a whole show, so large libraries no longer block the request.
+- Media Health revamp: one pending table with bulk selection, auto-match and an apply journey, candidate previews and thumbnails, and a separate missing-files section (MAR-241).
+- An absolute "checked at" time in the Media Health status control, refreshed with the report instead of a frozen relative label.
+
+### Changed
+
+- Admin navigation grouped by workflow: Library, People & access, Operations, System (MAR-243).
+- The player polls the HLS master playlist every 250 ms instead of every 2 s, so a master that lands just after the server's startup wait no longer costs a full extra poll (MAR-253).
+
+### Fixed
+
+- Provider search with no matches now returns an empty result instead of a 500 (MAR-240).
+- Enrichment jobs where every target fails now fail instead of reporting success, and a per-target timeout stops one hung provider from stalling the job.
+- Cross-item player navigation mints one HLS session at the new item's anchor instead of two, removing the wasted transcode and slot wait (MAR-254).
+
 ## [0.1.1]: 2026-12-03
 
 Patch release: the repository-wide comment audit, a deterministic job-run
