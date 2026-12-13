@@ -103,6 +103,12 @@ function AppShellChrome() {
     void navigate({ to: "/profile" });
   }, [navigate]);
 
+  // /about is public (outside the auth guard), so navigating to it would unmount
+  // the player; a new tab keeps playback and the shell state intact.
+  const onOpenAbout = useCallback(() => {
+    window.open("/about", "_blank", "noopener,noreferrer");
+  }, []);
+
   // Replay the tour: reset the account flag and land on home, where it is mounted.
   const { mutate: resetTourPreference } = useResetPreference();
   const onReplayTour = useCallback(() => {
@@ -132,6 +138,7 @@ function AppShellChrome() {
           onMarkAllRead={onMarkAllRead}
           onSignOut={onSignOut}
           onOpenProfile={onOpenProfile}
+          onOpenAbout={onOpenAbout}
           onReplayTour={onReplayTour}
           displayName={displayName}
           avatarUrl={avatarSrc}

@@ -14,7 +14,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
       <main className="z-10 flex flex-1 items-center justify-center p-gutter-mobile">{children}</main>
       <footer className="relative z-10 mx-auto flex w-full max-w-7xl flex-col items-center justify-between gap-4 border-t border-transparent px-gutter-mobile py-8 md:flex-row md:px-gutter-desktop">
         <p className="text-label-md text-on-surface-variant">{strings.brand.footer}</p>
-        <nav className="flex gap-6">
+        <nav className="flex flex-wrap items-center gap-6">
           {/* Repo docs, not served routes — plain text so there are no dead links. */}
           {[strings.brand.footerDocs, strings.brand.footerPrivacy, strings.brand.footerSupport].map((item) => (
             <span
@@ -24,6 +24,14 @@ export function AuthLayout({ children }: { children: ReactNode }) {
               {item}
             </span>
           ))}
+          <a
+            href="/about"
+            target="_blank"
+            rel="noreferrer noopener"
+            className="text-label-md text-on-surface-variant transition-colors hover:text-on-surface"
+          >
+            {strings.about.title}
+          </a>
         </nav>
       </footer>
     </div>

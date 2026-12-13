@@ -323,6 +323,12 @@ posture (dual MIT/Apache-2.0, no CLA), the ADR process, the mandatory
 tests convention, and the doc-sync rules that keep this project honest.
 Please also read our **[Code of Conduct](CODE_OF_CONDUCT.md)**.
 
+## Credits & attribution
+
+Metadata, artwork, and subtitles come from third-party sources. The provider
+notices and links are reproduced in **[NOTICE](NOTICE)** and in the in-app
+**About & Credits** page at `/about`.
+
 ## License
 
 Dual-licensed under [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE-MIT) and

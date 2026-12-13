@@ -38,7 +38,7 @@ record options (all required unless noted):
   --result <enum>          pass | fail | blocked | not-run
   --evidence <url|path>    required for pass/fail (recording, HAR, logs, issue)
   --notes <text>           required for fail/blocked/not-run
-  --blocked-on <reason>    required for blocked (e.g. "MAR-159 burn-in")
+  --blocked-on <reason>    required for blocked (e.g. "burn-in")
   --start <pass|fail|na>   cold start < 5 s
   --seek <pass|fail|na>    +/-10 s and +/-60 s seeks
   --pause <pass|fail|na>   pause >= 30 s then resume

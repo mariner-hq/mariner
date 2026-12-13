@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { AuthCard, AuthField, AuthLayout } from "@/components/auth/AuthLayout";
+import { strings } from "@/lib/strings";
 
 describe("AuthLayout", () => {
   it("renders children and the footer", () => {
@@ -13,6 +14,9 @@ describe("AuthLayout", () => {
     );
     expect(screen.getByText("Sign in")).toBeInTheDocument();
     expect(screen.getByText("form")).toBeInTheDocument();
+    const credits = screen.getByRole("link", { name: strings.about.title });
+    expect(credits).toHaveAttribute("href", "/about");
+    expect(credits).toHaveAttribute("target", "_blank");
   });
 });
 

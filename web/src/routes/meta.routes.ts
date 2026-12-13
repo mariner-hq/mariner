@@ -6,6 +6,7 @@ import { rootRoute } from "./layout.routes";
 const SetupWizardPage = lazyPage(() => import("@/pages/setup/SetupWizardPage").then((m) => ({ default: m.SetupWizardPage })));
 const DonatePage = lazyPage(() => import("@/pages/meta/DonatePage").then((m) => ({ default: m.DonatePage })));
 const RoadmapPage = lazyPage(() => import("@/pages/meta/RoadmapPage").then((m) => ({ default: m.RoadmapPage })));
+const AboutPage = lazyPage(() => import("@/pages/meta/AboutPage").then((m) => ({ default: m.AboutPage })));
 
 export const setupRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -23,4 +24,11 @@ export const roadmapRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/roadmap",
   component: RoadmapPage,
+});
+
+// Public so a guest viewing a share can reach the provider notices too.
+export const aboutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/about",
+  component: AboutPage,
 });

@@ -40,9 +40,9 @@ SNAPSHOT = ROOT / "scripts" / "schema" / "applied.schema"
 HEADER = """# Mariner applied schema -- normalized sqlite_master snapshot.
 #
 # The expected schema after applying every migrations/*.sql in order. The
-# 0.1.0 baseline was consolidated from the pre-0.1.0 incremental history
-# (MAR-131); this file tracks the current cumulative schema and is updated only
-# for intentional changes.
+# 0.1.0 baseline was consolidated from the pre-0.1.0 incremental history;
+# this file tracks the current cumulative schema and is updated only for
+# intentional changes.
 #
 # Format: type|name|tokens  (SQL comments, whitespace and plain identifier
 # quoting normalised).

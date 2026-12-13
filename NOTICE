@@ -1,0 +1,99 @@
+Mariner — third-party attribution
+=================================
+
+Mariner uses metadata, artwork, and subtitles from third-party sources. The
+notices below are the same ones shown in the in-app About & Credits page at
+/about.
+
+TMDb
+----
+This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.
+
+The TMDB logo is used only to identify Mariner's use of the TMDB APIs. It is
+shown in its approved, unmodified "Primary long (blue)" form, remains less
+prominent than the Mariner name and mark, and implies no endorsement by TMDB.
+Logo source: https://www.themoviedb.org/about/logos-attribution
+Terms: https://www.themoviedb.org/api-terms-of-use (API Terms of Use, section 3,
+last updated 20 October 2023)
+
+TheTVDB
+-------
+Metadata provided by TheTVDB. Please consider adding missing information or subscribing.
+https://thetvdb.com
+Terms: https://thetvdb.com/api-information
+Logo provided by TheTVDB for attribution:
+https://thetvdb.com/images/attribution/logo1.png
+
+TVmaze
+------
+TVmaze data is licensed under CC BY-SA 4.0.
+License: https://creativecommons.org/licenses/by-sa/4.0/
+https://www.tvmaze.com
+Terms: https://www.tvmaze.com/api#licensing
+Logo used under the TVmaze brand guidelines:
+https://www.tvmaze.com/faq/18/brand-guidelines
+Logo source: https://static.tvmaze.com/images/tvm-header-logo.png
+
+OpenSubtitles
+-------------
+Subtitles provided by OpenSubtitles.com
+https://opensubtitles.com
+Terms: https://opensubtitles.stoplight.io/docs/opensubtitles-api/f43c0749230b3-terms-of-use-for-integrators
+The credit appears where subtitles are searched and picked. The provider's logo
+is optional under those terms and is not bundled because no official asset URL
+could be verified.
+
+SubDL
+-----
+Subtitles provided by SubDL.
+https://subdl.com
+Terms: https://subdl.com/terms
+Logo source: https://subdl.com/logo/logo.png, used to identify SubDL as a source.
+
+MusicBrainz
+-----------
+Music metadata from MusicBrainz.
+https://musicbrainz.org
+The MusicBrainz logo is © MetaBrainz Foundation and contributors, licensed
+under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Logo
+source: https://static.metabrainz.org/MB/header-logo-1f7dc2a.svg
+
+Wikipedia
+---------
+Encyclopedic metadata from Wikipedia.
+https://www.wikipedia.org
+The Wikipedia puzzle-globe logo is a trademark of the Wikimedia Foundation and
+is used as a hyperlink to Wikipedia under the Foundation's nominative-use policy:
+https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_Trademark_Policy
+Mariner is not affiliated with or endorsed by the Wikimedia Foundation.
+
+iTunes
+------
+Music metadata from the iTunes Search API.
+https://www.apple.com/itunes/
+iTunes is a trademark of Apple Inc. No Apple logo is bundled: Apple's identity
+guidelines prohibit using its logos outside approved badges.
+
+Bundled logo assets
+-------------------
+All retrieved on 2026-12-13 and kept unmodified.
+
+web/public/providers/tmdb.svg
+TMDb "Primary long (blue)". Its SHA-256 matches the digest embedded in TMDb's
+published asset filename:
+9665a76b1ae401a510ec1e0ca40ddcb3b0cfe45f1d51b77a308fea0845885648
+
+web/public/providers/tvdb.png — SHA-256
+9edbcc405191b5c687bde857aa2f9a1841f85404eeda39964ccc8e5af03100a5
+
+web/public/providers/tvmaze.png — SHA-256
+3ef44111bd1b6a4009f9384a108b02732c1dbe7e471d2ea62727af8a42ae0ad0
+
+web/public/providers/musicbrainz.svg — SHA-256
+cb7feb8e78e9d8a0c7a4ee45e387cff3f62c53403edc40e637b9c19937e3101a
+
+web/public/providers/subdl.png — SHA-256
+6cabf758330d6c7d014b967a2f33a3073d32b2ca7385f3ac163676c94d22c94c
+
+web/public/providers/wikipedia.png — SHA-256
+75038605ff9e35cc393e0ed8200069601c889100607cde67d2af68b9eb88e5d4

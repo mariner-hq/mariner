@@ -104,6 +104,20 @@ export function SubtitlePickerDialog({
           </Button>
         </div>
 
+        {/* The subtitle provider's integrator terms require this credit at the
+            point where subtitles are searched and picked. */}
+        <p className="text-xs text-on-surface-variant">
+          {strings.about.opensubtitles.creditPrefix}{" "}
+          <a
+            href={strings.about.opensubtitles.link}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="text-accent-sea-glass transition-colors hover:text-on-surface"
+          >
+            {strings.about.opensubtitles.linkLabel}
+          </a>
+        </p>
+
         {tracks.data && tracks.data.length > 0 ? (
           <ul className="max-h-72 space-y-1 overflow-y-auto pr-1">
             {tracks.data.map((track) => (
