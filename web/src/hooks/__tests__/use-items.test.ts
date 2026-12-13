@@ -7,6 +7,7 @@ import { makeItem, makeMovieEntry, makePerson, makeShow, makeTvEntry } from "@/t
 import { renderHookWithProvider } from "@/test/render-page";
 import { entryId } from "@/lib/library-item";
 import {
+  nextProbePoll,
   useHomeFeed,
   useItem,
   useProgressMap,
@@ -528,6 +529,24 @@ describe("use-item hooks (API-backed home rows)", () => {
     const { result } = renderHookWithProvider(() => useHomeFeed());
     await vi.waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.data).toBeUndefined();
+  });
+});
+
+describe("nextProbePoll", () => {
+  it("keeps the 2s cadence and stops at the 60s window", () => {
+    const first = nextProbePoll(null, 1_000);
+    expect(first).toEqual({ startedAt: 1_000, delay: 2_000 });
+
+    const mid = nextProbePoll(first.startedAt, 1_000 + 58_000);
+    expect(mid.delay).toBe(2_000);
+
+    const spent = nextProbePoll(mid.startedAt, 1_000 + 60_000);
+    expect(spent.delay).toBeNull();
+  });
+
+  it("starts a fresh window when the anchor is reset", () => {
+    const restarted = nextProbePoll(null, 100_000);
+    expect(restarted).toEqual({ startedAt: 100_000, delay: 2_000 });
   });
 });
 

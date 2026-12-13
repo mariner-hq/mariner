@@ -4,7 +4,6 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type HlsType from "hls.js";
 import { client } from "@/lib/client";
-import { PROBE_POLL_WINDOW_MS } from "@/hooks/use-items";
 import { clientSessionId } from "@/features/player/lib/client-session";
 import {
   explainPlaybackMode,
@@ -42,6 +41,7 @@ import { usePlayerShortcuts } from "@/features/player/hooks/use-player-shortcuts
 import { usePlayerTransport } from "@/features/player/hooks/use-player-transport";
 import { usePlayerVolume } from "@/features/player/hooks/use-player-volume";
 import { usePlayerPreferences } from "@/features/player/hooks/use-player-preferences";
+import { useProbeTimeout } from "@/features/player/hooks/use-probe-timeout";
 import { usePlaybackAttach } from "@/features/player/hooks/use-playback-attach";
 import { usePositionPersistence } from "@/features/player/hooks/use-position-persistence";
 import { useRemuxFinalizePoll } from "@/features/player/hooks/use-remux-finalize";
@@ -374,16 +374,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           : null;
   });
 
-  /* A probe that never resolves (panic, starved queue) must not spin forever;
-     `failed` already falls back immediately. */
-  const probePending = technicalInfo?.probe_state === "pending";
-  const [probeTimedOut, setProbeTimedOut] = useState(false);
-  useEffect(() => {
-    setProbeTimedOut(false);
-    if (!probePending) return;
-    const timer = window.setTimeout(() => setProbeTimedOut(true), PROBE_POLL_WINDOW_MS);
-    return () => window.clearTimeout(timer);
-  }, [activeItemId, probePending]);
+  const probeTimedOut = useProbeTimeout(
+    technicalInfo?.probe_state === "pending",
+    activeItemId,
+  );
 
   /* Direct play when the browser supports the source, HLS otherwise (failed or
      unavailable probe); party mode always uses the room session. */

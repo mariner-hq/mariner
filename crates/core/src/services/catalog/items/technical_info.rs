@@ -102,10 +102,17 @@ impl TechnicalInfoService {
         let summary =
             technical_info::find_optional_by_media_item_id(&self.pool, item_id.clone()).await?;
         let state = probe_state::find_by_media_item_id(&self.pool, item_id.clone()).await?;
+        let summary_present = summary.is_some();
         let summary_fresh = summary
             .as_ref()
             .is_some_and(|summary| summary.updated_at >= item.mtime);
-        let probe = effective_probe_status(state.as_ref(), item.mtime, item.size, summary_fresh);
+        let probe = effective_probe_status(
+            state.as_ref(),
+            item.mtime,
+            item.size,
+            summary_present,
+            summary_fresh,
+        );
 
         let (summary, audio_tracks, subtitle_tracks) = if probe.status == ProbeStatus::Ok {
             let audio_tracks =

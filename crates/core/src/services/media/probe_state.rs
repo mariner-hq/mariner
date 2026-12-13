@@ -2,6 +2,7 @@
 //! on-demand enqueue gate, and the background retry budget.
 
 use mariner_db::models::probe_state::{MediaProbeState, ProbeState};
+use mariner_media::probe::ProbeError;
 use mariner_types::PROBE_VERSION;
 
 /// Attempts before a failure stays terminal until the source or rules change.
@@ -60,12 +61,22 @@ fn version_matches(state: &MediaProbeState) -> bool {
     state.probe_version == PROBE_VERSION
 }
 
+/// Errors that describe the file itself; environmental faults leave the item
+/// pending so on-demand reads can retry.
+pub fn is_terminal_probe_error(error: &ProbeError) -> bool {
+    matches!(
+        error,
+        ProbeError::FfprobeFailed { .. } | ProbeError::InvalidJson(_)
+    )
+}
+
 /// Resolve the verdict for the current file version; a matching failure wins
 /// over a stale summary and a rules-version change re-arms it.
 pub fn effective_probe_status(
     state: Option<&MediaProbeState>,
     source_mtime: i64,
     source_size: i64,
+    summary_present: bool,
     summary_fresh: bool,
 ) -> ProbeStatusView {
     if let Some(state) = state {
@@ -75,7 +86,7 @@ pub fn effective_probe_status(
             return ProbeStatusView::pending();
         }
         match state.state {
-            ProbeState::Ok if summary_fresh => return ProbeStatusView::ok(),
+            ProbeState::Ok if summary_present => return ProbeStatusView::ok(),
             ProbeState::Ok => return ProbeStatusView::pending(),
             ProbeState::Failed if version_matches(state) => {
                 return ProbeStatusView {
@@ -164,7 +175,7 @@ mod tests {
     #[test]
     fn failed_state_is_reported_for_the_same_file_version() {
         let row = state(ProbeState::Failed, 1);
-        let view = effective_probe_status(Some(&row), 100, 1_024, false);
+        let view = effective_probe_status(Some(&row), 100, 1_024, false, false);
         assert_eq!(view.status, ProbeStatus::Failed);
         assert_eq!(view.attempts, 1);
     }
@@ -172,7 +183,7 @@ mod tests {
     #[test]
     fn a_changed_file_rearms_a_failed_state() {
         let row = state(ProbeState::Failed, 2);
-        let view = effective_probe_status(Some(&row), 101, 1_024, false);
+        let view = effective_probe_status(Some(&row), 101, 1_024, false, false);
         assert_eq!(view.status, ProbeStatus::Pending);
         assert_eq!(view.attempts, 0);
     }
@@ -181,19 +192,19 @@ mod tests {
     fn a_new_probe_version_rearms_a_failed_state() {
         let mut row = state(ProbeState::Failed, 2);
         row.probe_version = PROBE_VERSION - 1;
-        let view = effective_probe_status(Some(&row), 100, 1_024, false);
+        let view = effective_probe_status(Some(&row), 100, 1_024, false, false);
         assert_eq!(view.status, ProbeStatus::Pending);
     }
 
     #[test]
-    fn ok_state_needs_a_fresh_summary() {
+    fn ok_state_is_trusted_for_matching_evidence() {
         let row = state(ProbeState::Ok, 0);
         assert_eq!(
-            effective_probe_status(Some(&row), 100, 1_024, true).status,
+            effective_probe_status(Some(&row), 100, 1_024, true, false).status,
             ProbeStatus::Ok
         );
         assert_eq!(
-            effective_probe_status(Some(&row), 100, 1_024, false).status,
+            effective_probe_status(Some(&row), 100, 1_024, false, false).status,
             ProbeStatus::Pending
         );
     }
@@ -201,20 +212,38 @@ mod tests {
     #[test]
     fn a_size_only_change_rearms_an_ok_state() {
         let row = state(ProbeState::Ok, 0);
-        let view = effective_probe_status(Some(&row), 100, 2_048, true);
+        let view = effective_probe_status(Some(&row), 100, 2_048, true, true);
         assert_eq!(view.status, ProbeStatus::Pending);
     }
 
     #[test]
     fn legacy_summary_without_a_state_row_is_ok() {
         assert_eq!(
-            effective_probe_status(None, 100, 1_024, true).status,
+            effective_probe_status(None, 100, 1_024, true, true).status,
             ProbeStatus::Ok
         );
         assert_eq!(
-            effective_probe_status(None, 100, 1_024, false).status,
+            effective_probe_status(None, 100, 1_024, false, false).status,
             ProbeStatus::Pending
         );
+    }
+
+    #[test]
+    fn only_file_errors_produce_a_verdict() {
+        assert!(is_terminal_probe_error(&ProbeError::FfprobeFailed {
+            status: "exit status: 1".to_owned(),
+            stderr: "invalid data".to_owned(),
+        }));
+        assert!(is_terminal_probe_error(&ProbeError::InvalidJson(
+            "not json".to_owned()
+        )));
+        assert!(!is_terminal_probe_error(&ProbeError::FfprobeNotFound(
+            "ffprobe".to_owned()
+        )));
+        assert!(!is_terminal_probe_error(&ProbeError::TimedOut(
+            std::time::Duration::from_secs(30)
+        )));
+        assert!(!is_terminal_probe_error(&ProbeError::Cancelled));
     }
 
     #[test]

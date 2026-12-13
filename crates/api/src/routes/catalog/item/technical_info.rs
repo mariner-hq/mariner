@@ -67,6 +67,7 @@ mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
     use crate::test_helpers::body_json;
+    use crate::test_helpers::standard_user_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use mariner_core::LibraryType;
@@ -287,6 +288,69 @@ mod tests {
                 .is_some_and(|error| error.contains("ffprobe")),
             "admins see the probe error, got: {}",
             body["probe_error"]
+        );
+    }
+
+    #[tokio::test]
+    async fn hides_the_probe_error_from_a_non_admin_session() {
+        let db = mariner_core::test_support::test_db().await;
+        let t = now_secs();
+        let lib = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Movies viewer",
+            LibraryType::Movie,
+            "",
+        )
+        .await;
+        let item = mariner_core::models::media_item::insert(
+            &db.handle,
+            &NewMediaItem::builder()
+                .library_id(lib.id.clone())
+                .path("/movies/viewer-broken.mkv".to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("seed item");
+        mariner_core::models::probe_state::record_probe_failure(
+            &db.pool,
+            &db.handle,
+            item.id.clone(),
+            item.mtime,
+            item.size,
+            mariner_core::PROBE_VERSION,
+            "ffprobe failed (exit status: 1): invalid data",
+        )
+        .await
+        .expect("record probe failure");
+
+        let (state, token) = standard_user_state(&db, &[lib.id.clone()], None).await;
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{}/technical-info", item.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["probe_state"], "failed");
+        assert_eq!(body["probe_attempts"], 1);
+        assert!(
+            body["probe_error"].is_null(),
+            "non-admins must not see the path-carrying probe error"
         );
     }
 
