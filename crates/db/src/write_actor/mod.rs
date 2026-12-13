@@ -226,6 +226,26 @@ impl WriteActorHandle {
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
+    /// Upsert a filename-title fallback row without ever overwriting a verified
+    /// metadata row. Returns the rows written (0 means the existing row was
+    /// preserved).
+    pub async fn upsert_fallback_title(
+        &self,
+        item_id: ItemId,
+        title: String,
+        needs_review: bool,
+    ) -> Result<u64, WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_low(WriteCommand::UpsertFallbackTitle {
+            item_id,
+            title,
+            needs_review,
+            reply: tx,
+        })
+        .await?;
+        rx.await.map_err(|_| WriteError::NotRunning)?
+    }
+
     pub async fn delete_item(&self, item_id: ItemId) -> Result<(), WriteError> {
         let (tx, rx) = oneshot::channel();
         self.send_high(WriteCommand::DeleteItem { item_id, reply: tx })
@@ -360,6 +380,15 @@ pub enum WriteCommand {
         /// applies pass `false`).
         needs_review: bool,
         reply: oneshot::Sender<Result<EnrichItemFullResult, WriteError>>,
+    },
+    /// Write a filename-title fallback row, but only when the item has no
+    /// metadata row yet or its row is itself a fallback. A verified/provider row
+    /// is preserved and the write reports 0 rows affected.
+    UpsertFallbackTitle {
+        item_id: ItemId,
+        title: String,
+        needs_review: bool,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     ProbeItem {
         item_id: ItemId,
@@ -1022,6 +1051,15 @@ impl WriteActor {
                 .execute_enrich_item_full(item_id.clone(), metadata, library_type, *needs_review)
                 .await
                 .map(CommandOutcome::EnrichItem),
+            WriteCommand::UpsertFallbackTitle {
+                item_id,
+                title,
+                needs_review,
+                ..
+            } => self
+                .execute_upsert_fallback_title(item_id, title, *needs_review)
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::ProbeItem {
                 item_id,
                 probed,
@@ -1363,6 +1401,7 @@ impl WriteActor {
             WriteCommand::EnrichItemFull { reply, .. } => ReplyChannel::EnrichItem(reply),
             WriteCommand::EnrichItem { reply, .. }
             | WriteCommand::EnrichShow { reply, .. }
+            | WriteCommand::UpsertFallbackTitle { reply, .. }
             | WriteCommand::ProbeItem { reply, .. }
             | WriteCommand::RecordProbeFailure { reply, .. }
             | WriteCommand::InsertBatch { reply, .. }

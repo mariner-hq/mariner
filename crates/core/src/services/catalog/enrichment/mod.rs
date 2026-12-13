@@ -6,16 +6,17 @@ use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
 use crate::parental::ContentRestriction;
 use crate::services::ImageService;
 use crate::services::parental::assert_item_viewable;
-use crate::{ItemId, LibraryId, MediaMetadataId, ShowId};
+use crate::{ItemId, LibraryId, ShowId};
 use futures_util::FutureExt;
 use mariner_db::models::media_item::{self, MediaItem};
 use mariner_db::models::media_metadata;
 #[cfg(test)]
 use mariner_db::models::media_metadata::UpsertMetadata;
 use mariner_db::models::{LibraryType, ModelError, tv_season, tv_show};
+#[cfg(test)]
+use mariner_db::write_actor::WritePriority;
 use mariner_db::write_actor::{
-    EnrichItemFullResult, EnrichShowFullResult, SqlValue, TableName, WriteActorHandle,
-    WriteCommand, WritePriority,
+    EnrichItemFullResult, EnrichShowFullResult, SqlValue, TableName, WriteActorHandle, WriteCommand,
 };
 use mariner_naming::parse_filename;
 use mariner_providers::gateway::Gateway;
@@ -130,6 +131,11 @@ pub enum EnrichmentError {
 
     #[error("enrichment timed out after {0}s")]
     TimedOut(u64),
+
+    /// A failed re-enrichment would have replaced a verified metadata row with a
+    /// filename fallback; the verified row was left untouched.
+    #[error("verified metadata preserved; filename fallback was not written: {0}")]
+    VerifiedMetadataPreserved(String),
 
     /// Wiring bug: the binary must attach the on-demand queue at boot.
     #[error("enrichment job queue is not configured")]

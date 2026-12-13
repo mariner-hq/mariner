@@ -201,6 +201,8 @@ fn map_enrichment_error(inner: EnrichmentError) -> ApiError {
             ApiError::ServiceUnavailable("enrichment job queue is not configured".to_owned())
         }
         EnrichmentError::Queue(error) => ApiError::ServiceUnavailable(error.to_string()),
+        // The existing verified row conflicts with the failed fallback write.
+        EnrichmentError::VerifiedMetadataPreserved(message) => ApiError::Conflict(message),
         other => ApiError::Internal(other.to_string()),
     }
 }
