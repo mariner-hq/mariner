@@ -2,6 +2,10 @@
 
 use crate::MarkerKind;
 
+/// Version of the probe rules, stored with every verdict. Bump it when the
+/// rules change so a failed item gets a fresh attempt budget.
+pub const PROBE_VERSION: i64 = 1;
+
 /// Classify a chapter title as intro or credits by explicit phrase match only —
 /// never substring semantics and never position-based inference. `None` (a plain
 /// chapter) for non-matching titles and for chapters without an `end_time`, which

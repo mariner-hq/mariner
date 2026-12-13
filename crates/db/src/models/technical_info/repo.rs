@@ -16,15 +16,17 @@ pub async fn store_probe_result(
     media_item_id: ItemId,
     probed: &ProbedTechnicalInfo,
 ) -> Result<MediaTechnicalInfo, ModelError> {
-    let library_id =
-        crate::models::media_item::find_library_id(pool, media_item_id.clone()).await?;
+    let item = crate::models::media_item::find_by_id(pool, media_item_id.clone()).await?;
 
     let (tx, rx) = tokio::sync::oneshot::channel();
     write_actor
         .send_low(crate::write_actor::WriteCommand::ProbeItem {
             item_id: media_item_id.clone(),
-            library_id,
+            library_id: item.library_id,
             probed: Box::new(probed.clone()),
+            source_mtime: item.mtime,
+            source_size: item.size,
+            probe_version: mariner_types::PROBE_VERSION,
             reply: tx,
         })
         .await

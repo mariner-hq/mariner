@@ -241,6 +241,8 @@ function setupApi() {
   api("items.getById.get").mockResolvedValue({ data: mockItem(), error: undefined });
   api("items.technical_info.get").mockResolvedValue({
     data: {
+      probe_state: "ok",
+      probe_attempts: 0,
       audio_tracks: [],
       subtitle_tracks: [],
       // jsdom's canPlayType always returns "" → not directly playable, so the
@@ -356,6 +358,23 @@ describe("PlayerProvider", () => {
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
   });
 
+  it("falls back to HLS when the probe verdict is failed", async () => {
+    const api = setupApi();
+    api("items.technical_info.get").mockResolvedValue({
+      data: { probe_state: "failed", probe_attempts: 1, audio_tracks: [], subtitle_tracks: [] },
+      error: undefined,
+    });
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() =>
+      expect(resultRef.current?.state.playback).toEqual({
+        mode: "hls",
+        reason: "probe_unavailable",
+      }),
+    );
+    await waitFor(() => expect(api("streaming.items.hls.get")).toHaveBeenCalled());
+  });
+
   it("creates an HLS instance and attaches the master playlist to the video", async () => {
     setupApi();
     const { resultRef } = renderPlayer("item-1");
@@ -444,6 +463,8 @@ describe("PlayerProvider", () => {
     const canPlay = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
     api("items.technical_info.get").mockResolvedValue({
       data: {
+        probe_state: "ok",
+        probe_attempts: 0,
         audio_tracks: [],
         subtitle_tracks: [],
         summary: {
@@ -476,6 +497,8 @@ describe("PlayerProvider", () => {
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
     api("items.technical_info.get").mockResolvedValue({
       data: {
+        probe_state: "ok",
+        probe_attempts: 0,
         audio_tracks: [],
         subtitle_tracks: [],
         summary: {
@@ -506,6 +529,8 @@ describe("PlayerProvider", () => {
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
     api("items.technical_info.get").mockResolvedValue({
       data: {
+        probe_state: "ok",
+        probe_attempts: 0,
         audio_tracks: [],
         subtitle_tracks: [],
         summary: {
@@ -543,6 +568,8 @@ describe("PlayerProvider", () => {
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
     api("items.technical_info.get").mockResolvedValue({
       data: {
+        probe_state: "ok",
+        probe_attempts: 0,
         audio_tracks: [],
         subtitle_tracks: [],
         summary: {
@@ -576,6 +603,8 @@ describe("PlayerProvider", () => {
     vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
     api("items.technical_info.get").mockResolvedValue({
       data: {
+        probe_state: "ok",
+        probe_attempts: 0,
         audio_tracks: [],
         subtitle_tracks: [],
         summary: {
@@ -625,6 +654,8 @@ describe("PlayerProvider", () => {
     vi.stubGlobal("fetch", fetchMock);
     api("items.technical_info.get").mockResolvedValue({
       data: {
+        probe_state: "ok",
+        probe_attempts: 0,
         audio_tracks: [],
         subtitle_tracks: [],
         summary: {

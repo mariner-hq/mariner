@@ -75,6 +75,8 @@ pub struct ProbeInput {
     pub item_id: ItemId,
     pub path: String,
     pub mtime: i64,
+    /// File size at request time — the source-version evidence.
+    pub size: i64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -312,6 +314,46 @@ impl ProbeService {
         accepted
     }
 
+    /// Admin/self-update escape hatch: enqueue past a terminal verdict; the next
+    /// verdict replaces it.
+    pub async fn force_reprobe(&self, item: &models::media_item::MediaItem) -> usize {
+        self.enqueue_probes(vec![ProbeInput {
+            library_id: item.library_id.clone(),
+            item_id: item.id.clone(),
+            path: item.path.clone(),
+            mtime: item.mtime,
+            size: item.size,
+        }])
+        .await
+    }
+
+    /// Filter scan candidates through the per-item retry budget, so a terminal
+    /// failure is not re-spawned every scan.
+    pub async fn retain_retryable(
+        &self,
+        items: Vec<models::media_item::MediaItem>,
+    ) -> Vec<models::media_item::MediaItem> {
+        if items.is_empty() {
+            return items;
+        }
+        let ids: Vec<ItemId> = items.iter().map(|item| item.id.clone()).collect();
+        let states = models::probe_state::find_for_items_batch(&self.pool, &ids)
+            .await
+            .unwrap_or_default();
+        let now = crate::util::now_secs().unwrap_or(i64::MAX);
+        items
+            .into_iter()
+            .filter(|item| {
+                crate::services::background_retry_due(
+                    states.get(&item.id),
+                    item.mtime,
+                    item.size,
+                    now,
+                )
+            })
+            .collect()
+    }
+
     /// Execute one queued `probe` job for one item.
     pub async fn run_job(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
         if ctx.is_cancelled() {
@@ -348,6 +390,7 @@ impl ProbeService {
                 item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             },
             self.per_probe_timeout,
             &self.write_actor,
@@ -557,6 +600,9 @@ async fn probe_one(
                     item_id: input.item_id.clone(),
                     library_id: input.library_id.clone(),
                     probed: Box::new(probed),
+                    source_mtime: input.mtime,
+                    source_size: input.size,
+                    probe_version: mariner_types::PROBE_VERSION,
                     reply: tx,
                 })
                 .await
@@ -583,11 +629,33 @@ async fn probe_one(
             }
         }
         Err(mariner_media::probe::ProbeError::Cancelled) => ProbeOutcome::Cancelled,
-        Err(e) => ProbeOutcome::Failed(ProbeFailure {
-            item_id: input.item_id.clone(),
-            path: input.path.clone(),
-            reason: e.to_string(),
-        }),
+        Err(e) => {
+            let reason = e.to_string();
+            // Only a real probe error is a file verdict; the store failures above
+            // are a DB problem and stay retryable.
+            if let Err(error) = models::probe_state::record_probe_failure(
+                pool,
+                write_actor,
+                input.item_id.clone(),
+                input.mtime,
+                input.size,
+                mariner_types::PROBE_VERSION,
+                &reason,
+            )
+            .await
+            {
+                tracing::warn!(
+                    item_id = %input.item_id,
+                    error = %error,
+                    "probe failure verdict write failed"
+                );
+            }
+            ProbeOutcome::Failed(ProbeFailure {
+                item_id: input.item_id.clone(),
+                path: input.path.clone(),
+                reason,
+            })
+        }
     }
 }
 
@@ -742,6 +810,7 @@ mod tests {
                 item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             }])
             .await;
 
@@ -775,6 +844,7 @@ mod tests {
                 item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             }])
             .await;
         assert_eq!(first.probed, 1);
@@ -786,6 +856,7 @@ mod tests {
                 item_id: item.id,
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             }])
             .await;
         assert_eq!(second.already_fresh, 1);
@@ -844,6 +915,7 @@ mod tests {
                 item_id: item.id,
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             }])
             .await;
 
@@ -877,6 +949,7 @@ mod tests {
             item_id: item.id.clone(),
             path: item.path.clone(),
             mtime: item.mtime,
+            size: item.size,
         }])
         .await;
 
@@ -914,6 +987,7 @@ mod tests {
                 item_id: item.id,
                 path: item.path,
                 mtime: new_mtime,
+                size: item_size,
             }])
             .await;
         assert_eq!(second.probed, 1);
@@ -937,6 +1011,7 @@ mod tests {
                 item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             }])
             .await;
 
@@ -953,10 +1028,18 @@ mod tests {
             failure.reason
         );
 
-        let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id)
+        let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id.clone())
             .await
             .expect("query");
         assert!(stored.is_none(), "failed probe must not write a row");
+
+        let verdict = models::probe_state::find_by_media_item_id(&pool, item.id)
+            .await
+            .expect("query verdict")
+            .expect("failed probe records its verdict");
+        assert_eq!(verdict.state, models::probe_state::ProbeState::Failed);
+        assert_eq!(verdict.attempt_count, 1);
+        assert_eq!(verdict.source_mtime, item.mtime);
     }
 
     #[tokio::test]
@@ -981,6 +1064,7 @@ mod tests {
             item_id: item_b.id.clone(),
             path: item_b.path.clone(),
             mtime: item_b.mtime,
+            size: item_b.size,
         }])
         .await;
 
@@ -997,12 +1081,14 @@ mod tests {
                     item_id: item_a.id,
                     path: item_a.path.clone(),
                     mtime: item_a.mtime,
+                    size: item_a.size,
                 },
                 ProbeInput {
                     library_id: lib_b,
                     item_id: item_b.id,
                     path: item_b.path,
                     mtime: item_b.mtime,
+                    size: item_b.size,
                 },
             ])
             .await;
@@ -1016,6 +1102,7 @@ mod tests {
                 item_id: item_c.id.clone(),
                 path: item_c.path.clone(),
                 mtime: item_c.mtime,
+                size: item_c.size,
             }])
             .await;
         assert_eq!(report_c.failed, 1);
@@ -1058,6 +1145,7 @@ mod tests {
                 item_id: item.id,
                 path: item.path,
                 mtime: item.mtime,
+                size: item.size,
             });
         }
 
@@ -1172,6 +1260,7 @@ mod tests {
             item_id: item.id.clone(),
             path: item.path.clone(),
             mtime: item.mtime,
+            size: item.size,
         }])
         .await;
 
@@ -1221,6 +1310,7 @@ mod tests {
                 item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             }])
             .await,
             1
@@ -1266,16 +1356,23 @@ mod tests {
             item_id: item.id.clone(),
             path: item.path.clone(),
             mtime: item.mtime,
+            size: item.size,
         }])
         .await;
 
         let id = wait_job_status(&queue, JOB_KIND, crate::JobStatus::Failed).await;
         queue.retry(&id, None, true).await.expect("retry");
         wait_job_status(&queue, JOB_KIND, crate::JobStatus::Succeeded).await;
-        let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id)
+        let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id.clone())
             .await
             .expect("query");
         assert!(stored.is_some(), "the retried probe must store the row");
+        let verdict = models::probe_state::find_by_media_item_id(&pool, item.id)
+            .await
+            .expect("query verdict")
+            .expect("retry records an ok verdict");
+        assert_eq!(verdict.state, models::probe_state::ProbeState::Ok);
+        assert_eq!(verdict.attempt_count, 0);
     }
 
     /// Cancelling a running probe records the verdict and drops the work.
@@ -1324,6 +1421,7 @@ mod tests {
             item_id: item.id.clone(),
             path: item.path.clone(),
             mtime: item.mtime,
+            size: item.size,
         }])
         .await;
 

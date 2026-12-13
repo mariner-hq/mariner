@@ -130,10 +130,10 @@ pub use mariner_types::{
     DetectionMethod, DeviceId, DomainEventName, DownloadId, GenreId, ImageId, ItemId, JobId,
     JobRunId, JobStatus, LibraryId, LibraryType, MarkerKind, MarkerSource, MediaAudioTrackId,
     MediaItemCastId, MediaItemCompanyId, MediaItemCrewId, MediaItemGenreId, MediaMarkerId,
-    MediaMetadataId, MediaTechnicalInfoId, MetadataOverrideId, PartyEventName, PartyId, PersonId,
-    PlaybackStateId, PresenceEventName, ProfileId, ProgressUnit, ProviderIdRowId, ScheduledTaskId,
-    SeasonId, SessionId, ShowId, SmartPlaylistId, SubtitleId, TaskRunId, TrailerId, TrickplayId,
-    UserFavoriteId, UserId, WaitingReason, WebhookConfigId,
+    MediaMetadataId, MediaTechnicalInfoId, MetadataOverrideId, PROBE_VERSION, PartyEventName,
+    PartyId, PersonId, PlaybackStateId, PresenceEventName, ProfileId, ProgressUnit,
+    ProviderIdRowId, ScheduledTaskId, SeasonId, SessionId, ShowId, SmartPlaylistId, SubtitleId,
+    TaskRunId, TrailerId, TrickplayId, UserFavoriteId, UserId, WaitingReason, WebhookConfigId,
 };
 pub use parental::ContentRestriction;
 pub use profile::{ProfileError, ProfileKind};

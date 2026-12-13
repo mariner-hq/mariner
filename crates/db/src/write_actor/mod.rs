@@ -365,6 +365,17 @@ pub enum WriteCommand {
         item_id: ItemId,
         library_id: LibraryId,
         probed: Box<ProbedTechnicalInfo>,
+        source_mtime: i64,
+        source_size: i64,
+        probe_version: i64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    RecordProbeFailure {
+        item_id: ItemId,
+        source_mtime: i64,
+        source_size: i64,
+        probe_version: i64,
+        error: String,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     /// Replace all markers of one (item, kind, source); an empty slice clears
@@ -1012,11 +1023,39 @@ impl WriteActor {
                 .await
                 .map(CommandOutcome::EnrichItem),
             WriteCommand::ProbeItem {
-                item_id, probed, ..
+                item_id,
+                probed,
+                source_mtime,
+                source_size,
+                probe_version,
+                ..
             } => self
-                .execute_probe_item(item_id.clone(), probed)
+                .execute_probe_item(
+                    item_id.clone(),
+                    probed,
+                    *source_mtime,
+                    *source_size,
+                    *probe_version,
+                )
                 .await
                 .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::RecordProbeFailure {
+                item_id,
+                source_mtime,
+                source_size,
+                probe_version,
+                error,
+                ..
+            } => self
+                .execute_record_probe_failure(
+                    item_id.clone(),
+                    *source_mtime,
+                    *source_size,
+                    *probe_version,
+                    error,
+                )
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::ReplaceMarkers {
                 item_id,
                 kind,
@@ -1325,6 +1364,7 @@ impl WriteActor {
             WriteCommand::EnrichItem { reply, .. }
             | WriteCommand::EnrichShow { reply, .. }
             | WriteCommand::ProbeItem { reply, .. }
+            | WriteCommand::RecordProbeFailure { reply, .. }
             | WriteCommand::InsertBatch { reply, .. }
             | WriteCommand::UpdateSizeMtimeBatch { reply, .. }
             | WriteCommand::ClearMissingBatch { reply, .. }

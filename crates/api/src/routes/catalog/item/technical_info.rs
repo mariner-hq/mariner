@@ -21,11 +21,8 @@ pub fn router() -> Router<crate::AppState> {
     Router::new().route("/api/v1/items/:id/technical-info", get(get_technical_info))
 }
 
-/// Get an item's probed technical data (container, codecs, resolution,
-/// duration, audio/subtitle tracks).
-///
-/// Returns 200 with a `null`-ish body shape when the item has not been
-/// probed yet: the summary fields are all `null` and track lists are empty.
+/// Get the item's technical data and probe verdict; pending/failed returns 200
+/// with no summary and a `probe_state` reason.
 #[utoipa::path(
     get,
     path = "/api/v1/items/{id}/technical-info",
@@ -59,10 +56,10 @@ pub async fn get_technical_info(
             probe.as_ref(),
         )
         .await?;
-    match detail {
-        Some(detail) => Ok(Json(TechnicalInfoResponse::from_detail(&detail))),
-        None => Ok(Json(TechnicalInfoResponse::empty())),
-    }
+    Ok(Json(TechnicalInfoResponse::from_detail(
+        &detail,
+        auth.is_admin(),
+    )))
 }
 
 #[cfg(test)]
@@ -163,6 +160,8 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
+        assert_eq!(body["probe_state"], "ok");
+        assert_eq!(body["probe_attempts"], 0);
         assert_eq!(body["summary"]["container"], "matroska");
         assert_eq!(body["summary"]["video_codec"], "h264");
         assert_eq!(body["summary"]["video_profile"], "High");
@@ -175,7 +174,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn returns_null_summary_when_not_probed() {
+    async fn returns_pending_verdict_when_not_probed() {
         let (state, token, _db) = authenticated_test_state().await;
 
         let t = now_secs();
@@ -218,8 +217,77 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
+        assert_eq!(body["probe_state"], "pending");
+        assert_eq!(body["probe_attempts"], 0);
         assert!(body["summary"].is_null());
         assert!(body["audio_tracks"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn returns_failed_probe_verdict_with_the_error_for_an_admin() {
+        let (state, token, _db) = authenticated_test_state().await;
+
+        let t = now_secs();
+        let lib = mariner_core::test_support::seed_library(
+            &_db.handle,
+            "Movies 3",
+            LibraryType::Movie,
+            "",
+        )
+        .await;
+        let item = mariner_core::models::media_item::insert(
+            &_db.handle,
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path("/movies/broken.mkv".to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("seed item");
+        mariner_core::models::probe_state::record_probe_failure(
+            &_db.pool,
+            &_db.handle,
+            item.id.clone(),
+            item.mtime,
+            item.size,
+            mariner_core::PROBE_VERSION,
+            "ffprobe failed (exit status: 1): invalid data",
+        )
+        .await
+        .expect("record probe failure");
+
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{}/technical-info", item.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["probe_state"], "failed");
+        assert_eq!(body["probe_attempts"], 1);
+        assert!(body["summary"].is_null());
+        assert!(
+            body["probe_error"]
+                .as_str()
+                .is_some_and(|error| error.contains("ffprobe")),
+            "admins see the probe error, got: {}",
+            body["probe_error"]
+        );
     }
 
     #[tokio::test]

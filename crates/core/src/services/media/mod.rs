@@ -6,6 +6,7 @@ pub mod hls;
 pub mod markers;
 pub mod playback;
 pub mod probe;
+pub mod probe_state;
 pub mod remux;
 pub mod stream;
 pub mod subtitle;

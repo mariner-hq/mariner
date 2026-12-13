@@ -248,6 +248,7 @@ async fn default_pipeline_writes_nothing_inside_a_read_only_library_root() {
             item_id: item.id.clone(),
             path: item.path.clone(),
             mtime: item.mtime,
+            size: item.size,
         }])
         .await;
     assert_eq!(probe_report.probed, 1, "probe should succeed");

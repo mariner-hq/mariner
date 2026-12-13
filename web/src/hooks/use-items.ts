@@ -48,14 +48,33 @@ export function useSeasonItems(seasonId: string, limit = 100) {
   });
 }
 
-/** `summary` is null until the server has probed the file, so the block hides. */
-export function useTechnicalInfo(id: string) {
+/** Probe verdict polling: refetch every 2s for at most a minute while pending;
+ *  a probe that never resolves must not spin forever. */
+const PROBE_POLL_SECONDS = 2_000;
+export const PROBE_POLL_WINDOW_MS = 60_000;
+let probePoll = { itemId: "", startedAt: 0 };
+
+/** `summary` is absent until the verdict is `ok`; `probe_state` separates
+ *  probing from unprobeable. */
+export function useTechnicalInfo(
+  id: string,
+  options: { pollWhilePending?: boolean } = {},
+) {
+  const pollWhilePending = options.pollWhilePending ?? false;
   return useQuery({
     queryKey: itemKeys.technicalInfo(id),
     queryFn: async () => assertOk(await client.items.technical_info.get(id)),
     enabled: id.length > 0,
     // Probing runs server-side on first request; don't refetch aggressively.
     staleTime: 5 * 60 * 1000,
+    refetchInterval: (query) => {
+      if (!pollWhilePending || query.state.data?.probe_state !== "pending") return false;
+      if (probePoll.itemId !== id) {
+        probePoll = { itemId: id, startedAt: Date.now() };
+      }
+      if (Date.now() - probePoll.startedAt >= PROBE_POLL_WINDOW_MS) return false;
+      return PROBE_POLL_SECONDS;
+    },
   });
 }
 

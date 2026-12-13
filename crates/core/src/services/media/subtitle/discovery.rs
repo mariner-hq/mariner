@@ -1,4 +1,5 @@
 use super::*;
+use crate::services::probe_state::on_demand_probe_allowed;
 
 /// A sidecar file discovered next to a media file.
 #[derive(Debug, Clone)]
@@ -55,14 +56,23 @@ impl SubtitleService {
         let mut embedded = Vec::new();
         if !probed && !has_embedded {
             if let Some(probe) = &self.probe {
-                probe
-                    .enqueue_probes(vec![crate::services::ProbeInput {
-                        library_id: item.library_id.clone(),
-                        item_id: item_id.clone(),
-                        path: item.path.clone(),
-                        mtime: item.mtime,
-                    }])
-                    .await;
+                let state = mariner_db::models::probe_state::find_by_media_item_id(
+                    &self.pool,
+                    item_id.clone(),
+                )
+                .await
+                .map_err(SubtitleServiceError::from)?;
+                if on_demand_probe_allowed(state.as_ref(), item.mtime, item.size) {
+                    probe
+                        .enqueue_probes(vec![crate::services::ProbeInput {
+                            library_id: item.library_id.clone(),
+                            item_id: item_id.clone(),
+                            path: item.path.clone(),
+                            mtime: item.mtime,
+                            size: item.size,
+                        }])
+                        .await;
+                }
             } else {
                 embedded = match self.runner.discover_embedded(Path::new(&item.path)).await {
                     Ok(streams) => streams,

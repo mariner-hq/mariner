@@ -55,42 +55,55 @@ pub struct TechnicalSummaryResponse {
     pub updated_at: i64,
 }
 
-/// A media item's probed technical data: the summary row plus
-/// audio and subtitle tracks.
-///
-/// `summary` is `null` when the item has not been probed yet — absence is a
-/// normal state (the track lists are empty in that case too).
+/// An item's probed data and last probe verdict. `summary` is present only for
+/// an `ok` verdict; a pending or failed probe has no trustworthy summary.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TechnicalInfoResponse {
-    /// The probed summary row; `null` when the item has not been probed.
+    /// The summary; absent unless the verdict is `ok`.
     pub summary: Option<TechnicalSummaryResponse>,
+    /// `pending`, `ok`, or `failed` (terminal for this file).
+    pub probe_state: ProbeStateResponse,
+    /// The raw probe error, admin-only because ffprobe stderr carries paths.
+    pub probe_error: Option<String>,
+    /// Consecutive failures for the current file version.
+    pub probe_attempts: i64,
     #[schema(required)]
     pub audio_tracks: Vec<AudioTrackResponse>,
     #[schema(required)]
     pub subtitle_tracks: Vec<SubtitleTrackResponse>,
 }
 
+/// The probe verdict for the current file version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeStateResponse {
+    Pending,
+    Ok,
+    Failed,
+}
+
+impl From<mariner_core::services::ProbeStatus> for ProbeStateResponse {
+    fn from(status: mariner_core::services::ProbeStatus) -> Self {
+        match status {
+            mariner_core::services::ProbeStatus::Pending => Self::Pending,
+            mariner_core::services::ProbeStatus::Ok => Self::Ok,
+            mariner_core::services::ProbeStatus::Failed => Self::Failed,
+        }
+    }
+}
+
 impl TechnicalInfoResponse {
-    /// Build a `TechnicalInfoResponse` from a service-level detail.
-    pub fn from_detail(detail: &TechnicalInfoDetail) -> Self {
+    /// `include_error` gates the raw probe error (admins only); state and
+    /// attempts are safe for every viewer.
+    pub fn from_detail(detail: &TechnicalInfoDetail, include_error: bool) -> Self {
         TechnicalInfoResponse {
-            summary: Some(TechnicalSummaryResponse {
-                container: detail.summary.container.clone(),
-                video_codec: detail.summary.video_codec.clone(),
-                video_profile: detail.summary.video_profile.clone(),
-                video_pix_fmt: detail.summary.video_pix_fmt.clone(),
-                color_transfer: detail.summary.color_transfer.clone(),
-                color_primaries: detail.summary.color_primaries.clone(),
-                audio_codec: detail.summary.audio_codec.clone(),
-                audio_channels: detail.summary.audio_channels,
-                audio_sample_rate: detail.summary.audio_sample_rate,
-                resolution_width: detail.summary.resolution_width,
-                resolution_height: detail.summary.resolution_height,
-                video_frame_rate: detail.summary.video_frame_rate,
-                duration_seconds: detail.summary.duration_seconds,
-                created_at: detail.summary.created_at,
-                updated_at: detail.summary.updated_at,
-            }),
+            summary: detail
+                .summary
+                .as_ref()
+                .map(TechnicalSummaryResponse::from_summary),
+            probe_state: ProbeStateResponse::from(detail.probe.status),
+            probe_error: detail.probe.error.clone().filter(|_| include_error),
+            probe_attempts: detail.probe.attempts,
             audio_tracks: detail
                 .audio_tracks
                 .iter()
@@ -103,14 +116,27 @@ impl TechnicalInfoResponse {
                 .collect(),
         }
     }
+}
 
-    /// The un-probed shape: `summary` is `null` and both track lists are
-    /// empty — absence is a normal state, not an error.
-    pub fn empty() -> Self {
-        TechnicalInfoResponse {
-            summary: None,
-            audio_tracks: Vec::new(),
-            subtitle_tracks: Vec::new(),
+impl TechnicalSummaryResponse {
+    /// Map a probed technical row to the wire summary.
+    pub fn from_summary(summary: &mariner_core::MediaTechnicalInfo) -> Self {
+        TechnicalSummaryResponse {
+            container: summary.container.clone(),
+            video_codec: summary.video_codec.clone(),
+            video_profile: summary.video_profile.clone(),
+            video_pix_fmt: summary.video_pix_fmt.clone(),
+            color_transfer: summary.color_transfer.clone(),
+            color_primaries: summary.color_primaries.clone(),
+            audio_codec: summary.audio_codec.clone(),
+            audio_channels: summary.audio_channels,
+            audio_sample_rate: summary.audio_sample_rate,
+            resolution_width: summary.resolution_width,
+            resolution_height: summary.resolution_height,
+            video_frame_rate: summary.video_frame_rate,
+            duration_seconds: summary.duration_seconds,
+            created_at: summary.created_at,
+            updated_at: summary.updated_at,
         }
     }
 }
@@ -795,5 +821,28 @@ mod tests {
             guest.master_playlist_url,
             "/api/v1/share/tok-1/hls/11111111-2222-4333-8444-555555555555/master.m3u8"
         );
+    }
+
+    #[test]
+    fn technical_info_hides_the_probe_error_from_non_admins() {
+        let detail = TechnicalInfoDetail {
+            summary: None,
+            audio_tracks: Vec::new(),
+            subtitle_tracks: Vec::new(),
+            probe: mariner_core::services::ProbeStatusView {
+                status: mariner_core::services::ProbeStatus::Failed,
+                error: Some("/movies/x.mkv: invalid data".to_owned()),
+                attempts: 2,
+            },
+        };
+
+        let admin = TechnicalInfoResponse::from_detail(&detail, true);
+        assert_eq!(admin.probe_state, ProbeStateResponse::Failed);
+        assert_eq!(admin.probe_attempts, 2);
+        assert!(admin.probe_error.is_some());
+
+        let viewer = TechnicalInfoResponse::from_detail(&detail, false);
+        assert_eq!(viewer.probe_state, ProbeStateResponse::Failed);
+        assert!(viewer.probe_error.is_none());
     }
 }

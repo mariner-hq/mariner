@@ -437,6 +437,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::AlbumDetailResponse,
             routes::dto::TechnicalSummaryResponse,
             routes::dto::TechnicalInfoResponse,
+            routes::dto::ProbeStateResponse,
             routes::dto::AudioTrackResponse,
             routes::dto::SubtitleTrackResponse,
             routes::dto::PlaybackStateResponse,

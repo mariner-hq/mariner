@@ -5839,8 +5839,7 @@
         "tags": [
           "items"
         ],
-        "summary": "Get an item's probed technical data (container, codecs, resolution,\nduration, audio/subtitle tracks).",
-        "description": "Returns 200 with a `null`-ish body shape when the item has not been\nprobed yet: the summary fields are all `null` and track lists are empty.",
+        "summary": "Get the item's technical data and probe verdict; pending/failed returns 200\nwith no summary and a `probe_state` reason.",
         "operationId": "get_technical_info",
         "parameters": [
           {
@@ -9921,7 +9920,7 @@
         "tags": [
           "share"
         ],
-        "summary": "Cached technical info for an item through a share token. The item must fall\ninside the token's scope. Read-only: guests never trigger a probe (that\nwould let any share link spawn ffprobe work), so an unprobed item returns\nthe empty shape and the guest player falls back to HLS. No session required.",
+        "summary": "Cached technical info through a share token. Guests never trigger a probe, so\nan unprobed/failed item returns no summary and the guest player falls back to\nHLS; the raw probe error stays hidden.",
         "operationId": "get_guest_technical_info",
         "parameters": [
           {
@@ -9945,7 +9944,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Probed technical data (empty shape when unprobed)",
+            "description": "Probed technical data (summary absent when unprobed/failed)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16574,6 +16573,15 @@
           "party.ended"
         ]
       },
+      "ProbeStateResponse": {
+        "type": "string",
+        "description": "The probe verdict for the current file version.",
+        "enum": [
+          "pending",
+          "ok",
+          "failed"
+        ]
+      },
       "ProfileResponse": {
         "type": "object",
         "description": "A viewer profile as exposed via the API.",
@@ -18302,8 +18310,10 @@
       },
       "TechnicalInfoResponse": {
         "type": "object",
-        "description": "A media item's probed technical data: the summary row plus\naudio and subtitle tracks.\n\n`summary` is `null` when the item has not been probed yet — absence is a\nnormal state (the track lists are empty in that case too).",
+        "description": "An item's probed data and last probe verdict. `summary` is present only for\nan `ok` verdict; a pending or failed probe has no trustworthy summary.",
         "required": [
+          "probe_state",
+          "probe_attempts",
           "audio_tracks",
           "subtitle_tracks"
         ],
@@ -18313,6 +18323,22 @@
             "items": {
               "$ref": "#/components/schemas/AudioTrackResponse"
             }
+          },
+          "probe_attempts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Consecutive failures for the current file version."
+          },
+          "probe_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The raw probe error, admin-only because ffprobe stderr carries paths."
+          },
+          "probe_state": {
+            "$ref": "#/components/schemas/ProbeStateResponse",
+            "description": "`pending`, `ok`, or `failed` (terminal for this file)."
           },
           "subtitle_tracks": {
             "type": "array",
@@ -18327,7 +18353,7 @@
               },
               {
                 "$ref": "#/components/schemas/TechnicalSummaryResponse",
-                "description": "The probed summary row; `null` when the item has not been probed."
+                "description": "The summary; absent unless the verdict is `ok`."
               }
             ]
           }

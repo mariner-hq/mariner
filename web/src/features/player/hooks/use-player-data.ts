@@ -168,7 +168,7 @@ export function usePlayerData(
   const {
     data: technicalInfo,
     isError: technicalInfoError,
-  } = useTechnicalInfo(activeItemId);
+  } = useTechnicalInfo(activeItemId, { pollWhilePending: true });
   const {
     data: hlsSessionData,
     isLoading: hlsLoading,

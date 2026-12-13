@@ -6,22 +6,29 @@ use crate::parental::ContentRestriction;
 use crate::services::ServiceError;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
+use crate::services::probe_state::{
+    ProbeStatus, ProbeStatusView, effective_probe_status, on_demand_probe_allowed,
+};
 use crate::services::{ProbeInput, ProbeService};
 use crate::{ItemId, UserId};
 use mariner_db::models::error::ModelError;
-use mariner_db::models::media_item;
+use mariner_db::models::media_item::{self, MediaItem};
+use mariner_db::models::probe_state::{self, MediaProbeState};
 use mariner_db::models::subtitle::{self, Subtitle};
 use mariner_db::models::technical_info::{self, MediaAudioTrack, MediaTechnicalInfo};
 use sqlx::SqlitePool;
 
-/// An item's probed technical data, ready for DTO mapping.
+/// An item's technical data and probe verdict, ready for DTO mapping.
 #[derive(Debug, Clone)]
 pub struct TechnicalInfoDetail {
-    pub summary: MediaTechnicalInfo,
+    /// The summary; absent unless the verdict is `ok`.
+    pub summary: Option<MediaTechnicalInfo>,
     /// Probed audio streams, ordered by track index.
     pub audio_tracks: Vec<MediaAudioTrack>,
     /// Embedded subtitle rows, ordered by track index.
     pub subtitle_tracks: Vec<Subtitle>,
+    /// The last probe verdict for the current file version.
+    pub probe: ProbeStatusView,
 }
 
 /// Technical-info read capability for a single media item.
@@ -35,16 +42,53 @@ impl TechnicalInfoService {
         Self { pool }
     }
 
-    /// Get an item's probed technical data, or `None` when it exists but has not
-    /// been probed yet (a normal state). A nonexistent id is `MediaItemNotFound`;
-    /// a `restriction` reports restricted items as not found.
+    /// Get the item's technical data and probe verdict. Missing or restricted
+    /// ids are `MediaItemNotFound`.
     pub async fn get_technical_info(
         &self,
         item_id: ItemId,
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
         is_admin: bool,
-    ) -> Result<Option<TechnicalInfoDetail>, ServiceError> {
+    ) -> Result<TechnicalInfoDetail, ServiceError> {
+        Ok(self.load(item_id, restriction, viewer, is_admin).await?.1)
+    }
+
+    /// Read the detail and enqueue a probe when the verdict is pending and not
+    /// terminally failed for this file.
+    pub async fn get_technical_info_or_request_probe(
+        &self,
+        item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
+        is_admin: bool,
+        probe: Option<&ProbeService>,
+    ) -> Result<TechnicalInfoDetail, ServiceError> {
+        let (item, detail, state) = self.load(item_id, restriction, viewer, is_admin).await?;
+        if detail.probe.status == ProbeStatus::Pending
+            && let Some(probe) = probe
+            && on_demand_probe_allowed(state.as_ref(), item.mtime, item.size)
+        {
+            probe
+                .enqueue_probes(vec![ProbeInput {
+                    library_id: item.library_id,
+                    item_id: item.id,
+                    path: item.path,
+                    mtime: item.mtime,
+                    size: item.size,
+                }])
+                .await;
+        }
+        Ok(detail)
+    }
+
+    async fn load(
+        &self,
+        item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
+        is_admin: bool,
+    ) -> Result<(MediaItem, TechnicalInfoDetail, Option<MediaProbeState>), ServiceError> {
         assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
         let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
         if let Some(viewer) = &viewer
@@ -53,49 +97,37 @@ impl TechnicalInfoService {
             return Err(ModelError::MediaItemNotFound(item_id.to_string()).into());
         }
 
-        // Sequential to stay inside the two-connection read budget: on a single-item
-        // detail path, three concurrent queries would starve other requests.
+        // Sequential to stay inside the two-connection read budget: concurrent
+        // reads on a single-item path would starve other requests.
         let summary =
             technical_info::find_optional_by_media_item_id(&self.pool, item_id.clone()).await?;
-        let audio_tracks =
-            technical_info::find_audio_tracks_by_media_item_id(&self.pool, item_id.clone()).await?;
-        let subtitle_tracks = subtitle::find_embedded_by_media_item_id(&self.pool, item_id).await?;
+        let state = probe_state::find_by_media_item_id(&self.pool, item_id.clone()).await?;
+        let summary_fresh = summary
+            .as_ref()
+            .is_some_and(|summary| summary.updated_at >= item.mtime);
+        let probe = effective_probe_status(state.as_ref(), item.mtime, item.size, summary_fresh);
 
-        Ok(summary.map(|summary| TechnicalInfoDetail {
-            summary,
-            audio_tracks,
-            subtitle_tracks,
-        }))
-    }
+        let (summary, audio_tracks, subtitle_tracks) = if probe.status == ProbeStatus::Ok {
+            let audio_tracks =
+                technical_info::find_audio_tracks_by_media_item_id(&self.pool, item_id.clone())
+                    .await?;
+            let subtitle_tracks =
+                subtitle::find_embedded_by_media_item_id(&self.pool, item_id).await?;
+            (summary, audio_tracks, subtitle_tracks)
+        } else {
+            (None, Vec::new(), Vec::new())
+        };
 
-    /// Same as [`get_technical_info`](Self::get_technical_info), but when nothing
-    /// is stored and a probe pool is available, enqueues a lazy ffprobe for the
-    /// next request. The response is still `None`.
-    pub async fn get_technical_info_or_request_probe(
-        &self,
-        item_id: ItemId,
-        restriction: Option<&ContentRestriction>,
-        viewer: Option<UserId>,
-        is_admin: bool,
-        probe: Option<&ProbeService>,
-    ) -> Result<Option<TechnicalInfoDetail>, ServiceError> {
-        let detail = self
-            .get_technical_info(item_id.clone(), restriction, viewer, is_admin)
-            .await?;
-        if detail.is_none()
-            && let Some(probe) = probe
-            && let Ok(item) = media_item::find_by_id(&self.pool, item_id).await
-        {
-            probe
-                .enqueue_probes(vec![ProbeInput {
-                    library_id: item.library_id,
-                    item_id: item.id,
-                    path: item.path,
-                    mtime: item.mtime,
-                }])
-                .await;
-        }
-        Ok(detail)
+        Ok((
+            item,
+            TechnicalInfoDetail {
+                summary,
+                audio_tracks,
+                subtitle_tracks,
+                probe,
+            },
+            state,
+        ))
     }
 }
 
@@ -106,6 +138,108 @@ mod tests {
     use crate::{
         LibraryType, NewMediaItem, ProbedAudioTrack, ProbedSubtitleTrack, ProbedTechnicalInfo,
     };
+
+    #[tokio::test]
+    async fn a_terminal_probe_is_not_enqueued_again_until_the_file_changes() {
+        let db = test_db().await;
+        let t = now_secs();
+        let lib = crate::test_support::seed_library(
+            &db.handle,
+            "Movies probe gate",
+            LibraryType::Movie,
+            "",
+        )
+        .await;
+        let item = mariner_db::models::media_item::insert(
+            &db.handle,
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path("/movies/gate.mkv".to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("seed item");
+        mariner_db::models::probe_state::record_probe_failure(
+            &db.pool,
+            &db.handle,
+            item.id.clone(),
+            item.mtime,
+            item.size,
+            crate::PROBE_VERSION,
+            "ffprobe failed (exit status: 1)",
+        )
+        .await
+        .expect("record probe failure");
+
+        let registry = crate::services::ExecutorRegistry::from_jobs(vec![
+            crate::services::Job::new(crate::services::PROBE_JOB_KIND, "Technical probe")
+                .queue(crate::services::QueuePolicy::new())
+                .on(|_ctx| async { Ok(crate::services::JobOutcome::default()) })
+                .executor(),
+        ]);
+        let queue = crate::services::QueueService::new(db.pool.clone(), registry)
+            .with_write_actor(db.handle.clone());
+        let probe = ProbeService::new_for_test(db.pool.clone(), 1, db.handle.clone())
+            .await
+            .with_queue(queue);
+        let service = TechnicalInfoService::new(db.pool.clone());
+
+        let detail = service
+            .get_technical_info_or_request_probe(item.id.clone(), None, None, false, Some(&probe))
+            .await
+            .expect("technical info");
+        assert_eq!(detail.probe.status, crate::services::ProbeStatus::Failed);
+        assert!(detail.summary.is_none());
+        assert!(
+            !probe_job_exists(&db.pool, &item.id).await,
+            "a terminal failure for the current file must not be re-enqueued"
+        );
+
+        mariner_db::models::media_item::update_size_mtime(
+            &db.pool,
+            &db.handle,
+            &mariner_db::models::media_item::UpdateSizeMtime {
+                id: item.id.clone(),
+                size: item.size + 1,
+                mtime: item.mtime + 1,
+            },
+        )
+        .await
+        .expect("replace the file");
+
+        let detail = service
+            .get_technical_info_or_request_probe(item.id.clone(), None, None, false, Some(&probe))
+            .await
+            .expect("technical info");
+        assert_eq!(detail.probe.status, crate::services::ProbeStatus::Pending);
+        assert!(
+            probe_job_exists(&db.pool, &item.id).await,
+            "a changed file must get a fresh attempt"
+        );
+    }
+
+    async fn probe_job_exists(pool: &sqlx::SqlitePool, item_id: &ItemId) -> bool {
+        let jobs = mariner_db::models::job::list(
+            pool,
+            &mariner_db::models::job::JobFilter {
+                kind: Some(crate::services::PROBE_JOB_KIND.to_owned()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("list jobs");
+        jobs.iter()
+            .any(|job| job.subject.as_deref() == Some(item_id.to_string().as_str()))
+    }
 
     /// Reads the summary row plus audio and subtitle tracks.
     #[tokio::test]
@@ -167,12 +301,13 @@ mod tests {
         let detail = service
             .get_technical_info(item.id.clone(), None, None, false)
             .await
-            .expect("get_technical_info")
-            .expect("probed item has a detail");
+            .expect("get_technical_info");
 
-        assert_eq!(detail.summary.container.as_deref(), Some("matroska"));
-        assert_eq!(detail.summary.video_codec.as_deref(), Some("h264"));
-        assert_eq!(detail.summary.duration_seconds, Some(8888.0));
+        let summary = detail.summary.as_ref().expect("probed item has a summary");
+        assert_eq!(summary.container.as_deref(), Some("matroska"));
+        assert_eq!(summary.video_codec.as_deref(), Some("h264"));
+        assert_eq!(summary.duration_seconds, Some(8888.0));
+        assert_eq!(detail.probe.status, ProbeStatus::Ok);
         assert_eq!(detail.audio_tracks.len(), 1);
         assert_eq!(detail.subtitle_tracks.len(), 1);
     }

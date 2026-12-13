@@ -60,7 +60,7 @@ beforeEach(() => {
   // Defaults: an admin session (art curation is admin-only) and an unprobed
   // item (no technical block) with no related items.
   authMeMock.mockResolvedValue(apiOk(makeUser({ is_admin: true })));
-  technicalInfoMock.mockResolvedValue(apiOk({ summary: null, audio_tracks: [], subtitle_tracks: [] }));
+  technicalInfoMock.mockResolvedValue(apiOk({ probe_state: "pending", probe_attempts: 0, summary: null, audio_tracks: [], subtitle_tracks: [] }));
   genreItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 12 }));
 });
 
@@ -276,6 +276,8 @@ describe("ItemDetailPage", () => {
           created_at: 1,
           updated_at: 1,
         },
+        probe_state: "ok",
+        probe_attempts: 0,
         audio_tracks: [],
         subtitle_tracks: [],
       }),
@@ -437,6 +439,8 @@ describe("ItemDetailPage", () => {
           created_at: 1,
           updated_at: 1,
         },
+        probe_state: "ok",
+        probe_attempts: 0,
         audio_tracks: [],
         subtitle_tracks: [],
       }),

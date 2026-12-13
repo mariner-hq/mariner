@@ -337,10 +337,9 @@ pub(crate) async fn guest_stream(
     .await
 }
 
-/// Cached technical info for an item through a share token. The item must fall
-/// inside the token's scope. Read-only: guests never trigger a probe (that
-/// would let any share link spawn ffprobe work), so an unprobed item returns
-/// the empty shape and the guest player falls back to HLS. No session required.
+/// Cached technical info through a share token. Guests never trigger a probe, so
+/// an unprobed/failed item returns no summary and the guest player falls back to
+/// HLS; the raw probe error stays hidden.
 #[utoipa::path(
     get,
     path = "/api/v1/share/{token}/items/{id}/technical-info",
@@ -349,7 +348,7 @@ pub(crate) async fn guest_stream(
         ("id" = String, Path, description = "Media item id"),
     ),
     responses(
-        (status = 200, description = "Probed technical data (empty shape when unprobed)", body = TechnicalInfoResponse),
+        (status = 200, description = "Probed technical data (summary absent when unprobed/failed)", body = TechnicalInfoResponse),
         (status = 401, description = "Unknown, expired, or revoked token"),
         (status = 403, description = "Item outside the token's scope"),
         (status = 404, description = "Item not found"),
@@ -371,10 +370,7 @@ pub(crate) async fn get_guest_technical_info(
         .technical_info_service
         .get_technical_info(item_id, None, None, false)
         .await?;
-    match detail {
-        Some(detail) => Ok(Json(TechnicalInfoResponse::from_detail(&detail))),
-        None => Ok(Json(TechnicalInfoResponse::empty())),
-    }
+    Ok(Json(TechnicalInfoResponse::from_detail(&detail, false)))
 }
 
 /// Start a guest HLS transcoding session through a share token. Mirrors the
