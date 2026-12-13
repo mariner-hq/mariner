@@ -332,7 +332,7 @@ mod tests {
         .await
         .expect("record probe failure");
 
-        let (state, token) = standard_user_state(&db, &[lib.id.clone()], None).await;
+        let (state, token) = standard_user_state(&db, std::slice::from_ref(&lib.id), None).await;
         let app = router().with_state(state);
         let res = app
             .oneshot(
