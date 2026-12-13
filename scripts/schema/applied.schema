@@ -1,9 +1,9 @@
-# Mariner 0.1.0 schema -- normalized sqlite_master snapshot.
+# Mariner applied schema -- normalized sqlite_master snapshot.
 #
-# This file is the frozen record of the schema produced by the pre-0.1.0
-# incremental migrations (80 files, retired 2026-11-29, MAR-131). It is not a
-# migration and is never applied. scripts/check-migration-schema.sh applies
-# migrations/*.sql to a fresh database and compares the result with this file.
+# The expected schema after applying every migrations/*.sql in order. The
+# 0.1.0 baseline was consolidated from the pre-0.1.0 incremental history
+# (MAR-131); this file tracks the current cumulative schema and is updated only
+# for intentional changes.
 #
 # Format: type|name|tokens  (SQL comments, whitespace and plain identifier
 # quoting normalised).

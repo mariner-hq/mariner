@@ -271,11 +271,11 @@ jobs:
         run: bash scripts/verify/sqlx-offline.sh
 
   migration-schema:
-    name: Rust — migration baseline matches 0.1.0 schema
+    name: Rust — migration schema matches the snapshot
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Applied migrations match the frozen schema
+      - name: Applied migrations match the schema snapshot
         run: bash scripts/verify/migration-schema.sh
 
   rust-telemetry-matrix:

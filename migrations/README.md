@@ -96,8 +96,8 @@ inserting rows into `_sqlx_migrations`; delete the file.
 
 The reproducible check applies every `migrations/*.sql` file, in filename
 (version) order, to a fresh in-memory SQLite database and compares a normalized
-`sqlite_master` dump against the frozen snapshot
-`scripts/schema/0.1.0.schema`:
+`sqlite_master` dump against the checked-in snapshot
+`scripts/schema/applied.schema`:
 
 ```sh
 bash scripts/check-migration-schema.sh
@@ -129,7 +129,7 @@ sqlite3 /tmp/mariner-schema.db .schema
   file (`YYYYMMDDHHMMSS_description.sql`, ADR-030/074 rules apply). Never rewrite
   a shipped file. Update the snapshot only for intentional schema changes.
 
-The snapshot (`scripts/schema/0.1.0.schema`) is an oracle, not a target: never
+The snapshot (`scripts/schema/applied.schema`) is an oracle, not a target: never
 run `--update` to make a mismatch disappear before you are certain the mismatch
 is the intended change. A new entity gets the next version in sequence and the
 next row in the table above; an entity that gains an object keeps its existing

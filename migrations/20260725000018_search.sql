@@ -23,7 +23,7 @@
 --   * search_index_show_delete
 --
 -- Guarded by scripts/check-migration-schema.sh against
--- scripts/schema/0.1.0.schema.
+-- scripts/schema/applied.schema.
 
 CREATE VIRTUAL TABLE search_index USING fts5(
     title,

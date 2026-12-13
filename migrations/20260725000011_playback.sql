@@ -14,7 +14,7 @@
 --   * idx_user_favorites_media_item_id
 --
 -- Guarded by scripts/check-migration-schema.sh against
--- scripts/schema/0.1.0.schema.
+-- scripts/schema/applied.schema.
 
 CREATE TABLE playback_state (
     id               TEXT PRIMARY KEY,

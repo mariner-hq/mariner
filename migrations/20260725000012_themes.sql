@@ -11,7 +11,7 @@
 --   * theme_state
 --
 -- Guarded by scripts/check-migration-schema.sh against
--- scripts/schema/0.1.0.schema.
+-- scripts/schema/applied.schema.
 
 CREATE TABLE themes (
     id            TEXT PRIMARY KEY NOT NULL,
