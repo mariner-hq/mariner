@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# Mariner release pipeline (MAR-040)
+# Mariner release pipeline
 #
 # Builds release binaries per target, packages versioned tarballs, smoke-tests
 # the host binary (scan + serve /health + missing-ffmpeg startup path), and
@@ -26,7 +26,7 @@
 #
 # Artifacts land in dist/:
 #   mariner-v<VERSION>-<TARGET>.tar.gz   (binary + LICENSE-MIT + LICENSE-APACHE
-#                                         + README.txt)
+#                                         + NOTICE + README.txt)
 #   mariner-v<VERSION>-<TARGET>.tar.gz.sha256
 #   SHA256SUMS.txt                       (all tarballs)
 #   RELEASE_NOTES.md                     (git log since the last tag)
@@ -83,8 +83,8 @@ fi
 
 HOST_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
 
-# Default target matrix: host + Linux musl static builds (MAR-040's "musl
-# target where feasible").
+# Default target matrix: host + Linux musl static builds (the "musl target
+# where feasible" decision).
 if [ -z "$TARGETS" ]; then
     TARGETS="$HOST_TARGET"
     case "$HOST_TARGET" in
@@ -95,7 +95,7 @@ fi
 DIST_DIR="$REPO_ROOT/dist"
 mkdir -p "$DIST_DIR"
 
-echo "=== Mariner release pipeline (MAR-040) ==="
+echo "=== Mariner release pipeline ==="
 echo "  version:      $VERSION"
 echo "  host target:  $HOST_TARGET"
 echo "  targets:      $TARGETS"
@@ -150,9 +150,11 @@ package_target() {
     mkdir -p "$stage"
 
     cp "$bin" "$stage/mariner"
-    # Licenses travel with every artifact (MAR-042: MIT OR Apache-2.0).
+    # Licenses travel with every artifact (MIT OR Apache-2.0).
     cp LICENSE-MIT LICENSE-APACHE "$stage/"
-    # Built web UI (MAR-074): extracted next to the binary as ./web/dist so
+    # Provider attribution travels with the artifact too.
+    cp NOTICE "$stage/"
+    # Built web UI: extracted next to the binary as ./web/dist so
     # `./mariner` serves it at / without further setup.
     mkdir -p "$stage/web/dist"
     cp -r web/dist/* "$stage/web/dist/"
@@ -161,7 +163,7 @@ package_target() {
     cat > "$stage/README.txt" <<EOF
 Mariner v$VERSION — $target
 
-Self-hosted media server. Single-binary distribution (MAR-040).
+Self-hosted media server. Single-binary distribution.
 
 REQUIRED: ffmpeg and ffprobe must be installed separately and be on PATH —
 they are deliberately NOT bundled (a GPL ffmpeg build would be incompatible
@@ -174,6 +176,7 @@ API spec: openapi/spec.json in this archive (served live at /api/v1/openapi.json
 Config via MARINER_* env vars or a mariner.toml — see the docs in the repo.
 
 License: MIT OR Apache-2.0 (see LICENSE-MIT, LICENSE-APACHE).
+Third-party attribution: see NOTICE.
 EOF
 
     local tarball="$DIST_DIR/mariner-v$VERSION-$target.tar.gz"
@@ -213,7 +216,7 @@ port = $port
 path = "$work/mariner.db"
 EOF
 
-    # MAR-074: the packaged tarball places the built SPA at ./web/dist next
+    # The packaged tarball places the built SPA at ./web/dist next
     # to the binary — mirror that so the smoke test covers the real layout.
     mkdir -p "$work/web/dist"
     cp -r web/dist/* "$work/web/dist/"
@@ -315,8 +318,8 @@ smoke_host() {
     return "$failed"
 }
 
-# ── Release notes (git log since the last tag; MAR-100 will own the
-#    roadmap/changelog data source when it lands) ─────────────────────────────
+# ── Release notes (git log since the last tag; the roadmap/changelog data
+#    source will replace it when it lands) ────────────────────────────────────
 generate_release_notes() {
     local out="$DIST_DIR/RELEASE_NOTES.md"
     local since=""
@@ -352,13 +355,13 @@ generate_checksums() {
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 
-# MAR-074: regenerate the OpenAPI spec from a fresh build (safety net — the
+# Regenerate the OpenAPI spec from a fresh build (safety net — the
 # checked-in openapi/spec.json must match the binary exactly, ADR-028), then
 # build the web UI into web/dist for packaging.
 echo "── Regenerating OpenAPI spec"
 bash bin/gen-openapi.sh
 
-echo "── Building web UI (MAR-074)"
+echo "── Building web UI"
 ( cd web && pnpm install --frozen-lockfile && pnpm run build )
 
 built=0

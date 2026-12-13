@@ -4,6 +4,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { apiOk } from "@/test/api";
 import { renderWithProvider } from "@/test/render-page";
+import { strings } from "@/lib/strings";
 import { SubtitlePickerDialog } from "@/features/subtitles/components/SubtitlePickerDialog";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -45,6 +46,19 @@ describe("SubtitlePickerDialog", () => {
       <SubtitlePickerDialog itemId="i1" itemTitle="Movie" open onClose={() => {}} />,
     );
     expect(await screen.findByText("English")).toBeInTheDocument();
+  });
+
+  it("shows the subtitle provider credit required at the point of search", async () => {
+    listMock.mockResolvedValue(apiOk([]));
+    renderWithProvider(
+      <SubtitlePickerDialog itemId="i1" itemTitle="Movie" open onClose={() => {}} />,
+    );
+
+    const credit = await screen.findByRole("link", {
+      name: strings.about.opensubtitles.linkLabel,
+    });
+    expect(credit).toHaveAttribute("href", strings.about.opensubtitles.link);
+    expect(screen.getByText(strings.about.opensubtitles.creditPrefix)).toBeInTheDocument();
   });
 
   it("shows an honest message when the provider search finds nothing", async () => {

@@ -41,6 +41,16 @@ export function GuestFrame({
         {subtitle && <p className="mt-1 text-body-md text-on-surface-variant">{subtitle}</p>}
         <div className="mt-6">{children}</div>
       </main>
+      <footer className="border-t border-outline-variant px-gutter-desktop py-4 text-center text-label-md text-on-surface-variant">
+        <a
+          href="/about"
+          target="_blank"
+          rel="noreferrer noopener"
+          className="transition-colors hover:text-on-surface"
+        >
+          {strings.about.title}
+        </a>
+      </footer>
     </div>
   );
 }

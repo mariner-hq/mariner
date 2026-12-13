@@ -45,7 +45,8 @@ The published image is `linux/amd64`. See [Multi-arch](#multi-arch).
 
 `scripts/release.sh` produces tarballs named
 `mariner-v<VERSION>-<TARGET>.tar.gz`. Each tarball contains the binary,
-`web/dist/`, `openapi/spec.json`, a README, and both license files.
+`web/dist/`, `openapi/spec.json`, a README, both license files, and the
+`NOTICE` with the third-party provider attribution.
 
 Targets:
 

@@ -6,6 +6,7 @@ import {
   Bell,
   ChevronDown,
   Compass,
+  Info,
   LogOut,
   Maximize2,
   PanelLeftClose,
@@ -32,6 +33,7 @@ export interface ShellTopBarProps {
   onMarkAllRead: () => void;
   onSignOut: () => void;
   onOpenProfile: () => void;
+  onOpenAbout: () => void;
   onReplayTour: () => void;
   displayName: string;
   /** Null renders initials. */
@@ -80,6 +82,7 @@ export const ShellTopBar = memo(function ShellTopBar({
   onMarkAllRead,
   onSignOut,
   onOpenProfile,
+  onOpenAbout,
   onReplayTour,
   displayName,
   avatarUrl,
@@ -223,6 +226,10 @@ export const ShellTopBar = memo(function ShellTopBar({
           <DropdownMenuItem onSelect={onOpenProfile}>
             <User className="h-4 w-4" />
             {strings.shell.profile.openProfile}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onOpenAbout}>
+            <Info className="h-4 w-4" />
+            {strings.about.title}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={onSignOut} destructive>
             <LogOut className="h-4 w-4" />
