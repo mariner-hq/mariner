@@ -103,31 +103,6 @@ async fn unmatched_movie_service(
     EnrichmentService::new_for_test(pool, gateway, EventBus::new(), write_actor).await
 }
 
-/// Seed one metadata row so a test can prove whether a fallback write touched it.
-async fn seed_metadata(
-    handle: &WriteActorHandle,
-    item_id: &ItemId,
-    title: &str,
-    provider: &str,
-    needs_review: bool,
-) -> media_metadata::MediaMetadata {
-    let t = test_support::now_secs();
-    test_support::insert_media_metadata(
-        handle,
-        &media_metadata::NewMediaMetadata::builder()
-            .media_item_id(item_id.clone())
-            .title(title.to_owned())
-            .provider(Some(provider.to_owned()))
-            .needs_review(needs_review)
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid seeded metadata"),
-    )
-    .await
-    .expect("seed metadata")
-}
-
 #[tokio::test]
 async fn enrich_item_with_nfo_skips_provider() {
     let db = test_support::test_db().await;
@@ -1486,7 +1461,16 @@ async fn failed_reenrich_preserves_a_verified_metadata_row() {
         "Example Title (2010).mkv",
     )
     .await;
-    seed_metadata(&handle, &item.id, "Verified Title", "stub", false).await;
+    let seeded = test_support::seed_media_metadata_with(
+        &handle,
+        &item.id,
+        "Verified Title",
+        test_support::SeedMediaMetadata {
+            provider: Some("stub".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await;
 
     let service = unmatched_movie_service(pool.clone(), handle).await;
     let err = service
@@ -1497,11 +1481,16 @@ async fn failed_reenrich_preserves_a_verified_metadata_row() {
     let meta = media_metadata::find_by_media_item_id(&pool, item.id)
         .await
         .expect("verified metadata row should still exist");
+    assert_eq!(meta.id, seeded.id, "verified row identity must survive");
     assert_eq!(meta.title, "Verified Title", "verified title must survive");
     assert_eq!(
         meta.provider.as_deref(),
         Some("stub"),
         "verified provider must survive"
+    );
+    assert_eq!(
+        meta.updated_at, seeded.updated_at,
+        "an untouched row keeps its updated_at"
     );
     assert!(!meta.needs_review);
     assert!(
@@ -1521,7 +1510,16 @@ async fn failed_reenrich_preserves_a_verified_episode_metadata_row() {
 
     let (_lib, item) =
         setup_library_with_item(&handle, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
-    seed_metadata(&handle, &item.id, "Verified Episode", "stub", false).await;
+    let seeded = test_support::seed_media_metadata_with(
+        &handle,
+        &item.id,
+        "Verified Episode",
+        test_support::SeedMediaMetadata {
+            provider: Some("stub".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await;
 
     let gateway = Gateway::new()
         .with_match_providers(LibraryType::Movie, vec![stub_provider()])
@@ -1542,8 +1540,54 @@ async fn failed_reenrich_preserves_a_verified_episode_metadata_row() {
     let meta = media_metadata::find_by_media_item_id(&pool, item.id)
         .await
         .expect("verified episode metadata should still exist");
+    assert_eq!(meta.id, seeded.id, "verified row identity must survive");
     assert_eq!(meta.title, "Verified Episode");
     assert_eq!(meta.provider.as_deref(), Some("stub"));
+    assert_eq!(
+        meta.updated_at, seeded.updated_at,
+        "an untouched row keeps its updated_at"
+    );
+}
+
+#[tokio::test]
+async fn unparseable_filename_does_not_replace_verified_metadata() {
+    // The unparseable-filename branch writes the file stem as a fallback too;
+    // a verified row must survive that path exactly like a provider miss.
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let handle = db.handle.clone();
+    let dir = TempDir::new().expect("temp dir");
+
+    let (_lib, item) =
+        setup_library_with_item(&handle, LibraryType::Movie, &dir, "12345.mkv").await;
+    let seeded = test_support::seed_media_metadata_with(
+        &handle,
+        &item.id,
+        "Verified Title",
+        test_support::SeedMediaMetadata {
+            provider: Some("stub".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    let service = unmatched_movie_service(pool.clone(), handle).await;
+    let err = service
+        .enrich_item_or_full(item.id.clone())
+        .await
+        .expect_err("a numeric filename cannot be parsed");
+
+    assert!(
+        matches!(err, EnrichmentError::UnparseableFilename(_)),
+        "expected UnparseableFilename, got {err:?}"
+    );
+    let meta = media_metadata::find_by_media_item_id(&pool, item.id)
+        .await
+        .expect("verified metadata row should still exist");
+    assert_eq!(meta.id, seeded.id);
+    assert_eq!(meta.title, "Verified Title");
+    assert_eq!(meta.provider.as_deref(), Some("stub"));
+    assert_eq!(meta.updated_at, seeded.updated_at);
 }
 
 #[tokio::test]
@@ -1562,7 +1606,17 @@ async fn failed_reenrich_still_updates_a_fallback_metadata_row() {
         "Example Title (2010).mkv",
     )
     .await;
-    seed_metadata(&handle, &item.id, "Old Fallback", "fallback", true).await;
+    test_support::seed_media_metadata_with(
+        &handle,
+        &item.id,
+        "Old Fallback",
+        test_support::SeedMediaMetadata {
+            provider: Some("fallback".to_owned()),
+            needs_review: true,
+            ..Default::default()
+        },
+    )
+    .await;
 
     let service = unmatched_movie_service(pool.clone(), handle).await;
     service
@@ -4595,7 +4649,16 @@ async fn bulk_auto_job_preserves_a_verified_metadata_row() {
         "Example Title (2010).mkv",
     )
     .await;
-    seed_metadata(&handle, &item.id, "Verified Title", "stub", false).await;
+    let seeded = test_support::seed_media_metadata_with(
+        &handle,
+        &item.id,
+        "Verified Title",
+        test_support::SeedMediaMetadata {
+            provider: Some("stub".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await;
 
     let service = unmatched_movie_service(pool.clone(), handle).await;
     let config = EnrichmentJobConfig {
@@ -4617,8 +4680,13 @@ async fn bulk_auto_job_preserves_a_verified_metadata_row() {
     let meta = media_metadata::find_by_media_item_id(&pool, item.id)
         .await
         .expect("verified metadata row should still exist");
+    assert_eq!(meta.id, seeded.id, "verified row identity must survive");
     assert_eq!(meta.title, "Verified Title");
     assert_eq!(meta.provider.as_deref(), Some("stub"));
+    assert_eq!(
+        meta.updated_at, seeded.updated_at,
+        "an untouched row keeps its updated_at"
+    );
     assert!(
         error.to_string().contains("verified metadata preserved"),
         "bulk failure must explain the skip, got: {error}"
@@ -4641,7 +4709,16 @@ async fn bulk_filter_job_still_updates_a_fallback_metadata_row() {
         "Example Title (2010).mkv",
     )
     .await;
-    seed_metadata(&handle, &item.id, "Old Fallback", "fallback", false).await;
+    test_support::seed_media_metadata_with(
+        &handle,
+        &item.id,
+        "Old Fallback",
+        test_support::SeedMediaMetadata {
+            provider: Some("fallback".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await;
 
     let service = unmatched_movie_service(pool.clone(), handle).await;
     let config = EnrichmentJobConfig {

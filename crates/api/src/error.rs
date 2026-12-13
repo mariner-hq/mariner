@@ -201,8 +201,11 @@ fn map_enrichment_error(inner: EnrichmentError) -> ApiError {
             ApiError::ServiceUnavailable("enrichment job queue is not configured".to_owned())
         }
         EnrichmentError::Queue(error) => ApiError::ServiceUnavailable(error.to_string()),
-        // The existing verified row conflicts with the failed fallback write.
-        EnrichmentError::VerifiedMetadataPreserved(message) => ApiError::Conflict(message),
+        // The existing verified row conflicts with the failed fallback write;
+        // keep the variant's full display text so the reason reaches the client.
+        error @ EnrichmentError::VerifiedMetadataPreserved(_) => {
+            ApiError::Conflict(error.to_string())
+        }
         other => ApiError::Internal(other.to_string()),
     }
 }
@@ -1213,6 +1216,23 @@ mod tests {
         let (status, body) = response_for(err).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(body["code"], "service_unavailable");
+    }
+
+    #[tokio::test]
+    async fn enrichment_verified_metadata_preserved_maps_to_409() {
+        let err: ApiError = ServiceError::Enrichment(EnrichmentError::VerifiedMetadataPreserved(
+            "all match providers exhausted".into(),
+        ))
+        .into();
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "conflict");
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("verified metadata preserved")),
+            "the 4xx message must name the preserved row: {body:?}"
+        );
     }
 
     // This test proves that a handler wrapping blocking work in
