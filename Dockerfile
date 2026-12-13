@@ -157,6 +157,8 @@ RUN apt-get update \
         libmp3lame0 libopus0 libvorbis0a libvorbisenc2 libx264-164 libx265-215 \
         libass9 libaom3 fontconfig fonts-dejavu-core \
         libzstd1 \
+        libc6 libc-bin \
+        libssl3t64 openssl openssl-provider-legacy \
     && if [ "$TARGETARCH" = "amd64" ]; then \
         apt-get install -y --no-install-recommends \
             libvpl2 intel-media-va-driver libmfx-gen1.2; \
