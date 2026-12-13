@@ -602,6 +602,36 @@ impl WriteActor {
         .await?;
         Ok(r.rows_affected() > 0)
     }
+    /// Upsert a filename-title fallback row, refreshing an absent row or one that
+    /// is already a fallback. The conflict guard's `WHERE` makes a verified or
+    /// provider row report 0 rows affected, so a failed re-enrichment can never
+    /// turn verified metadata into `provider = 'fallback'`.
+    pub(super) async fn execute_upsert_fallback_title(
+        &mut self,
+        item_id: &ItemId,
+        title: &str,
+        needs_review: bool,
+    ) -> Result<u64, WriteError> {
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        let r = sqlx::query(
+            "INSERT INTO media_metadata \
+                 (id, media_item_id, title, provider, needs_review, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, 'fallback', ?4, ?5, ?5) \
+             ON CONFLICT(media_item_id) DO UPDATE SET \
+                 title = excluded.title, provider = excluded.provider, \
+                 needs_review = excluded.needs_review, updated_at = excluded.updated_at \
+                 WHERE provider = 'fallback'",
+        )
+        .bind(MediaMetadataId::new())
+        .bind(item_id.as_str())
+        .bind(title)
+        .bind(needs_review)
+        .bind(now)
+        .execute(&mut self.conn)
+        .await?;
+        Ok(r.rows_affected())
+    }
     /// Enrich one movie/music item with the full provider payload: extended
     /// metadata, provider ids, trailers and the genre/cast/crew joins, so it is a
     /// drop-in superset of the classic path.

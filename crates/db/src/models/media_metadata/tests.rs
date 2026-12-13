@@ -946,6 +946,77 @@ async fn delete_nonexistent_returns_ok() {
         .expect("delete on nonexistent id should return Ok");
 }
 
+#[tokio::test]
+async fn upsert_fallback_title_inserts_and_refreshes_a_fallback_row() {
+    let db = test_support::test_db().await;
+    let (item_id, _t) = seed_media_item(&db.handle).await;
+
+    let wrote = upsert_fallback_title(
+        &db.handle,
+        item_id.clone(),
+        "First Fallback".to_owned(),
+        false,
+    )
+    .await
+    .expect("insert fallback");
+    assert!(wrote, "an absent row takes the fallback");
+    let meta = find_by_media_item_id(&db.pool, item_id.clone())
+        .await
+        .expect("find fallback");
+    assert_eq!(meta.title, "First Fallback");
+    assert_eq!(meta.provider.as_deref(), Some("fallback"));
+
+    let wrote = upsert_fallback_title(
+        &db.handle,
+        item_id.clone(),
+        "Second Fallback".to_owned(),
+        true,
+    )
+    .await
+    .expect("refresh fallback");
+    assert!(wrote, "an existing fallback row is refreshed");
+    let meta = find_by_media_item_id(&db.pool, item_id)
+        .await
+        .expect("find refreshed fallback");
+    assert_eq!(meta.title, "Second Fallback");
+    assert!(meta.needs_review);
+}
+
+#[tokio::test]
+async fn upsert_fallback_title_preserves_a_verified_row() {
+    let db = test_support::test_db().await;
+    let (item_id, _t) = seed_media_item(&db.handle).await;
+    let seeded = test_support::seed_media_metadata_with(
+        &db.handle,
+        &item_id,
+        "Verified Title",
+        test_support::SeedMediaMetadata {
+            provider: Some("tmdb".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await;
+
+    let wrote = upsert_fallback_title(
+        &db.handle,
+        item_id.clone(),
+        "Filename Title".to_owned(),
+        true,
+    )
+    .await
+    .expect("guarded fallback write");
+    assert!(!wrote, "a non-fallback row must not be overwritten");
+
+    let meta = find_by_media_item_id(&db.pool, item_id)
+        .await
+        .expect("find verified row");
+    assert_eq!(meta.id, seeded.id);
+    assert_eq!(meta.title, "Verified Title");
+    assert_eq!(meta.provider.as_deref(), Some("tmdb"));
+    assert_eq!(meta.updated_at, seeded.updated_at);
+    assert!(!meta.needs_review);
+}
+
 #[test]
 fn new_media_metadata_builder_builds_valid_value() {
     let t = test_support::now_secs();

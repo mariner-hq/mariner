@@ -181,6 +181,23 @@ pub async fn count_fallback_metadata(pool: &SqlitePool) -> Result<i64, ModelErro
     Ok(row.0)
 }
 
+/// Write a filename-title fallback row for an item. The write refreshes an absent
+/// row or one that is already a fallback; a verified/provider row is preserved.
+/// Returns whether the fallback was written (`false` means the existing row kept
+/// priority).
+pub async fn upsert_fallback_title(
+    write_actor: &WriteActorHandle,
+    media_item_id: ItemId,
+    title: String,
+    needs_review: bool,
+) -> Result<bool, ModelError> {
+    let rows = write_actor
+        .upsert_fallback_title(media_item_id, title, needs_review)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows > 0)
+}
+
 /// Delete metadata by media item id; idempotent — `Ok` even if no row exists.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]

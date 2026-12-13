@@ -579,7 +579,7 @@ impl EnrichmentService {
                     .and_then(|s| s.to_str())
                     .map(|s| s.to_owned())
                     .unwrap_or_else(|| item.path.clone());
-                self.note_fallback_title(item_id.clone(), stem, false).await;
+                let _ = self.note_fallback_title(item_id.clone(), stem, false).await;
                 return Err(EnrichmentError::UnparseableFilename(item.path.clone()));
             }
         };
@@ -606,9 +606,10 @@ impl EnrichmentService {
             Ok(resolved) => resolved,
             Err(e) => {
                 let ambiguous = Self::is_ambiguous(&e);
-                self.note_fallback_title(item_id.clone(), parsed.title.clone(), ambiguous)
+                let preserved = self
+                    .note_fallback_title(item_id.clone(), parsed.title.clone(), ambiguous)
                     .await;
-                return Err(e);
+                return Err(Self::failed_enrichment(e, preserved));
             }
         };
 
@@ -671,42 +672,45 @@ impl EnrichmentService {
     }
 
     /// Best-effort: write a bare filename-title row so a failed item shows its file name
-    /// instead of a bare id; the upsert means a later enrich overwrites it. `needs_review`
-    /// routes an AMBIGUOUS match to the health page's review bucket.
-    async fn note_fallback_title(&self, item_id: ItemId, title: String, needs_review: bool) {
-        let now = crate::util::now_secs();
-        let Ok(now) = now else {
-            return;
-        };
-        if let Err(e) = self
-            .write_actor
-            .upsert(
-                WritePriority::Low,
-                TableName::MediaMetadata,
-                vec![
-                    "id",
-                    "media_item_id",
-                    "title",
-                    "provider",
-                    "needs_review",
-                    "created_at",
-                    "updated_at",
-                ],
-                vec![
-                    SqlValue::Text(MediaMetadataId::new().to_string()),
-                    SqlValue::Text(item_id.to_string()),
-                    SqlValue::Text(title),
-                    SqlValue::Text("fallback".to_string()),
-                    SqlValue::Integer(i64::from(needs_review)),
-                    SqlValue::Integer(now),
-                    SqlValue::Integer(now),
-                ],
-                vec!["media_item_id"],
-                vec!["title", "provider", "needs_review", "updated_at"],
-            )
-            .await
+    /// instead of a bare id; a later successful enrich replaces it. `needs_review` routes
+    /// an AMBIGUOUS match to the health page's review bucket. Returns `true` when an
+    /// existing verified row was preserved (the fallback write was skipped).
+    async fn note_fallback_title(
+        &self,
+        item_id: ItemId,
+        title: String,
+        needs_review: bool,
+    ) -> bool {
+        match media_metadata::upsert_fallback_title(
+            &self.write_actor,
+            item_id.clone(),
+            title,
+            needs_review,
+        )
+        .await
         {
-            tracing::debug!(id = %item_id, error = %e, "fallback title write failed");
+            Ok(true) => false,
+            Ok(false) => {
+                tracing::info!(
+                    id = %item_id,
+                    "fallback title skipped: verified metadata preserved"
+                );
+                true
+            }
+            Err(e) => {
+                tracing::debug!(id = %item_id, error = %e, "fallback title write failed");
+                false
+            }
+        }
+    }
+
+    /// Keep the provider failure, but name the reason when its fallback write was
+    /// blocked by a verified row so single-item and bulk runs surface the skip.
+    fn failed_enrichment(error: EnrichmentError, preserved: bool) -> EnrichmentError {
+        if preserved {
+            EnrichmentError::VerifiedMetadataPreserved(error.to_string())
+        } else {
+            error
         }
     }
 
@@ -1057,7 +1061,7 @@ impl EnrichmentService {
                     .and_then(|s| s.to_str())
                     .map(|s| s.to_owned())
                     .unwrap_or_else(|| item.path.clone());
-                self.note_fallback_title(item_id.clone(), stem, false).await;
+                let _ = self.note_fallback_title(item_id.clone(), stem, false).await;
                 return Err(EnrichmentError::UnparseableFilename(item.path.clone()));
             }
         };
@@ -1083,9 +1087,10 @@ impl EnrichmentService {
                 // manual resolve; other failures keep the plain missing-metadata fallback.
                 Err(e) => {
                     let ambiguous = Self::is_ambiguous(&e);
-                    self.note_fallback_title(item_id.clone(), fallback_title, ambiguous)
+                    let preserved = self
+                        .note_fallback_title(item_id.clone(), fallback_title, ambiguous)
                         .await;
-                    return Err(e);
+                    return Err(Self::failed_enrichment(e, preserved));
                 }
             }
         };
