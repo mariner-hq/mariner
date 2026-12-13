@@ -13,6 +13,19 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
+## [0.2.1]: 2026-12-13
+
+Security patch: refreshes the JSON parser and the container base packages.
+
+### Fixed
+
+- serde_json 1.0.157 fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659; serde 1.0.230 replaces the yanked 1.0.229.
+- The container runtime layer installs the Debian security updates for libc and OpenSSL, clearing the eight fixable HIGH CVEs from the image scan (CVE-2026-136270, CVE-2026-107494, CVE-2026-124709).
+
+### Changed
+
+- The supply-chain yanked-crate gate reports a warning instead of failing. The only current finding is ecdsa 0.17.0, the sole published release, pulled through openidconnect 4.x and p256 0.14.
+
 ## [0.2.0]: 2026-12-08
 
 Release: durable bulk metadata enrichment, a rebuilt Media Health workflow, and a faster player start.
