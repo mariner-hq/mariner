@@ -1921,10 +1921,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get an item's probed technical data (container, codecs, resolution,
-         *     duration, audio/subtitle tracks).
-         * @description Returns 200 with a `null`-ish body shape when the item has not been
-         *     probed yet: the summary fields are all `null` and track lists are empty.
+         * Get the item's technical data and probe verdict; pending/failed returns 200
+         *     with no summary and a `probe_state` reason.
          */
         get: operations["get_technical_info"];
         put?: never;
@@ -3194,10 +3192,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Cached technical info for an item through a share token. The item must fall
-         *     inside the token's scope. Read-only: guests never trigger a probe (that
-         *     would let any share link spawn ffprobe work), so an unprobed item returns
-         *     the empty shape and the guest player falls back to HLS. No session required.
+         * Cached technical info through a share token. Guests never trigger a probe, so
+         *     an unprobed/failed item returns no summary and the guest player falls back to
+         *     HLS; the raw probe error stays hidden.
          */
         get: operations["get_guest_technical_info"];
         put?: never;
@@ -5651,6 +5648,11 @@ export interface components {
          * @enum {string}
          */
         PresenceEventName: "party.created" | "party.ended";
+        /**
+         * @description The probe verdict for the current file version.
+         * @enum {string}
+         */
+        ProbeStateResponse: "pending" | "ok" | "failed";
         /** @description A viewer profile as exposed via the API. */
         ProfileResponse: {
             /** @description Built-in avatar key; null renders initials. */
@@ -6312,14 +6314,20 @@ export interface components {
         /** @enum {string} */
         TargetSize: "standard" | "large";
         /**
-         * @description A media item's probed technical data: the summary row plus
-         *     audio and subtitle tracks.
-         *
-         *     `summary` is `null` when the item has not been probed yet — absence is a
-         *     normal state (the track lists are empty in that case too).
+         * @description An item's probed data and last probe verdict. `summary` is present only for
+         *     an `ok` verdict; a pending or failed probe has no trustworthy summary.
          */
         TechnicalInfoResponse: {
             audio_tracks: components["schemas"]["AudioTrackResponse"][];
+            /**
+             * Format: int64
+             * @description Consecutive failures for the current file version.
+             */
+            probe_attempts: number;
+            /** @description The raw probe error, admin-only because ffprobe stderr carries paths. */
+            probe_error?: string | null;
+            /** @description `pending`, `ok`, or `failed` (terminal for this file). */
+            probe_state: components["schemas"]["ProbeStateResponse"];
             subtitle_tracks: components["schemas"]["SubtitleTrackResponse"][];
             summary?: null | components["schemas"]["TechnicalSummaryResponse"];
         };
@@ -15441,7 +15449,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Probed technical data (empty shape when unprobed) */
+            /** @description Probed technical data (summary absent when unprobed/failed) */
             200: {
                 headers: {
                     [name: string]: unknown;

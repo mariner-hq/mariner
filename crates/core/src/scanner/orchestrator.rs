@@ -535,12 +535,13 @@ impl ScanOrchestratorService {
                 }
             }
 
-            // Probe: only items with no technical_info row or a changed mtime, so an
-            // unchanged re-scan enqueues 0 naturally.
+            // Probe candidates: no technical row or a changed mtime; the verdict
+            // row trims terminal failures, so an unchanged re-scan enqueues 0.
             if let Some(ref probe) = self.probe {
-                let items_to_probe =
+                let candidates =
                     media_item::find_probe_needing_by_library_id(&self.pool, library_id.clone())
                         .await?;
+                let items_to_probe = probe.retain_retryable(candidates).await;
                 let count = items_to_probe.len();
                 if count > 0 && probe.has_workers() {
                     probe.note_run_started(&library_id);
@@ -553,6 +554,7 @@ impl ScanOrchestratorService {
                             item_id: item.id.clone(),
                             path: item.path.clone(),
                             mtime: item.mtime,
+                            size: item.size,
                         })
                         .collect();
                     probe.enqueue_probes(tasks).await;

@@ -51,7 +51,8 @@ enforced_by:
 
 ## Enforcement
 
-- `scripts/adr/guards/adr-012.sh` — comment citations + docs-index reachability.
+- `scripts/adr/guards/adr-012.sh` — comment citations, tracker-code bans in
+  `docs/` and `README.md`, and docs-index reachability.
 - `python3 scripts/adr/check-docs-index.py` — every engineering doc is linked
   from the index. `docs/plans/` is skipped because it is local-only.
 
@@ -62,3 +63,4 @@ enforced_by:
 - 2026-12-05 — user-facing docs moved to `mariner-docs`; this repository keeps
   engineering docs only. Research and QA records moved to gitignored
   `docs/plans/`.
+- 2026-12-13 — the guard now rejects `MAR-XXX` codes in `docs/` and `README.md`.

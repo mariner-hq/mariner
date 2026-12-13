@@ -28,6 +28,7 @@ pub mod metadata_override;
 pub mod pending_metadata;
 pub mod person;
 pub mod playback_state;
+pub mod probe_state;
 pub mod profile;
 pub mod profile_preference;
 pub mod provider_id;
@@ -92,6 +93,7 @@ pub use playback_state::{
     AdminUserWatchStats, LibraryWatchStat, MonthlyWatchStat, PlaybackState, TopWatchedTitle,
     UpsertPlaybackState, UserWatchStats,
 };
+pub use probe_state::{MediaProbeState, ProbeState};
 pub use profile::{NewProfile, Profile, UpdateAdminProfile, UpdateProfile};
 pub use profile_preference::ProfilePreference;
 pub use provider_id::{NewProviderId, ProviderId, ProviderIdEntity};

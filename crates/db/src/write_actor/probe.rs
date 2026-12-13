@@ -5,6 +5,9 @@ impl WriteActor {
         &mut self,
         item_id: ItemId,
         probed: &ProbedTechnicalInfo,
+        source_mtime: i64,
+        source_size: i64,
+        probe_version: i64,
     ) -> Result<(), WriteError> {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
@@ -111,6 +114,30 @@ impl WriteActor {
             .await?;
         }
 
+        // The probe data and its `ok` verdict are one atomic outcome.
+        sqlx::query(
+            "INSERT INTO media_probe_state \
+                 (media_item_id, state, last_error, attempt_count, source_mtime, \
+                  source_size, probe_version, checked_at, created_at, updated_at) \
+             VALUES (?1, 'ok', NULL, 0, ?2, ?3, ?4, ?5, ?5, ?5) \
+             ON CONFLICT(media_item_id) DO UPDATE SET \
+                 state = 'ok', \
+                 last_error = NULL, \
+                 attempt_count = 0, \
+                 source_mtime = excluded.source_mtime, \
+                 source_size = excluded.source_size, \
+                 probe_version = excluded.probe_version, \
+                 checked_at = excluded.checked_at, \
+                 updated_at = excluded.updated_at",
+        )
+        .bind(&item_id)
+        .bind(source_mtime)
+        .bind(source_size)
+        .bind(probe_version)
+        .bind(now)
+        .execute(&mut self.conn)
+        .await?;
+
         // Replace the whole embedded layer, then insert each chapter plus, for
         // classified chapters, an intro/credits row derived from it. The
         // source-scoped delete leaves detection/manual rows untouched.
@@ -118,5 +145,49 @@ impl WriteActor {
             .await?;
 
         Ok(())
+    }
+
+    pub(super) async fn execute_record_probe_failure(
+        &mut self,
+        item_id: ItemId,
+        source_mtime: i64,
+        source_size: i64,
+        probe_version: i64,
+        error: &str,
+    ) -> Result<u64, WriteError> {
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        let result = sqlx::query(
+            "INSERT INTO media_probe_state \
+                 (media_item_id, state, last_error, attempt_count, source_mtime, \
+                  source_size, probe_version, checked_at, created_at, updated_at) \
+             VALUES (?1, 'failed', ?2, 1, ?3, ?4, ?5, ?6, ?6, ?6) \
+             ON CONFLICT(media_item_id) DO UPDATE SET \
+                 state = 'failed', \
+                 last_error = excluded.last_error, \
+                 attempt_count = CASE \
+                     WHEN media_probe_state.source_mtime = excluded.source_mtime \
+                      AND media_probe_state.source_size = excluded.source_size \
+                      AND media_probe_state.probe_version = excluded.probe_version \
+                     THEN media_probe_state.attempt_count + 1 \
+                     ELSE 1 \
+                 END, \
+                 source_mtime = excluded.source_mtime, \
+                 source_size = excluded.source_size, \
+                 probe_version = excluded.probe_version, \
+                 checked_at = excluded.checked_at, \
+                 updated_at = excluded.updated_at",
+        )
+        .bind(&item_id)
+        .bind(error)
+        .bind(source_mtime)
+        .bind(source_size)
+        .bind(probe_version)
+        .bind(now)
+        .execute(&mut self.conn)
+        .await?;
+
+        Ok(result.rows_affected())
     }
 }

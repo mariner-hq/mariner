@@ -132,6 +132,8 @@ function setupApi() {
   api("items.getById.get").mockResolvedValue(apiOk(mockItem()));
   api("items.technical_info.get").mockResolvedValue({
     data: {
+      probe_state: "ok",
+      probe_attempts: 0,
       audio_tracks: [],
       subtitle_tracks: [],
       summary: {

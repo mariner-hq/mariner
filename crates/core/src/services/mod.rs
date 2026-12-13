@@ -17,7 +17,8 @@ pub use catalog::{
 };
 pub use identity::{access, auth, device, oidc, parental, profile, user, viewer};
 pub use media::{
-    download, hls, markers, playback, probe, remux, stream, subtitle, transcode, trickplay,
+    download, hls, markers, playback, probe, probe_state, remux, stream, subtitle, transcode,
+    trickplay,
 };
 pub use ops::{
     activity_feed, backup, cache_cleaner, db_maintenance, duplicates, jobs, maintenance,
@@ -101,6 +102,10 @@ pub use playback::{PlaybackService, PlaybackSessionOptions, PositionUpdate};
 pub use probe::{
     JOB_KIND as PROBE_JOB_KIND, ProbeBatchReport, ProbeFailure, ProbeInput, ProbeOutcome,
     ProbeService,
+};
+pub use probe_state::{
+    PROBE_BACKOFF_BASE_SECONDS, PROBE_BACKOFF_CAP_SECONDS, PROBE_MAX_ATTEMPTS, ProbeStatus,
+    ProbeStatusView, background_retry_due, effective_probe_status, on_demand_probe_allowed,
 };
 pub use profile::{PreferenceApplied, PreferenceValue, ProfileService};
 pub use reconciliation::{

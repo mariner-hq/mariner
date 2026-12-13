@@ -41,6 +41,7 @@ import { usePlayerShortcuts } from "@/features/player/hooks/use-player-shortcuts
 import { usePlayerTransport } from "@/features/player/hooks/use-player-transport";
 import { usePlayerVolume } from "@/features/player/hooks/use-player-volume";
 import { usePlayerPreferences } from "@/features/player/hooks/use-player-preferences";
+import { useProbeTimeout } from "@/features/player/hooks/use-probe-timeout";
 import { usePlaybackAttach } from "@/features/player/hooks/use-playback-attach";
 import { usePositionPersistence } from "@/features/player/hooks/use-position-persistence";
 import { useRemuxFinalizePoll } from "@/features/player/hooks/use-remux-finalize";
@@ -373,22 +374,40 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           : null;
   });
 
-  /* Direct play when the browser supports the source's codecs, HLS otherwise
-     (and on probe failure). Party mode always uses the room's shared HLS session. */
+  const probeTimedOut = useProbeTimeout(
+    technicalInfo?.probe_state === "pending",
+    activeItemId,
+  );
+
+  /* Direct play when the browser supports the source, HLS otherwise (failed or
+     unavailable probe); party mode always uses the room session. */
   useEffect(() => {
     if (!activeItemId || mode !== null) return;
     if (partyActive) {
       setPlayback({ mode: "hls", reason: "party_session" });
       return;
     }
-    if (technicalInfoError) {
+    if (
+      technicalInfoError ||
+      technicalInfo?.probe_state === "failed" ||
+      probeTimedOut ||
+      // `ok` without a summary is inconsistent; never wait on it.
+      (technicalInfo?.probe_state === "ok" && !technicalInfo.summary)
+    ) {
       setPlayback({ mode: "hls", reason: "probe_unavailable" });
       return;
     }
     const summary = technicalInfo?.summary ?? null;
     if (summary === null) return; // probe still running
     setPlayback(explainPlaybackMode(videoRef.current, summary));
-  }, [activeItemId, mode, technicalInfo, technicalInfoError, partyActive]);
+  }, [
+    activeItemId,
+    mode,
+    technicalInfo,
+    technicalInfoError,
+    partyActive,
+    probeTimedOut,
+  ]);
 
   /* Resume per resume_behaviour: `ask` opens the dialog, `resume` starts at the
      saved position, `restart` at 0. A launch hint wins over the state fetch,

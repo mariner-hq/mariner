@@ -75,6 +75,8 @@ pub struct ProbeInput {
     pub item_id: ItemId,
     pub path: String,
     pub mtime: i64,
+    /// File size at request time — the source-version evidence.
+    pub size: i64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -312,6 +314,40 @@ impl ProbeService {
         accepted
     }
 
+    /// Filter scan candidates through the per-item retry budget, so a terminal
+    /// failure is not re-spawned every scan.
+    pub async fn retain_retryable(
+        &self,
+        items: Vec<models::media_item::MediaItem>,
+    ) -> Vec<models::media_item::MediaItem> {
+        if items.is_empty() {
+            return items;
+        }
+        let ids: Vec<ItemId> = items.iter().map(|item| item.id.clone()).collect();
+        let states = match models::probe_state::find_for_items_batch(&self.pool, &ids).await {
+            Ok(states) => states,
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "probe verdict batch read failed; retrying every candidate"
+                );
+                Default::default()
+            }
+        };
+        let now = crate::util::now_secs().unwrap_or(i64::MAX);
+        items
+            .into_iter()
+            .filter(|item| {
+                crate::services::background_retry_due(
+                    states.get(&item.id),
+                    item.mtime,
+                    item.size,
+                    now,
+                )
+            })
+            .collect()
+    }
+
     /// Execute one queued `probe` job for one item.
     pub async fn run_job(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
         if ctx.is_cancelled() {
@@ -348,6 +384,7 @@ impl ProbeService {
                 item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             },
             self.per_probe_timeout,
             &self.write_actor,
@@ -557,6 +594,9 @@ async fn probe_one(
                     item_id: input.item_id.clone(),
                     library_id: input.library_id.clone(),
                     probed: Box::new(probed),
+                    source_mtime: input.mtime,
+                    source_size: input.size,
+                    probe_version: mariner_types::PROBE_VERSION,
                     reply: tx,
                 })
                 .await
@@ -583,11 +623,48 @@ async fn probe_one(
             }
         }
         Err(mariner_media::probe::ProbeError::Cancelled) => ProbeOutcome::Cancelled,
-        Err(e) => ProbeOutcome::Failed(ProbeFailure {
-            item_id: input.item_id.clone(),
-            path: input.path.clone(),
-            reason: e.to_string(),
-        }),
+        Err(e) => {
+            let reason = e.to_string();
+            // A terminal verdict is a statement about the file. Environmental
+            // faults (missing binary, timeout) leave the item pending so an
+            // on-demand read or a later scan can retry.
+            if super::probe_state::is_terminal_probe_error(&e) {
+                match models::probe_state::record_probe_failure(
+                    pool,
+                    write_actor,
+                    input.item_id.clone(),
+                    input.mtime,
+                    input.size,
+                    mariner_types::PROBE_VERSION,
+                    &reason,
+                )
+                .await
+                {
+                    Ok(state) => tracing::warn!(
+                        item_id = %input.item_id,
+                        attempts = state.attempt_count,
+                        error = %reason,
+                        "probe verdict recorded"
+                    ),
+                    Err(error) => tracing::warn!(
+                        item_id = %input.item_id,
+                        error = %error,
+                        "probe verdict write failed"
+                    ),
+                }
+            } else {
+                tracing::warn!(
+                    item_id = %input.item_id,
+                    error = %reason,
+                    "probe failed without a file verdict; item stays pending"
+                );
+            }
+            ProbeOutcome::Failed(ProbeFailure {
+                item_id: input.item_id.clone(),
+                path: input.path.clone(),
+                reason,
+            })
+        }
     }
 }
 
@@ -648,6 +725,24 @@ impl ProbeRunner for FailingProbeRunner {
         Err(mariner_media::probe::ProbeError::FfprobeNotFound(
             "ffprobe".into(),
         ))
+    }
+}
+
+/// Probe runner that simulates ffprobe running and rejecting the file itself.
+#[cfg(test)]
+pub(crate) struct UnprobeableFileRunner;
+
+#[cfg(test)]
+#[async_trait::async_trait]
+impl ProbeRunner for UnprobeableFileRunner {
+    async fn probe(
+        &self,
+        _path: &Path,
+    ) -> Result<mariner_media::probe::ProbedTechnicalInfo, mariner_media::probe::ProbeError> {
+        Err(mariner_media::probe::ProbeError::FfprobeFailed {
+            status: "exit status: 1".into(),
+            stderr: "invalid data".into(),
+        })
     }
 }
 
@@ -742,6 +837,7 @@ mod tests {
                 item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             }])
             .await;
 
@@ -775,6 +871,7 @@ mod tests {
                 item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             }])
             .await;
         assert_eq!(first.probed, 1);
@@ -786,6 +883,7 @@ mod tests {
                 item_id: item.id,
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             }])
             .await;
         assert_eq!(second.already_fresh, 1);
@@ -844,6 +942,7 @@ mod tests {
                 item_id: item.id,
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             }])
             .await;
 
@@ -877,6 +976,7 @@ mod tests {
             item_id: item.id.clone(),
             path: item.path.clone(),
             mtime: item.mtime,
+            size: item.size,
         }])
         .await;
 
@@ -914,6 +1014,7 @@ mod tests {
                 item_id: item.id,
                 path: item.path,
                 mtime: new_mtime,
+                size: item_size,
             }])
             .await;
         assert_eq!(second.probed, 1);
@@ -930,13 +1031,14 @@ mod tests {
 
         let svc = ProbeService::new_for_test(pool.clone(), 1, handle)
             .await
-            .with_runner(Arc::new(FailingProbeRunner));
+            .with_runner(Arc::new(UnprobeableFileRunner));
         let report = svc
             .probe_batch(&[ProbeInput {
                 library_id: lib_id,
                 item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             }])
             .await;
 
@@ -953,10 +1055,136 @@ mod tests {
             failure.reason
         );
 
-        let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id)
+        let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id.clone())
             .await
             .expect("query");
         assert!(stored.is_none(), "failed probe must not write a row");
+
+        let verdict = models::probe_state::find_by_media_item_id(&pool, item.id)
+            .await
+            .expect("query verdict")
+            .expect("failed probe records its verdict");
+        assert_eq!(verdict.state, models::probe_state::ProbeState::Failed);
+        assert_eq!(verdict.attempt_count, 1);
+        assert_eq!(verdict.source_mtime, item.mtime);
+    }
+
+    #[tokio::test]
+    async fn environmental_probe_failure_leaves_the_item_pending() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
+
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle)
+            .await
+            .with_runner(Arc::new(FailingProbeRunner));
+        let report = svc
+            .probe_batch(&[ProbeInput {
+                library_id: lib_id,
+                item_id: item.id.clone(),
+                path: item.path.clone(),
+                mtime: item.mtime,
+                size: item.size,
+            }])
+            .await;
+
+        assert_eq!(report.failed, 1);
+        assert!(
+            models::probe_state::find_by_media_item_id(&pool, item.id)
+                .await
+                .expect("query verdict")
+                .is_none(),
+            "an environmental failure must not become a terminal file verdict"
+        );
+    }
+
+    #[tokio::test]
+    async fn retain_retryable_is_the_scan_gate() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone()).await;
+
+        let (_, unprobed) = setup_item(&handle, &dir, "unprobed.mkv").await;
+        let (_, terminal) = setup_item(&handle, &dir, "terminal.mkv").await;
+        let (_, backoff) = setup_item(&handle, &dir, "backoff.mkv").await;
+        let (_, changed) = setup_item(&handle, &dir, "changed.mkv").await;
+
+        for _ in 0..3 {
+            models::probe_state::record_probe_failure(
+                &pool,
+                &handle,
+                terminal.id.clone(),
+                terminal.mtime,
+                terminal.size,
+                mariner_types::PROBE_VERSION,
+                "corrupt",
+            )
+            .await
+            .expect("terminal failure");
+        }
+        models::probe_state::record_probe_failure(
+            &pool,
+            &handle,
+            backoff.id.clone(),
+            backoff.mtime,
+            backoff.size,
+            mariner_types::PROBE_VERSION,
+            "corrupt",
+        )
+        .await
+        .expect("backoff failure");
+        models::probe_state::record_probe_failure(
+            &pool,
+            &handle,
+            changed.id.clone(),
+            changed.mtime,
+            changed.size,
+            mariner_types::PROBE_VERSION,
+            "corrupt",
+        )
+        .await
+        .expect("changed failure");
+        let changed = media_item::update_size_mtime(
+            &pool,
+            &handle,
+            &media_item::UpdateSizeMtime {
+                id: changed.id.clone(),
+                size: changed.size + 1,
+                mtime: changed.mtime + 1,
+            },
+        )
+        .await
+        .expect("replace file");
+
+        let kept = svc
+            .retain_retryable(vec![
+                unprobed.clone(),
+                terminal.clone(),
+                backoff.clone(),
+                changed.clone(),
+            ])
+            .await;
+        let kept_ids: Vec<ItemId> = kept.iter().map(|item| item.id.clone()).collect();
+        assert!(
+            kept_ids.contains(&unprobed.id),
+            "an unprobed item must be retried"
+        );
+        assert!(
+            !kept_ids.contains(&terminal.id),
+            "a spent budget must stop scans"
+        );
+        assert!(
+            !kept_ids.contains(&backoff.id),
+            "a recent failure is still in backoff"
+        );
+        assert!(
+            kept_ids.contains(&changed.id),
+            "a replaced file starts a fresh budget"
+        );
     }
 
     #[tokio::test]
@@ -981,6 +1209,7 @@ mod tests {
             item_id: item_b.id.clone(),
             path: item_b.path.clone(),
             mtime: item_b.mtime,
+            size: item_b.size,
         }])
         .await;
 
@@ -997,12 +1226,14 @@ mod tests {
                     item_id: item_a.id,
                     path: item_a.path.clone(),
                     mtime: item_a.mtime,
+                    size: item_a.size,
                 },
                 ProbeInput {
                     library_id: lib_b,
                     item_id: item_b.id,
                     path: item_b.path,
                     mtime: item_b.mtime,
+                    size: item_b.size,
                 },
             ])
             .await;
@@ -1016,6 +1247,7 @@ mod tests {
                 item_id: item_c.id.clone(),
                 path: item_c.path.clone(),
                 mtime: item_c.mtime,
+                size: item_c.size,
             }])
             .await;
         assert_eq!(report_c.failed, 1);
@@ -1058,6 +1290,7 @@ mod tests {
                 item_id: item.id,
                 path: item.path,
                 mtime: item.mtime,
+                size: item.size,
             });
         }
 
@@ -1172,6 +1405,7 @@ mod tests {
             item_id: item.id.clone(),
             path: item.path.clone(),
             mtime: item.mtime,
+            size: item.size,
         }])
         .await;
 
@@ -1221,6 +1455,7 @@ mod tests {
                 item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
+                size: item.size,
             }])
             .await,
             1
@@ -1266,16 +1501,23 @@ mod tests {
             item_id: item.id.clone(),
             path: item.path.clone(),
             mtime: item.mtime,
+            size: item.size,
         }])
         .await;
 
         let id = wait_job_status(&queue, JOB_KIND, crate::JobStatus::Failed).await;
         queue.retry(&id, None, true).await.expect("retry");
         wait_job_status(&queue, JOB_KIND, crate::JobStatus::Succeeded).await;
-        let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id)
+        let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id.clone())
             .await
             .expect("query");
         assert!(stored.is_some(), "the retried probe must store the row");
+        let verdict = models::probe_state::find_by_media_item_id(&pool, item.id)
+            .await
+            .expect("query verdict")
+            .expect("retry records an ok verdict");
+        assert_eq!(verdict.state, models::probe_state::ProbeState::Ok);
+        assert_eq!(verdict.attempt_count, 0);
     }
 
     /// Cancelling a running probe records the verdict and drops the work.
@@ -1324,6 +1566,7 @@ mod tests {
             item_id: item.id.clone(),
             path: item.path.clone(),
             mtime: item.mtime,
+            size: item.size,
         }])
         .await;
 

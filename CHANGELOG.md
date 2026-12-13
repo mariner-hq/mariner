@@ -13,6 +13,15 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
+### Added
+
+- Per-item probe verdicts (`media_probe_state`) exposed as `probe_state` / `probe_attempts` on the technical-info response, with the raw `probe_error` for admins (MAR-183).
+- The player polls a pending probe for up to a minute and shows the failed-probe reason when it gives up.
+
+### Fixed
+
+- Unprobeable files no longer leave the player waiting on a null summary, and technical-info/subtitle reads stop re-enqueueing a probe for a terminal failure (MAR-183).
+
 ## [0.2.0]: 2026-12-08
 
 Release: durable bulk metadata enrichment, a rebuilt Media Health workflow, and a faster player start.

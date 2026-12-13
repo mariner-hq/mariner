@@ -77,5 +77,5 @@ as they are touched, while dynamic SQL stays raw permanently.
 - `scripts/verify/sqlx-offline.sh` — fails when `.sqlx/` is stale against a
   database built from `migrations/` (CI job `sqlx-offline`).
 - `scripts/verify/migration-schema.sh` — applies `migrations/*.sql` to a fresh
-  database and compares the normalized `sqlite_master` snapshot with the frozen
-  `scripts/schema/0.1.0.schema` (CI job `migration-schema`).
+  database and compares the normalized `sqlite_master` snapshot with the
+  checked-in `scripts/schema/applied.schema` (CI job `migration-schema`).

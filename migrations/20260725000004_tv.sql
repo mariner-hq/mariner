@@ -23,7 +23,7 @@
 --   * idx_tv_season_images_season_id
 --
 -- Guarded by scripts/check-migration-schema.sh against
--- scripts/schema/0.1.0.schema.
+-- scripts/schema/applied.schema.
 
 CREATE TABLE tv_shows (
     id          TEXT PRIMARY KEY,

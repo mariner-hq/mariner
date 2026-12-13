@@ -33,7 +33,8 @@ pub use markers::{BlackRun, START_REFINE_BACK, START_REFINE_GAP, refine_run_star
 pub use naming::ParsedFilename;
 pub use normalize::normalize_name;
 pub use probe::{
-    ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo, classify_chapter,
+    PROBE_VERSION, ProbedAudioTrack, ProbedChapter, ProbedSubtitleTrack, ProbedTechnicalInfo,
+    classify_chapter,
 };
 pub use theme::*;
 pub use theme_contract::{ThemeContract, ThemeLimits, contract, default_theme_id};

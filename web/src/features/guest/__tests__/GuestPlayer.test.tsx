@@ -56,7 +56,7 @@ beforeEach(() => {
   scopeGetMock.mockReset();
   techGetMock.mockReset();
   subtitlesGetMock.mockReset();
-  techGetMock.mockResolvedValue(apiOk({ summary: null, audio_tracks: [], subtitle_tracks: [] }));
+  techGetMock.mockResolvedValue(apiOk({ probe_state: "pending", probe_attempts: 0, summary: null, audio_tracks: [], subtitle_tracks: [] }));
   subtitlesGetMock.mockResolvedValue(apiOk([]));
   scopeGetMock.mockResolvedValue(
     apiOk({ scope_type: "item", item: null, library: null, libraries: null, expires_at: null }),

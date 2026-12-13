@@ -16,7 +16,7 @@
 --   * idx_activity_feed_created_at
 --
 -- Guarded by scripts/check-migration-schema.sh against
--- scripts/schema/0.1.0.schema.
+-- scripts/schema/applied.schema.
 
 CREATE TABLE share_tokens (
     token       TEXT PRIMARY KEY NOT NULL,

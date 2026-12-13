@@ -7,6 +7,7 @@ import { makeItem, makeMovieEntry, makePerson, makeShow, makeTvEntry } from "@/t
 import { renderHookWithProvider } from "@/test/render-page";
 import { entryId } from "@/lib/library-item";
 import {
+  nextProbePoll,
   useHomeFeed,
   useItem,
   useProgressMap,
@@ -165,6 +166,8 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
     technicalInfoMock.mockResolvedValue(
       apiOk({
         summary: { container: "mkv", video_codec: "h264", audio_codec: "aac", resolution_width: 1920, resolution_height: 1080, duration_seconds: 7500, created_at: 1, updated_at: 1 },
+        probe_state: "ok",
+        probe_attempts: 0,
         audio_tracks: [],
         subtitle_tracks: [],
       }),
@@ -177,7 +180,7 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
   });
 
   it("useTechnicalInfo resolves a null summary for an unprobed item", async () => {
-    technicalInfoMock.mockResolvedValue(apiOk({ summary: null, audio_tracks: [], subtitle_tracks: [] }));
+    technicalInfoMock.mockResolvedValue(apiOk({ probe_state: "pending", probe_attempts: 0, summary: null, audio_tracks: [], subtitle_tracks: [] }));
 
     const { result } = renderHookWithProvider(() => useTechnicalInfo("item-1"));
 
@@ -526,6 +529,24 @@ describe("use-item hooks (API-backed home rows)", () => {
     const { result } = renderHookWithProvider(() => useHomeFeed());
     await vi.waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.data).toBeUndefined();
+  });
+});
+
+describe("nextProbePoll", () => {
+  it("keeps the 2s cadence and stops at the 60s window", () => {
+    const first = nextProbePoll(null, 1_000);
+    expect(first).toEqual({ startedAt: 1_000, delay: 2_000 });
+
+    const mid = nextProbePoll(first.startedAt, 1_000 + 58_000);
+    expect(mid.delay).toBe(2_000);
+
+    const spent = nextProbePoll(mid.startedAt, 1_000 + 60_000);
+    expect(spent.delay).toBeNull();
+  });
+
+  it("starts a fresh window when the anchor is reset", () => {
+    const restarted = nextProbePoll(null, 100_000);
+    expect(restarted).toEqual({ startedAt: 100_000, delay: 2_000 });
   });
 });
 

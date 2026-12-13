@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# Schema drift guard for the consolidated 0.1.0 migration baseline (MAR-131).
+# Schema drift guard for the applied migration set.
 #
 # Applies migrations/*.sql (in filename/version order) to a fresh in-memory
 # SQLite database, then compares a normalized sqlite_master dump with the
-# frozen snapshot in scripts/schema/0.1.0.schema.
+# checked-in snapshot in scripts/schema/applied.schema.
 #
 # The normalization strips SQL comments and compares SQL tokens, so
-# whitespace/formatting changes in the baseline do not trip the guard while
-# any semantic schema change (table, column, constraint, index, trigger, FTS5
-# object) does.
+# whitespace/formatting changes do not trip the guard while any semantic
+# schema change (table, column, constraint, index, trigger, FTS5 object) does.
 #
 # Usage:
 #   bash scripts/check-migration-schema.sh            # verify (CI/local)
@@ -36,14 +35,14 @@ from pathlib import Path
 
 ROOT = Path.cwd()
 MIGRATIONS = sorted((ROOT / "migrations").glob("*.sql"))
-SNAPSHOT = ROOT / "scripts" / "schema" / "0.1.0.schema"
+SNAPSHOT = ROOT / "scripts" / "schema" / "applied.schema"
 
-HEADER = """# Mariner 0.1.0 schema -- normalized sqlite_master snapshot.
+HEADER = """# Mariner applied schema -- normalized sqlite_master snapshot.
 #
-# This file is the frozen record of the schema produced by the pre-0.1.0
-# incremental migrations (80 files, retired 2026-11-29, MAR-131). It is not a
-# migration and is never applied. scripts/check-migration-schema.sh applies
-# migrations/*.sql to a fresh database and compares the result with this file.
+# The expected schema after applying every migrations/*.sql in order. The
+# 0.1.0 baseline was consolidated from the pre-0.1.0 incremental history
+# (MAR-131); this file tracks the current cumulative schema and is updated only
+# for intentional changes.
 #
 # Format: type|name|tokens  (SQL comments, whitespace and plain identifier
 # quoting normalised).
@@ -182,16 +181,16 @@ if actual != expected:
     diff = difflib.unified_diff(
         expected,
         actual,
-        fromfile="scripts/schema/0.1.0.schema (frozen)",
+        fromfile="scripts/schema/applied.schema (expected)",
         tofile="migrations/*.sql (applied)",
         lineterm="",
     )
     sys.stderr.write("\n".join(diff) + "\n")
     sys.exit(
-        "ERROR: migration baseline diverges from the frozen 0.1.0 schema "
+        "ERROR: applied migrations diverge from scripts/schema/applied.schema "
         "(see diff above). If the change is intentional, run "
         "`bash scripts/check-migration-schema.sh --update` and commit both files."
     )
 
-print(f"OK - migration baseline matches the 0.1.0 schema ({summary})")
+print(f"OK - migrations match scripts/schema/applied.schema ({summary})")
 PY

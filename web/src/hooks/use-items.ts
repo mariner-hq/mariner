@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
@@ -48,14 +48,49 @@ export function useSeasonItems(seasonId: string, limit = 100) {
   });
 }
 
-/** `summary` is null until the server has probed the file, so the block hides. */
-export function useTechnicalInfo(id: string) {
+/** Probe verdict polling: refetch every 2s for at most a minute while pending;
+ *  a probe that never resolves must not spin forever. */
+const PROBE_POLL_SECONDS = 2_000;
+export const PROBE_POLL_WINDOW_MS = 60_000;
+
+/** Next refetch delay for a pending verdict; `null` once the window is spent. */
+export function nextProbePoll(
+  startedAt: number | null,
+  now: number,
+): { startedAt: number; delay: number | null } {
+  const start = startedAt ?? now;
+  return {
+    startedAt: start,
+    delay: now - start >= PROBE_POLL_WINDOW_MS ? null : PROBE_POLL_SECONDS,
+  };
+}
+
+/** `summary` is absent until the verdict is `ok`; `probe_state` separates
+ *  probing from unprobeable. */
+export function useTechnicalInfo(
+  id: string,
+  options: { pollWhilePending?: boolean } = {},
+) {
+  const pollWhilePending = options.pollWhilePending ?? false;
+  const pollStartedAt = useRef<number | null>(null);
+  useEffect(() => {
+    pollStartedAt.current = null;
+  }, [id]);
   return useQuery({
     queryKey: itemKeys.technicalInfo(id),
     queryFn: async () => assertOk(await client.items.technical_info.get(id)),
     enabled: id.length > 0,
     // Probing runs server-side on first request; don't refetch aggressively.
     staleTime: 5 * 60 * 1000,
+    refetchInterval: (query) => {
+      if (!pollWhilePending || query.state.data?.probe_state !== "pending") {
+        pollStartedAt.current = null;
+        return false;
+      }
+      const next = nextProbePoll(pollStartedAt.current, Date.now());
+      pollStartedAt.current = next.startedAt;
+      return next.delay ?? false;
+    },
   });
 }
 

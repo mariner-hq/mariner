@@ -72,6 +72,9 @@ async fn find_probe_needing_filters_by_freshness() {
                 duration_seconds: Some(600.0),
                 ..ProbedTechnicalInfo::default()
             }),
+            source_mtime: item.mtime,
+            source_size: item.size,
+            probe_version: mariner_types::PROBE_VERSION,
             reply: tx,
         })
         .await
@@ -128,6 +131,9 @@ async fn probe_item(
                 duration_seconds: Some(600.0),
                 ..ProbedTechnicalInfo::default()
             }),
+            source_mtime: item.mtime,
+            source_size: item.size,
+            probe_version: mariner_types::PROBE_VERSION,
             reply: tx,
         })
         .await

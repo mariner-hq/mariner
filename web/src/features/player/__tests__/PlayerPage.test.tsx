@@ -137,6 +137,8 @@ function setupMocks(overrides?: { item?: Partial<ItemResponse> }) {
   api("items.trickplay.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no trickplay" } });
   api("items.technical_info.get").mockResolvedValue({
     data: {
+      probe_state: "ok",
+      probe_attempts: 0,
       audio_tracks: [],
       subtitle_tracks: [],
       // jsdom's canPlayType returns "" → not directly playable → HLS path.
