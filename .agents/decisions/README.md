@@ -101,3 +101,4 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-105](105-library-roots-are-read-only-by-default.md) | Library roots are read-only by default | backend | accepted | `adr-105.sh` |
 | [ADR-106](106-sse-is-the-viewer-scoped-event-transport.md) | SSE is the viewer-scoped event transport | backend | accepted | `mod.rs`, `serialization.rs`, `events.rs` |
 | [ADR-107](107-runtime-config-is-hot-by-default.md) | Runtime config is hot by default | backend | policy | policy (not machine-enforced) |
+| [ADR-108](108-fresh-install-metadata-strategy.md) | Fresh-install metadata: per-install keys, opt-in TVmaze, honest no-key state | backend | accepted | `tests.rs`, `tests.rs`, `tvmaze.rs` |

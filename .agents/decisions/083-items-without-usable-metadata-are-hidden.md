@@ -47,3 +47,7 @@ must pay for an item that has nothing to show.
 ## Enforcement
 
 - `crates/db/src/models/browse_query/tests.rs` — the tests that prove this decision.
+
+## Amendments
+
+- 2026-12-14 — a show is presentable on a non-empty `tv_shows.title` or a presentable episode; a provider match is no longer required; enforcement points at the shared predicate tests in `browse_query/tests.rs` (MAR-244, ADR-108).
