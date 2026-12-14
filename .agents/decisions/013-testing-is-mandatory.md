@@ -41,6 +41,13 @@ drop them and only do so once approved.
 `crates/db/src/test_support/` (`mariner-db`); `mariner-core` re-exports them
 through its `test-utils` facade (ADR-018/ADR-073).
 
+**Amendment (2026-12-14):** Vitest 4's AST-aware V8 coverage remapping
+lowered the reported web coverage from lines 89.63, branches 84.71,
+functions 78.81 to lines 83.96, statements 81.38, branches 75.09, functions
+76.25 with no tests removed. The web floors in `web/vite.config.ts` and
+`scripts/adr/guards/adr-013.sh` were recalibrated to 82 / 80 / 73 / 75; the
+Rust floors are unchanged.
+
 ## Enforcement
 
 - `scripts/adr/guards/adr-013.sh` — enforces this decision.

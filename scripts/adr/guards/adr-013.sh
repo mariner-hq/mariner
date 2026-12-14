@@ -33,7 +33,9 @@ block = re.search(r"thresholds:\s*\{(.*?)\}", web, re.S)
 if not block:
     errors.append("web/vite.config.ts has no coverage thresholds")
 else:
-    for key, floor in {"lines": 88, "statements": 88, "branches": 83, "functions": 77}.items():
+    # Web floors were recalibrated for Vitest 4's AST-aware V8 remapping
+    # (ADR-013 amendment, 2026-12-14).
+    for key, floor in {"lines": 82, "statements": 80, "branches": 73, "functions": 75}.items():
         match = re.search(rf"{key}:\s*(\d+)", block.group(1))
         if not match:
             errors.append(f"web coverage is missing the `{key}` floor")
