@@ -84,6 +84,7 @@ export function SetupWizardPage() {
   /** On the providers step, skip advances to folders; everywhere else it exits the wizard. */
   function handleSkip() {
     if (step === 2) {
+      if (providersSaving || tvmazeSaving) return;
       setStep(3);
       return;
     }
@@ -140,7 +141,7 @@ export function SetupWizardPage() {
             tvmazeSaving={tvmazeSaving}
             tvmazeError={tvmazeError}
             onTvmazeChange={(enabled) => void changeTvmaze(enabled)}
-            saving={providersSaving}
+            saving={providersSaving || tvmazeSaving}
             onContinue={() => void handleProvidersContinue()}
           />
         )}
@@ -170,7 +171,8 @@ export function SetupWizardPage() {
         <button
           type="button"
           onClick={handleSkip}
-          className="mt-6 w-full text-center text-label-md text-on-surface-variant/60 transition-colors hover:text-on-surface-variant"
+          disabled={step === 2 && (providersSaving || tvmazeSaving)}
+          className="mt-6 w-full text-center text-label-md text-on-surface-variant/60 transition-colors hover:text-on-surface-variant disabled:opacity-50"
         >
           {strings.setup.skipForNow}
         </button>

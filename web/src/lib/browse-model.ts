@@ -320,7 +320,8 @@ function withParam(params: FilterParams, key: string, raw: string | null): Filte
 }
 
 export function toggleUnmatched(params: FilterParams): FilterParams {
-  return withParam(params, "unmatched_eq", params.unmatched_eq === "true" ? null : "true");
+  const key = paramKey("unmatched", "eq");
+  return withParam(params, key, params[key] === "true" ? null : "true");
 }
 
 export function setListParam(

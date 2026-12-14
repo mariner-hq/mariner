@@ -5,31 +5,20 @@ use super::metadata::{GatewayKeys, build_gateway_with_keys};
 use crate::config::{Config, SettingDef};
 use crate::config_store::ConfigStore;
 use crate::services::{
-    CredentialCheck, GatewayHandle, ProviderCredential, ProviderCredentialValidator,
+    CredentialCheck, CredentialDisposition, GatewayHandle, ProviderCredential,
+    ProviderCredentialState, ProviderCredentialValidator,
 };
 use mariner_providers::ProviderPacerRegistry;
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 
 /// The editable settings whose changes rebuild the provider gateway.
 pub(crate) fn is_provider_config_key(key: &str) -> bool {
-    matches!(
-        key,
-        "providers.tmdb.key"
-            | "providers.tmdb.enabled"
-            | "providers.tvdb.key"
-            | "providers.tvdb.enabled"
-            | "providers.tvmaze.enabled"
-    )
-}
-
-fn provider_name(provider: ProviderCredential) -> &'static str {
-    match provider {
-        ProviderCredential::Tmdb => "tmdb",
-        ProviderCredential::Tvdb => "tvdb",
-    }
+    ProviderCredential::ALL
+        .iter()
+        .any(|provider| key == provider.setting_key() || key == provider.enabled_setting_key())
+        || key == "providers.tvmaze.enabled"
 }
 
 fn set_key(keys: &mut GatewayKeys, provider: ProviderCredential, key: Option<String>) {
@@ -43,23 +32,25 @@ async fn check_credential(
     provider: ProviderCredential,
     key: &str,
     validator: &dyn ProviderCredentialValidator,
-) -> Result<(), ()> {
-    match validator.validate(provider, key).await {
-        CredentialCheck::Valid => Ok(()),
-        CredentialCheck::Unverified { detail } => {
-            tracing::warn!(
-                provider = provider.as_str(),
-                detail = %detail,
-                "provider credential could not be verified; accepting provisionally"
-            );
-            Ok(())
-        }
+) -> CredentialCheck {
+    let check = validator.validate(provider, key).await;
+    match &check {
+        CredentialCheck::Valid => {}
+        CredentialCheck::Unverified { detail } => tracing::warn!(
+            provider = provider.as_str(),
+            detail = %detail,
+            "provider credential could not be verified; accepting provisionally"
+        ),
         CredentialCheck::Invalid { .. } => {
             // Never log provider-supplied detail here: it could echo request input.
             tracing::warn!(provider = provider.as_str(), "provider credential rejected");
-            Err(())
         }
     }
+    check
+}
+
+fn acceptable(check: &CredentialCheck) -> bool {
+    !matches!(check, CredentialCheck::Invalid { .. })
 }
 
 #[derive(Clone)]
@@ -70,7 +61,7 @@ pub struct ProviderGatewayRuntime {
     validator: Arc<dyn ProviderCredentialValidator>,
     rebuild_lock: Arc<tokio::sync::Mutex<()>>,
     generation: Arc<AtomicU64>,
-    accepted: Arc<Mutex<HashMap<ProviderCredential, String>>>,
+    state: Arc<ProviderCredentialState>,
 }
 
 impl ProviderGatewayRuntime {
@@ -79,29 +70,38 @@ impl ProviderGatewayRuntime {
     pub async fn boot(
         store: &Arc<ConfigStore>,
         validator: Arc<dyn ProviderCredentialValidator>,
+        state: Arc<ProviderCredentialState>,
     ) -> Self {
         let config = store.effective();
-        let mut accepted = HashMap::new();
         let mut keys = GatewayKeys::default();
 
         for provider in ProviderCredential::ALL {
-            let name = provider_name(provider);
+            let name = provider.as_str();
             if !config.providers.provider_enabled(name) {
                 continue;
             }
             let Some(key) = config.providers.enabled_key(name) else {
                 continue;
             };
-            match check_credential(provider, &key, validator.as_ref()).await {
-                Ok(()) => {
-                    accepted.insert(provider, key.clone());
-                    set_key(&mut keys, provider, Some(key));
-                }
-                Err(()) => {
+            match state.lookup(provider, &key) {
+                Some(CredentialDisposition::Accepted) => set_key(&mut keys, provider, Some(key)),
+                Some(CredentialDisposition::Rejected) => {
                     tracing::warn!(
-                        provider = provider.as_str(),
-                        "provider key rejected at startup — provider omitted"
+                        provider = name,
+                        "provider key previously rejected — provider omitted"
                     );
+                }
+                None => {
+                    let check = check_credential(provider, &key, validator.as_ref()).await;
+                    state.record(provider, &key, &check);
+                    if acceptable(&check) {
+                        set_key(&mut keys, provider, Some(key));
+                    } else {
+                        tracing::warn!(
+                            provider = name,
+                            "provider key rejected at startup — provider omitted"
+                        );
+                    }
                 }
             }
         }
@@ -115,7 +115,7 @@ impl ProviderGatewayRuntime {
             validator,
             rebuild_lock: Arc::new(tokio::sync::Mutex::new(())),
             generation: Arc::new(AtomicU64::new(0)),
-            accepted: Arc::new(Mutex::new(accepted)),
+            state,
         };
         runtime.register_hooks(store);
         runtime
@@ -156,8 +156,8 @@ impl ProviderGatewayRuntime {
             return;
         };
         let config = store.effective();
-        let (keys, next_accepted) = match self.prepare_keys(&config).await {
-            Ok(prepared) => prepared,
+        let keys = match self.prepare_keys(&config).await {
+            Ok(keys) => keys,
             Err(()) => {
                 if self.generation.load(Ordering::SeqCst) == sequence {
                     tracing::warn!(
@@ -174,44 +174,43 @@ impl ProviderGatewayRuntime {
         if self.generation.load(Ordering::SeqCst) != sequence {
             return;
         }
-        *self
-            .accepted
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = next_accepted;
         self.handle.replace(gateway);
         tracing::info!("provider gateway rebuilt from updated config");
     }
 
-    async fn prepare_keys(
-        &self,
-        config: &Config,
-    ) -> Result<(GatewayKeys, HashMap<ProviderCredential, String>), ()> {
-        let mut next_accepted = self
-            .accepted
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
+    async fn prepare_keys(&self, config: &Config) -> Result<GatewayKeys, ()> {
         let mut keys = GatewayKeys::default();
 
         for provider in ProviderCredential::ALL {
-            let name = provider_name(provider);
+            let name = provider.as_str();
             if !config.providers.provider_enabled(name) {
-                if config.providers.provider_key(name).is_none() {
-                    next_accepted.remove(&provider);
-                }
                 continue;
             }
             let Some(key) = config.providers.enabled_key(name) else {
-                next_accepted.remove(&provider);
                 continue;
             };
-            if next_accepted.get(&provider) != Some(&key) {
-                check_credential(provider, &key, self.validator.as_ref()).await?;
-                next_accepted.insert(provider, key.clone());
+            match self.state.lookup(provider, &key) {
+                Some(CredentialDisposition::Accepted) => {
+                    set_key(&mut keys, provider, Some(key));
+                }
+                Some(CredentialDisposition::Rejected) => {
+                    tracing::warn!(
+                        provider = name,
+                        "provider key previously rejected — provider omitted"
+                    );
+                }
+                None => {
+                    let check = check_credential(provider, &key, self.validator.as_ref()).await;
+                    self.state.record(provider, &key, &check);
+                    if acceptable(&check) {
+                        set_key(&mut keys, provider, Some(key));
+                    } else {
+                        return Err(());
+                    }
+                }
             }
-            set_key(&mut keys, provider, Some(key));
         }
-        Ok((keys, next_accepted))
+        Ok(keys)
     }
 }
 
@@ -221,6 +220,8 @@ mod tests {
     use crate::LibraryType;
     use crate::config::find_setting_def;
     use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
     use std::time::Duration;
 
     type OutcomeFn = dyn Fn(ProviderCredential, &str) -> CredentialCheck + Send + Sync;
@@ -303,7 +304,12 @@ mod tests {
     async fn changing_provider_key_rebuilds_gateway_without_restart() {
         let store = store_with(Config::default());
         let validator = validator_accepting_all();
-        let runtime = ProviderGatewayRuntime::boot(&store, validator.clone()).await;
+        let runtime = ProviderGatewayRuntime::boot(
+            &store,
+            validator.clone(),
+            Arc::new(ProviderCredentialState::default()),
+        )
+        .await;
         let handle = runtime.gateway_handle();
         let before = handle.snapshot();
         assert!(!has_provider(&handle, "tmdb"));
@@ -344,7 +350,12 @@ mod tests {
                 }
             }
         });
-        let runtime = ProviderGatewayRuntime::boot(&store, validator.clone()).await;
+        let runtime = ProviderGatewayRuntime::boot(
+            &store,
+            validator.clone(),
+            Arc::new(ProviderCredentialState::default()),
+        )
+        .await;
         let handle = runtime.gateway_handle();
         assert!(has_provider(&handle, "tmdb"));
         let working = handle.snapshot();
@@ -380,7 +391,12 @@ mod tests {
                 CredentialCheck::Valid
             }
         });
-        let runtime = ProviderGatewayRuntime::boot(&store, validator).await;
+        let runtime = ProviderGatewayRuntime::boot(
+            &store,
+            validator,
+            Arc::new(ProviderCredentialState::default()),
+        )
+        .await;
         let handle = runtime.gateway_handle();
         let before = handle.snapshot();
 
@@ -396,7 +412,12 @@ mod tests {
     async fn enabled_toggle_adds_and_removes_provider_on_next_resolve() {
         let store = store_with(Config::default());
         let validator = validator_accepting_all();
-        let runtime = ProviderGatewayRuntime::boot(&store, validator).await;
+        let runtime = ProviderGatewayRuntime::boot(
+            &store,
+            validator,
+            Arc::new(ProviderCredentialState::default()),
+        )
+        .await;
         let handle = runtime.gateway_handle();
         assert!(!has_provider(&handle, "tvmaze"));
         assert_eq!(
@@ -434,7 +455,12 @@ mod tests {
             .set_provider_key("tmdb", Some("good-key".to_owned()));
         let store = store_with(config);
         let validator = validator_accepting_all();
-        let runtime = ProviderGatewayRuntime::boot(&store, validator).await;
+        let runtime = ProviderGatewayRuntime::boot(
+            &store,
+            validator,
+            Arc::new(ProviderCredentialState::default()),
+        )
+        .await;
         let handle = runtime.gateway_handle();
         assert!(has_provider(&handle, "tmdb"));
 
@@ -453,7 +479,12 @@ mod tests {
     async fn reset_rebuilds_gateway_with_restored_value() {
         let store = store_with(Config::default());
         let validator = validator_accepting_all();
-        let runtime = ProviderGatewayRuntime::boot(&store, validator).await;
+        let runtime = ProviderGatewayRuntime::boot(
+            &store,
+            validator,
+            Arc::new(ProviderCredentialState::default()),
+        )
+        .await;
         let handle = runtime.gateway_handle();
 
         store
@@ -463,5 +494,140 @@ mod tests {
 
         store.reset(def("providers.tvmaze.enabled"));
         wait_until(|| !has_provider(&handle, "tvmaze")).await;
+    }
+
+    #[tokio::test]
+    async fn rejected_key_at_boot_does_not_block_unrelated_provider_toggle() {
+        let mut config = Config::default();
+        config
+            .providers
+            .set_provider_key("tmdb", Some("boot-bad-key".to_owned()));
+        let store = store_with(config);
+        let validator = ScriptedValidator::new(|_, key| {
+            if key == "boot-bad-key" {
+                CredentialCheck::Invalid {
+                    detail: "rejected".to_owned(),
+                }
+            } else {
+                CredentialCheck::Valid
+            }
+        });
+        let state = Arc::new(ProviderCredentialState::default());
+        let runtime = ProviderGatewayRuntime::boot(&store, validator.clone(), state).await;
+        let handle = runtime.gateway_handle();
+        assert!(!has_provider(&handle, "tmdb"));
+
+        let calls_before = validator.calls().len();
+        store
+            .set(def("providers.tvmaze.enabled"), &json!(true))
+            .expect("enable tvmaze");
+        wait_until(|| has_provider(&handle, "tvmaze")).await;
+        assert!(!has_provider(&handle, "tmdb"));
+        assert_eq!(
+            validator.calls().len(),
+            calls_before,
+            "the rejected key must not be revalidated for an unrelated toggle"
+        );
+    }
+
+    #[tokio::test]
+    async fn settings_key_save_validates_once_across_persist_and_rebuild() {
+        let db = crate::test_support::test_db().await;
+        let store = store_with(Config::default());
+        let validator = validator_accepting_all();
+        let state = Arc::new(ProviderCredentialState::default());
+        let runtime = ProviderGatewayRuntime::boot(&store, validator.clone(), state.clone()).await;
+        let handle = runtime.gateway_handle();
+        let settings = crate::services::SettingsService::new(store.clone())
+            .with_write_actor(db.handle.clone())
+            .with_credential_validator(validator.clone())
+            .with_credential_state(state);
+
+        settings
+            .set("providers.tmdb.key", json!("tmdb-new-key"))
+            .await
+            .expect("save provider key");
+        wait_until(|| has_provider(&handle, "tmdb")).await;
+
+        let calls = validator.calls();
+        let saves = calls
+            .iter()
+            .filter(|(provider, key)| {
+                *provider == ProviderCredential::Tmdb && key == "tmdb-new-key"
+            })
+            .count();
+        assert_eq!(saves, 1, "one key save must validate once");
+    }
+
+    struct GatedValidator {
+        entered: tokio::sync::mpsc::UnboundedSender<()>,
+        release: tokio::sync::Semaphore,
+        calls: Mutex<Vec<(ProviderCredential, String)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ProviderCredentialValidator for GatedValidator {
+        async fn validate(&self, provider: ProviderCredential, key: &str) -> CredentialCheck {
+            self.calls
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push((provider, key.to_owned()));
+            if key == "slow-key" {
+                let _ = self.entered.send(());
+                let permit = self.release.acquire().await.expect("semaphore stays open");
+                permit.forget();
+            }
+            CredentialCheck::Valid
+        }
+    }
+
+    #[tokio::test]
+    async fn rapid_provider_changes_converge_on_latest_config() {
+        let store = store_with(Config::default());
+        let (entered_tx, mut entered_rx) = tokio::sync::mpsc::unbounded_channel();
+        let validator = Arc::new(GatedValidator {
+            entered: entered_tx,
+            release: tokio::sync::Semaphore::new(0),
+            calls: Mutex::new(Vec::new()),
+        });
+        let runtime = ProviderGatewayRuntime::boot(
+            &store,
+            validator.clone(),
+            Arc::new(ProviderCredentialState::default()),
+        )
+        .await;
+        let handle = runtime.gateway_handle();
+        let before = handle.snapshot();
+        assert!(!has_provider(&handle, "tmdb"));
+
+        store
+            .set(def("providers.tmdb.key"), &json!("slow-key"))
+            .expect("queue first provider key change");
+        tokio::time::timeout(Duration::from_secs(3), entered_rx.recv())
+            .await
+            .expect("first rebuild reaches validation")
+            .expect("validator still alive");
+
+        store
+            .set(def("providers.tmdb.enabled"), &json!(false))
+            .expect("disable tmdb before first rebuild finishes");
+        validator.release.add_permits(1);
+
+        wait_until(|| !Arc::ptr_eq(&before, &handle.snapshot())).await;
+        assert!(
+            !has_provider(&handle, "tmdb"),
+            "the stale in-flight rebuild must not resurrect a disabled provider"
+        );
+        assert_eq!(
+            validator
+                .calls
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .iter()
+                .filter(|(_, key)| key == "slow-key")
+                .count(),
+            1,
+            "only the in-flight validation runs for the superseded key"
+        );
     }
 }

@@ -57,7 +57,13 @@ impl ProvidersConfig {
     /// Whether a named provider is enabled; unknown/absent defaults to `true`.
     pub fn provider_enabled(&self, name: &str) -> bool {
         if name == "tvmaze" {
-            return self.tvmaze.enabled;
+            return self.enabled_pipelines().any(|(lt, cfg)| {
+                lt == LibraryType::Tv
+                    && cfg
+                        .match_providers
+                        .iter()
+                        .any(|entry| entry.name == "tvmaze")
+            });
         }
         let mut entries = self
             .pipelines()
@@ -72,6 +78,21 @@ impl ProvidersConfig {
     pub fn set_provider_enabled(&mut self, name: &str, enabled: bool) {
         if name == "tvmaze" {
             self.tvmaze.enabled = enabled;
+            if enabled {
+                // The settings toggle is authoritative: clear any explicit
+                // per-library disabled entry so the effective state matches.
+                let mut cfg = self.effective(&LibraryType::Tv);
+                let mut changed = false;
+                for entry in &mut cfg.match_providers {
+                    if entry.name == "tvmaze" && !entry.enabled {
+                        entry.enabled = true;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.tv = cfg;
+                }
+            }
             return;
         }
         for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
@@ -211,7 +232,7 @@ pub struct LibraryProviderConfig {
     pub artwork_fetchers: Vec<ProviderEntry>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ProviderEntry {
     pub name: String,
     /// A disabled provider stays in config but is never constructed. Defaults
@@ -222,6 +243,17 @@ pub struct ProviderEntry {
     pub key: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
+}
+
+impl std::fmt::Debug for ProviderEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProviderEntry")
+            .field("name", &self.name)
+            .field("enabled", &self.enabled)
+            .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .field("kind", &self.kind)
+            .finish()
+    }
 }
 
 impl ProviderEntry {

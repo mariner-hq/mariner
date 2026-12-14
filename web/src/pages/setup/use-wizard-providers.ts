@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useUpdateSetting } from "@/hooks/use-settings";
+import { useSettings, useUpdateSetting } from "@/hooks/use-settings";
 import { useProviderKeyValidation } from "@/features/providers/hooks/use-provider-key-validation";
 import type {
   KeyedProvider,
@@ -32,16 +32,21 @@ function errorMessage(error: unknown): string {
  *  and saving entered keys through the validated settings API. */
 export function useWizardProviders(): UseWizardProvidersResult {
   const saveSetting = useUpdateSetting();
-  const saveTvmazeSetting = useUpdateSetting();
+  const settingsQuery = useSettings();
   const keyValidation = useProviderKeyValidation();
+
+  const serverTvmazeEnabled =
+    settingsQuery.data?.editable.find((entry) => entry.key === "providers.tvmaze.enabled")
+      ?.value === true;
 
   const [tmdbKey, setTmdbKeyState] = useState("");
   const [tvdbKey, setTvdbKeyState] = useState("");
   const [saving, setSaving] = useState(false);
   const [keyErrors, setKeyErrors] = useState<Partial<Record<KeyedProvider, string>>>({});
-  const [tvmazeEnabled, setTvmazeEnabled] = useState(false);
+  const [tvmazeDraft, setTvmazeDraft] = useState<boolean | null>(null);
   const [tvmazeSaving, setTvmazeSaving] = useState(false);
   const [tvmazeError, setTvmazeError] = useState<string | null>(null);
+  const tvmazeEnabled = tvmazeDraft ?? serverTvmazeEnabled;
 
   function setTmdbKey(value: string) {
     setTmdbKeyState(value);
@@ -62,11 +67,11 @@ export function useWizardProviders(): UseWizardProvidersResult {
     setTvmazeError(null);
     setTvmazeSaving(true);
     try {
-      await saveTvmazeSetting.mutateAsync({
+      await saveSetting.mutateAsync({
         key: "providers.tvmaze.enabled",
         value: enabled,
       });
-      setTvmazeEnabled(enabled);
+      setTvmazeDraft(enabled);
     } catch (error) {
       setTvmazeError(errorMessage(error));
     } finally {
@@ -86,24 +91,26 @@ export function useWizardProviders(): UseWizardProvidersResult {
 
     setSaving(true);
     setKeyErrors({});
+    const results = await Promise.allSettled(
+      pending.map((item) =>
+        saveSetting.mutateAsync({ key: item.settingKey, value: item.value }),
+      ),
+    );
     const nextErrors: Partial<Record<KeyedProvider, string>> = {};
     let ok = true;
-    for (const item of pending) {
-      try {
-        await saveSetting.mutateAsync({ key: item.settingKey, value: item.value });
-      } catch (error) {
+    results.forEach((result, index) => {
+      const item = pending[index];
+      if (result.status === "rejected") {
         ok = false;
-        nextErrors[item.provider] = errorMessage(error);
+        nextErrors[item.provider] = errorMessage(result.reason);
+        return;
       }
-    }
+      if (item.provider === "tmdb") setTmdbKeyState("");
+      else setTvdbKeyState("");
+      keyValidation.reset(item.provider);
+    });
     setSaving(false);
     setKeyErrors(nextErrors);
-    if (ok) {
-      setTmdbKeyState("");
-      setTvdbKeyState("");
-      keyValidation.reset("tmdb");
-      keyValidation.reset("tvdb");
-    }
     return ok;
   }
 

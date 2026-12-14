@@ -296,13 +296,19 @@ async fn run() {
 
     let credential_validator: Arc<dyn mariner_core::services::ProviderCredentialValidator> =
         Arc::new(mariner_core::services::LiveProviderCredentialValidator::new());
+    let credential_state = Arc::new(mariner_core::services::ProviderCredentialState::default());
     let settings_service = mariner_core::services::SettingsService::new(config_store.clone())
         .with_write_actor(write_actor_handle.clone())
         .with_events(events.clone())
-        .with_credential_validator(credential_validator.clone());
+        .with_credential_validator(credential_validator.clone())
+        .with_credential_state(credential_state.clone());
 
-    let provider_runtime =
-        mariner_core::boot::ProviderGatewayRuntime::boot(&config_store, credential_validator).await;
+    let provider_runtime = mariner_core::boot::ProviderGatewayRuntime::boot(
+        &config_store,
+        credential_validator,
+        credential_state,
+    )
+    .await;
     let gateway_handle = provider_runtime.gateway_handle();
     let enrichment = build_enrichment_service(
         pool.clone(),

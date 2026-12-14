@@ -4,8 +4,8 @@
 //!
 //! Vanished files are deliberately excluded — they have no metadata to
 //! enrich. The buckets here are the metadata-side ones: `missing` (no provider
-//! row), `fallback` (filename-title fallback), and `needs_review` (ambiguous
-//! match flagged for an admin).
+//! row), `fallback` (filename-title fallback), `needs_review` (ambiguous match
+//! flagged for an admin), and `unmatched` (no provider match and no artwork).
 
 use crate::LibraryId;
 use crate::models::error::ModelError;
@@ -161,10 +161,10 @@ fn push_pending_cte(qb: &mut QueryBuilder<Sqlite>, bucket: Option<PendingBucket>
             'unmatched' AS bucket, 0 AS missing_poster, 0 AS incomplete_episodes, \
             0 AS flagged_episodes, 0 AS fallback_episodes, mi.updated_at AS sort_at",
         );
-        crate::models::media_item::push_unmatched_items(qb);
+        crate::models::media_item::push_unmatched_items(qb, true);
         qb.push(
             " UNION ALL SELECT ts.id, 'show', ts.title, NULL, l.id, l.name, \
-            'tv', 'unmatched', 1, 0, 0, 0, ts.updated_at",
+            'tv', 'unmatched', 0, 0, 0, 0, ts.updated_at",
         );
         crate::models::tv_show::push_unmatched_shows(qb);
         qb.push(") ");

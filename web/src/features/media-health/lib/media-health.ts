@@ -1,5 +1,5 @@
 import type { components } from "@/types/api";
-import { LIBRARY_TYPE_LABELS } from "@/lib/constants";
+import { LIBRARY_TYPE_LABELS, asLibraryType } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 
 export type PendingRow = components["schemas"]["PendingEnrichmentRowResponse"];
@@ -49,7 +49,9 @@ export function toTarget(row: PendingRow): EnrichmentTarget {
 }
 
 export function rowTypeLabel(row: PendingRow): string {
-  if (row.media_type === "music" || row.media_type === "other") return LIBRARY_TYPE_LABELS[row.media_type];
+  if (row.media_type === "music" || row.media_type === "other") {
+    return LIBRARY_TYPE_LABELS[asLibraryType(row.media_type)];
+  }
   return candidateTypeLabel(row.media_type);
 }
 

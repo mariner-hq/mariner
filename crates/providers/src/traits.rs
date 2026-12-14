@@ -42,6 +42,13 @@ pub trait MatchProvider: Send + Sync {
     fn rate_limit(&self) -> Option<RateLimit> {
         None
     }
+
+    /// Whether this provider paces every HTTP request it makes through the
+    /// shared pacer. The gateway skips its own pacing when true so a request is
+    /// never double-paced.
+    fn self_paced(&self) -> bool {
+        false
+    }
 }
 
 /// A provider that can enrich existing metadata with additional fields.

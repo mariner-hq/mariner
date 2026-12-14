@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
@@ -27,6 +27,8 @@ export function useProviderKeyValidation(): UseProviderKeyValidationResult {
       assertOk(await client.settings.providers.validate.post(provider, { key })),
   });
 
+  const generations = useRef<Record<KeyedProvider, number>>({ tmdb: 0, tvdb: 0 });
+
   const setState = useCallback((provider: KeyedProvider, state: ProviderValidationState) => {
     setStates((current) => ({ ...current, [provider]: state }));
   }, []);
@@ -34,11 +36,15 @@ export function useProviderKeyValidation(): UseProviderKeyValidationResult {
   const testKey = useCallback(
     async (provider: KeyedProvider, key: string) => {
       if (key.trim() === "") return;
+      const generation = generations.current[provider] + 1;
+      generations.current[provider] = generation;
       setState(provider, { status: "testing" });
       try {
         const result = await mutateAsync({ provider, key });
+        if (generations.current[provider] !== generation) return;
         setState(provider, validationStateFromResult(result.status));
       } catch (error) {
+        if (generations.current[provider] !== generation) return;
         setState(provider, validationStateFromError(error));
       }
     },
@@ -47,6 +53,7 @@ export function useProviderKeyValidation(): UseProviderKeyValidationResult {
 
   const reset = useCallback(
     (provider: KeyedProvider) => {
+      generations.current[provider] += 1;
       setState(provider, { status: "idle" });
     },
     [setState],

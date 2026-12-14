@@ -24,6 +24,19 @@ import { MediaHealthFilters } from "./components/MediaHealthFilters";
 import { MissingFilesSection } from "./components/MissingFilesSection";
 import { PendingTable } from "./components/PendingTable";
 
+function groupCount(group: unknown): number {
+  if (typeof group !== "object" || group === null || !("count" in group)) return 0;
+  return typeof group.count === "number" ? group.count : 0;
+}
+
+/** Defensive read of the health response's unmatched subgroup totals. */
+function unmatchedTotal(value: unknown): number {
+  if (typeof value !== "object" || value === null) return 0;
+  const items = "items" in value ? value.items : undefined;
+  const shows = "shows" in value ? value.shows : undefined;
+  return groupCount(items) + groupCount(shows);
+}
+
 /** The unified Media health surface: summary, filters, one pending table, and
  *  the bulk auto-match/apply flows. Missing-file cleanup intentionally lives
  *  outside this table. */
@@ -44,8 +57,7 @@ export function MediaHealthPage() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const rows = pending.data?.rows ?? [];
-  const unmatched = health.data?.unmatched;
-  const unmatchedCount = unmatched ? unmatched.items.count + unmatched.shows.count : 0;
+  const unmatchedCount = unmatchedTotal(health.data?.unmatched);
   const total = pending.data?.total ?? 0;
   const pageSize = pending.data?.limit ?? 25;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -181,7 +193,7 @@ export function MediaHealthPage() {
               <ToggleChip
                 active={filter.bucket === "unmatched"}
                 onClick={() => updateFilter({
-                  ...EMPTY_PENDING_FILTER,
+                  ...filter,
                   bucket: filter.bucket === "unmatched" ? "" : "unmatched",
                 })}
               >

@@ -88,6 +88,7 @@ export function ProvidersStep({
             </a>
             <div className="space-y-1.5">
               <label
+                id="setup-tmdb-key-label"
                 htmlFor="setup-tmdb-key"
                 className="text-label-md font-label-md uppercase tracking-wider text-on-surface-variant"
               >
@@ -96,16 +97,15 @@ export function ProvidersStep({
               <ProviderKeyControl
                 id="setup-tmdb-key"
                 label={copy.tmdbKeyLabel}
+                labelledBy="setup-tmdb-key-label"
                 value={tmdbKey}
                 onChange={onTmdbKeyChange}
                 state={tmdbState}
                 onTest={onTestTmdb}
+                errorMessage={
+                  keyErrors.tmdb !== undefined ? copy.saveFailed(keyErrors.tmdb) : undefined
+                }
               />
-              {keyErrors.tmdb !== undefined && (
-                <p role="alert" className="text-xs text-error">
-                  {copy.saveFailed(keyErrors.tmdb)}
-                </p>
-              )}
             </div>
           </div>
 
@@ -117,6 +117,7 @@ export function ProvidersStep({
             <p className="text-xs text-on-surface-variant">{copy.tvdbBody}</p>
             <div className="space-y-1.5">
               <label
+                id="setup-tvdb-key-label"
                 htmlFor="setup-tvdb-key"
                 className="text-label-md font-label-md uppercase tracking-wider text-on-surface-variant"
               >
@@ -125,16 +126,15 @@ export function ProvidersStep({
               <ProviderKeyControl
                 id="setup-tvdb-key"
                 label={copy.tvdbKeyLabel}
+                labelledBy="setup-tvdb-key-label"
                 value={tvdbKey}
                 onChange={onTvdbKeyChange}
                 state={tvdbState}
                 onTest={onTestTvdb}
+                errorMessage={
+                  keyErrors.tvdb !== undefined ? copy.saveFailed(keyErrors.tvdb) : undefined
+                }
               />
-              {keyErrors.tvdb !== undefined && (
-                <p role="alert" className="text-xs text-error">
-                  {copy.saveFailed(keyErrors.tvdb)}
-                </p>
-              )}
             </div>
           </div>
 

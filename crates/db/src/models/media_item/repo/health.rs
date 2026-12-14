@@ -1,12 +1,17 @@
 use super::*;
 
-pub(crate) fn push_unmatched_items(qb: &mut QueryBuilder<Sqlite>) {
+pub(crate) fn push_unmatched_items(qb: &mut QueryBuilder<Sqlite>, movie_only: bool) {
     qb.push(" FROM media_items mi JOIN libraries l ON l.id = mi.library_id \
              LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
              LEFT JOIN metadata_overrides ov ON ov.media_item_id = mi.id AND ov.field_name = 'title' \
-             WHERE mi.season_id IS NULL AND mi.missing_since IS NULL AND ")
-        .push(UNMATCHED_ITEM);
-    push_metadata_present_item(qb);
+             WHERE mi.season_id IS NULL AND mi.missing_since IS NULL ");
+    if movie_only {
+        qb.push(" AND l.type = 'movie' ");
+    }
+    qb.push(" AND ").push(UNMATCHED_ITEM).push(
+        " AND (TRIM(COALESCE(mm.title, '')) <> '' \
+               OR TRIM(COALESCE(ov.override_value, '')) <> '')",
+    );
 }
 
 pub async fn unmatched_items(pool: &SqlitePool) -> Result<(i64, Vec<HealthItem>), ModelError> {
@@ -14,7 +19,7 @@ pub async fn unmatched_items(pool: &SqlitePool) -> Result<(i64, Vec<HealthItem>)
         "SELECT COUNT(*) OVER () AS total, mi.id, \
         COALESCE(ov.override_value, mm.title) AS title, mi.path, mi.album_id IS NOT NULL AS is_track",
     );
-    push_unmatched_items(&mut qb);
+    push_unmatched_items(&mut qb, false);
     qb.push(" ORDER BY mi.updated_at DESC, mi.id LIMIT 50");
     health_sample(pool, qb).await
 }
@@ -33,13 +38,15 @@ where
         .fetch_all(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    let mut total = 0;
+    let total = match rows.first() {
+        Some(row) => row
+            .try_get("total")
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?,
+        None => 0,
+    };
     let items = rows
         .iter()
-        .map(|row| {
-            total = row.try_get("total")?;
-            T::from_row(row)
-        })
+        .map(T::from_row)
         .collect::<Result<Vec<_>, sqlx::Error>>()
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok((total, items))

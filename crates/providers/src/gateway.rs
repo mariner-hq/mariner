@@ -196,7 +196,9 @@ impl Gateway {
         if self.is_cooling_down(provider.name()) {
             return Err(GatewayError::Exhausted);
         }
-        self.pace(provider.name()).await;
+        if !provider.self_paced() {
+            self.pace(provider.name()).await;
+        }
         // A raw search with no hits is an empty result set, not a pipeline
         // failure: `ProviderError::NotFound` must not become `Exhausted`.
         match provider.search(query, library_type).await {
@@ -223,7 +225,9 @@ impl Gateway {
         if self.is_cooling_down(provider.name()) {
             return Err(GatewayError::Exhausted);
         }
-        self.pace(provider.name()).await;
+        if !provider.self_paced() {
+            self.pace(provider.name()).await;
+        }
         let canonical_id = provider.canonical_provider_id(provider_id, library_type);
         match provider.fetch_details(&canonical_id).await {
             Ok(metadata) => Ok(metadata),
@@ -282,7 +286,9 @@ impl Gateway {
                 );
                 continue;
             }
-            self.pace(mp.name()).await;
+            if !mp.self_paced() {
+                self.pace(mp.name()).await;
+            }
 
             // The query is truncated so a hostile/typo'd one cannot balloon
             // the log line; `yearless` flags that the year is client-side.
@@ -300,7 +306,9 @@ impl Gateway {
             match results {
                 Ok(results) if !results.is_empty() => match select_best(results.clone(), parsed) {
                     Ok(selection) => {
-                        self.pace(mp.name()).await;
+                        if !mp.self_paced() {
+                            self.pace(mp.name()).await;
+                        }
                         match mp.fetch_details(&selection.provider_id).await {
                             Ok(meta) => return Ok(Some(meta)),
                             Err(ProviderError::RateLimited(_)) => {
@@ -376,7 +384,9 @@ impl Gateway {
             if self.is_cooling_down(provider.name()) {
                 continue;
             }
-            self.pace(provider.name()).await;
+            if !provider.self_paced() {
+                self.pace(provider.name()).await;
+            }
             match provider.fetch_details(&provider_id).await {
                 Ok(meta) => return Ok(meta),
                 Err(ProviderError::RateLimited(_)) => {
@@ -1780,5 +1790,195 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(meta.provider_id, "movie-999");
+    }
+
+    struct SelfPacedProvider;
+
+    #[async_trait::async_trait]
+    impl MatchProvider for SelfPacedProvider {
+        fn name(&self) -> &'static str {
+            "self_paced"
+        }
+
+        fn rate_limit(&self) -> Option<RateLimit> {
+            Some(RateLimit {
+                requests: 1,
+                window: Duration::from_millis(500),
+                source: "test",
+            })
+        }
+
+        fn self_paced(&self) -> bool {
+            true
+        }
+
+        async fn search(
+            &self,
+            _q: &str,
+            _lt: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            Ok(vec![ProviderSearchResult {
+                provider_id: "self-1".into(),
+                title: "Example Title".into(),
+                year: Some(2010),
+                media_type: ProviderMediaType::Movie,
+                poster_url: None,
+            }])
+        }
+
+        async fn fetch_details(&self, id: &str) -> Result<ProviderMetadata, ProviderError> {
+            Ok(ProviderMetadata {
+                provider_id: id.into(),
+                title: "Example Title".into(),
+                year: Some(2010),
+                media_type: ProviderMediaType::Movie,
+                provider: "self_paced".into(),
+                ..Default::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn gateway_skips_pacing_for_self_paced_providers() {
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![Arc::new(SelfPacedProvider)]);
+        let start = tokio::time::Instant::now();
+        for _ in 0..2 {
+            gateway
+                .resolve(&parsed("Example Title", Some(2010)), &LibraryType::Movie)
+                .await
+                .expect("resolve succeeds");
+        }
+        assert!(
+            start.elapsed() < Duration::from_millis(250),
+            "gateway must not double-pace a self-paced provider"
+        );
+    }
+
+    struct RateLimitedEnricher {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl FieldEnricher for RateLimitedEnricher {
+        fn name(&self) -> &'static str {
+            "limited_enricher"
+        }
+
+        async fn enrich(
+            &self,
+            _m: &mut ProviderMetadata,
+            _lt: &LibraryType,
+        ) -> Result<(), ProviderError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Err(ProviderError::RateLimited("slow down".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn gateway_cools_down_rate_limited_field_enricher() {
+        let enricher = Arc::new(RateLimitedEnricher {
+            calls: AtomicUsize::new(0),
+        });
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![stub_match()])
+            .with_field_enrichers(LibraryType::Movie, vec![enricher.clone()]);
+        for _ in 0..2 {
+            gateway
+                .resolve(&parsed("Example Title", Some(2010)), &LibraryType::Movie)
+                .await
+                .expect("match still succeeds");
+        }
+        assert_eq!(
+            enricher.calls.load(Ordering::SeqCst),
+            1,
+            "a rate-limited enricher is skipped during cooldown"
+        );
+    }
+
+    #[tokio::test]
+    async fn gateway_search_provider_cools_down_after_rate_limit() {
+        let provider = Arc::new(CountingRateLimitedProvider {
+            name: "ratelimited",
+            calls: AtomicUsize::new(0),
+        });
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![provider.clone()]);
+        for _ in 0..2 {
+            let result = gateway
+                .search_provider("ratelimited", "query", &LibraryType::Movie)
+                .await;
+            assert!(matches!(result, Err(GatewayError::Exhausted)));
+        }
+        assert_eq!(
+            provider.calls.load(Ordering::SeqCst),
+            1,
+            "cooldown skips the network call on the second search"
+        );
+    }
+
+    struct RateLimitedAmbiguousProvider {
+        name: &'static str,
+        fetched_ids: Mutex<Vec<String>>,
+        candidates: Vec<(String, String, Option<i64>)>,
+    }
+
+    #[async_trait::async_trait]
+    impl MatchProvider for RateLimitedAmbiguousProvider {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+
+        async fn search(
+            &self,
+            _q: &str,
+            _lt: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            Ok(self
+                .candidates
+                .iter()
+                .map(|(id, title, year)| ProviderSearchResult {
+                    provider_id: id.clone(),
+                    title: title.clone(),
+                    year: *year,
+                    media_type: ProviderMediaType::Movie,
+                    poster_url: None,
+                })
+                .collect())
+        }
+
+        async fn fetch_details(&self, id: &str) -> Result<ProviderMetadata, ProviderError> {
+            self.fetched_ids.lock().unwrap().push(id.to_owned());
+            Err(ProviderError::RateLimited("slow down".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn gateway_consensus_details_falls_back_after_rate_limit() {
+        let a = Arc::new(RateLimitedAmbiguousProvider {
+            name: "limited_a",
+            fetched_ids: Mutex::new(vec![]),
+            candidates: vec![
+                ("a-s1".into(), "Shared Title".into(), None),
+                ("a-s2".into(), "Shared Title".into(), None),
+            ],
+        });
+        let b = Arc::new(AmbiguousProvider {
+            name: "amb_b",
+            fetched_ids: Mutex::new(vec![]),
+            candidates: vec![
+                ("b-s1".into(), "Shared Title".into(), None),
+                ("b-s2".into(), "Shared Title".into(), None),
+            ],
+        });
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![a.clone(), b.clone()]);
+        let meta = gateway
+            .resolve(&parsed("Shared Title", None), &LibraryType::Movie)
+            .await
+            .expect("second contributor details should win after a rate-limited first");
+        assert_eq!(meta.provider_id, "b-s1");
+        assert!(gateway.is_cooling_down("limited_a"));
+        assert_eq!(b.fetched_ids.lock().unwrap().as_slice(), ["b-s1"]);
     }
 }

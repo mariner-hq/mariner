@@ -9111,7 +9111,14 @@
             }
           },
           "429": {
-            "description": "Too many credential checks"
+            "description": "Too many credential checks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -9162,7 +9169,17 @@
             "description": "Admin only"
           },
           "422": {
-            "description": "Unknown key or invalid value",
+            "description": "Unknown key, invalid value, or rejected provider credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many provider credential writes",
             "content": {
               "application/json": {
                 "schema": {

@@ -3,9 +3,12 @@
 //! provenance (`source`).
 
 use super::provider_validation::{
-    CredentialCheck, ProviderCredential, ProviderCredentialStatus, ProviderCredentialValidator,
+    CredentialCheck, ProviderCredential, ProviderCredentialState, ProviderCredentialStatus,
+    ProviderCredentialValidator,
 };
-use crate::config::{SettingDef, SettingKind, SettingSection, validate_setting};
+use crate::config::{
+    MAX_PROVIDER_KEY_BYTES, SettingDef, SettingKind, SettingSection, validate_setting,
+};
 use crate::config_store::{ConfigStore, Source};
 use mariner_db::models::app_setting;
 use mariner_db::models::error::ModelError;
@@ -36,7 +39,7 @@ pub enum SettingsError {
     WriteActorNotConfigured,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct EditableSettingInfo {
     pub key: &'static str,
     pub kind: SettingKind,
@@ -44,6 +47,24 @@ pub struct EditableSettingInfo {
     pub source: Source,
     pub restart_required: bool,
     pub section: SettingSection,
+}
+
+impl std::fmt::Debug for EditableSettingInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let value = if self.kind.is_secret() {
+            Value::String("<redacted>".to_owned())
+        } else {
+            self.value.clone()
+        };
+        f.debug_struct("EditableSettingInfo")
+            .field("key", &self.key)
+            .field("kind", &self.kind)
+            .field("value", &value)
+            .field("source", &self.source)
+            .field("restart_required", &self.restart_required)
+            .field("section", &self.section)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +93,7 @@ pub struct SettingsService {
     write_actor: Option<WriteActorHandle>,
     events: Option<crate::events::EventBus>,
     credential_validator: Option<Arc<dyn ProviderCredentialValidator>>,
+    credential_state: Option<Arc<ProviderCredentialState>>,
 }
 
 impl SettingsService {
@@ -81,6 +103,7 @@ impl SettingsService {
             write_actor: None,
             events: None,
             credential_validator: None,
+            credential_state: None,
         }
     }
 
@@ -101,6 +124,13 @@ impl SettingsService {
         validator: Arc<dyn ProviderCredentialValidator>,
     ) -> Self {
         self.credential_validator = Some(validator);
+        self
+    }
+
+    /// Share the credential outcome memory with the hot gateway runtime so a
+    /// key save validates once and the rebuild trusts the recorded result.
+    pub fn with_credential_state(mut self, state: Arc<ProviderCredentialState>) -> Self {
+        self.credential_state = Some(state);
         self
     }
 
@@ -259,7 +289,11 @@ impl SettingsService {
             && let Some(secret) = value.as_str()
             && !secret.is_empty()
         {
-            match self.run_validation(provider, secret).await {
+            let check = self.run_validation(provider, secret).await;
+            if let Some(state) = &self.credential_state {
+                state.record(provider, secret, &check);
+            }
+            match check {
                 CredentialCheck::Valid => {}
                 CredentialCheck::Unverified { detail } => {
                     tracing::warn!(
@@ -345,6 +379,11 @@ impl SettingsService {
             return Err(SettingsError::InvalidCredentials(
                 "API key must not be empty".to_owned(),
             ));
+        }
+        if key.len() > MAX_PROVIDER_KEY_BYTES {
+            return Err(SettingsError::InvalidCredentials(format!(
+                "API key must be at most {MAX_PROVIDER_KEY_BYTES} bytes"
+            )));
         }
         match self.run_validation(provider, key).await {
             CredentialCheck::Valid => Ok(ProviderCredentialStatus::Valid),

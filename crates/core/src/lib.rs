@@ -9,20 +9,7 @@ pub const MAX_CONCURRENT_READS_PER_REQUEST: usize = 2;
 pub mod config;
 
 /// Binary-only boot surface. `api` must never reference this.
-pub mod boot {
-    mod metadata;
-    mod provider_config;
-    pub use crate::external::check_external_tools;
-    pub use mariner_db::maintenance::{checkpoint_wal, quick_check};
-    pub use mariner_db::models::app_setting;
-    pub use mariner_db::write_actor::WriteActor;
-    pub use mariner_db::{
-        DbError, MIGRATOR, PoolConfig, init_event_pool, init_event_pool_with, init_pool,
-        init_pool_with,
-    };
-    pub use metadata::{build_gateway, build_match_gateway};
-    pub use provider_config::ProviderGatewayRuntime;
-}
+pub mod boot;
 pub use config::store as config_store;
 /// Cheap DB liveness probe for readiness routes (API-visible, not binary-only).
 pub use mariner_db::maintenance::ping;

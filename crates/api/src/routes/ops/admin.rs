@@ -1378,11 +1378,18 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["fallback"]["items"]["count"], 1);
-        assert_eq!(body["unmatched"]["items"]["count"], 1);
         assert_eq!(
-            body["unmatched"]["items"]["items"][0]["id"],
-            unmatched.id.to_string()
+            body["unmatched"]["items"]["count"], 2,
+            "both the provider-less item and the fallback item lack a provider and artwork"
         );
+        let unmatched_ids: Vec<&str> = body["unmatched"]["items"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row["id"].as_str())
+            .collect();
+        assert!(unmatched_ids.contains(&unmatched.id.to_string().as_str()));
+        assert!(unmatched_ids.contains(&item.id.to_string().as_str()));
         assert_eq!(
             body["fallback"]["items"]["items"][0]["title"], "Stuck (2010)",
             "the fallback row is surfaced with its filename title"

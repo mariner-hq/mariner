@@ -86,7 +86,7 @@ pub fn push_metadata_present_show(builder: &mut QueryBuilder<Sqlite>) {
          )",
     );
 }
-pub(crate) const UNMATCHED_ITEM: &str = "(mm.provider IS NULL AND \
+pub(crate) const UNMATCHED_ITEM: &str = "((mm.provider IS NULL OR mm.provider = 'fallback') AND \
     TRIM(COALESCE(mm.poster_url, '')) = '' AND TRIM(COALESCE(mm.backdrop_url, '')) = '')";
-pub(crate) const UNMATCHED_SHOW: &str = "(ts.provider IS NULL AND \
+pub(crate) const UNMATCHED_SHOW: &str = "((ts.provider IS NULL OR ts.provider = 'fallback') AND \
     TRIM(COALESCE(ts.poster_url, '')) = '' AND TRIM(COALESCE(ts.backdrop_url, '')) = '')";

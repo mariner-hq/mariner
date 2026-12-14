@@ -1,68 +1,68 @@
-//! Token-bucket rate limiting: a background task refills a
-//! [`tokio::sync::Semaphore`]'s permits at the configured rate, plus the shared
+//! Lazy sliding-window rate limiting: at most `requests` calls in any
+//! `window`, with no background timers, plus the shared
 //! [`ProviderPacerRegistry`] that hands the same limiter to the gateway and a
 //! provider's own fan-out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
-use tokio::sync::Semaphore;
-use tokio::task::JoinHandle;
+use std::time::Duration;
+
+use tokio::time::Instant;
 
 use crate::traits::RateLimit;
 
-/// A token-bucket rate limiter that enforces a per-provider request rate.
-/// Callers wait for a permit with [`acquire`](RateLimiter::acquire).
+/// A lazy sliding-window rate limiter that enforces a per-provider request rate.
+/// Callers wait for a slot with [`acquire`](RateLimiter::acquire).
 pub struct RateLimiter {
-    semaphore: Arc<Semaphore>,
-    max_permits: usize,
-    refill_task: JoinHandle<()>,
+    requests: usize,
+    window: Duration,
+    /// Admitted call times inside the window, oldest first.
+    admitted: Mutex<VecDeque<Instant>>,
 }
 
 impl RateLimiter {
-    /// Spawn the background refill task; it is aborted when the limiter drops.
     pub fn new(limit: &RateLimit) -> Self {
-        let max_permits = limit.requests as usize;
-        let semaphore = Arc::new(Semaphore::new(max_permits));
-        let sem = semaphore.clone();
-        let refill_interval = limit
-            .window
-            .checked_div(max_permits as u32)
-            .unwrap_or(limit.window);
-
-        let refill_task = tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(refill_interval).await;
-                if sem.available_permits() < max_permits {
-                    sem.add_permits(1);
-                }
-            }
-        });
-
         Self {
-            semaphore,
-            max_permits,
-            refill_task,
+            requests: limit.requests as usize,
+            window: limit.window,
+            admitted: Mutex::new(VecDeque::new()),
         }
     }
 
-    /// Wait until a permit is available, then consume it.
+    /// Wait until a slot is available in the sliding window, then consume it.
     pub async fn acquire(&self) {
-        // The semaphore is owned by this limiter and never closed, so an error
-        // means the refill task is gone: skip pacing rather than block forever.
-        if let Ok(permit) = self.semaphore.acquire().await {
-            permit.forget();
+        if self.requests == 0 {
+            return;
+        }
+        loop {
+            let wait = {
+                let mut admitted = self
+                    .admitted
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let now = Instant::now();
+                while admitted
+                    .front()
+                    .is_some_and(|oldest| now.duration_since(*oldest) >= self.window)
+                {
+                    admitted.pop_front();
+                }
+                if admitted.len() < self.requests {
+                    admitted.push_back(now);
+                    return;
+                }
+                let oldest = admitted.front().copied().unwrap_or(now);
+                (oldest + self.window)
+                    .checked_duration_since(now)
+                    .unwrap_or(Duration::ZERO)
+            };
+            tokio::time::sleep(wait).await;
         }
     }
 
-    /// Return the maximum number of permits (requests per window).
+    /// Return the maximum number of requests per window.
     pub fn max_permits(&self) -> usize {
-        self.max_permits
-    }
-}
-
-impl Drop for RateLimiter {
-    fn drop(&mut self) {
-        self.refill_task.abort();
+        self.requests
     }
 }
 
@@ -156,25 +156,53 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rate_limiter_drop_aborts_refill_task() {
+    async fn rate_limiter_enforces_sliding_window_without_bursts() {
         let limit = RateLimit {
-            requests: 1,
-            window: Duration::from_millis(20),
+            requests: 2,
+            window: Duration::from_millis(80),
             source: "test",
         };
         let limiter = RateLimiter::new(&limit);
-        // The refill task owns a strong reference to the semaphore, so the
-        // weak handle only dies once the aborted task actually drops.
-        let semaphore = Arc::downgrade(&limiter.semaphore);
-        drop(limiter);
+        let start = tokio::time::Instant::now();
+        limiter.acquire().await;
+        limiter.acquire().await;
+        limiter.acquire().await;
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(80),
+            "third call must wait out the first window, got {elapsed:?}"
+        );
+    }
 
-        tokio::time::timeout(Duration::from_secs(1), async {
-            while semaphore.upgrade().is_some() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("refill task must stop after the limiter is dropped");
+    #[tokio::test]
+    async fn rate_limiter_does_not_double_burst_across_window_boundary() {
+        let limit = RateLimit {
+            requests: 1,
+            window: Duration::from_millis(80),
+            source: "test",
+        };
+        let limiter = RateLimiter::new(&limit);
+        limiter.acquire().await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let start = tokio::time::Instant::now();
+        limiter.acquire().await;
+        assert!(
+            start.elapsed() >= Duration::from_millis(10),
+            "second call must wait for the first call to leave the window"
+        );
+    }
+
+    #[tokio::test]
+    async fn rate_limiter_zero_requests_never_blocks() {
+        let limit = RateLimit {
+            requests: 0,
+            window: Duration::from_secs(1),
+            source: "test",
+        };
+        let limiter = RateLimiter::new(&limit);
+        tokio::time::timeout(Duration::from_millis(50), limiter.acquire())
+            .await
+            .expect("zero requests disables pacing");
     }
 
     #[tokio::test]

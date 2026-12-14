@@ -255,6 +255,10 @@ impl MatchProvider for MusicBrainzProvider {
         Some(Self::rate_limit_config())
     }
 
+    fn self_paced(&self) -> bool {
+        true
+    }
+
     async fn search(
         &self,
         query: &str,

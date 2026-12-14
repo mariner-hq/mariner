@@ -165,9 +165,13 @@ async fn unmatched_filters_both_branches_before_pagination() {
         .await
         .unwrap();
 
-    for (flag, expected) in [
-        (true, [movie.to_string(), show.id.to_string()]),
-        (false, [matched.to_string(), illustrated.id.to_string()]),
+    for (flag, expected, expected_count) in [
+        (
+            true,
+            vec![movie.to_string(), matched.to_string(), show.id.to_string()],
+            3,
+        ),
+        (false, vec![illustrated.id.to_string()], 1),
     ] {
         let mut query = BrowseQuery::new(BrowseScope::All, 0, 20);
         query.filter = Some(FilterNode::clause(
@@ -183,7 +187,10 @@ async fn unmatched_filters_both_branches_before_pagination() {
             now: 0,
         };
         let rows = browse_matches(&db.pool, &params).await.unwrap();
-        assert_eq!(count_browse_matches(&db.pool, &params).await.unwrap(), 2);
+        assert_eq!(
+            count_browse_matches(&db.pool, &params).await.unwrap(),
+            expected_count
+        );
         assert_eq!(
             rows.iter().map(|row| row.id()).collect::<Vec<_>>(),
             expected

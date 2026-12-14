@@ -181,10 +181,11 @@ describe("SettingsPage", () => {
     // The hint copy is hidden until the label's explainer icon is hovered.
     expect(within(sessionCard).queryByText(hint)).not.toBeInTheDocument();
 
-    const label = within(sessionCard).getByText(strings.settings.settings.sessionExpiry);
-    const tooltipTarget = label.nextElementSibling;
-    expect(tooltipTarget).not.toBeNull();
-    fireEvent.mouseEnter(tooltipTarget!);
+    fireEvent.mouseEnter(
+      within(sessionCard).getByRole("button", {
+        name: `${strings.common.moreInfo}: ${strings.settings.settings.sessionExpiry}`,
+      }),
+    );
     expect(await within(sessionCard).findByText(hint)).toBeInTheDocument();
   });
 
@@ -448,16 +449,26 @@ describe("SettingsPage", () => {
     renderSettings();
 
     const card = await screen.findByRole("region", { name: CARD_ENRICHMENT });
-    const tmdbLabel = within(card).getByText(strings.settings.settings.providerTmdbKey);
-    expect(tmdbLabel.nextElementSibling).not.toBeNull();
-    fireEvent.mouseEnter(tmdbLabel.nextElementSibling!);
+    fireEvent.mouseEnter(
+      within(card).getByRole("button", {
+        name: `${strings.common.moreInfo}: ${strings.settings.settings.providerTmdbKey}`,
+      }),
+    );
     const tmdbHint = await within(card).findByText(strings.settings.settings.providerTmdbKeyHint);
     expect(tmdbHint).toBeInTheDocument();
     expect(strings.settings.settings.providerTmdbKeyHint).toContain("v4");
     expect(strings.settings.settings.providerTmdbKeyHint).not.toContain("v3");
+    fireEvent.mouseLeave(
+      within(card).getByRole("button", {
+        name: `${strings.common.moreInfo}: ${strings.settings.settings.providerTmdbKey}`,
+      }),
+    );
 
-    const tvdbLabel = within(card).getByText(strings.settings.settings.providerTvdbKey);
-    fireEvent.mouseEnter(tvdbLabel.nextElementSibling!);
+    fireEvent.mouseEnter(
+      within(card).getByRole("button", {
+        name: `${strings.common.moreInfo}: ${strings.settings.settings.providerTvdbKey}`,
+      }),
+    );
     expect(
       await within(card).findByText(strings.settings.settings.providerTvdbKeyHint),
     ).toBeInTheDocument();

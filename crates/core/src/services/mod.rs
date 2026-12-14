@@ -110,8 +110,8 @@ pub use probe_state::{
 };
 pub use profile::{PreferenceApplied, PreferenceValue, ProfileService};
 pub use provider_validation::{
-    CredentialCheck, LiveProviderCredentialValidator, ProviderCredential, ProviderCredentialStatus,
-    ProviderCredentialValidator,
+    CredentialCheck, CredentialDisposition, LiveProviderCredentialValidator, ProviderCredential,
+    ProviderCredentialState, ProviderCredentialStatus, ProviderCredentialValidator,
 };
 pub use reconciliation::{
     DEFAULT_STALE_PARTIAL_GRACE, DatabaseReport, HlsSweepReport, MAX_REPORTED_ERRORS,

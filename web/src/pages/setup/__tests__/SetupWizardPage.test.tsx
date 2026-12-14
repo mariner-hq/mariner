@@ -53,6 +53,10 @@ beforeEach(async () => {
   mocks("libraries.scan.post").mockReset();
   mocks("libraries.scan.cancel.post").mockReset();
   mocks("settings.update.put").mockReset();
+  mocks("settings.list.get").mockReset();
+  mocks("settings.list.get").mockResolvedValue(
+    apiOk({ editable: [], read_only: [] }),
+  );
   mocks("settings.providers.validate.post").mockReset();
   navigateMock.mockReset();
 
@@ -205,6 +209,57 @@ describe("SetupWizardPage", () => {
       expect(mocks("settings.update.put")).toHaveBeenCalledWith("providers.tvmaze.enabled", { value: true }),
     );
     await waitFor(() => expect(toggle).toBeChecked());
+  });
+
+  it("seeds the TVmaze toggle from the server settings snapshot", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    mocks("settings.list.get").mockResolvedValue(
+      apiOk({
+        editable: [
+          {
+            key: "providers.tvmaze.enabled",
+            value: true,
+            source: "db",
+            restart_required: false,
+            kind: "bool",
+            is_set: true,
+            section: "providers",
+          },
+        ],
+        read_only: [],
+      }),
+    );
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+    const toggle = screen.getByRole("switch", { name: strings.setup.providers.tvmazeToggle });
+    await waitFor(() => expect(toggle).toBeChecked());
+  });
+
+  it("blocks continue and skip while the TVmaze toggle is saving", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    let resolveSave: ((value: unknown) => void) | undefined;
+    const pending = new Promise((resolve) => {
+      resolveSave = resolve;
+    });
+    mocks("settings.update.put").mockReturnValueOnce(pending);
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+    const toggle = screen.getByRole("switch", { name: strings.setup.providers.tvmazeToggle });
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(mocks("settings.update.put")).toHaveBeenCalledWith("providers.tvmaze.enabled", { value: true }),
+    );
+    expect(screen.getByRole("button", { name: strings.setup.providers.saving })).toBeDisabled();
+    expect(screen.getByRole("button", { name: strings.setup.skipForNow })).toBeDisabled();
+
+    await act(async () => {
+      resolveSave?.(
+        apiOk({ key: "providers.tvmaze.enabled", value: true, source: "db", restart_required: false, applied: true }),
+      );
+      await pending;
+    });
   });
 
   it("redirects home when libraries already exist — first run is over", async () => {

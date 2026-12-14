@@ -3,7 +3,7 @@
 > **Status: pre-1.0.** Schema and APIs may change between releases. This
 > document describes the current shape, not a compatibility contract.
 
-Last updated: 2026-12-05
+Last updated: 2026-12-14
 
 ---
 
@@ -1224,7 +1224,7 @@ graph TD
 
 **Why NFO is not a provider:** NFO files are sidecar XML that live next to the media file. The provider trait's search-by-query shape doesn't fit this pattern. NFO is a pair of free functions (`import`, `export`) + a path helper (`nfo_path_for`) that runs before the gateway.
 
-** gateway:** The `Gateway` struct resolves metadata by walking a configurable per-library-type pipeline. Match providers are tried in order (fall-through on `NotFound`/empty and on `RateLimited`, which cools that provider down for about 60 seconds so later resolves skip it without a network call), then field enrichers run on the result (best-effort). A `FieldEnricher::needs_enrichment` gate skips pacing + calling when the enricher has nothing to do for an item (Wikipedia skips when the match provider already supplied an overview), without it, a 1 req/s enricher taxes every matched item with a wait and serializes the whole pipeline at its rate regardless of worker concurrency. **Matching algorithm (2026-08-29):** the gateway issues a **single year-less query** per provider (appending the year, "Example Title 1999", pushes many titles past TMDb's relevance cutoff to 0 results, and franchise titles' year queries abort ambiguous before a no-year retry could run). The parsed year is applied client-side during selection instead: dedupe by `provider_id` → 1 candidate = match → unique **exact-title** match (normalized) = match → unique **year match within the exact-title set** = match → unique year match across ALL results = match → else ambiguous (never auto-pick). After every provider is tried, a **cross-provider consensus** pass unions the ambiguous candidates and trusts a candidate returned by more than one DISTINCT provider (grouped by normalized title+year, then title-only), exactly one such candidate = match, details fetched from the first provider that contributed it. A provider `ProviderFailure`/`InvalidCredentials` still aborts the whole resolve; `NotFound` and `RateLimited` fall through, and a resolve returns `Exhausted` when every provider is exhausted or cooling down. Movies' built-in match chain is `[tmdb, tvdb]` (TVDb is a movie fallback provider, its catalog covers non-English/romanized titles TMDb misses); TV stays `[tvdb, tmdb]`. Only configured providers are assembled into the chain: a keyed provider without a key (or one failing init) is omitted, never substituted with a placeholder, so unconfigured providers are never hit. See `crates/providers/src/gateway.rs`, the shared `boot::build_gateway` in `crates/core/src/boot/metadata.rs`, and the hot rebuild runtime in `crates/core/src/boot/provider_config.rs`.
+** gateway:** The `Gateway` struct resolves metadata by walking a configurable per-library-type pipeline. Match providers are tried in order (fall-through on `NotFound`/empty and on `RateLimited`, which cools that provider down for about 60 seconds so later resolves skip it without a network call), then field enrichers run on the result (best-effort). A `FieldEnricher::needs_enrichment` gate skips pacing + calling when the enricher has nothing to do for an item (Wikipedia skips when the match provider already supplied an overview), without it, a 1 req/s enricher taxes every matched item with a wait and serializes the whole pipeline at its rate regardless of worker concurrency. **Matching algorithm (2026-08-29):** the gateway issues a **single year-less query** per provider (appending the year, "Example Title 1999", pushes many titles past TMDb's relevance cutoff to 0 results, and franchise titles' year queries abort ambiguous before a no-year retry could run). The parsed year is applied client-side during selection instead: dedupe by `provider_id` → 1 candidate = match → unique **exact-title** match (normalized) = match → unique **year match within the exact-title set** = match → unique year match across ALL results = match → else ambiguous (never auto-pick). After every provider is tried, a **cross-provider consensus** pass unions the ambiguous candidates and trusts a candidate returned by more than one DISTINCT provider (grouped by normalized title+year, then title-only), exactly one such candidate = match, details fetched from the first provider that contributed it. A provider `ProviderFailure`/`InvalidCredentials` still aborts the whole resolve; `NotFound` and `RateLimited` fall through, and a resolve returns `Exhausted` when every provider is exhausted or cooling down. Movies' built-in match chain is `[tmdb, tvdb]` (TVDb is a movie fallback provider, its catalog covers non-English/romanized titles TMDb misses); TV stays `[tvdb, tmdb]`. Only configured providers are assembled into the chain: a keyed provider without a key (or one failing init) is omitted, never substituted with a placeholder, so unconfigured providers are never hit. See `crates/providers/src/gateway.rs`, the shared gateway builder in `crates/core/src/boot/metadata.rs`, and the hot rebuild runtime in `crates/core/src/boot/provider_config.rs`.
 
 **Traits:** `MatchProvider`, `FieldEnricher`, `ArtworkFetcher` in `crates/providers/src/traits.rs`. `RateLimit` config struct declares per-provider limits used by the `RateLimiter` (`crates/providers/src/pacing.rs`); a `ProviderPacerRegistry` created once outside the gateway hands the same `Arc<RateLimiter>` to the gateway and provider-owned fan-out (TMDb person harvest, MusicBrainz).
 
@@ -1235,7 +1235,8 @@ graph TD
 ** provider gateway:** The hardcoded precedence in `EnrichmentService::search_and_fetch` has been replaced by a configurable `Gateway`. Providers are split into three sibling traits:
 
 - **`MatchProvider`** -- search → id → fetch_details. First successful match wins.
-  Fall-through on `NotFound`/empty results only.
+  Fall-through on `NotFound`/empty results and on `RateLimited` (which cools the
+  provider down for about 60 seconds).
 - **`FieldEnricher`** -- given matched metadata, adds optional fields (overview,
   ratings, tags). Always runs, best-effort. Must not clobber match-provider fields.
 - **`ArtworkFetcher`** -- future path for image downloads.
@@ -1287,7 +1288,7 @@ validate-and-rebuild task; a changed enabled keyed credential is validated with
 `Unverified` (transient) and rejecting `Invalid` while keeping the working
 gateway and logging the rejection. Rapid changes are last-wins: the newest
 sequence rebuilds from the store's current effective config, and a rebuild
-never swaps stale state. Rebuilds reuse the boot `build_gateway` builder and
+never swaps stale state. Rebuilds reuse the boot gateway builder and
 the shared `ProviderPacerRegistry`, and swap `GatewayHandle` -
 `Arc<RwLock<Arc<Gateway>>>` - so in-flight lookups finish on their old gateway
 snapshot while the next lookup reads the rebuilt one. Only the gateway swaps;
@@ -1374,15 +1375,18 @@ Key architectural decisions:
   `--enrich` (stub mode for pipeline overhead) and `--enrich --live` (real
   providers) with live progress via `BulkEnrichmentProgress` subscriber.
   See `docs/benchmarks.md` for recorded runs and methodology.
-- **Provider fallback correctness:** TVDb→TMDb fallback only activates on
-  `NotFound`/empty results, NOT on `ProviderFailure` (network errors).
-  Verified by `tv_fallback_does_not_trigger_on_provider_failure` test.
+- **Provider fallback correctness:** TVDb→TMDb fallback activates on
+  `NotFound`/empty results and on `RateLimited` (after a ~60 s cooldown), NOT on
+  `ProviderFailure` (network errors) or `InvalidCredentials`. Verified by
+  `tv_fallback_does_not_trigger_on_provider_failure` and the gateway cooldown
+  tests.
 
 **Provider ID format** (encodes media type in the prefix):
 | Provider | Movie prefix | TV prefix | Music prefix |
 |----------|-------------|-----------|--------------|
 | TMDb | `tmdb-movie-{id}` | `tmdb-tv-{id}` | -- |
 | TVDb | `tvdb-movie-{id}` | `tvdb-tv-{id}` | -- |
+| TVmaze | -- | `{id}` (raw numeric) | -- |
 | MusicBrainz | -- | -- | `mb-music-{mbid}` |
 | iTunes | -- | -- | `itunes-music-{id}` |
 | Stub | `stub-movie-{name}` | `stub-tv-{name}` | -- |

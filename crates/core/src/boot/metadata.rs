@@ -8,30 +8,17 @@ use mariner_providers::{
 
 /// The validated credentials the gateway builder installs for keyed match
 /// providers. `None` means the provider was disabled, unkeyed, or rejected.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 pub(crate) struct GatewayKeys {
     pub tmdb: Option<String>,
     pub tvdb: Option<String>,
 }
 
-impl GatewayKeys {
-    pub(crate) fn from_config(config: &Config) -> Self {
-        Self {
-            tmdb: config.providers.enabled_key("tmdb"),
-            tvdb: config.providers.enabled_key("tvdb"),
-        }
-    }
-}
-
 /// Build the full metadata gateway (keyed match providers, keyless pipelines,
-/// and field enrichers) from resolved config and the shared pacer registry.
+/// and field enrichers) from resolved config and validated credentials.
 ///
 /// Boot and the hot provider-config rebuild both call this builder, so their
 /// pipeline composition cannot drift.
-pub fn build_gateway(config: &Config, pacers: ProviderPacerRegistry) -> Gateway {
-    build_gateway_with_keys(config, &GatewayKeys::from_config(config), pacers)
-}
-
 pub(crate) fn build_gateway_with_keys(
     config: &Config,
     keys: &GatewayKeys,

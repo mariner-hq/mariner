@@ -8,7 +8,10 @@ export interface SecretInputProps {
   /** Draft value; empty until the user types — secrets are never echoed. */
   value: string;
   onChange: (value: string) => void;
-  "aria-label": string;
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: boolean;
   /** A secret is already stored server-side (shows a masked "set" hint). */
   isSet?: boolean;
   className?: string;
@@ -26,7 +29,12 @@ export function SecretInput({
 }: SecretInputProps) {
   const [visible, setVisible] = useState(false);
   const [copied, setCopied] = useState(false);
-  const ariaLabel = rest["aria-label"];
+  const {
+    "aria-label": ariaLabel,
+    "aria-labelledby": ariaLabelledBy,
+    "aria-describedby": ariaDescribedBy,
+    "aria-invalid": ariaInvalid,
+  } = rest;
 
   const copy = () => {
     if (value.length === 0) return;
@@ -51,6 +59,9 @@ export function SecretInput({
       <input
         id={id}
         aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
+        aria-invalid={ariaInvalid}
         type={visible ? "text" : "password"}
         value={value}
         onChange={(event) => onChange(event.target.value)}

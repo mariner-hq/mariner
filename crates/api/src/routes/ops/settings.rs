@@ -13,7 +13,7 @@ use crate::routes::dto::{
 use axum::extract::{Path, State};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use mariner_core::services::SettingsService;
+use mariner_core::services::{ProviderCredential, SettingsService};
 
 /// Routes for `/api/v1/settings`.
 pub fn router() -> Router<crate::AppState> {
@@ -61,19 +61,29 @@ async fn get_settings(
     request_body = UpdateSettingRequest,
     responses(
         (status = 200, description = "Setting applied", body = SettingAppliedResponse),
-        (status = 422, description = "Unknown key or invalid value", body = ErrorBody),
+        (status = 422, description = "Unknown key, invalid value, or rejected provider credential", body = ErrorBody),
+        (status = 429, description = "Too many provider credential writes", body = ErrorBody),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
     )
 )]
 async fn update_setting(
-    State(service): State<SettingsService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(key): Path<String>,
     Json(req): Json<UpdateSettingRequest>,
 ) -> Result<Json<SettingAppliedResponse>, ApiError> {
     require_admin(&auth)?;
-    let applied = service.set(&key, req.value).await?;
+    if ProviderCredential::from_setting_key(&key).is_some()
+        && let Err(retry_after) = state
+            .provider_validation_rate_limiter
+            .check(auth.id().as_str())
+    {
+        return Err(ApiError::TooManyRequests(format!(
+            "too many credential checks - retry in {retry_after}s"
+        )));
+    }
+    let applied = state.settings_service.set(&key, req.value).await?;
     Ok(Json(SettingAppliedResponse::from_applied(applied)))
 }
 
@@ -118,7 +128,7 @@ async fn reset_setting(
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
         (status = 422, description = "Unknown provider or rejected credential", body = ErrorBody),
-        (status = 429, description = "Too many credential checks"),
+        (status = 429, description = "Too many credential checks", body = ErrorBody),
     )
 )]
 async fn validate_provider_credential(
@@ -694,5 +704,65 @@ mod tests {
         let overrides = app_setting::find_all(&db.pool).await.unwrap();
         assert_eq!(overrides.len(), 1);
         assert_eq!(overrides[0].key, "providers.tvdb.key");
+    }
+
+    #[tokio::test]
+    async fn provider_key_updates_are_rate_limited() {
+        let db = mariner_core::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Valid));
+        let (state, token) = admin_state_with_validator(&db, validator).await;
+        let state = state.with_provider_validation_rate_limiter(Arc::new(
+            crate::middleware::RateLimiter::new(std::time::Duration::from_secs(60), 1),
+        ));
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(put_setting_request(
+                &token,
+                "providers.tmdb.key",
+                "good-key",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = app
+            .oneshot(put_setting_request(
+                &token,
+                "providers.tmdb.key",
+                "another-key",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        let body = body_json(res).await;
+        assert_eq!(body["code"], "too_many_requests");
+    }
+
+    #[tokio::test]
+    async fn provider_key_length_is_bounded() {
+        let db = mariner_core::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Valid));
+        let (state, token) = admin_state_with_validator(&db, validator).await;
+        let app = router().with_state(state);
+        let overlong = "k".repeat(mariner_core::config::MAX_PROVIDER_KEY_BYTES + 1);
+
+        let res = app
+            .clone()
+            .oneshot(put_setting_request(&token, "providers.tmdb.key", &overlong))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            app_setting::find_all(&db.pool).await.unwrap().is_empty(),
+            "an overlong key must not be stored"
+        );
+
+        let res = app
+            .oneshot(validate_request(Some(&token), "tmdb", &overlong))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

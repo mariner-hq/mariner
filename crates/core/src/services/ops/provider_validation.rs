@@ -6,6 +6,8 @@
 //! The key is never logged or echoed by this module.
 
 use async_trait::async_trait;
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 use crate::{ProviderError, ProviderPacerRegistry, TmdbProvider, TvdbProvider};
 
@@ -42,6 +44,14 @@ impl ProviderCredential {
         match self {
             Self::Tmdb => "providers.tmdb.key",
             Self::Tvdb => "providers.tvdb.key",
+        }
+    }
+
+    /// The editable setting key holding this provider's enable toggle.
+    pub fn enabled_setting_key(self) -> &'static str {
+        match self {
+            Self::Tmdb => "providers.tmdb.enabled",
+            Self::Tvdb => "providers.tvdb.enabled",
         }
     }
 
@@ -88,6 +98,52 @@ impl ProviderCredentialStatus {
 pub trait ProviderCredentialValidator: Send + Sync {
     /// Check `key` for `provider` without persisting or logging it.
     async fn validate(&self, provider: ProviderCredential, key: &str) -> CredentialCheck;
+}
+
+/// The last recorded outcome for a provider credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialDisposition {
+    Accepted,
+    Rejected,
+}
+
+/// Shared memory of the last credential outcome per provider. The settings
+/// service records the result of its pre-persist validation, and the hot
+/// gateway runtime consults it so a key is validated once per change and a
+/// key rejected at boot never blocks unrelated rebuilds.
+#[derive(Default)]
+pub struct ProviderCredentialState {
+    entries: Mutex<HashMap<ProviderCredential, (String, CredentialDisposition)>>,
+}
+
+impl ProviderCredentialState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn record(&self, provider: ProviderCredential, key: &str, check: &CredentialCheck) {
+        let disposition = match check {
+            CredentialCheck::Valid | CredentialCheck::Unverified { .. } => {
+                CredentialDisposition::Accepted
+            }
+            CredentialCheck::Invalid { .. } => CredentialDisposition::Rejected,
+        };
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(provider, (key.to_owned(), disposition));
+    }
+
+    pub fn lookup(&self, provider: ProviderCredential, key: &str) -> Option<CredentialDisposition> {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        entries
+            .get(&provider)
+            .filter(|(known, _)| known == key)
+            .map(|(_, disposition)| *disposition)
+    }
 }
 
 /// Production validator backed by transient TMDb/TVDb provider instances.
@@ -162,6 +218,29 @@ mod tests {
         assert_eq!(ProviderCredential::from_setting_key("server.name"), None);
         assert_eq!(ProviderCredential::Tmdb.setting_key(), "providers.tmdb.key");
         assert_eq!(ProviderCredential::Tvdb.setting_key(), "providers.tvdb.key");
+    }
+
+    #[test]
+    fn credential_state_records_and_matches_exact_keys() {
+        let state = ProviderCredentialState::new();
+        assert_eq!(state.lookup(ProviderCredential::Tmdb, "key"), None);
+        state.record(ProviderCredential::Tmdb, "key", &CredentialCheck::Valid);
+        assert_eq!(
+            state.lookup(ProviderCredential::Tmdb, "key"),
+            Some(CredentialDisposition::Accepted)
+        );
+        assert_eq!(state.lookup(ProviderCredential::Tmdb, "other"), None);
+        state.record(
+            ProviderCredential::Tmdb,
+            "bad",
+            &CredentialCheck::Invalid {
+                detail: "rejected".into(),
+            },
+        );
+        assert_eq!(
+            state.lookup(ProviderCredential::Tmdb, "bad"),
+            Some(CredentialDisposition::Rejected)
+        );
     }
 
     #[test]

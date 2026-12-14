@@ -7,44 +7,61 @@ import type { ProviderValidationState } from "../lib/provider-validation";
 export interface ProviderKeyControlProps {
   id: string;
   label: string;
+  labelledBy: string;
   value: string;
   onChange: (value: string) => void;
   isSet?: boolean;
   state: ProviderValidationState;
   onTest: () => void;
+  errorMessage?: string;
   className?: string;
 }
 
-function ProviderKeyStatus({ state }: { state: ProviderValidationState }) {
+function ProviderKeyStatus({
+  id,
+  state,
+}: {
+  id: string;
+  state: ProviderValidationState;
+}) {
   if (state.status === "valid") {
     return (
-      <p role="status" className="text-xs text-accent-sea-glass">
+      <p id={id} role="status" className="text-xs text-accent-sea-glass">
         {strings.providers.valid}
       </p>
     );
   }
   if (state.status === "unverified") {
     return (
-      <p role="status" className="text-xs text-warning">
+      <p id={id} role="status" className="text-xs text-warning">
         {strings.providers.unverified}
       </p>
     );
   }
   if (state.status === "invalid") {
     return (
-      <p role="alert" className="text-xs text-error">
+      <p id={id} role="alert" className="text-xs text-error">
         {strings.providers.invalid(state.message)}
       </p>
     );
   }
   if (state.status === "error") {
     return (
-      <p role="alert" className="text-xs text-error">
+      <p id={id} role="alert" className="text-xs text-error">
         {strings.providers.testFailed(state.message)}
       </p>
     );
   }
   return null;
+}
+
+function hasStatus(state: ProviderValidationState): boolean {
+  return (
+    state.status === "valid" ||
+    state.status === "unverified" ||
+    state.status === "invalid" ||
+    state.status === "error"
+  );
 }
 
 /** Masked provider credential input with an inline Test button and the
@@ -53,20 +70,34 @@ function ProviderKeyStatus({ state }: { state: ProviderValidationState }) {
 export function ProviderKeyControl({
   id,
   label,
+  labelledBy,
   value,
   onChange,
   isSet = false,
   state,
   onTest,
+  errorMessage,
   className,
 }: ProviderKeyControlProps) {
   const testing = state.status === "testing";
+  const statusId = `${id}-status`;
+  const errorId = `${id}-error`;
+  const describedBy = [
+    errorMessage !== undefined ? errorId : null,
+    hasStatus(state) ? statusId : null,
+  ]
+    .filter((id): id is string => id !== null)
+    .join(" ");
+  const invalid =
+    errorMessage !== undefined || state.status === "invalid" || state.status === "error";
   return (
     <div className={cn("space-y-1.5", className)}>
       <div className="flex items-center gap-2">
         <SecretInput
           id={id}
-          aria-label={label}
+          aria-labelledby={labelledBy}
+          aria-describedby={describedBy === "" ? undefined : describedBy}
+          aria-invalid={invalid ? true : undefined}
           value={value}
           onChange={onChange}
           isSet={isSet}
@@ -83,7 +114,12 @@ export function ProviderKeyControl({
           {testing ? strings.providers.testing : strings.providers.testKey}
         </Button>
       </div>
-      <ProviderKeyStatus state={state} />
+      <ProviderKeyStatus id={statusId} state={state} />
+      {errorMessage !== undefined && (
+        <p id={errorId} role="alert" className="text-xs text-error">
+          {errorMessage}
+        </p>
+      )}
     </div>
   );
 }

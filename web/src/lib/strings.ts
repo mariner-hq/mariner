@@ -1822,9 +1822,10 @@ export const strings = {
     testing: "Testing…",
     testKeyFor: (label: string) => `Test ${label}`,
     valid: "Key works.",
-    unverified: "Couldn't verify this key right now. You can still save it - the provider will be checked again later.",
+    unverified: "Couldn't verify this key right now. You can still save it - the key will be checked again on the next restart or when it is changed.",
     invalid: (message: string) => `That key was rejected: ${message}`,
     testFailed: (message: string) => `Couldn't test the key: ${message}`,
+    unexpectedResponse: "The server returned an unexpected validation result.",
   },
   setup: {
     brand: "Mariner Core",

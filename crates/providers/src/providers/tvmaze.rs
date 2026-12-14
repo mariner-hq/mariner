@@ -40,6 +40,7 @@ impl TvmazeProvider {
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ProviderError> {
+        self.pacer.acquire().await;
         let failure = |e: reqwest::Error| ProviderError::ProviderFailure(format!("TVmaze: {e}"));
         let response = self
             .client
@@ -60,14 +61,13 @@ impl TvmazeProvider {
         }
     }
 
-    // The gateway already paced search and the show request. Only the extra
-    // requests consume permits here. Propagate 429 so the gateway cools down.
+    // Each supplement request is paced by `get`. Propagate 429 so the gateway
+    // cools down.
     async fn extras<T: DeserializeOwned>(
         &self,
         id: u64,
         resource: &str,
     ) -> Result<Vec<T>, ProviderError> {
-        self.pacer.acquire().await;
         match self.get(&format!("/shows/{id}/{resource}")).await {
             Err(error @ ProviderError::RateLimited(_)) => Err(error),
             Err(error) => {
@@ -87,6 +87,10 @@ impl MatchProvider for TvmazeProvider {
 
     fn rate_limit(&self) -> Option<RateLimit> {
         Some(LIMIT)
+    }
+
+    fn self_paced(&self) -> bool {
+        true
     }
 
     async fn search(
@@ -203,9 +207,12 @@ fn year(date: &Option<String>) -> Option<i64> {
 
 fn overview(summary: Option<String>) -> Option<String> {
     let html = summary?;
-    let mut plain = String::new();
+    let decoded = quick_xml::escape::unescape(&html)
+        .map(|text| text.into_owned())
+        .unwrap_or(html);
+    let mut plain = String::with_capacity(decoded.len());
     let mut tag = false;
-    for c in html.chars() {
+    for c in decoded.chars() {
         match c {
             '<' => tag = true,
             '>' if tag => tag = false,
@@ -214,11 +221,7 @@ fn overview(summary: Option<String>) -> Option<String> {
         }
     }
     let text = plain.trim();
-    (!text.is_empty()).then(|| {
-        quick_xml::escape::unescape(text)
-            .unwrap_or_else(|_| text.into())
-            .into_owned()
-    })
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 fn seasons(rows: Vec<Season>, episodes: Vec<Episode>) -> Vec<ProviderSeason> {
@@ -531,6 +534,19 @@ mod tests {
             ));
         }
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn overview_decodes_entities_before_stripping_markup() {
+        assert_eq!(
+            overview(Some("<p><b>A</b> &amp; B</p>".into())).as_deref(),
+            Some("A & B")
+        );
+        assert_eq!(
+            overview(Some("&lt;img src=x&gt;Hello &amp; bye".into())).as_deref(),
+            Some("Hello & bye")
+        );
+        assert_eq!(overview(Some("   ".into())), None);
     }
 
     #[tokio::test]

@@ -61,14 +61,18 @@ export function SettingField({
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <label className="text-label-md font-label-md uppercase tracking-wider text-on-surface-variant" htmlFor={`setting-${key}`}>
+          <label
+            id={`setting-${key}-label`}
+            className="text-label-md font-label-md uppercase tracking-wider text-on-surface-variant"
+            htmlFor={`setting-${key}`}
+          >
             {label}
           </label>
           {hint !== null && (
             <Tooltip content={hint} side="top">
               <button
                 type="button"
-                aria-label={strings.common.moreInfo}
+                aria-label={`${strings.common.moreInfo}: ${label}`}
                 className="shrink-0 text-on-surface-variant/60 transition-colors hover:text-on-surface"
               >
                 <Info className="h-3.5 w-3.5" aria-hidden="true" />
@@ -116,11 +120,13 @@ export function SettingField({
             <ProviderKeyControl
               id={`setting-${key}`}
               label={label}
+              labelledBy={`setting-${key}-label`}
               value={value}
               onChange={onDraftChange}
               isSet={setting.is_set}
               state={providerTest.state}
               onTest={providerTest.onTest}
+              errorMessage={error}
               className="w-64 shrink-0"
             />
           ) : (
@@ -179,8 +185,8 @@ export function SettingField({
           />
         )}
       </div>
-      {error ? (
-        <p role="alert" className="text-xs text-error">
+      {error && providerTest === undefined ? (
+        <p id={`setting-${key}-error`} role="alert" className="text-xs text-error">
           {error}
         </p>
       ) : null}

@@ -133,6 +133,8 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
           value: payloadValue(setting.kind, draft(setting.key)),
         });
         if (setting.restart_required) savedRestartRequired = true;
+        const provider = keyedProviderForSettingKey(setting.key);
+        if (provider !== null) providerValidation.reset(provider);
       } catch (err) {
         ok = false;
         nextErrors[setting.key] = errorMessage(err);
@@ -157,6 +159,8 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
     for (const setting of overridden) {
       try {
         await resetSetting.mutateAsync(setting.key);
+        const provider = keyedProviderForSettingKey(setting.key);
+        if (provider !== null) providerValidation.reset(provider);
       } catch (err) {
         ok = false;
         nextErrors[setting.key] = errorMessage(err);

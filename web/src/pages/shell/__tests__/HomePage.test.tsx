@@ -59,6 +59,12 @@ function renderHomePage() {
   );
 }
 
+/** `useCurrentUser` is mocked with `vi.fn()`; this is the one place that adapts
+ *  the minimal session fixture to its query-result return type. */
+function signInAs(overrides: Parameters<typeof authSession>[0]) {
+  vi.mocked(useCurrentUser).mockReturnValue(authSession(overrides) as never);
+}
+
 const LIBRARY = makeLibrary({ name: "Movies", item_count: 1 });
 
 /** The home page renders from ONE `/home` feed response — the server decides
@@ -82,9 +88,7 @@ beforeEach(() => {
   navigateRef.current.mockReset();
   setPlaybackLaunchMock.mockReset();
   // Default admin session for every test; the standard-user test overrides it.
-  vi.mocked(useCurrentUser).mockReturnValue(
-    authSession({ username: "alice", display_name: "Alice" }) as never,
-  );
+  signInAs({ username: "alice", display_name: "Alice" });
 });
 
 describe("HomePage", () => {
@@ -330,14 +334,12 @@ describe("HomePage", () => {
   });
 
   it("shows the standard-user empty state without an action", async () => {
-    vi.mocked(useCurrentUser).mockReturnValue(
-      authSession({
-        id: "u2",
-        username: "viewer",
-        display_name: undefined,
-        is_admin: false,
-      }) as never,
-    );
+    signInAs({
+      id: "u2",
+      username: "viewer",
+      display_name: undefined,
+      is_admin: false,
+    });
     seedFeed({ libraries: [], featured: [], continue_watching: [], favorites: [], recently_added: [] });
 
     renderHomePage();
@@ -368,14 +370,12 @@ describe("HomePage", () => {
   });
 
   it("shows the standard-user no-artwork state and asks them to contact their admin", async () => {
-    vi.mocked(useCurrentUser).mockReturnValue(
-      authSession({
-        id: "u2",
-        username: "viewer",
-        display_name: undefined,
-        is_admin: false,
-      }) as never,
-    );
+    signInAs({
+      id: "u2",
+      username: "viewer",
+      display_name: undefined,
+      is_admin: false,
+    });
     seedFeed({
       libraries: [makeLibrary({ name: "Movies", item_count: 2 })],
       featured: [],

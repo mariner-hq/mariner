@@ -1678,6 +1678,28 @@ field_enrichers = [{ name = "wikipedia" }]
 }
 
 #[test]
+fn example_toml_documents_providers_and_credentials() {
+    let example = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../mariner.toml.example"
+    ));
+    let parsed: Config = toml::from_str(example).expect("mariner.toml.example parses");
+    assert!(!parsed.providers.tvmaze.enabled);
+    for needed in [
+        "providers.tvmaze",
+        "API Read Access Token",
+        "v4 auth",
+        "project-scoped API key",
+        "subscriber PIN",
+    ] {
+        assert!(
+            example.contains(needed),
+            "mariner.toml.example must document `{needed}`"
+        );
+    }
+}
+
+#[test]
 fn tvmaze_is_opt_in_and_always_last_in_tv_only() {
     let mut config = Config::default();
     let def = find_setting_def("providers.tvmaze.enabled").unwrap();
@@ -1715,6 +1737,42 @@ fn tvmaze_is_opt_in_and_always_last_in_tv_only() {
     config.providers.tv.match_providers[0].enabled = true;
     config.set_setting(def, &serde_json::json!(false)).unwrap();
     assert_eq!(names(&config, LibraryType::Tv), ["tmdb", "tvdb"]);
+}
+
+#[test]
+fn enabling_tvmaze_clears_an_explicit_tv_disabled_entry() {
+    let mut config = Config {
+        providers: toml::from_str(
+            r#"
+            [tv]
+            match_providers = [{name="tmdb"}, {name="tvmaze", enabled=false}]
+            field_enrichers = []
+        "#,
+        )
+        .unwrap(),
+        ..Config::default()
+    };
+    config.providers.tvmaze.enabled = false;
+    assert!(!config.providers.provider_enabled("tvmaze"));
+
+    let def = find_setting_def("providers.tvmaze.enabled").unwrap();
+    config.set_setting(def, &serde_json::json!(true)).unwrap();
+    assert!(config.providers.provider_enabled("tvmaze"));
+    let tv = config
+        .providers
+        .enabled_pipelines()
+        .find(|(lt, _)| *lt == LibraryType::Tv)
+        .unwrap()
+        .1;
+    assert_eq!(
+        tv.match_providers
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        ["tmdb", "tvmaze"]
+    );
+    config.set_setting(def, &serde_json::json!(false)).unwrap();
+    assert!(!config.providers.provider_enabled("tvmaze"));
 }
 
 #[test]

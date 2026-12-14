@@ -340,8 +340,11 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), Mo
 }
 
 pub(crate) fn push_unmatched_shows(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>) {
-    qb.push(" FROM tv_shows ts JOIN libraries l ON l.id = ts.library_id WHERE ")
-        .push(crate::models::media_item::UNMATCHED_SHOW);
+    qb.push(
+        " FROM tv_shows ts JOIN libraries l ON l.id = ts.library_id \
+             WHERE l.type = 'tv' AND ",
+    )
+    .push(crate::models::media_item::UNMATCHED_SHOW);
     push_metadata_present_show(qb);
 }
 

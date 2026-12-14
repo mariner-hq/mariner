@@ -25,7 +25,9 @@ export function keyedProviderForSettingKey(key: string): KeyedProvider | null {
 }
 
 export function validationStateFromResult(status: string): ProviderValidationState {
-  return status === "valid" ? { status: "valid" } : { status: "unverified" };
+  if (status === "valid") return { status: "valid" };
+  if (status === "unverified") return { status: "unverified" };
+  return { status: "error", message: strings.providers.unexpectedResponse };
 }
 
 export function validationStateFromError(error: unknown): ProviderValidationState {

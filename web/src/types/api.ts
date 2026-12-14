@@ -14690,7 +14690,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };
@@ -14733,8 +14735,17 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Unknown key or invalid value */
+            /** @description Unknown key, invalid value, or rejected provider credential */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many provider credential writes */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
