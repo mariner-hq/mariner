@@ -8,7 +8,7 @@ use crate::services::{
     CredentialCheck, CredentialDisposition, GatewayHandle, ProviderCredential,
     ProviderCredentialState, ProviderCredentialValidator,
 };
-use mariner_providers::ProviderPacerRegistry;
+use mariner_providers::{ProviderCooldownRegistry, ProviderPacerRegistry};
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
@@ -36,9 +36,8 @@ async fn check_credential(
     let check = validator.validate(provider, key).await;
     match &check {
         CredentialCheck::Valid => {}
-        CredentialCheck::Unverified { detail } => tracing::warn!(
+        CredentialCheck::Unverified { .. } => tracing::warn!(
             provider = provider.as_str(),
-            detail = %detail,
             "provider credential could not be verified; accepting provisionally"
         ),
         CredentialCheck::Invalid { .. } => {
@@ -58,6 +57,7 @@ pub struct ProviderGatewayRuntime {
     store: Weak<ConfigStore>,
     handle: GatewayHandle,
     pacers: ProviderPacerRegistry,
+    cooldowns: ProviderCooldownRegistry,
     validator: Arc<dyn ProviderCredentialValidator>,
     rebuild_lock: Arc<tokio::sync::Mutex<()>>,
     generation: Arc<AtomicU64>,
@@ -84,11 +84,13 @@ impl ProviderGatewayRuntime {
                 continue;
             };
             match state.lookup(provider, &key) {
-                Some(CredentialDisposition::Accepted) => set_key(&mut keys, provider, Some(key)),
+                Some(CredentialDisposition::Valid | CredentialDisposition::Unverified) => {
+                    set_key(&mut keys, provider, Some(key));
+                }
                 Some(CredentialDisposition::Rejected) => {
                     tracing::warn!(
                         provider = name,
-                        "provider key previously rejected — provider omitted"
+                        "provider key previously rejected; provider omitted"
                     );
                 }
                 None => {
@@ -99,7 +101,7 @@ impl ProviderGatewayRuntime {
                     } else {
                         tracing::warn!(
                             provider = name,
-                            "provider key rejected at startup — provider omitted"
+                            "provider key rejected at startup; provider omitted"
                         );
                     }
                 }
@@ -107,11 +109,13 @@ impl ProviderGatewayRuntime {
         }
 
         let pacers = ProviderPacerRegistry::new();
-        let gateway = build_gateway_with_keys(&config, &keys, pacers.clone());
+        let cooldowns = ProviderCooldownRegistry::new();
+        let gateway = build_gateway_with_keys(&config, &keys, pacers.clone(), cooldowns.clone());
         let runtime = Self {
             store: Arc::downgrade(store),
             handle: GatewayHandle::new(gateway),
             pacers,
+            cooldowns,
             validator,
             rebuild_lock: Arc::new(tokio::sync::Mutex::new(())),
             generation: Arc::new(AtomicU64::new(0)),
@@ -136,8 +140,13 @@ impl ProviderGatewayRuntime {
     }
 
     fn schedule_rebuild(&self) {
+        self.state.begin_rebuild();
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            tracing::warn!("provider config changed outside a Tokio runtime; gateway not rebuilt");
+            let message =
+                "Provider configuration changed outside a Tokio runtime; gateway not rebuilt."
+                    .to_owned();
+            tracing::warn!("{message}");
+            self.state.finish_rebuild(Some(message));
             return;
         };
         let sequence = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -153,16 +162,23 @@ impl ProviderGatewayRuntime {
             return;
         }
         let Some(store) = self.store.upgrade() else {
+            self.state.finish_rebuild(None);
             return;
         };
         let config = store.effective();
         let keys = match self.prepare_keys(&config).await {
             Ok(keys) => keys,
-            Err(()) => {
+            Err(provider) => {
                 if self.generation.load(Ordering::SeqCst) == sequence {
+                    let name = provider.as_str();
+                    let message = format!(
+                        "Provider configuration for {name} was rejected; the previous provider gateway remains active."
+                    );
                     tracing::warn!(
+                        provider = name,
                         "provider gateway rebuild rejected; keeping the working gateway"
                     );
+                    self.state.finish_rebuild(Some(message));
                 }
                 return;
             }
@@ -170,15 +186,17 @@ impl ProviderGatewayRuntime {
         if self.generation.load(Ordering::SeqCst) != sequence {
             return;
         }
-        let gateway = build_gateway_with_keys(&config, &keys, self.pacers.clone());
+        let gateway =
+            build_gateway_with_keys(&config, &keys, self.pacers.clone(), self.cooldowns.clone());
         if self.generation.load(Ordering::SeqCst) != sequence {
             return;
         }
         self.handle.replace(gateway);
+        self.state.finish_rebuild(None);
         tracing::info!("provider gateway rebuilt from updated config");
     }
 
-    async fn prepare_keys(&self, config: &Config) -> Result<GatewayKeys, ()> {
+    async fn prepare_keys(&self, config: &Config) -> Result<GatewayKeys, ProviderCredential> {
         let mut keys = GatewayKeys::default();
 
         for provider in ProviderCredential::ALL {
@@ -190,13 +208,13 @@ impl ProviderGatewayRuntime {
                 continue;
             };
             match self.state.lookup(provider, &key) {
-                Some(CredentialDisposition::Accepted) => {
+                Some(CredentialDisposition::Valid | CredentialDisposition::Unverified) => {
                     set_key(&mut keys, provider, Some(key));
                 }
                 Some(CredentialDisposition::Rejected) => {
                     tracing::warn!(
                         provider = name,
-                        "provider key previously rejected — provider omitted"
+                        "provider key previously rejected; provider omitted"
                     );
                 }
                 None => {
@@ -205,7 +223,7 @@ impl ProviderGatewayRuntime {
                     if acceptable(&check) {
                         set_key(&mut keys, provider, Some(key));
                     } else {
-                        return Err(());
+                        return Err(provider);
                     }
                 }
             }
@@ -557,6 +575,192 @@ mod tests {
             })
             .count();
         assert_eq!(saves, 1, "one key save must validate once");
+    }
+
+    async fn snapshot_with_state(
+        store: &Arc<ConfigStore>,
+        state: Arc<ProviderCredentialState>,
+    ) -> crate::services::SettingsSnapshot {
+        crate::services::SettingsService::new(store.clone())
+            .with_credential_state(state)
+            .get_all()
+            .await
+    }
+
+    fn provider_key_entry(
+        snapshot: &crate::services::SettingsSnapshot,
+    ) -> &crate::services::EditableSettingInfo {
+        snapshot
+            .editable
+            .iter()
+            .find(|entry| entry.key == "providers.tmdb.key")
+            .expect("provider key entry")
+    }
+
+    #[tokio::test]
+    async fn boot_rejected_key_reports_rejected_status() {
+        let mut config = Config::default();
+        config
+            .providers
+            .set_provider_key("tmdb", Some("bad-boot-key".to_owned()));
+        let store = store_with(config);
+        let validator = ScriptedValidator::new(|_, _| CredentialCheck::Invalid {
+            detail: "provider said secret bad-boot-key is invalid".to_owned(),
+        });
+        let state = Arc::new(ProviderCredentialState::default());
+        let runtime = ProviderGatewayRuntime::boot(&store, validator, state.clone()).await;
+        assert!(!has_provider(&runtime.gateway_handle(), "tmdb"));
+
+        let snapshot = snapshot_with_state(&store, state).await;
+        let entry = provider_key_entry(&snapshot);
+        assert_eq!(
+            entry.credential_status,
+            Some(CredentialDisposition::Rejected)
+        );
+        assert!(entry.value.as_str() == Some("bad-boot-key"));
+        assert!(!snapshot.provider_gateway_pending);
+        assert_eq!(snapshot.provider_gateway_error, None);
+    }
+
+    #[tokio::test]
+    async fn unverified_key_save_reports_unverified_status() {
+        let db = crate::test_support::test_db().await;
+        let store = store_with(Config::default());
+        let validator = ScriptedValidator::new(|_, key| {
+            if key == "soft-key" {
+                CredentialCheck::Unverified {
+                    detail: "secret soft-key timed out".to_owned(),
+                }
+            } else {
+                CredentialCheck::Valid
+            }
+        });
+        let state = Arc::new(ProviderCredentialState::default());
+        let runtime = ProviderGatewayRuntime::boot(&store, validator.clone(), state.clone()).await;
+        let handle = runtime.gateway_handle();
+        let settings = crate::services::SettingsService::new(store.clone())
+            .with_write_actor(db.handle.clone())
+            .with_credential_validator(validator)
+            .with_credential_state(state.clone());
+
+        settings
+            .set("providers.tmdb.key", json!("soft-key"))
+            .await
+            .expect("unverified key saves");
+        wait_until(|| has_provider(&handle, "tmdb")).await;
+        let snapshot = snapshot_with_state(&store, state).await;
+        assert_eq!(
+            provider_key_entry(&snapshot).credential_status,
+            Some(CredentialDisposition::Unverified)
+        );
+    }
+
+    #[tokio::test]
+    async fn rebuild_rejection_surfaces_error_and_keeps_gateway() {
+        let mut config = Config::default();
+        config
+            .providers
+            .set_provider_key("tmdb", Some("bad-key".to_owned()));
+        config.providers.set_provider_enabled("tmdb", false);
+        let store = store_with(config);
+        let validator = ScriptedValidator::new(|_, _| CredentialCheck::Invalid {
+            detail: "provider rejected bad-key".to_owned(),
+        });
+        let state = Arc::new(ProviderCredentialState::default());
+        let runtime = ProviderGatewayRuntime::boot(&store, validator, state.clone()).await;
+        let handle = runtime.gateway_handle();
+        let before = handle.snapshot();
+        assert!(!has_provider(&handle, "tmdb"));
+
+        store
+            .set(def("providers.tmdb.enabled"), &json!(true))
+            .expect("enable provider");
+        wait_until(|| {
+            let status = state.gateway_status();
+            !status.pending && status.error.is_some()
+        })
+        .await;
+
+        assert!(
+            Arc::ptr_eq(&before, &handle.snapshot()),
+            "a rejected rebuild keeps the working gateway"
+        );
+        let snapshot = snapshot_with_state(&store, state).await;
+        assert_eq!(
+            provider_key_entry(&snapshot).credential_status,
+            Some(CredentialDisposition::Rejected)
+        );
+        assert!(!snapshot.provider_gateway_pending);
+        let error = snapshot
+            .provider_gateway_error
+            .expect("rebuild failure must surface to the settings response");
+        assert!(error.contains("tmdb"));
+        assert!(
+            !error.contains("bad-key") && !error.contains("provider rejected"),
+            "the error surface must not echo credential or provider detail: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn reset_to_invalid_file_key_surfaces_rejection_and_keeps_gateway() {
+        let db = crate::test_support::test_db().await;
+        let mut config = Config::default();
+        config
+            .providers
+            .set_provider_key("tmdb", Some("bad-file-key".to_owned()));
+        let store = store_with(config);
+        let validator = ScriptedValidator::new(|_, key| {
+            if key == "good-db-key" {
+                CredentialCheck::Valid
+            } else {
+                CredentialCheck::Invalid {
+                    detail: "file key rejected".to_owned(),
+                }
+            }
+        });
+        let state = Arc::new(ProviderCredentialState::default());
+        let runtime = ProviderGatewayRuntime::boot(&store, validator.clone(), state.clone()).await;
+        let handle = runtime.gateway_handle();
+        assert!(!has_provider(&handle, "tmdb"));
+        let settings = crate::services::SettingsService::new(store.clone())
+            .with_write_actor(db.handle.clone())
+            .with_credential_validator(validator)
+            .with_credential_state(state.clone());
+
+        settings
+            .set("providers.tmdb.key", json!("good-db-key"))
+            .await
+            .expect("valid key saves");
+        wait_until(|| has_provider(&handle, "tmdb")).await;
+        let working = handle.snapshot();
+
+        settings
+            .reset("providers.tmdb.key")
+            .await
+            .expect("reset restores file key");
+        wait_until(|| {
+            let status = state.gateway_status();
+            !status.pending && status.error.is_some()
+        })
+        .await;
+
+        assert!(
+            Arc::ptr_eq(&working, &handle.snapshot()),
+            "a rejected reset keeps the previous working gateway active"
+        );
+        assert!(has_provider(&handle, "tmdb"));
+        let snapshot = snapshot_with_state(&store, state).await;
+        assert_eq!(
+            provider_key_entry(&snapshot).credential_status,
+            Some(CredentialDisposition::Rejected)
+        );
+        assert!(!snapshot.provider_gateway_pending);
+        assert!(
+            snapshot
+                .provider_gateway_error
+                .as_deref()
+                .is_some_and(|error| error.contains("tmdb"))
+        );
     }
 
     struct GatedValidator {

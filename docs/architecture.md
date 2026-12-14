@@ -1282,18 +1282,24 @@ toggles (`providers.tmdb.key`, `providers.tvdb.key`,
 `providers.tvmaze.enabled`) are hot settings, and their settings responses
 report `restart_required: false`. `ConfigStore::add_on_apply` registers
 multiple apply hooks; the provider runtime registers one via a
-`Weak<ConfigStore>` (no reference cycle). The sync hook spawns an async
-validate-and-rebuild task; a changed enabled keyed credential is validated with
-`ProviderCredentialValidator` before swapping, accepting `Valid` and
-`Unverified` (transient) and rejecting `Invalid` while keeping the working
-gateway and logging the rejection. Rapid changes are last-wins: the newest
-sequence rebuilds from the store's current effective config, and a rebuild
-never swaps stale state. Rebuilds reuse the boot gateway builder and
-the shared `ProviderPacerRegistry`, and swap `GatewayHandle` -
-`Arc<RwLock<Arc<Gateway>>>` - so in-flight lookups finish on their old gateway
-snapshot while the next lookup reads the rebuilt one. Only the gateway swaps;
-the enrichment service, worker pool, and queue stay intact. Provider keys
-remain redacted from `settings.updated` events and logs.
+`Weak<ConfigStore>` (no reference cycle). The sync hook marks a rebuild pending
+and spawns an async validate-and-rebuild task; a changed enabled keyed
+credential is validated with `ProviderCredentialValidator` before swapping,
+accepting `Valid` and `Unverified` (transient) and rejecting `Invalid` while
+keeping the working gateway. Rapid changes are last-wins: the newest sequence
+rebuilds from the store's current effective config, and a rebuild never swaps
+stale state. Rebuilds reuse the boot gateway builder, the shared
+`ProviderPacerRegistry`, and the shared `ProviderCooldownRegistry`, and swap
+`GatewayHandle` - `Arc<RwLock<Arc<Gateway>>>` - so in-flight lookups finish on
+their old gateway snapshot while the next lookup reads the rebuilt one. Only
+the gateway swaps; the enrichment service, worker pool, and queue stay intact.
+`GET /api/v1/settings` exposes each keyed provider's recorded
+`credential_status` (`valid` | `unverified` | `rejected`) plus the pending or
+failed gateway rebuild state (`provider_gateway_pending`,
+`provider_gateway_error`) so a rejected key or retained old gateway is visible
+in admin UI and never log-only. Provider-supplied validation detail is never
+logged, and provider keys remain redacted from `settings.updated` events and
+logs.
 `enrichment.metadata_language` stays restart-required in this slice; making it
 hot through the same rebuild path is a follow-up.
 

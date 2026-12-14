@@ -2,8 +2,8 @@ use std::{collections::HashMap, sync::Arc};
 
 use crate::config::{Config, ProvidersConfig};
 use mariner_providers::{
-    FieldEnricher, Gateway, MatchProvider, ProviderPacerRegistry, TmdbProvider, TvdbProvider,
-    WikipediaEnricher, keyless_match_provider,
+    FieldEnricher, Gateway, MatchProvider, ProviderCooldownRegistry, ProviderPacerRegistry,
+    TmdbProvider, TvdbProvider, WikipediaEnricher, keyless_match_provider,
 };
 
 /// The validated credentials the gateway builder installs for keyed match
@@ -23,6 +23,7 @@ pub(crate) fn build_gateway_with_keys(
     config: &Config,
     keys: &GatewayKeys,
     pacers: ProviderPacerRegistry,
+    cooldowns: ProviderCooldownRegistry,
 ) -> Gateway {
     // Only configured providers are built: never insert a NotFound placeholder,
     // which would still count as a hit and get logged.
@@ -76,7 +77,8 @@ pub(crate) fn build_gateway_with_keys(
         }
     }
 
-    let mut gateway = build_match_gateway(&config.providers, match_registry, pacers);
+    let mut gateway = build_match_gateway(&config.providers, match_registry, pacers)
+        .with_cooldown_registry(cooldowns);
     for (library_type, cfg) in config.providers.enabled_pipelines() {
         let field_chain: Vec<Arc<dyn FieldEnricher>> = cfg
             .field_enrichers

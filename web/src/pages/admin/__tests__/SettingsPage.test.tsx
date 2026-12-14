@@ -95,6 +95,7 @@ const SETTINGS: SettingsResponse = {
       ],
     },
   ],
+  provider_gateway_pending: false,
 };
 
 function renderSettings() {
@@ -391,6 +392,50 @@ describe("SettingsPage", () => {
     await waitFor(() =>
       expect(validatePostMock).toHaveBeenCalledWith("tvdb", { key: "tvdb-token" }),
     );
+  });
+
+  it("shows stored rejected and unverified provider dispositions", async () => {
+    listGetMock.mockResolvedValue(
+      apiOk({
+        ...SETTINGS,
+        editable: SETTINGS.editable.map((setting) => {
+          if (setting.key === "providers.tmdb.key") {
+            return { ...setting, is_set: true, credential_status: "rejected" as const };
+          }
+          if (setting.key === "providers.tvdb.key") {
+            return { ...setting, is_set: true, credential_status: "unverified" as const };
+          }
+          return setting;
+        }),
+      }),
+    );
+    renderSettings();
+
+    const card = await screen.findByRole("region", { name: CARD_ENRICHMENT });
+    expect(await within(card).findByText(strings.providers.storedRejected)).toBeInTheDocument();
+    expect(within(card).getByText(strings.providers.storedUnverified)).toBeInTheDocument();
+    expect(
+      within(card).getByLabelText(strings.settings.settings.providerTmdbKey),
+    ).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("surfaces provider gateway rebuild progress and failures", async () => {
+    listGetMock.mockResolvedValue(
+      apiOk({
+        ...SETTINGS,
+        provider_gateway_pending: true,
+        provider_gateway_error:
+          "Provider configuration for tmdb was rejected; the previous provider gateway remains active.",
+      }),
+    );
+    renderSettings();
+
+    expect(
+      await screen.findByText(strings.settings.providerGatewayPending),
+    ).toHaveAttribute("role", "status");
+    expect(
+      screen.getByText(/Provider configuration for tmdb was rejected/),
+    ).toHaveAttribute("role", "alert");
   });
 
   it("shows invalid and unverified key check results in the Enrichment card", async () => {

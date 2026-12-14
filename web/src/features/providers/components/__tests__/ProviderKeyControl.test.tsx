@@ -64,6 +64,37 @@ describe("ProviderKeyControl", () => {
     expect(screen.getByText("Couldn't save this key: rejected")).toBeInTheDocument();
   });
 
+  it("surfaces stored rejected and unverified dispositions accessibly", () => {
+    renderControl({
+      value: "",
+      isSet: true,
+      storedStatus: "rejected",
+    });
+    const input = screen.getByLabelText("TMDb token");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAttribute("aria-describedby", "tmdb-key-stored");
+    expect(screen.getByRole("alert")).toHaveTextContent(strings.providers.storedRejected);
+  });
+
+  it("renders stored unverified as a non-invalid status", () => {
+    renderControl({
+      value: "",
+      isSet: true,
+      storedStatus: "unverified",
+    });
+    const input = screen.getByLabelText("TMDb token");
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(input).toHaveAttribute("aria-describedby", "tmdb-key-stored");
+    expect(screen.getByRole("status")).toHaveTextContent(strings.providers.storedUnverified);
+  });
+
+  it("does not show a stored warning for a valid disposition", () => {
+    renderControl({ value: "", isSet: true, storedStatus: "valid" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("TMDb token")).not.toHaveAttribute("aria-describedby");
+  });
+
   it("forwards input changes and test clicks", () => {
     const props = renderControl({ value: "token" });
     fireEvent.change(screen.getByLabelText("TMDb token"), { target: { value: "new" } });

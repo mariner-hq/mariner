@@ -1459,6 +1459,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn health_unmatched_bucket_reports_true_total_and_attention() {
+        use mariner_core::LibraryType;
+        let db = mariner_core::test_support::test_db().await;
+        let lib = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Movies",
+            LibraryType::Movie,
+            "/media/movies",
+        )
+        .await;
+        for i in 0..60 {
+            let item = mariner_core::test_support::seed_media_item(
+                &db.handle,
+                &lib.id,
+                &format!("/media/movies/unmatched-{i}.mkv"),
+            )
+            .await;
+            mariner_core::test_support::seed_media_metadata(
+                &db.handle,
+                &item.id,
+                &format!("Unmatched {i}"),
+            )
+            .await;
+        }
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/health")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(
+            body["unmatched"]["items"]["count"], 60,
+            "unmatched count is the true total, not the capped item list"
+        );
+        assert_eq!(
+            body["unmatched"]["items"]["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            50,
+            "unmatched preview stays capped at 50"
+        );
+        assert_eq!(body["fallback"]["items"]["count"], 0);
+        assert_eq!(body["needs_review"]["items"]["count"], 0);
+        assert_eq!(body["missing_metadata"]["items"]["count"], 0);
+        assert_eq!(body["missing"]["count"], 0);
+        assert_eq!(
+            body["summary"], "attention",
+            "unmatched rows alone must keep the report in attention"
+        );
+    }
+
+    #[tokio::test]
     async fn metadata_providers_reports_defaults_for_movie_and_tv() {
         use mariner_core::Gateway;
         use mariner_core::LibraryType;

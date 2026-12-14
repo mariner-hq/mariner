@@ -127,6 +127,7 @@ export function SettingField({
               state={providerTest.state}
               onTest={providerTest.onTest}
               errorMessage={error}
+              storedStatus={setting.credential_status ?? undefined}
               className="w-64 shrink-0"
             />
           ) : (

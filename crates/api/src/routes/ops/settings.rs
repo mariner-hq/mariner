@@ -212,7 +212,10 @@ mod tests {
             base,
             HashMap::new(),
         ));
-        let mut settings = SettingsService::new(store.clone()).with_write_actor(db.handle.clone());
+        let credential_state = Arc::new(mariner_core::services::ProviderCredentialState::new());
+        let mut settings = SettingsService::new(store.clone())
+            .with_write_actor(db.handle.clone())
+            .with_credential_state(credential_state);
         if let Some(validator) = validator {
             settings = settings.with_credential_validator(validator);
         }
@@ -333,6 +336,8 @@ mod tests {
             mariner_core::config::EDITABLE_SETTINGS.len()
         );
         assert!(editable.iter().all(|e| e["source"] == "default"));
+        assert_eq!(body["provider_gateway_pending"], false);
+        assert!(body.get("provider_gateway_error").is_none());
         assert!(body["read_only"].as_array().unwrap().len() >= 8);
         for key in [
             "providers.tmdb.key",
@@ -738,6 +743,167 @@ mod tests {
         assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
         let body = body_json(res).await;
         assert_eq!(body["code"], "too_many_requests");
+    }
+
+    #[tokio::test]
+    async fn settings_report_unverified_provider_status() {
+        let db = mariner_core::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified {
+            detail: "timeout with secret key".to_owned(),
+        }));
+        let (state, token) = admin_state_with_validator(&db, validator).await;
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(put_setting_request(
+                &token,
+                "providers.tmdb.key",
+                "soft-key",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/settings")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let entry = body["editable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["key"] == "providers.tmdb.key")
+            .expect("provider key entry");
+        assert_eq!(entry["is_set"], true);
+        assert_eq!(entry["value"], serde_json::Value::Null);
+        assert_eq!(entry["credential_status"], "unverified");
+    }
+
+    #[tokio::test]
+    async fn settings_report_rejected_credential_and_gateway_status() {
+        use mariner_core::services::{
+            CredentialCheck, ProviderCredential, ProviderCredentialState,
+        };
+        let db = mariner_core::test_support::test_db().await;
+        let mut base = mariner_core::config::Config::default();
+        base.providers
+            .set_provider_key("tmdb", Some("bad-boot-key".to_owned()));
+        let store = Arc::new(ConfigStore::new(
+            base.clone(),
+            base.clone(),
+            base,
+            HashMap::new(),
+        ));
+        let credential_state = Arc::new(ProviderCredentialState::new());
+        credential_state.record(
+            ProviderCredential::Tmdb,
+            "bad-boot-key",
+            &CredentialCheck::Invalid {
+                detail: "provider rejected it".to_owned(),
+            },
+        );
+        let settings = SettingsService::new(store.clone())
+            .with_write_actor(db.handle.clone())
+            .with_credential_state(credential_state.clone());
+        let state = crate::AppState::new(db.pool.clone(), None)
+            .with_write_actor_all(&db.handle)
+            .with_config_management(store, settings);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+        let request = |token: &str| {
+            Request::builder()
+                .uri("/api/v1/settings")
+                .header("cookie", format!("mariner_session={token}"))
+                .body(Body::empty())
+                .unwrap()
+        };
+
+        credential_state.begin_rebuild();
+        let res = app.clone().oneshot(request(&token)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["provider_gateway_pending"], true);
+        let entry = body["editable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["key"] == "providers.tmdb.key")
+            .expect("provider key entry");
+        assert_eq!(entry["credential_status"], "rejected");
+        assert_eq!(entry["is_set"], true);
+
+        credential_state.finish_rebuild(Some(
+            "Provider configuration for tmdb was rejected; the previous provider gateway remains active."
+                .to_owned(),
+        ));
+        let res = app.oneshot(request(&token)).await.unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["provider_gateway_pending"], false);
+        assert!(
+            body["provider_gateway_error"]
+                .as_str()
+                .unwrap()
+                .contains("tmdb")
+        );
+        assert!(!body.to_string().contains("bad-boot-key"));
+    }
+
+    #[tokio::test]
+    async fn provider_key_length_boundary_is_inclusive() {
+        let db = mariner_core::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Valid));
+        let (state, token) = admin_state_with_validator(&db, validator).await;
+        let app = router().with_state(state);
+        let exact = "k".repeat(mariner_core::config::MAX_PROVIDER_KEY_BYTES);
+
+        let res = app
+            .clone()
+            .oneshot(put_setting_request(&token, "providers.tmdb.key", &exact))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = app
+            .clone()
+            .oneshot(validate_request(Some(&token), "tmdb", &exact))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["status"], "valid");
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/settings")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        let entry = body["editable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["key"] == "providers.tmdb.key")
+            .expect("provider key entry");
+        assert_eq!(entry["credential_status"], "valid");
     }
 
     #[tokio::test]

@@ -1469,6 +1469,7 @@ export const strings = {
     save: "Save changes",
     allSaved: "All changes are saved",
     changesToApply: (n: number) => (n === 1 ? "1 change — Save to apply" : `${n} changes — Save to apply`),
+    providerGatewayPending: "Applying provider configuration...",
     searchPlaceholder: "Find a setting…",
     searchNoResults: (query: string) => `No settings match “${query}”.`,
     secretShow: "Show",
@@ -1826,6 +1827,10 @@ export const strings = {
     invalid: (message: string) => `That key was rejected: ${message}`,
     testFailed: (message: string) => `Couldn't test the key: ${message}`,
     unexpectedResponse: "The server returned an unexpected validation result.",
+    storedRejected:
+      "This stored key was rejected. The provider is omitted from enrichment until the key is replaced or reset.",
+    storedUnverified:
+      "This stored key could not be verified. It is active provisionally and will be checked again on the next restart or key change.",
   },
   setup: {
     brand: "Mariner Core",

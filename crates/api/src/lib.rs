@@ -519,6 +519,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::ActiveSessionSourceResponse,
             routes::dto::ActiveSessionsCoverageResponse,
             routes::dto::SettingValueResponse,
+            routes::dto::CredentialDispositionResponse,
             routes::dto::ReadOnlySettingResponse,
             routes::dto::SettingsResponse,
             routes::dto::SettingAppliedResponse,

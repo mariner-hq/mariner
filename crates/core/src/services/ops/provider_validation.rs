@@ -103,17 +103,49 @@ pub trait ProviderCredentialValidator: Send + Sync {
 /// The last recorded outcome for a provider credential.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialDisposition {
-    Accepted,
+    Valid,
+    Unverified,
     Rejected,
 }
 
-/// Shared memory of the last credential outcome per provider. The settings
-/// service records the result of its pre-persist validation, and the hot
-/// gateway runtime consults it so a key is validated once per change and a
-/// key rejected at boot never blocks unrelated rebuilds.
+impl CredentialDisposition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Valid => "valid",
+            Self::Unverified => "unverified",
+            Self::Rejected => "rejected",
+        }
+    }
+
+    /// Whether the credential may be installed in the gateway. Unverified
+    /// credentials are accepted provisionally; rejected ones are omitted.
+    pub fn accepted(self) -> bool {
+        !matches!(self, Self::Rejected)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderGatewayStatus {
+    pub pending: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+struct ProviderCredentialStateInner {
+    credentials: HashMap<ProviderCredential, (String, CredentialDisposition)>,
+    gateway_pending: bool,
+    gateway_error: Option<String>,
+}
+
+/// Shared memory of the last credential outcome per provider and the hot
+/// gateway rebuild state. The settings service records pre-persist validation
+/// results, and the hot gateway runtime consults them so a key is validated
+/// once per change, a rejected key at boot never blocks unrelated rebuilds,
+/// and the settings surface can report effective credential status plus any
+/// rebuild failure.
 #[derive(Default)]
 pub struct ProviderCredentialState {
-    entries: Mutex<HashMap<ProviderCredential, (String, CredentialDisposition)>>,
+    inner: Mutex<ProviderCredentialStateInner>,
 }
 
 impl ProviderCredentialState {
@@ -123,26 +155,60 @@ impl ProviderCredentialState {
 
     pub fn record(&self, provider: ProviderCredential, key: &str, check: &CredentialCheck) {
         let disposition = match check {
-            CredentialCheck::Valid | CredentialCheck::Unverified { .. } => {
-                CredentialDisposition::Accepted
-            }
+            CredentialCheck::Valid => CredentialDisposition::Valid,
+            CredentialCheck::Unverified { .. } => CredentialDisposition::Unverified,
             CredentialCheck::Invalid { .. } => CredentialDisposition::Rejected,
         };
-        self.entries
+        self.inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .credentials
             .insert(provider, (key.to_owned(), disposition));
     }
 
     pub fn lookup(&self, provider: ProviderCredential, key: &str) -> Option<CredentialDisposition> {
-        let entries = self
-            .entries
+        let inner = self
+            .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        entries
+        inner
+            .credentials
             .get(&provider)
             .filter(|(known, _)| known == key)
             .map(|(_, disposition)| *disposition)
+    }
+
+    /// Record that a provider-config change is about to rebuild the gateway.
+    /// A fresh change supersedes any previous error while it is being applied.
+    pub fn begin_rebuild(&self) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        inner.gateway_pending = true;
+        inner.gateway_error = None;
+    }
+
+    /// Finish the latest gateway rebuild. `error` is a generic admin-facing
+    /// message; it must never contain provider-supplied detail or credentials.
+    pub fn finish_rebuild(&self, error: Option<String>) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        inner.gateway_pending = false;
+        inner.gateway_error = error;
+    }
+
+    pub fn gateway_status(&self) -> ProviderGatewayStatus {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ProviderGatewayStatus {
+            pending: inner.gateway_pending,
+            error: inner.gateway_error.clone(),
+        }
     }
 }
 
@@ -227,9 +293,20 @@ mod tests {
         state.record(ProviderCredential::Tmdb, "key", &CredentialCheck::Valid);
         assert_eq!(
             state.lookup(ProviderCredential::Tmdb, "key"),
-            Some(CredentialDisposition::Accepted)
+            Some(CredentialDisposition::Valid)
         );
         assert_eq!(state.lookup(ProviderCredential::Tmdb, "other"), None);
+        state.record(
+            ProviderCredential::Tvdb,
+            "soft",
+            &CredentialCheck::Unverified {
+                detail: "timeout".into(),
+            },
+        );
+        assert_eq!(
+            state.lookup(ProviderCredential::Tvdb, "soft"),
+            Some(CredentialDisposition::Unverified)
+        );
         state.record(
             ProviderCredential::Tmdb,
             "bad",
@@ -240,6 +317,36 @@ mod tests {
         assert_eq!(
             state.lookup(ProviderCredential::Tmdb, "bad"),
             Some(CredentialDisposition::Rejected)
+        );
+    }
+
+    #[test]
+    fn credential_state_tracks_gateway_rebuild_status() {
+        let state = ProviderCredentialState::new();
+        assert_eq!(
+            state.gateway_status(),
+            ProviderGatewayStatus {
+                pending: false,
+                error: None
+            }
+        );
+        state.begin_rebuild();
+        assert!(state.gateway_status().pending);
+        state.finish_rebuild(Some("provider config rejected".to_owned()));
+        let status = state.gateway_status();
+        assert!(!status.pending);
+        assert_eq!(status.error.as_deref(), Some("provider config rejected"));
+
+        state.begin_rebuild();
+        assert!(state.gateway_status().pending);
+        assert_eq!(state.gateway_status().error, None);
+        state.finish_rebuild(None);
+        assert_eq!(
+            state.gateway_status(),
+            ProviderGatewayStatus {
+                pending: false,
+                error: None
+            }
         );
     }
 

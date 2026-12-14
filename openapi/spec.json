@@ -13131,6 +13131,15 @@
           }
         }
       },
+      "CredentialDispositionResponse": {
+        "type": "string",
+        "description": "Recorded validation outcome for the effective provider credential.",
+        "enum": [
+          "valid",
+          "unverified",
+          "rejected"
+        ]
+      },
       "CrewSummary": {
         "type": "object",
         "description": "Lightweight crew reference for embedding in item responses.",
@@ -17580,6 +17589,17 @@
           "is_set"
         ],
         "properties": {
+          "credential_status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CredentialDispositionResponse",
+                "description": "For keyed-provider secrets: the recorded validation outcome of the\neffective key. Rejected keys stay stored but are omitted from the\nprovider gateway; unverified keys are active provisionally."
+              }
+            ]
+          },
           "is_set": {
             "type": "boolean",
             "description": "For `secret` settings: whether a non-empty value is currently set (so\nthe UI can show a \"•••• set\" affordance without revealing it)."
@@ -17611,7 +17631,8 @@
         "description": "The full settings snapshot.",
         "required": [
           "editable",
-          "read_only"
+          "read_only",
+          "provider_gateway_pending"
         ],
         "properties": {
           "editable": {
@@ -17619,6 +17640,17 @@
             "items": {
               "$ref": "#/components/schemas/SettingValueResponse"
             }
+          },
+          "provider_gateway_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Generic admin-facing error when the latest provider gateway rebuild was\nrejected and the previous gateway remains active."
+          },
+          "provider_gateway_pending": {
+            "type": "boolean",
+            "description": "True while a hot provider gateway rebuild triggered by a setting change\nis still running."
           },
           "read_only": {
             "type": "array",

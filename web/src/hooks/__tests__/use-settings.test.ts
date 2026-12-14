@@ -35,6 +35,7 @@ const SETTINGS: SettingsResponse = {
     { key: "logging.format", value: "text", source: "env", restart_required: true, kind: "logformat", is_set: true, section: "logging" },
   ],
   read_only: [{ key: "server.port", value: 7797 }],
+  provider_gateway_pending: false,
 };
 
 const APPLIED: SettingAppliedResponse = {
@@ -71,6 +72,19 @@ describe("use-settings hooks", () => {
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(result.current.data).toEqual(SETTINGS);
+  });
+
+  it("refetches while a provider gateway rebuild is pending, then stops", async () => {
+    listGetMock
+      .mockResolvedValueOnce(apiOk({ ...SETTINGS, provider_gateway_pending: true }))
+      .mockResolvedValueOnce(apiOk({ ...SETTINGS, provider_gateway_pending: false }));
+
+    const { result } = renderHookWithProvider(() => useSettings());
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.provider_gateway_pending).toBe(true);
+
+    await vi.waitFor(() => expect(listGetMock).toHaveBeenCalledTimes(2), { timeout: 2000 });
+    await vi.waitFor(() => expect(result.current.data?.provider_gateway_pending).toBe(false));
   });
 
   it("useSettings surfaces a fetch error", async () => {

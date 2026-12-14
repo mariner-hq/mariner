@@ -44,6 +44,7 @@ const SETTINGS: SettingsResponse = {
     { key: "activity_feed.retention_days", value: 30, source: "default", restart_required: false, kind: "u32", is_set: true, section: "events" },
   ],
   read_only: [],
+  provider_gateway_pending: false,
 };
 
 function renderSettings(initialPath = "/admin/settings/simple") {

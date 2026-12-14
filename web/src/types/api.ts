@@ -4214,6 +4214,11 @@ export interface components {
             /** @description Destination URL (http/https only). */
             url: string;
         };
+        /**
+         * @description Recorded validation outcome for the effective provider credential.
+         * @enum {string}
+         */
+        CredentialDispositionResponse: "valid" | "unverified" | "rejected";
         /** @description Lightweight crew reference for embedding in item responses. */
         CrewSummary: {
             headshot_url?: string | null;
@@ -5988,6 +5993,7 @@ export interface components {
         };
         /** @description One editable setting with provenance, as exposed to the settings UI. */
         SettingValueResponse: {
+            credential_status?: null | components["schemas"]["CredentialDispositionResponse"];
             /**
              * @description For `secret` settings: whether a non-empty value is currently set (so
              *     the UI can show a "•••• set" affordance without revealing it).
@@ -6009,6 +6015,16 @@ export interface components {
         /** @description The full settings snapshot. */
         SettingsResponse: {
             editable: components["schemas"]["SettingValueResponse"][];
+            /**
+             * @description Generic admin-facing error when the latest provider gateway rebuild was
+             *     rejected and the previous gateway remains active.
+             */
+            provider_gateway_error?: string | null;
+            /**
+             * @description True while a hot provider gateway rebuild triggered by a setting change
+             *     is still running.
+             */
+            provider_gateway_pending: boolean;
             read_only: components["schemas"]["ReadOnlySettingResponse"][];
         };
         /**

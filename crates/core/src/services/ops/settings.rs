@@ -3,8 +3,8 @@
 //! provenance (`source`).
 
 use super::provider_validation::{
-    CredentialCheck, ProviderCredential, ProviderCredentialState, ProviderCredentialStatus,
-    ProviderCredentialValidator,
+    CredentialCheck, CredentialDisposition, ProviderCredential, ProviderCredentialState,
+    ProviderCredentialStatus, ProviderCredentialValidator,
 };
 use crate::config::{
     MAX_PROVIDER_KEY_BYTES, SettingDef, SettingKind, SettingSection, validate_setting,
@@ -47,6 +47,9 @@ pub struct EditableSettingInfo {
     pub source: Source,
     pub restart_required: bool,
     pub section: SettingSection,
+    /// Recorded outcome for the effective provider key, when this is a
+    /// keyed-provider secret that has been validated or rejected.
+    pub credential_status: Option<CredentialDisposition>,
 }
 
 impl std::fmt::Debug for EditableSettingInfo {
@@ -63,6 +66,7 @@ impl std::fmt::Debug for EditableSettingInfo {
             .field("source", &self.source)
             .field("restart_required", &self.restart_required)
             .field("section", &self.section)
+            .field("credential_status", &self.credential_status)
             .finish()
     }
 }
@@ -77,6 +81,12 @@ pub struct ReadOnlySettingInfo {
 pub struct SettingsSnapshot {
     pub editable: Vec<EditableSettingInfo>,
     pub read_only: Vec<ReadOnlySettingInfo>,
+    /// True while the hot provider gateway rebuild triggered by a setting
+    /// change is still running.
+    pub provider_gateway_pending: bool,
+    /// Generic admin-facing error when the latest provider gateway rebuild was
+    /// rejected and the previous gateway remains active.
+    pub provider_gateway_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -152,13 +162,22 @@ impl SettingsService {
             .store
             .defs()
             .iter()
-            .map(|def| EditableSettingInfo {
-                key: def.key,
-                kind: def.kind,
-                value: self.store.get(def),
-                source: self.store.source(def),
-                restart_required: !def.hot,
-                section: def.section,
+            .map(|def| {
+                let value = self.store.get(def);
+                let credential_status =
+                    ProviderCredential::from_setting_key(def.key).and_then(|provider| {
+                        let key = value.as_str()?;
+                        self.credential_state.as_ref()?.lookup(provider, key)
+                    });
+                EditableSettingInfo {
+                    key: def.key,
+                    kind: def.kind,
+                    value,
+                    source: self.store.source(def),
+                    restart_required: !def.hot,
+                    section: def.section,
+                    credential_status,
+                }
             })
             .collect();
 
@@ -269,9 +288,15 @@ impl SettingsService {
             value: serde_json::to_value(devices).unwrap_or_default(),
         });
 
+        let gateway_status = self
+            .credential_state
+            .as_ref()
+            .map(|state| state.gateway_status());
         SettingsSnapshot {
             editable,
             read_only,
+            provider_gateway_pending: gateway_status.as_ref().is_some_and(|status| status.pending),
+            provider_gateway_error: gateway_status.and_then(|status| status.error),
         }
     }
 
@@ -295,10 +320,9 @@ impl SettingsService {
             }
             match check {
                 CredentialCheck::Valid => {}
-                CredentialCheck::Unverified { detail } => {
+                CredentialCheck::Unverified { .. } => {
                     tracing::warn!(
                         provider = provider.as_str(),
-                        detail = %detail,
                         "provider credential could not be verified; storing key"
                     );
                 }
@@ -387,10 +411,9 @@ impl SettingsService {
         }
         match self.run_validation(provider, key).await {
             CredentialCheck::Valid => Ok(ProviderCredentialStatus::Valid),
-            CredentialCheck::Unverified { detail } => {
+            CredentialCheck::Unverified { .. } => {
                 tracing::warn!(
                     provider = provider.as_str(),
-                    detail = %detail,
                     "provider credential validation was unverified"
                 );
                 Ok(ProviderCredentialStatus::Unverified)
@@ -542,6 +565,56 @@ mod tests {
             .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].key, "providers.tvdb.key");
+    }
+
+    #[tokio::test]
+    async fn provider_key_validation_boundary_and_credential_status() {
+        let db = crate::test_support::test_db().await;
+        let state = Arc::new(ProviderCredentialState::new());
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified {
+            detail: "timeout".to_owned(),
+        }));
+        let service = SettingsService::new(store())
+            .with_write_actor(db.handle.clone())
+            .with_credential_validator(validator.clone())
+            .with_credential_state(state);
+        let exact = "k".repeat(crate::config::MAX_PROVIDER_KEY_BYTES);
+        assert_eq!(
+            service
+                .validate_provider_credential("tmdb", &exact)
+                .await
+                .unwrap(),
+            ProviderCredentialStatus::Unverified
+        );
+        assert_eq!(validator.calls.lock().unwrap().len(), 1);
+
+        let overlong = "k".repeat(crate::config::MAX_PROVIDER_KEY_BYTES + 1);
+        assert!(matches!(
+            service
+                .validate_provider_credential("tmdb", &overlong)
+                .await,
+            Err(SettingsError::InvalidCredentials(_))
+        ));
+        assert_eq!(
+            validator.calls.lock().unwrap().len(),
+            1,
+            "overlong keys are rejected before any network validation"
+        );
+
+        service
+            .set("providers.tmdb.key", serde_json::json!(exact))
+            .await
+            .expect("unverified key saves");
+        let snapshot = service.get_all().await;
+        let entry = snapshot
+            .editable
+            .iter()
+            .find(|entry| entry.key == "providers.tmdb.key")
+            .expect("provider key entry");
+        assert_eq!(
+            entry.credential_status,
+            Some(CredentialDisposition::Unverified)
+        );
     }
 
     #[tokio::test]

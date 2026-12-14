@@ -182,7 +182,7 @@ mod tests {
         let db = test_db().await;
         let movies = seed_movie_library(&db.handle).await;
         let tv = seed_library(&db.handle, "TV", LibraryType::Tv, "/tv").await;
-        seed_item_in_library(
+        let unmatched_movie = seed_item_in_library(
             &db.handle,
             &db.pool,
             movies.id.clone(),
@@ -191,6 +191,42 @@ mod tests {
             "/movies/example.mkv",
         )
         .await;
+        let matched_movie = seed_item_in_library(
+            &db.handle,
+            &db.pool,
+            movies.id.clone(),
+            "Example Matched Movie",
+            None,
+            "/movies/example_matched.mkv",
+        )
+        .await;
+        db.handle
+            .update(
+                WritePriority::Low,
+                TableName::MediaMetadata,
+                vec!["provider", "poster_url"],
+                vec![
+                    SqlValue::text("tmdb"),
+                    SqlValue::text("https://art.example/matched.jpg"),
+                ],
+                vec!["media_item_id"],
+                vec![SqlValue::text(matched_movie.id.to_string())],
+            )
+            .await
+            .unwrap();
+        let person = seed_person(&db.handle, "Example Person").await;
+        credit_as_cast(
+            &db.handle,
+            &NewMediaItemCast {
+                media_item_id: matched_movie.id.clone(),
+                person_id: person.id,
+                character_name: Some("Self".to_owned()),
+                billing_order: Some(1),
+                created_at: now_secs(),
+            },
+        )
+        .await
+        .unwrap();
         seed_tv_show(&db.handle, &tv.id, "Example Series", None).await;
         let matched = seed_tv_show(&db.handle, &tv.id, "Example Matched", None).await;
         db.handle
@@ -223,6 +259,19 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().any(|row| row["kind"] == "movie"));
         assert!(rows.iter().any(|row| row["kind"] == "tv"));
+        let ids: Vec<&str> = rows
+            .iter()
+            .filter_map(|row| row["item"]["id"].as_str())
+            .collect();
+        assert!(ids.contains(&unmatched_movie.id.to_string().as_str()));
+        assert!(
+            !ids.contains(&matched_movie.id.to_string().as_str()),
+            "a matching item with a provider and artwork must be excluded"
+        );
+        assert!(
+            body["people"].as_array().unwrap().is_empty(),
+            "unmatched search suppresses people matches"
+        );
     }
 
     #[tokio::test]

@@ -14,6 +14,8 @@ export interface ProviderKeyControlProps {
   state: ProviderValidationState;
   onTest: () => void;
   errorMessage?: string;
+  /** Recorded outcome of the stored key from the settings snapshot. */
+  storedStatus?: "valid" | "unverified" | "rejected";
   className?: string;
 }
 
@@ -77,19 +79,31 @@ export function ProviderKeyControl({
   state,
   onTest,
   errorMessage,
+  storedStatus,
   className,
 }: ProviderKeyControlProps) {
   const testing = state.status === "testing";
   const statusId = `${id}-status`;
   const errorId = `${id}-error`;
+  const storedId = `${id}-stored`;
+  const storedNotice =
+    storedStatus === "rejected"
+      ? { role: "alert" as const, tone: "text-error", text: strings.providers.storedRejected }
+      : storedStatus === "unverified"
+        ? { role: "status" as const, tone: "text-warning", text: strings.providers.storedUnverified }
+        : null;
   const describedBy = [
     errorMessage !== undefined ? errorId : null,
+    storedNotice !== null ? storedId : null,
     hasStatus(state) ? statusId : null,
   ]
     .filter((id): id is string => id !== null)
     .join(" ");
   const invalid =
-    errorMessage !== undefined || state.status === "invalid" || state.status === "error";
+    errorMessage !== undefined ||
+    storedStatus === "rejected" ||
+    state.status === "invalid" ||
+    state.status === "error";
   return (
     <div className={cn("space-y-1.5", className)}>
       <div className="flex items-center gap-2">
@@ -114,6 +128,11 @@ export function ProviderKeyControl({
           {testing ? strings.providers.testing : strings.providers.testKey}
         </Button>
       </div>
+      {storedNotice !== null && (
+        <p id={storedId} role={storedNotice.role} className={`text-xs ${storedNotice.tone}`}>
+          {storedNotice.text}
+        </p>
+      )}
       <ProviderKeyStatus id={statusId} state={state} />
       {errorMessage !== undefined && (
         <p id={errorId} role="alert" className="text-xs text-error">

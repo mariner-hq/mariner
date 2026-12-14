@@ -343,6 +343,25 @@ impl AdminDownloadResponse {
 
 // ── Admin: settings ─────────────────────────────────────────────────────────
 
+/// Recorded validation outcome for the effective provider credential.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialDispositionResponse {
+    Valid,
+    Unverified,
+    Rejected,
+}
+
+impl From<mariner_core::services::CredentialDisposition> for CredentialDispositionResponse {
+    fn from(value: mariner_core::services::CredentialDisposition) -> Self {
+        match value {
+            mariner_core::services::CredentialDisposition::Valid => Self::Valid,
+            mariner_core::services::CredentialDisposition::Unverified => Self::Unverified,
+            mariner_core::services::CredentialDisposition::Rejected => Self::Rejected,
+        }
+    }
+}
+
 /// One editable setting with provenance, as exposed to the settings UI.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SettingValueResponse {
@@ -359,6 +378,11 @@ pub struct SettingValueResponse {
     /// For `secret` settings: whether a non-empty value is currently set (so
     /// the UI can show a "•••• set" affordance without revealing it).
     pub is_set: bool,
+    /// For keyed-provider secrets: the recorded validation outcome of the
+    /// effective key. Rejected keys stay stored but are omitted from the
+    /// provider gateway; unverified keys are active provisionally.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential_status: Option<CredentialDispositionResponse>,
 }
 
 /// One read-only display value (bind/port, TLS, cache dirs, providers…).
@@ -373,6 +397,13 @@ pub struct ReadOnlySettingResponse {
 pub struct SettingsResponse {
     pub editable: Vec<SettingValueResponse>,
     pub read_only: Vec<ReadOnlySettingResponse>,
+    /// True while a hot provider gateway rebuild triggered by a setting change
+    /// is still running.
+    pub provider_gateway_pending: bool,
+    /// Generic admin-facing error when the latest provider gateway rebuild was
+    /// rejected and the previous gateway remains active.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_gateway_error: Option<String>,
 }
 
 impl SettingValueResponse {
@@ -413,6 +444,7 @@ impl SettingValueResponse {
             }
             .to_owned(),
             is_set,
+            credential_status: e.credential_status.map(CredentialDispositionResponse::from),
         }
     }
 }
@@ -441,6 +473,8 @@ impl SettingsResponse {
                 .iter()
                 .map(ReadOnlySettingResponse::from_read_only)
                 .collect(),
+            provider_gateway_pending: s.provider_gateway_pending,
+            provider_gateway_error: s.provider_gateway_error.clone(),
         }
     }
 }

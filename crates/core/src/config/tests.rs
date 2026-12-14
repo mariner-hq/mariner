@@ -1957,6 +1957,20 @@ fn registry_validates_ranges_and_types() {
 }
 
 #[test]
+fn provider_key_length_boundary_is_inclusive() {
+    let def = find_setting_def("providers.tmdb.key").expect("provider key setting");
+    let exact = "k".repeat(crate::config::MAX_PROVIDER_KEY_BYTES);
+    validate_setting(def, &serde_json::json!(exact)).expect("4096-byte key is accepted");
+    let overlong = "k".repeat(crate::config::MAX_PROVIDER_KEY_BYTES + 1);
+    let error =
+        validate_setting(def, &serde_json::json!(overlong)).expect_err("4097-byte key is rejected");
+    assert!(
+        error.to_string().contains("4096"),
+        "error should name the limit, got: {error}"
+    );
+}
+
+#[test]
 fn test_tls_cert_without_key_is_error() {
     with_clean_env(|| {
         let dir = test_dir("tls_cert_without_key");

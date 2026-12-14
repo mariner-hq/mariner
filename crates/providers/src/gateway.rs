@@ -28,6 +28,42 @@ const RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(60);
 
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
+/// Shared provider rate-limit cooldown state. Clones across hot gateway
+/// rebuilds so a provider that just returned 429 stays skipped instead of
+/// being retried immediately after an unrelated config change.
+#[derive(Clone, Default)]
+pub struct ProviderCooldownRegistry {
+    cooldowns: Arc<Mutex<HashMap<&'static str, Instant>>>,
+}
+
+impl ProviderCooldownRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn is_cooling_down(&self, name: &str, now: Instant) -> bool {
+        let mut cooldowns = self
+            .cooldowns
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match cooldowns.get(name) {
+            Some(until) if *until > now => true,
+            Some(_) => {
+                cooldowns.remove(name);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn cool_down(&self, name: &'static str, until: Instant) {
+        self.cooldowns
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(name, until);
+    }
+}
+
 /// The provider gateway: resolves metadata by walking the configured pipeline
 /// per library type.
 #[derive(Clone)]
@@ -36,8 +72,8 @@ pub struct Gateway {
     field_enrichers: HashMap<LibraryType, Vec<Arc<dyn FieldEnricher>>>,
     /// Shared with the providers' own fan-out: one limiter per provider name.
     pacers: ProviderPacerRegistry,
-    /// Provider name -> end of its rate-limit cooldown.
-    cooldowns: Arc<Mutex<HashMap<&'static str, Instant>>>,
+    /// Shared provider name -> end of its rate-limit cooldown.
+    cooldowns: ProviderCooldownRegistry,
     cooldown: Duration,
     clock: Clock,
 }
@@ -49,7 +85,7 @@ impl Gateway {
             match_providers: HashMap::new(),
             field_enrichers: HashMap::new(),
             pacers: ProviderPacerRegistry::new(),
-            cooldowns: Arc::new(Mutex::new(HashMap::new())),
+            cooldowns: ProviderCooldownRegistry::new(),
             cooldown: RATE_LIMIT_COOLDOWN,
             clock: Arc::new(Instant::now),
         }
@@ -65,6 +101,13 @@ impl Gateway {
         for e in self.field_enrichers.values().flatten() {
             self.register_pacer(e.name(), e.rate_limit());
         }
+        self
+    }
+
+    /// Share rate-limit cooldowns created outside the gateway so hot gateway
+    /// rebuilds preserve the 60-second provider cooldown window.
+    pub fn with_cooldown_registry(mut self, cooldowns: ProviderCooldownRegistry) -> Self {
+        self.cooldowns = cooldowns;
         self
     }
 
@@ -415,27 +458,12 @@ impl Gateway {
     }
 
     fn is_cooling_down(&self, name: &str) -> bool {
-        let now = (self.clock)();
-        let mut cooldowns = self
-            .cooldowns
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match cooldowns.get(name) {
-            Some(until) if *until > now => true,
-            Some(_) => {
-                cooldowns.remove(name);
-                false
-            }
-            None => false,
-        }
+        self.cooldowns.is_cooling_down(name, (self.clock)())
     }
 
     fn cool_down(&self, name: &'static str) {
         let until = (self.clock)() + self.cooldown;
-        self.cooldowns
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(name, until);
+        self.cooldowns.cool_down(name, until);
     }
 
     #[cfg(test)]
@@ -1951,6 +1979,42 @@ mod tests {
             self.fetched_ids.lock().unwrap().push(id.to_owned());
             Err(ProviderError::RateLimited("slow down".into()))
         }
+    }
+
+    #[tokio::test]
+    async fn shared_cooldown_registry_survives_gateway_recreation() {
+        let cooldowns = ProviderCooldownRegistry::new();
+        let first = Arc::new(CountingRateLimitedProvider {
+            name: "ratelimited",
+            calls: AtomicUsize::new(0),
+        });
+        let gateway = Gateway::new()
+            .with_cooldown_registry(cooldowns.clone())
+            .with_match_providers(LibraryType::Movie, vec![first.clone()]);
+        let result = gateway
+            .search_provider("ratelimited", "query", &LibraryType::Movie)
+            .await;
+        assert!(matches!(result, Err(GatewayError::Exhausted)));
+        assert_eq!(first.calls.load(Ordering::SeqCst), 1);
+        assert!(gateway.is_cooling_down("ratelimited"));
+
+        let after_rebuild = Arc::new(CountingRateLimitedProvider {
+            name: "ratelimited",
+            calls: AtomicUsize::new(0),
+        });
+        let rebuilt = Gateway::new()
+            .with_cooldown_registry(cooldowns)
+            .with_match_providers(LibraryType::Movie, vec![after_rebuild.clone()]);
+        let result = rebuilt
+            .search_provider("ratelimited", "query", &LibraryType::Movie)
+            .await;
+        assert!(matches!(result, Err(GatewayError::Exhausted)));
+        assert_eq!(
+            after_rebuild.calls.load(Ordering::SeqCst),
+            0,
+            "a rebuilt gateway must honor the shared cooldown"
+        );
+        assert!(rebuilt.is_cooling_down("ratelimited"));
     }
 
     #[tokio::test]

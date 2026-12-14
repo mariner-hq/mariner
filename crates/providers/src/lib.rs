@@ -16,7 +16,7 @@ pub mod traits;
 pub mod types;
 
 pub use error::{GatewayError, ProviderError};
-pub use gateway::Gateway;
+pub use gateway::{Gateway, ProviderCooldownRegistry};
 pub use http_client::{HttpClient, build_http_client};
 pub use nfo::{NfoError, export, import, nfo_path_for};
 pub use pacing::{ProviderPacerRegistry, RateLimiter};
