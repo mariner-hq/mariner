@@ -1159,7 +1159,7 @@ export const strings = {
       delete: "Delete",
       restore: "Restore",
       restoreTitle: "Restore this backup?",
-      restoreBody: "Restoring replaces ALL server data with the backup point: users, settings overrides, and scan schedules. Secret keys, sessions, and share links are excluded from backups and must be recreated. It takes effect on the next restart.",
+      restoreBody: "Restoring replaces ALL server data with the backup point: users, settings overrides, and scan schedules. Secret keys, sessions, share links, and webhook configurations are excluded from backups and must be recreated. It takes effect on the next restart.",
       restoreAccepted: "Restore will be applied on the next restart.",
       empty: "No backups yet",
       emptyBody: "Create a backup to snapshot the database.",

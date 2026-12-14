@@ -76,13 +76,14 @@ untrusted input).
 - **Processes:** no shell; validated argv; child bounds; stderr drained; SIGTERM drain and
   crash reconciliation.
 - **Data:** parameterized SQL; compile-time-checked static SQL; migrations reviewed;
-  backup/restore drill. Backup snapshots scrub secret settings, sessions and guest
-  share tokens, and are written with owner-only permissions (0700 directory,
-  0600 files and restore marker).
+  backup/restore drill. Backup snapshots scrub secret settings, sessions, guest share tokens and
+  webhook configurations, and are written with owner-only permissions (0700
+  directory, 0600 files and restore marker).
 - **Secrets:** write-only settings, masked responses, log redaction test.
 - **Web:** `script-src 'self'` (no inline scripts; the Scalar docs page loads the
-  OpenAPI spec by URL); `style-src` still allows inline theme CSS; CSRF posture
-  documented; no raw HTML injection from metadata.
+  OpenAPI spec by URL); `style-src` still allows inline theme CSS as a documented
+  residual until theme injection moves to nonces or constructed stylesheets;
+  CSRF posture documented; no raw HTML injection from metadata.
 - **Supply chain/release:** cargo-deny/audit, SBOM, signing, container CVE scan, secret/SAST
   scans (Phase 7).
 - **Observability:** metrics/health/admin diagnostics without secrets; audit log for admin

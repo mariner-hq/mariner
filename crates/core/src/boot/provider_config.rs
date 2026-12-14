@@ -414,6 +414,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejected_provider_is_omitted_while_other_provider_remains() {
+        let mut config = Config::default();
+        config
+            .providers
+            .set_provider_key("tmdb", Some("good-tmdb-key".to_owned()));
+        config
+            .providers
+            .set_provider_key("tvdb", Some("good-tvdb-key".to_owned()));
+        let store = store_with(config);
+        let validator = ScriptedValidator::new(|_, key| {
+            if key.starts_with("good-") {
+                CredentialCheck::Valid
+            } else {
+                CredentialCheck::Invalid {
+                    detail: "rejected".to_owned(),
+                }
+            }
+        });
+        let state = Arc::new(ProviderCredentialState::default());
+        let runtime = ProviderGatewayRuntime::boot(&store, validator, state.clone()).await;
+        let handle = runtime.gateway_handle();
+        assert!(has_provider(&handle, "tmdb"));
+        assert!(has_provider(&handle, "tvdb"));
+
+        store
+            .set(def("providers.tmdb.key"), &json!("bad-tmdb-key"))
+            .expect("set invalid tmdb key");
+        wait_until(|| {
+            let status = state.gateway_status();
+            !status.pending && status.error.is_some()
+        })
+        .await;
+
+        assert!(
+            !has_provider(&handle, "tmdb"),
+            "rejected provider is omitted"
+        );
+        assert!(
+            has_provider(&handle, "tvdb"),
+            "accepted provider remains in the rebuilt gateway"
+        );
+        assert!(
+            state
+                .gateway_status()
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("tmdb"))
+        );
+    }
+
+    #[tokio::test]
     async fn transient_validation_failure_is_accepted() {
         let store = store_with(Config::default());
         let validator = ScriptedValidator::new(|_, key| {

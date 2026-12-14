@@ -11,6 +11,8 @@ use mariner_db::models::error::ModelError;
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
+
+use super::backup_scrub::scrub_backup_secrets;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -135,14 +137,20 @@ impl BackupService {
                     dest = backups_dir.join(format!("{base_name}_{}", attempt + 1));
                     attempt += 1;
                 }
-                backup_db_to(&db_path, &dest)?;
-                scrub_backup_secrets(&dest)?;
-                set_private_file_permissions(&dest)?;
-                let size = std::fs::metadata(&dest)
-                    .map(|m| m.len() as i64)
-                    .map_err(BackupError::from)?;
-                let canonical = std::fs::canonicalize(&dest).map_err(BackupError::from)?;
-                Ok((size, canonical.to_string_lossy().to_string()))
+                let result = (|| -> Result<(i64, String), BackupError> {
+                    backup_db_to(&db_path, &dest)?;
+                    scrub_backup_secrets(&dest)?;
+                    set_private_file_permissions(&dest)?;
+                    let size = std::fs::metadata(&dest)
+                        .map(|m| m.len() as i64)
+                        .map_err(BackupError::from)?;
+                    let canonical = std::fs::canonicalize(&dest).map_err(BackupError::from)?;
+                    Ok((size, canonical.to_string_lossy().to_string()))
+                })();
+                if result.is_err() {
+                    let _ = std::fs::remove_file(&dest);
+                }
+                result
             })
             .await
             .map_err(|e| BackupError::RestoreFailed(format!("backup task failed: {e}")))??;
@@ -314,29 +322,6 @@ fn write_private_file(path: &Path, contents: &[u8]) -> Result<(), BackupError> {
     Ok(())
 }
 
-/// Remove plaintext server secrets and bearer credentials from the backup
-/// snapshot before it is stored or offered for download. Secrets can be
-/// re-entered after a restore; leaking backup files must not leak them.
-fn scrub_backup_secrets(path: &Path) -> Result<(), BackupError> {
-    let mut conn = rusqlite::Connection::open(path)?;
-    conn.execute_batch("PRAGMA secure_delete = ON;")?;
-    {
-        let tx = conn.transaction()?;
-        for def in crate::config::EDITABLE_SETTINGS
-            .iter()
-            .filter(|def| def.kind.is_secret())
-        {
-            tx.execute("DELETE FROM app_settings WHERE key = ?1", [def.key])?;
-        }
-        tx.execute("DELETE FROM sessions", [])?;
-        tx.execute("DELETE FROM share_tokens", [])?;
-        tx.commit()?;
-    }
-    // Rebuild the file so deleted values cannot linger in free pages or slack.
-    conn.execute_batch("VACUUM;")?;
-    Ok(())
-}
-
 /// Keep only filesystem-safe characters: a `/` or space would break the file
 /// name or the download attachment header.
 fn sanitize_file_part(value: &str) -> String {
@@ -495,7 +480,7 @@ mod tests {
         "smart_playlists",
         "user_favorites",
         "users",
-        "webhook_configs",
+        // sessions, share tokens, and webhook configs are scrubbed from backups
     ];
 
     /// Per-table row counts plus an FNV-1a 64 hash over sorted, canonically
@@ -732,6 +717,13 @@ mod tests {
         let admin = seed_user(&db.handle, "admin", true).await;
         let session = crate::test_support::seed_session(&db.handle, &admin.id).await;
         let share = crate::test_support::seed_share_token_server(&db.handle, &admin.id).await;
+        let webhook = crate::test_support::seed_webhook_config(
+            &db.handle,
+            "https://hooks.example.test/services/T000/B000/super-secret-webhook-token",
+            &["backup.created"],
+            &admin.id,
+        )
+        .await;
         let secret = "super-secret-provider-key-0123456789";
         mariner_db::models::app_setting::upsert(
             &db.handle,
@@ -747,6 +739,7 @@ mod tests {
         let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
         assert_eq!(count("SELECT COUNT(*) FROM sessions"), 0);
         assert_eq!(count("SELECT COUNT(*) FROM share_tokens"), 0);
+        assert_eq!(count("SELECT COUNT(*) FROM webhook_configs"), 0);
         assert_eq!(
             count("SELECT COUNT(*) FROM app_settings WHERE key = 'providers.tmdb.key'"),
             0
@@ -765,6 +758,10 @@ mod tests {
         assert!(
             !text.contains(&share.token),
             "backup must not contain share tokens"
+        );
+        assert!(
+            !text.contains(&webhook.url),
+            "backup must not contain webhook credentials"
         );
 
         #[cfg(unix)]
