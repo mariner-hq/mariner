@@ -148,7 +148,7 @@ impl BackupService {
                     Ok((size, canonical.to_string_lossy().to_string()))
                 })();
                 if result.is_err() {
-                    let _ = std::fs::remove_file(&dest);
+                    remove_snapshot_files(&dest);
                 }
                 result
             })
@@ -320,6 +320,25 @@ fn write_private_file(path: &Path, contents: &[u8]) -> Result<(), BackupError> {
         std::fs::write(path, contents)?;
     }
     Ok(())
+}
+
+/// Path of a SQLite sidecar (`-wal`, `-shm`, `-journal`) for a snapshot file.
+fn snapshot_sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Remove a failed snapshot and any SQLite sidecar files it may have created.
+fn remove_snapshot_files(path: &Path) {
+    for candidate in [
+        path.to_path_buf(),
+        snapshot_sidecar(path, "-wal"),
+        snapshot_sidecar(path, "-shm"),
+        snapshot_sidecar(path, "-journal"),
+    ] {
+        let _ = std::fs::remove_file(candidate);
+    }
 }
 
 /// Keep only filesystem-safe characters: a `/` or space would break the file
@@ -707,6 +726,13 @@ mod tests {
         let db = test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let backups_dir = dir.path().join("backups");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::create_dir_all(&backups_dir).expect("preexisting backups dir");
+            std::fs::set_permissions(&backups_dir, std::fs::Permissions::from_mode(0o755))
+                .expect("widen backups dir before test");
+        }
         let svc = BackupService::new(
             db.pool.clone(),
             db.db_path(),
@@ -791,6 +817,21 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&marker).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "restore marker must be owner-only");
+        }
+    }
+
+    #[test]
+    fn failed_snapshot_cleanup_removes_main_and_sidecar_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let snapshot = dir.path().join("snapshot.db");
+        std::fs::write(&snapshot, b"main").expect("main");
+        for suffix in ["-wal", "-shm", "-journal"] {
+            std::fs::write(snapshot_sidecar(&snapshot, suffix), suffix).expect("sidecar");
+        }
+        remove_snapshot_files(&snapshot);
+        assert!(!snapshot.exists());
+        for suffix in ["-wal", "-shm", "-journal"] {
+            assert!(!snapshot_sidecar(&snapshot, suffix).exists());
         }
     }
 
