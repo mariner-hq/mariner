@@ -2,6 +2,8 @@ import { Info } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
 import { SecretInput } from "@/components/ui/SecretInput";
+import { ProviderKeyControl } from "@/features/providers/components/ProviderKeyControl";
+import type { ProviderValidationState } from "@/features/providers/lib/provider-validation";
 import { LanguageSelect } from "@/pages/admin/settings/LanguageSelect";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
@@ -33,6 +35,11 @@ export interface SettingFieldProps {
   sourceText: string;
   /** When present, the field renders a dropdown instead of a text input. */
   options?: readonly SelectOption[];
+  /** Live provider-key test state and handler; only provider secrets pass it. */
+  providerTest?: {
+    state: ProviderValidationState;
+    onTest: () => void;
+  };
 }
 
 /** One setting row: label, hint tooltip and source badge on the left, the
@@ -46,6 +53,7 @@ export function SettingField({
   error,
   sourceText,
   options,
+  providerTest,
 }: SettingFieldProps) {
   const key = setting.key;
   const value = valueString(draft);
@@ -104,14 +112,27 @@ export function SettingField({
             className="shrink-0"
           />
         ) : setting.kind === "secret" ? (
-          <SecretInput
-            id={`setting-${key}`}
-            aria-label={label}
-            value={value}
-            onChange={onDraftChange}
-            isSet={setting.is_set}
-            className="w-56 shrink-0"
-          />
+          providerTest !== undefined ? (
+            <ProviderKeyControl
+              id={`setting-${key}`}
+              label={label}
+              value={value}
+              onChange={onDraftChange}
+              isSet={setting.is_set}
+              state={providerTest.state}
+              onTest={providerTest.onTest}
+              className="w-64 shrink-0"
+            />
+          ) : (
+            <SecretInput
+              id={`setting-${key}`}
+              aria-label={label}
+              value={value}
+              onChange={onDraftChange}
+              isSet={setting.is_set}
+              className="w-56 shrink-0"
+            />
+          )
         ) : options !== undefined ? (
           <Select
             id={`setting-${key}`}

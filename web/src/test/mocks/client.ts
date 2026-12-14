@@ -204,6 +204,9 @@ export function createClientMockShape() {
       list: { get: apiFn() },
       update: { put: apiFn() },
       deleteById: { delete: apiFn() },
+      providers: {
+        validate: { post: apiFn() },
+      },
     },
     backups: {
       list: { get: apiFn(), post: apiFn() },

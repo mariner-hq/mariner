@@ -6,6 +6,8 @@ import type { SelectOption } from "@/components/ui/Select";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { useResetSetting, useUpdateSetting } from "@/hooks/use-settings";
+import { useProviderKeyValidation } from "@/features/providers/hooks/use-provider-key-validation";
+import { keyedProviderForSettingKey } from "@/features/providers/lib/provider-validation";
 import {
   SETTING_HINTS,
   SOURCE_LABELS,
@@ -68,6 +70,7 @@ export interface SettingsCardProps {
 export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, stacked, children }: SettingsCardProps) {
   const updateSetting = useUpdateSetting();
   const resetSetting = useResetSetting();
+  const providerValidation = useProviderKeyValidation();
   const [drafts, setDrafts] = useState<Record<string, unknown>>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -183,6 +186,14 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
       : key === "hls.output_video_codec"
         ? HLS_OUTPUT_CODEC_OPTIONS
         : undefined;
+    const provider = keyedProviderForSettingKey(key);
+    const providerTest =
+      provider === null
+        ? undefined
+        : {
+            state: providerValidation.states[provider],
+            onTest: () => void providerValidation.testKey(provider, valueString(current)),
+          };
     return (
       <SettingField
         key={key}
@@ -192,12 +203,14 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
           setJustSavedRestartRequired(false);
           setDrafts((prev) => ({ ...prev, [key]: value }));
           setTouched((prev) => ({ ...prev, [key]: true }));
+          if (provider !== null) providerValidation.reset(provider);
         }}
         label={label}
         hint={hint}
         error={errors[key]}
         sourceText={`${strings.settings.settings.source}: ${SOURCE_LABELS[setting.source]}`}
         options={options}
+        providerTest={providerTest}
       />
     );
   }

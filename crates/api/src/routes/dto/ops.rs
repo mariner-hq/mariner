@@ -451,6 +451,29 @@ pub struct UpdateSettingRequest {
     pub value: serde_json::Value,
 }
 
+/// Request body for `POST /api/v1/settings/providers/{provider}/validate`.
+/// No `Debug`: carries a plaintext provider credential.
+#[derive(Deserialize, ToSchema)]
+pub struct ValidateProviderCredentialRequest {
+    pub key: String,
+}
+
+/// Live credential check outcome. `status` is `"valid"` or `"unverified"`;
+/// a rejected credential is a 422 `invalid_credentials` error instead.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProviderCredentialValidationResponse {
+    pub status: String,
+}
+
+impl ProviderCredentialValidationResponse {
+    /// Build the response DTO from the service's tri-state success outcome.
+    pub fn from_status(status: mariner_core::services::ProviderCredentialStatus) -> Self {
+        Self {
+            status: status.as_str().to_owned(),
+        }
+    }
+}
+
 /// Result of a successful set/reset.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SettingAppliedResponse {

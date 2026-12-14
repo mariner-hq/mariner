@@ -8,6 +8,7 @@ pub mod db_maintenance;
 pub mod duplicates;
 pub mod jobs;
 pub mod maintenance;
+pub mod provider_validation;
 pub mod reconciliation;
 pub mod schedule;
 pub use jobs::scheduler;

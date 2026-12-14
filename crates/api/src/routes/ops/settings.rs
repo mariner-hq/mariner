@@ -6,9 +6,12 @@
 use crate::error::ApiError;
 use crate::error::ErrorBody;
 use crate::middleware::{AuthUser, require_admin};
-use crate::routes::dto::{SettingAppliedResponse, SettingsResponse, UpdateSettingRequest};
+use crate::routes::dto::{
+    ProviderCredentialValidationResponse, SettingAppliedResponse, SettingsResponse,
+    UpdateSettingRequest, ValidateProviderCredentialRequest,
+};
 use axum::extract::{Path, State};
-use axum::routing::{get, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use mariner_core::services::SettingsService;
 
@@ -19,6 +22,10 @@ pub fn router() -> Router<crate::AppState> {
         .route(
             "/api/v1/settings/:key",
             put(update_setting).delete(reset_setting),
+        )
+        .route(
+            "/api/v1/settings/providers/:provider/validate",
+            post(validate_provider_credential),
         )
 }
 
@@ -95,6 +102,49 @@ async fn reset_setting(
     Ok(Json(SettingAppliedResponse::from_applied(applied)))
 }
 
+/// Test a provider credential without saving it. Admin only and rate-limited.
+/// Valid credentials return 200 `valid`, a transient failure returns 200
+/// `unverified` (logged), and a rejected credential returns 422.
+#[utoipa::path(
+    post,
+    path = "/api/v1/settings/providers/{provider}/validate",
+    tag = "settings",
+    params(
+        ("provider" = String, Path, description = "Keyed provider name: tmdb or tvdb"),
+    ),
+    request_body = ValidateProviderCredentialRequest,
+    responses(
+        (status = 200, description = "Credential check outcome", body = ProviderCredentialValidationResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 422, description = "Unknown provider or rejected credential", body = ErrorBody),
+        (status = 429, description = "Too many credential checks"),
+    )
+)]
+async fn validate_provider_credential(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Path(provider): Path<String>,
+    Json(req): Json<ValidateProviderCredentialRequest>,
+) -> Result<Json<ProviderCredentialValidationResponse>, ApiError> {
+    require_admin(&auth)?;
+    if let Err(retry_after) = state
+        .provider_validation_rate_limiter
+        .check(auth.id().as_str())
+    {
+        return Err(ApiError::TooManyRequests(format!(
+            "too many credential checks - retry in {retry_after}s"
+        )));
+    }
+    let status = state
+        .settings_service
+        .validate_provider_credential(&provider, &req.key)
+        .await?;
+    Ok(Json(ProviderCredentialValidationResponse::from_status(
+        status,
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,16 +153,47 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use mariner_core::app_setting;
     use mariner_core::config_store::ConfigStore;
-    use mariner_core::services::SettingsService;
+    use mariner_core::services::{
+        CredentialCheck, ProviderCredential, ProviderCredentialValidator, SettingsService,
+    };
     use mariner_core::test_support::seed_user;
     use std::collections::HashMap;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use tower::util::ServiceExt;
+
+    struct ScriptedValidator {
+        result: CredentialCheck,
+        calls: Mutex<Vec<(ProviderCredential, String)>>,
+    }
+
+    impl ScriptedValidator {
+        fn new(result: CredentialCheck) -> Self {
+            Self {
+                result,
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ProviderCredentialValidator for ScriptedValidator {
+        async fn validate(&self, provider: ProviderCredential, key: &str) -> CredentialCheck {
+            self.calls.lock().unwrap().push((provider, key.to_owned()));
+            self.result.clone()
+        }
+    }
 
     /// A state whose config store is seeded from the real (empty) config so
     /// the settings endpoints operate on a store that survives rebuilds.
     fn state_with_store(
         db: &mariner_core::test_support::TestDb,
+    ) -> (crate::AppState, Arc<ConfigStore>) {
+        state_with_validator(db, None)
+    }
+
+    fn state_with_validator(
+        db: &mariner_core::test_support::TestDb,
+        validator: Option<Arc<dyn ProviderCredentialValidator>>,
     ) -> (crate::AppState, Arc<ConfigStore>) {
         let base = mariner_core::config::Config::default();
         let store = Arc::new(ConfigStore::new(
@@ -121,11 +202,53 @@ mod tests {
             base,
             HashMap::new(),
         ));
-        let settings = SettingsService::new(store.clone()).with_write_actor(db.handle.clone());
+        let mut settings = SettingsService::new(store.clone()).with_write_actor(db.handle.clone());
+        if let Some(validator) = validator {
+            settings = settings.with_credential_validator(validator);
+        }
         let state = crate::AppState::new(db.pool.clone(), None)
             .with_write_actor_all(&db.handle)
             .with_config_management(store.clone(), settings);
         (state, store)
+    }
+
+    async fn admin_state_with_validator(
+        db: &mariner_core::test_support::TestDb,
+        validator: Arc<dyn ProviderCredentialValidator>,
+    ) -> (crate::AppState, String) {
+        let (state, _store) = state_with_validator(db, Some(validator));
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        (state, token)
+    }
+
+    fn validate_request(token: Option<&str>, provider: &str, key: &str) -> Request<Body> {
+        let mut builder = Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/settings/providers/{provider}/validate"))
+            .header("content-type", "application/json");
+        if let Some(token) = token {
+            builder = builder.header("cookie", format!("mariner_session={token}"));
+        }
+        builder
+            .body(Body::from(serde_json::json!({ "key": key }).to_string()))
+            .unwrap()
+    }
+
+    fn put_setting_request(token: &str, key: &str, value: &str) -> Request<Body> {
+        Request::builder()
+            .method("PUT")
+            .uri(format!("/api/v1/settings/{key}"))
+            .header("content-type", "application/json")
+            .header("cookie", format!("mariner_session={token}"))
+            .body(Body::from(
+                serde_json::json!({ "value": value }).to_string(),
+            ))
+            .unwrap()
     }
 
     #[tokio::test]
@@ -402,5 +525,157 @@ mod tests {
         assert_eq!(body["value"], "Mariner");
         let overrides = app_setting::find_all(&db.pool).await.unwrap();
         assert!(overrides.is_empty(), "override row removed");
+    }
+
+    #[tokio::test]
+    async fn validate_provider_credential_requires_admin() {
+        let db = mariner_core::test_support::test_db().await;
+        let (state, _store) = state_with_store(&db);
+        let standard = seed_user(&db.handle, "standard", false).await;
+        let standard_token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(validate_request(None, "tmdb", "key"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+        let res = app
+            .oneshot(validate_request(Some(&standard_token), "tmdb", "key"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn validate_provider_credential_returns_valid_invalid_and_unverified() {
+        let db = mariner_core::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Valid));
+        let (state, token) = admin_state_with_validator(&db, validator.clone()).await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(validate_request(Some(&token), "tmdb", "good-key"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["status"], "valid");
+        assert_eq!(
+            validator.calls.lock().unwrap().as_slice(),
+            &[(ProviderCredential::Tmdb, "good-key".to_owned())]
+        );
+
+        let db = mariner_core::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Invalid {
+            detail: "TMDb authentication failed".into(),
+        }));
+        let (state, token) = admin_state_with_validator(&db, validator).await;
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(validate_request(Some(&token), "tmdb", "bad-key"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(res).await;
+        assert_eq!(body["code"], "invalid_credentials");
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("authentication failed")
+        );
+
+        let db = mariner_core::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified {
+            detail: "provider timeout".into(),
+        }));
+        let (state, token) = admin_state_with_validator(&db, validator).await;
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(validate_request(Some(&token), "tvdb", "some-key"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["status"], "unverified");
+    }
+
+    #[tokio::test]
+    async fn validate_provider_credential_is_rate_limited() {
+        let db = mariner_core::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Valid));
+        let (state, token) = admin_state_with_validator(&db, validator).await;
+        let state = state.with_provider_validation_rate_limiter(Arc::new(
+            crate::middleware::RateLimiter::new(std::time::Duration::from_secs(60), 2),
+        ));
+        let app = router().with_state(state);
+
+        for _ in 0..2 {
+            let res = app
+                .clone()
+                .oneshot(validate_request(Some(&token), "tmdb", "good-key"))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+        }
+        let res = app
+            .oneshot(validate_request(Some(&token), "tmdb", "good-key"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        let body = body_json(res).await;
+        assert_eq!(body["code"], "too_many_requests");
+    }
+
+    #[tokio::test]
+    async fn saving_provider_key_rejects_invalid_and_stores_unverified() {
+        let db = mariner_core::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Invalid {
+            detail: "TMDb authentication failed".into(),
+        }));
+        let (state, token) = admin_state_with_validator(&db, validator).await;
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(put_setting_request(&token, "providers.tmdb.key", "bad-key"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(res).await;
+        assert_eq!(body["code"], "invalid_credentials");
+        assert!(
+            app_setting::find_all(&db.pool).await.unwrap().is_empty(),
+            "rejected key must not be stored"
+        );
+
+        let db = mariner_core::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified {
+            detail: "provider timeout".into(),
+        }));
+        let (state, token) = admin_state_with_validator(&db, validator).await;
+        let app = router().with_state(state);
+        let res = app
+            .clone()
+            .oneshot(put_setting_request(
+                &token,
+                "providers.tvdb.key",
+                "tvdb-key",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["value"], serde_json::Value::Null);
+        let overrides = app_setting::find_all(&db.pool).await.unwrap();
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(overrides[0].key, "providers.tvdb.key");
     }
 }

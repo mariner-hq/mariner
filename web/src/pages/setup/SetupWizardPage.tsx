@@ -8,14 +8,17 @@ import { useDetectedFolders, useLibraries } from "@/hooks/use-libraries";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { FoldersStep } from "./components/FoldersStep";
+import { ProvidersStep } from "./components/ProvidersStep";
 import { useWizardFolders } from "./use-wizard-folders";
+import { useWizardProviders } from "./use-wizard-providers";
 import { useWizardScan } from "./use-wizard-scan";
 import { ScanStep } from "./ScanStep";
 
-const TOTAL_STEPS = 3;
+const TOTAL_STEPS = 4;
 
 /**
- * First-run setup wizard: welcome → folders → scan, then home. Step state lives in
+ * First-run setup wizard: welcome → providers → folders → scan, then home.
+ * Provider state lives in `use-wizard-providers`; folder and scan state live in
  * `use-wizard-folders` / `use-wizard-scan`; each step's UI is a component under `./components/`.
  */
 export function SetupWizardPage() {
@@ -27,6 +30,21 @@ export function SetupWizardPage() {
 
   const { folders, states, creating, addFolder, changeType, removeFolder, createPendingLibraries } =
     useWizardFolders(detectedFolders);
+  const {
+    tmdbKey,
+    tvdbKey,
+    setTmdbKey,
+    setTvdbKey,
+    validation,
+    testKey,
+    saving: providersSaving,
+    keyErrors,
+    tvmazeEnabled,
+    tvmazeSaving,
+    tvmazeError,
+    changeTvmaze,
+    saveKeys,
+  } = useWizardProviders();
   const { scanState, startFailureMessages, cancelling, addScans, cancelScans } = useWizardScan(libraries);
 
   // The wizard is the zero-libraries on-ramp: a standard user goes home, and so does an admin whose
@@ -45,17 +63,31 @@ export function SetupWizardPage() {
   // Mirrors the redirect effect: non-admin, or first run already done.
   if ((currentUser && !currentUser.is_admin) || (libraries.length > 0 && step === 1)) return null;
 
+  /** Save entered provider keys (validated server-side), then advance only when every save succeeded. */
+  async function handleProvidersContinue() {
+    if (await saveKeys()) setStep(3);
+  }
+
   /** Create a library per folder, then advance to the scan step only when every row resolved; failed rows stay visible with their server message. */
   async function handleContinue() {
     const { createdIds, allCreated } = await createPendingLibraries();
     if (!allCreated) return;
-    setStep(3);
+    setStep(4);
     addScans(createdIds);
   }
 
   /** Cancel only libraries that are still scanning; nothing-left-to-cancel means the run is over, so go home. */
   function handleCancelScans() {
     if (!cancelScans()) void navigate({ to: "/" });
+  }
+
+  /** On the providers step, skip advances to folders; everywhere else it exits the wizard. */
+  function handleSkip() {
+    if (step === 2) {
+      setStep(3);
+      return;
+    }
+    void navigate({ to: "/" });
   }
 
   return (
@@ -94,6 +126,26 @@ export function SetupWizardPage() {
         )}
 
         {step === 2 && (
+          <ProvidersStep
+            tmdbKey={tmdbKey}
+            tvdbKey={tvdbKey}
+            onTmdbKeyChange={setTmdbKey}
+            onTvdbKeyChange={setTvdbKey}
+            tmdbState={validation.tmdb}
+            tvdbState={validation.tvdb}
+            onTestTmdb={() => void testKey("tmdb")}
+            onTestTvdb={() => void testKey("tvdb")}
+            keyErrors={keyErrors}
+            tvmazeEnabled={tvmazeEnabled}
+            tvmazeSaving={tvmazeSaving}
+            tvmazeError={tvmazeError}
+            onTvmazeChange={(enabled) => void changeTvmaze(enabled)}
+            saving={providersSaving}
+            onContinue={() => void handleProvidersContinue()}
+          />
+        )}
+
+        {step === 3 && (
           <FoldersStep
             folders={folders}
             states={states}
@@ -105,7 +157,7 @@ export function SetupWizardPage() {
           />
         )}
 
-        {step === 3 && (
+        {step === 4 && (
           <ScanStep
             state={scanState}
             startFailures={startFailureMessages}
@@ -117,7 +169,7 @@ export function SetupWizardPage() {
 
         <button
           type="button"
-          onClick={() => void navigate({ to: "/" })}
+          onClick={handleSkip}
           className="mt-6 w-full text-center text-label-md text-on-surface-variant/60 transition-colors hover:text-on-surface-variant"
         >
           {strings.setup.skipForNow}

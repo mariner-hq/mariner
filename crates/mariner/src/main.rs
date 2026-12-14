@@ -296,7 +296,10 @@ async fn run() {
 
     let settings_service = mariner_core::services::SettingsService::new(config_store.clone())
         .with_write_actor(write_actor_handle.clone())
-        .with_events(events.clone());
+        .with_events(events.clone())
+        .with_credential_validator(Arc::new(
+            mariner_core::services::LiveProviderCredentialValidator::new(),
+        ));
 
     let enrichment =
         build_enrichment_service(pool.clone(), &config, &events, write_actor_handle.clone()).await;

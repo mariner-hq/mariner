@@ -9055,6 +9055,67 @@
         }
       }
     },
+    "/api/v1/settings/providers/{provider}/validate": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Test a provider credential without saving it. Admin only and rate-limited.\nValid credentials return 200 `valid`, a transient failure returns 200\n`unverified` (logged), and a rejected credential returns 422.",
+        "operationId": "validate_provider_credential",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "Keyed provider name: tmdb or tvdb",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateProviderCredentialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Credential check outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderCredentialValidationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "422": {
+            "description": "Unknown provider or rejected credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many credential checks"
+          }
+        }
+      }
+    },
     "/api/v1/settings/{key}": {
       "put": {
         "tags": [
@@ -16666,6 +16727,18 @@
           }
         }
       },
+      "ProviderCredentialValidationResponse": {
+        "type": "object",
+        "description": "Live credential check outcome. `status` is `\"valid\"` or `\"unverified\"`;\na rejected credential is a 422 `invalid_credentials` error instead.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        }
+      },
       "ProviderMetadataResponse": {
         "type": "object",
         "description": "The raw provider metadata row as exposed over the API.",
@@ -19246,6 +19319,18 @@
           "total_watched_seconds": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ValidateProviderCredentialRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/v1/settings/providers/{provider}/validate`.\nNo `Debug`: carries a plaintext provider credential.",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
           }
         }
       },

@@ -2,6 +2,9 @@
 //! [`ConfigStore`], persisting overrides in `app_settings` and reporting
 //! provenance (`source`).
 
+use super::provider_validation::{
+    CredentialCheck, ProviderCredential, ProviderCredentialStatus, ProviderCredentialValidator,
+};
 use crate::config::{SettingDef, SettingKind, SettingSection, validate_setting};
 use crate::config_store::{ConfigStore, Source};
 use mariner_db::models::app_setting;
@@ -22,6 +25,12 @@ pub enum SettingsError {
 
     #[error("invalid value for {key}: {detail}")]
     InvalidValue { key: String, detail: String },
+
+    #[error("unknown provider: {0}")]
+    UnknownProvider(String),
+
+    #[error("{0}")]
+    InvalidCredentials(String),
 
     #[error("write actor is not configured")]
     WriteActorNotConfigured,
@@ -62,6 +71,7 @@ pub struct SettingsService {
     store: Arc<ConfigStore>,
     write_actor: Option<WriteActorHandle>,
     events: Option<crate::events::EventBus>,
+    credential_validator: Option<Arc<dyn ProviderCredentialValidator>>,
 }
 
 impl SettingsService {
@@ -70,6 +80,7 @@ impl SettingsService {
             store,
             write_actor: None,
             events: None,
+            credential_validator: None,
         }
     }
 
@@ -81,6 +92,15 @@ impl SettingsService {
     /// Needed so `settings.updated` reaches subscribers.
     pub fn with_events(mut self, events: crate::events::EventBus) -> Self {
         self.events = Some(events);
+        self
+    }
+
+    /// Inject the async validator used before persisting provider credentials.
+    pub fn with_credential_validator(
+        mut self,
+        validator: Arc<dyn ProviderCredentialValidator>,
+    ) -> Self {
+        self.credential_validator = Some(validator);
         self
     }
 
@@ -226,13 +246,37 @@ impl SettingsService {
     }
 
     /// Persist the override, mutate the store, then publish
-    /// `settings.updated`.
+    /// `settings.updated`. Provider credentials are validated before the
+    /// override is written; transient failures are stored and logged.
     pub async fn set(&self, key: &str, value: Value) -> Result<SettingApplied, SettingsError> {
         let def = self.lookup(key)?;
         validate_setting(def, &value).map_err(|e| SettingsError::InvalidValue {
             key: key.to_owned(),
             detail: e.to_string(),
         })?;
+
+        if let Some(provider) = ProviderCredential::from_setting_key(def.key)
+            && let Some(secret) = value.as_str()
+            && !secret.is_empty()
+        {
+            match self.run_validation(provider, secret).await {
+                CredentialCheck::Valid => {}
+                CredentialCheck::Unverified { detail } => {
+                    tracing::warn!(
+                        provider = provider.as_str(),
+                        detail = %detail,
+                        "provider credential could not be verified; storing key"
+                    );
+                }
+                CredentialCheck::Invalid { detail } => {
+                    tracing::warn!(
+                        provider = provider.as_str(),
+                        "provider credential rejected; not storing key"
+                    );
+                    return Err(SettingsError::InvalidCredentials(detail));
+                }
+            }
+        }
 
         app_setting::upsert(
             self.wa()?,
@@ -287,6 +331,50 @@ impl SettingsService {
         })
     }
 
+    /// Validate a provider credential without persisting it. Invalid
+    /// credentials are an error; a transient failure returns `Unverified` and
+    /// is logged for follow-up.
+    pub async fn validate_provider_credential(
+        &self,
+        provider_name: &str,
+        key: &str,
+    ) -> Result<ProviderCredentialStatus, SettingsError> {
+        let provider = ProviderCredential::parse(provider_name)
+            .ok_or_else(|| SettingsError::UnknownProvider(provider_name.to_owned()))?;
+        if key.trim().is_empty() {
+            return Err(SettingsError::InvalidCredentials(
+                "API key must not be empty".to_owned(),
+            ));
+        }
+        match self.run_validation(provider, key).await {
+            CredentialCheck::Valid => Ok(ProviderCredentialStatus::Valid),
+            CredentialCheck::Unverified { detail } => {
+                tracing::warn!(
+                    provider = provider.as_str(),
+                    detail = %detail,
+                    "provider credential validation was unverified"
+                );
+                Ok(ProviderCredentialStatus::Unverified)
+            }
+            CredentialCheck::Invalid { detail } => {
+                tracing::warn!(
+                    provider = provider.as_str(),
+                    "provider credential validation failed"
+                );
+                Err(SettingsError::InvalidCredentials(detail))
+            }
+        }
+    }
+
+    async fn run_validation(&self, provider: ProviderCredential, key: &str) -> CredentialCheck {
+        let Some(validator) = &self.credential_validator else {
+            return CredentialCheck::Unverified {
+                detail: "no credential validator configured".to_owned(),
+            };
+        };
+        validator.validate(provider, key).await
+    }
+
     /// Secret settings are write-only: their raw value must never reach the
     /// shared bus (SSE, webhooks, activity feed), so only `Null` is published.
     fn redacted_value(def: &SettingDef, value: &Value) -> Value {
@@ -307,11 +395,47 @@ impl SettingsService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config_store::ConfigStore;
+    use std::sync::Mutex;
+
+    struct ScriptedValidator {
+        result: CredentialCheck,
+        calls: Mutex<Vec<(ProviderCredential, String)>>,
+    }
+
+    impl ScriptedValidator {
+        fn new(result: CredentialCheck) -> Self {
+            Self {
+                result,
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ProviderCredentialValidator for ScriptedValidator {
+        async fn validate(&self, provider: ProviderCredential, key: &str) -> CredentialCheck {
+            self.calls.lock().unwrap().push((provider, key.to_owned()));
+            self.result.clone()
+        }
+    }
+
+    fn store() -> Arc<ConfigStore> {
+        let base = crate::config::Config::default();
+        Arc::new(ConfigStore::new(
+            base.clone(),
+            base.clone(),
+            base,
+            std::collections::HashMap::new(),
+        ))
+    }
 
     #[test]
     fn secret_settings_are_redacted_from_published_events() {
         let secret = crate::config::find_setting_def("subtitles.opensubtitles.api_key")
             .expect("secret setting def");
+        let provider_key = crate::config::find_setting_def("providers.tmdb.key")
+            .expect("provider secret setting def");
         let plain = crate::config::find_setting_def("server.name").expect("plain setting def");
         assert_eq!(
             SettingsService::redacted_value(secret, &serde_json::json!("sk-live-secret")),
@@ -319,8 +443,128 @@ mod tests {
             "secret values must never be published"
         );
         assert_eq!(
+            SettingsService::redacted_value(provider_key, &serde_json::json!("tmdb-secret")),
+            serde_json::Value::Null,
+            "provider keys must never be published"
+        );
+        assert_eq!(
             SettingsService::redacted_value(plain, &serde_json::json!("Box")),
             serde_json::json!("Box")
         );
+    }
+
+    #[tokio::test]
+    async fn provider_key_set_rejects_invalid_credentials_without_persisting() {
+        let db = crate::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Invalid {
+            detail: "TMDb authentication failed".to_owned(),
+        }));
+        let service = SettingsService::new(store())
+            .with_write_actor(db.handle.clone())
+            .with_credential_validator(validator.clone());
+
+        let error = service
+            .set("providers.tmdb.key", serde_json::json!("bad-key"))
+            .await
+            .expect_err("invalid provider key must be rejected");
+        assert!(matches!(error, SettingsError::InvalidCredentials(_)));
+        assert!(
+            mariner_db::models::app_setting::find_all(&db.pool)
+                .await
+                .unwrap()
+                .is_empty(),
+            "rejected key must not be persisted"
+        );
+        let calls = validator.calls.lock().unwrap();
+        assert_eq!(
+            calls.as_slice(),
+            &[(ProviderCredential::Tmdb, "bad-key".to_owned())]
+        );
+    }
+
+    #[tokio::test]
+    async fn provider_key_set_stores_unverified_credential_and_logs() {
+        let db = crate::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified {
+            detail: "timed out".to_owned(),
+        }));
+        let service = SettingsService::new(store())
+            .with_write_actor(db.handle.clone())
+            .with_credential_validator(validator);
+
+        let applied = service
+            .set("providers.tvdb.key", serde_json::json!("tvdb-key"))
+            .await
+            .expect("transient failure is accepted");
+        assert_eq!(applied.key, "providers.tvdb.key");
+        assert_eq!(applied.value, serde_json::Value::Null);
+        let rows = mariner_db::models::app_setting::find_all(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].key, "providers.tvdb.key");
+    }
+
+    #[tokio::test]
+    async fn provider_key_set_stores_valid_credential() {
+        let db = crate::test_support::test_db().await;
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Valid));
+        let service = SettingsService::new(store())
+            .with_write_actor(db.handle.clone())
+            .with_credential_validator(validator);
+
+        service
+            .set("providers.tmdb.key", serde_json::json!("good-key"))
+            .await
+            .expect("valid key saves");
+        let rows = mariner_db::models::app_setting::find_all(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].key, "providers.tmdb.key");
+    }
+
+    #[tokio::test]
+    async fn validate_provider_credential_maps_tri_state() {
+        let valid = SettingsService::new(store())
+            .with_credential_validator(Arc::new(ScriptedValidator::new(CredentialCheck::Valid)));
+        assert_eq!(
+            valid
+                .validate_provider_credential("tmdb", "key")
+                .await
+                .unwrap(),
+            ProviderCredentialStatus::Valid
+        );
+
+        let unverified = SettingsService::new(store()).with_credential_validator(Arc::new(
+            ScriptedValidator::new(CredentialCheck::Unverified {
+                detail: "offline".to_owned(),
+            }),
+        ));
+        assert_eq!(
+            unverified
+                .validate_provider_credential("tvdb", "key")
+                .await
+                .unwrap(),
+            ProviderCredentialStatus::Unverified
+        );
+
+        let invalid = SettingsService::new(store()).with_credential_validator(Arc::new(
+            ScriptedValidator::new(CredentialCheck::Invalid {
+                detail: "rejected".to_owned(),
+            }),
+        ));
+        assert!(matches!(
+            invalid.validate_provider_credential("tmdb", "key").await,
+            Err(SettingsError::InvalidCredentials(_))
+        ));
+        assert!(matches!(
+            valid.validate_provider_credential("tvmaze", "key").await,
+            Err(SettingsError::UnknownProvider(_))
+        ));
+        assert!(matches!(
+            valid.validate_provider_credential("tmdb", "   ").await,
+            Err(SettingsError::InvalidCredentials(_))
+        ));
     }
 }

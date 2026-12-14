@@ -129,6 +129,8 @@ export const SETTING_HINTS: Record<string, string> = {
   "hardware.decoding.enabled": strings.settings.settings.hardwareDecodingHint,
   "hardware.decoding.device": strings.settings.settings.hardwareDriverHint,
   "subtitles.subdl.api_key": strings.settings.settings.subtitlesSubdlApiKeyHint,
+  "providers.tmdb.key": strings.settings.settings.providerTmdbKeyHint,
+  "providers.tvdb.key": strings.settings.settings.providerTvdbKeyHint,
   "providers.tvmaze.enabled": strings.settings.settings.providerTvmazeHint,
 };
 

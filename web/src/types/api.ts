@@ -2883,6 +2883,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/providers/{provider}/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a provider credential without saving it. Admin only and rate-limited.
+         *     Valid credentials return 200 `valid`, a transient failure returns 200
+         *     `unverified` (logged), and a rejected credential returns 422.
+         */
+        post: operations["validate_provider_credential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/{key}": {
         parameters: {
             query?: never;
@@ -5686,6 +5707,13 @@ export interface components {
             /** @description Provider-specific identifier returned by the search step. */
             provider_id: string;
         };
+        /**
+         * @description Live credential check outcome. `status` is `"valid"` or `"unverified"`;
+         *     a rejected credential is a 422 `invalid_credentials` error instead.
+         */
+        ProviderCredentialValidationResponse: {
+            status: string;
+        };
         /** @description The raw provider metadata row as exposed over the API. */
         ProviderMetadataResponse: {
             content_rating?: string | null;
@@ -6680,6 +6708,13 @@ export interface components {
             total_plays: number;
             /** Format: int64 */
             total_watched_seconds: number;
+        };
+        /**
+         * @description Request body for `POST /api/v1/settings/providers/{provider}/validate`.
+         *     No `Debug`: carries a plaintext provider credential.
+         */
+        ValidateProviderCredentialRequest: {
+            key: string;
         };
         /** @description One webhook config as exposed over the API. */
         WebhookConfigResponse: {
@@ -14595,6 +14630,63 @@ export interface operations {
             };
             /** @description Admin only */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    validate_provider_credential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Keyed provider name: tmdb or tvdb */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateProviderCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description Credential check outcome */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderCredentialValidationResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown provider or rejected credential */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many credential checks */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1252,6 +1252,29 @@ season, episode, cast and image requests share the gateway's TVmaze pacer
 The [TVmaze API](https://www.tvmaze.com/api) supplies TVDb and IMDb IDs for
 the identity registry. TVmaze data is licensed under CC BY-SA 4.0.
 
+**Provider credentials and live validation (2026-12-14):** Provider API keys are
+write-only `Secret` settings (`providers.tmdb.key`, `providers.tvdb.key`) and
+stay redacted (`null`) in `settings.updated` events and logs. TMDb expects an
+API Read Access Token (v4 auth, sent as a Bearer token); TVDb v4 keys are
+project-scoped, and a subscriber PIN is not supported yet. The first-run setup
+wizard has a Providers step between Welcome and Folders: it groups the
+supported providers by media type, recommends TMDb with its credential type and
+signup link, presents TVDb as advanced with the project-key/PIN caveat, marks
+MusicBrainz/iTunes/Wikipedia as included keyless providers, exposes the TVmaze
+TV-only opt-in toggle, and advances to Folders on "Skip for now" (global skip on
+other steps still exits). The Settings Enrichment card exposes the same key
+test buttons and TVmaze toggle. `POST /api/v1/settings/providers/{provider}/validate`
+is admin-only and rate-limited per admin account (10 checks per minute). It
+constructs a transient TMDb or TVDb provider against the provider's fixed base
+URL -- no URL is accepted from the request -- and returns a tri-state result:
+200 `{"status":"valid"}`, 200 `{"status":"unverified"}` when a transient failure
+is accepted and logged for retry, or 422 `invalid_credentials` when the
+provider rejects the key. Saving `providers.<provider>.key` through
+`PUT /api/v1/settings/{key}` runs the same injected async credential validator
+inside `SettingsService` before persistence: an invalid key returns 422 and is
+never stored, a transient failure is stored and logged, and the key is never
+logged.
+
 **Enrichment pipeline:** `EnrichmentService` orchestrates the flow:
 filename parsing → NFO-first check → **gateway match** (configurable per-library-type
 pipeline: Movie=[TMDb→TVDb→Wikipedia], TV=[TVDb→TMDb→optional TVmaze→Wikipedia],
@@ -1690,7 +1713,8 @@ graph TD
 | `LibraryPathLocked` | 409 | `conflict` |
 | `ScanOrchestratorError::AlreadyScanning` / `NotScanning` | 409 | `conflict` |
 | `ScanOrchestratorError::PathUnset` | 422 | `unprocessable_entity` |
-| `SettingsError::InvalidSettingKey` / `SettingsError::InvalidValue` (admin panel) | 422 | `unprocessable_entity` |
+| `SettingsError::InvalidSettingKey` / `SettingsError::InvalidValue` / `SettingsError::UnknownProvider` (admin panel) | 422 | `unprocessable_entity` |
+| `SettingsError::InvalidCredentials` (provider key validation rejected by the provider, or `POST /settings/providers/{provider}/validate`) | 422 | `invalid_credentials` |
 | `ScheduleError::InvalidInterval` (admin panel -- interval < 15 min) | 422 | `unprocessable_entity` |
 | `ModelError::ScanScheduleNotFound` (admin panel) | 404 | `not_found` |
 | `DownloadServiceError::DownloadNotFound` / `FileMissing` (admin panel -- admin downloads list/delete) | 404 | `not_found` |
