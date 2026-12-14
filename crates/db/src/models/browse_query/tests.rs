@@ -664,6 +664,80 @@ async fn title_override_rescues_providerless_item() {
 }
 
 #[tokio::test]
+async fn filename_titled_providerless_show_is_visible_in_the_show_branch() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Shows", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(&db.handle, &lib.id, "Keyless Show", None).await;
+
+    let query = BrowseQuery::new(BrowseScope::Library(lib.id.clone()), 0, 20);
+    let params = BrowseParams {
+        query: &query,
+        restriction: None,
+        allowed: None,
+        viewer: None,
+        now: 0,
+    };
+    let matches = browse_matches(&db.pool, &params).await.expect("browse");
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].kind(), ResultKind::Show);
+    assert_eq!(matches[0].id(), show.id.to_string());
+}
+
+#[tokio::test]
+async fn empty_title_show_is_hidden() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Shows", LibraryType::Tv, "").await;
+    let _empty = test_support::seed_tv_show(&db.handle, &lib.id, "", None).await;
+    let _blank = test_support::seed_tv_show(&db.handle, &lib.id, "   ", None).await;
+
+    let query = BrowseQuery::new(BrowseScope::Library(lib.id.clone()), 0, 20);
+    let params = BrowseParams {
+        query: &query,
+        restriction: None,
+        allowed: None,
+        viewer: None,
+        now: 0,
+    };
+    let matches = browse_matches(&db.pool, &params).await.expect("browse");
+    assert!(matches.is_empty(), "an empty or blank show title is hidden");
+}
+
+#[tokio::test]
+async fn show_with_a_presentable_episode_is_visible() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Shows", LibraryType::Tv, "").await;
+    // The show row itself has no usable title, so only the episode branch can
+    // make it presentable.
+    let show = test_support::seed_tv_show(&db.handle, &lib.id, "", None).await;
+    let season = test_support::seed_tv_season(&db.handle, &show.id, 1).await;
+    let episode = test_support::seed_media_item_with(
+        &db.handle,
+        &lib.id,
+        "/tv/episode-title/s01e01.mkv",
+        test_support::SeedMediaItemOptions {
+            season_id: Some(season.id),
+            episode_number: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    give_metadata(&db, &episode.id, "Pilot").await;
+
+    let query = BrowseQuery::new(BrowseScope::Library(lib.id.clone()), 0, 20);
+    let params = BrowseParams {
+        query: &query,
+        restriction: None,
+        allowed: None,
+        viewer: None,
+        now: 0,
+    };
+    let matches = browse_matches(&db.pool, &params).await.expect("browse");
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].kind(), ResultKind::Show);
+    assert_eq!(matches[0].id(), show.id.to_string());
+}
+
+#[tokio::test]
 async fn company_and_network_filters_match_their_sources() {
     let db = test_support::test_db().await;
     let movie_lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;

@@ -59,14 +59,14 @@ pub fn push_metadata_present_item(builder: &mut QueryBuilder<Sqlite>) {
     );
 }
 
-/// Presentability predicate for a TV-show query: the show carries a provider
-/// match with a non-empty title, or at least one present episode has a usable
-/// effective title. A missing episode never hides an otherwise-metadata'd show;
-/// needs only the `ts` alias.
+/// Presentability predicate for a TV-show query: the show has a non-empty title
+/// after trim, or at least one present episode has a usable effective title. A
+/// provider match is not required; a missing episode never hides a show with a
+/// usable title. Needs only the `ts` alias.
 pub fn push_metadata_present_show(builder: &mut QueryBuilder<Sqlite>) {
     builder.push(
         " AND (\
-           (ts.provider IS NOT NULL AND TRIM(COALESCE(ts.title, '')) <> '')\
+           TRIM(COALESCE(ts.title, '')) <> ''\
            OR EXISTS (\
              SELECT 1 FROM tv_seasons tvs \
              JOIN media_items emi ON emi.season_id = tvs.id \

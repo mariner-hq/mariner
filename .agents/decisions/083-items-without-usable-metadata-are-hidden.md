@@ -5,7 +5,7 @@ area: backend
 date: 2026-10-04
 status: accepted
 enforced_by:
-  - crates/core/src/services/catalog/libraries/library.rs
+  - crates/db/src/models/browse_query/tests.rs
 ---
 
 # ADR-083: Items without usable metadata are hidden from user-facing listings
@@ -28,20 +28,22 @@ must pay for an item that has nothing to show.
   the curated home rails, and continue-watching/up-next.
 - Direct item/show/season **detail** endpoints still resolve by id — the admin
   health queue links to them to resolve the item.
-- A **show** is presentable when the show row itself has usable metadata, or
-  when at least one of its episodes is presentable. Missing episodes do not
-  hide a show that otherwise has metadata.
+- A **show** is presentable when `tv_shows.title` is non-empty after trim, or
+  when at least one of its episodes is presentable. A provider match is not
+  required for shows; missing episodes do not hide a show with a usable title.
 - `needs_review` (an ambiguous-but-usable match) is **not** a hiding reason.
   Such items surface with a "best-effort match, pending review" badge instead
   of a broken card.
 
 ## Consequences
 
-- The predicate lives once in the listing engine and is mirrored in search and
-  the home feed; pagination totals must use the same predicate as the rows.
-- Enrichment remains the path that makes an item presentable; the admin
-  resolve workflow is the human fallback.
+- The predicate lives once in the shared DB fragment
+  `crates/db/src/models/media_item/repo/filters.rs` and is used by browse,
+  search, home, and show lists; pagination totals must use the same predicate
+  as the rows.
+- Enrichment remains the path that adds provider metadata and artwork; the
+  admin resolve workflow is the human fallback.
 
 ## Enforcement
 
-- `crates/core/src/services/catalog/libraries/library.rs` — the tests that prove this decision.
+- `crates/db/src/models/browse_query/tests.rs` — the tests that prove this decision.

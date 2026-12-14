@@ -179,29 +179,55 @@ export function HomePage() {
     favorites.length === 0 &&
     libraryRows.length === 0;
 
-  if (libraries.length === 0 || totalItems === 0 || nothingToShow) {
-    // Two empty cases: no libraries at all (an admin can create the first), or
-    // libraries with no items yet (scan them, or wait).
+  const noLibraries = libraries.length === 0;
+  const noItems = !noLibraries && totalItems === 0;
+  const nothingPresentable = !noLibraries && totalItems > 0 && nothingToShow;
+
+  if (noLibraries || noItems || nothingPresentable) {
+    // Three empty cases: no libraries at all (an admin can create the first),
+    // libraries with no items yet (scan them, or wait), or libraries holding
+    // items that none clear the home art/title gate for.
     const isAdmin = user?.is_admin === true;
-    const hasLibraries = libraries.length > 0;
     return (
       <>
         <WelcomeTour />
         <EmptyState
-          title={hasLibraries ? strings.home.emptyNoItemsTitle : strings.home.emptyTitle}
+          title={
+            noLibraries
+              ? strings.home.emptyTitle
+              : nothingPresentable
+                ? strings.home.emptyNoArtTitle
+                : strings.home.emptyNoItemsTitle
+          }
           body={
-            hasLibraries
-              ? strings.home.emptyNoItems
-              : isAdmin
+            noLibraries
+              ? isAdmin
                 ? strings.home.emptyBody
                 : strings.home.emptyAskOwner
+              : nothingPresentable
+                ? isAdmin
+                  ? strings.home.emptyNoArtManageBody
+                  : strings.home.emptyNoArtViewerBody
+                : strings.home.emptyNoItems
           }
           action={
-            isAdmin && !hasLibraries ? (
+            isAdmin && noLibraries ? (
               <Button variant="accent" onClick={() => void navigate({ to: "/setup" })}>
                 {strings.home.emptyAction}
               </Button>
-            ) : isAdmin && hasLibraries ? (
+            ) : isAdmin && nothingPresentable ? (
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button variant="accent" onClick={() => void navigate({ to: "/admin/health" })}>
+                  {strings.home.emptyNoArtHealth}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => void navigate({ to: "/admin/settings" })}
+                >
+                  {strings.home.emptyNoArtProviders}
+                </Button>
+              </div>
+            ) : isAdmin && noItems ? (
               <Button variant="accent" onClick={() => void navigate({ to: "/admin/libraries" })}>
                 {strings.home.emptyGoToLibraries}
               </Button>

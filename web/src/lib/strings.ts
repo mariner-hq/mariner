@@ -274,6 +274,15 @@ export const strings = {
     emptyNoItems: "Libraries are set up — run a scan to see your media here.",
     emptyNoItemsTitle: "Nothing here yet",
     emptyGoToLibraries: "Manage libraries",
+    // Libraries hold items, but every home rail is empty because nothing clears
+    // the home art/title gate. Keep the raw item_count caveat honest in both roles.
+    emptyNoArtTitle: "Nothing ready to show yet",
+    emptyNoArtManageBody:
+      "Libraries are set up and hold items, but nothing is ready for the home screen yet. Home rows only show titles with artwork and a usable title. Item counts include every file, including any hidden by a content rating.",
+    emptyNoArtViewerBody:
+      "Libraries are set up, but there is nothing ready to show on the home screen yet. Home rows only show titles with artwork and a usable title. Ask your admin to check media health and metadata providers. Item counts include files your content limit may hide.",
+    emptyNoArtHealth: "Media health",
+    emptyNoArtProviders: "Provider settings",
   },
   library: {
     items: (n: number) => `${n} items`,

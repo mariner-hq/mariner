@@ -148,7 +148,7 @@ pub async fn get_continue_watching(
         .await?;
     let result: Vec<ItemResponse> = items
         .iter()
-        .filter(|item| item.metadata_presentable())
+        .filter(|item| item.has_presentable_title())
         .filter_map(|item| {
             let state = state_by_id.get(&item.item.id)?;
             Some(

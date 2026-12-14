@@ -90,7 +90,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-080](080-cross-provider-score-normalization-mariner-score.md) | Cross-provider score normalization and the Mariner score | backend | accepted | `tests.rs` |
 | [ADR-081](081-local-fulltext-search-fts5-fuzzy-fallback.md) | Local full-text search — SQLite FTS5 with a fuzzy fallback | backend | accepted | `search.rs` |
 | [ADR-082](082-home-feed-ordering-policy.md) | Home feed ordering policy (deterministic cold start, permanent fallback) | backend | accepted | `home.rs` |
-| [ADR-083](083-items-without-usable-metadata-are-hidden.md) | Items without usable metadata are hidden from user-facing listings | backend | accepted | `library.rs` |
+| [ADR-083](083-items-without-usable-metadata-are-hidden.md) | Items without usable metadata are hidden from user-facing listings | backend | accepted | `tests.rs` |
 | [ADR-084](084-duplicate-detection-and-resolution.md) | Duplicate detection is identity-first; resolutions persist and are undoable | backend | accepted | `admin.rs` |
 | [ADR-085](085-guest-share-scopes-and-token-bound-hls.md) | Guest share scopes and token-bound HLS sessions | backend | accepted | `share.rs` |
 | [ADR-086](086-share-invite-qr-uses-a-client-side-encoder.md) | The share invite QR uses a client-side encoder | frontend | accepted | `ShareQr.test.tsx` |

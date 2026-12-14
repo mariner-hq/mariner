@@ -346,6 +346,52 @@ describe("HomePage", () => {
     expect(screen.queryByText(/Add your first library/i)).not.toBeInTheDocument();
   });
 
+  it("shows the admin no-artwork state with health and provider settings links", async () => {
+    seedFeed({
+      libraries: [makeLibrary({ name: "Movies", item_count: 2 })],
+      featured: [],
+      continue_watching: [],
+      favorites: [],
+      recently_added: [],
+    });
+
+    renderHomePage();
+
+    expect(await screen.findByText(strings.home.emptyNoArtTitle)).toBeInTheDocument();
+    expect(screen.getByText(strings.home.emptyNoArtManageBody)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.home.emptyNoArtHealth }));
+    expect(navigateRef.current).toHaveBeenCalledWith({ to: "/admin/health" });
+
+    fireEvent.click(screen.getByRole("button", { name: strings.home.emptyNoArtProviders }));
+    expect(navigateRef.current).toHaveBeenCalledWith({ to: "/admin/settings" });
+  });
+
+  it("shows the standard-user no-artwork state and asks them to contact their admin", async () => {
+    vi.mocked(useCurrentUser).mockReturnValue(
+      authSession({
+        id: "u2",
+        username: "viewer",
+        display_name: undefined,
+        is_admin: false,
+      }) as never,
+    );
+    seedFeed({
+      libraries: [makeLibrary({ name: "Movies", item_count: 2 })],
+      featured: [],
+      continue_watching: [],
+      favorites: [],
+      recently_added: [],
+    });
+
+    renderHomePage();
+
+    expect(await screen.findByText(strings.home.emptyNoArtTitle)).toBeInTheDocument();
+    expect(screen.getByText(strings.home.emptyNoArtViewerBody)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.home.emptyNoArtHealth })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.home.emptyNoArtProviders })).not.toBeInTheDocument();
+  });
+
   it("does not show the empty-state CTA while the feed is still loading", () => {
     // A never-resolving feed keeps the query pending — the empty state must not
     // flash the setup CTA on a server that may already have content.

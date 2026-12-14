@@ -35,9 +35,10 @@ pub struct EnrichedItem {
 }
 
 impl EnrichedItem {
-    /// Presentable = usable metadata: a provider match or a non-empty title, so
-    /// user-action rails never surface a fully-missing item.
-    pub fn metadata_presentable(&self) -> bool {
+    /// Presentable = a usable effective title (provider metadata, a filename
+    /// fallback, or a title override), so user-action rails never surface an
+    /// untitled item.
+    pub fn has_presentable_title(&self) -> bool {
         self.metadata
             .as_ref()
             .is_some_and(|metadata| !metadata.title.trim().is_empty())

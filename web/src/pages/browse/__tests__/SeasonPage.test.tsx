@@ -81,6 +81,36 @@ describe("SeasonPage", () => {
     expect(screen.getByRole("button", { name: strings.detail.play })).toBeInTheDocument();
   });
 
+  it("renders season-number and unnamed-episode fallbacks for a keyless show", async () => {
+    seasonGetMock.mockResolvedValue(
+      apiOk({
+        season: { ...SEASON, name: null },
+        show: SHOW_SUMMARY,
+        cast: [],
+        crew: [],
+        trailers: [],
+        genres: [],
+      }),
+    );
+    seasonItemsMock.mockResolvedValue(
+      apiOk({
+        items: [makeItem({ id: "ep-2", title: null, episode_number: 2 })],
+        total: 1,
+        offset: 0,
+        limit: 100,
+      }),
+    );
+
+    renderSeasonPage();
+
+    expect(
+      (await screen.findAllByText(strings.show.seasonMeta(1))).length,
+    ).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText(strings.show.episodeTitle(2))).length,
+    ).toBeGreaterThan(0);
+  });
+
   it("links back to the show", async () => {
     seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY, cast: [], crew: [], trailers: [], genres: [] }));
 
