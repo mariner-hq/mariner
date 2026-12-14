@@ -39,7 +39,6 @@ function renderSearchPage(initialPath: string, opener: string | null = null) {
     path: "/search",
     validateSearch: (search: Record<string, unknown>) => ({
       q: typeof search.q === "string" ? search.q : "",
-      unmatched: search.unmatched === true || search.unmatched === "true",
       filter:
         search.filter === "movie" || search.filter === "tv" || search.filter === "music" || search.filter === "people"
           ? search.filter
@@ -82,24 +81,15 @@ beforeEach(() => {
 });
 
 describe("SearchPage", () => {
-  it("restarts search with the unmatched filter", async () => {
+  it("leaves unmatched results in normal search without a filter toggle", async () => {
     searchMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20, people: [] }));
     renderSearchPage("/search?q=example");
-    fireEvent.click(await screen.findByRole("button", { name: strings.browse.filterUnmatched }));
-    await waitFor(() => expect(searchMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ q: "example", unmatched: true, offset: 0 }),
-    ));
-  });
-
-  it("keeps the unmatched filter from a deep link or reload", async () => {
-    searchMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20, people: [] }));
-    renderSearchPage("/search?q=example&unmatched=true");
-    await waitFor(() => expect(searchMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ q: "example", unmatched: true, offset: 0 }),
-    ));
+    await waitFor(() =>
+      expect(searchMock).toHaveBeenCalledWith({ q: "example", limit: 20, offset: 0 }),
+    );
     expect(
-      await screen.findByRole("button", { name: strings.browse.filterUnmatched }),
-    ).toHaveAttribute("aria-pressed", "true");
+      screen.queryByRole("button", { name: strings.browse.filterUnmatched }),
+    ).not.toBeInTheDocument();
   });
 
   it("prompts for a query when none is given", async () => {

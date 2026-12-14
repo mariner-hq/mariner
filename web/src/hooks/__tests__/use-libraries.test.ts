@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { makeLibrary, makeDetectedFolder } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
@@ -11,6 +14,7 @@ import {
   useUpdateLibrary,
 } from "@/hooks/use-libraries";
 import { apiOk } from "@/test/api";
+import { homeKeys } from "@/lib/query-keys";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -90,6 +94,28 @@ describe("use-libraries hooks", () => {
     await result.current.mutateAsync({ id: "lib-1", body: { name: "Films" } });
 
     expect(updateMock).toHaveBeenCalledWith("lib-1", { name: "Films" });
+  });
+
+  it("library create, update, and delete invalidate the cached home feed", async () => {
+    createMock.mockResolvedValue(apiOk(LIBRARIES[0]));
+    updateMock.mockResolvedValue(apiOk(LIBRARIES[0]));
+    deleteMock.mockResolvedValue(apiOk(undefined));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+
+    const create = renderHook(() => useCreateLibrary(), { wrapper });
+    await create.result.current.mutateAsync({ name: "Movies", type: "movie", path: "/m" });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: homeKeys.feed });
+
+    const update = renderHook(() => useUpdateLibrary(), { wrapper });
+    await update.result.current.mutateAsync({ id: "lib-1", body: { name: "Films" } });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: homeKeys.feed });
+
+    const remove = renderHook(() => useDeleteLibrary(), { wrapper });
+    await remove.result.current.mutateAsync("lib-1");
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: homeKeys.feed });
   });
 
   it("useDeleteLibrary deletes by id", async () => {

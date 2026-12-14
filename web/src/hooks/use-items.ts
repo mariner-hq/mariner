@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { browseKeys, homeKeys, itemKeys, showKeys, genreKeys } from "@/lib/query-keys";
+import { useSseEvents } from "@/hooks/use-event-source";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
 import { entryId, isMediaEntry, type LibraryItemResponse, type MediaItemEntry } from "@/lib/library-item";
@@ -172,16 +173,16 @@ type SearchPage = components["schemas"]["SearchResponse"];
 
 /** One request per query; the page's tabs filter the response client-side, so
  *  switching tabs never refetches. TV results are show entries. */
-export function useSearchResults(query: string, unmatched = false) {
+export function useSearchResults(query: string) {
   const trimmed = query.trim();
 
   const result = usePaginatedQuery<LibraryItemResponse, SearchPage>({
-    queryKey: itemKeys.search(trimmed, unmatched),
+    queryKey: itemKeys.search(trimmed),
     enabled: trimmed.length > 0,
     pageSize: ITEMS_PER_PAGE,
     queryFn: async (offset) => {
       const data = assertOk(
-        await client.search.list.get({ q: trimmed, limit: ITEMS_PER_PAGE, offset, ...(unmatched ? { unmatched } : {}) }),
+        await client.search.list.get({ q: trimmed, limit: ITEMS_PER_PAGE, offset }),
       );
       return data;
     },
@@ -198,6 +199,16 @@ export function useSearchResults(query: string, unmatched = false) {
  */
 export function useHomeFeed() {
   const queryClient = useQueryClient();
+  useSseEvents(
+    ["scan.completed", "library.scanned", "enrichment.progress"],
+    (payload) => {
+      if (payload.event === "enrichment.progress" && payload.run_complete !== true) return;
+      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
+    },
+    () => {
+      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
+    },
+  );
   const query = useQuery({
     queryKey: homeKeys.feed,
     queryFn: async () => assertOk(await client.home.list.get()),

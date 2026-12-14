@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
+import { FakeEventSource } from "@/test/mocks/event-source";
 import { makeItem, makeMovieEntry, makePerson, makeShow, makeTvEntry } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
 import { entryId } from "@/lib/library-item";
@@ -521,6 +522,31 @@ describe("use-item hooks (API-backed home rows)", () => {
     expect(homeMock).toHaveBeenCalledTimes(1);
     // The feed is the only source of continue-watching; mirror it so progress maps and Resume hints work.
     expect(queryClient.getQueryData(itemKeys.continueWatching)).toEqual(watching);
+  });
+
+  it("useHomeFeed refreshes when a scan or terminal enrichment event arrives", async () => {
+    const feed = { libraries: [], featured: [], continue_watching: [], favorites: [], recently_added: [] };
+    homeMock.mockResolvedValue(apiOk(feed));
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    try {
+      const { result } = renderHookWithProvider(() => useHomeFeed());
+      await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(homeMock).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        FakeEventSource.instances[0].emit("enrichment.progress", { run_complete: false });
+        FakeEventSource.instances[0].emit("scan.completed", { library_id: "lib-1" });
+      });
+      await vi.waitFor(() => expect(homeMock).toHaveBeenCalledTimes(2));
+
+      act(() => {
+        FakeEventSource.instances[0].emit("enrichment.progress", { run_complete: true });
+      });
+      await vi.waitFor(() => expect(homeMock).toHaveBeenCalledTimes(3));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("useHomeFeed surfaces an error when the feed fails", async () => {

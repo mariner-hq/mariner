@@ -212,7 +212,7 @@ export function HomePage() {
           }
           action={
             isAdmin && noLibraries ? (
-              <Button variant="accent" onClick={() => void navigate({ to: "/setup" })}>
+              <Button variant="accent" onClick={() => void navigate({ to: "/admin" })}>
                 {strings.home.emptyAction}
               </Button>
             ) : isAdmin && nothingPresentable ? (

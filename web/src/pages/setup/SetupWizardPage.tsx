@@ -5,6 +5,8 @@ import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { WavePattern } from "@/components/WavePattern";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useDetectedFolders, useLibraries } from "@/hooks/use-libraries";
+import { usePreferences, useSetPreference } from "@/features/profile/hooks/use-preferences";
+import { SETUP_COMPLETION_KEY } from "@/lib/onboarding";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { FoldersStep } from "./components/FoldersStep";
@@ -27,6 +29,11 @@ export function SetupWizardPage() {
   const [step, setStep] = useState(1);
   const { data: detectedFolders = [] } = useDetectedFolders();
   const { data: libraries = [], isLoading: librariesLoading } = useLibraries();
+  const preferences = usePreferences();
+  const setPreference = useSetPreference();
+  const setupCompleted =
+    preferences.data?.find((preference) => preference.key === SETUP_COMPLETION_KEY)?.value === true;
+  const preferencesPending = currentUser?.is_admin === true && preferences.isLoading;
 
   const { folders, states, creating, addFolder, changeType, removeFolder, createPendingLibraries } =
     useWizardFolders(detectedFolders);
@@ -47,21 +54,48 @@ export function SetupWizardPage() {
   } = useWizardProviders();
   const { scanState, startFailureMessages, cancelling, addScans, cancelScans } = useWizardScan(libraries);
 
-  // The wizard is the zero-libraries on-ramp: a standard user goes home, and so does an admin whose
-  // libraries are already configured. The `step === 1` guard keeps the gate entry-only, since the
-  // wizard creates libraries mid-flow.
+  // The wizard is the zero-libraries on-ramp: a standard user goes home, and an admin
+  // whose libraries exist or whose first setup already completed never enters it again.
+  // The `step === 1` guard keeps the gate entry-only, since the wizard creates libraries
+  // mid-flow and writes the completion marker while advancing.
   useEffect(() => {
     if (sessionLoading || librariesLoading) return;
-    if ((currentUser && !currentUser.is_admin) || (libraries.length > 0 && step === 1)) {
+    if (currentUser && !currentUser.is_admin) {
+      void navigate({ to: "/" });
+    } else if (preferencesPending) {
+      return;
+    } else if (step === 1 && setupCompleted) {
+      void navigate({ to: "/admin" });
+    } else if (libraries.length > 0 && step === 1) {
       void navigate({ to: "/" });
     }
-  }, [sessionLoading, librariesLoading, currentUser, libraries, step, navigate]);
+  }, [
+    sessionLoading,
+    librariesLoading,
+    currentUser,
+    preferencesPending,
+    libraries,
+    step,
+    setupCompleted,
+    navigate,
+  ]);
 
   // Hold null while queries resolve so the wizard chrome can't flash before the redirect.
-  if (sessionLoading || librariesLoading) return null;
+  if (sessionLoading || librariesLoading || preferencesPending) return null;
 
-  // Mirrors the redirect effect: non-admin, or first run already done.
-  if ((currentUser && !currentUser.is_admin) || (libraries.length > 0 && step === 1)) return null;
+  // Mirrors the redirect effect: non-admin, completed setup, or first run already done.
+  if (currentUser && !currentUser.is_admin) return null;
+  if (step === 1 && (setupCompleted || libraries.length > 0)) return null;
+
+  async function completeSetup(destination: "/" | "/admin" = "/") {
+    try {
+      await setPreference.mutateAsync({ key: SETUP_COMPLETION_KEY, value: true });
+    } catch {
+      // Leave the wizard even if the marker write failed; revisiting /setup is
+      // still guarded by the library check and no in-app CTA links there.
+    }
+    void navigate({ to: destination });
+  }
 
   /** Save entered provider keys (validated server-side), then advance only when every save succeeded. */
   async function handleProvidersContinue() {
@@ -78,7 +112,7 @@ export function SetupWizardPage() {
 
   /** Cancel only libraries that are still scanning; nothing-left-to-cancel means the run is over, so go home. */
   function handleCancelScans() {
-    if (!cancelScans()) void navigate({ to: "/" });
+    if (!cancelScans()) void completeSetup("/");
   }
 
   /** On the providers step, skip advances to folders; everywhere else it exits the wizard. */
@@ -88,7 +122,7 @@ export function SetupWizardPage() {
       setStep(3);
       return;
     }
-    void navigate({ to: "/" });
+    void completeSetup("/");
   }
 
   return (
@@ -164,7 +198,7 @@ export function SetupWizardPage() {
             startFailures={startFailureMessages}
             cancelling={cancelling}
             onCancel={handleCancelScans}
-            onContinue={() => void navigate({ to: "/" })}
+            onContinue={() => void completeSetup("/")}
           />
         )}
 

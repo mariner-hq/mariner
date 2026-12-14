@@ -126,7 +126,7 @@ export function LibraryPage() {
         body={isAdmin ? strings.home.emptyBody : strings.library.emptyNoLibrariesBody}
         action={
           isAdmin ? (
-            <Button variant="accent" onClick={() => void navigate({ to: "/setup" })}>
+            <Button variant="accent" onClick={() => void navigate({ to: "/admin" })}>
               {strings.home.emptyAction}
             </Button>
           ) : undefined

@@ -74,16 +74,10 @@ export const genreRoute = createRoute({
 export const searchRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/search",
-  validateSearch: (search: Record<string, unknown>): { q: string; filter: MediaFilter; unmatched?: boolean } => {
-    const filter = isMediaFilter(search.filter) ? search.filter : "all";
-    const unmatched =
-      (search.unmatched === true || search.unmatched === "true") && filter !== "people";
-    return {
-      ...(unmatched ? { unmatched: true } : {}),
-      q: typeof search.q === "string" ? search.q : "",
-      filter,
-    };
-  },
+  validateSearch: (search: Record<string, unknown>): { q: string; filter: MediaFilter } => ({
+    q: typeof search.q === "string" ? search.q : "",
+    filter: isMediaFilter(search.filter) ? search.filter : "all",
+  }),
   component: SearchPage,
 });
 

@@ -34,6 +34,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 import { SetupWizardPage } from "../SetupWizardPage";
 import { renderWithProvider } from "@/test/render-page";
 import { strings } from "@/lib/strings";
+import { SETUP_COMPLETION_KEY } from "@/lib/onboarding";
 import { apiOk } from "@/test/api";
 
 const mocks = createClientMocks(clientRef.current!);
@@ -58,6 +59,12 @@ beforeEach(async () => {
     apiOk({ editable: [], read_only: [] }),
   );
   mocks("settings.providers.validate.post").mockReset();
+  mocks("me.preferences.get").mockReset();
+  mocks("me.preferences.get").mockResolvedValue(apiOk({ preferences: [] }));
+  mocks("me.preferences.update.put").mockReset();
+  mocks("me.preferences.update.put").mockResolvedValue(
+    apiOk({ key: SETUP_COMPLETION_KEY, value: true, source: "profile", applied: true }),
+  );
   navigateMock.mockReset();
 
   // A fresh server: the first-run gate only opens while no libraries exist.
@@ -122,13 +129,18 @@ describe("SetupWizardPage", () => {
     expect(await screen.findByRole("heading", { name: strings.setup.getStarted })).toBeInTheDocument();
   });
 
-  it("skips the wizard and goes home (P15.1)", async () => {
+  it("skips the wizard, marks setup complete, and goes home (P15.1)", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
 
     view = renderWithProvider(<SetupWizardPage />);
     fireEvent.click(await screen.findByRole("button", { name: strings.setup.skipForNow }));
 
-    expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
+    await waitFor(() =>
+      expect(mocks("me.preferences.update.put")).toHaveBeenCalledWith(SETUP_COMPLETION_KEY, {
+        value: true,
+      }),
+    );
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
   });
 
   it("advances from the providers step to folders when skipped", async () => {
@@ -260,6 +272,27 @@ describe("SetupWizardPage", () => {
       );
       await pending;
     });
+  });
+
+  it("redirects a completed admin away from the wizard to the admin dashboard", async () => {
+    mocks("me.preferences.get").mockResolvedValue(
+      apiOk({
+        preferences: [
+          {
+            key: SETUP_COMPLETION_KEY,
+            value: true,
+            source: "profile",
+            kind: "bool",
+            section: "onboarding",
+            hidden: true,
+          },
+        ],
+      }),
+    );
+
+    view = renderWithProvider(<SetupWizardPage />);
+
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin" }));
   });
 
   it("redirects home when libraries already exist — first run is over", async () => {

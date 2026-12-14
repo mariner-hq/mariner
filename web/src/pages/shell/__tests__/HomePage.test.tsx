@@ -330,7 +330,8 @@ describe("HomePage", () => {
     renderHomePage();
 
     expect(await screen.findByText(/Your library is waiting/i)).toBeInTheDocument();
-    expect(screen.getByText(/Add your first library/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: strings.home.emptyAction }));
+    expect(navigateRef.current).toHaveBeenCalledWith({ to: "/admin" });
   });
 
   it("shows the standard-user empty state without an action", async () => {

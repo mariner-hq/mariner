@@ -44,6 +44,7 @@ export function useScanProgress(libraryId: string): ScanProgressState | undefine
     if (finalPoolEvent || payload.event === "scan.completed") {
       // One `all` invalidation also covers `libraryKeys.detail` (a prefix).
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
       // The library grid is a browse query; without this it keeps pre-scan state.
       void queryClient.invalidateQueries({
         queryKey: browseKeys.scope("library", libraryId),
@@ -52,6 +53,7 @@ export function useScanProgress(libraryId: string): ScanProgressState | undefine
   }, () => {
     // On reconnect, re-read the persisted library snapshot to heal missed events.
     void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+    void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
     void queryClient.invalidateQueries({ queryKey: browseKeys.scope("library", libraryId) });
   });
 
@@ -139,6 +141,7 @@ export function useScansProgress(
     // library status so a show-first run flips to done despite 0/0 items.
     if (payload.event === "enrichment.progress" && payload.run_complete === true) {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
       void queryClient.invalidateQueries({
         queryKey: browseKeys.scope("library", libraryId),
       });

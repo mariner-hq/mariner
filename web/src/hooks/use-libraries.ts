@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "@/types/api";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { libraryKeys, systemKeys } from "@/lib/query-keys";
+import { homeKeys, libraryKeys, systemKeys } from "@/lib/query-keys";
 
 export type { DetectedFolder } from "@/lib/mock";
 
@@ -62,6 +62,7 @@ export function useCreateLibrary() {
     mutationFn: async (body) => assertOk(await client.libraries.list.post(body)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
       invalidateOverviewData(queryClient);
     },
   });
@@ -74,6 +75,7 @@ export function useUpdateLibrary() {
     onSuccess: (_data, { id }) => {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
       void queryClient.invalidateQueries({ queryKey: libraryKeys.detail(id) });
+      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
       invalidateOverviewData(queryClient);
     },
   });
@@ -87,6 +89,7 @@ export function useDeleteLibrary() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
       invalidateOverviewData(queryClient);
     },
   });
