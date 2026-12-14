@@ -91,6 +91,7 @@ const ENRICHMENT_CARD_KEYS = [
   "providers.tmdb.key",
   "providers.tvdb.enabled",
   "providers.tvdb.key",
+  "providers.tvmaze.enabled",
 ];
 const EVENTS_CARD_KEYS = ["activity_feed.retention_days", "activity_feed.max_rows"];
 const SUBTITLES_CARD_KEYS = [

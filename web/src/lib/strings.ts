@@ -1586,6 +1586,8 @@ export const strings = {
       providerTmdbKey: "TMDb API key",
       providerTmdbKeyHint: "Personal TMDb API key (v3). Applies after a restart (providers are built at startup).",
       providerTvdb: "TVDb",
+      providerTvmaze: "TVmaze",
+      providerTvmazeHint: "Try TVmaze last for TV shows. No API key required. TVmaze data is licensed under CC BY-SA 4.0.",
       providerTvdbKey: "TVDb API key",
       providerTvdbKeyHint: "Personal TVDb API key (v4). Applies after a restart (providers are built at startup).",
       subtitlesPreExtract: "Pre-extract embedded subtitles",

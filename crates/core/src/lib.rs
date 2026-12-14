@@ -10,6 +10,7 @@ pub mod config;
 
 /// Binary-only boot surface. `api` must never reference this.
 pub mod boot {
+    mod metadata;
     pub use crate::external::check_external_tools;
     pub use mariner_db::maintenance::{checkpoint_wal, quick_check};
     pub use mariner_db::models::app_setting;
@@ -18,6 +19,7 @@ pub mod boot {
         DbError, MIGRATOR, PoolConfig, init_event_pool, init_event_pool_with, init_pool,
         init_pool_with,
     };
+    pub use metadata::build_match_gateway;
 }
 pub use config::store as config_store;
 /// Cheap DB liveness probe for readiness routes (API-visible, not binary-only).
@@ -37,7 +39,7 @@ pub mod telemetry;
 // type-level `pub use`, never a module or crate alias.
 pub use mariner_providers::providers::{
     ItunesProvider, MusicBrainzProvider, NotFoundProvider, StubProvider, TmdbProvider,
-    TvdbProvider, WikipediaEnricher,
+    TvdbProvider, TvmazeProvider, WikipediaEnricher,
 };
 pub use mariner_providers::subtitles::{
     OpenSubtitlesProvider, PodnapisiProvider, SubdlProvider, SubtitleCandidate, SubtitleGateway,

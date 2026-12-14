@@ -467,6 +467,13 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Providers,
     },
     SettingDef {
+        key: "providers.tvmaze.enabled",
+        kind: SettingKind::Bool,
+        env_var: None,
+        hot: false,
+        section: SettingSection::Providers,
+    },
+    SettingDef {
         key: "subtitles.pre_extract",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_SUBTITLES__PRE_EXTRACT"),

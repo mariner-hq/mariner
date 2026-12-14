@@ -1215,6 +1215,9 @@ probe_timeout_seconds = 15
 probe_enabled = false
 metadata_language = "fr-FR"
 
+[providers.tvmaze]
+enabled = true
+
 [providers.movie]
 match_providers = [{ name = "tmdb", key = "tmdb-key-123" }, { name = "tvdb" }]
 field_enrichers = [{ name = "wikipedia" }]
@@ -1647,6 +1650,7 @@ field_enrichers = [{ name = "wikipedia" }]
             "enrichment.metadata_language should come from the [enrichment] section"
         );
 
+        assert!(config.providers.tvmaze.enabled);
         let movie = config.providers.effective(&LibraryType::Movie);
         assert_eq!(movie.match_providers.len(), 2);
         assert_eq!(movie.match_providers[0].name, "tmdb");
@@ -1674,10 +1678,76 @@ field_enrichers = [{ name = "wikipedia" }]
 }
 
 #[test]
+fn tvmaze_is_opt_in_and_always_last_in_tv_only() {
+    let mut config = Config::default();
+    let def = find_setting_def("providers.tvmaze.enabled").unwrap();
+    assert_eq!(config.get_setting(def), false);
+    let names = |cfg: &Config, lt| {
+        cfg.providers
+            .enabled_pipelines()
+            .find(|(kind, _)| *kind == lt)
+            .unwrap()
+            .1
+            .match_providers
+            .into_iter()
+            .map(|e| e.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&config, LibraryType::Tv), ["tvdb", "tmdb"]);
+    config.providers = toml::from_str(
+        r#"
+        [movie]
+        match_providers = [{name="tvmaze"}, {name="tmdb"}]
+        [tv]
+        match_providers = [{name="tvmaze"}, {name="tmdb"}, {name="tvdb"}]
+    "#,
+    )
+    .unwrap();
+    config.set_setting(def, &serde_json::json!(true)).unwrap();
+    assert_eq!(names(&config, LibraryType::Tv), ["tmdb", "tvdb", "tvmaze"]);
+    assert_eq!(names(&config, LibraryType::Movie), ["tmdb"]);
+    assert_eq!(
+        names(&config, LibraryType::Music),
+        ["musicbrainz", "itunes"]
+    );
+    config.providers.tv.match_providers[0].enabled = false;
+    assert_eq!(names(&config, LibraryType::Tv), ["tmdb", "tvdb"]);
+    config.providers.tv.match_providers[0].enabled = true;
+    config.set_setting(def, &serde_json::json!(false)).unwrap();
+    assert_eq!(names(&config, LibraryType::Tv), ["tmdb", "tvdb"]);
+}
+
+#[test]
+fn disabled_entries_are_skipped_per_library_and_only_active_keys_are_used() {
+    let providers: ProvidersConfig = toml::from_str(
+        r#"
+        [movie]
+        match_providers = [{name="tmdb", enabled=false, key="disabled"}, {name="tvdb", key=""}]
+        field_enrichers = [{name="wikipedia", enabled=false}]
+        [tv]
+        match_providers = [{name="tmdb", key="active"}, {name="tvdb", enabled=true}]
+        [music]
+        match_providers = [{name="musicbrainz", enabled=false}, {name="itunes"}]
+    "#,
+    )
+    .unwrap();
+    let mut pipelines = providers.enabled_pipelines();
+    let movie = pipelines.next().unwrap().1;
+    assert!(movie.field_enrichers.is_empty());
+    assert_eq!(movie.match_providers.len(), 1);
+    assert_eq!(providers.enabled_key("tmdb").as_deref(), Some("active"));
+    assert!(providers.enabled_key("tvdb").is_none());
+    let music = pipelines.last().unwrap().1;
+    assert_eq!(music.match_providers.len(), 1);
+    assert_eq!(music.match_providers[0].name, "itunes");
+}
+
+#[test]
 fn every_editable_setting_round_trips_get_and_set() {
     with_clean_env(|| {
         let mut config = Config::default();
         let samples: &[(&str, serde_json::Value)] = &[
+            ("providers.tvmaze.enabled", serde_json::json!(true)),
             ("server.name", serde_json::json!("Rerun Box")),
             ("auth.session_expiry_hours", serde_json::json!(24)),
             ("log_level", serde_json::json!("debug")),

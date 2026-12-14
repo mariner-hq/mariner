@@ -65,6 +65,7 @@ const SETTINGS: SettingsResponse = {
     { key: "enrichment.metadata_language", value: "en-US", source: "default", restart_required: true, kind: "string", is_set: true, section: "enrichment" },
     { key: "enrichment.probe_enabled", value: true, source: "default", restart_required: true, kind: "bool", is_set: true, section: "enrichment" },
     { key: "enrichment.max_concurrent", value: 1, source: "default", restart_required: true, kind: "usize", is_set: true, section: "enrichment" },
+    { key: "providers.tvmaze.enabled", value: false, source: "default", restart_required: true, kind: "bool", is_set: true, section: "providers" },
     { key: "hardware.encoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", is_set: true, section: "hardware" },
     { key: "hardware.encoding.device", value: "nvenc:0", source: "file", restart_required: true, kind: "string", is_set: true, section: "hardware" },
     { key: "hardware.decoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", is_set: true, section: "hardware" },
@@ -162,6 +163,7 @@ describe("SettingsPage", () => {
     expect(screen.getByLabelText(strings.settings.settings.hlsTtl)).toBeInTheDocument();
     expect(screen.getByLabelText(strings.settings.settings.hlsMaxConcurrentSessions)).toBeInTheDocument();
     expect(screen.getByLabelText(strings.settings.settings.enrichmentMaxConcurrent)).toBeInTheDocument();
+    expect(screen.getByLabelText(strings.settings.settings.providerTvmaze)).not.toBeChecked();
   });
 
   it("shows field descriptions in a tooltip next to the label, not under the field", async () => {

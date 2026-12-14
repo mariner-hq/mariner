@@ -1194,6 +1194,7 @@ graph TD
     subgraph Match[Match Providers]
         TMDB[TmdbProvider<br/>Bearer token auth]
         TVDB[TvdbProvider<br/>Login → JWT, auto-refresh]
+        TVMAZE[TvmazeProvider<br/>opt-in, no auth, 20 requests/10 s]
         MB[MusicBrainzProvider<br/>no auth, 1 req/s]
         ITUNES[ItunesProvider<br/>no auth, ~20/min]
         STUB[StubProvider<br/>canned in-memory data]
@@ -1210,6 +1211,7 @@ graph TD
 
     TMDB --> HTTP
     TVDB --> HTTP
+    TVMAZE --> HTTP
     MB --> HTTP
     ITUNES --> HTTP
     WIKI --> HTTP
@@ -1240,12 +1242,19 @@ graph TD
 
 The gateway is configured via `[providers]` in `mariner.toml` with per-library-type
 ordered lists. Per-provider API keys come from env vars (`MARINER_PROVIDERS__*`)
-or TOML file. Keyless providers (MusicBrainz, iTunes, Wikipedia) ship enabled by
-default.
+or TOML file. MusicBrainz, iTunes and Wikipedia are keyless and enabled by
+default. Disabled entries are skipped per library, including field enrichers.
+`[providers.tvmaze] enabled = true` appends the keyless TVmaze match provider
+once, last in the TV chain only, even with custom ordering. It defaults to
+false. An explicitly disabled TV entry suppresses the fallback. The show,
+season, episode, cast and image requests share the gateway's TVmaze pacer
+(20 requests per 10 seconds); a 429 stops fan-out and triggers cooldown.
+The [TVmaze API](https://www.tvmaze.com/api) supplies TVDb and IMDb IDs for
+the identity registry. TVmaze data is licensed under CC BY-SA 4.0.
 
 **Enrichment pipeline:** `EnrichmentService` orchestrates the flow:
 filename parsing → NFO-first check → **gateway match** (configurable per-library-type
-pipeline: Movie=[TMDb→Wikipedia], TV=[TVDb→TMDb→Wikipedia],
+pipeline: Movie=[TMDb→TVDb→Wikipedia], TV=[TVDb→TMDb→optional TVmaze→Wikipedia],
 Music=[MusicBrainz→iTunes→Wikipedia]) → metadata write → linked table population
 → technical probing → event publish.
 

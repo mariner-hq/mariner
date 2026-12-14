@@ -11,6 +11,7 @@ use thiserror::Error;
 pub enum ProviderId {
     Tmdb,
     Tvdb,
+    Tvmaze,
     #[serde(rename = "musicbrainz")]
     MusicBrainz,
     Itunes,
@@ -479,6 +480,7 @@ mod tests {
         let cases = &[
             (ProviderId::Tmdb, "tmdb"),
             (ProviderId::Tvdb, "tvdb"),
+            (ProviderId::Tvmaze, "tvmaze"),
             (ProviderId::MusicBrainz, "musicbrainz"),
             (ProviderId::Itunes, "itunes"),
             (ProviderId::Wikipedia, "wikipedia"),

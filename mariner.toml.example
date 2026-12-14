@@ -34,7 +34,7 @@ log_level = "info"
 # field_enrichers: add fields like overview, ratings, tags. Always run, merge only.
 # artwork_fetchers: (future) download images for a known item.
 #
-# Keyless providers (always available, no config needed):
+# Keyless providers enabled by default (set enabled = false on an entry to skip it):
 # musicbrainz, itunes, wikipedia
 #
 # Keyed providers (auto-enable when key is set via env or TOML):
@@ -46,6 +46,10 @@ log_level = "info"
 # Music: MusicBrainz -> iTunes (match) -> Wikipedia (field enricher)
 #
 # Per-provider API keys can be set via env var: MARINER_PROVIDERS__<NAME>__KEY
+
+# Optional keyless TV fallback, always tried last. TVmaze data is CC BY-SA 4.0.
+[providers.tvmaze]
+enabled = false
 
 [providers.movie]
 match_providers = [{ name = "tmdb" }, { name = "tvdb" }]

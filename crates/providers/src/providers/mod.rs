@@ -7,6 +7,7 @@ mod not_found;
 mod stub;
 mod tmdb;
 mod tvdb;
+mod tvmaze;
 mod wikipedia;
 
 pub use itunes::ItunesProvider;
@@ -15,7 +16,24 @@ pub use not_found::NotFoundProvider;
 pub use stub::StubProvider;
 pub use tmdb::TmdbProvider;
 pub use tvdb::TvdbProvider;
+pub use tvmaze::TvmazeProvider;
 pub use wikipedia::WikipediaEnricher;
+
+use crate::{MatchProvider, ProviderError, ProviderPacerRegistry};
+use std::sync::Arc;
+
+/// Build only keyless matches requested by an enabled library pipeline.
+pub fn keyless_match_provider(
+    name: &str,
+    pacers: &ProviderPacerRegistry,
+) -> Result<Option<Arc<dyn MatchProvider>>, ProviderError> {
+    Ok(match name {
+        "tvmaze" => Some(Arc::new(TvmazeProvider::new(pacers)?)),
+        "musicbrainz" => Some(Arc::new(MusicBrainzProvider::new(pacers)?)),
+        "itunes" => Some(Arc::new(ItunesProvider::new()?)),
+        _ => None,
+    })
+}
 
 /// Form-urlencode a string for a query parameter: spaces become `+`, unreserved
 /// characters pass through, everything else is `%XX`.
