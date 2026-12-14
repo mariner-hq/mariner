@@ -3,7 +3,7 @@
 > **Status: pre-1.0.** Schema and APIs may change between releases. This
 > document describes the current shape, not a compatibility contract.
 
-Last updated: 2026-12-05
+Last updated: 2026-12-14
 
 ---
 
@@ -817,14 +817,18 @@ erDiagram
   (collection) as thin scope adapters, and `query_favorites` for the flat
   file-level favorites exception. `Viewer { user_id, is_admin, restriction,
   allowed_libraries }` is the service-layer shape every read takes, and the
-  grant + parental filters are part of the compiler, so a hidden row never
-  reaches a count, an ordering, or a card. Pages are **keyset-first**: a
+  grant + parental + presentability filters are part of the compiler, so a
+  hidden row never reaches a count, an ordering, or a card. Pages are **keyset-first**: a
   single-key sort mints an opaque `next_cursor` carrying the last row's
   `(sort value, result_kind, result_id)` position, and the next request seeks
   past it (each union branch capped at one page) instead of sorting the whole
   union with `OFFSET`. Multi-key and per-show aggregate sorts (`size`,
   `episode_count`, `season_count`) keep `OFFSET` and never mint a cursor. A
   malformed or sort-mismatched cursor is a 422.
+  Browse and the admin health queue share the unmatched predicate: no provider
+  and neither a poster nor a backdrop. Health treats it as an independent
+  filter so overlapping review reasons are preserved; ranked search includes
+  presentable items regardless of unmatched state.
 - **Smart playlists:** `smart_playlists` is a saved `BrowseQuery`, not a snapshot -- `rules` is a recursive `FilterNode` tree (AND/OR groups of typed clauses) and `sorts` is the ordered `field_direction` token list; both are validated on every write and evaluated against the current DB state on every read, so playlists always reflect live library state (no materialization). Rows decode to typed `FilterNode`/`SortKeys` at the DB boundary, the same newtype the browse vocabulary uses, so evaluation never re-parses stored text; a corrupt stored value is a clean read error, not a panic. `owner_user_id` uses `ON DELETE RESTRICT` -- same rationale as the collections: a playlist has identity (a name, a saved query) worth preserving; contrast favorites/playback_state which CASCADE as pure (user, item) markers. Playlists are **owner-private**: a non-owner gets the same 404 as a missing playlist, admins may manage any. Evaluation runs in `SmartPlaylistService::evaluate` → `BrowseService::query_entries`, i.e. the same predicate, ordering, and viewer gating every live listing uses, so a playlist's count can never drift from its page. The engine's `AddedWithinDays` (sliding window against a caller-supplied clock) and `Watched` (viewer-scoped completed playback) exist for exactly this. No materialization is a deliberate v1 decision; rule sharing is deferred. The engine itself does not run FTS5, global search is its own ranked path (ADR-081).
 - **Full-text search (ADR-081):** `search_index` is a standalone SQLite FTS5 table (`unicode61 remove_diacritics 2`) over **effective** (override-aware) item titles/overviews and show titles/overviews, with `entity_type`/`entity_id`/`library_id` stored `UNINDEXED`. Triggers on `media_metadata`, `tv_shows`, and `metadata_overrides` keep it exact across every write (including cascade deletes); each FTS row is addressed by its integer `rowid` via a `search_index_rows` map, so sync is a rowid seek rather than a full-index scan. Episodes and people are not indexed (episodes never surface; people search remains the credit-gated `LIKE` path). `GET /api/v1/search` runs one `MATCH` per branch (items ∪ shows) with `bm25` ranking (relevance, then title), the last query token treated as a prefix, and the same viewer gating as the counts so a page and its total cannot drift. Cast/crew name matching remains a `LIKE` subquery. When a query matches nothing, a bounded fuzzy "did you mean" fallback (`fts5vocab` vocabulary + a bigram/length prefilter + Damerau-Levenshtein rerank) corrects the single best token-level typo in place, preserving the rest of the phrase, so `can't copkmlain` becomes `can't complain`, and returns the corrected results with a `suggestion`; a token that is itself a vocabulary term is never rewritten, and the suggestion is only surfaced when the corrected query matches content the viewer may see, so a typo cannot reveal a restricted title.
 - **Home feed ordering (ADR-082):** the featured union is ordered by a pure, deterministic cold-start ranker (normalized Mariner quality + popularity + recency + a library-diversity penalty) so a fresh server looks intentional while an unscored library still falls back to recency. A per-profile `home.ordering` preference (`smart` | `recent`, default `smart`) is the explicit opt-out; continue-watching, up-next and favorites are ownership lists and are never re-ranked.
@@ -878,7 +882,7 @@ erDiagram
 - **Activity feed:** `activity_feed` is an append-only log of domain events -- `event_name` (stable name), `event_data` (the JSON-serialized event, self-describing via its `event` field), and `created_at`. `user_id` (added 2026-08-17) is the owning user extracted from the event payload at insert time; NULL for system events (scans, background work) which are admin-only. Standard users see only their own rows; admins see everything. No FKs (events reference items/users that may be soft-deleted) and no updates, ever. Retention is enforced by the background prune task, not by the write path: entries older than 30 days OR beyond the newest 10 000 rows are deleted hourly (ADR-074 -- window and cap stated explicitly). **Schema note:** the table lives on the migration-less `events.db`, `init_event_pool` (crates/db/src/db.rs) is the schema source of truth there (fresh create + guarded ALTER for pre-existing files). New columns must be added there, not by sqlx migration alone (regression 2026-08-17: `user_id` migration-only caused "no such column" 500s on existing `events.db` files).
 - **Webhook configs:** `webhook_configs` holds one row per admin-defined webhook destination -- `url`, `event_types` (JSON array of event-name strings; the catalog grows over time so unknown names are stored, not rejected), `created_by` (FK to `users`, `ON DELETE CASCADE` -- configs die with the admin who created them), and an `enabled` flag. The event-type filter runs in Rust after fetching enabled rows (admin-sized table, a SQL `json_each` join would be premature). `created_by` CASCADE is the same exception pattern as sessions/share tokens (an admin's configs are meaningless without them).
 - **Admin tables (admin panel, 2026-08-15):** three additive tables. `app_settings` is the DB layer of the config stack -- `key` IS the primary key (ADR-030 §8 allows key-as-PK for token-like tables), values are JSON-encoded so every `SettingKind` round-trips through `serde_json::Value`. `backups` holds one row per backup file under `[database].backups_dir`; the file name is server-constructed (`SERVER_DATE_TIME_mariner_backup.db`). `created_by` stores the creator's **username** at backup time -- display-only, historical data, so it has **no FK** (migration `20260816000001_backups_created_by_username.sql` dropped the original FK-to-users(id): a deleted user must never block backup rows, and the name stays as recorded).
-- **Metadata visibility + duplicate resolution (ADR-083 / ADR-084, 2026-10-09):** `duplicate_resolutions` (schema above) persists a durable, undoable resolution per detected group. Listing presentability and duplicate-review behaviour are documented in the [admin guide](https://github.com/mariner-hq/mariner-docs/blob/main/docs/features/admin.md).
+- **Metadata visibility + duplicate resolution (ADR-083 / ADR-084, 2026-10-09; presentability broadened 2026-12-14):** `duplicate_resolutions` (schema above) persists a durable, undoable resolution per detected group. Listing presentability lives once in the shared SQL fragment `crates/db/src/models/media_item/repo/filters.rs`, used by the compound browse engine, search, the home feed, and show lists: an item is presentable when its effective title is non-empty (`media_metadata.title` or a title override), and a show is presentable when `tv_shows.title` is non-empty after trim or at least one present episode has a usable effective title. A provider match is not required for shows, `needs_review` never hides content, and direct detail endpoints still resolve by id. Duplicate-review behaviour and the rest of listing presentability are documented in the [admin guide](https://github.com/mariner-hq/mariner-docs/blob/main/docs/features/admin.md).
 - **Review hardening (2026-08-15):** `sessions` gained an opaque `id` (TEXT PK, UUID) so the admin device list revokes by id -- the raw bearer token stays the UNIQUE token column, never serialized. `media_metadata` gained `idx_media_metadata_needs_review(needs_review, updated_at)` for the health page (the column alone was a full scan).
 - **Scheduled tasks:** `scheduled_tasks` holds every background task (stable `kind`, nullable `subject` scope ref, typed `ScheduleSpec` JSON, `enabled`, run stamps, persisted `consecutive_failures`; partial-unique per `(kind, subject)`), and `task_runs` is bounded run history. `SchedulerService` (in `services/ops/jobs/scheduler/engine.rs`) only schedules/dispatches to `JobExecutor`s in an `ExecutorRegistry`; a job is a declarative `Job` value (metadata + handler) and every built-in lives in `services/ops/jobs/scheduler/builtins.rs`, the single registration point (add a factory + one line in `builtin_jobs`). One 60 s `main.rs` tick replaced the ad-hoc loops (scan tick, image maintenance, download/HLS/remux cleanup, activity prune, subtitle warm, expired-session cleanup, database maintenance). Scans are `kind="scan"` (subject = library id) and the per-library schedule API is a view over them; the scan-only `scan_schedules` table is gone (no backfill). Admin CRUD lives at `/admin/scheduled-tasks` + `/admin/job-kinds`. Daily/Weekly evaluate in UTC.
 - **On-demand job queue:** one-off work is a persisted `jobs` row, status, priority/availability, verdict-`attempts` vs `interruptions`, active-scoped `dedupe_key`, numeric progress (`done`/`total`/`unit`/`rate`), `waiting_reason`, `cancel_requested`, with per-attempt history in `job_runs`. Both engines resolve the same `Job` catalog through one `ExecutorRegistry`: `JobContext` carries the run origin plus a `ProgressReporter`/`CancelToken` (scheduled runs receive inert values). `QueueService` (in `services/ops/jobs/queue/`) is event-driven, it wakes on enqueue/cancel/capacity or a computed next-availability instant and performs **no database work while the queue is empty**, and enforces the global `[jobs] max_concurrent` cap plus each kind's `QueuePolicy` (concurrency, priority, retries, timeout, politeness with grace, boot-recovery policy). Claims and terminal verdicts are guarded transitions, so a cancellation can never be overwritten; progress writes are throttled to 1/s on the low-priority lane. Ctrl-C/SIGTERM drains the queue (running work is requeued as an interruption); a hard kill is reconciled at boot (`attempts` undone, `interruptions` incremented, bounded by `max_interruptions`). Retry resets the same row and keeps `job_runs`. Admin surface: `/admin/jobs` (with a `/summary` counts endpoint) + the `/admin/queue` panel (live totals, status/kind filters, pagination, attempt history; item subjects resolve to their title); the queue emits an admin-audience `job.updated` event (enqueue, claim, throttled ≤1/s progress, waiting/retry, cancel request, terminal verdict) that drives live invalidation, so job activity never reaches non-admin accounts while the admin panel keeps its 2 s/5 s poll only as an SSE fallback. The payload is payload-minimal, `job_id`, `kind`, `status`, `attempts`, `interruptions`, numeric `progress`, and `waiting_reason`, with no subject title/path or owner identity; job state itself still lives on the row. `[jobs] max_concurrent` (default 8) is the global guardrail. Five kinds are registered: `download_transcode`, `trickplay`, `marker_analysis`, `probe` and `enrich`; the three former bespoke pools are gone (2026-11-29). The `enrich` kind is the async admin/bulk metadata path (auto re-match or explicit apply); scan and first-run enrichment remain on `EnrichmentWorkerPool`. The politeness gate is evaluated against each kind's next claimable row, so item-aware kinds (trickplay, marker analysis) run the watched item during playback while deferring everything else. Keeping an idle server free of queue I/O is a deliberate power-budget constraint.
@@ -1191,6 +1195,7 @@ graph TD
     subgraph Match[Match Providers]
         TMDB[TmdbProvider<br/>Bearer token auth]
         TVDB[TvdbProvider<br/>Login → JWT, auto-refresh]
+        TVMAZE[TvmazeProvider<br/>opt-in, no auth, 20 requests/10 s]
         MB[MusicBrainzProvider<br/>no auth, 1 req/s]
         ITUNES[ItunesProvider<br/>no auth, ~20/min]
         STUB[StubProvider<br/>canned in-memory data]
@@ -1207,6 +1212,7 @@ graph TD
 
     TMDB --> HTTP
     TVDB --> HTTP
+    TVMAZE --> HTTP
     MB --> HTTP
     ITUNES --> HTTP
     WIKI --> HTTP
@@ -1219,9 +1225,9 @@ graph TD
 
 **Why NFO is not a provider:** NFO files are sidecar XML that live next to the media file. The provider trait's search-by-query shape doesn't fit this pattern. NFO is a pair of free functions (`import`, `export`) + a path helper (`nfo_path_for`) that runs before the gateway.
 
-** gateway:** The `Gateway` struct resolves metadata by walking a configurable per-library-type pipeline. Match providers are tried in order (fall-through on `NotFound`/empty only), then field enrichers run on the result (best-effort). A `FieldEnricher::needs_enrichment` gate skips pacing + calling when the enricher has nothing to do for an item (Wikipedia skips when the match provider already supplied an overview), without it, a 1 req/s enricher taxes every matched item with a wait and serializes the whole pipeline at its rate regardless of worker concurrency. **Matching algorithm (2026-08-29):** the gateway issues a **single year-less query** per provider (appending the year, "Example Title 1999", pushes many titles past TMDb's relevance cutoff to 0 results, and franchise titles' year queries abort ambiguous before a no-year retry could run). The parsed year is applied client-side during selection instead: dedupe by `provider_id` → 1 candidate = match → unique **exact-title** match (normalized) = match → unique **year match within the exact-title set** = match → unique year match across ALL results = match → else ambiguous (never auto-pick). After every provider is tried, a **cross-provider consensus** pass unions the ambiguous candidates and trusts a candidate returned by more than one DISTINCT provider (grouped by normalized title+year, then title-only), exactly one such candidate = match, details fetched from the first provider that contributed it. Abort semantics unchanged: a provider `ProviderFailure`/`RateLimited`/`InvalidCredentials` aborts the whole resolve; `NotFound` falls through. Movies' built-in match chain is `[tmdb, tvdb]` (TVDb is a movie fallback provider, its catalog covers non-English/romanized titles TMDb misses); TV stays `[tvdb, tmdb]`. Only configured providers are assembled into the chain: a keyed provider without a key (or one failing init) is omitted, never substituted with a placeholder, so unconfigured providers are never hit. See `crates/providers/src/gateway.rs` and `build_enrichment_service` in `crates/mariner/src/main.rs`.
+** gateway:** The `Gateway` struct resolves metadata by walking a configurable per-library-type pipeline. Match providers are tried in order (fall-through on `NotFound`/empty and on `RateLimited`, which cools that provider down for about 60 seconds so later resolves skip it without a network call), then field enrichers run on the result (best-effort). A `FieldEnricher::needs_enrichment` gate skips pacing + calling when the enricher has nothing to do for an item (Wikipedia skips when the match provider already supplied an overview), without it, a 1 req/s enricher taxes every matched item with a wait and serializes the whole pipeline at its rate regardless of worker concurrency. **Matching algorithm (2026-08-29):** the gateway issues a **single year-less query** per provider (appending the year, "Example Title 1999", pushes many titles past TMDb's relevance cutoff to 0 results, and franchise titles' year queries abort ambiguous before a no-year retry could run). The parsed year is applied client-side during selection instead: dedupe by `provider_id` → 1 candidate = match → unique **exact-title** match (normalized) = match → unique **year match within the exact-title set** = match → unique year match across ALL results = match → else ambiguous (never auto-pick). After every provider is tried, a **cross-provider consensus** pass unions the ambiguous candidates and trusts a candidate returned by more than one DISTINCT provider (grouped by normalized title+year, then title-only), exactly one such candidate = match, details fetched from the first provider that contributed it. A provider `ProviderFailure`/`InvalidCredentials` still aborts the whole resolve; `NotFound` and `RateLimited` fall through, and a resolve returns `Exhausted` when every provider is exhausted or cooling down. Movies' built-in match chain is `[tmdb, tvdb]` (TVDb is a movie fallback provider, its catalog covers non-English/romanized titles TMDb misses); TV stays `[tvdb, tmdb]`. Only configured providers are assembled into the chain: a keyed provider without a key (or one failing init) is omitted, never substituted with a placeholder, so unconfigured providers are never hit. See `crates/providers/src/gateway.rs`, the shared gateway builder in `crates/core/src/boot/metadata.rs`, and the hot rebuild runtime in `crates/core/src/boot/provider_config.rs`.
 
-**Traits:** `MatchProvider`, `FieldEnricher`, `ArtworkFetcher` in `crates/providers/src/traits.rs`. `RateLimit` config struct declares per-provider limits used by the `RateLimiter` (`crates/providers/src/pacing.rs`).
+**Traits:** `MatchProvider`, `FieldEnricher`, `ArtworkFetcher` in `crates/providers/src/traits.rs`. `RateLimit` config struct declares per-provider limits used by the `RateLimiter` (`crates/providers/src/pacing.rs`); a `ProviderPacerRegistry` created once outside the gateway hands the same `Arc<RateLimiter>` to the gateway and provider-owned fan-out (TMDb person harvest, MusicBrainz).
 
 ** enrichment data:** `ProviderMetadata` was extended with `genres` (`Vec<ProviderGenre>`), `cast` (`Vec<ProviderCastMember>`), `crew` (`Vec<ProviderCrewMember>`), `seasons` (`Vec<ProviderSeason>`), and `artist_credits` (`Vec<ProviderArtistCredit>`). All providers populate these from their respective APIs (TMDb: `append_to_response=credits`; TVDb: extended records; MusicBrainz: `inc=tags`). TMDb and Wikipedia respect the `[enrichment].metadata_language` config (default `"en-US"`).
 
@@ -1230,19 +1236,77 @@ graph TD
 ** provider gateway:** The hardcoded precedence in `EnrichmentService::search_and_fetch` has been replaced by a configurable `Gateway`. Providers are split into three sibling traits:
 
 - **`MatchProvider`** -- search → id → fetch_details. First successful match wins.
-  Fall-through on `NotFound`/empty results only.
+  Fall-through on `NotFound`/empty results and on `RateLimited` (which cools the
+  provider down for about 60 seconds).
 - **`FieldEnricher`** -- given matched metadata, adds optional fields (overview,
   ratings, tags). Always runs, best-effort. Must not clobber match-provider fields.
 - **`ArtworkFetcher`** -- future path for image downloads.
 
 The gateway is configured via `[providers]` in `mariner.toml` with per-library-type
 ordered lists. Per-provider API keys come from env vars (`MARINER_PROVIDERS__*`)
-or TOML file. Keyless providers (MusicBrainz, iTunes, Wikipedia) ship enabled by
-default.
+or TOML file. MusicBrainz, iTunes and Wikipedia are keyless and enabled by
+default. Disabled entries are skipped per library, including field enrichers.
+`[providers.tvmaze] enabled = true` appends the keyless TVmaze match provider
+once, last in the TV chain only, even with custom ordering. It defaults to
+false. An explicitly disabled TV entry suppresses the fallback. The show,
+season, episode, cast and image requests share the gateway's TVmaze pacer
+(20 requests per 10 seconds); a 429 stops fan-out and triggers cooldown.
+The [TVmaze API](https://www.tvmaze.com/api) supplies TVDb and IMDb IDs for
+the identity registry. TVmaze data is licensed under CC BY-SA 4.0.
+
+**Provider credentials and live validation (2026-12-14):** Provider API keys are
+write-only `Secret` settings (`providers.tmdb.key`, `providers.tvdb.key`) and
+stay redacted (`null`) in `settings.updated` events and logs. TMDb expects an
+API Read Access Token (v4 auth, sent as a Bearer token); TVDb v4 keys are
+project-scoped, and a subscriber PIN is not supported yet. The first-run setup
+wizard has a Providers step between Welcome and Folders: it groups the
+supported providers by media type, recommends TMDb with its credential type and
+signup link, presents TVDb as advanced with the project-key/PIN caveat, marks
+MusicBrainz/iTunes/Wikipedia as included keyless providers, exposes the TVmaze
+TV-only opt-in toggle, and advances to Folders on "Skip for now" (global skip on
+other steps still exits). The Settings Enrichment card exposes the same key
+test buttons and TVmaze toggle. `POST /api/v1/settings/providers/{provider}/validate`
+is admin-only and rate-limited per admin account (10 checks per minute). It
+constructs a transient TMDb or TVDb provider against the provider's fixed base
+URL -- no URL is accepted from the request -- and returns a tri-state result:
+200 `{"status":"valid"}`, 200 `{"status":"unverified"}` when a transient failure
+is accepted and logged for retry, or 422 `invalid_credentials` when the
+provider rejects the key. Saving `providers.<provider>.key` through
+`PUT /api/v1/settings/{key}` runs the same injected async credential validator
+inside `SettingsService` before persistence: an invalid key returns 422 and is
+never stored, a transient failure is stored and logged, and the key is never
+logged.
+
+**Hot provider config (2026-12-14, ADR-107):** Provider keys and enabled
+toggles (`providers.tmdb.key`, `providers.tvdb.key`,
+`providers.tmdb.enabled`, `providers.tvdb.enabled`,
+`providers.tvmaze.enabled`) are hot settings, and their settings responses
+report `restart_required: false`. `ConfigStore::add_on_apply` registers
+multiple apply hooks; the provider runtime registers one via a
+`Weak<ConfigStore>` (no reference cycle). The sync hook marks a rebuild pending
+and spawns an async validate-and-rebuild task; a changed enabled keyed
+credential is validated with `ProviderCredentialValidator` before swapping,
+accepting `Valid` and `Unverified` (transient) and rejecting `Invalid` while
+keeping the working gateway. Rapid changes are last-wins: the newest sequence
+rebuilds from the store's current effective config, and a rebuild never swaps
+stale state. Rebuilds reuse the boot gateway builder, the shared
+`ProviderPacerRegistry`, and the shared `ProviderCooldownRegistry`, and swap
+`GatewayHandle` - `Arc<RwLock<Arc<Gateway>>>` - so in-flight lookups finish on
+their old gateway snapshot while the next lookup reads the rebuilt one. Only
+the gateway swaps; the enrichment service, worker pool, and queue stay intact.
+`GET /api/v1/settings` exposes each keyed provider's recorded
+`credential_status` (`valid` | `unverified` | `rejected`) plus the pending or
+failed gateway rebuild state (`provider_gateway_pending`,
+`provider_gateway_error`) so a rejected key or retained old gateway is visible
+in admin UI and never log-only. Provider-supplied validation detail is never
+logged, and provider keys remain redacted from `settings.updated` events and
+logs.
+`enrichment.metadata_language` stays restart-required in this slice; making it
+hot through the same rebuild path is a follow-up.
 
 **Enrichment pipeline:** `EnrichmentService` orchestrates the flow:
 filename parsing → NFO-first check → **gateway match** (configurable per-library-type
-pipeline: Movie=[TMDb→Wikipedia], TV=[TVDb→TMDb→Wikipedia],
+pipeline: Movie=[TMDb→TVDb→Wikipedia], TV=[TVDb→TMDb→optional TVmaze→Wikipedia],
 Music=[MusicBrainz→iTunes→Wikipedia]) → metadata write → linked table population
 → technical probing → event publish.
 
@@ -1318,15 +1382,18 @@ Key architectural decisions:
   `--enrich` (stub mode for pipeline overhead) and `--enrich --live` (real
   providers) with live progress via `BulkEnrichmentProgress` subscriber.
   See `docs/benchmarks.md` for recorded runs and methodology.
-- **Provider fallback correctness:** TVDb→TMDb fallback only activates on
-  `NotFound`/empty results, NOT on `ProviderFailure` (network errors).
-  Verified by `tv_fallback_does_not_trigger_on_provider_failure` test.
+- **Provider fallback correctness:** TVDb→TMDb fallback activates on
+  `NotFound`/empty results and on `RateLimited` (after a ~60 s cooldown), NOT on
+  `ProviderFailure` (network errors) or `InvalidCredentials`. Verified by
+  `tv_fallback_does_not_trigger_on_provider_failure` and the gateway cooldown
+  tests.
 
 **Provider ID format** (encodes media type in the prefix):
 | Provider | Movie prefix | TV prefix | Music prefix |
 |----------|-------------|-----------|--------------|
 | TMDb | `tmdb-movie-{id}` | `tmdb-tv-{id}` | -- |
 | TVDb | `tvdb-movie-{id}` | `tvdb-tv-{id}` | -- |
+| TVmaze | -- | `{id}` (raw numeric) | -- |
 | MusicBrainz | -- | -- | `mb-music-{mbid}` |
 | iTunes | -- | -- | `itunes-music-{id}` |
 | Stub | `stub-movie-{name}` | `stub-tv-{name}` | -- |
@@ -1560,7 +1627,7 @@ setting) and write the picked device id.
 
 **Admin-panel additions (2026-08-15):** `server.name` (default `"Mariner"`, shown in the admin header/settings), `database.backups_dir` (default `./data/backups`, auto-created on first backup), and the `[activity_feed]` section (`retention_days` default 30, `max_rows` default 10 000 -- same values the prune task always used, now configurable).
 
-**Fourth layer: runtime settings (admin panel, 2026-08-15).** On top of the three static layers sits the DB `app_settings` table, edited via `PUT /settings/{key}`. Precedence is default → file → env → **DB** -- the admin UI controls the *effective* value. Provenance is per-setting (`source: default|file|env|db` from `GET /settings`); settings marked hot in the `EDITABLE_SETTINGS` registry are applied at their injection points immediately, the rest show a restart badge. See the [admin guide](https://github.com/mariner-hq/mariner-docs/blob/main/docs/features/admin.md).
+**Fourth layer: runtime settings (admin panel, 2026-08-15).** On top of the three static layers sits the DB `app_settings` table, edited via `PUT /settings/{key}`. Precedence is default → file → env → **DB** -- the admin UI controls the *effective* value. Provenance is per-setting (`source: default|file|env|db` from `GET /settings`); settings marked hot in the `EDITABLE_SETTINGS` registry are applied at their injection points immediately (provider keys and provider enabled toggles rebuild and swap the provider gateway through `GatewayHandle`), the rest show a restart badge. See the [admin guide](https://github.com/mariner-hq/mariner-docs/blob/main/docs/features/admin.md).
 
 **Registry expansion (2026-08-17):** the `EDITABLE_SETTINGS` registry grew from 12 to 24 entries. New hot settings: `trickplay.interval_seconds`, `trickplay.thumb_width`, `trickplay.thumb_height`, `trickplay.tile_columns`, `trickplay.ffmpeg_threads`, `trickplay.filter_threads` -- the runner and service read effective values per generation job, so thumbnail geometry changes apply to the next batch without a restart (sprite and manifest always use the same values). New restart-required settings: `hls.segment_ttl_seconds`, `oidc.auto_provision`, and the enrichment pipeline knobs (`enrichment.max_concurrent`, `per_item_timeout_seconds`, `probe_max_concurrent`, `probe_timeout_seconds`). New session sections `signin` / `streaming` / `enrichment` group the cards. Sessions also gained `DELETE /api/v1/sessions` -- revoke every session except the caller's own (the settings page's "End all other sessions").
 
@@ -1678,7 +1745,8 @@ graph TD
 | `LibraryPathLocked` | 409 | `conflict` |
 | `ScanOrchestratorError::AlreadyScanning` / `NotScanning` | 409 | `conflict` |
 | `ScanOrchestratorError::PathUnset` | 422 | `unprocessable_entity` |
-| `SettingsError::InvalidSettingKey` / `SettingsError::InvalidValue` (admin panel) | 422 | `unprocessable_entity` |
+| `SettingsError::InvalidSettingKey` / `SettingsError::InvalidValue` / `SettingsError::UnknownProvider` (admin panel) | 422 | `unprocessable_entity` |
+| `SettingsError::InvalidCredentials` (provider key validation rejected by the provider, or `POST /settings/providers/{provider}/validate`) | 422 | `invalid_credentials` |
 | `ScheduleError::InvalidInterval` (admin panel -- interval < 15 min) | 422 | `unprocessable_entity` |
 | `ModelError::ScanScheduleNotFound` (admin panel) | 404 | `not_found` |
 | `DownloadServiceError::DownloadNotFound` / `FileMissing` (admin panel -- admin downloads list/delete) | 404 | `not_found` |

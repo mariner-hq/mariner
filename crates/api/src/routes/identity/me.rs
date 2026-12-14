@@ -387,16 +387,21 @@ mod tests {
         );
         // Hidden product state is readable but flagged so the settings UI never
         // renders it.
-        let tour = prefs
-            .iter()
-            .find(|p| p["key"] == "onboarding.tour_completed")
-            .expect("tour preference is registered");
-        assert_eq!(tour["hidden"], true);
-        assert_eq!(tour["value"], false);
+        for key in ["onboarding.tour_completed", "onboarding.setup_completed"] {
+            let pref = prefs
+                .iter()
+                .find(|p| p["key"] == key)
+                .unwrap_or_else(|| panic!("{key} preference is registered"));
+            assert_eq!(pref["hidden"], true);
+            assert_eq!(pref["value"], false);
+        }
         assert!(
             prefs
                 .iter()
-                .filter(|p| p["key"] != "onboarding.tour_completed")
+                .filter(|p| {
+                    p["key"] != "onboarding.tour_completed"
+                        && p["key"] != "onboarding.setup_completed"
+                })
                 .all(|p| p["hidden"] == false)
         );
     }

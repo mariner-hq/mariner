@@ -61,6 +61,7 @@ export const SETTING_LABELS: Record<string, string> = {
   "providers.tmdb.key": strings.settings.settings.providerTmdbKey,
   "providers.tvdb.enabled": strings.settings.settings.providerTvdb,
   "providers.tvdb.key": strings.settings.settings.providerTvdbKey,
+  "providers.tvmaze.enabled": strings.settings.settings.providerTvmaze,
   "subtitles.pre_extract": strings.settings.settings.subtitlesPreExtract,
   "subtitles.opensubtitles.enabled": strings.settings.settings.subtitlesOpenSubtitles,
   "subtitles.opensubtitles.api_key": strings.settings.settings.subtitlesApiKey,
@@ -128,6 +129,9 @@ export const SETTING_HINTS: Record<string, string> = {
   "hardware.decoding.enabled": strings.settings.settings.hardwareDecodingHint,
   "hardware.decoding.device": strings.settings.settings.hardwareDriverHint,
   "subtitles.subdl.api_key": strings.settings.settings.subtitlesSubdlApiKeyHint,
+  "providers.tmdb.key": strings.settings.settings.providerTmdbKeyHint,
+  "providers.tvdb.key": strings.settings.settings.providerTvdbKeyHint,
+  "providers.tvmaze.enabled": strings.settings.settings.providerTvmazeHint,
 };
 
 export const SOURCE_LABELS: Record<string, string> = {

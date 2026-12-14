@@ -409,23 +409,30 @@ async fn get_health(
         ),
     );
 
-    let all_clear =
-        missing.count == 0 && needs_review.items.count == 0 && needs_review.shows.count == 0;
+    let unmatched = BucketSplitResponse::new(
+        MetadataHealthGroupResponse::new(
+            health.unmatched_total,
+            health
+                .unmatched_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_item)
+                .collect(),
+        ),
+        MetadataHealthGroupResponse::new(
+            health.unmatched_show_total,
+            health
+                .unmatched_show_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_show)
+                .collect(),
+        ),
+    );
     Ok(Json(HealthReportResponse::new(
         mariner_core::util::now_secs().unwrap_or(0),
-        if all_clear
-            && fallback.items.count == 0
-            && fallback.shows.count == 0
-            && missing_metadata.items.count == 0
-            && missing_metadata.shows.count == 0
-        {
-            "ok".to_owned()
-        } else {
-            "attention".to_owned()
-        },
         missing,
         needs_review,
         fallback,
+        unmatched,
         missing_metadata,
         health
             .libraries
@@ -1341,6 +1348,14 @@ mod tests {
             .await
             .expect("mark fallback provider");
 
+        let unmatched = mariner_core::test_support::seed_media_item(
+            &db.handle,
+            &lib.id,
+            "/media/movies/new.mkv",
+        )
+        .await;
+        mariner_core::test_support::seed_media_metadata(&db.handle, &unmatched.id, "New").await;
+
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let admin = state
             .user_service
@@ -1363,6 +1378,18 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["fallback"]["items"]["count"], 1);
+        assert_eq!(
+            body["unmatched"]["items"]["count"], 2,
+            "both the provider-less item and the fallback item lack a provider and artwork"
+        );
+        let unmatched_ids: Vec<&str> = body["unmatched"]["items"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row["id"].as_str())
+            .collect();
+        assert!(unmatched_ids.contains(&unmatched.id.to_string().as_str()));
+        assert!(unmatched_ids.contains(&item.id.to_string().as_str()));
         assert_eq!(
             body["fallback"]["items"]["items"][0]["title"], "Stuck (2010)",
             "the fallback row is surfaced with its filename title"
@@ -1429,6 +1456,75 @@ mod tests {
             "items stay capped at 50"
         );
         assert_eq!(body["summary"], "attention");
+    }
+
+    #[tokio::test]
+    async fn health_unmatched_bucket_reports_true_total_and_attention() {
+        use mariner_core::LibraryType;
+        let db = mariner_core::test_support::test_db().await;
+        let lib = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Movies",
+            LibraryType::Movie,
+            "/media/movies",
+        )
+        .await;
+        for i in 0..60 {
+            let item = mariner_core::test_support::seed_media_item(
+                &db.handle,
+                &lib.id,
+                &format!("/media/movies/unmatched-{i}.mkv"),
+            )
+            .await;
+            mariner_core::test_support::seed_media_metadata(
+                &db.handle,
+                &item.id,
+                &format!("Unmatched {i}"),
+            )
+            .await;
+        }
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/health")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(
+            body["unmatched"]["items"]["count"], 60,
+            "unmatched count is the true total, not the capped item list"
+        );
+        assert_eq!(
+            body["unmatched"]["items"]["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            50,
+            "unmatched preview stays capped at 50"
+        );
+        assert_eq!(body["fallback"]["items"]["count"], 0);
+        assert_eq!(body["needs_review"]["items"]["count"], 0);
+        assert_eq!(body["missing_metadata"]["items"]["count"], 0);
+        assert_eq!(body["missing"]["count"], 0);
+        assert_eq!(
+            body["summary"], "attention",
+            "unmatched rows alone must keep the report in attention"
+        );
     }
 
     #[tokio::test]

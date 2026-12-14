@@ -24,7 +24,7 @@ interface FoldersStepProps {
 }
 
 /**
- * Wizard step 2: folder input with a type chip row, the folder list, and
+ * Wizard step 3: folder input with a type chip row, the folder list, and
  * Continue. Owns only the ephemeral input state; the persisted list and
  * creation orchestration belong to the parent wizard.
  */

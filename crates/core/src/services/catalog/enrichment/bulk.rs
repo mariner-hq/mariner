@@ -76,7 +76,7 @@ pub struct EnrichmentJobFilter {
     /// `"movie"` or `"tv"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// `"missing"`, `"needs_review"` or `"fallback"`.
+    /// `"missing"`, `"needs_review"`, `"fallback"` or `"unmatched"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bucket: Option<String>,
 }
@@ -433,8 +433,8 @@ impl EnrichmentService {
             return error_row("apply target needs provider and provider_id".to_owned());
         }
 
-        match self
-            .gateway()
+        let gateway = self.gateway();
+        match gateway
             .fetch_provider_details(&provider, &provider_id, &library_type)
             .await
         {

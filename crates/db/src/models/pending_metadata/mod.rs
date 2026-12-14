@@ -4,8 +4,8 @@
 //!
 //! Vanished files are deliberately excluded — they have no metadata to
 //! enrich. The buckets here are the metadata-side ones: `missing` (no provider
-//! row), `fallback` (filename-title fallback), and `needs_review` (ambiguous
-//! match flagged for an admin).
+//! row), `fallback` (filename-title fallback), `needs_review` (ambiguous match
+//! flagged for an admin), and `unmatched` (no provider match and no artwork).
 
 use crate::LibraryId;
 use crate::models::error::ModelError;
@@ -41,6 +41,7 @@ pub enum PendingBucket {
     Missing,
     NeedsReview,
     Fallback,
+    Unmatched,
 }
 
 impl PendingBucket {
@@ -49,6 +50,7 @@ impl PendingBucket {
             Self::Missing => "missing",
             Self::NeedsReview => "needs_review",
             Self::Fallback => "fallback",
+            Self::Unmatched => "unmatched",
         }
     }
 
@@ -57,6 +59,7 @@ impl PendingBucket {
             "missing" => Some(Self::Missing),
             "needs_review" => Some(Self::NeedsReview),
             "fallback" => Some(Self::Fallback),
+            "unmatched" => Some(Self::Unmatched),
             _ => None,
         }
     }
@@ -84,7 +87,7 @@ pub struct PendingMetadataRow {
     pub library_name: String,
     /// `"movie"` or `"tv"`.
     pub media_type: String,
-    /// `"missing"` | `"needs_review"` | `"fallback"`.
+    /// `"missing"` | `"needs_review"` | `"fallback"` | `"unmatched"`.
     pub bucket: String,
     /// Show-only: the show has no poster.
     pub missing_poster: bool,
@@ -147,7 +150,26 @@ impl PendingMetadataRow {
 
 /// SQL shared by the list and count queries: one CTE with a uniform shape for
 /// movie items and TV-show rollups.
-fn push_pending_cte(qb: &mut QueryBuilder<Sqlite>) {
+fn push_pending_cte(qb: &mut QueryBuilder<Sqlite>, bucket: Option<PendingBucket>) {
+    // Unmatched overlaps the review buckets. Select it independently so a show
+    // with flagged episodes remains discoverable under both filters.
+    if bucket == Some(PendingBucket::Unmatched) {
+        qb.push(
+            "WITH pending AS (SELECT mi.id, 'item' AS kind, \
+            COALESCE(ov.override_value, mm.title, mi.path) AS title, mi.path, \
+            l.id AS library_id, l.name AS library_name, l.type AS media_type, \
+            'unmatched' AS bucket, 0 AS missing_poster, 0 AS incomplete_episodes, \
+            0 AS flagged_episodes, 0 AS fallback_episodes, mi.updated_at AS sort_at",
+        );
+        crate::models::media_item::push_unmatched_items(qb, true);
+        qb.push(
+            " UNION ALL SELECT ts.id, 'show', ts.title, NULL, l.id, l.name, \
+            'tv', 'unmatched', 0, 0, 0, 0, ts.updated_at",
+        );
+        crate::models::tv_show::push_unmatched_shows(qb);
+        qb.push(") ");
+        return;
+    }
     qb.push(
         "WITH pending AS ( \
          SELECT mi.id AS id, 'item' AS kind, \
@@ -243,7 +265,7 @@ pub async fn list(
     offset: i64,
 ) -> Result<Vec<PendingMetadataRow>, ModelError> {
     let mut qb = QueryBuilder::<Sqlite>::new("");
-    push_pending_cte(&mut qb);
+    push_pending_cte(&mut qb, filter.bucket);
     qb.push(
         "SELECT id, kind, title, path, library_id, library_name, media_type, bucket, \
                 missing_poster, incomplete_episodes, flagged_episodes, fallback_episodes \
@@ -266,7 +288,7 @@ pub async fn list(
 /// True bucket total across all pages.
 pub async fn count(pool: &SqlitePool, filter: &PendingMetadataFilter) -> Result<i64, ModelError> {
     let mut qb = QueryBuilder::<Sqlite>::new("");
-    push_pending_cte(&mut qb);
+    push_pending_cte(&mut qb, filter.bucket);
     qb.push("SELECT COUNT(*) FROM pending");
     push_filter(&mut qb, filter);
     let row: (i64,) = qb

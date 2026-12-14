@@ -343,6 +343,25 @@ impl AdminDownloadResponse {
 
 // ── Admin: settings ─────────────────────────────────────────────────────────
 
+/// Recorded validation outcome for the effective provider credential.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialDispositionResponse {
+    Valid,
+    Unverified,
+    Rejected,
+}
+
+impl From<mariner_core::services::CredentialDisposition> for CredentialDispositionResponse {
+    fn from(value: mariner_core::services::CredentialDisposition) -> Self {
+        match value {
+            mariner_core::services::CredentialDisposition::Valid => Self::Valid,
+            mariner_core::services::CredentialDisposition::Unverified => Self::Unverified,
+            mariner_core::services::CredentialDisposition::Rejected => Self::Rejected,
+        }
+    }
+}
+
 /// One editable setting with provenance, as exposed to the settings UI.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SettingValueResponse {
@@ -359,6 +378,11 @@ pub struct SettingValueResponse {
     /// For `secret` settings: whether a non-empty value is currently set (so
     /// the UI can show a "•••• set" affordance without revealing it).
     pub is_set: bool,
+    /// For keyed-provider secrets: the recorded validation outcome of the
+    /// effective key. Rejected keys stay stored but are omitted from the
+    /// provider gateway; unverified keys are active provisionally.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential_status: Option<CredentialDispositionResponse>,
 }
 
 /// One read-only display value (bind/port, TLS, cache dirs, providers…).
@@ -373,6 +397,13 @@ pub struct ReadOnlySettingResponse {
 pub struct SettingsResponse {
     pub editable: Vec<SettingValueResponse>,
     pub read_only: Vec<ReadOnlySettingResponse>,
+    /// True while a hot provider gateway rebuild triggered by a setting change
+    /// is still running.
+    pub provider_gateway_pending: bool,
+    /// Generic admin-facing error when the latest provider gateway rebuild was
+    /// rejected and the previous gateway remains active.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_gateway_error: Option<String>,
 }
 
 impl SettingValueResponse {
@@ -413,6 +444,7 @@ impl SettingValueResponse {
             }
             .to_owned(),
             is_set,
+            credential_status: e.credential_status.map(CredentialDispositionResponse::from),
         }
     }
 }
@@ -441,6 +473,8 @@ impl SettingsResponse {
                 .iter()
                 .map(ReadOnlySettingResponse::from_read_only)
                 .collect(),
+            provider_gateway_pending: s.provider_gateway_pending,
+            provider_gateway_error: s.provider_gateway_error.clone(),
         }
     }
 }
@@ -449,6 +483,29 @@ impl SettingsResponse {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateSettingRequest {
     pub value: serde_json::Value,
+}
+
+/// Request body for `POST /api/v1/settings/providers/{provider}/validate`.
+/// No `Debug`: carries a plaintext provider credential.
+#[derive(Deserialize, ToSchema)]
+pub struct ValidateProviderCredentialRequest {
+    pub key: String,
+}
+
+/// Live credential check outcome. `status` is `"valid"` or `"unverified"`;
+/// a rejected credential is a 422 `invalid_credentials` error instead.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProviderCredentialValidationResponse {
+    pub status: String,
+}
+
+impl ProviderCredentialValidationResponse {
+    /// Build the response DTO from the service's tri-state success outcome.
+    pub fn from_status(status: mariner_core::services::ProviderCredentialStatus) -> Self {
+        Self {
+            status: status.as_str().to_owned(),
+        }
+    }
 }
 
 /// Result of a successful set/reset.
@@ -774,6 +831,8 @@ pub struct HealthReportResponse {
     /// Items / shows stuck with a filename-title fallback
     /// (`provider = 'fallback'`) awaiting a manual re-match.
     pub fallback: BucketSplitResponse,
+    /// Presentable items and shows with no provider, poster or backdrop.
+    pub unmatched: BucketSplitResponse,
     pub missing_metadata: MissingMetadataResponse,
     pub libraries: Vec<LibraryPipelineStatusResponse>,
 }
@@ -782,19 +841,26 @@ impl HealthReportResponse {
     /// Assemble the report; `summary` is "ok" when every bucket is empty.
     pub fn new(
         checked_at: i64,
-        summary: String,
         missing: HealthGroupResponse,
         needs_review: BucketSplitResponse,
         fallback: BucketSplitResponse,
+        unmatched: BucketSplitResponse,
         missing_metadata: MissingMetadataResponse,
         libraries: Vec<LibraryPipelineStatusResponse>,
     ) -> Self {
+        let all_clear = missing.count == 0
+            && [&needs_review, &fallback, &unmatched]
+                .iter()
+                .all(|group| group.items.count == 0 && group.shows.count == 0)
+            && missing_metadata.items.count == 0
+            && missing_metadata.shows.count == 0;
         HealthReportResponse {
             checked_at,
-            summary,
+            summary: if all_clear { "ok" } else { "attention" }.to_owned(),
             missing,
             needs_review,
             fallback,
+            unmatched,
             missing_metadata,
             libraries,
         }

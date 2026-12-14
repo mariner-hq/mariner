@@ -1,0 +1,132 @@
+import { useState } from "react";
+import { useSettings, useUpdateSetting } from "@/hooks/use-settings";
+import { useProviderKeyValidation } from "@/features/providers/hooks/use-provider-key-validation";
+import type {
+  KeyedProvider,
+  ProviderValidationState,
+} from "@/features/providers/lib/provider-validation";
+import { isApiError } from "@/lib/api";
+import { strings } from "@/lib/strings";
+
+export interface UseWizardProvidersResult {
+  tmdbKey: string;
+  tvdbKey: string;
+  setTmdbKey: (value: string) => void;
+  setTvdbKey: (value: string) => void;
+  validation: Record<KeyedProvider, ProviderValidationState>;
+  testKey: (provider: KeyedProvider) => Promise<void>;
+  saving: boolean;
+  keyErrors: Partial<Record<KeyedProvider, string>>;
+  tvmazeEnabled: boolean;
+  tvmazeSaving: boolean;
+  tvmazeError: string | null;
+  changeTvmaze: (enabled: boolean) => Promise<void>;
+  saveKeys: () => Promise<boolean>;
+}
+
+function errorMessage(error: unknown): string {
+  return isApiError(error) ? error.message : strings.common.unknownError;
+}
+
+/** Providers step state: draft keys, live checks, the TVmaze opt-in toggle,
+ *  and saving entered keys through the validated settings API. */
+export function useWizardProviders(): UseWizardProvidersResult {
+  const saveSetting = useUpdateSetting();
+  const settingsQuery = useSettings();
+  const keyValidation = useProviderKeyValidation();
+
+  const serverTvmazeEnabled =
+    settingsQuery.data?.editable.find((entry) => entry.key === "providers.tvmaze.enabled")
+      ?.value === true;
+
+  const [tmdbKey, setTmdbKeyState] = useState("");
+  const [tvdbKey, setTvdbKeyState] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [keyErrors, setKeyErrors] = useState<Partial<Record<KeyedProvider, string>>>({});
+  const [tvmazeDraft, setTvmazeDraft] = useState<boolean | null>(null);
+  const [tvmazeSaving, setTvmazeSaving] = useState(false);
+  const [tvmazeError, setTvmazeError] = useState<string | null>(null);
+  const tvmazeEnabled = tvmazeDraft ?? serverTvmazeEnabled;
+
+  function setTmdbKey(value: string) {
+    setTmdbKeyState(value);
+    keyValidation.reset("tmdb");
+  }
+
+  function setTvdbKey(value: string) {
+    setTvdbKeyState(value);
+    keyValidation.reset("tvdb");
+  }
+
+  async function testKey(provider: KeyedProvider) {
+    await keyValidation.testKey(provider, provider === "tmdb" ? tmdbKey : tvdbKey);
+  }
+
+  async function changeTvmaze(enabled: boolean) {
+    if (tvmazeSaving) return;
+    setTvmazeError(null);
+    setTvmazeSaving(true);
+    try {
+      await saveSetting.mutateAsync({
+        key: "providers.tvmaze.enabled",
+        value: enabled,
+      });
+      setTvmazeDraft(enabled);
+    } catch (error) {
+      setTvmazeError(errorMessage(error));
+    } finally {
+      setTvmazeSaving(false);
+    }
+  }
+
+  async function saveKeys(): Promise<boolean> {
+    const pending: Array<{ provider: KeyedProvider; settingKey: string; value: string }> = [];
+    if (tmdbKey.trim() !== "") {
+      pending.push({ provider: "tmdb", settingKey: "providers.tmdb.key", value: tmdbKey });
+    }
+    if (tvdbKey.trim() !== "") {
+      pending.push({ provider: "tvdb", settingKey: "providers.tvdb.key", value: tvdbKey });
+    }
+    if (pending.length === 0) return true;
+
+    setSaving(true);
+    setKeyErrors({});
+    const results = await Promise.allSettled(
+      pending.map((item) =>
+        saveSetting.mutateAsync({ key: item.settingKey, value: item.value }),
+      ),
+    );
+    const nextErrors: Partial<Record<KeyedProvider, string>> = {};
+    let ok = true;
+    results.forEach((result, index) => {
+      const item = pending[index];
+      if (result.status === "rejected") {
+        ok = false;
+        nextErrors[item.provider] = errorMessage(result.reason);
+        return;
+      }
+      if (item.provider === "tmdb") setTmdbKeyState("");
+      else setTvdbKeyState("");
+      keyValidation.reset(item.provider);
+    });
+    setSaving(false);
+    setKeyErrors(nextErrors);
+    return ok;
+  }
+
+  return {
+    tmdbKey,
+    tvdbKey,
+    setTmdbKey,
+    setTvdbKey,
+    validation: keyValidation.states,
+    testKey,
+    saving,
+    keyErrors,
+    tvmazeEnabled,
+    tvmazeSaving,
+    tvmazeError,
+    changeTvmaze,
+    saveKeys,
+  };
+}

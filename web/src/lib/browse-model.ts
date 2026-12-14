@@ -123,6 +123,7 @@ export const FILTER_FIELDS = [
   "library",
   "person",
   "watched",
+  "unmatched",
   "company",
   "network",
   "original_language",
@@ -184,6 +185,7 @@ const FILTER_OPERATORS: Record<FilterField, readonly FilterOperator[]> = {
   library: ["eq", "not_eq", "in", "not_in"],
   person: ["in", "not_in"],
   watched: ["eq"],
+  unmatched: ["eq"],
   company: ["contains"],
   network: ["contains"],
   original_language: ["eq", "not_eq", "in", "not_in"],
@@ -273,8 +275,7 @@ function parseValue(field: FilterField, operator: FilterOperator, raw: string): 
       .filter((entry) => entry.length > 0);
     return values.length === 0 ? null : { type: "text_list", value: values };
   }
-  if (field === "watched") {
-    // The one boolean: stored as `true` / `false`, never as free text.
+  if (field === "watched" || field === "unmatched") {
     if (raw !== "true" && raw !== "false") return null;
     return { type: "bool", value: raw === "true" };
   }
@@ -316,6 +317,11 @@ function withParam(params: FilterParams, key: string, raw: string | null): Filte
   if (raw === null) delete next[key];
   else next[key] = raw;
   return next;
+}
+
+export function toggleUnmatched(params: FilterParams): FilterParams {
+  const key = paramKey("unmatched", "eq");
+  return withParam(params, key, params[key] === "true" ? null : "true");
 }
 
 export function setListParam(
@@ -462,6 +468,8 @@ export function clauseLabel(clause: FilterClause, lookups: FilterLookups = {}): 
   const { field, operator, value } = clause;
   const listed = value.type === "text_list" ? value.value : [];
   switch (field) {
+    case "unmatched":
+      return value.value ? strings.browse.filterUnmatched : strings.browse.filterMatchedOrArt;
     case "kind":
       return strings.browse.filterTypeChip(listed.map(kindLabel).join(", "));
     case "genre":

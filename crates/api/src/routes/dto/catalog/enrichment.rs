@@ -82,7 +82,7 @@ pub struct EnrichmentFilterRequest {
     /// `"movie"` or `"tv"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// `"missing"`, `"needs_review"` or `"fallback"`.
+    /// `"missing"`, `"needs_review"`, `"fallback"` or `"unmatched"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bucket: Option<String>,
 }
@@ -175,7 +175,7 @@ pub struct PendingEnrichmentRowResponse {
     pub library_name: String,
     /// `"movie"` or `"tv"`.
     pub media_type: String,
-    /// `"missing"` | `"needs_review"` | `"fallback"`.
+    /// `"missing"` | `"needs_review"` | `"fallback"` | `"unmatched"`.
     pub bucket: String,
     /// Human-readable detail for shows (missing poster, episode gaps); `null`
     /// for items, whose `bucket` is the whole reason.

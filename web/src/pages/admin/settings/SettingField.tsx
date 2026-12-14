@@ -2,6 +2,8 @@ import { Info } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
 import { SecretInput } from "@/components/ui/SecretInput";
+import { ProviderKeyControl } from "@/features/providers/components/ProviderKeyControl";
+import type { ProviderValidationState } from "@/features/providers/lib/provider-validation";
 import { LanguageSelect } from "@/pages/admin/settings/LanguageSelect";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
@@ -33,6 +35,11 @@ export interface SettingFieldProps {
   sourceText: string;
   /** When present, the field renders a dropdown instead of a text input. */
   options?: readonly SelectOption[];
+  /** Live provider-key test state and handler; only provider secrets pass it. */
+  providerTest?: {
+    state: ProviderValidationState;
+    onTest: () => void;
+  };
 }
 
 /** One setting row: label, hint tooltip and source badge on the left, the
@@ -46,6 +53,7 @@ export function SettingField({
   error,
   sourceText,
   options,
+  providerTest,
 }: SettingFieldProps) {
   const key = setting.key;
   const value = valueString(draft);
@@ -53,14 +61,18 @@ export function SettingField({
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <label className="text-label-md font-label-md uppercase tracking-wider text-on-surface-variant" htmlFor={`setting-${key}`}>
+          <label
+            id={`setting-${key}-label`}
+            className="text-label-md font-label-md uppercase tracking-wider text-on-surface-variant"
+            htmlFor={`setting-${key}`}
+          >
             {label}
           </label>
           {hint !== null && (
             <Tooltip content={hint} side="top">
               <button
                 type="button"
-                aria-label={strings.common.moreInfo}
+                aria-label={`${strings.common.moreInfo}: ${label}`}
                 className="shrink-0 text-on-surface-variant/60 transition-colors hover:text-on-surface"
               >
                 <Info className="h-3.5 w-3.5" aria-hidden="true" />
@@ -104,14 +116,30 @@ export function SettingField({
             className="shrink-0"
           />
         ) : setting.kind === "secret" ? (
-          <SecretInput
-            id={`setting-${key}`}
-            aria-label={label}
-            value={value}
-            onChange={onDraftChange}
-            isSet={setting.is_set}
-            className="w-56 shrink-0"
-          />
+          providerTest !== undefined ? (
+            <ProviderKeyControl
+              id={`setting-${key}`}
+              label={label}
+              labelledBy={`setting-${key}-label`}
+              value={value}
+              onChange={onDraftChange}
+              isSet={setting.is_set}
+              state={providerTest.state}
+              onTest={providerTest.onTest}
+              errorMessage={error}
+              storedStatus={setting.credential_status ?? undefined}
+              className="w-64 shrink-0"
+            />
+          ) : (
+            <SecretInput
+              id={`setting-${key}`}
+              aria-label={label}
+              value={value}
+              onChange={onDraftChange}
+              isSet={setting.is_set}
+              className="w-56 shrink-0"
+            />
+          )
         ) : options !== undefined ? (
           <Select
             id={`setting-${key}`}
@@ -158,8 +186,8 @@ export function SettingField({
           />
         )}
       </div>
-      {error ? (
-        <p role="alert" className="text-xs text-error">
+      {error && providerTest === undefined ? (
+        <p id={`setting-${key}-error`} role="alert" className="text-xs text-error">
           {error}
         </p>
       ) : null}

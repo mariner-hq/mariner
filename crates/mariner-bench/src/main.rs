@@ -594,30 +594,20 @@ fn build_live_enrichment_service(
     lib_name: &str,
     wa: WriteActorHandle,
 ) -> EnrichmentService {
-    use mariner_providers::Gateway;
-    use mariner_providers::{ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider};
-    use mariner_types::LibraryType;
+    use mariner_core::boot::build_match_gateway;
+    use mariner_providers::{ProviderPacerRegistry, TmdbProvider, TvdbProvider};
     use std::collections::HashMap;
 
-    fn resolve_key(config: &Config, name: &str) -> Option<String> {
-        for lt in &[LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
-            let cfg = config.providers.effective(lt);
-            for entry in cfg.match_providers.iter().chain(cfg.field_enrichers.iter()) {
-                if entry.name == name
-                    && let Some(ref key) = entry.key
-                {
-                    return Some(key.clone());
-                }
-            }
-        }
-        None
-    }
-
     let mut match_registry: HashMap<&'static str, Arc<dyn MatchProvider>> = HashMap::new();
+    let pacers = ProviderPacerRegistry::new();
 
-    match resolve_key(config, "tmdb") {
+    match config.providers.enabled_key("tmdb") {
         Some(key) => {
-            match TmdbProvider::new(key, Some(config.enrichment.metadata_language.clone())) {
+            match TmdbProvider::new(
+                key,
+                Some(config.enrichment.metadata_language.clone()),
+                &pacers,
+            ) {
                 Ok(p) => {
                     match_registry.insert("tmdb", Arc::new(p));
                 }
@@ -627,42 +617,17 @@ fn build_live_enrichment_service(
         None => eprintln!("  WARN  No TMDb key in config — TMDb skipped"),
     }
 
-    match resolve_key(config, "tvdb") {
+    match config.providers.enabled_key("tvdb") {
         Some(key) => match TvdbProvider::new(key) {
             Ok(p) => {
                 match_registry.insert("tvdb", Arc::new(p));
             }
             Err(e) => eprintln!("  WARN  TVDb provider init failed ({e}) — skipped"),
         },
-        None => eprintln!("  WARN  No TVDb key in config — TV enrichment will use TMDb"),
+        None => eprintln!("  WARN  No TVDb key in config - TVDb skipped"),
     }
 
-    match MusicBrainzProvider::new() {
-        Ok(p) => {
-            match_registry.insert("musicbrainz", Arc::new(p));
-        }
-        Err(e) => eprintln!("  WARN  MusicBrainz provider init failed ({e}) — skipped"),
-    }
-
-    match ItunesProvider::new() {
-        Ok(p) => {
-            match_registry.insert("itunes", Arc::new(p));
-        }
-        Err(e) => eprintln!("  WARN  iTunes provider init failed ({e}) — skipped"),
-    }
-
-    let mut gateway = Gateway::new();
-    for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
-        let cfg = config.providers.effective(&lt);
-        let chain: Vec<Arc<dyn MatchProvider>> = cfg
-            .match_providers
-            .iter()
-            .filter_map(|entry| match_registry.get(entry.name.as_str()).cloned())
-            .collect();
-        if !chain.is_empty() {
-            gateway = gateway.with_match_providers(lt, chain);
-        }
-    }
+    let gateway = build_match_gateway(&config.providers, match_registry, pacers);
 
     EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name), wa)
 }
@@ -791,16 +756,15 @@ async fn main() {
 
         if args.live {
             // Warn loudly before spending time on a run that cannot succeed.
-            let has_any_key = {
-                let movie = config.providers.effective(&LibraryType::Movie);
-                movie.match_providers.iter().any(|e| e.key.is_some())
-            };
+            let has_any_key = ["tmdb", "tvdb"]
+                .iter()
+                .any(|name| config.providers.enabled_key(name).is_some());
             if !has_any_key {
                 eprintln!("  WARN  --live selected but NO provider credentials found in config.");
                 eprintln!(
                     "        Set MARINER_PROVIDERS__TMDB__KEY or add keys to [providers] in mariner.toml."
                 );
-                eprintln!("        Movie/TV items will all fail.");
+                eprintln!("        Only keyless providers are available.");
             }
         } else {
             eprintln!("  ENR   Using StubProvider (zero network — pipeline overhead only)");

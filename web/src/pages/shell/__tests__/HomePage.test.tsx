@@ -59,6 +59,12 @@ function renderHomePage() {
   );
 }
 
+/** `useCurrentUser` is mocked with `vi.fn()`; this is the one place that adapts
+ *  the minimal session fixture to its query-result return type. */
+function signInAs(overrides: Parameters<typeof authSession>[0]) {
+  vi.mocked(useCurrentUser).mockReturnValue(authSession(overrides) as never);
+}
+
 const LIBRARY = makeLibrary({ name: "Movies", item_count: 1 });
 
 /** The home page renders from ONE `/home` feed response — the server decides
@@ -82,9 +88,7 @@ beforeEach(() => {
   navigateRef.current.mockReset();
   setPlaybackLaunchMock.mockReset();
   // Default admin session for every test; the standard-user test overrides it.
-  vi.mocked(useCurrentUser).mockReturnValue(
-    authSession({ username: "alice", display_name: "Alice" }) as never,
-  );
+  signInAs({ username: "alice", display_name: "Alice" });
 });
 
 describe("HomePage", () => {
@@ -326,24 +330,67 @@ describe("HomePage", () => {
     renderHomePage();
 
     expect(await screen.findByText(/Your library is waiting/i)).toBeInTheDocument();
-    expect(screen.getByText(/Add your first library/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: strings.home.emptyAction }));
+    expect(navigateRef.current).toHaveBeenCalledWith({ to: "/admin/libraries" });
   });
 
   it("shows the standard-user empty state without an action", async () => {
-    vi.mocked(useCurrentUser).mockReturnValue(
-      authSession({
-        id: "u2",
-        username: "viewer",
-        display_name: undefined,
-        is_admin: false,
-      }) as never,
-    );
+    signInAs({
+      id: "u2",
+      username: "viewer",
+      display_name: undefined,
+      is_admin: false,
+    });
     seedFeed({ libraries: [], featured: [], continue_watching: [], favorites: [], recently_added: [] });
 
     renderHomePage();
 
     expect(await screen.findByText(/When the server owner adds a library/i)).toBeInTheDocument();
     expect(screen.queryByText(/Add your first library/i)).not.toBeInTheDocument();
+  });
+
+  it("shows the admin no-artwork state with health and provider settings links", async () => {
+    seedFeed({
+      libraries: [makeLibrary({ name: "Movies", item_count: 2 })],
+      featured: [],
+      continue_watching: [],
+      favorites: [],
+      recently_added: [],
+    });
+
+    renderHomePage();
+
+    expect(await screen.findByText(strings.home.emptyNoArtTitle)).toBeInTheDocument();
+    expect(screen.getByText(strings.home.emptyNoArtManageBody)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.home.emptyNoArtHealth }));
+    expect(navigateRef.current).toHaveBeenCalledWith({ to: "/admin/health" });
+
+    fireEvent.click(screen.getByRole("button", { name: strings.home.emptyNoArtProviders }));
+    expect(navigateRef.current).toHaveBeenCalledWith({ to: "/admin/settings" });
+  });
+
+  it("shows the standard-user no-artwork state and asks them to contact their admin", async () => {
+    signInAs({
+      id: "u2",
+      username: "viewer",
+      display_name: undefined,
+      is_admin: false,
+    });
+    seedFeed({
+      libraries: [makeLibrary({ name: "Movies", item_count: 2 })],
+      featured: [],
+      continue_watching: [],
+      favorites: [],
+      recently_added: [],
+    });
+
+    renderHomePage();
+
+    expect(await screen.findByText(strings.home.emptyNoArtTitle)).toBeInTheDocument();
+    expect(screen.getByText(strings.home.emptyNoArtViewerBody)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.home.emptyNoArtHealth })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.home.emptyNoArtProviders })).not.toBeInTheDocument();
   });
 
   it("does not show the empty-state CTA while the feed is still loading", () => {

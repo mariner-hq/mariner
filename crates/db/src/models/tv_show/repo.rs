@@ -333,6 +333,22 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), Mo
     Ok(())
 }
 
+pub(crate) fn push_unmatched_shows(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>) {
+    qb.push(
+        " FROM tv_shows ts JOIN libraries l ON l.id = ts.library_id \
+             WHERE l.type = 'tv' AND ",
+    )
+    .push(crate::models::media_item::UNMATCHED_SHOW);
+    push_metadata_present_show(qb);
+}
+
+pub async fn unmatched_shows(pool: &SqlitePool) -> Result<(i64, Vec<ShowHealthItem>), ModelError> {
+    let mut qb = sqlx::QueryBuilder::new("SELECT COUNT(*) OVER () AS total, ts.id, ts.title");
+    push_unmatched_shows(&mut qb);
+    qb.push(" ORDER BY ts.updated_at DESC, ts.id LIMIT 50");
+    crate::models::media_item::health_sample(pool, qb).await
+}
+
 /// A health-check row for a show. The bucket-specific raw columns are selected by
 /// whichever bucket query produced the row (the others stay default) and folded
 /// into the human-readable `reason` the API/web render.

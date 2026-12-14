@@ -97,6 +97,10 @@ pub enum ApiError {
     #[error("{0}")]
     BadGateway(String),
 
+    /// A provider credential was definitively rejected by the provider.
+    #[error("{0}")]
+    InvalidCredentials(String),
+
     /// Too many attempts (auth rate limiting) — the request is legitimate but
     /// the client exceeded the per-key attempt budget.
     #[error("{0}")]
@@ -511,9 +515,10 @@ impl From<SettingsError> for ApiError {
     fn from(e: SettingsError) -> Self {
         match e {
             SettingsError::Repository(inner) => ApiError::Model(inner),
-            SettingsError::InvalidSettingKey(_) | SettingsError::InvalidValue { .. } => {
-                ApiError::UnprocessableEntity(e.to_string())
-            }
+            SettingsError::InvalidSettingKey(_)
+            | SettingsError::InvalidValue { .. }
+            | SettingsError::UnknownProvider(_) => ApiError::UnprocessableEntity(e.to_string()),
+            SettingsError::InvalidCredentials(detail) => ApiError::InvalidCredentials(detail),
             SettingsError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
             other => ApiError::Internal(other.to_string()),
         }
@@ -699,6 +704,10 @@ impl IntoResponse for ApiError {
             }
 
             ApiError::BadGateway(_) => (StatusCode::BAD_GATEWAY, "bad_gateway"),
+
+            ApiError::InvalidCredentials(_) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "invalid_credentials")
+            }
 
             ApiError::TooManyRequests(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests"),
             ApiError::PayloadTooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large"),
@@ -1017,6 +1026,15 @@ mod tests {
         let err = ApiError::Provider(ProviderError::InvalidCredentials("expired".into()));
         let (status, _body) = response_for(err).await;
         assert_eq!(status, StatusCode::BAD_GATEWAY);
+    }
+
+    #[tokio::test]
+    async fn settings_invalid_credentials_returns_422_with_invalid_credentials_code() {
+        let err = ApiError::from(SettingsError::InvalidCredentials("bad key".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "invalid_credentials");
+        assert!(body["message"].as_str().unwrap().contains("bad key"));
     }
 
     #[tokio::test]

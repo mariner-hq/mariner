@@ -259,7 +259,7 @@ async fn run() {
                 let _ = reload.reload(EnvFilter::new(level));
             }
         });
-        config_store.set_on_apply(hook);
+        config_store.add_on_apply(hook);
     }
 
     // A restart cannot have a live background run, so persisted 'running' rows
@@ -294,12 +294,29 @@ async fn run() {
     events.subscribe(WebhookSubscriber::new(webhook_service.clone()));
     events.subscribe(ActivityFeedSubscriber::new(activity_feed_service.clone()));
 
+    let credential_validator: Arc<dyn mariner_core::services::ProviderCredentialValidator> =
+        Arc::new(mariner_core::services::LiveProviderCredentialValidator::new());
+    let credential_state = Arc::new(mariner_core::services::ProviderCredentialState::default());
     let settings_service = mariner_core::services::SettingsService::new(config_store.clone())
         .with_write_actor(write_actor_handle.clone())
-        .with_events(events.clone());
+        .with_events(events.clone())
+        .with_credential_validator(credential_validator.clone())
+        .with_credential_state(credential_state.clone());
 
-    let enrichment =
-        build_enrichment_service(pool.clone(), &config, &events, write_actor_handle.clone()).await;
+    let provider_runtime = mariner_core::boot::ProviderGatewayRuntime::boot(
+        &config_store,
+        credential_validator,
+        credential_state,
+    )
+    .await;
+    let gateway_handle = provider_runtime.gateway_handle();
+    let enrichment = build_enrichment_service(
+        pool.clone(),
+        &config,
+        &events,
+        write_actor_handle.clone(),
+        gateway_handle,
+    );
     if enrichment.is_some() {
         tracing::info!(
             max_concurrent = config.enrichment.max_concurrent,
@@ -1348,156 +1365,13 @@ fn print_external_tools_error(err: &mariner_core::external::ExternalToolsError) 
     eprintln!();
 }
 
-async fn build_enrichment_service(
+fn build_enrichment_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     events: &EventBus,
     write_actor: mariner_core::WriteActorHandle,
+    gateway: mariner_core::services::GatewayHandle,
 ) -> Option<EnrichmentService> {
-    use mariner_core::Gateway;
-    use mariner_core::LibraryType;
-    use mariner_core::ProviderError;
-    use mariner_core::{FieldEnricher, MatchProvider};
-    use mariner_core::{
-        ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider, WikipediaEnricher,
-    };
-    use std::collections::HashMap;
-
-    fn resolve_key(config: &Config, provider_name: &str) -> Option<String> {
-        // A disabled provider is treated as unconfigured, so the pipeline falls
-        // through to the rest.
-        if !config.providers.provider_enabled(provider_name) {
-            return None;
-        }
-        for lt in &[LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
-            let cfg = config.providers.effective(lt);
-            for entry in cfg.match_providers.iter().chain(cfg.field_enrichers.iter()) {
-                if entry.name == provider_name
-                    && let Some(ref key) = entry.key
-                {
-                    return Some(key.clone());
-                }
-            }
-        }
-        None
-    }
-
-    // Only configured providers are built: never insert a NotFound placeholder,
-    // which would still count as a hit and get logged.
-    let mut match_registry: HashMap<&'static str, Arc<dyn MatchProvider>> = HashMap::new();
-
-    if let Some(key) = resolve_key(config, "tmdb") {
-        match TmdbProvider::new(key, Some(config.enrichment.metadata_language.clone())) {
-            Ok(p) => {
-                // Validate the key at boot: a definite rejection disables the
-                // provider so the chain falls through, while a transient probe
-                // failure keeps it (requests retry naturally).
-                match p.validate_credentials().await {
-                    Ok(()) => {
-                        tracing::info!(
-                            "TMDb provider configured (language={})",
-                            config.enrichment.metadata_language
-                        );
-                        match_registry.insert("tmdb", Arc::new(p));
-                    }
-                    Err(ProviderError::InvalidCredentials(msg)) => {
-                        tracing::warn!(
-                            "TMDb key rejected at startup — provider disabled ({msg}); movie/TV enrichment falls through to remaining providers"
-                        );
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            "TMDb credential probe failed (transient?) — keeping provider: {e}"
-                        );
-                        match_registry.insert("tmdb", Arc::new(p));
-                    }
-                }
-            }
-            Err(e) => tracing::warn!("TMDb provider init failed — skipped: {e}"),
-        }
-    } else {
-        tracing::info!(
-            "no TMDb key — TMDb skipped; movie/TV enrichment uses other configured providers"
-        );
-    }
-
-    if let Some(key) = resolve_key(config, "tvdb") {
-        match TvdbProvider::new(key) {
-            Ok(p) => match p.validate_credentials().await {
-                Ok(()) => {
-                    tracing::info!("TVDb provider configured");
-                    match_registry.insert("tvdb", Arc::new(p));
-                }
-                Err(ProviderError::InvalidCredentials(msg)) => {
-                    tracing::warn!(
-                        "TVDb key rejected at startup — provider disabled ({msg}); TV enrichment falls through to TMDb"
-                    );
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "TVDb credential probe failed (transient?) — keeping provider: {e}"
-                    );
-                    match_registry.insert("tvdb", Arc::new(p));
-                }
-            },
-            Err(e) => tracing::warn!("TVDb provider init failed — skipped: {e}"),
-        }
-    } else {
-        tracing::info!("no TVDb key — TVDb skipped; TV enrichment will use TMDb");
-    }
-
-    match MusicBrainzProvider::new() {
-        Ok(p) => {
-            tracing::info!("MusicBrainz provider configured");
-            match_registry.insert("musicbrainz", Arc::new(p));
-        }
-        Err(e) => tracing::warn!("MusicBrainz provider init failed — skipped: {e}"),
-    }
-
-    match ItunesProvider::new() {
-        Ok(p) => {
-            tracing::info!("iTunes provider configured");
-            match_registry.insert("itunes", Arc::new(p));
-        }
-        Err(e) => tracing::warn!("iTunes provider init failed — skipped: {e}"),
-    }
-
-    let mut enricher_registry: HashMap<&'static str, Arc<dyn FieldEnricher>> = HashMap::new();
-    match WikipediaEnricher::new(
-        config.server.public_url.as_deref(),
-        Some(&config.enrichment.metadata_language),
-    ) {
-        Ok(e) => {
-            tracing::info!(
-                "Wikipedia enricher configured (language={})",
-                config.enrichment.metadata_language
-            );
-            enricher_registry.insert("wikipedia", Arc::new(e));
-        }
-        Err(e) => tracing::warn!("Wikipedia enricher init failed — skipped: {e}"),
-    }
-
-    let mut gateway = Gateway::new();
-    for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
-        let cfg = config.providers.effective(&lt);
-        let chain: Vec<Arc<dyn MatchProvider>> = cfg
-            .match_providers
-            .iter()
-            .filter_map(|entry| match_registry.get(entry.name.as_str()).cloned())
-            .collect();
-        let field_chain: Vec<Arc<dyn FieldEnricher>> = cfg
-            .field_enrichers
-            .iter()
-            .filter_map(|entry| enricher_registry.get(entry.name.as_str()).cloned())
-            .collect();
-        if !chain.is_empty() {
-            gateway = gateway.with_match_providers(lt, chain);
-        }
-        if !field_chain.is_empty() {
-            gateway = gateway.with_field_enrichers(lt, field_chain);
-        }
-    }
-
     Some(
         EnrichmentService::new(pool, gateway, events.clone(), write_actor)
             .with_max_concurrent(config.enrichment.max_concurrent)

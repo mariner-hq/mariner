@@ -50,6 +50,15 @@ async function openSheet() {
 }
 
 describe("FilterSheet", () => {
+  it("adds and removes the unmatched clause", async () => {
+    const { onParams, sheet } = await openSheet();
+    const chip = within(sheet).getByRole("button", { name: strings.browse.filterUnmatched });
+    fireEvent.click(chip);
+    expect(onParams).toHaveBeenLastCalledWith({ unmatched_eq: "true" });
+    fireEvent.click(chip);
+    expect(onParams).toHaveBeenLastCalledWith({});
+  });
+
   it("writes one readable param per chosen criterion", async () => {
     const { onParams, sheet } = await openSheet();
 

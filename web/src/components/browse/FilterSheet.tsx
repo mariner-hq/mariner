@@ -12,6 +12,7 @@ import {
   setNumberParam,
   setProviderScoreParam,
   setTextParam,
+  toggleUnmatched,
   type FilterClause,
   type FilterField,
   type FilterParams,
@@ -142,6 +143,7 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
   const activeCount = clauses.filter((clause) =>
     (LIST_FIELDS as readonly string[]).includes(clause.field) ||
     clause.field === "library" ||
+    clause.field === "unmatched" ||
     clause.field === "person" ||
     clause.field === "provider_score" ||
     clause.field === "year" ||
@@ -172,6 +174,11 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
       contentClassName="w-80 max-h-[70vh] overflow-y-auto p-4"
     >
       <div className="space-y-4">
+        <FilterGroup label={strings.browse.filterMetadata}>
+          <ToggleChip active={filters.unmatched_eq === "true"} onClick={() => onChange(toggleUnmatched(filters))}>
+            {strings.browse.filterUnmatched}
+          </ToggleChip>
+        </FilterGroup>
         <FilterGroup label={strings.browse.filterType}>
           {LIBRARY_TYPES.map((kind) => (
             <ToggleChip key={kind} active={kinds.includes(kind)} onClick={() => toggleKind(kind)}>

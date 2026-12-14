@@ -1,5 +1,9 @@
 use super::{ConfigError, LogFormat, LogLevel};
 
+/// Upper bound for a provider credential accepted through settings or the
+/// live-validation endpoint.
+pub const MAX_PROVIDER_KEY_BYTES: usize = 4096;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingKind {
     String,
@@ -120,42 +124,42 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         key: "downloads.max_in_flight_per_user",
         kind: SettingKind::Usize,
         env_var: Some("MARINER_DOWNLOADS__MAX_IN_FLIGHT_PER_USER"),
-        hot: false, // admission limits are built at startup
+        hot: false, // admission semaphore is sized when the download service is constructed
         section: SettingSection::Downloads,
     },
     SettingDef {
         key: "downloads.threads",
         kind: SettingKind::U32,
         env_var: Some("MARINER_DOWNLOADS__THREADS"),
-        hot: false, // read from the service's construction-time limits
+        hot: false, // FFmpeg thread caps are fixed when the download service is constructed
         section: SettingSection::Downloads,
     },
     SettingDef {
         key: "downloads.max_bytes_per_user",
         kind: SettingKind::Bytes,
         env_var: Some("MARINER_DOWNLOADS__MAX_BYTES_PER_USER"),
-        hot: false, // admission limits are built at startup
+        hot: false, // admission semaphore is sized when the download service is constructed
         section: SettingSection::Downloads,
     },
     SettingDef {
         key: "downloads.min_free_bytes",
         kind: SettingKind::Bytes,
         env_var: Some("MARINER_DOWNLOADS__MIN_FREE_BYTES"),
-        hot: false,
+        hot: false, // read from the download service's construction-time limits
         section: SettingSection::Downloads,
     },
     SettingDef {
         key: "downloads.max_cache_bytes",
         kind: SettingKind::Bytes,
         env_var: Some("MARINER_DOWNLOADS__MAX_CACHE_BYTES"),
-        hot: false,
+        hot: false, // cleanup cap is fixed when the download service is constructed
         section: SettingSection::Downloads,
     },
     SettingDef {
         key: "jobs.max_concurrent",
         kind: SettingKind::Usize,
         env_var: Some("MARINER_JOBS__MAX_CONCURRENT"),
-        hot: false, // queue capacity is built at startup
+        hot: false, // queue worker count is sized when the queue starts
         section: SettingSection::Queue,
     },
     SettingDef {
@@ -176,7 +180,7 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         key: "images.max_concurrent_downloads",
         kind: SettingKind::Usize,
         env_var: Some("MARINER_IMAGES__MAX_CONCURRENT_DOWNLOADS"),
-        hot: false, // fetch semaphore sized at startup
+        hot: false, // image fetch semaphore is sized when the image service is constructed
         section: SettingSection::Downloads,
     },
     SettingDef {
@@ -204,77 +208,77 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         key: "trickplay.max_concurrent",
         kind: SettingKind::Usize,
         env_var: Some("MARINER_TRICKPLAY__MAX_CONCURRENT"),
-        hot: false, // pool size fixed at spawn
+        hot: false, // worker pool is sized when spawned
         section: SettingSection::Playback,
     },
     SettingDef {
         key: "markers.enabled",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_MARKERS__ENABLED"),
-        hot: false, // service constructed at startup
+        hot: false, // marker services are wired only when enabled at boot
         section: SettingSection::Playback,
     },
     SettingDef {
         key: "markers.auto_detect",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_MARKERS__AUTO_DETECT"),
-        hot: false, // analysis service constructed at startup
+        hot: false, // analysis worker pool is spawned at boot
         section: SettingSection::Playback,
     },
     SettingDef {
         key: "markers.max_concurrent",
         kind: SettingKind::Usize,
         env_var: Some("MARINER_MARKERS__MAX_CONCURRENT"),
-        hot: false, // pool size fixed at spawn
+        hot: false, // worker pool is sized when spawned
         section: SettingSection::Playback,
     },
     SettingDef {
         key: "markers.auto_detect_structural",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_MARKERS__AUTO_DETECT_STRUCTURAL"),
-        hot: false, // read per analysis pass at the worker
+        hot: false, // analysis worker detector is fixed at boot
         section: SettingSection::Playback,
     },
     SettingDef {
         key: "enrichment.metadata_language",
         kind: SettingKind::String,
         env_var: Some("MARINER_ENRICHMENT__METADATA_LANGUAGE"),
-        hot: false, // providers constructed at startup
+        hot: false, // hot provider rebuild does not re-read metadata_language
         section: SettingSection::Playback,
     },
     SettingDef {
         key: "enrichment.probe_enabled",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_ENRICHMENT__PROBE_ENABLED"),
-        hot: false, // probe pool spawned conditionally
+        hot: false, // probe pool is spawned only when enabled at boot
         section: SettingSection::Enrichment,
     },
     SettingDef {
         key: "enrichment.max_concurrent",
         kind: SettingKind::Usize,
         env_var: Some("MARINER_ENRICHMENT__MAX_CONCURRENT"),
-        hot: false, // enrichment worker pool sized at startup
+        hot: false, // enrichment worker pool is sized at boot
         section: SettingSection::Enrichment,
     },
     SettingDef {
         key: "enrichment.per_item_timeout_seconds",
         kind: SettingKind::U64,
         env_var: Some("MARINER_ENRICHMENT__PER_ITEM_TIMEOUT_SECONDS"),
-        hot: false, // enrichment loop built at startup
+        hot: false, // timeout is captured when the enrichment loop starts
         section: SettingSection::Enrichment,
     },
     SettingDef {
         key: "enrichment.probe_max_concurrent",
         kind: SettingKind::Usize,
         env_var: Some("MARINER_ENRICHMENT__PROBE_MAX_CONCURRENT"),
-        hot: false, // probe pool spawned conditionally
+        hot: false, // probe pool is spawned only when enabled at boot
         section: SettingSection::Enrichment,
     },
     SettingDef {
         key: "enrichment.probe_timeout_seconds",
         kind: SettingKind::U64,
         env_var: Some("MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS"),
-        hot: false, // probe runner built at startup
+        hot: false, // probe runner timeout is captured at boot
         section: SettingSection::Enrichment,
     },
     SettingDef {
@@ -323,182 +327,189 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         key: "trickplay.hwaccel_time_budget_secs",
         kind: SettingKind::U64,
         env_var: Some("MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS"),
-        hot: false, // runner resolver built at startup; 0 disables the slowness guard
+        hot: false, // runner resolver is built at boot; 0 disables the slowness guard
         section: SettingSection::Playback,
     },
     SettingDef {
         key: "trickplay.hwaccel_recovery_grace_secs",
         kind: SettingKind::U64,
         env_var: Some("MARINER_TRICKPLAY__HWACCEL_RECOVERY_GRACE_SECS"),
-        hot: false, // runner resolved at startup; 0 disables auto-heal
+        hot: false, // runner resolver is built at boot; 0 disables auto-heal
         section: SettingSection::Playback,
     },
     SettingDef {
         key: "hardware.encoding.enabled",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_HARDWARE__ENCODING__ENABLED"),
-        hot: false, // HLS/transcode services resolved at startup
+        hot: false, // HLS and transcode encoders are probed and fixed at boot
         section: SettingSection::Hardware,
     },
     SettingDef {
         key: "hardware.encoding.device",
         kind: SettingKind::String,
         env_var: Some("MARINER_HARDWARE__ENCODING__DEVICE"),
-        hot: false, // accel mechanism resolved/probed at startup
+        hot: false, // accel mechanism is probed and fixed at boot
         section: SettingSection::Hardware,
     },
     SettingDef {
         key: "hardware.decoding.enabled",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_HARDWARE__DECODING__ENABLED"),
-        hot: false, // trickplay runner resolved at startup
+        hot: false, // trickplay decoder is probed and fixed at boot
         section: SettingSection::Hardware,
     },
     SettingDef {
         key: "hardware.decoding.device",
         kind: SettingKind::String,
         env_var: Some("MARINER_HARDWARE__DECODING__DEVICE"),
-        hot: false, // trickplay runner resolved at startup
+        hot: false, // trickplay decoder is probed and fixed at boot
         section: SettingSection::Hardware,
     },
     SettingDef {
         key: "hls.segment_ttl_seconds",
         kind: SettingKind::U64,
         env_var: Some("MARINER_HLS__SEGMENT_TTL_SECONDS"),
-        hot: false, // HLS service built at startup
+        hot: false, // HLS session service is constructed at boot
         section: SettingSection::Streaming,
     },
     SettingDef {
         key: "hls.pause_grace_seconds",
         kind: SettingKind::U64,
         env_var: Some("MARINER_HLS__PAUSE_GRACE_SECONDS"),
-        hot: false, // HLS service built at startup
+        hot: false, // HLS session service is constructed at boot
         section: SettingSection::Streaming,
     },
     SettingDef {
         key: "hls.teardown_grace_seconds",
         kind: SettingKind::U64,
         env_var: Some("MARINER_HLS__TEARDOWN_GRACE_SECONDS"),
-        hot: false, // HLS service built at startup
+        hot: false, // HLS session service is constructed at boot
         section: SettingSection::Streaming,
     },
     SettingDef {
         key: "hls.full_gpu_ladder",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_HLS__FULL_GPU_LADDER"),
-        hot: false, // HLS service built at startup
+        hot: false, // HLS session service is constructed at boot
         section: SettingSection::Streaming,
     },
     SettingDef {
         key: "hls.audio_passthrough_codecs",
         kind: SettingKind::StringList,
         env_var: Some("MARINER_HLS__AUDIO_PASSTHROUGH_CODECS"),
-        hot: false, // HLS service built at startup
+        hot: false, // HLS session service is constructed at boot
         section: SettingSection::Streaming,
     },
     SettingDef {
         key: "hls.output_video_codec",
         kind: SettingKind::String,
         env_var: Some("MARINER_HLS__OUTPUT_VIDEO_CODEC"),
-        hot: false, // HLS service built at startup
+        hot: false, // HLS session service is constructed at boot
         section: SettingSection::Streaming,
     },
     SettingDef {
         key: "hls.max_concurrent_sessions",
         kind: SettingKind::U32,
         env_var: Some("MARINER_HLS__MAX_CONCURRENT_SESSIONS"),
-        hot: false, // HLS service (and its semaphore) built at startup
+        hot: false, // HLS session semaphore is sized at boot
         section: SettingSection::Streaming,
     },
     SettingDef {
         key: "hls.max_sessions_per_user",
         kind: SettingKind::U32,
         env_var: Some("MARINER_HLS__MAX_SESSIONS_PER_USER"),
-        hot: false, // HLS service (and its semaphore) built at startup
+        hot: false, // HLS session semaphore is sized at boot
         section: SettingSection::Streaming,
     },
     SettingDef {
         key: "remux.max_concurrent",
         kind: SettingKind::Usize,
         env_var: Some("MARINER_REMUX__MAX_CONCURRENT"),
-        hot: false, // remux service (and its semaphore) built at startup
+        hot: false, // remux semaphore is sized at boot
         section: SettingSection::Streaming,
     },
     SettingDef {
         key: "remux.ttl_seconds",
         kind: SettingKind::U64,
         env_var: Some("MARINER_REMUX__TTL_SECONDS"),
-        hot: false, // remux cleanup cadence built at startup
+        hot: false, // remux cleanup cadence is fixed at boot
         section: SettingSection::Streaming,
     },
     SettingDef {
         key: "oidc.auto_provision",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_OIDC__AUTO_PROVISION"),
-        hot: false, // OIDC service built at startup
+        hot: false, // OIDC service is discovered at boot
         section: SettingSection::SignIn,
     },
     SettingDef {
         key: "providers.tmdb.enabled",
         kind: SettingKind::Bool,
         env_var: None,
-        hot: false, // providers constructed at startup
+        hot: true, // swaps the provider gateway without a restart
         section: SettingSection::Providers,
     },
     SettingDef {
         key: "providers.tmdb.key",
         kind: SettingKind::Secret,
         env_var: Some("MARINER_PROVIDERS__TMDB__KEY"),
-        hot: false, // providers constructed at startup
+        hot: true, // rebuilt + swapped after credential validation
         section: SettingSection::Providers,
     },
     SettingDef {
         key: "providers.tvdb.enabled",
         kind: SettingKind::Bool,
         env_var: None,
-        hot: false, // providers constructed at startup
+        hot: true, // swaps the provider gateway without a restart
         section: SettingSection::Providers,
     },
     SettingDef {
         key: "providers.tvdb.key",
         kind: SettingKind::Secret,
         env_var: Some("MARINER_PROVIDERS__TVDB__KEY"),
-        hot: false, // providers constructed at startup
+        hot: true, // rebuilt + swapped after credential validation
+        section: SettingSection::Providers,
+    },
+    SettingDef {
+        key: "providers.tvmaze.enabled",
+        kind: SettingKind::Bool,
+        env_var: None,
+        hot: true, // keyless provider rebuild + gateway swap
         section: SettingSection::Providers,
     },
     SettingDef {
         key: "subtitles.pre_extract",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_SUBTITLES__PRE_EXTRACT"),
-        hot: false, // subtitle service built at startup
+        hot: false, // subtitle pre-extract worker is wired at boot
         section: SettingSection::Subtitles,
     },
     SettingDef {
         key: "subtitles.opensubtitles.enabled",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_SUBTITLES__DOWNLOAD__ENABLED"),
-        hot: false, // provider gateway built at startup
+        hot: false, // subtitle gateway providers are built at boot
         section: SettingSection::Subtitles,
     },
     SettingDef {
         key: "subtitles.opensubtitles.api_key",
         kind: SettingKind::Secret,
         env_var: Some("MARINER_SUBTITLES__DOWNLOAD__API_KEY"),
-        hot: false, // provider gateway built at startup
+        hot: false, // subtitle gateway providers are built at boot
         section: SettingSection::Subtitles,
     },
     SettingDef {
         key: "subtitles.subdl.enabled",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_SUBTITLES__DOWNLOAD__SUBDL__ENABLED"),
-        hot: false, // provider gateway built at startup
+        hot: false, // subtitle gateway providers are built at boot
         section: SettingSection::Subtitles,
     },
     SettingDef {
         key: "subtitles.subdl.api_key",
         kind: SettingKind::Secret,
         env_var: Some("MARINER_SUBTITLES__DOWNLOAD__SUBDL__API_KEY"),
-        hot: false, // provider gateway built at startup
+        hot: false, // subtitle gateway providers are built at boot
         section: SettingSection::Subtitles,
     },
     SettingDef {
@@ -582,6 +593,13 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
             let s = value.as_str().ok_or_else(|| err("expected a string"))?;
             if !s.is_empty() && s.chars().all(char::is_whitespace) {
                 return Err(err("must not be only whitespace"));
+            }
+            if matches!(def.key, "providers.tmdb.key" | "providers.tvdb.key")
+                && s.len() > MAX_PROVIDER_KEY_BYTES
+            {
+                return Err(err(&format!(
+                    "must be at most {MAX_PROVIDER_KEY_BYTES} bytes"
+                )));
             }
             Ok(())
         }

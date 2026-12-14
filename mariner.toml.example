@@ -7,13 +7,13 @@
 # 2. mariner.toml ← you are here
 # 3. MARINER_* env vars (double-underscore for nested keys)
 #
-# See crates/core/src/config.rs for the full env-var mapping table.
+# See crates/core/src/config/mod.rs for the full env-var mapping table.
 # =============================================================================
 
 # ── Top-level keys ──────────────────────────────────────────────────────────
 # WARNING: Top-level keys MUST appear before any [section] header in TOML.
 # If placed after a [section], they are silently parsed as belonging to that
-# section and are ignored by serde. This rule is validated in config.rs tests
+# section and are ignored by serde. This rule is validated in the config tests
 # (test_example_toml_structure).
 
 # One or more library root paths. Declared paths are registered as
@@ -34,11 +34,21 @@ log_level = "info"
 # field_enrichers: add fields like overview, ratings, tags. Always run, merge only.
 # artwork_fetchers: (future) download images for a known item.
 #
-# Keyless providers (always available, no config needed):
+# Keyless providers enabled by default (set enabled = false on an entry to skip it):
 # musicbrainz, itunes, wikipedia
 #
 # Keyed providers (auto-enable when key is set via env or TOML):
 # tmdb, tvdb
+#
+# Credential types:
+# - TMDb expects an API Read Access Token (v4 auth, sent as a Bearer token),
+#   not the legacy v3 api_key. Generate one in your TMDb account API settings.
+# - TVDb expects a v4 project-scoped API key. A subscriber PIN, if your TVDb
+#   project requires one, is not supported yet.
+#
+# Provider keys and enabled toggles are hot settings: changes are validated
+# before saving (a rejected key returns 422 and is not stored) and apply
+# without a restart.
 #
 # If a list is empty or the [providers] section is absent, built-in defaults apply:
 # Movie: TMDb -> TVDb (match) -> Wikipedia (field enricher)
@@ -46,6 +56,11 @@ log_level = "info"
 # Music: MusicBrainz -> iTunes (match) -> Wikipedia (field enricher)
 #
 # Per-provider API keys can be set via env var: MARINER_PROVIDERS__<NAME>__KEY
+
+# Optional keyless TV fallback, always tried last (never movies), off by
+# default. TVmaze data is CC BY-SA 4.0.
+[providers.tvmaze]
+enabled = false
 
 [providers.movie]
 match_providers = [{ name = "tmdb" }, { name = "tvdb" }]
@@ -62,7 +77,7 @@ field_enrichers = [{ name = "wikipedia" }]
 # Example with user API keys:
 # [providers.movie]
 # match_providers = [
-# { name = "tmdb", key = "eyJ..." },
+# { name = "tmdb", key = "your-tmdb-read-access-token" },
 # ]
 
 # ── [server] ────────────────────────────────────────────────────────────────

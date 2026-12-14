@@ -649,6 +649,12 @@ export const client = {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/settings", { ...init }),
     },
+    providers: {
+      validate: {
+        post: (provider: string, body: components["schemas"]["ValidateProviderCredentialRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/settings/providers/{provider}/validate", { params: { path: { provider } }, body, ...init }),
+      },
+    },
     update: {
       put: (key: string, body: components["schemas"]["UpdateSettingRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.PUT("/api/v1/settings/{key}", { params: { path: { key } }, body, ...init }),

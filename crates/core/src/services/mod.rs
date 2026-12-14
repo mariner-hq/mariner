@@ -22,7 +22,8 @@ pub use media::{
 };
 pub use ops::{
     activity_feed, backup, cache_cleaner, db_maintenance, duplicates, jobs, maintenance,
-    reconciliation, schedule, scheduler, session_diagnostics, settings, system, webhook,
+    provider_validation, reconciliation, schedule, scheduler, session_diagnostics, settings,
+    system, webhook,
 };
 pub use social::{party, share};
 pub use theme::{
@@ -54,8 +55,8 @@ pub use duplicates::{DuplicateService, ResolveDuplicates};
 pub use enrichment::{
     EnrichmentError, EnrichmentFailure, EnrichmentJobConfig, EnrichmentJobFilter,
     EnrichmentJobTarget, EnrichmentMode, EnrichmentPreviewRow, EnrichmentQueue, EnrichmentReport,
-    EnrichmentService, EnrichmentTargetKind, EnrichmentTask, EnrichmentWorkerPool, JOB_KIND,
-    MAX_BULK_TARGETS, MAX_PREVIEW_TARGETS, PendingEnrichmentPage,
+    EnrichmentService, EnrichmentTargetKind, EnrichmentTask, EnrichmentWorkerPool, GatewayHandle,
+    JOB_KIND, MAX_BULK_TARGETS, MAX_PREVIEW_TARGETS, PendingEnrichmentPage,
 };
 pub use error::ServiceError;
 pub use favorite::FavoriteService;
@@ -108,6 +109,11 @@ pub use probe_state::{
     ProbeStatusView, background_retry_due, effective_probe_status, on_demand_probe_allowed,
 };
 pub use profile::{PreferenceApplied, PreferenceValue, ProfileService};
+pub use provider_validation::{
+    CredentialCheck, CredentialDisposition, LiveProviderCredentialValidator, ProviderCredential,
+    ProviderCredentialState, ProviderCredentialStatus, ProviderCredentialValidator,
+    ProviderGatewayStatus,
+};
 pub use reconciliation::{
     DEFAULT_STALE_PARTIAL_GRACE, DatabaseReport, HlsSweepReport, MAX_REPORTED_ERRORS,
     MAX_SWEEP_ENTRIES, OrphanProcessReport, RemuxSweepReport, StartupReconciler, StartupReport,

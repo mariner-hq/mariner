@@ -20,6 +20,10 @@ export function useSettings() {
   return useQuery({
     queryKey: settingKeys.all,
     queryFn: async () => assertOk(await client.settings.list.get()),
+    // A provider config change rebuilds the gateway asynchronously; poll
+    // briefly until the snapshot reports the rebuild finished.
+    refetchInterval: (query) =>
+      query.state.data?.provider_gateway_pending === true ? 500 : false,
   });
 }
 

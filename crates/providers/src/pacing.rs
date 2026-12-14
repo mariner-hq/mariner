@@ -1,56 +1,106 @@
-//! Token-bucket rate limiting: a background task refills a
-//! [`tokio::sync::Semaphore`]'s permits at the configured rate.
+//! Lazy sliding-window rate limiting: at most `requests` calls in any
+//! `window`, with no background timers, plus the shared
+//! [`ProviderPacerRegistry`] that hands the same limiter to the gateway and a
+//! provider's own fan-out.
 
-use std::sync::Arc;
-use tokio::sync::Semaphore;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::time::Instant;
 
 use crate::traits::RateLimit;
 
-/// A token-bucket rate limiter that enforces a per-provider request rate.
-/// Callers wait for a permit with [`acquire`](RateLimiter::acquire).
+/// A lazy sliding-window rate limiter that enforces a per-provider request rate.
+/// Callers wait for a slot with [`acquire`](RateLimiter::acquire).
 pub struct RateLimiter {
-    semaphore: Arc<Semaphore>,
-    max_permits: usize,
+    requests: usize,
+    window: Duration,
+    /// Admitted call times inside the window, oldest first.
+    admitted: Mutex<VecDeque<Instant>>,
 }
 
 impl RateLimiter {
-    /// The background refill task runs for the lifetime of the limiter.
     pub fn new(limit: &RateLimit) -> Self {
-        let max_permits = limit.requests as usize;
-        let semaphore = Arc::new(Semaphore::new(max_permits));
-        let sem = semaphore.clone();
-        let refill_interval = limit
-            .window
-            .checked_div(max_permits as u32)
-            .unwrap_or(limit.window);
-
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(refill_interval).await;
-                if sem.available_permits() < max_permits {
-                    sem.add_permits(1);
-                }
-            }
-        });
-
         Self {
-            semaphore,
-            max_permits,
+            requests: limit.requests as usize,
+            window: limit.window,
+            admitted: Mutex::new(VecDeque::new()),
         }
     }
 
-    /// Wait until a permit is available, then consume it.
+    /// Wait until a slot is available in the sliding window, then consume it.
     pub async fn acquire(&self) {
-        // The semaphore is owned by this limiter and never closed, so an error
-        // means the refill task is gone: skip pacing rather than block forever.
-        if let Ok(permit) = self.semaphore.acquire().await {
-            permit.forget();
+        if self.requests == 0 {
+            return;
+        }
+        loop {
+            let wait = {
+                let mut admitted = self
+                    .admitted
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let now = Instant::now();
+                while admitted
+                    .front()
+                    .is_some_and(|oldest| now.duration_since(*oldest) >= self.window)
+                {
+                    admitted.pop_front();
+                }
+                if admitted.len() < self.requests {
+                    admitted.push_back(now);
+                    return;
+                }
+                let oldest = admitted.front().copied().unwrap_or(now);
+                (oldest + self.window)
+                    .checked_duration_since(now)
+                    .unwrap_or(Duration::ZERO)
+            };
+            tokio::time::sleep(wait).await;
         }
     }
 
-    /// Return the maximum number of permits (requests per window).
+    /// Return the maximum number of requests per window.
     pub fn max_permits(&self) -> usize {
-        self.max_permits
+        self.requests
+    }
+}
+
+/// One shared [`RateLimiter`] per provider name, seeded by that provider's
+/// [`RateLimit`] declaration.
+///
+/// The gateway and any provider-owned fan-out look up the same name here, so
+/// they share one bucket instead of each pacing independently.
+#[derive(Clone, Default)]
+pub struct ProviderPacerRegistry {
+    pacers: Arc<Mutex<HashMap<&'static str, Arc<RateLimiter>>>>,
+}
+
+impl ProviderPacerRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Return the shared limiter for `name`, creating it from `limit` on first
+    /// registration. Later calls for the same name reuse the existing bucket.
+    pub fn register(&self, name: &'static str, limit: &RateLimit) -> Arc<RateLimiter> {
+        let mut guard = self
+            .pacers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .entry(name)
+            .or_insert_with(|| Arc::new(RateLimiter::new(limit)))
+            .clone()
+    }
+
+    /// Look up the shared limiter for `name` without creating one.
+    pub fn get(&self, name: &str) -> Option<Arc<RateLimiter>> {
+        self.pacers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(name)
+            .cloned()
     }
 }
 
@@ -103,5 +153,73 @@ mod tests {
         };
         let limiter = RateLimiter::new(&limit);
         assert_eq!(limiter.max_permits(), 0);
+    }
+
+    #[tokio::test]
+    async fn rate_limiter_enforces_sliding_window_without_bursts() {
+        let limit = RateLimit {
+            requests: 2,
+            window: Duration::from_millis(80),
+            source: "test",
+        };
+        let limiter = RateLimiter::new(&limit);
+        let start = tokio::time::Instant::now();
+        limiter.acquire().await;
+        limiter.acquire().await;
+        limiter.acquire().await;
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(80),
+            "third call must wait out the first window, got {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rate_limiter_does_not_double_burst_across_window_boundary() {
+        let limit = RateLimit {
+            requests: 1,
+            window: Duration::from_millis(80),
+            source: "test",
+        };
+        let limiter = RateLimiter::new(&limit);
+        limiter.acquire().await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let start = tokio::time::Instant::now();
+        limiter.acquire().await;
+        assert!(
+            start.elapsed() >= Duration::from_millis(10),
+            "second call must wait for the first call to leave the window"
+        );
+    }
+
+    #[tokio::test]
+    async fn rate_limiter_zero_requests_never_blocks() {
+        let limit = RateLimit {
+            requests: 0,
+            window: Duration::from_secs(1),
+            source: "test",
+        };
+        let limiter = RateLimiter::new(&limit);
+        tokio::time::timeout(Duration::from_millis(50), limiter.acquire())
+            .await
+            .expect("zero requests disables pacing");
+    }
+
+    #[tokio::test]
+    async fn registry_reuses_the_same_limiter_per_provider_name() {
+        let registry = ProviderPacerRegistry::new();
+        let limit = RateLimit {
+            requests: 2,
+            window: Duration::from_secs(1),
+            source: "test",
+        };
+        let first = registry.register("tmdb", &limit);
+        let second = registry.register("tmdb", &limit);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(Arc::ptr_eq(
+            &first,
+            &registry.get("tmdb").expect("registered limiter")
+        ));
+        assert!(registry.get("missing").is_none());
     }
 }

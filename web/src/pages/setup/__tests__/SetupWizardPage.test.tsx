@@ -34,6 +34,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 import { SetupWizardPage } from "../SetupWizardPage";
 import { renderWithProvider } from "@/test/render-page";
 import { strings } from "@/lib/strings";
+import { SETUP_COMPLETION_KEY } from "@/lib/onboarding";
 import { apiOk } from "@/test/api";
 
 const mocks = createClientMocks(clientRef.current!);
@@ -52,6 +53,18 @@ beforeEach(async () => {
   mocks("libraries.detect_folders.get").mockReset();
   mocks("libraries.scan.post").mockReset();
   mocks("libraries.scan.cancel.post").mockReset();
+  mocks("settings.update.put").mockReset();
+  mocks("settings.list.get").mockReset();
+  mocks("settings.list.get").mockResolvedValue(
+    apiOk({ editable: [], read_only: [] }),
+  );
+  mocks("settings.providers.validate.post").mockReset();
+  mocks("me.preferences.get").mockReset();
+  mocks("me.preferences.get").mockResolvedValue(apiOk({ preferences: [] }));
+  mocks("me.preferences.update.put").mockReset();
+  mocks("me.preferences.update.put").mockResolvedValue(
+    apiOk({ key: SETUP_COMPLETION_KEY, value: true, source: "profile", applied: true }),
+  );
   navigateMock.mockReset();
 
   // A fresh server: the first-run gate only opens while no libraries exist.
@@ -67,8 +80,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function goToFolders() {
+async function goToProviders() {
   fireEvent.click(await screen.findByRole("button", { name: strings.setup.getStarted }));
+  await screen.findByRole("heading", { name: strings.setup.providers.title });
+}
+
+async function goToFolders() {
+  await goToProviders();
+  fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
+  await screen.findByRole("heading", { name: strings.setup.addFolders });
 }
 
 async function goToScan() {
@@ -84,11 +104,20 @@ function emitScan(name: string, payload: Record<string, unknown>): void {
 }
 
 describe("SetupWizardPage", () => {
-  it("renders the first-run setup wizard with its welcome step", async () => {
+  it("renders the first-run setup wizard with its welcome step and four-step progress", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
     view = renderWithProvider(<SetupWizardPage />);
     expect(await screen.findByRole("heading", { name: strings.setup.getStarted })).toBeInTheDocument();
     expect(screen.getByText(strings.setup.brand)).toBeInTheDocument();
+    expect(screen.getByText(strings.setup.step(1, 4))).toBeInTheDocument();
+  });
+
+  it("advances from welcome to the providers step", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+    expect(screen.getByText(strings.setup.step(2, 4))).toBeInTheDocument();
+    expect(screen.getByText(strings.setup.providers.tmdbCredentialType)).toBeInTheDocument();
   });
 
   it("lets a sessionless visitor through (register → wizard hop)", async () => {
@@ -100,13 +129,170 @@ describe("SetupWizardPage", () => {
     expect(await screen.findByRole("heading", { name: strings.setup.getStarted })).toBeInTheDocument();
   });
 
-  it("skips the wizard and goes home (P15.1)", async () => {
+  it("skips the wizard, marks setup complete, and goes home (P15.1)", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
 
     view = renderWithProvider(<SetupWizardPage />);
     fireEvent.click(await screen.findByRole("button", { name: strings.setup.skipForNow }));
 
-    expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
+    await waitFor(() =>
+      expect(mocks("me.preferences.update.put")).toHaveBeenCalledWith(SETUP_COMPLETION_KEY, {
+        value: true,
+      }),
+    );
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
+  });
+
+  it("advances from the providers step to folders when skipped", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.skipForNow }));
+
+    expect(await screen.findByRole("heading", { name: strings.setup.addFolders })).toBeInTheDocument();
+    expect(screen.getByText(strings.setup.step(3, 4))).toBeInTheDocument();
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("tests and saves a TMDb key from the providers step", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    mocks("settings.providers.validate.post").mockResolvedValue(apiOk({ status: "valid" }));
+    mocks("settings.update.put").mockResolvedValue(
+      apiOk({ key: "providers.tmdb.key", value: null, source: "db", restart_required: false, applied: true }),
+    );
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+    const input = screen.getByLabelText(strings.setup.providers.tmdbKeyLabel);
+    fireEvent.change(input, { target: { value: "tmdb-token" } });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: strings.providers.testKeyFor(strings.setup.providers.tmdbKeyLabel),
+      }),
+    );
+
+    await waitFor(() =>
+      expect(mocks("settings.providers.validate.post")).toHaveBeenCalledWith("tmdb", { key: "tmdb-token" }),
+    );
+    expect(await screen.findByText(strings.providers.valid)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
+    await waitFor(() =>
+      expect(mocks("settings.update.put")).toHaveBeenCalledWith("providers.tmdb.key", { value: "tmdb-token" }),
+    );
+    expect(await screen.findByRole("heading", { name: strings.setup.addFolders })).toBeInTheDocument();
+  });
+
+  it("keeps the providers step open when a saved key is rejected", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    mocks("settings.update.put").mockResolvedValue({
+      data: undefined,
+      error: { code: "invalid_credentials", message: "TMDb authentication failed" },
+      response: new Response(),
+    });
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+    fireEvent.change(screen.getByLabelText(strings.setup.providers.tmdbKeyLabel), {
+      target: { value: "bad-token" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
+
+    expect(
+      await screen.findByText(strings.setup.providers.saveFailed("TMDb authentication failed")),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: strings.setup.providers.title })).toBeInTheDocument();
+  });
+
+  it("persists the TVmaze opt-in toggle from the providers step", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    mocks("settings.update.put").mockResolvedValue(
+      apiOk({ key: "providers.tvmaze.enabled", value: true, source: "db", restart_required: false, applied: true }),
+    );
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+    const toggle = screen.getByRole("switch", { name: strings.setup.providers.tvmazeToggle });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+
+    await waitFor(() =>
+      expect(mocks("settings.update.put")).toHaveBeenCalledWith("providers.tvmaze.enabled", { value: true }),
+    );
+    await waitFor(() => expect(toggle).toBeChecked());
+  });
+
+  it("seeds the TVmaze toggle from the server settings snapshot", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    mocks("settings.list.get").mockResolvedValue(
+      apiOk({
+        editable: [
+          {
+            key: "providers.tvmaze.enabled",
+            value: true,
+            source: "db",
+            restart_required: false,
+            kind: "bool",
+            is_set: true,
+            section: "providers",
+          },
+        ],
+        read_only: [],
+      }),
+    );
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+    const toggle = screen.getByRole("switch", { name: strings.setup.providers.tvmazeToggle });
+    await waitFor(() => expect(toggle).toBeChecked());
+  });
+
+  it("blocks continue and skip while the TVmaze toggle is saving", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
+    let resolveSave: ((value: unknown) => void) | undefined;
+    const pending = new Promise((resolve) => {
+      resolveSave = resolve;
+    });
+    mocks("settings.update.put").mockReturnValueOnce(pending);
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToProviders();
+    const toggle = screen.getByRole("switch", { name: strings.setup.providers.tvmazeToggle });
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(mocks("settings.update.put")).toHaveBeenCalledWith("providers.tvmaze.enabled", { value: true }),
+    );
+    expect(screen.getByRole("button", { name: strings.setup.providers.saving })).toBeDisabled();
+    expect(screen.getByRole("button", { name: strings.setup.skipForNow })).toBeDisabled();
+
+    await act(async () => {
+      resolveSave?.(
+        apiOk({ key: "providers.tvmaze.enabled", value: true, source: "db", restart_required: false, applied: true }),
+      );
+      await pending;
+    });
+  });
+
+  it("redirects a completed admin away from the wizard to the admin dashboard", async () => {
+    mocks("me.preferences.get").mockResolvedValue(
+      apiOk({
+        preferences: [
+          {
+            key: SETUP_COMPLETION_KEY,
+            value: true,
+            source: "profile",
+            kind: "bool",
+            section: "onboarding",
+            hidden: true,
+          },
+        ],
+      }),
+    );
+
+    view = renderWithProvider(<SetupWizardPage />);
+
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin/libraries" }));
   });
 
   it("redirects home when libraries already exist — first run is over", async () => {

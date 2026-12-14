@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use crate::error::ProviderError;
 use crate::http_client::{HttpClient, build_http_client};
-use crate::pacing::RateLimiter;
+use crate::pacing::{ProviderPacerRegistry, RateLimiter};
 use crate::traits::{MatchProvider, RateLimit};
 use crate::types::{
     ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderCrewMember,
@@ -379,8 +379,10 @@ struct TmdbErrorResponse {
 ///
 /// ```rust,ignore
 /// use mariner_providers::tmdb::TmdbProvider;
+/// use mariner_providers::ProviderPacerRegistry;
 ///
-/// let provider = TmdbProvider::new("your_access_token".into());
+/// let pacers = ProviderPacerRegistry::new();
+/// let provider = TmdbProvider::new("your_access_token".into(), None, &pacers);
 /// ```
 pub struct TmdbProvider {
     client: HttpClient,
@@ -395,9 +397,8 @@ pub struct TmdbProvider {
     /// shared cast would otherwise be re-fetched for every item. Successes
     /// only, so a failed fetch is retried next time.
     person_ids_cache: std::sync::Mutex<std::collections::HashMap<i64, Vec<ProviderRemoteId>>>,
-    /// Paces the `person/{id}` harvest fan-out: the gateway only paces search +
-    /// details, so N workers × `FANOUT` unpaced calls would burst past TMDb's
-    /// ~40 req/s soft ceiling into 429s.
+    /// Shared with the gateway through [`ProviderPacerRegistry`] so the
+    /// `person/{id}` harvest fan-out and gateway requests draw from one bucket.
     pacer: std::sync::Arc<RateLimiter>,
 }
 
@@ -462,9 +463,8 @@ fn trailer_from_video(vid: &TmdbVideo) -> Option<ProviderTrailer> {
 }
 
 impl TmdbProvider {
-    /// TMDb's documented rate limit — shared by the gateway-facing
-    /// [`rate_limit`](Self::rate_limit) and the person-harvest pacer so the two
-    /// can never drift apart.
+    /// TMDb's documented rate limit - used by [`rate_limit`](Self::rate_limit)
+    /// and the shared pacer registration so the two can never drift apart.
     fn rate_limit_config() -> RateLimit {
         RateLimit {
             requests: 40,
@@ -481,7 +481,11 @@ impl TmdbProvider {
     ///
     /// Returns [`ProviderError::ProviderFailure`] if the HTTP client cannot be
     /// initialised.
-    pub fn new(access_token: String, language: Option<String>) -> Result<Self, ProviderError> {
+    pub fn new(
+        access_token: String,
+        language: Option<String>,
+        pacers: &ProviderPacerRegistry,
+    ) -> Result<Self, ProviderError> {
         let client = build_http_client()?;
         Ok(Self {
             client,
@@ -489,19 +493,24 @@ impl TmdbProvider {
             base_url: TMDB_API_BASE.to_string(),
             language: language.unwrap_or_else(|| "en-US".to_string()),
             person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
-            pacer: std::sync::Arc::new(RateLimiter::new(&Self::rate_limit_config())),
+            pacer: pacers.register("tmdb", &Self::rate_limit_config()),
         })
     }
 
     /// Create a provider with a custom HTTP client (own pool, timeouts, TLS).
-    pub fn with_client(access_token: String, client: HttpClient, language: Option<String>) -> Self {
+    pub fn with_client(
+        access_token: String,
+        client: HttpClient,
+        language: Option<String>,
+        pacers: &ProviderPacerRegistry,
+    ) -> Self {
         Self {
             client,
             access_token,
             base_url: TMDB_API_BASE.to_string(),
             language: language.unwrap_or_else(|| "en-US".to_string()),
             person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
-            pacer: std::sync::Arc::new(RateLimiter::new(&Self::rate_limit_config())),
+            pacer: pacers.register("tmdb", &Self::rate_limit_config()),
         }
     }
 
@@ -509,14 +518,14 @@ impl TmdbProvider {
     /// include the mock URI *plus* `/3` so `api_url("search/movie")` produces
     /// e.g. `http://127.0.0.1:12345/3/search/movie`.
     #[cfg(test)]
-    pub fn with_mock_base(config: MockBaseConfig) -> Self {
+    pub fn with_mock_base(config: MockBaseConfig, pacers: &ProviderPacerRegistry) -> Self {
         Self {
             client: config.client,
             access_token: config.access_token,
             base_url: config.base_url,
             language: config.language,
             person_ids_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
-            pacer: std::sync::Arc::new(RateLimiter::new(&Self::rate_limit_config())),
+            pacer: pacers.register("tmdb", &Self::rate_limit_config()),
         }
     }
 
@@ -735,9 +744,8 @@ impl TmdbProvider {
                 .map(|id| {
                     let lang = lang.clone();
                     async move {
-                        // The gateway's pacer only covers search + details, so
-                        // N workers × FANOUT would burst past TMDb's soft
-                        // ceiling into 429s without this limiter.
+                        // Shared with the gateway, so search, details and the
+                        // person harvest all draw from one 40 req/s bucket.
                         self.pacer.acquire().await;
                         let detail = self
                             .get_json::<TmdbPersonDetail>(
@@ -1533,13 +1541,40 @@ mod tests {
         let server = MockServer::start().await;
         let client = crate::http_client::build_test_http_client();
         let base = format!("{}/3", server.uri());
-        let provider = TmdbProvider::with_mock_base(MockBaseConfig {
-            access_token: "test-token".into(),
-            client,
-            base_url: base,
-            language: "en-US".into(),
-        });
+        let pacers = ProviderPacerRegistry::new();
+        let provider = TmdbProvider::with_mock_base(
+            MockBaseConfig {
+                access_token: "test-token".into(),
+                client,
+                base_url: base,
+                language: "en-US".into(),
+            },
+            &pacers,
+        );
         (server, provider)
+    }
+
+    #[tokio::test]
+    async fn tmdb_shares_registry_pacer_with_gateway() {
+        let pacers = ProviderPacerRegistry::new();
+        let provider = TmdbProvider::with_mock_base(
+            MockBaseConfig {
+                access_token: "test-token".into(),
+                client: crate::http_client::build_test_http_client(),
+                base_url: "http://127.0.0.1:1/3".into(),
+                language: "en-US".into(),
+            },
+            &pacers,
+        );
+        let provider_pacer = provider.pacer.clone();
+        let gateway = crate::Gateway::new()
+            .with_pacer_registry(pacers)
+            .with_match_providers(LibraryType::Movie, vec![std::sync::Arc::new(provider)]);
+        let gateway_pacer = gateway.pacer_for("tmdb").expect("gateway pacer registered");
+        assert!(
+            std::sync::Arc::ptr_eq(&provider_pacer, &gateway_pacer),
+            "gateway and TMDb person harvest must share one limiter"
+        );
     }
 
     #[tokio::test]

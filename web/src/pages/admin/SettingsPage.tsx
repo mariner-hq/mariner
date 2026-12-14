@@ -13,6 +13,7 @@ import { EndSessionsButton } from "@/pages/admin/settings/EndSessionsButton";
 import { OidcPanel } from "@/pages/admin/settings/OidcPanel";
 import { ServerDetails } from "@/pages/admin/settings/ServerDetails";
 import { SettingsModeToggle } from "@/pages/admin/settings/SettingsModeToggle";
+import { ProviderGatewayBanner } from "@/features/providers/components/ProviderGatewayBanner";
 import { settingLabel } from "@/pages/admin/settings/settings-labels";
 import { SettingsCard } from "@/pages/admin/settings/SettingsCard";
 import { parseHardwareDevices, type HardwareDevice } from "@/pages/admin/settings/hardware-devices";
@@ -91,6 +92,7 @@ const ENRICHMENT_CARD_KEYS = [
   "providers.tmdb.key",
   "providers.tvdb.enabled",
   "providers.tvdb.key",
+  "providers.tvmaze.enabled",
 ];
 const EVENTS_CARD_KEYS = ["activity_feed.retention_days", "activity_feed.max_rows"];
 const SUBTITLES_CARD_KEYS = [
@@ -171,6 +173,8 @@ export function SettingsPage() {
 
   const editable = data?.editable ?? NO_EDITABLE;
   const readOnly = data?.read_only ?? NO_READ_ONLY;
+  const gatewayPending = data?.provider_gateway_pending === true;
+  const gatewayError = data?.provider_gateway_error ?? null;
 
   // The detected acceleration devices drive the Hardware card's driver dropdowns.
   const devicesEntry = readOnly.find((entry) => entry.key === "hardware.devices");
@@ -197,6 +201,7 @@ export function SettingsPage() {
         />
       ) : (
         <div className="space-y-6">
+          <ProviderGatewayBanner pending={gatewayPending} error={gatewayError} />
           <div className="max-w-md">
             <Input
               aria-label={strings.settings.searchPlaceholder}

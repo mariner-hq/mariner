@@ -5,6 +5,7 @@ import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { useSettings } from "@/hooks/use-settings";
 import { strings } from "@/lib/strings";
 import { SettingsModeToggle } from "@/pages/admin/settings/SettingsModeToggle";
+import { ProviderGatewayBanner } from "@/features/providers/components/ProviderGatewayBanner";
 import { SimpleSettingsSection } from "@/pages/admin/settings/SimpleSettingsSection";
 import { SIMPLE_SECTIONS } from "@/pages/admin/settings/simple-settings";
 import type { components } from "@/types/api";
@@ -19,6 +20,8 @@ const NO_EDITABLE: SettingValueResponse[] = [];
 export function SettingsSimplePage() {
   const { data, isPending, isError, refetch } = useSettings();
   const editable = data?.editable ?? NO_EDITABLE;
+  const gatewayPending = data?.provider_gateway_pending === true;
+  const gatewayError = data?.provider_gateway_error ?? null;
 
   return (
     <AdminPageLayout
@@ -39,6 +42,7 @@ export function SettingsSimplePage() {
         />
       ) : (
         <div className="space-y-6">
+          <ProviderGatewayBanner pending={gatewayPending} error={gatewayError} />
           {SIMPLE_SECTIONS.map((section) => {
             // A section whose keys are all missing from the snapshot renders nothing.
             const present = section.settings.filter((def) =>

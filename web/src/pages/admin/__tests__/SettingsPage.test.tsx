@@ -30,6 +30,7 @@ const mocks = createClientMocks(clientRef.current!);
 
 const listGetMock = mocks("settings.list.get");
 const updatePutMock = mocks("settings.update.put");
+const validatePostMock = mocks("settings.providers.validate.post");
 const deleteMock = mocks("settings.deleteById.delete");
 const revokeAllMock = mocks("sessions.list.delete");
 
@@ -65,6 +66,11 @@ const SETTINGS: SettingsResponse = {
     { key: "enrichment.metadata_language", value: "en-US", source: "default", restart_required: true, kind: "string", is_set: true, section: "enrichment" },
     { key: "enrichment.probe_enabled", value: true, source: "default", restart_required: true, kind: "bool", is_set: true, section: "enrichment" },
     { key: "enrichment.max_concurrent", value: 1, source: "default", restart_required: true, kind: "usize", is_set: true, section: "enrichment" },
+    { key: "providers.tmdb.enabled", value: true, source: "default", restart_required: false, kind: "bool", is_set: true, section: "providers" },
+    { key: "providers.tmdb.key", value: null, source: "default", restart_required: false, kind: "secret", is_set: false, section: "providers" },
+    { key: "providers.tvdb.enabled", value: true, source: "default", restart_required: false, kind: "bool", is_set: true, section: "providers" },
+    { key: "providers.tvdb.key", value: null, source: "default", restart_required: false, kind: "secret", is_set: false, section: "providers" },
+    { key: "providers.tvmaze.enabled", value: false, source: "default", restart_required: false, kind: "bool", is_set: true, section: "providers" },
     { key: "hardware.encoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", is_set: true, section: "hardware" },
     { key: "hardware.encoding.device", value: "nvenc:0", source: "file", restart_required: true, kind: "string", is_set: true, section: "hardware" },
     { key: "hardware.decoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", is_set: true, section: "hardware" },
@@ -89,6 +95,7 @@ const SETTINGS: SettingsResponse = {
       ],
     },
   ],
+  provider_gateway_pending: false,
 };
 
 function renderSettings() {
@@ -111,6 +118,7 @@ function serverCard() {
 beforeEach(() => {
   listGetMock.mockReset();
   updatePutMock.mockReset();
+  validatePostMock.mockReset();
   deleteMock.mockReset();
   revokeAllMock.mockReset();
 });
@@ -162,6 +170,7 @@ describe("SettingsPage", () => {
     expect(screen.getByLabelText(strings.settings.settings.hlsTtl)).toBeInTheDocument();
     expect(screen.getByLabelText(strings.settings.settings.hlsMaxConcurrentSessions)).toBeInTheDocument();
     expect(screen.getByLabelText(strings.settings.settings.enrichmentMaxConcurrent)).toBeInTheDocument();
+    expect(screen.getByLabelText(strings.settings.settings.providerTvmaze)).not.toBeChecked();
   });
 
   it("shows field descriptions in a tooltip next to the label, not under the field", async () => {
@@ -173,10 +182,11 @@ describe("SettingsPage", () => {
     // The hint copy is hidden until the label's explainer icon is hovered.
     expect(within(sessionCard).queryByText(hint)).not.toBeInTheDocument();
 
-    const label = within(sessionCard).getByText(strings.settings.settings.sessionExpiry);
-    const tooltipTarget = label.nextElementSibling;
-    expect(tooltipTarget).not.toBeNull();
-    fireEvent.mouseEnter(tooltipTarget!);
+    fireEvent.mouseEnter(
+      within(sessionCard).getByRole("button", {
+        name: `${strings.common.moreInfo}: ${strings.settings.settings.sessionExpiry}`,
+      }),
+    );
     expect(await within(sessionCard).findByText(hint)).toBeInTheDocument();
   });
 
@@ -351,6 +361,164 @@ describe("SettingsPage", () => {
     expect(saveButton).toBeDisabled();
     fireEvent.change(input, { target: { value: "24" } });
     expect(saveButton).toBeEnabled();
+  });
+
+  it("tests TMDb and TVDb keys from the Enrichment card", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    validatePostMock.mockResolvedValue(apiOk({ status: "valid" }));
+    renderSettings();
+
+    const input = await screen.findByLabelText(strings.settings.settings.providerTmdbKey);
+    fireEvent.change(input, { target: { value: "tmdb-token" } });
+    const card = screen.getByRole("region", { name: CARD_ENRICHMENT });
+    fireEvent.click(
+      within(card).getByRole("button", {
+        name: strings.providers.testKeyFor(strings.settings.settings.providerTmdbKey),
+      }),
+    );
+
+    await waitFor(() =>
+      expect(validatePostMock).toHaveBeenCalledWith("tmdb", { key: "tmdb-token" }),
+    );
+    expect(await screen.findByText(strings.providers.valid)).toBeInTheDocument();
+
+    const tvdbInput = within(card).getByLabelText(strings.settings.settings.providerTvdbKey);
+    fireEvent.change(tvdbInput, { target: { value: "tvdb-token" } });
+    fireEvent.click(
+      within(card).getByRole("button", {
+        name: strings.providers.testKeyFor(strings.settings.settings.providerTvdbKey),
+      }),
+    );
+    await waitFor(() =>
+      expect(validatePostMock).toHaveBeenCalledWith("tvdb", { key: "tvdb-token" }),
+    );
+  });
+
+  it("shows stored rejected and unverified provider dispositions", async () => {
+    listGetMock.mockResolvedValue(
+      apiOk({
+        ...SETTINGS,
+        editable: SETTINGS.editable.map((setting) => {
+          if (setting.key === "providers.tmdb.key") {
+            return { ...setting, is_set: true, credential_status: "rejected" as const };
+          }
+          if (setting.key === "providers.tvdb.key") {
+            return { ...setting, is_set: true, credential_status: "unverified" as const };
+          }
+          return setting;
+        }),
+      }),
+    );
+    renderSettings();
+
+    const card = await screen.findByRole("region", { name: CARD_ENRICHMENT });
+    expect(await within(card).findByText(strings.providers.storedRejected)).toBeInTheDocument();
+    expect(within(card).getByText(strings.providers.storedUnverified)).toBeInTheDocument();
+    expect(
+      within(card).getByLabelText(strings.settings.settings.providerTmdbKey),
+    ).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("surfaces provider gateway rebuild progress and failures", async () => {
+    listGetMock.mockResolvedValue(
+      apiOk({
+        ...SETTINGS,
+        provider_gateway_pending: true,
+        provider_gateway_error:
+          "Provider configuration for tmdb was rejected; the previous provider gateway remains active.",
+      }),
+    );
+    renderSettings();
+
+    expect(
+      await screen.findByText(strings.settings.providerGatewayPending),
+    ).toHaveAttribute("role", "status");
+    expect(
+      screen.getByText(/Provider configuration for tmdb was rejected/),
+    ).toHaveAttribute("role", "alert");
+  });
+
+  it("shows invalid and unverified key check results in the Enrichment card", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    validatePostMock
+      .mockResolvedValueOnce({
+        data: undefined,
+        error: { code: "invalid_credentials", message: "TMDb authentication failed" },
+        response: new Response(),
+      })
+      .mockResolvedValueOnce(apiOk({ status: "unverified" }));
+    renderSettings();
+
+    const input = await screen.findByLabelText(strings.settings.settings.providerTmdbKey);
+    fireEvent.change(input, { target: { value: "bad-token" } });
+    const card = screen.getByRole("region", { name: CARD_ENRICHMENT });
+    fireEvent.click(
+      within(card).getByRole("button", {
+        name: strings.providers.testKeyFor(strings.settings.settings.providerTmdbKey),
+      }),
+    );
+    expect(
+      await screen.findByText(strings.providers.invalid("TMDb authentication failed")),
+    ).toBeInTheDocument();
+
+    const tvdbInput = within(card).getByLabelText(strings.settings.settings.providerTvdbKey);
+    fireEvent.change(tvdbInput, { target: { value: "tvdb-token" } });
+    fireEvent.click(
+      within(card).getByRole("button", {
+        name: strings.providers.testKeyFor(strings.settings.settings.providerTvdbKey),
+      }),
+    );
+    expect(await screen.findByText(strings.providers.unverified)).toBeInTheDocument();
+  });
+
+  it("toggles the TVmaze opt-in from the Enrichment card", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    updatePutMock.mockResolvedValue(
+      apiOk({ key: "providers.tvmaze.enabled", value: true, source: "db", restart_required: false, applied: true }),
+    );
+    renderSettings();
+
+    const card = await screen.findByRole("region", { name: CARD_ENRICHMENT });
+    const toggle = within(card).getByRole("switch", { name: strings.settings.settings.providerTvmaze });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    fireEvent.click(within(card).getByRole("button", { name: strings.settings.save }));
+
+    await waitFor(() =>
+      expect(updatePutMock).toHaveBeenCalledWith("providers.tvmaze.enabled", { value: true }),
+    );
+  });
+
+  it("shows v4 TMDb and project-scoped TVDb credential hints", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    renderSettings();
+
+    const card = await screen.findByRole("region", { name: CARD_ENRICHMENT });
+    fireEvent.mouseEnter(
+      within(card).getByRole("button", {
+        name: `${strings.common.moreInfo}: ${strings.settings.settings.providerTmdbKey}`,
+      }),
+    );
+    const tmdbHint = await within(card).findByText(strings.settings.settings.providerTmdbKeyHint);
+    expect(tmdbHint).toBeInTheDocument();
+    expect(strings.settings.settings.providerTmdbKeyHint).toContain("v4");
+    expect(strings.settings.settings.providerTmdbKeyHint).not.toContain("v3");
+    fireEvent.mouseLeave(
+      within(card).getByRole("button", {
+        name: `${strings.common.moreInfo}: ${strings.settings.settings.providerTmdbKey}`,
+      }),
+    );
+
+    fireEvent.mouseEnter(
+      within(card).getByRole("button", {
+        name: `${strings.common.moreInfo}: ${strings.settings.settings.providerTvdbKey}`,
+      }),
+    );
+    expect(
+      await within(card).findByText(strings.settings.settings.providerTvdbKeyHint),
+    ).toBeInTheDocument();
+    expect(strings.settings.settings.providerTvdbKeyHint).toContain("project-scoped");
+    expect(strings.settings.settings.providerTvdbKeyHint).toContain("subscriber PIN");
   });
 
   it("renders the deferred bandwidth and power panels", async () => {

@@ -61,6 +61,7 @@ const REPORT: HealthReportResponse = {
     },
     shows: { count: 0, items: [] },
   },
+  unmatched: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   fallback: {
     items: { count: 0, items: [] },
     shows: { count: 0, items: [] },

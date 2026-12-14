@@ -132,6 +132,89 @@ async fn multi_key_sort_orders_by_primary_then_tiebreak() {
 }
 
 #[tokio::test]
+async fn unmatched_filters_both_branches_before_pagination() {
+    use crate::write_actor::{SqlValue, TableName, WritePriority};
+    let db = test_support::test_db().await;
+    let movies =
+        test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/movies").await;
+    let tv = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "/tv").await;
+    let movie = seed_movie(&db, &movies.id, "/movies/a.mkv", "A", None, None).await;
+    let matched = seed_movie(&db, &movies.id, "/movies/b.mkv", "B", None, None).await;
+    let show = test_support::seed_tv_show(&db.handle, &tv.id, "C", None).await;
+    let illustrated = test_support::seed_tv_show(&db.handle, &tv.id, "D", None).await;
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["provider"],
+            vec![SqlValue::text("fallback")],
+            vec!["media_item_id"],
+            vec![SqlValue::text(matched.to_string())],
+        )
+        .await
+        .unwrap();
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::TvShows,
+            vec!["backdrop_url"],
+            vec![SqlValue::text("/art.jpg")],
+            vec!["id"],
+            vec![SqlValue::text(illustrated.id.to_string())],
+        )
+        .await
+        .unwrap();
+
+    for (flag, expected, expected_count) in [
+        (
+            true,
+            vec![movie.to_string(), matched.to_string(), show.id.to_string()],
+            3,
+        ),
+        (false, vec![illustrated.id.to_string()], 1),
+    ] {
+        let mut query = BrowseQuery::new(BrowseScope::All, 0, 20);
+        query.filter = Some(FilterNode::clause(
+            FilterField::Unmatched,
+            FilterOperator::Eq,
+            FilterValue::Bool(flag),
+        ));
+        let params = BrowseParams {
+            query: &query,
+            restriction: None,
+            allowed: None,
+            viewer: None,
+            now: 0,
+        };
+        let rows = browse_matches(&db.pool, &params).await.unwrap();
+        assert_eq!(
+            count_browse_matches(&db.pool, &params).await.unwrap(),
+            expected_count
+        );
+        assert_eq!(
+            rows.iter().map(|row| row.id()).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    assert!(
+        validate_clause(
+            FilterField::Unmatched,
+            FilterOperator::Gte,
+            &FilterValue::Bool(true)
+        )
+        .is_err()
+    );
+    assert!(
+        validate_clause(
+            FilterField::Unmatched,
+            FilterOperator::Eq,
+            &FilterValue::Number(1)
+        )
+        .is_err()
+    );
+}
+
+#[tokio::test]
 async fn year_filter_excludes_out_of_range_items() {
     let db = test_support::test_db().await;
     let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
@@ -661,6 +744,80 @@ async fn title_override_rescues_providerless_item() {
     let matches = browse_matches(&db.pool, &params).await.expect("browse");
     assert_eq!(matches.len(), 1, "the title override makes it presentable");
     assert_eq!(matches[0].id(), hidden.id.to_string());
+}
+
+#[tokio::test]
+async fn filename_titled_providerless_show_is_visible_in_the_show_branch() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Shows", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(&db.handle, &lib.id, "Keyless Show", None).await;
+
+    let query = BrowseQuery::new(BrowseScope::Library(lib.id.clone()), 0, 20);
+    let params = BrowseParams {
+        query: &query,
+        restriction: None,
+        allowed: None,
+        viewer: None,
+        now: 0,
+    };
+    let matches = browse_matches(&db.pool, &params).await.expect("browse");
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].kind(), ResultKind::Show);
+    assert_eq!(matches[0].id(), show.id.to_string());
+}
+
+#[tokio::test]
+async fn empty_title_show_is_hidden() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Shows", LibraryType::Tv, "").await;
+    let _empty = test_support::seed_tv_show(&db.handle, &lib.id, "", None).await;
+    let _blank = test_support::seed_tv_show(&db.handle, &lib.id, "   ", None).await;
+
+    let query = BrowseQuery::new(BrowseScope::Library(lib.id.clone()), 0, 20);
+    let params = BrowseParams {
+        query: &query,
+        restriction: None,
+        allowed: None,
+        viewer: None,
+        now: 0,
+    };
+    let matches = browse_matches(&db.pool, &params).await.expect("browse");
+    assert!(matches.is_empty(), "an empty or blank show title is hidden");
+}
+
+#[tokio::test]
+async fn show_with_a_presentable_episode_is_visible() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Shows", LibraryType::Tv, "").await;
+    // The show row itself has no usable title, so only the episode branch can
+    // make it presentable.
+    let show = test_support::seed_tv_show(&db.handle, &lib.id, "", None).await;
+    let season = test_support::seed_tv_season(&db.handle, &show.id, 1).await;
+    let episode = test_support::seed_media_item_with(
+        &db.handle,
+        &lib.id,
+        "/tv/episode-title/s01e01.mkv",
+        test_support::SeedMediaItemOptions {
+            season_id: Some(season.id),
+            episode_number: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    give_metadata(&db, &episode.id, "Pilot").await;
+
+    let query = BrowseQuery::new(BrowseScope::Library(lib.id.clone()), 0, 20);
+    let params = BrowseParams {
+        query: &query,
+        restriction: None,
+        allowed: None,
+        viewer: None,
+        now: 0,
+    };
+    let matches = browse_matches(&db.pool, &params).await.expect("browse");
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].kind(), ResultKind::Show);
+    assert_eq!(matches[0].id(), show.id.to_string());
 }
 
 #[tokio::test]

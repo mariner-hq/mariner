@@ -354,7 +354,7 @@
           {
             "name": "bucket",
             "in": "query",
-            "description": "missing | needs_review | fallback",
+            "description": "missing | needs_review | fallback | unmatched",
             "required": false,
             "schema": {
               "type": "string"
@@ -9046,6 +9046,74 @@
         }
       }
     },
+    "/api/v1/settings/providers/{provider}/validate": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Test a provider credential without saving it. Admin only and rate-limited.\nValid credentials return 200 `valid`, a transient failure returns 200\n`unverified` (logged), and a rejected credential returns 422.",
+        "operationId": "validate_provider_credential",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "Keyed provider name: tmdb or tvdb",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateProviderCredentialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Credential check outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderCredentialValidationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "422": {
+            "description": "Unknown provider or rejected credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many credential checks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/{key}": {
       "put": {
         "tags": [
@@ -9092,7 +9160,17 @@
             "description": "Admin only"
           },
           "422": {
-            "description": "Unknown key or invalid value",
+            "description": "Unknown key, invalid value, or rejected provider credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many provider credential writes",
             "content": {
               "application/json": {
                 "schema": {
@@ -13044,6 +13122,15 @@
           }
         }
       },
+      "CredentialDispositionResponse": {
+        "type": "string",
+        "description": "Recorded validation outcome for the effective provider credential.",
+        "enum": [
+          "valid",
+          "unverified",
+          "rejected"
+        ]
+      },
       "CrewSummary": {
         "type": "object",
         "description": "Lightweight crew reference for embedding in item responses.",
@@ -13695,7 +13782,7 @@
               "string",
               "null"
             ],
-            "description": "`\"missing\"`, `\"needs_review\"` or `\"fallback\"`."
+            "description": "`\"missing\"`, `\"needs_review\"`, `\"fallback\"` or `\"unmatched\"`."
           },
           "kind": {
             "type": [
@@ -14086,6 +14173,7 @@
           "missing",
           "needs_review",
           "fallback",
+          "unmatched",
           "missing_metadata",
           "libraries"
         ],
@@ -14117,6 +14205,10 @@
           "summary": {
             "type": "string",
             "description": "\"ok\" when every bucket is empty, else \"attention\"."
+          },
+          "unmatched": {
+            "$ref": "#/components/schemas/BucketSplitResponse",
+            "description": "Presentable items and shows with no provider, poster or backdrop."
           }
         }
       },
@@ -16326,7 +16418,7 @@
         "properties": {
           "bucket": {
             "type": "string",
-            "description": "`\"missing\"` | `\"needs_review\"` | `\"fallback\"`."
+            "description": "`\"missing\"` | `\"needs_review\"` | `\"fallback\"` | `\"unmatched\"`."
           },
           "id": {
             "type": "string"
@@ -16649,6 +16741,18 @@
           "provider_id": {
             "type": "string",
             "description": "Provider-specific identifier returned by the search step."
+          }
+        }
+      },
+      "ProviderCredentialValidationResponse": {
+        "type": "object",
+        "description": "Live credential check outcome. `status` is `\"valid\"` or `\"unverified\"`;\na rejected credential is a 422 `invalid_credentials` error instead.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
           }
         }
       },
@@ -17476,6 +17580,17 @@
           "is_set"
         ],
         "properties": {
+          "credential_status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CredentialDispositionResponse",
+                "description": "For keyed-provider secrets: the recorded validation outcome of the\neffective key. Rejected keys stay stored but are omitted from the\nprovider gateway; unverified keys are active provisionally."
+              }
+            ]
+          },
           "is_set": {
             "type": "boolean",
             "description": "For `secret` settings: whether a non-empty value is currently set (so\nthe UI can show a \"•••• set\" affordance without revealing it)."
@@ -17507,7 +17622,8 @@
         "description": "The full settings snapshot.",
         "required": [
           "editable",
-          "read_only"
+          "read_only",
+          "provider_gateway_pending"
         ],
         "properties": {
           "editable": {
@@ -17515,6 +17631,17 @@
             "items": {
               "$ref": "#/components/schemas/SettingValueResponse"
             }
+          },
+          "provider_gateway_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Generic admin-facing error when the latest provider gateway rebuild was\nrejected and the previous gateway remains active."
+          },
+          "provider_gateway_pending": {
+            "type": "boolean",
+            "description": "True while a hot provider gateway rebuild triggered by a setting change\nis still running."
           },
           "read_only": {
             "type": "array",
@@ -19232,6 +19359,18 @@
           "total_watched_seconds": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ValidateProviderCredentialRequest": {
+        "type": "object",
+        "description": "Request body for `POST /api/v1/settings/providers/{provider}/validate`.\nNo `Debug`: carries a plaintext provider credential.",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
           }
         }
       },

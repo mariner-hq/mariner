@@ -77,8 +77,15 @@ function renderLibraryPage(initialPath = "/library") {
     },
     component: LibraryPage,
   });
+  const adminStubRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/admin/libraries",
+    component: () => <div>Admin dashboard stub</div>,
+  });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([libraryRoute])])]),
+    routeTree: rootRoute.addChildren([
+      authGuardRoute.addChildren([shellRoute.addChildren([libraryRoute, adminStubRoute])]),
+    ]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
     parseSearch,
     stringifySearch,
@@ -113,13 +120,14 @@ describe("LibraryPage", () => {
     expect(document.querySelectorAll(".animate-pulse").length).toBe(0);
   });
 
-  it("offers the setup action to an admin with no libraries", async () => {
+  it("offers the admin libraries action to an admin with no libraries", async () => {
     listGetMock.mockResolvedValue(apiOk([]));
 
-    renderLibraryPage();
+    const { router } = renderLibraryPage();
 
     expect(await screen.findByText(strings.home.emptyTitle)).toBeInTheDocument();
-    expect(screen.getByText(strings.home.emptyAction)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: strings.home.emptyAction }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/libraries"));
   });
 
   it("renders library name and item count from the browse query", async () => {

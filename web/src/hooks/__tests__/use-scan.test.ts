@@ -16,7 +16,7 @@ import {
 } from "@/hooks/scan-state";
 import { loadScanProgress, saveScanProgress } from "@/hooks/scan-persistence";
 import { useScanProgress, useScansProgress, useStartScan } from "@/hooks/use-scan";
-import { browseKeys, libraryKeys } from "@/lib/query-keys";
+import { browseKeys, homeKeys, libraryKeys } from "@/lib/query-keys";
 import { apiOk } from "@/test/api";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -487,6 +487,40 @@ describe("useScanProgress (API-first ticker, Step 9)", () => {
     });
 
     await waitFor(() => expect(browseMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("refreshes the home feed on scan completion and terminal enrichment", async () => {
+    const homeMock = mocks("home.list.get");
+    homeMock.mockReset();
+    homeMock.mockResolvedValue(apiOk({
+      libraries: [],
+      featured: [],
+      continue_watching: [],
+      favorites: [],
+      recently_added: [],
+    }));
+
+    renderHookWithProvider(() => {
+      useQuery({ queryKey: homeKeys.feed, queryFn: () => homeMock() });
+      return useScanProgress("lib-1");
+    });
+    await waitFor(() => expect(homeMock).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      FakeEventSource.instances[0].emit("scan.completed", { library_id: "lib-1" });
+    });
+    await waitFor(() => expect(homeMock).toHaveBeenCalledTimes(2));
+
+    act(() => {
+      FakeEventSource.instances[0].emit("enrichment.progress", {
+        library_id: "lib-1",
+        done: 3,
+        total: 3,
+        failed: 0,
+        run_complete: true,
+      });
+    });
+    await waitFor(() => expect(homeMock).toHaveBeenCalledTimes(3));
   });
 
   it("does not invalidate on a partial enrichment event", async () => {

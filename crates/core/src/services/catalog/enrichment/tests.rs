@@ -4741,3 +4741,107 @@ async fn bulk_filter_job_still_updates_a_fallback_metadata_row() {
     assert_eq!(meta.title, "Example Title");
     assert_eq!(meta.provider.as_deref(), Some("fallback"));
 }
+
+/// Resolve provider that signals when it starts, then waits for release, so a
+/// gateway swap can happen while its lookup is in flight.
+struct GatedResolveProvider {
+    provider: &'static str,
+    title: &'static str,
+    entered: Arc<tokio::sync::Semaphore>,
+    release: Arc<tokio::sync::Semaphore>,
+}
+
+#[async_trait::async_trait]
+impl MatchProvider for GatedResolveProvider {
+    fn name(&self) -> &'static str {
+        self.provider
+    }
+
+    async fn search(
+        &self,
+        _query: &str,
+        _media_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        self.entered.add_permits(1);
+        let permit = self
+            .release
+            .acquire()
+            .await
+            .map_err(|_| ProviderError::ProviderFailure("release closed".into()))?;
+        permit.forget();
+        Ok(vec![ProviderSearchResult {
+            provider_id: "movie-1".into(),
+            title: "Movie".into(),
+            year: Some(2021),
+            media_type: ProviderMediaType::Movie,
+            poster_url: None,
+        }])
+    }
+
+    async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        Ok(ProviderMetadata {
+            provider_id: provider_id.into(),
+            title: self.title.into(),
+            year: Some(2021),
+            media_type: ProviderMediaType::Movie,
+            provider: self.provider.into(),
+            ..Default::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn in_flight_resolve_finishes_on_old_gateway_after_swap() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let write_actor = db.handle.clone();
+    let dir = TempDir::new().expect("temp dir");
+    let (_lib, item) =
+        setup_library_with_item(&write_actor, LibraryType::Movie, &dir, "Movie (2021).mkv").await;
+
+    let entered = Arc::new(tokio::sync::Semaphore::new(0));
+    let release = Arc::new(tokio::sync::Semaphore::new(0));
+    let old_gateway = Gateway::new().with_match_providers(
+        LibraryType::Movie,
+        vec![Arc::new(GatedResolveProvider {
+            provider: "old",
+            title: "Old Title",
+            entered: entered.clone(),
+            release: release.clone(),
+        })],
+    );
+    let handle = GatewayHandle::new(old_gateway);
+    let service =
+        EnrichmentService::new_for_test(pool.clone(), handle.clone(), EventBus::new(), write_actor)
+            .await;
+
+    let task = tokio::spawn({
+        let service = service.clone();
+        let item_id = item.id.clone();
+        async move { service.enrich_item(item_id, None).await }
+    });
+
+    let _entered = entered.acquire().await.expect("provider started");
+    handle.replace(Gateway::new().with_match_providers(
+        LibraryType::Movie,
+        vec![Arc::new(GatedResolveProvider {
+            provider: "new",
+            title: "New Title",
+            entered: Arc::new(tokio::sync::Semaphore::new(0)),
+            release: Arc::new(tokio::sync::Semaphore::new(1)),
+        })],
+    ));
+    release.add_permits(1);
+
+    task.await
+        .expect("join enrich task")
+        .expect("in-flight resolve completes on old gateway");
+    let meta = media_metadata::find_by_media_item_id(&pool, item.id.clone())
+        .await
+        .expect("metadata row written");
+    assert_eq!(meta.title, "Old Title");
+    assert_eq!(
+        service.default_provider_for(&LibraryType::Movie).as_deref(),
+        Some("new")
+    );
+}

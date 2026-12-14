@@ -2883,6 +2883,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/providers/{provider}/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a provider credential without saving it. Admin only and rate-limited.
+         *     Valid credentials return 200 `valid`, a transient failure returns 200
+         *     `unverified` (logged), and a rejected credential returns 422.
+         */
+        post: operations["validate_provider_credential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/{key}": {
         parameters: {
             query?: never;
@@ -4193,6 +4214,11 @@ export interface components {
             /** @description Destination URL (http/https only). */
             url: string;
         };
+        /**
+         * @description Recorded validation outcome for the effective provider credential.
+         * @enum {string}
+         */
+        CredentialDispositionResponse: "valid" | "unverified" | "rejected";
         /** @description Lightweight crew reference for embedding in item responses. */
         CrewSummary: {
             headshot_url?: string | null;
@@ -4406,7 +4432,7 @@ export interface components {
         };
         /** @description Server-side pending filter, resolved when the job starts. */
         EnrichmentFilterRequest: {
-            /** @description `"missing"`, `"needs_review"` or `"fallback"`. */
+            /** @description `"missing"`, `"needs_review"`, `"fallback"` or `"unmatched"`. */
             bucket?: string | null;
             /** @description `"movie"` or `"tv"`. */
             kind?: string | null;
@@ -4567,6 +4593,8 @@ export interface components {
             needs_review: components["schemas"]["BucketSplitResponse"];
             /** @description "ok" when every bucket is empty, else "attention". */
             summary: string;
+            /** @description Presentable items and shows with no provider, poster or backdrop. */
+            unmatched: components["schemas"]["BucketSplitResponse"];
         };
         /**
          * @description Simple health-check body response.
@@ -5540,7 +5568,7 @@ export interface components {
         };
         /** @description One pending metadata row (movie item or TV show). */
         PendingEnrichmentRowResponse: {
-            /** @description `"missing"` | `"needs_review"` | `"fallback"`. */
+            /** @description `"missing"` | `"needs_review"` | `"fallback"` | `"unmatched"`. */
             bucket: string;
             id: string;
             /** @description `"item"` or `"show"`. */
@@ -5683,6 +5711,13 @@ export interface components {
             provider: string;
             /** @description Provider-specific identifier returned by the search step. */
             provider_id: string;
+        };
+        /**
+         * @description Live credential check outcome. `status` is `"valid"` or `"unverified"`;
+         *     a rejected credential is a 422 `invalid_credentials` error instead.
+         */
+        ProviderCredentialValidationResponse: {
+            status: string;
         };
         /** @description The raw provider metadata row as exposed over the API. */
         ProviderMetadataResponse: {
@@ -5958,6 +5993,7 @@ export interface components {
         };
         /** @description One editable setting with provenance, as exposed to the settings UI. */
         SettingValueResponse: {
+            credential_status?: null | components["schemas"]["CredentialDispositionResponse"];
             /**
              * @description For `secret` settings: whether a non-empty value is currently set (so
              *     the UI can show a "•••• set" affordance without revealing it).
@@ -5979,6 +6015,16 @@ export interface components {
         /** @description The full settings snapshot. */
         SettingsResponse: {
             editable: components["schemas"]["SettingValueResponse"][];
+            /**
+             * @description Generic admin-facing error when the latest provider gateway rebuild was
+             *     rejected and the previous gateway remains active.
+             */
+            provider_gateway_error?: string | null;
+            /**
+             * @description True while a hot provider gateway rebuild triggered by a setting change
+             *     is still running.
+             */
+            provider_gateway_pending: boolean;
             read_only: components["schemas"]["ReadOnlySettingResponse"][];
         };
         /**
@@ -6679,6 +6725,13 @@ export interface components {
             /** Format: int64 */
             total_watched_seconds: number;
         };
+        /**
+         * @description Request body for `POST /api/v1/settings/providers/{provider}/validate`.
+         *     No `Debug`: carries a plaintext provider credential.
+         */
+        ValidateProviderCredentialRequest: {
+            key: string;
+        };
         /** @description One webhook config as exposed over the API. */
         WebhookConfigResponse: {
             /** Format: int64 */
@@ -7023,7 +7076,7 @@ export interface operations {
                 type?: string;
                 /** @description Restrict to one library */
                 library_id?: string;
-                /** @description missing | needs_review | fallback */
+                /** @description missing | needs_review | fallback | unmatched */
                 bucket?: string;
                 /** @description 1-based page (default 1) */
                 page?: number;
@@ -14598,6 +14651,65 @@ export interface operations {
             };
         };
     };
+    validate_provider_credential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Keyed provider name: tmdb or tvdb */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateProviderCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description Credential check outcome */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderCredentialValidationResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown provider or rejected credential */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many credential checks */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     update_setting: {
         parameters: {
             query?: never;
@@ -14637,8 +14749,17 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Unknown key or invalid value */
+            /** @description Unknown key, invalid value, or rejected provider credential */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many provider credential writes */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

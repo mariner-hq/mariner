@@ -81,6 +81,17 @@ beforeEach(() => {
 });
 
 describe("SearchPage", () => {
+  it("leaves unmatched results in normal search without a filter toggle", async () => {
+    searchMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20, people: [] }));
+    renderSearchPage("/search?q=example");
+    await waitFor(() =>
+      expect(searchMock).toHaveBeenCalledWith({ q: "example", limit: 20, offset: 0 }),
+    );
+    expect(
+      screen.queryByRole("button", { name: strings.browse.filterUnmatched }),
+    ).not.toBeInTheDocument();
+  });
+
   it("prompts for a query when none is given", async () => {
     renderSearchPage("/search");
 

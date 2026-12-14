@@ -1,4 +1,5 @@
 import type { components } from "@/types/api";
+import { LIBRARY_TYPE_LABELS, asLibraryType } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 
 export type PendingRow = components["schemas"]["PendingEnrichmentRowResponse"];
@@ -11,7 +12,7 @@ export type MetadataProviders = components["schemas"]["MetadataProvidersResponse
 export interface PendingFilter {
   type: "" | "movie" | "tv";
   libraryId: string;
-  bucket: "" | "missing" | "needs_review" | "fallback";
+  bucket: "" | "missing" | "needs_review" | "fallback" | "unmatched";
 }
 
 export const EMPTY_PENDING_FILTER: PendingFilter = {
@@ -32,7 +33,7 @@ export function parsePendingType(value: string): PendingFilter["type"] {
 }
 
 export function parsePendingBucket(value: string): PendingFilter["bucket"] {
-  return value === "missing" || value === "needs_review" || value === "fallback" ? value : "";
+  return value === "missing" || value === "needs_review" || value === "fallback" || value === "unmatched" ? value : "";
 }
 
 export function rowKey(row: PendingRow): string {
@@ -48,7 +49,10 @@ export function toTarget(row: PendingRow): EnrichmentTarget {
 }
 
 export function rowTypeLabel(row: PendingRow): string {
-  return row.media_type === "tv" ? strings.admin.healthReal.typeTv : strings.admin.healthReal.typeMovie;
+  if (row.media_type === "music" || row.media_type === "other") {
+    return LIBRARY_TYPE_LABELS[asLibraryType(row.media_type)];
+  }
+  return candidateTypeLabel(row.media_type);
 }
 
 export function candidateTypeLabel(mediaType: string): string {
@@ -59,6 +63,8 @@ export function candidateTypeLabel(mediaType: string): string {
 
 export function bucketLabel(bucket: string): string {
   switch (bucket) {
+    case "unmatched":
+      return strings.browse.filterUnmatched;
     case "needs_review":
       return strings.admin.healthReal.bucketNeedsReview;
     case "fallback":

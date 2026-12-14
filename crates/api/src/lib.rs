@@ -380,6 +380,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::settings::get_settings,
         routes::settings::update_setting,
         routes::settings::reset_setting,
+        routes::settings::validate_provider_credential,
         routes::events::events,
         routes::activity_feed::list_activity,
         routes::party::create_party,
@@ -518,10 +519,13 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::ActiveSessionSourceResponse,
             routes::dto::ActiveSessionsCoverageResponse,
             routes::dto::SettingValueResponse,
+            routes::dto::CredentialDispositionResponse,
             routes::dto::ReadOnlySettingResponse,
             routes::dto::SettingsResponse,
             routes::dto::SettingAppliedResponse,
             routes::dto::UpdateSettingRequest,
+            routes::dto::ValidateProviderCredentialRequest,
+            routes::dto::ProviderCredentialValidationResponse,
             routes::dto::DuplicateGroupResponse,
             routes::dto::DuplicateItemResponse,
             routes::dto::DuplicateResolutionResponse,
@@ -783,6 +787,9 @@ pub struct AppState {
     /// drive the transcode/remux machinery (a link is bearer access;
     /// forty-five-fc High mitigation). Keyed per token.
     pub guest_stream_rate_limiter: std::sync::Arc<crate::middleware::RateLimiter>,
+    /// Provider credential-test rate limiter — bounds upstream validation
+    /// calls per admin account.
+    pub provider_validation_rate_limiter: std::sync::Arc<crate::middleware::RateLimiter>,
 }
 
 impl AppState {
@@ -897,6 +904,11 @@ impl AppState {
                 std::time::Duration::from_secs(60),
                 120,
             )),
+            // Provider credential checks: 10 per minute per admin — each makes an
+            // upstream authenticated request.
+            provider_validation_rate_limiter: std::sync::Arc::new(
+                crate::middleware::RateLimiter::new(std::time::Duration::from_secs(60), 10),
+            ),
             enrichment_service: None,
             probe_service: None,
             scan_orchestrator: ScanOrchestratorService::new(
@@ -1067,6 +1079,15 @@ impl AppState {
     ) -> Self {
         self.config_store = config_store;
         self.settings_service = settings_service;
+        self
+    }
+
+    /// Replace the provider credential-test rate limiter (tests size it down).
+    pub fn with_provider_validation_rate_limiter(
+        mut self,
+        limiter: std::sync::Arc<crate::middleware::RateLimiter>,
+    ) -> Self {
+        self.provider_validation_rate_limiter = limiter;
         self
     }
 

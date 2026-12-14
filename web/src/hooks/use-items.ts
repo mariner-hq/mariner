@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { browseKeys, homeKeys, itemKeys, showKeys, genreKeys } from "@/lib/query-keys";
+import { useSseEvents } from "@/hooks/use-event-source";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
 import { entryId, isMediaEntry, type LibraryItemResponse, type MediaItemEntry } from "@/lib/library-item";
@@ -198,6 +199,16 @@ export function useSearchResults(query: string) {
  */
 export function useHomeFeed() {
   const queryClient = useQueryClient();
+  useSseEvents(
+    ["scan.completed", "library.scanned", "enrichment.progress"],
+    (payload) => {
+      if (payload.event === "enrichment.progress" && payload.run_complete !== true) return;
+      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
+    },
+    () => {
+      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
+    },
+  );
   const query = useQuery({
     queryKey: homeKeys.feed,
     queryFn: async () => assertOk(await client.home.list.get()),

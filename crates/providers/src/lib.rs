@@ -16,13 +16,13 @@ pub mod traits;
 pub mod types;
 
 pub use error::{GatewayError, ProviderError};
-pub use gateway::Gateway;
+pub use gateway::{Gateway, ProviderCooldownRegistry};
 pub use http_client::{HttpClient, build_http_client};
 pub use nfo::{NfoError, export, import, nfo_path_for};
-pub use pacing::RateLimiter;
+pub use pacing::{ProviderPacerRegistry, RateLimiter};
 pub use providers::{
     ItunesProvider, MusicBrainzProvider, NotFoundProvider, StubProvider, TmdbProvider,
-    TvdbProvider, WikipediaEnricher,
+    TvdbProvider, TvmazeProvider, WikipediaEnricher, keyless_match_provider,
 };
 pub use traits::{ArtworkFetcher, FieldEnricher, MatchProvider, RateLimit};
 pub use types::{

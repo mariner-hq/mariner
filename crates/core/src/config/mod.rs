@@ -382,6 +382,9 @@ impl Config {
             "remux.max_concurrent" => serde_json::json!(self.remux.max_concurrent),
             "remux.ttl_seconds" => serde_json::json!(self.remux.ttl_seconds),
             "oidc.auto_provision" => serde_json::json!(self.oidc.auto_provision),
+            "providers.tvmaze.enabled" => {
+                serde_json::json!(self.providers.provider_enabled("tvmaze"))
+            }
             "providers.tmdb.enabled" => {
                 serde_json::json!(self.providers.provider_enabled("tmdb"))
             }
@@ -598,6 +601,10 @@ impl Config {
             }
             "oidc.auto_provision" => {
                 self.oidc.auto_provision = value.as_bool().unwrap_or(true);
+            }
+            "providers.tvmaze.enabled" => {
+                self.providers
+                    .set_provider_enabled("tvmaze", value.as_bool().unwrap_or(false));
             }
             "providers.tmdb.enabled" => {
                 self.providers

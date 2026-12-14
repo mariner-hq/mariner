@@ -83,7 +83,7 @@ export function MediaHealthFilters({
             >
               {strings.admin.healthReal.filters.allBuckets}
             </ToggleChip>
-            {(["missing", "needs_review", "fallback"] as const).map((bucket) => (
+            {(["missing", "needs_review", "fallback", "unmatched"] as const).map((bucket) => (
               <ToggleChip
                 key={bucket}
                 active={filter.bucket === bucket}

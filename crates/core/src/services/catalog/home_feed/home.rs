@@ -247,7 +247,7 @@ impl HomeService {
             .get_items_in_order(item_ids, Some(user_id.clone()))
             .await?
             .into_iter()
-            .filter(|entry| entry.metadata_presentable())
+            .filter(|entry| entry.has_presentable_title())
             .collect();
         let continue_ids: std::collections::HashSet<ItemId> = continue_watching
             .iter()
@@ -280,7 +280,7 @@ impl HomeService {
             .into_iter()
             .filter_map(|entry| {
                 let item = enriched.remove(&entry.item_id)?;
-                item.metadata_presentable().then_some(UpNextEntry {
+                item.has_presentable_title().then_some(UpNextEntry {
                     item,
                     show_title: entry.show_title,
                     season_number: entry.season_number,
@@ -335,7 +335,7 @@ fn entry_presentable(entry: &LibraryItem, require_backdrop: bool) -> bool {
     };
     match entry {
         LibraryItem::Movie(item) | LibraryItem::Music(item) => {
-            item.metadata_presentable()
+            item.has_presentable_title()
                 && item
                     .metadata
                     .as_ref()

@@ -36,7 +36,7 @@ pub enum Source {
     Db,
 }
 
-type ApplyHook = dyn Fn(&SettingDef, &Value) + Send + Sync;
+pub type ApplyHook = dyn Fn(&SettingDef, &Value) + Send + Sync;
 
 /// Runtime-editable configuration with provenance and hot/restart semantics.
 #[derive(Clone)]
@@ -46,8 +46,8 @@ pub struct ConfigStore {
     base: Arc<Config>,
     defaults: Arc<Config>,
     db_overrides: Arc<RwLock<HashMap<String, AppSetting>>>,
-    /// Hot-setting hook, injected by the binary so tracing types stay out of core.
-    on_apply: Arc<RwLock<Option<Arc<ApplyHook>>>>,
+    /// Hot-setting hooks, injected by the binary so tracing types stay out of core.
+    on_apply: Arc<RwLock<Vec<Arc<ApplyHook>>>>,
 }
 
 impl std::fmt::Debug for ConfigStore {
@@ -57,7 +57,7 @@ impl std::fmt::Debug for ConfigStore {
             .field("base", &self.base)
             .field("defaults", &self.defaults)
             .field("db_overrides", &self.db_overrides)
-            .field("on_apply", &"<hook>")
+            .field("on_apply", &"<hooks>")
             .finish()
     }
 }
@@ -93,7 +93,7 @@ impl ConfigStore {
             base: Arc::new(base),
             defaults: Arc::new(defaults),
             db_overrides: Arc::new(RwLock::new(db_overrides)),
-            on_apply: Arc::new(RwLock::new(None)),
+            on_apply: Arc::new(RwLock::new(Vec::new())),
         }
     }
 
@@ -122,35 +122,39 @@ impl ConfigStore {
                 })?,
             },
         );
-        if let Some(hook) = read_lock(&self.on_apply).clone() {
+        for hook in read_lock(&self.on_apply).clone() {
             hook(def, value);
         }
         Ok(())
     }
 
     pub fn reset(&self, def: &SettingDef) {
-        let mut overrides = write_lock(&self.db_overrides);
-        overrides.remove(def.key);
-        let mut config = self.base.as_ref().clone();
-        for (key, setting) in overrides.iter() {
-            if let Some(d) = find_setting_def(key) {
-                match serde_json::from_str::<Value>(&setting.value) {
-                    Ok(v) => {
-                        if let Err(e) = config.set_setting(d, &v) {
-                            tracing::warn!(setting = key, error = %e, "stored override rejected during reset rebuild");
+        let config = {
+            let mut overrides = write_lock(&self.db_overrides);
+            overrides.remove(def.key);
+            let mut config = self.base.as_ref().clone();
+            for (key, setting) in overrides.iter() {
+                if let Some(d) = find_setting_def(key) {
+                    match serde_json::from_str::<Value>(&setting.value) {
+                        Ok(v) => {
+                            if let Err(e) = config.set_setting(d, &v) {
+                                tracing::warn!(setting = key, error = %e, "stored override rejected during reset rebuild");
+                            }
                         }
-                    }
-                    Err(e) => {
-                        tracing::warn!(setting = key, error = %e, "stored override is corrupt JSON — skipped");
+                        Err(e) => {
+                            tracing::warn!(setting = key, error = %e, "stored override is corrupt JSON — skipped");
+                        }
                     }
                 }
             }
-        }
+            config
+        };
         *write_lock(&self.inner) = config;
-        // Fire the hook with the restored value: a reset must re-apply at the injection
+        // Fire hooks with the restored value: a reset must re-apply at the injection
         // point exactly like a set, or the store and the runtime diverge.
-        if let Some(hook) = read_lock(&self.on_apply).clone() {
-            hook(def, &self.get(def));
+        let value = self.get(def);
+        for hook in read_lock(&self.on_apply).clone() {
+            hook(def, &value);
         }
     }
 
@@ -170,9 +174,10 @@ impl ConfigStore {
         Source::Default
     }
 
-    /// Register the hot side-effect hook (called once from the binary crate).
-    pub fn set_on_apply(&self, hook: Arc<ApplyHook>) {
-        *write_lock(&self.on_apply) = Some(hook);
+    /// Register a hot side-effect hook (called once per subscriber at boot).
+    /// Hooks run in registration order synchronously after the store updates.
+    pub fn add_on_apply(&self, hook: Arc<ApplyHook>) {
+        write_lock(&self.on_apply).push(hook);
     }
 
     /// All editable definitions, in registry order.
@@ -332,26 +337,37 @@ mod tests {
     }
 
     #[test]
-    fn set_fires_on_apply_hook() {
+    fn set_fires_every_on_apply_hook() {
         let store = store_from(Config::default());
         let fired = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let fired2 = fired.clone();
-        store.set_on_apply(Arc::new(move |_def, _value| {
-            fired2.store(true, std::sync::atomic::Ordering::Relaxed);
+        let fired_again = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let f1 = fired.clone();
+        let f2 = fired_again.clone();
+        store.add_on_apply(Arc::new(move |_def, _value| {
+            f1.store(true, std::sync::atomic::Ordering::Relaxed);
+        }));
+        store.add_on_apply(Arc::new(move |_def, _value| {
+            f2.store(true, std::sync::atomic::Ordering::Relaxed);
         }));
         store
             .set(def("server.name"), &serde_json::json!("Box"))
             .expect("set");
         assert!(fired.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(fired_again.load(std::sync::atomic::Ordering::Relaxed));
     }
 
     #[test]
-    fn reset_fires_on_apply_hook_with_the_restored_value() {
+    fn reset_fires_every_on_apply_hook_with_the_restored_value() {
         let store = store_from(Config::default());
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let seen2 = seen.clone();
-        store.set_on_apply(Arc::new(move |def, value| {
-            seen2.lock().unwrap().push((def.key, value.clone()));
+        let seen_second = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let s1 = seen.clone();
+        let s2 = seen_second.clone();
+        store.add_on_apply(Arc::new(move |def, value| {
+            s1.lock().unwrap().push((def.key, value.clone()));
+        }));
+        store.add_on_apply(Arc::new(move |def, value| {
+            s2.lock().unwrap().push((def.key, value.clone()));
         }));
         store
             .set(def("server.name"), &serde_json::json!("Overridden"))
@@ -364,6 +380,34 @@ mod tests {
             seen[1].1,
             serde_json::json!("Mariner"),
             "reset fires with the restored default"
+        );
+        let seen_second = seen_second.lock().unwrap();
+        assert_eq!(
+            seen_second.len(),
+            2,
+            "the second hook also fires on set and reset"
+        );
+        assert_eq!(seen_second[1].1, serde_json::json!("Mariner"));
+    }
+
+    #[test]
+    fn hooks_hold_weak_store_references_without_keeping_it_alive() {
+        let store = Arc::new(store_from(Config::default()));
+        let weak = Arc::downgrade(&store);
+        let weak_for_hook = weak.clone();
+        store.add_on_apply(Arc::new(move |_def, _value| {
+            assert!(
+                weak_for_hook.upgrade().is_some(),
+                "store alive during apply"
+            );
+        }));
+        store
+            .set(def("server.name"), &serde_json::json!("Box"))
+            .expect("set");
+        drop(store);
+        assert!(
+            weak.upgrade().is_none(),
+            "hook registration must not form a reference cycle"
         );
     }
 }

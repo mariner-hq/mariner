@@ -57,6 +57,61 @@ async fn lists_movie_items_and_tv_shows_together() {
 }
 
 #[tokio::test]
+async fn unmatched_bucket_scopes_to_movie_items_and_tv_shows() {
+    let db = test_support::test_db().await;
+    let movies = seed_library(&db.handle, "Movies", LibraryType::Movie, "/movies").await;
+    let music = seed_library(&db.handle, "Music", LibraryType::Music, "/music").await;
+    let tv = seed_library(&db.handle, "TV", LibraryType::Tv, "/tv").await;
+    let movie = seed_media_item(&db.handle, &movies.id, "/movies/Unmatched.mkv").await;
+    insert_media_metadata(
+        &db.handle,
+        &metadata(movie.id.clone(), "Unmatched Movie", "fallback", false),
+    )
+    .await
+    .expect("movie metadata");
+    let track = seed_media_item(&db.handle, &music.id, "/music/Track.flac").await;
+    insert_media_metadata(
+        &db.handle,
+        &metadata(track.id.clone(), "Track", "fallback", false),
+    )
+    .await
+    .expect("track metadata");
+    let show = seed_tv_show(&db.handle, &tv.id, "Unmatched Show", None).await;
+
+    let filter = PendingMetadataFilter {
+        bucket: Some(PendingBucket::Unmatched),
+        ..Default::default()
+    };
+    let rows = list(&db.pool, &filter, 0, 0).await.expect("unmatched rows");
+    let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    assert!(
+        ids.contains(&movie.id.as_str()),
+        "fallback movie is unmatched"
+    );
+    assert!(ids.contains(&show.id.as_str()), "keyless show is unmatched");
+    assert!(
+        !ids.contains(&track.id.as_str()),
+        "music tracks stay out of the movie/TV queue"
+    );
+    assert_eq!(count(&db.pool, &filter).await.unwrap(), 2);
+    let show_row = rows.iter().find(|row| row.id == show.id.as_str()).unwrap();
+    assert_eq!(show_row.bucket, "unmatched");
+    assert_eq!(
+        show_row.reason(),
+        None,
+        "matches the health unmatched-show row"
+    );
+
+    let (show_total, show_rows) = crate::models::tv_show::unmatched_shows(&db.pool)
+        .await
+        .expect("unmatched shows");
+    assert_eq!(show_total, 1);
+    assert_eq!(show_rows[0].id, show.id);
+    assert_eq!(show_rows[0].title, "Unmatched Show");
+    assert_eq!(show_rows[0].reason, "");
+}
+
+#[tokio::test]
 async fn carries_item_bucket_and_filters_by_kind_library_and_bucket() {
     let db = test_support::test_db().await;
     let movies = seed_library(&db.handle, "Movies", LibraryType::Movie, "/movies").await;
