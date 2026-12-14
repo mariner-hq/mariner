@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 // Imported before the module-under-test — vitest hoists vi.mock above imports,
 // so the mock factory needs this binding initialized before it is requested.
-import { createClientMockShape } from "@/test/mocks/client";
+import { createClientMockShape, type ApiMock } from "@/test/mocks/client";
 import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -13,10 +13,10 @@ vi.mock("@/lib/client", () => {
   return { client: shape };
 });
 
-function pathMock() {
+function pathMock(): ApiMock {
   const shape = clientRef.current;
   if (!shape) throw new Error("client mock not initialized");
-  return vi.mocked(shape.streaming.hls.path.get);
+  return shape.streaming.hls.path.get;
 }
 
 afterEach(() => {

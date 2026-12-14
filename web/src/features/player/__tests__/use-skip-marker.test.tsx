@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { ReactNode } from "react";
 import type { components } from "@/types/api";
 import {
@@ -156,7 +156,7 @@ function makePlayerValue(overrides: Partial<PlayerContextValue> = {}): PlayerCon
       poke: vi.fn(),
       togglePlay: vi.fn(),
       seek: vi.fn(),
-      seekExact: vi.fn(),
+      seekExact: vi.fn<(seconds: number) => void>(),
       seekBy: vi.fn(),
       replay: vi.fn(),
       forward: vi.fn(),
@@ -203,7 +203,7 @@ function Wrapper({ children, markers, position, seekExact, state }: {
   children: ReactNode;
   markers: MarkersResponse | null;
   position: number;
-  seekExact: ReturnType<typeof vi.fn>;
+  seekExact: Mock<(seconds: number) => void>;
   state?: Partial<PlayerContextValue["state"]>;
 }) {
   const player = makePlayerValue({
@@ -226,7 +226,7 @@ describe("useSkipMarker", () => {
   });
 
   it("is visible for the whole intro range and hides only when the playhead passes its end", () => {
-    const seekExact = vi.fn();
+    const seekExact = vi.fn<(seconds: number) => void>();
     let position = 55;
     const { rerender, result } = renderHook(() => useSkipMarker(), {
       wrapper: ({ children }) => (
@@ -251,7 +251,7 @@ describe("useSkipMarker", () => {
   });
 
   it("a click seeks exactly to the marker end and hides the pill for the current window", () => {
-    const seekExact = vi.fn();
+    const seekExact = vi.fn<(seconds: number) => void>();
     let position = 60;
     const { rerender, result } = renderHook(() => useSkipMarker(), {
       wrapper: ({ children }) => (
@@ -284,7 +284,7 @@ describe("useSkipMarker", () => {
   it("hides while the stream is loading/preparing/buffering — a skip needs servable bytes", () => {
     // No servable bytes in these states, so a skip can no-op while the
     // suppression still hides the pill: the pill must not show at all.
-    const seekExact = vi.fn();
+    const seekExact = vi.fn<(seconds: number) => void>();
     for (const busy of [{ loading: true }, { preparingStream: true }, { buffering: true }] as const) {
       let streamState: Partial<PlayerContextValue["state"]> = { ...busy };
       const { rerender, result } = renderHook(() => useSkipMarker(), {
@@ -304,7 +304,7 @@ describe("useSkipMarker", () => {
   });
 
   it("credits pill is visible from the T-30 heads-up through the credits' end", () => {
-    const seekExact = vi.fn();
+    const seekExact = vi.fn<(seconds: number) => void>();
     const toEnd = { ...CREDITS, end_seconds: 2999 };
     let position = 1970; // start − 30
     const { rerender, result } = renderHook(() => useSkipMarker(), {

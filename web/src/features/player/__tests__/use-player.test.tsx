@@ -299,8 +299,10 @@ describe("PlayerProvider", () => {
   let playSpy: MockInstance<() => Promise<void>>;
 
   beforeEach(() => {
-    // restoreAllMocks also undoes the canPlayType spies (clearAllMocks does not).
+    // restoreAllMocks undoes the canPlayType spies; Vitest 4 no longer resets
+    // vi.fn() mocks there, so reset them explicitly as well.
     vi.restoreAllMocks();
+    vi.resetAllMocks();
     hlsMockRef.current = null;
     playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
@@ -878,7 +880,10 @@ describe("PlayerProvider", () => {
 
     await waitFor(() => expect(resultRef.current?.item?.id).toBe("item-2"));
     await waitFor(() =>
-      expect(mintsForB().some(([, params]) => params.start_seconds === 600)).toBe(true),
+      expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+        "item-2",
+        expect.objectContaining({ start_seconds: 600 }),
+      ),
     );
     // A stale anchor would mint B at A's 0 s first and waste a transcode slot.
     expect(mintsForB()).toHaveLength(1);
