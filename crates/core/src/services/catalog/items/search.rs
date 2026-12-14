@@ -37,12 +37,17 @@ impl SearchService {
         &self,
         query: &str,
         media_type: Option<&str>,
+        unmatched: bool,
         offset: i64,
         limit: i64,
         viewer: &Viewer,
     ) -> Result<SearchResult, ServiceError> {
+        let filters = media_item::SearchFilters {
+            media_type,
+            unmatched,
+        };
         let result = self
-            .run_query(query, media_type, offset, limit, viewer)
+            .run_query(query, filters, offset, limit, viewer)
             .await?;
         if result.entries.total > 0 || !result.people.is_empty() || query.trim().is_empty() {
             return Ok(result);
@@ -56,7 +61,7 @@ impl SearchService {
         }
 
         let mut corrected = self
-            .run_query(&suggestion, media_type, offset, limit, viewer)
+            .run_query(&suggestion, filters, offset, limit, viewer)
             .await?;
         // Only surface the suggestion when the corrected term matches content
         // this viewer may see; otherwise a typo could reveal restricted titles.
@@ -71,7 +76,7 @@ impl SearchService {
     async fn run_query(
         &self,
         query: &str,
-        media_type: Option<&str>,
+        filters: media_item::SearchFilters<'_>,
         offset: i64,
         limit: i64,
         viewer: &Viewer,
@@ -93,21 +98,24 @@ impl SearchService {
             });
         }
 
-        let search_shows = media_type.is_none() || media_type == Some("tv");
+        let search_shows = filters.media_type.is_none() || filters.media_type == Some("tv");
 
         // Sequential reads: search is a hot path and must not hold three pool
         // connections at once (the read budget is two, pool max four).
         let item_total =
-            media_item::count_search_by_title(&self.pool, query, media_type, restriction, allowed)
+            media_item::count_search_by_title(&self.pool, query, filters, restriction, allowed)
                 .await?;
         let show_total = if search_shows {
-            tv_show::count_search_shows(&self.pool, query, restriction, allowed).await?
+            tv_show::count_search_shows(&self.pool, query, filters.unmatched, restriction, allowed)
+                .await?
         } else {
             0
         };
         // People are scoped like media results, and the count is the same
         // distinct-title number the credits listing reports.
-        let people: Vec<PersonWithCount> =
+        let people: Vec<PersonWithCount> = if filters.unmatched {
+            Vec::new()
+        } else {
             person::search_by_name_like(&self.pool, query, PEOPLE_SEARCH_CAP, restriction, allowed)
                 .await?
                 .into_iter()
@@ -115,12 +123,13 @@ impl SearchService {
                     person,
                     credit_count,
                 })
-                .collect();
+                .collect()
+        };
 
         let matches = media_item::search_matches(
             &self.pool,
             query,
-            media_type,
+            filters,
             restriction,
             allowed,
             offset,

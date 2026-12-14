@@ -76,7 +76,7 @@ pub struct EnrichmentJobFilter {
     /// `"movie"` or `"tv"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// `"missing"`, `"needs_review"` or `"fallback"`.
+    /// `"missing"`, `"needs_review"`, `"fallback"` or `"unmatched"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bucket: Option<String>,
 }

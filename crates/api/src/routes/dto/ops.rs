@@ -774,6 +774,8 @@ pub struct HealthReportResponse {
     /// Items / shows stuck with a filename-title fallback
     /// (`provider = 'fallback'`) awaiting a manual re-match.
     pub fallback: BucketSplitResponse,
+    /// Presentable items and shows with no provider, poster or backdrop.
+    pub unmatched: BucketSplitResponse,
     pub missing_metadata: MissingMetadataResponse,
     pub libraries: Vec<LibraryPipelineStatusResponse>,
 }
@@ -782,19 +784,26 @@ impl HealthReportResponse {
     /// Assemble the report; `summary` is "ok" when every bucket is empty.
     pub fn new(
         checked_at: i64,
-        summary: String,
         missing: HealthGroupResponse,
         needs_review: BucketSplitResponse,
         fallback: BucketSplitResponse,
+        unmatched: BucketSplitResponse,
         missing_metadata: MissingMetadataResponse,
         libraries: Vec<LibraryPipelineStatusResponse>,
     ) -> Self {
+        let all_clear = missing.count == 0
+            && [&needs_review, &fallback, &unmatched]
+                .iter()
+                .all(|group| group.items.count == 0 && group.shows.count == 0)
+            && missing_metadata.items.count == 0
+            && missing_metadata.shows.count == 0;
         HealthReportResponse {
             checked_at,
-            summary,
+            summary: if all_clear { "ok" } else { "attention" }.to_owned(),
             missing,
             needs_review,
             fallback,
+            unmatched,
             missing_metadata,
             libraries,
         }

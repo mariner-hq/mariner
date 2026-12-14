@@ -43,6 +43,7 @@ const REPORT: HealthReportResponse = {
   },
   needs_review: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   fallback: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
+  unmatched: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   missing_metadata: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   libraries: [
     {
@@ -169,16 +170,29 @@ describe("AdminHealthPage", () => {
     expect(screen.getByRole("button", { name: strings.browse.filtersTitle })).toBeInTheDocument();
   });
 
+  it("opens the aggregate unmatched count in the paginated queue", async () => {
+    healthGetMock.mockResolvedValue(apiOk({
+      ...REPORT,
+      unmatched: { items: { count: 2, items: [] }, shows: { count: 1, items: [] } },
+    }));
+    renderAdminHealth();
+    fireEvent.click(await screen.findByRole("button", { name: strings.admin.healthReal.unmatchedCount(3) }));
+    await waitFor(() => expect(pendingGetMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ bucket: "unmatched", page: 1 }),
+    ));
+  });
+
   it("filters the pending table and resets to the first page", async () => {
     renderAdminHealth();
     await screen.findByText("Example Title");
 
     fireEvent.click(screen.getByRole("button", { name: strings.browse.filtersTitle }));
     fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.filters.tvShows }));
+    fireEvent.click(screen.getByRole("button", { name: strings.browse.filterUnmatched }));
 
     await waitFor(() =>
       expect(pendingGetMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ type: "tv", page: 1, limit: 25 }),
+        expect.objectContaining({ type: "tv", bucket: "unmatched", page: 1, limit: 25 }),
       ),
     );
     expect(await screen.findByText("Example Show")).toBeInTheDocument();

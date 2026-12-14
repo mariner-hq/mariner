@@ -117,7 +117,7 @@ pub struct PendingQuery {
     #[serde(rename = "type")]
     kind: Option<String>,
     library_id: Option<String>,
-    /// `"missing"`, `"needs_review"` or `"fallback"`.
+    /// `"missing"`, `"needs_review"`, `"fallback"` or `"unmatched"`.
     bucket: Option<String>,
     page: Option<u64>,
     /// Page size; `0` returns every pending row (bulk/agent callers).
@@ -132,7 +132,7 @@ pub struct PendingQuery {
     params(
         ("type" = Option<String>, Query, description = "movie | tv"),
         ("library_id" = Option<String>, Query, description = "Restrict to one library"),
-        ("bucket" = Option<String>, Query, description = "missing | needs_review | fallback"),
+        ("bucket" = Option<String>, Query, description = "missing | needs_review | fallback | unmatched"),
         ("page" = Option<u64>, Query, description = "1-based page (default 1)"),
         ("limit" = Option<u64>, Query, description = "Page size (default 25, max 200); 0 = all"),
     ),
@@ -311,6 +311,26 @@ mod tests {
             .find(|row| row["kind"] == "show")
             .expect("show row");
         assert_eq!(show["reason"], "missing poster");
+    }
+
+    #[tokio::test]
+    async fn unmatched_queue_counts_presentable_items_and_shows_before_paging() {
+        let db = test_support::test_db().await;
+        let movies =
+            test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/movies").await;
+        let tv = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "/tv").await;
+        let item = test_support::seed_media_item(&db.handle, &movies.id, "/movies/Title.mkv").await;
+        test_support::seed_media_metadata(&db.handle, &item.id, "Title").await;
+        test_support::seed_media_item(&db.handle, &movies.id, "/movies/Hidden.mkv").await;
+        test_support::seed_tv_show(&db.handle, &tv.id, "Show", None).await;
+        let (app, token) = app_with_enrichment(&db, empty_enrichment(&db)).await;
+        let (status, body) = get_pending(app.clone(), &token, "?bucket=unmatched&limit=1").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["total"], 2);
+        assert_eq!(body["rows"].as_array().unwrap().len(), 1);
+        let (_, second) = get_pending(app, &token, "?bucket=unmatched&limit=1&page=2").await;
+        assert_eq!(second["rows"][0]["bucket"], "unmatched");
+        assert_ne!(body["rows"][0]["kind"], second["rows"][0]["kind"]);
     }
 
     #[tokio::test]

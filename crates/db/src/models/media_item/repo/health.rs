@@ -1,5 +1,50 @@
 use super::*;
 
+pub(crate) fn push_unmatched_items(qb: &mut QueryBuilder<Sqlite>) {
+    qb.push(" FROM media_items mi JOIN libraries l ON l.id = mi.library_id \
+             LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+             LEFT JOIN metadata_overrides ov ON ov.media_item_id = mi.id AND ov.field_name = 'title' \
+             WHERE mi.season_id IS NULL AND mi.missing_since IS NULL AND ")
+        .push(UNMATCHED_ITEM);
+    push_metadata_present_item(qb);
+}
+
+pub async fn unmatched_items(pool: &SqlitePool) -> Result<(i64, Vec<HealthItem>), ModelError> {
+    let mut qb = QueryBuilder::new(
+        "SELECT COUNT(*) OVER () AS total, mi.id, \
+        COALESCE(ov.override_value, mm.title) AS title, mi.path, mi.album_id IS NOT NULL AS is_track",
+    );
+    push_unmatched_items(&mut qb);
+    qb.push(" ORDER BY mi.updated_at DESC, mi.id LIMIT 50");
+    health_sample(pool, qb).await
+}
+
+/// Count the full bucket before capping its preview, in the same snapshot.
+pub(crate) async fn health_sample<T>(
+    pool: &SqlitePool,
+    mut qb: QueryBuilder<Sqlite>,
+) -> Result<(i64, Vec<T>), ModelError>
+where
+    T: for<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> + Send + Unpin,
+{
+    use sqlx::Row;
+    let rows = qb
+        .build()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let mut total = 0;
+    let items = rows
+        .iter()
+        .map(|row| {
+            total = row.try_get("total")?;
+            T::from_row(row)
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok((total, items))
+}
+
 pub async fn find_missing(pool: &SqlitePool, limit: i64) -> Result<Vec<HealthItem>, ModelError> {
     sqlx::query_as::<_, HealthItem>(
         "SELECT mi.id AS id, mm.title AS title, mi.path AS path, \

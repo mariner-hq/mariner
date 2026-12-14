@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
+import { ToggleChip } from "@/components/browse/FilterPopover";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
@@ -43,6 +44,8 @@ export function MediaHealthPage() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   const rows = pending.data?.rows ?? [];
+  const unmatched = health.data?.unmatched;
+  const unmatchedCount = unmatched ? unmatched.items.count + unmatched.shows.count : 0;
   const total = pending.data?.total ?? 0;
   const pageSize = pending.data?.limit ?? 25;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -173,6 +176,18 @@ export function MediaHealthPage() {
                 onChange={updateFilter}
               />
             </div>
+
+            {unmatchedCount > 0 && (
+              <ToggleChip
+                active={filter.bucket === "unmatched"}
+                onClick={() => updateFilter({
+                  ...EMPTY_PENDING_FILTER,
+                  bucket: filter.bucket === "unmatched" ? "" : "unmatched",
+                })}
+              >
+                {strings.admin.healthReal.unmatchedCount(unmatchedCount)}
+              </ToggleChip>
+            )}
 
             <BulkActionBar
               selectedCount={selectedCount}

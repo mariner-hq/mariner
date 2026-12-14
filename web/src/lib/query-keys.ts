@@ -32,7 +32,7 @@ export const browseKeys = {
 
 export const itemKeys = {
   detail: (id: string) => ["items", id] as const,
-  search: (query: string) => ["search", query] as const,
+  search: (query: string, unmatched = false) => ["search", query, unmatched] as const,
   continueWatching: ["playback", "continue-watching"] as const,
   technicalInfo: (id: string) => ["items", id, "technical-info"] as const,
   images: (id: string) => ["items", id, "images"] as const,

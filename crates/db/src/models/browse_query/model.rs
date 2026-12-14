@@ -200,6 +200,8 @@ pub enum FilterField {
     Person,
     /// Watched state for the requesting viewer (completed playback).
     Watched,
+    /// No provider match and neither poster nor backdrop.
+    Unmatched,
     /// A production company name (case-insensitive substring).
     Company,
     /// A TV show's original network (case-insensitive substring).
@@ -485,6 +487,12 @@ pub fn validate_clause(
                     "added_within_days must be a positive number of days",
                 ));
             }
+        }
+        FilterField::Unmatched => {
+            if operator != FilterOperator::Eq {
+                return Err(ModelError::InvalidModel("unmatched only accepts 'eq'"));
+            }
+            expect_bool(value)?;
         }
         FilterField::Watched => {
             expect_bool(value)?;
@@ -772,6 +780,7 @@ mod tests {
             FilterField::Library,
             FilterField::Person,
             FilterField::Watched,
+            FilterField::Unmatched,
             FilterField::Company,
             FilterField::Network,
             FilterField::OriginalLanguage,

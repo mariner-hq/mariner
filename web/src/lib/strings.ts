@@ -335,6 +335,9 @@ export const strings = {
     sortName: "Name",
     sortItemCount: "Item count",
     filterType: "Type",
+    filterMetadata: "Metadata",
+    filterUnmatched: "Unmatched without artwork",
+    filterMatchedOrArt: "Has a provider or artwork",
     filterGenre: "Genre",
     filterYear: "Year",
     filterRating: "Rating",
@@ -1335,6 +1338,7 @@ export const strings = {
       tvShowsColumn: "TV shows",
       bucketNeedsReview: "Flagged for review",
       bucketFallback: "Awaiting match",
+      unmatchedCount: (count: number) => `Unmatched without artwork (${count.toLocaleString()})`,
       bucketMissing: "No metadata",
       /** Extras badge on a TV-show row: standalone files not parseable into episodes. */
       extrasBadge: (n: number) => `${n} unassigned extra file${n === 1 ? "" : "s"}`,

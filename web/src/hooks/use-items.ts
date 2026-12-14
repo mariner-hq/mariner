@@ -172,16 +172,16 @@ type SearchPage = components["schemas"]["SearchResponse"];
 
 /** One request per query; the page's tabs filter the response client-side, so
  *  switching tabs never refetches. TV results are show entries. */
-export function useSearchResults(query: string) {
+export function useSearchResults(query: string, unmatched = false) {
   const trimmed = query.trim();
 
   const result = usePaginatedQuery<LibraryItemResponse, SearchPage>({
-    queryKey: itemKeys.search(trimmed),
+    queryKey: itemKeys.search(trimmed, unmatched),
     enabled: trimmed.length > 0,
     pageSize: ITEMS_PER_PAGE,
     queryFn: async (offset) => {
       const data = assertOk(
-        await client.search.list.get({ q: trimmed, limit: ITEMS_PER_PAGE, offset }),
+        await client.search.list.get({ q: trimmed, limit: ITEMS_PER_PAGE, offset, ...(unmatched ? { unmatched } : {}) }),
       );
       return data;
     },

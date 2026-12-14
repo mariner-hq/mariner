@@ -132,6 +132,82 @@ async fn multi_key_sort_orders_by_primary_then_tiebreak() {
 }
 
 #[tokio::test]
+async fn unmatched_filters_both_branches_before_pagination() {
+    use crate::write_actor::{SqlValue, TableName, WritePriority};
+    let db = test_support::test_db().await;
+    let movies =
+        test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/movies").await;
+    let tv = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "/tv").await;
+    let movie = seed_movie(&db, &movies.id, "/movies/a.mkv", "A", None, None).await;
+    let matched = seed_movie(&db, &movies.id, "/movies/b.mkv", "B", None, None).await;
+    let show = test_support::seed_tv_show(&db.handle, &tv.id, "C", None).await;
+    let illustrated = test_support::seed_tv_show(&db.handle, &tv.id, "D", None).await;
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["provider"],
+            vec![SqlValue::text("fallback")],
+            vec!["media_item_id"],
+            vec![SqlValue::text(matched.to_string())],
+        )
+        .await
+        .unwrap();
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::TvShows,
+            vec!["backdrop_url"],
+            vec![SqlValue::text("/art.jpg")],
+            vec!["id"],
+            vec![SqlValue::text(illustrated.id.to_string())],
+        )
+        .await
+        .unwrap();
+
+    for (flag, expected) in [
+        (true, [movie.to_string(), show.id.to_string()]),
+        (false, [matched.to_string(), illustrated.id.to_string()]),
+    ] {
+        let mut query = BrowseQuery::new(BrowseScope::All, 0, 20);
+        query.filter = Some(FilterNode::clause(
+            FilterField::Unmatched,
+            FilterOperator::Eq,
+            FilterValue::Bool(flag),
+        ));
+        let params = BrowseParams {
+            query: &query,
+            restriction: None,
+            allowed: None,
+            viewer: None,
+            now: 0,
+        };
+        let rows = browse_matches(&db.pool, &params).await.unwrap();
+        assert_eq!(count_browse_matches(&db.pool, &params).await.unwrap(), 2);
+        assert_eq!(
+            rows.iter().map(|row| row.id()).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    assert!(
+        validate_clause(
+            FilterField::Unmatched,
+            FilterOperator::Gte,
+            &FilterValue::Bool(true)
+        )
+        .is_err()
+    );
+    assert!(
+        validate_clause(
+            FilterField::Unmatched,
+            FilterOperator::Eq,
+            &FilterValue::Number(1)
+        )
+        .is_err()
+    );
+}
+
+#[tokio::test]
 async fn year_filter_excludes_out_of_range_items() {
     let db = test_support::test_db().await;
     let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;

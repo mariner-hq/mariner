@@ -1022,14 +1022,20 @@ async fn count_search_by_title_returns_correct_total() {
         .expect("insert metadata");
     }
 
-    let count = count_search_by_title(&db.pool, "Count", None, None, None)
+    let count = count_search_by_title(&db.pool, "Count", SearchFilters::default(), None, None)
         .await
         .expect("count");
     assert_eq!(count, 2);
 
-    let count_no_match = count_search_by_title(&db.pool, "Nonexistent", None, None, None)
-        .await
-        .expect("count no match");
+    let count_no_match = count_search_by_title(
+        &db.pool,
+        "Nonexistent",
+        SearchFilters::default(),
+        None,
+        None,
+    )
+    .await
+    .expect("count no match");
     assert_eq!(count_no_match, 0);
 }
 
@@ -1565,9 +1571,15 @@ async fn restriction_filter_applies_to_search_and_count() {
         "restricted item must be absent from search results: {ids:?}"
     );
 
-    let count = count_search_by_title(&db.pool, "duel", None, Some(&restriction), None)
-        .await
-        .expect("count");
+    let count = count_search_by_title(
+        &db.pool,
+        "duel",
+        SearchFilters::default(),
+        Some(&restriction),
+        None,
+    )
+    .await
+    .expect("count");
     assert_eq!(count, 1);
 }
 

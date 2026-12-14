@@ -4406,7 +4406,7 @@ export interface components {
         };
         /** @description Server-side pending filter, resolved when the job starts. */
         EnrichmentFilterRequest: {
-            /** @description `"missing"`, `"needs_review"` or `"fallback"`. */
+            /** @description `"missing"`, `"needs_review"`, `"fallback"` or `"unmatched"`. */
             bucket?: string | null;
             /** @description `"movie"` or `"tv"`. */
             kind?: string | null;
@@ -4567,6 +4567,8 @@ export interface components {
             needs_review: components["schemas"]["BucketSplitResponse"];
             /** @description "ok" when every bucket is empty, else "attention". */
             summary: string;
+            /** @description Presentable items and shows with no provider, poster or backdrop. */
+            unmatched: components["schemas"]["BucketSplitResponse"];
         };
         /**
          * @description Simple health-check body response.
@@ -5540,7 +5542,7 @@ export interface components {
         };
         /** @description One pending metadata row (movie item or TV show). */
         PendingEnrichmentRowResponse: {
-            /** @description `"missing"` | `"needs_review"` | `"fallback"`. */
+            /** @description `"missing"` | `"needs_review"` | `"fallback"` | `"unmatched"`. */
             bucket: string;
             id: string;
             /** @description `"item"` or `"show"`. */
@@ -7023,7 +7025,7 @@ export interface operations {
                 type?: string;
                 /** @description Restrict to one library */
                 library_id?: string;
-                /** @description missing | needs_review | fallback */
+                /** @description missing | needs_review | fallback | unmatched */
                 bucket?: string;
                 /** @description 1-based page (default 1) */
                 page?: number;
@@ -14261,6 +14263,8 @@ export interface operations {
                 q: string;
                 /** @description Optional media type filter (e.g. 'movie', 'tv', 'music') */
                 type?: string;
+                /** @description Only media without a provider, poster or backdrop */
+                unmatched?: boolean;
                 /** @description Number of items to skip (default: 0) */
                 offset?: number;
                 /** @description Maximum items to return (default: 20, max: 100) */

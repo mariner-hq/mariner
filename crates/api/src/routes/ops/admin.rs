@@ -409,23 +409,30 @@ async fn get_health(
         ),
     );
 
-    let all_clear =
-        missing.count == 0 && needs_review.items.count == 0 && needs_review.shows.count == 0;
+    let unmatched = BucketSplitResponse::new(
+        MetadataHealthGroupResponse::new(
+            health.unmatched_total,
+            health
+                .unmatched_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_item)
+                .collect(),
+        ),
+        MetadataHealthGroupResponse::new(
+            health.unmatched_show_total,
+            health
+                .unmatched_show_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_show)
+                .collect(),
+        ),
+    );
     Ok(Json(HealthReportResponse::new(
         mariner_core::util::now_secs().unwrap_or(0),
-        if all_clear
-            && fallback.items.count == 0
-            && fallback.shows.count == 0
-            && missing_metadata.items.count == 0
-            && missing_metadata.shows.count == 0
-        {
-            "ok".to_owned()
-        } else {
-            "attention".to_owned()
-        },
         missing,
         needs_review,
         fallback,
+        unmatched,
         missing_metadata,
         health
             .libraries
@@ -1341,6 +1348,14 @@ mod tests {
             .await
             .expect("mark fallback provider");
 
+        let unmatched = mariner_core::test_support::seed_media_item(
+            &db.handle,
+            &lib.id,
+            "/media/movies/new.mkv",
+        )
+        .await;
+        mariner_core::test_support::seed_media_metadata(&db.handle, &unmatched.id, "New").await;
+
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let admin = state
             .user_service
@@ -1363,6 +1378,11 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["fallback"]["items"]["count"], 1);
+        assert_eq!(body["unmatched"]["items"]["count"], 1);
+        assert_eq!(
+            body["unmatched"]["items"]["items"][0]["id"],
+            unmatched.id.to_string()
+        );
         assert_eq!(
             body["fallback"]["items"]["items"][0]["title"], "Stuck (2010)",
             "the fallback row is surfaced with its filename title"

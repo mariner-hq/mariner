@@ -85,6 +85,10 @@ pub struct MediaHealth {
     pub fallback_rows: Vec<media_item::HealthItem>,
     pub fallback_show_total: i64,
     pub fallback_show_rows: Vec<tv_show::ShowHealthItem>,
+    pub unmatched_total: i64,
+    pub unmatched_rows: Vec<media_item::HealthItem>,
+    pub unmatched_show_total: i64,
+    pub unmatched_show_rows: Vec<tv_show::ShowHealthItem>,
     /// TV shows missing enrichment; seasons and episodes roll up into the show.
     pub show_meta_total: i64,
     pub item_meta_rows: Vec<media_item::HealthItem>,
@@ -372,6 +376,9 @@ impl SystemService {
         let fallback_show_total = tv_show::count_fallback_shows(&self.pool).await?;
         let fallback_rows = media_item::find_fallback_metadata(&self.pool, 50).await?;
         let fallback_show_rows = tv_show::find_fallback_shows(&self.pool, 50).await?;
+        let (unmatched_total, unmatched_rows) = media_item::unmatched_items(&self.pool).await?;
+        let (unmatched_show_total, unmatched_show_rows) =
+            tv_show::unmatched_shows(&self.pool).await?;
         let libraries = library::find_all(&self.pool).await?;
 
         Ok(MediaHealth {
@@ -389,6 +396,10 @@ impl SystemService {
             fallback_show_total,
             fallback_rows,
             fallback_show_rows,
+            unmatched_total,
+            unmatched_rows,
+            unmatched_show_total,
+            unmatched_show_rows,
             libraries,
         })
     }

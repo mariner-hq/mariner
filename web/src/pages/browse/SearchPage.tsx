@@ -2,6 +2,7 @@ import { DEFAULT_BROWSE_SEARCH } from "@/lib/browse-search";
 import { useCallback, useRef, type FormEvent } from "react";
 import { useNavigate, useRouter, useSearch, useCanGoBack } from "@tanstack/react-router";
 import { Search } from "lucide-react";
+import { ToggleChip } from "@/components/browse/FilterPopover";
 import { PosterCard } from "@/components/media/PosterCard";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { PersonCard } from "@/components/media/PersonCard";
@@ -64,7 +65,7 @@ export function SearchPage() {
   const debouncedQuery = useDebouncedValue(trimmed);
 
   const { items, people, suggestion, isLoading, isFetching, isError, hasMore, loadMore, data: page } =
-    useSearchResults(debouncedQuery);
+    useSearchResults(debouncedQuery, search.unmatched);
 
   // Tabs filter the single response client-side — switching never refetches.
   const visibleItems = items.filter((item) => {
@@ -84,13 +85,13 @@ export function SearchPage() {
 
   function onQueryChange(value: string) {
     // replace, not push: as-you-type URL sync must not pile up history entries.
-    void navigate({ to: "/search", search: { q: value, filter }, replace: true });
+    void navigate({ to: "/search", search: { ...search, q: value }, replace: true });
   }
 
   function onFilterChange(value: Filter) {
     // replace too: a tab is a filter on the palette, not a page visit — pushing
     // one entry per tab made an outside click only pop the last tab.
-    void navigate({ to: "/search", search: { q: query, filter: value }, replace: true });
+    void navigate({ to: "/search", search: { ...search, filter: value, unmatched: value === "people" ? undefined : search.unmatched }, replace: true });
   }
 
   function tabEmptyState(label: string) {
@@ -110,7 +111,7 @@ export function SearchPage() {
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     // replace: submitting pins the query, it is not a new page in the stack.
-    void navigate({ to: "/search", search: { q: query.trim(), filter }, replace: true });
+    void navigate({ to: "/search", search: { ...search, q: query.trim() }, replace: true });
   }
 
   return (
@@ -155,6 +156,18 @@ export function SearchPage() {
 
           <div className="mt-4">
             <Tabs tabs={FILTER_TABS} value={filter} onValueChange={onFilterChange} className="border-b-0" />
+            {filter !== "people" && (
+              <ToggleChip
+                active={search.unmatched === true}
+                onClick={() => void navigate({
+                  to: "/search",
+                  search: { ...search, unmatched: search.unmatched ? undefined : true },
+                  replace: true,
+                })}
+              >
+                {strings.browse.filterUnmatched}
+              </ToggleChip>
+            )}
           </div>
         </div>
 

@@ -128,6 +128,13 @@ fn push_clause(
             b.push_bind(params.now - days * 86_400);
             Ok(())
         }
+        FilterField::Unmatched => {
+            let expr = match branch {
+                Branch::Item => crate::models::media_item::UNMATCHED_ITEM,
+                Branch::Show => crate::models::media_item::UNMATCHED_SHOW,
+            };
+            push_scalar(b, expr, operator, value)
+        }
         FilterField::Watched => {
             let watched = expect_bool(value)?;
             let Some(viewer) = params.viewer else {

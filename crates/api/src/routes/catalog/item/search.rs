@@ -32,6 +32,8 @@ pub struct SearchParams {
     /// Optional media type filter (e.g. "movie", "tv", "music").
     /// When omitted, all types are searched.
     pub r#type: Option<String>,
+    #[serde(default)]
+    pub unmatched: bool,
     /// Number of items to skip (default: 0).
     pub offset: Option<i64>,
     /// Maximum items to return (default: 20, max: 100).
@@ -53,6 +55,7 @@ pub struct SearchParams {
     params(
         ("q" = String, Query, description = "Ranked full-text query over effective titles/overviews and cast/crew names (max 256 chars)"),
         ("type" = Option<String>, Query, description = "Optional media type filter (e.g. 'movie', 'tv', 'music')"),
+        ("unmatched" = Option<bool>, Query, description = "Only media without a provider, poster or backdrop"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
@@ -82,7 +85,14 @@ pub async fn global_search(
 
     let result = state
         .search_service
-        .search(&params.q, media_type, offset, limit, &viewer)
+        .search(
+            &params.q,
+            media_type,
+            params.unmatched,
+            offset,
+            limit,
+            &viewer,
+        )
         .await?;
     Ok(Json(SearchResponse::from_result(result)))
 }
@@ -163,6 +173,56 @@ mod tests {
             "",
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn unmatched_search_filters_media_before_counting() {
+        use mariner_core::test_support::{seed_library, seed_tv_show};
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+        let db = test_db().await;
+        let movies = seed_movie_library(&db.handle).await;
+        let tv = seed_library(&db.handle, "TV", LibraryType::Tv, "/tv").await;
+        seed_item_in_library(
+            &db.handle,
+            &db.pool,
+            movies.id.clone(),
+            "Example Movie",
+            None,
+            "/movies/example.mkv",
+        )
+        .await;
+        seed_tv_show(&db.handle, &tv.id, "Example Series", None).await;
+        let matched = seed_tv_show(&db.handle, &tv.id, "Example Matched", None).await;
+        db.handle
+            .update(
+                WritePriority::Low,
+                TableName::TvShows,
+                vec!["provider"],
+                vec![SqlValue::text("tvdb")],
+                vec!["id"],
+                vec![SqlValue::text(matched.id.to_string())],
+            )
+            .await
+            .unwrap();
+        let (state, token) = standard_user_state(&db, &[movies.id, tv.id], None).await;
+        let res = router()
+            .with_state(state)
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=example&unmatched=true")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 2);
+        let rows = body["items"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|row| row["kind"] == "movie"));
+        assert!(rows.iter().any(|row| row["kind"] == "tv"));
     }
 
     #[tokio::test]

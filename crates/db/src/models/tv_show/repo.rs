@@ -173,6 +173,7 @@ pub async fn needs_review(pool: &SqlitePool, show_id: ShowId) -> Result<bool, Mo
 pub async fn count_search_shows(
     pool: &SqlitePool,
     query: &str,
+    unmatched: bool,
     restriction: Option<&ContentRestriction>,
     allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
@@ -208,6 +209,11 @@ pub async fn count_search_shows(
     );
     builder.push_bind(query);
     builder.push(" || '%'))");
+    if unmatched {
+        builder
+            .push(" AND ")
+            .push(crate::models::media_item::UNMATCHED_SHOW);
+    }
     push_show_library_filter(&mut builder, allowed);
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
     push_metadata_present_show(&mut builder);
@@ -331,6 +337,19 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), Mo
     )
     .await?;
     Ok(())
+}
+
+pub(crate) fn push_unmatched_shows(qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>) {
+    qb.push(" FROM tv_shows ts JOIN libraries l ON l.id = ts.library_id WHERE ")
+        .push(crate::models::media_item::UNMATCHED_SHOW);
+    push_metadata_present_show(qb);
+}
+
+pub async fn unmatched_shows(pool: &SqlitePool) -> Result<(i64, Vec<ShowHealthItem>), ModelError> {
+    let mut qb = sqlx::QueryBuilder::new("SELECT COUNT(*) OVER () AS total, ts.id, ts.title");
+    push_unmatched_shows(&mut qb);
+    qb.push(" ORDER BY ts.updated_at DESC, ts.id LIMIT 50");
+    crate::models::media_item::health_sample(pool, qb).await
 }
 
 /// A health-check row for a show. The bucket-specific raw columns are selected by

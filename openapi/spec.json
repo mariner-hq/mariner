@@ -354,7 +354,7 @@
           {
             "name": "bucket",
             "in": "query",
-            "description": "missing | needs_review | fallback",
+            "description": "missing | needs_review | fallback | unmatched",
             "required": false,
             "schema": {
               "type": "string"
@@ -8673,6 +8673,15 @@
             }
           },
           {
+            "name": "unmatched",
+            "in": "query",
+            "description": "Only media without a provider, poster or backdrop",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "offset",
             "in": "query",
             "description": "Number of items to skip (default: 0)",
@@ -13695,7 +13704,7 @@
               "string",
               "null"
             ],
-            "description": "`\"missing\"`, `\"needs_review\"` or `\"fallback\"`."
+            "description": "`\"missing\"`, `\"needs_review\"`, `\"fallback\"` or `\"unmatched\"`."
           },
           "kind": {
             "type": [
@@ -14086,6 +14095,7 @@
           "missing",
           "needs_review",
           "fallback",
+          "unmatched",
           "missing_metadata",
           "libraries"
         ],
@@ -14117,6 +14127,10 @@
           "summary": {
             "type": "string",
             "description": "\"ok\" when every bucket is empty, else \"attention\"."
+          },
+          "unmatched": {
+            "$ref": "#/components/schemas/BucketSplitResponse",
+            "description": "Presentable items and shows with no provider, poster or backdrop."
           }
         }
       },
@@ -16326,7 +16340,7 @@
         "properties": {
           "bucket": {
             "type": "string",
-            "description": "`\"missing\"` | `\"needs_review\"` | `\"fallback\"`."
+            "description": "`\"missing\"` | `\"needs_review\"` | `\"fallback\"` | `\"unmatched\"`."
           },
           "id": {
             "type": "string"
