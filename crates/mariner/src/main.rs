@@ -1359,9 +1359,12 @@ async fn build_enrichment_service(
     use mariner_core::ProviderError;
     use mariner_core::{FieldEnricher, MatchProvider};
     use mariner_core::{
-        ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider, WikipediaEnricher,
+        ItunesProvider, MusicBrainzProvider, ProviderPacerRegistry, TmdbProvider, TvdbProvider,
+        WikipediaEnricher,
     };
     use std::collections::HashMap;
+
+    let pacers = ProviderPacerRegistry::new();
 
     fn resolve_key(config: &Config, provider_name: &str) -> Option<String> {
         // A disabled provider is treated as unconfigured, so the pipeline falls
@@ -1387,7 +1390,11 @@ async fn build_enrichment_service(
     let mut match_registry: HashMap<&'static str, Arc<dyn MatchProvider>> = HashMap::new();
 
     if let Some(key) = resolve_key(config, "tmdb") {
-        match TmdbProvider::new(key, Some(config.enrichment.metadata_language.clone())) {
+        match TmdbProvider::new(
+            key,
+            Some(config.enrichment.metadata_language.clone()),
+            &pacers,
+        ) {
             Ok(p) => {
                 // Validate the key at boot: a definite rejection disables the
                 // provider so the chain falls through, while a transient probe
@@ -1446,7 +1453,7 @@ async fn build_enrichment_service(
         tracing::info!("no TVDb key — TVDb skipped; TV enrichment will use TMDb");
     }
 
-    match MusicBrainzProvider::new() {
+    match MusicBrainzProvider::new(&pacers) {
         Ok(p) => {
             tracing::info!("MusicBrainz provider configured");
             match_registry.insert("musicbrainz", Arc::new(p));
@@ -1477,7 +1484,7 @@ async fn build_enrichment_service(
         Err(e) => tracing::warn!("Wikipedia enricher init failed — skipped: {e}"),
     }
 
-    let mut gateway = Gateway::new();
+    let mut gateway = Gateway::new().with_pacer_registry(pacers);
     for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
         let cfg = config.providers.effective(&lt);
         let chain: Vec<Arc<dyn MatchProvider>> = cfg

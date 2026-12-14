@@ -19,7 +19,7 @@ pub use error::{GatewayError, ProviderError};
 pub use gateway::Gateway;
 pub use http_client::{HttpClient, build_http_client};
 pub use nfo::{NfoError, export, import, nfo_path_for};
-pub use pacing::RateLimiter;
+pub use pacing::{ProviderPacerRegistry, RateLimiter};
 pub use providers::{
     ItunesProvider, MusicBrainzProvider, NotFoundProvider, StubProvider, TmdbProvider,
     TvdbProvider, WikipediaEnricher,

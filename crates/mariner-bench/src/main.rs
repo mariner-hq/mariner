@@ -595,6 +595,7 @@ fn build_live_enrichment_service(
     wa: WriteActorHandle,
 ) -> EnrichmentService {
     use mariner_providers::Gateway;
+    use mariner_providers::ProviderPacerRegistry;
     use mariner_providers::{ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider};
     use mariner_types::LibraryType;
     use std::collections::HashMap;
@@ -614,10 +615,15 @@ fn build_live_enrichment_service(
     }
 
     let mut match_registry: HashMap<&'static str, Arc<dyn MatchProvider>> = HashMap::new();
+    let pacers = ProviderPacerRegistry::new();
 
     match resolve_key(config, "tmdb") {
         Some(key) => {
-            match TmdbProvider::new(key, Some(config.enrichment.metadata_language.clone())) {
+            match TmdbProvider::new(
+                key,
+                Some(config.enrichment.metadata_language.clone()),
+                &pacers,
+            ) {
                 Ok(p) => {
                     match_registry.insert("tmdb", Arc::new(p));
                 }
@@ -637,7 +643,7 @@ fn build_live_enrichment_service(
         None => eprintln!("  WARN  No TVDb key in config — TV enrichment will use TMDb"),
     }
 
-    match MusicBrainzProvider::new() {
+    match MusicBrainzProvider::new(&pacers) {
         Ok(p) => {
             match_registry.insert("musicbrainz", Arc::new(p));
         }
@@ -651,7 +657,7 @@ fn build_live_enrichment_service(
         Err(e) => eprintln!("  WARN  iTunes provider init failed ({e}) — skipped"),
     }
 
-    let mut gateway = Gateway::new();
+    let mut gateway = Gateway::new().with_pacer_registry(pacers);
     for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
         let cfg = config.providers.effective(&lt);
         let chain: Vec<Arc<dyn MatchProvider>> = cfg

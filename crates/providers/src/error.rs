@@ -50,9 +50,8 @@ pub enum GatewayError {
 impl From<ProviderError> for GatewayError {
     fn from(e: ProviderError) -> Self {
         match &e {
-            ProviderError::NotFound(_) => GatewayError::Exhausted,
+            ProviderError::NotFound(_) | ProviderError::RateLimited(_) => GatewayError::Exhausted,
             ProviderError::ProviderFailure(_)
-            | ProviderError::RateLimited(_)
             | ProviderError::InvalidCredentials(_)
             | ProviderError::AmbiguousMatch(_) => GatewayError::Aborted(e),
         }
@@ -85,6 +84,14 @@ mod tests {
         assert_eq!(
             ProviderError::RateLimited("slow down".into()).to_string(),
             "rate limited: slow down"
+        );
+    }
+
+    #[test]
+    fn gateway_error_maps_rate_limited_to_exhausted() {
+        assert_eq!(
+            GatewayError::from(ProviderError::RateLimited("slow down".into())),
+            GatewayError::Exhausted
         );
     }
 

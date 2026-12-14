@@ -1,12 +1,11 @@
 //! Subtitle gateway — walks the configured providers and fetches downloads.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::error::{SubtitleGatewayError, SubtitleProviderError};
 use super::traits::SubtitleProvider;
 use super::types::{SubtitleCandidate, SubtitleQuery};
-use crate::pacing::RateLimiter;
+use crate::pacing::ProviderPacerRegistry;
 
 /// The subtitle provider gateway: providers in priority order with per-provider
 /// pacing. Search is user-driven and returns a ranked union across providers,
@@ -14,7 +13,7 @@ use crate::pacing::RateLimiter;
 #[derive(Clone, Default)]
 pub struct SubtitleGateway {
     providers: Vec<Arc<dyn SubtitleProvider>>,
-    pacers: HashMap<&'static str, Arc<RateLimiter>>,
+    pacers: ProviderPacerRegistry,
 }
 
 impl SubtitleGateway {
@@ -26,9 +25,7 @@ impl SubtitleGateway {
     pub fn with_providers(mut self, providers: Vec<Arc<dyn SubtitleProvider>>) -> Self {
         for p in &providers {
             if let Some(limit) = p.rate_limit() {
-                self.pacers
-                    .entry(p.name())
-                    .or_insert_with(|| Arc::new(RateLimiter::new(&limit)));
+                self.pacers.register(p.name(), &limit);
             }
         }
         self.providers = providers;

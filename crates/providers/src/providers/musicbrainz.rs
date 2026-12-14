@@ -2,18 +2,19 @@
 //!
 //! No API key, but the policy requires a descriptive `User-Agent` with a
 //! contact URL, and enforces a hard **1 request per second** per source IP. The
-//! sequential delay below serializes concurrent callers through a `Mutex`.
+//! shared [`ProviderPacerRegistry`] limiter serializes concurrent callers.
 //!
 //! Source (rate limiting): <https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting>
 
 use async_trait::async_trait;
 use reqwest::StatusCode;
 use serde::Deserialize;
-use std::time::{Duration, Instant};
-use tokio::sync::Mutex;
+use std::sync::Arc;
+use std::time::Duration;
 
 use crate::error::ProviderError;
 use crate::http_client::{HttpClient, build_http_client};
+use crate::pacing::{ProviderPacerRegistry, RateLimiter};
 use crate::traits::{MatchProvider, RateLimit};
 use crate::types::{
     ProviderArtistCredit, ProviderGenre, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
@@ -26,8 +27,6 @@ const MB_API_BASE: &str = "https://musicbrainz.org/ws/2";
 /// so the team can reach the maintainer. Overrides the generic client header.
 /// Source: <https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting>
 const MB_USER_AGENT: &str = "Mariner/0.1.0 ( https://github.com/mariner-hq/mariner )";
-
-const REQUEST_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Prefix that scopes music ids, e.g. `mb-music-<release-group-mbid>`.
 const PROVIDER_ID_MUSIC_PREFIX: &str = "mb-music-";
@@ -103,42 +102,50 @@ struct MbTag {
 /// # Example
 ///
 /// ```rust,ignore
-/// use mariner_providers::MusicBrainzProvider;
-/// use mariner_providers::MetadataProvider;
+/// use mariner_providers::{MusicBrainzProvider, ProviderPacerRegistry};
 ///
-/// let provider = MusicBrainzProvider::new()?;
+/// let pacers = ProviderPacerRegistry::new();
+/// let provider = MusicBrainzProvider::new(&pacers)?;
 /// let results = provider.search("Nevermind", &LibraryType::Music).await?;
 /// ```
 pub struct MusicBrainzProvider {
     client: HttpClient,
-    /// Timestamp of the most recent request, used to enforce the rate limit.
-    last_request: Mutex<Option<Instant>>,
+    /// Shared with the gateway through [`ProviderPacerRegistry`].
+    pacer: Arc<RateLimiter>,
     /// Override API base URL — used in tests with a mock server.
     #[cfg(test)]
     base_url: Option<String>,
 }
 
 impl MusicBrainzProvider {
+    fn rate_limit_config() -> RateLimit {
+        RateLimit {
+            requests: 1,
+            window: Duration::from_secs(1),
+            source: "MusicBrainz API docs § Rate Limiting — 1 req/s per IP (hard)",
+        }
+    }
+
     /// Create a provider with the required `User-Agent` and 1 req/s pacing.
     ///
     /// # Errors
     ///
     /// Returns [`ProviderError::ProviderFailure`] if the HTTP client cannot
     /// be initialised (e.g. TLS backend failure).
-    pub fn new() -> Result<Self, ProviderError> {
+    pub fn new(pacers: &ProviderPacerRegistry) -> Result<Self, ProviderError> {
         let client = build_http_client()?;
         Ok(Self {
             client,
-            last_request: Mutex::new(None),
+            pacer: pacers.register("musicbrainz", &Self::rate_limit_config()),
             #[cfg(test)]
             base_url: None,
         })
     }
 
-    pub fn with_client(client: HttpClient) -> Self {
+    pub fn with_client(client: HttpClient, pacers: &ProviderPacerRegistry) -> Self {
         Self {
             client,
-            last_request: Mutex::new(None),
+            pacer: pacers.register("musicbrainz", &Self::rate_limit_config()),
             #[cfg(test)]
             base_url: None,
         }
@@ -146,10 +153,14 @@ impl MusicBrainzProvider {
 
     /// Create a `MusicBrainzProvider` pointed at a mock server URL — test only.
     #[cfg(test)]
-    pub fn with_mock_base(client: HttpClient, base_url: String) -> Self {
+    pub fn with_mock_base(
+        client: HttpClient,
+        base_url: String,
+        pacers: &ProviderPacerRegistry,
+    ) -> Self {
         Self {
             client,
-            last_request: Mutex::new(None),
+            pacer: pacers.register("musicbrainz", &Self::rate_limit_config()),
             base_url: Some(base_url),
         }
     }
@@ -166,31 +177,13 @@ impl MusicBrainzProvider {
         format!("{}/{}", self.api_base(), path)
     }
 
-    /// Enforce the 1-request-per-second limit. The `tokio::sync::Mutex` is held
-    /// across the whole read-sleep-write, so concurrent callers are truly
-    /// serialized: the second cannot compute its wait until the first has
-    /// recorded its timestamp.
-    async fn pace_request(&self) {
-        let mut guard = self.last_request.lock().await;
-
-        if let Some(last) = *guard {
-            let elapsed = last.elapsed();
-            if elapsed < REQUEST_INTERVAL {
-                let wait = REQUEST_INTERVAL - elapsed;
-                tokio::time::sleep(wait).await;
-            }
-        }
-
-        *guard = Some(Instant::now());
-    }
-
     /// Send a GET request with the required headers and pacing, then deserialize.
     async fn get_json<T: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, ProviderError> {
-        self.pace_request().await;
+        self.pacer.acquire().await;
 
         let url = self.api_url(path);
 
@@ -259,11 +252,7 @@ impl MatchProvider for MusicBrainzProvider {
     }
 
     fn rate_limit(&self) -> Option<RateLimit> {
-        Some(RateLimit {
-            requests: 1,
-            window: Duration::from_secs(1),
-            source: "MusicBrainz API docs § Rate Limiting — 1 req/s per IP (hard)",
-        })
+        Some(Self::rate_limit_config())
     }
 
     async fn search(
@@ -396,6 +385,7 @@ impl MatchProvider for MusicBrainzProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -508,7 +498,11 @@ mod tests {
 
         let client = crate::http_client::build_test_http_client();
 
-        let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
+        let provider = MusicBrainzProvider::with_mock_base(
+            client,
+            mock_server.uri(),
+            &ProviderPacerRegistry::new(),
+        );
 
         (mock_server, provider)
     }
@@ -532,9 +526,34 @@ mod tests {
 
         let client = crate::http_client::build_test_http_client();
 
-        let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
+        let provider = MusicBrainzProvider::with_mock_base(
+            client,
+            mock_server.uri(),
+            &ProviderPacerRegistry::new(),
+        );
 
         (mock_server, provider)
+    }
+
+    #[tokio::test]
+    async fn mb_shares_registry_pacer_with_gateway() {
+        let pacers = ProviderPacerRegistry::new();
+        let provider = MusicBrainzProvider::with_mock_base(
+            crate::http_client::build_test_http_client(),
+            "http://127.0.0.1:1".into(),
+            &pacers,
+        );
+        let provider_pacer = provider.pacer.clone();
+        let gateway = crate::Gateway::new()
+            .with_pacer_registry(pacers)
+            .with_match_providers(LibraryType::Music, vec![Arc::new(provider)]);
+        let gateway_pacer = gateway
+            .pacer_for("musicbrainz")
+            .expect("gateway pacer registered");
+        assert!(
+            Arc::ptr_eq(&provider_pacer, &gateway_pacer),
+            "gateway and MusicBrainz requests must share one limiter"
+        );
     }
 
     #[tokio::test]
@@ -601,7 +620,11 @@ mod tests {
 
         let client = crate::http_client::build_test_http_client();
 
-        let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
+        let provider = MusicBrainzProvider::with_mock_base(
+            client,
+            mock_server.uri(),
+            &ProviderPacerRegistry::new(),
+        );
 
         let err = provider
             .search("nevermind", &LibraryType::Music)
@@ -626,7 +649,11 @@ mod tests {
 
         let client = crate::http_client::build_test_http_client();
 
-        let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
+        let provider = MusicBrainzProvider::with_mock_base(
+            client,
+            mock_server.uri(),
+            &ProviderPacerRegistry::new(),
+        );
 
         let err = provider
             .search("nevermind", &LibraryType::Music)
@@ -651,7 +678,11 @@ mod tests {
 
         let client = crate::http_client::build_test_http_client();
 
-        let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
+        let provider = MusicBrainzProvider::with_mock_base(
+            client,
+            mock_server.uri(),
+            &ProviderPacerRegistry::new(),
+        );
 
         let err = provider
             .search("nevermind", &LibraryType::Music)
@@ -721,7 +752,11 @@ mod tests {
 
         let client = crate::http_client::build_test_http_client();
 
-        let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
+        let provider = MusicBrainzProvider::with_mock_base(
+            client,
+            mock_server.uri(),
+            &ProviderPacerRegistry::new(),
+        );
 
         let provider_id = format!(
             "{}00000000-0000-0000-0000-000000000000",
@@ -775,7 +810,11 @@ mod tests {
 
         let client = crate::http_client::build_test_http_client();
 
-        let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
+        let provider = MusicBrainzProvider::with_mock_base(
+            client,
+            mock_server.uri(),
+            &ProviderPacerRegistry::new(),
+        );
 
         // The empty result becomes NotFound; only the matcher matters here.
         let _ = provider.search("nevermind", &LibraryType::Music).await;

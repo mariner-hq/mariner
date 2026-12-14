@@ -1,22 +1,32 @@
 //! Provider gateway — resolves metadata by walking the configured pipeline.
 //!
 //! Match providers are tried in order on a single year-less query, falling
-//! through only on `NotFound`/empty results; `ProviderFailure`, `RateLimited`
-//! and `InvalidCredentials` abort the walk. Ambiguous candidate lists are
-//! unioned across providers and matched by cross-provider consensus, and a
-//! match is only accepted when it is unambiguously correct. Field enrichers
-//! then run best-effort, so a failing enricher never fails the item.
+//! through on `NotFound`/empty results and on `RateLimited` (which cools that
+//! provider down for 60 seconds so later resolves skip it without a network
+//! call). `ProviderFailure` and `InvalidCredentials` still abort the walk.
+//! Ambiguous candidate lists are unioned across providers and matched by
+//! cross-provider consensus, and a match is only accepted when it is
+//! unambiguously correct. Field enrichers then run best-effort, so a failing
+//! enricher never fails the item.
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::error::{GatewayError, ProviderError};
+use crate::pacing::ProviderPacerRegistry;
+#[cfg(test)]
 use crate::pacing::RateLimiter;
 use crate::traits::{FieldEnricher, MatchProvider, RateLimit};
 use crate::types::{ProviderMetadata, ProviderSearchResult};
 use mariner_types::LibraryType;
 use mariner_types::ParsedFilename;
+
+/// How long a provider is skipped after returning [`ProviderError::RateLimited`].
+const RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(60);
+
+type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
 /// The provider gateway: resolves metadata by walking the configured pipeline
 /// per library type.
@@ -24,9 +34,12 @@ use mariner_types::ParsedFilename;
 pub struct Gateway {
     match_providers: HashMap<LibraryType, Vec<Arc<dyn MatchProvider>>>,
     field_enrichers: HashMap<LibraryType, Vec<Arc<dyn FieldEnricher>>>,
-    /// Keyed by provider name, so the gateway and the provider's own fan-out
-    /// share one limiter.
-    pacers: HashMap<&'static str, Arc<RateLimiter>>,
+    /// Shared with the providers' own fan-out: one limiter per provider name.
+    pacers: ProviderPacerRegistry,
+    /// Provider name -> end of its rate-limit cooldown.
+    cooldowns: Arc<Mutex<HashMap<&'static str, Instant>>>,
+    cooldown: Duration,
+    clock: Clock,
 }
 
 impl Gateway {
@@ -35,8 +48,30 @@ impl Gateway {
         Self {
             match_providers: HashMap::new(),
             field_enrichers: HashMap::new(),
-            pacers: HashMap::new(),
+            pacers: ProviderPacerRegistry::new(),
+            cooldowns: Arc::new(Mutex::new(HashMap::new())),
+            cooldown: RATE_LIMIT_COOLDOWN,
+            clock: Arc::new(Instant::now),
         }
+    }
+
+    /// Use a pacer registry created outside the gateway so the gateway and the
+    /// providers' own fan-out share the same [`RateLimiter`] per provider.
+    pub fn with_pacer_registry(mut self, pacers: ProviderPacerRegistry) -> Self {
+        self.pacers = pacers;
+        for p in self.match_providers.values().flatten() {
+            self.register_pacer(p.name(), p.rate_limit());
+        }
+        for e in self.field_enrichers.values().flatten() {
+            self.register_pacer(e.name(), e.rate_limit());
+        }
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Register match providers for a library type; order matters, first
@@ -106,8 +141,14 @@ impl Gateway {
                 if !enricher.needs_enrichment(&metadata, library_type) {
                     continue;
                 }
+                if self.is_cooling_down(enricher.name()) {
+                    continue;
+                }
                 self.pace(enricher.name()).await;
                 if let Err(e) = enricher.enrich(&mut metadata, library_type).await {
+                    if matches!(e, ProviderError::RateLimited(_)) {
+                        self.cool_down(enricher.name());
+                    }
                     tracing::warn!(
                         enricher = enricher.name(),
                         error = %e,
@@ -152,12 +193,19 @@ impl Gateway {
         library_type: &LibraryType,
     ) -> Result<Vec<ProviderSearchResult>, GatewayError> {
         let provider = self.find_match_provider(name, library_type)?;
+        if self.is_cooling_down(provider.name()) {
+            return Err(GatewayError::Exhausted);
+        }
         self.pace(provider.name()).await;
         // A raw search with no hits is an empty result set, not a pipeline
         // failure: `ProviderError::NotFound` must not become `Exhausted`.
         match provider.search(query, library_type).await {
             Ok(results) => Ok(results),
             Err(ProviderError::NotFound(_)) => Ok(Vec::new()),
+            Err(ProviderError::RateLimited(_)) => {
+                self.cool_down(provider.name());
+                Err(GatewayError::Exhausted)
+            }
             Err(error) => Err(GatewayError::from(error)),
         }
     }
@@ -172,9 +220,19 @@ impl Gateway {
         library_type: &LibraryType,
     ) -> Result<ProviderMetadata, GatewayError> {
         let provider = self.find_match_provider(name, library_type)?;
+        if self.is_cooling_down(provider.name()) {
+            return Err(GatewayError::Exhausted);
+        }
         self.pace(provider.name()).await;
         let canonical_id = provider.canonical_provider_id(provider_id, library_type);
-        Ok(provider.fetch_details(&canonical_id).await?)
+        match provider.fetch_details(&canonical_id).await {
+            Ok(metadata) => Ok(metadata),
+            Err(ProviderError::RateLimited(_)) => {
+                self.cool_down(provider.name());
+                Err(GatewayError::Exhausted)
+            }
+            Err(error) => Err(GatewayError::from(error)),
+        }
     }
 
     /// Locate a match provider by display name (case-insensitive) among those
@@ -197,8 +255,10 @@ impl Gateway {
 
     /// Walk the match providers in order with a single query, returning the
     /// first confident match, or `None` when every provider falls through
-    /// (NotFound/empty only).
+    /// (`NotFound`/empty or cooling down).
     ///
+    /// A provider that returns `RateLimited` is put in cooldown and skipped for
+    /// the rest of the walk; later resolves skip it without a network call.
     /// When no provider yields a unique match, the candidates each provider
     /// rejected as ambiguous are unioned and a candidate returned by more than
     /// one DISTINCT provider is trusted; details are then fetched from the
@@ -215,6 +275,13 @@ impl Gateway {
         let mut ambiguous: Vec<(Arc<dyn MatchProvider>, Vec<ProviderSearchResult>)> = Vec::new();
 
         for mp in match_providers {
+            if self.is_cooling_down(mp.name()) {
+                tracing::info!(
+                    provider = mp.name(),
+                    "provider cooling down after rate limit - skipping"
+                );
+                continue;
+            }
             self.pace(mp.name()).await;
 
             // The query is truncated so a hostile/typo'd one cannot balloon
@@ -234,8 +301,18 @@ impl Gateway {
                 Ok(results) if !results.is_empty() => match select_best(results.clone(), parsed) {
                     Ok(selection) => {
                         self.pace(mp.name()).await;
-                        let meta = mp.fetch_details(&selection.provider_id).await?;
-                        return Ok(Some(meta));
+                        match mp.fetch_details(&selection.provider_id).await {
+                            Ok(meta) => return Ok(Some(meta)),
+                            Err(ProviderError::RateLimited(_)) => {
+                                self.cool_down(mp.name());
+                                tracing::warn!(
+                                    provider = mp.name(),
+                                    "provider rate limited fetching details - cooling down"
+                                );
+                                continue;
+                            }
+                            Err(e) => return Err(GatewayError::from(e)),
+                        }
                     }
                     // Ambiguous — do NOT auto-pick. Keep the candidates for the
                     // consensus pass: another provider may agree on one of them
@@ -246,6 +323,14 @@ impl Gateway {
                     Err(e) => return Err(GatewayError::from(e)),
                 },
                 Ok(_) | Err(ProviderError::NotFound(_)) => continue,
+                Err(ProviderError::RateLimited(_)) => {
+                    self.cool_down(mp.name());
+                    tracing::warn!(
+                        provider = mp.name(),
+                        "provider rate limited - cooling down and falling through"
+                    );
+                    continue;
+                }
                 Err(e) => return Err(GatewayError::from(e)),
             }
         }
@@ -288,20 +373,28 @@ impl Gateway {
     ) -> Result<ProviderMetadata, GatewayError> {
         let mut last_err: Option<GatewayError> = None;
         for (provider, provider_id) in contributors {
+            if self.is_cooling_down(provider.name()) {
+                continue;
+            }
             self.pace(provider.name()).await;
             match provider.fetch_details(&provider_id).await {
                 Ok(meta) => return Ok(meta),
+                Err(ProviderError::RateLimited(_)) => {
+                    self.cool_down(provider.name());
+                    tracing::warn!(
+                        provider = provider.name(),
+                        "provider rate limited fetching consensus details - cooling down"
+                    );
+                }
                 Err(e) => last_err = Some(GatewayError::from(e)),
             }
         }
-        Err(last_err.unwrap_or(GatewayError::Ambiguous))
+        Err(last_err.unwrap_or(GatewayError::Exhausted))
     }
 
-    fn register_pacer(&mut self, name: &'static str, limit: Option<RateLimit>) {
+    fn register_pacer(&self, name: &'static str, limit: Option<RateLimit>) {
         if let Some(limit) = limit {
-            self.pacers
-                .entry(name)
-                .or_insert_with(|| Arc::new(RateLimiter::new(&limit)));
+            self.pacers.register(name, &limit);
         }
     }
 
@@ -309,6 +402,35 @@ impl Gateway {
         if let Some(pacer) = self.pacers.get(name) {
             pacer.acquire().await;
         }
+    }
+
+    fn is_cooling_down(&self, name: &str) -> bool {
+        let now = (self.clock)();
+        let mut cooldowns = self
+            .cooldowns
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match cooldowns.get(name) {
+            Some(until) if *until > now => true,
+            Some(_) => {
+                cooldowns.remove(name);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn cool_down(&self, name: &'static str) {
+        let until = (self.clock)() + self.cooldown;
+        self.cooldowns
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(name, until);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pacer_for(&self, name: &str) -> Option<Arc<RateLimiter>> {
+        self.pacers.get(name)
     }
 }
 
@@ -720,34 +842,152 @@ mod tests {
         assert!(matches!(result, Err(GatewayError::Aborted(_))));
     }
 
+    struct CountingRateLimitedProvider {
+        name: &'static str,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl MatchProvider for CountingRateLimitedProvider {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        async fn search(
+            &self,
+            _q: &str,
+            _lt: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Err(ProviderError::RateLimited("slow down".into()))
+        }
+        async fn fetch_details(&self, _id: &str) -> Result<ProviderMetadata, ProviderError> {
+            unreachable!()
+        }
+    }
+
     #[tokio::test]
-    async fn gateway_aborts_on_rate_limited_no_fallthrough() {
-        struct RateLimitedProvider;
+    async fn gateway_falls_through_on_rate_limited_and_cools_provider() {
+        let rate_limited = Arc::new(CountingRateLimitedProvider {
+            name: "ratelimited",
+            calls: AtomicUsize::new(0),
+        });
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![rate_limited.clone(), stub_match()]);
+
+        let meta = gateway
+            .resolve(&parsed("Example Title", Some(2010)), &LibraryType::Movie)
+            .await
+            .expect("second provider should match after the first is rate limited");
+        assert_eq!(meta.title, "Example Title");
+        assert_eq!(rate_limited.calls.load(Ordering::SeqCst), 1);
+        assert!(gateway.is_cooling_down("ratelimited"));
+
+        let again = gateway
+            .resolve(&parsed("Example Title", Some(2010)), &LibraryType::Movie)
+            .await
+            .expect("cooled provider should be skipped, not abort");
+        assert_eq!(again.title, "Example Title");
+        assert_eq!(
+            rate_limited.calls.load(Ordering::SeqCst),
+            1,
+            "a cooled provider must be skipped without a network call"
+        );
+    }
+
+    #[tokio::test]
+    async fn gateway_returns_exhausted_when_every_provider_is_cooled() {
+        let rate_limited = Arc::new(CountingRateLimitedProvider {
+            name: "ratelimited",
+            calls: AtomicUsize::new(0),
+        });
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![rate_limited.clone()]);
+
+        let first = gateway
+            .resolve(&parsed("test", None), &LibraryType::Movie)
+            .await;
+        assert!(matches!(first, Err(GatewayError::Exhausted)));
+        let second = gateway
+            .resolve(&parsed("test", None), &LibraryType::Movie)
+            .await;
+        assert!(matches!(second, Err(GatewayError::Exhausted)));
+        assert_eq!(
+            rate_limited.calls.load(Ordering::SeqCst),
+            1,
+            "the second resolve must skip the cooled provider"
+        );
+    }
+
+    #[tokio::test]
+    async fn gateway_provider_available_again_after_cooldown() {
+        struct RecoveringProvider {
+            calls: AtomicUsize,
+        }
         #[async_trait::async_trait]
-        impl MatchProvider for RateLimitedProvider {
+        impl MatchProvider for RecoveringProvider {
             fn name(&self) -> &'static str {
-                "ratelimited"
+                "recovering"
             }
             async fn search(
                 &self,
                 _q: &str,
                 _lt: &LibraryType,
             ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
-                Err(ProviderError::RateLimited("slow down".into()))
+                let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+                if call == 1 {
+                    return Err(ProviderError::RateLimited("slow down".into()));
+                }
+                Ok(vec![ProviderSearchResult {
+                    provider_id: "recovering-1".into(),
+                    title: "Recovered Title".into(),
+                    year: Some(2010),
+                    media_type: ProviderMediaType::Movie,
+                    poster_url: None,
+                }])
             }
             async fn fetch_details(&self, _id: &str) -> Result<ProviderMetadata, ProviderError> {
-                unreachable!()
+                Ok(ProviderMetadata {
+                    provider_id: "recovering-1".into(),
+                    title: "Recovered Title".into(),
+                    year: Some(2010),
+                    media_type: ProviderMediaType::Movie,
+                    provider: "recovering".into(),
+                    ..Default::default()
+                })
             }
         }
 
-        let gateway = Gateway::new().with_match_providers(
-            LibraryType::Movie,
-            vec![Arc::new(RateLimitedProvider), stub_match()],
-        );
-        let result = gateway
-            .resolve(&parsed("test", None), &LibraryType::Movie)
-            .await;
-        assert!(matches!(result, Err(GatewayError::Aborted(_))));
+        let now = Arc::new(Mutex::new(Instant::now()));
+        let clock_now = now.clone();
+        let recovering = Arc::new(RecoveringProvider {
+            calls: AtomicUsize::new(0),
+        });
+        let gateway = Gateway::new()
+            .with_clock(Arc::new(move || *clock_now.lock().unwrap()))
+            .with_match_providers(LibraryType::Movie, vec![recovering.clone(), stub_match()]);
+
+        let first = gateway
+            .resolve(&parsed("Example Title", Some(2010)), &LibraryType::Movie)
+            .await
+            .expect("fallback should match while the first provider is limited");
+        assert_eq!(first.title, "Example Title");
+        assert_eq!(recovering.calls.load(Ordering::SeqCst), 1);
+
+        let during = gateway
+            .resolve(&parsed("Example Title", Some(2010)), &LibraryType::Movie)
+            .await
+            .expect("fallback should match during cooldown");
+        assert_eq!(during.title, "Example Title");
+        assert_eq!(recovering.calls.load(Ordering::SeqCst), 1);
+
+        *now.lock().unwrap() += Duration::from_secs(61);
+
+        let after = gateway
+            .resolve(&parsed("Example Title", Some(2010)), &LibraryType::Movie)
+            .await
+            .expect("recovered provider should match after cooldown");
+        assert_eq!(after.title, "Recovered Title");
+        assert_eq!(recovering.calls.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
