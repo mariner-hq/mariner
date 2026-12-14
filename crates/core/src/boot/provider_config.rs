@@ -36,7 +36,7 @@ async fn check_credential(
     let check = validator.validate(provider, key).await;
     match &check {
         CredentialCheck::Valid => {}
-        CredentialCheck::Unverified { .. } => tracing::warn!(
+        CredentialCheck::Unverified => tracing::warn!(
             provider = provider.as_str(),
             "provider credential could not be verified; accepting provisionally"
         ),
@@ -402,9 +402,7 @@ mod tests {
         let store = store_with(Config::default());
         let validator = ScriptedValidator::new(|_, key| {
             if key == "new-key" {
-                CredentialCheck::Unverified {
-                    detail: "provider timeout".to_owned(),
-                }
+                CredentialCheck::Unverified
             } else {
                 CredentialCheck::Valid
             }
@@ -628,9 +626,7 @@ mod tests {
         let store = store_with(Config::default());
         let validator = ScriptedValidator::new(|_, key| {
             if key == "soft-key" {
-                CredentialCheck::Unverified {
-                    detail: "secret soft-key timed out".to_owned(),
-                }
+                CredentialCheck::Unverified
             } else {
                 CredentialCheck::Valid
             }

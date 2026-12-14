@@ -14314,8 +14314,6 @@ export interface operations {
                 q: string;
                 /** @description Optional media type filter (e.g. 'movie', 'tv', 'music') */
                 type?: string;
-                /** @description Only media without a provider, poster or backdrop */
-                unmatched?: boolean;
                 /** @description Number of items to skip (default: 0) */
                 offset?: number;
                 /** @description Maximum items to return (default: 20, max: 100) */

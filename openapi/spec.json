@@ -8673,15 +8673,6 @@
             }
           },
           {
-            "name": "unmatched",
-            "in": "query",
-            "description": "Only media without a provider, poster or backdrop",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
             "name": "offset",
             "in": "query",
             "description": "Number of items to skip (default: 0)",

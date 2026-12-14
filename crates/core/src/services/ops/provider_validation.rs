@@ -6,6 +6,7 @@
 //! The key is never logged or echoed by this module.
 
 use async_trait::async_trait;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -74,7 +75,7 @@ pub enum CredentialCheck {
     Invalid { detail: String },
     /// The provider could not be asked (transport, timeout, 5xx, rate limit);
     /// the credential is accepted provisionally and can be retried later.
-    Unverified { detail: String },
+    Unverified,
 }
 
 /// The externally visible outcome of a successful credential check.
@@ -130,9 +131,18 @@ pub struct ProviderGatewayStatus {
     pub error: Option<String>,
 }
 
+type CredentialFingerprint = [u8; 32];
+
+fn credential_fingerprint(key: &str) -> CredentialFingerprint {
+    let digest = Sha256::digest(key.as_bytes());
+    let mut fingerprint = [0u8; 32];
+    fingerprint.copy_from_slice(&digest);
+    fingerprint
+}
+
 #[derive(Default)]
 struct ProviderCredentialStateInner {
-    credentials: HashMap<ProviderCredential, (String, CredentialDisposition)>,
+    credentials: HashMap<ProviderCredential, (CredentialFingerprint, CredentialDisposition)>,
     gateway_pending: bool,
     gateway_error: Option<String>,
 }
@@ -156,17 +166,18 @@ impl ProviderCredentialState {
     pub fn record(&self, provider: ProviderCredential, key: &str, check: &CredentialCheck) {
         let disposition = match check {
             CredentialCheck::Valid => CredentialDisposition::Valid,
-            CredentialCheck::Unverified { .. } => CredentialDisposition::Unverified,
+            CredentialCheck::Unverified => CredentialDisposition::Unverified,
             CredentialCheck::Invalid { .. } => CredentialDisposition::Rejected,
         };
         self.inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .credentials
-            .insert(provider, (key.to_owned(), disposition));
+            .insert(provider, (credential_fingerprint(key), disposition));
     }
 
     pub fn lookup(&self, provider: ProviderCredential, key: &str) -> Option<CredentialDisposition> {
+        let fingerprint = credential_fingerprint(key);
         let inner = self
             .inner
             .lock()
@@ -174,7 +185,7 @@ impl ProviderCredentialState {
         inner
             .credentials
             .get(&provider)
-            .filter(|(known, _)| known == key)
+            .filter(|(known, _)| *known == fingerprint)
             .map(|(_, disposition)| *disposition)
     }
 
@@ -233,16 +244,12 @@ impl ProviderCredentialValidator for LiveProviderCredentialValidator {
                 let pacers = ProviderPacerRegistry::new();
                 match TmdbProvider::new(key.to_owned(), None, &pacers) {
                     Ok(provider) => credential_check(provider.validate_credentials().await),
-                    Err(error) => CredentialCheck::Unverified {
-                        detail: error.to_string(),
-                    },
+                    Err(_) => CredentialCheck::Unverified,
                 }
             }
             ProviderCredential::Tvdb => match TvdbProvider::new(key.to_owned()) {
                 Ok(provider) => credential_check(provider.validate_credentials().await),
-                Err(error) => CredentialCheck::Unverified {
-                    detail: error.to_string(),
-                },
+                Err(_) => CredentialCheck::Unverified,
             },
         }
     }
@@ -252,9 +259,7 @@ fn credential_check(result: Result<(), ProviderError>) -> CredentialCheck {
     match result {
         Ok(()) => CredentialCheck::Valid,
         Err(ProviderError::InvalidCredentials(detail)) => CredentialCheck::Invalid { detail },
-        Err(error) => CredentialCheck::Unverified {
-            detail: error.to_string(),
-        },
+        Err(_) => CredentialCheck::Unverified,
     }
 }
 
@@ -299,9 +304,7 @@ mod tests {
         state.record(
             ProviderCredential::Tvdb,
             "soft",
-            &CredentialCheck::Unverified {
-                detail: "timeout".into(),
-            },
+            &CredentialCheck::Unverified,
         );
         assert_eq!(
             state.lookup(ProviderCredential::Tvdb, "soft"),
@@ -361,15 +364,11 @@ mod tests {
         );
         assert_eq!(
             credential_check(Err(ProviderError::ProviderFailure("timeout".into()))),
-            CredentialCheck::Unverified {
-                detail: "provider failure: timeout".into()
-            }
+            CredentialCheck::Unverified
         );
         assert_eq!(
             credential_check(Err(ProviderError::RateLimited("slow down".into()))),
-            CredentialCheck::Unverified {
-                detail: "rate limited: slow down".into()
-            }
+            CredentialCheck::Unverified
         );
     }
 }

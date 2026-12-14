@@ -18,6 +18,7 @@ reqwest: reviewed workspace dependency
 rusqlite: reviewed workspace dependency
 serde: reviewed workspace dependency
 serde_json: reviewed workspace dependency
+sha2: SHA-256 fingerprinting for provider credential state (never retains raw key material)
 sqlx: reviewed workspace dependency
 subtle: constant-time comparison for OIDC CSRF state
 tempfile: reviewed workspace dependency

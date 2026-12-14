@@ -244,25 +244,18 @@ pub async fn search_by_title(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct SearchFilters<'a> {
-    pub media_type: Option<&'a str>,
-    pub unmatched: bool,
-}
-
 /// Count non-episode items matching a title or person-name search; `allowed`
 /// restricts to the viewer's granted libraries.
 pub async fn count_search_by_title(
     pool: &SqlitePool,
     query: &str,
-    filters: SearchFilters<'_>,
+    media_type: Option<&str>,
     restriction: Option<&ContentRestriction>,
     allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
     let Some(match_query) = fts_query(query) else {
         return Ok(0);
     };
-    let media_type = filters.media_type;
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM (SELECT mi.id AS id \
              FROM media_items mi \
@@ -292,9 +285,6 @@ pub async fn count_search_by_title(
     push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
     push_metadata_present_item(&mut builder);
-    if filters.unmatched {
-        builder.push(" AND ").push(UNMATCHED_ITEM);
-    }
     builder.push(")");
 
     let row: (i64,) = builder
@@ -328,7 +318,7 @@ pub async fn fetch_matches(
 pub async fn search_matches(
     pool: &SqlitePool,
     query: &str,
-    filters: SearchFilters<'_>,
+    media_type: Option<&str>,
     restriction: Option<&ContentRestriction>,
     allowed: Option<&[LibraryId]>,
     offset: i64,
@@ -337,7 +327,6 @@ pub async fn search_matches(
     let Some(match_query) = fts_query(query) else {
         return Ok(Vec::new());
     };
-    let media_type = filters.media_type;
     // bm25 column weights: title 8, overview 2, so a title hit outranks an
     // overview hit; a stable id tiebreak follows the rank.
     let mut builder = QueryBuilder::<Sqlite>::new(
@@ -378,9 +367,6 @@ pub async fn search_matches(
     push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
     push_metadata_present_item(&mut builder);
-    if filters.unmatched {
-        builder.push(" AND ").push(UNMATCHED_ITEM);
-    }
     builder.push(
         " UNION ALL \
          SELECT 'show' AS result_kind, ts.id AS result_id, ts.title AS sort_title, show_fts.rank AS rank \
@@ -416,9 +402,6 @@ pub async fn search_matches(
     push_show_library_filter(&mut builder, allowed);
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
     push_metadata_present_show(&mut builder);
-    if filters.unmatched {
-        builder.push(" AND ").push(UNMATCHED_SHOW);
-    }
     builder.push(") ORDER BY rank IS NULL, rank, sort_title, result_kind, result_id LIMIT ");
     builder.push_bind(limit);
     builder.push(" OFFSET ");
@@ -677,18 +660,10 @@ mod tests {
         let matches = |query: &'static str| {
             let pool = db.pool.clone();
             async move {
-                crate::models::media_item::search_matches(
-                    &pool,
-                    query,
-                    Default::default(),
-                    None,
-                    None,
-                    0,
-                    10,
-                )
-                .await
-                .expect("search")
-                .len()
+                crate::models::media_item::search_matches(&pool, query, None, None, None, 0, 10)
+                    .await
+                    .expect("search")
+                    .len()
             }
         };
 

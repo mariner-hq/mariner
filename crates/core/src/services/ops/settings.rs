@@ -320,7 +320,7 @@ impl SettingsService {
             }
             match check {
                 CredentialCheck::Valid => {}
-                CredentialCheck::Unverified { .. } => {
+                CredentialCheck::Unverified => {
                     tracing::warn!(
                         provider = provider.as_str(),
                         "provider credential could not be verified; storing key"
@@ -411,7 +411,7 @@ impl SettingsService {
         }
         match self.run_validation(provider, key).await {
             CredentialCheck::Valid => Ok(ProviderCredentialStatus::Valid),
-            CredentialCheck::Unverified { .. } => {
+            CredentialCheck::Unverified => {
                 tracing::warn!(
                     provider = provider.as_str(),
                     "provider credential validation was unverified"
@@ -430,9 +430,7 @@ impl SettingsService {
 
     async fn run_validation(&self, provider: ProviderCredential, key: &str) -> CredentialCheck {
         let Some(validator) = &self.credential_validator else {
-            return CredentialCheck::Unverified {
-                detail: "no credential validator configured".to_owned(),
-            };
+            return CredentialCheck::Unverified;
         };
         validator.validate(provider, key).await
     }
@@ -547,9 +545,7 @@ mod tests {
     #[tokio::test]
     async fn provider_key_set_stores_unverified_credential_and_logs() {
         let db = crate::test_support::test_db().await;
-        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified {
-            detail: "timed out".to_owned(),
-        }));
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified));
         let service = SettingsService::new(store())
             .with_write_actor(db.handle.clone())
             .with_credential_validator(validator);
@@ -571,9 +567,7 @@ mod tests {
     async fn provider_key_validation_boundary_and_credential_status() {
         let db = crate::test_support::test_db().await;
         let state = Arc::new(ProviderCredentialState::new());
-        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified {
-            detail: "timeout".to_owned(),
-        }));
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified));
         let service = SettingsService::new(store())
             .with_write_actor(db.handle.clone())
             .with_credential_validator(validator.clone())
@@ -649,9 +643,7 @@ mod tests {
         );
 
         let unverified = SettingsService::new(store()).with_credential_validator(Arc::new(
-            ScriptedValidator::new(CredentialCheck::Unverified {
-                detail: "offline".to_owned(),
-            }),
+            ScriptedValidator::new(CredentialCheck::Unverified),
         ));
         assert_eq!(
             unverified

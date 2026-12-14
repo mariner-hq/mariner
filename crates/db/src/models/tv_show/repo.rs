@@ -173,7 +173,6 @@ pub async fn needs_review(pool: &SqlitePool, show_id: ShowId) -> Result<bool, Mo
 pub async fn count_search_shows(
     pool: &SqlitePool,
     query: &str,
-    unmatched: bool,
     restriction: Option<&ContentRestriction>,
     allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
@@ -209,11 +208,6 @@ pub async fn count_search_shows(
     );
     builder.push_bind(query);
     builder.push(" || '%'))");
-    if unmatched {
-        builder
-            .push(" AND ")
-            .push(crate::models::media_item::UNMATCHED_SHOW);
-    }
     push_show_library_filter(&mut builder, allowed);
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
     push_metadata_present_show(&mut builder);

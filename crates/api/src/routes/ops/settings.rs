@@ -624,9 +624,7 @@ mod tests {
         );
 
         let db = mariner_core::test_support::test_db().await;
-        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified {
-            detail: "provider timeout".into(),
-        }));
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified));
         let (state, token) = admin_state_with_validator(&db, validator).await;
         let app = router().with_state(state);
         let res = app
@@ -688,9 +686,7 @@ mod tests {
         );
 
         let db = mariner_core::test_support::test_db().await;
-        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified {
-            detail: "provider timeout".into(),
-        }));
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified));
         let (state, token) = admin_state_with_validator(&db, validator).await;
         let app = router().with_state(state);
         let res = app
@@ -748,9 +744,7 @@ mod tests {
     #[tokio::test]
     async fn settings_report_unverified_provider_status() {
         let db = mariner_core::test_support::test_db().await;
-        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified {
-            detail: "timeout with secret key".to_owned(),
-        }));
+        let validator = Arc::new(ScriptedValidator::new(CredentialCheck::Unverified));
         let (state, token) = admin_state_with_validator(&db, validator).await;
         let app = router().with_state(state);
 
