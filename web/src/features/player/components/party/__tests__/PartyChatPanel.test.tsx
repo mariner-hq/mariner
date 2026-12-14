@@ -37,7 +37,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Vitest 4: restoreAllMocks handles spies; resetAllMocks clears vi.fn() mocks.
   vi.restoreAllMocks();
+  vi.resetAllMocks();
 });
 
 describe("PartyChatPanel", () => {

@@ -1,333 +1,338 @@
-import { vi } from "vitest";
+import { vi, type Mock } from "vitest";
 
 /**
  * Mock shape and accessor for `@/lib/client`: build the shape inside `vi.mock`,
  * then resolve leaves by dot-path with `createClientMocks`.
  */
 
-/** Fresh vi.fn() tree — call inside vi.mock so vi.fn() runs at the right time. */
+/** Every client method is async and accepts arbitrary arguments. */
+export type ApiMock = Mock<(...args: never[]) => Promise<unknown>>;
+
+const apiFn = () => vi.fn<(...args: never[]) => Promise<unknown>>();
+
+/** Fresh mock tree — call inside vi.mock so the mocks run at the right time. */
 export function createClientMockShape() {
   return {
     auth: {
-      me: { get: vi.fn() },
-      login: { post: vi.fn() },
-      logout: { post: vi.fn() },
-      register: { post: vi.fn() },
+      me: { get: apiFn() },
+      login: { post: apiFn() },
+      logout: { post: apiFn() },
+      register: { post: apiFn() },
     },
     jobs: {
       admin: {
-        list: { get: vi.fn() },
-        summary: { get: vi.fn() },
-        getById: { get: vi.fn() },
-        runs: { get: vi.fn() },
-        cancel: { post: vi.fn() },
-        retry: { post: vi.fn() },
+        list: { get: apiFn() },
+        summary: { get: apiFn() },
+        getById: { get: apiFn() },
+        runs: { get: apiFn() },
+        cancel: { post: apiFn() },
+        retry: { post: apiFn() },
       },
     },
     libraries: {
-      list: { get: vi.fn(), post: vi.fn() },
-      getById: { get: vi.fn() },
-      update: { put: vi.fn() },
-      deleteById: { delete: vi.fn() },
-      detect_folders: { get: vi.fn() },
-      items: { get: vi.fn() },
-      shows: { get: vi.fn() },
+      list: { get: apiFn(), post: apiFn() },
+      getById: { get: apiFn() },
+      update: { put: apiFn() },
+      deleteById: { delete: apiFn() },
+      detect_folders: { get: apiFn() },
+      items: { get: apiFn() },
+      shows: { get: apiFn() },
       scan: {
-        post: vi.fn(),
-        cancel: { post: vi.fn() },
+        post: apiFn(),
+        cancel: { post: apiFn() },
       },
-      scan_schedules: { get: vi.fn() },
+      scan_schedules: { get: apiFn() },
       schedule: {
-        get: vi.fn(),
-        put: vi.fn(),
-        delete: vi.fn(),
+        get: apiFn(),
+        put: apiFn(),
+        delete: apiFn(),
       },
-      trickplay_status: { get: vi.fn() },
+      trickplay_status: { get: apiFn() },
     },
     items: {
-      getById: { get: vi.fn() },
-      technical_info: { get: vi.fn() },
-      deleteById: { delete: vi.fn() },
+      getById: { get: apiFn() },
+      technical_info: { get: apiFn() },
+      deleteById: { delete: apiFn() },
       images: {
-        get: vi.fn(),
-        select: { put: vi.fn() },
-        variant: { getById: { get: vi.fn() } },
+        get: apiFn(),
+        select: { put: apiFn() },
+        variant: { getById: { get: apiFn() } },
       },
       trickplay: {
-        get: vi.fn(),
-        "sprite.jpg": { get: vi.fn() },
+        get: apiFn(),
+        "sprite.jpg": { get: apiFn() },
       },
     },
     enrichment: {
       admin: {
-        list: { post: vi.fn() },
-        pending: { get: vi.fn() },
-        preview: { post: vi.fn() },
+        list: { post: apiFn() },
+        pending: { get: apiFn() },
+        preview: { post: apiFn() },
       },
       items: {
-        enrich: { post: vi.fn() },
+        enrich: { post: apiFn() },
       },
     },
     shows: {
-      list: { get: vi.fn() },
-      getById: { get: vi.fn() },
+      list: { get: apiFn() },
+      getById: { get: apiFn() },
       seasons: {
-        getById: { get: vi.fn() },
-        items: { get: vi.fn() },
+        getById: { get: apiFn() },
+        items: { get: apiFn() },
       },
-      enrich: { post: vi.fn() },
+      enrich: { post: apiFn() },
     },
     people: {
-      list: { get: vi.fn() },
-      getById: { get: vi.fn() },
-      credits: { get: vi.fn() },
+      list: { get: apiFn() },
+      getById: { get: apiFn() },
+      credits: { get: apiFn() },
     },
     genres: {
-      list: { get: vi.fn() },
-      getById: { get: vi.fn() },
-      items: { get: vi.fn() },
+      list: { get: apiFn() },
+      getById: { get: apiFn() },
+      items: { get: apiFn() },
     },
     browse: {
-      list: { post: vi.fn() },
-      favorites: { post: vi.fn() },
+      list: { post: apiFn() },
+      favorites: { post: apiFn() },
     },
     favorites: {
-      list: { get: vi.fn() },
-      update: { put: vi.fn() },
-      deleteById: { delete: vi.fn() },
+      list: { get: apiFn() },
+      update: { put: apiFn() },
+      deleteById: { delete: apiFn() },
     },
     home: {
-      list: { get: vi.fn() },
+      list: { get: apiFn() },
     },
     collections: {
-      list: { get: vi.fn(), post: vi.fn() },
-      getById: { get: vi.fn() },
-      update: { put: vi.fn() },
-      deleteById: { delete: vi.fn() },
+      list: { get: apiFn(), post: apiFn() },
+      getById: { get: apiFn() },
+      update: { put: apiFn() },
+      deleteById: { delete: apiFn() },
       items: {
-        get: vi.fn(),
-        post: vi.fn(),
-        deleteById: { delete: vi.fn() },
-        order: { put: vi.fn() },
+        get: apiFn(),
+        post: apiFn(),
+        deleteById: { delete: apiFn() },
+        order: { put: apiFn() },
       },
     },
     smart_playlists: {
-      list: { get: vi.fn(), post: vi.fn() },
-      getById: { get: vi.fn() },
-      update: { put: vi.fn() },
-      deleteById: { delete: vi.fn() },
-      items: { get: vi.fn() },
+      list: { get: apiFn(), post: apiFn() },
+      getById: { get: apiFn() },
+      update: { put: apiFn() },
+      deleteById: { delete: apiFn() },
+      items: { get: apiFn() },
     },
     playback: {
-      continue_watching: { get: vi.fn() },
+      continue_watching: { get: apiFn() },
       items: {
-        next_up: { get: vi.fn() },
+        next_up: { get: apiFn() },
         playback_state: {
-          get: vi.fn(),
-          put: vi.fn(),
+          get: apiFn(),
+          put: apiFn(),
         },
       },
     },
     party: {
       parties: {
-        get: vi.fn(),
-        post: vi.fn(),
-        chat: { post: vi.fn() },
-        control: { post: vi.fn() },
-        events: { get: vi.fn() },
-        getById: { get: vi.fn() },
-        join: { post: vi.fn() },
-        leave: { post: vi.fn() },
-        ready: { post: vi.fn() },
-        start: { post: vi.fn() },
+        get: apiFn(),
+        post: apiFn(),
+        chat: { post: apiFn() },
+        control: { post: apiFn() },
+        events: { get: apiFn() },
+        getById: { get: apiFn() },
+        join: { post: apiFn() },
+        leave: { post: apiFn() },
+        ready: { post: apiFn() },
+        start: { post: apiFn() },
       },
     },
     streaming: {
       items: {
-        hls: { get: vi.fn() },
-        stream: { get: vi.fn() },
+        hls: { get: apiFn() },
+        stream: { get: apiFn() },
       },
       hls: {
-        deleteById: { delete: vi.fn() },
-        path: { get: vi.fn() },
+        deleteById: { delete: apiFn() },
+        path: { get: apiFn() },
       },
     },
     subtitles: {
       items: {
         subtitles: {
-          get: vi.fn(),
-          getById: { get: vi.fn() },
-          search: { get: vi.fn() },
-          download: { post: vi.fn() },
-          preview: { post: vi.fn() },
+          get: apiFn(),
+          getById: { get: apiFn() },
+          search: { get: apiFn() },
+          download: { post: apiFn() },
+          preview: { post: apiFn() },
         },
       },
     },
-    search: { list: { get: vi.fn() } },
+    search: { list: { get: apiFn() } },
     metadata: {
       items: {
         metadata: {
-          get: vi.fn(),
-          put: vi.fn(),
-          delete: vi.fn(),
+          get: apiFn(),
+          put: apiFn(),
+          delete: apiFn(),
         },
       },
     },
     system: {
-      info: { get: vi.fn() },
-      storage: { get: vi.fn() },
+      info: { get: apiFn() },
+      storage: { get: apiFn() },
     },
     sessions: {
-      list: { get: vi.fn(), delete: vi.fn() },
-      deleteById: { delete: vi.fn() },
+      list: { get: apiFn(), delete: apiFn() },
+      deleteById: { delete: apiFn() },
     },
     devices: {
-      list: { get: vi.fn() },
-      revoke: { post: vi.fn() },
+      list: { get: apiFn() },
+      revoke: { post: apiFn() },
     },
     scheduled_tasks: {
       admin: {
-        list: { get: vi.fn(), post: vi.fn() },
-        patch: { patch: vi.fn() },
-        deleteById: { delete: vi.fn() },
-        run: { post: vi.fn() },
-        runs: { get: vi.fn() },
-        job_kinds: { get: vi.fn() },
+        list: { get: apiFn(), post: apiFn() },
+        patch: { patch: apiFn() },
+        deleteById: { delete: apiFn() },
+        run: { post: apiFn() },
+        runs: { get: apiFn() },
+        job_kinds: { get: apiFn() },
       },
     },
     settings: {
-      list: { get: vi.fn() },
-      update: { put: vi.fn() },
-      deleteById: { delete: vi.fn() },
+      list: { get: apiFn() },
+      update: { put: apiFn() },
+      deleteById: { delete: apiFn() },
     },
     backups: {
-      list: { get: vi.fn(), post: vi.fn() },
-      getById: { get: vi.fn() },
-      deleteById: { delete: vi.fn() },
-      restore: { post: vi.fn() },
+      list: { get: apiFn(), post: apiFn() },
+      getById: { get: apiFn() },
+      deleteById: { delete: apiFn() },
+      restore: { post: apiFn() },
     },
     admin: {
       duplicates: {
-        get: vi.fn(),
-        resolve: { post: vi.fn() },
-        resolved: { get: vi.fn() },
-        undo: { post: vi.fn() },
+        get: apiFn(),
+        resolve: { post: apiFn() },
+        resolved: { get: apiFn() },
+        undo: { post: apiFn() },
       },
-      health: { get: vi.fn() },
-      needs_review: { get: vi.fn() },
+      health: { get: apiFn() },
+      needs_review: { get: apiFn() },
       metadata: {
-        providers: { get: vi.fn() },
-        search: { post: vi.fn() },
-        apply: { post: vi.fn() },
+        providers: { get: apiFn() },
+        search: { post: apiFn() },
+        apply: { post: apiFn() },
       },
       shows: {
         metadata: {
-          search: { post: vi.fn() },
-          apply: { post: vi.fn() },
+          search: { post: apiFn() },
+          apply: { post: apiFn() },
         },
       },
       trickplay: {
-        generate: { post: vi.fn() },
+        generate: { post: apiFn() },
       },
     },
     downloads: {
-      list: { get: vi.fn() },
-      deleteById: { delete: vi.fn() },
-      file: { get: vi.fn() },
+      list: { get: apiFn() },
+      deleteById: { delete: apiFn() },
+      file: { get: apiFn() },
       items: {
         download: {
-          post: vi.fn(),
-          options: { get: vi.fn() },
+          post: apiFn(),
+          options: { get: apiFn() },
         },
       },
       admin: {
-        list: { get: vi.fn() },
-        deleteById: { delete: vi.fn() },
+        list: { get: apiFn() },
+        deleteById: { delete: apiFn() },
       },
     },
     users: {
-      list: { get: vi.fn(), post: vi.fn() },
-      getById: { get: vi.fn() },
-      update: { put: vi.fn() },
-      deleteById: { delete: vi.fn() },
+      list: { get: apiFn(), post: apiFn() },
+      getById: { get: apiFn() },
+      update: { put: apiFn() },
+      deleteById: { delete: apiFn() },
       libraries: {
-        get: vi.fn(),
-        put: vi.fn(),
+        get: apiFn(),
+        put: apiFn(),
       },
-      stats: { get: vi.fn() },
+      stats: { get: apiFn() },
     },
     me: {
-      profile: { put: vi.fn() },
-      password: { put: vi.fn() },
+      profile: { put: apiFn() },
+      password: { put: apiFn() },
       preferences: {
-        get: vi.fn(),
-        deleteById: { delete: vi.fn() },
-        update: { put: vi.fn() },
+        get: apiFn(),
+        deleteById: { delete: apiFn() },
+        update: { put: apiFn() },
       },
       sessions: {
-        get: vi.fn(),
-        deleteById: { delete: vi.fn() },
+        get: apiFn(),
+        deleteById: { delete: apiFn() },
       },
       devices: {
-        get: vi.fn(),
-        patch: { patch: vi.fn() },
-        revoke: { post: vi.fn() },
-        merge: { post: vi.fn() },
+        get: apiFn(),
+        patch: { patch: apiFn() },
+        revoke: { post: apiFn() },
+        merge: { post: apiFn() },
       },
-      stats: { get: vi.fn() },
-      theme: { put: vi.fn() },
+      stats: { get: apiFn() },
+      theme: { put: apiFn() },
     },
     share: {
-      getById: { get: vi.fn() },
+      getById: { get: apiFn() },
       items: {
-        get: vi.fn(),
-        getById: { get: vi.fn() },
-        stream: { get: vi.fn() },
-        technical_info: { get: vi.fn() },
-        hls: { get: vi.fn() },
-        images: { getById: { get: vi.fn() } },
+        get: apiFn(),
+        getById: { get: apiFn() },
+        stream: { get: apiFn() },
+        technical_info: { get: apiFn() },
+        hls: { get: apiFn() },
+        images: { getById: { get: apiFn() } },
         subtitles: {
-          get: vi.fn(),
-          getById: { get: vi.fn() },
+          get: apiFn(),
+          getById: { get: apiFn() },
         },
       },
       shows: {
-        getById: { get: vi.fn() },
-        images: { getById: { get: vi.fn() } },
+        getById: { get: apiFn() },
+        images: { getById: { get: apiFn() } },
       },
       seasons: {
-        items: { get: vi.fn() },
-        images: { getById: { get: vi.fn() } },
+        items: { get: apiFn() },
+        images: { getById: { get: apiFn() } },
       },
       hls: {
-        deleteById: { delete: vi.fn() },
-        path: { get: vi.fn() },
+        deleteById: { delete: apiFn() },
+        path: { get: apiFn() },
       },
     },
     share_tokens: {
-      list: { get: vi.fn(), post: vi.fn() },
-      deleteById: { delete: vi.fn() },
-      purge: { delete: vi.fn() },
+      list: { get: apiFn(), post: apiFn() },
+      deleteById: { delete: apiFn() },
+      purge: { delete: apiFn() },
     },
     webhooks: {
-      list: { get: vi.fn(), post: vi.fn() },
-      deleteById: { delete: vi.fn() },
-      test: { post: vi.fn() },
+      list: { get: apiFn(), post: apiFn() },
+      deleteById: { delete: apiFn() },
+      test: { post: apiFn() },
     },
     theme: {
-      themes: { get: vi.fn() },
-      "boot.js": { get: vi.fn() },
+      themes: { get: apiFn() },
+      "boot.js": { get: apiFn() },
       admin: {
         themes: {
-          import: { post: vi.fn() },
-          activate: { put: vi.fn() },
-          deleteById: { delete: vi.fn() },
-          engine: { get: vi.fn(), put: vi.fn() },
+          import: { post: apiFn() },
+          activate: { put: apiFn() },
+          deleteById: { delete: apiFn() },
+          engine: { get: apiFn(), put: apiFn() },
         },
       },
     },
     events: {
-      activity_feed: { get: vi.fn() },
+      activity_feed: { get: apiFn() },
     },
   };
 }
@@ -335,10 +340,10 @@ export function createClientMockShape() {
 /** Mirrors the shape of `createClientMockShape()` so path lookups stay typed. */
 type ClientShape = ReturnType<typeof createClientMockShape>;
 
-const pathCache = new Map<string, ReturnType<typeof vi.fn>>();
+const pathCache = new Map<string, ApiMock>();
 
 export function createClientMocks(shape: ClientShape) {
-  return function resolve(path: string): ReturnType<typeof vi.fn> {
+  return function resolve(path: string): ApiMock {
     const cached = pathCache.get(path);
     if (cached) return cached;
 
@@ -347,7 +352,7 @@ export function createClientMocks(shape: ClientShape) {
       const node = current as Record<string, unknown> | null | undefined;
       current = node?.[part];
     }
-    const mock = vi.mocked(current as ReturnType<typeof vi.fn>);
+    const mock = vi.mocked(current as ApiMock);
     pathCache.set(path, mock);
     return mock;
   };

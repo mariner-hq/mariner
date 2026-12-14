@@ -140,7 +140,7 @@ describe("SmartPlaylistBuilderPage", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.collections.savePlaylist }));
 
     await waitFor(() => expect(listPostMock).toHaveBeenCalled());
-    const body = listPostMock.mock.calls[0][0];
+    const body = listPostMock.mock.calls[0][0] as { name: string; sorts: string[]; rules: unknown };
     expect(body.name).toBe("Sci-Fi");
     expect(body.sorts).toEqual(["added_desc"]);
     expect(body.rules).toEqual({
@@ -204,7 +204,7 @@ describe("SmartPlaylistBuilderPage", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.collections.savePlaylist }));
 
     await waitFor(() => expect(updatePutMock).toHaveBeenCalled());
-    const [id, body] = updatePutMock.mock.calls[0];
+    const [id, body] = updatePutMock.mock.calls[0] as unknown as [string, { name: string; sorts: string[] }];
     expect(id).toBe("pl-9");
     expect(body.name).toBe("Renamed");
     expect(navigate).toHaveBeenCalledWith(
@@ -234,7 +234,7 @@ describe("SmartPlaylistBuilderPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: strings.collections.savePlaylist }));
     await waitFor(() => expect(updatePutMock).toHaveBeenCalled());
-    const [, body] = updatePutMock.mock.calls[0];
+    const [, body] = updatePutMock.mock.calls[0] as unknown as [string, { sorts: string[] }];
     expect(body.sorts).toEqual(["title_asc"]);
   });
 });

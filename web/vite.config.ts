@@ -66,14 +66,15 @@ export default defineConfig({
         "src/lib/client.ts",
         "src/vite-env.d.ts",
       ],
-      // Baseline from the 2026-10-24 run: lines 89.63, branches 84.71,
-      // functions 78.81. Set a ratchet floor, not the current number, so
-      // ordinary churn does not produce a false failure.
+      // Baseline from the 2026-12-13 Vitest 4 run with AST-aware v8 remapping:
+      // lines 83.96, branches 75.09, functions 76.25, statements 81.38. Set a
+      // ratchet floor, not the current number, so ordinary churn does not
+      // produce a false failure.
       thresholds: {
-        lines: 88,
-        statements: 88,
-        branches: 83,
-        functions: 77,
+        lines: 82,
+        statements: 80,
+        branches: 73,
+        functions: 75,
       },
     },
   },

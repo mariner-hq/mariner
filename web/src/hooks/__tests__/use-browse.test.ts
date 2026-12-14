@@ -56,7 +56,8 @@ describe("useBrowseEntries", () => {
     );
     await waitFor(() => expect(listMock).toHaveBeenCalled());
 
-    expect(listMock.mock.calls[0][0].filter).toEqual({
+    const body = listMock.mock.calls[0][0] as { filter: unknown };
+    expect(body.filter).toEqual({
       kind: "group",
       conjunction: "and",
       children: [

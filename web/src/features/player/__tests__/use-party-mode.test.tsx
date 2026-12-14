@@ -251,7 +251,9 @@ afterEach(() => {
 
 describe("player party mode", () => {
   beforeEach(() => {
+    // Vitest 4: restoreAllMocks handles spies; resetAllMocks clears vi.fn() mocks.
     vi.restoreAllMocks();
+    vi.resetAllMocks();
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     // Tests that hold a manifest open override this; the default expects ready.
