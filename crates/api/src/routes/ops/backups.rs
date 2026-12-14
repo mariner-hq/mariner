@@ -167,7 +167,7 @@ async fn restore_backup(
         StatusCode::ACCEPTED,
         Json(RestoreAcceptedResponse::new(
             accepted.restart_required,
-            "Restore will be applied on the next restart — it replaces ALL server data (users, settings overrides, schedules) with the backup point.".to_owned(),
+            "Restore will be applied on the next restart. It replaces ALL server data (users, settings overrides, schedules) with the backup point; secret keys, sessions, share links, and webhook configurations are excluded from backups and must be recreated.".to_owned(),
         )),
     ))
 }

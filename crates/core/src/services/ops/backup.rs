@@ -11,6 +11,8 @@ use mariner_db::models::error::ModelError;
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
+
+use super::backup_scrub::scrub_backup_secrets;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -128,19 +130,27 @@ impl BackupService {
         // break delete/restore/download if the process CWD changed.
         let (size_bytes, file_path) =
             tokio::task::spawn_blocking(move || -> Result<(i64, String), BackupError> {
-                std::fs::create_dir_all(&backups_dir)?;
+                ensure_private_dir(&backups_dir)?;
                 let mut dest = dest_for_task;
                 let mut attempt = 1u32;
                 while dest.exists() {
                     dest = backups_dir.join(format!("{base_name}_{}", attempt + 1));
                     attempt += 1;
                 }
-                backup_db_to(&db_path, &dest)?;
-                let size = std::fs::metadata(&dest)
-                    .map(|m| m.len() as i64)
-                    .map_err(BackupError::from)?;
-                let canonical = std::fs::canonicalize(&dest).map_err(BackupError::from)?;
-                Ok((size, canonical.to_string_lossy().to_string()))
+                let result = (|| -> Result<(i64, String), BackupError> {
+                    backup_db_to(&db_path, &dest)?;
+                    scrub_backup_secrets(&dest)?;
+                    set_private_file_permissions(&dest)?;
+                    let size = std::fs::metadata(&dest)
+                        .map(|m| m.len() as i64)
+                        .map_err(BackupError::from)?;
+                    let canonical = std::fs::canonicalize(&dest).map_err(BackupError::from)?;
+                    Ok((size, canonical.to_string_lossy().to_string()))
+                })();
+                if result.is_err() {
+                    remove_snapshot_files(&dest);
+                }
+                result
             })
             .await
             .map_err(|e| BackupError::RestoreFailed(format!("backup task failed: {e}")))??;
@@ -245,7 +255,10 @@ impl BackupService {
             }
             let _ = std::fs::remove_file(&marker);
             // Marker holds the path then the id, needed for `backup.restored`.
-            std::fs::write(&marker, format!("{}\n{}\n", path.display(), backup.id))?;
+            write_private_file(
+                &marker,
+                format!("{}\n{}\n", path.display(), backup.id).as_bytes(),
+            )?;
             Ok(())
         })
         .await
@@ -253,6 +266,78 @@ impl BackupService {
         Ok(RestoreAccepted {
             restart_required: true,
         })
+    }
+}
+
+/// Create the backups directory with owner-only permissions where supported.
+fn ensure_private_dir(path: &Path) -> Result<(), BackupError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true).mode(0o700);
+        builder.create(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(path)?;
+    }
+    Ok(())
+}
+
+/// Restrict a backup file to its owner where supported.
+fn set_private_file_permissions(path: &Path) -> Result<(), BackupError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+/// Write a small private state file (the restore marker) with owner-only access.
+fn write_private_file(path: &Path, contents: &[u8]) -> Result<(), BackupError> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        file.write_all(contents)?;
+        set_private_file_permissions(path)?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, contents)?;
+    }
+    Ok(())
+}
+
+/// Path of a SQLite sidecar (`-wal`, `-shm`, `-journal`) for a snapshot file.
+fn snapshot_sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Remove a failed snapshot and any SQLite sidecar files it may have created.
+fn remove_snapshot_files(path: &Path) {
+    for candidate in [
+        path.to_path_buf(),
+        snapshot_sidecar(path, "-wal"),
+        snapshot_sidecar(path, "-shm"),
+        snapshot_sidecar(path, "-journal"),
+    ] {
+        let _ = std::fs::remove_file(candidate);
     }
 }
 
@@ -410,11 +495,11 @@ mod tests {
         "playback_state",
         "scheduled_tasks",
         "search_index_rows",
-        "sessions",
+        // sessions are deliberately scrubbed from backups
         "smart_playlists",
         "user_favorites",
         "users",
-        "webhook_configs",
+        // sessions, share tokens, and webhook configs are scrubbed from backups
     ];
 
     /// Per-table row counts plus an FNV-1a 64 hash over sorted, canonically
@@ -634,6 +719,120 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
             .expect("users table readable");
         assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn backup_scrubs_secrets_and_sets_private_permissions() {
+        let db = test_db().await;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let backups_dir = dir.path().join("backups");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::create_dir_all(&backups_dir).expect("preexisting backups dir");
+            std::fs::set_permissions(&backups_dir, std::fs::Permissions::from_mode(0o755))
+                .expect("widen backups dir before test");
+        }
+        let svc = BackupService::new(
+            db.pool.clone(),
+            db.db_path(),
+            backups_dir.clone(),
+            "Mariner".to_owned(),
+        )
+        .with_write_actor(db.handle.clone());
+        let admin = seed_user(&db.handle, "admin", true).await;
+        let session = crate::test_support::seed_session(&db.handle, &admin.id).await;
+        let share = crate::test_support::seed_share_token_server(&db.handle, &admin.id).await;
+        let webhook = crate::test_support::seed_webhook_config(
+            &db.handle,
+            "https://hooks.example.test/services/T000/B000/super-secret-webhook-token",
+            &["backup.created"],
+            &admin.id,
+        )
+        .await;
+        let secret = "super-secret-provider-key-0123456789";
+        mariner_db::models::app_setting::upsert(
+            &db.handle,
+            "providers.tmdb.key",
+            &serde_json::json!(secret).to_string(),
+            crate::util::now_secs().expect("clock"),
+        )
+        .await
+        .expect("seed secret setting");
+
+        let backup = svc.create(admin.id.clone()).await.expect("create backup");
+        let conn = rusqlite::Connection::open(&backup.file_path).expect("open backup");
+        let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM sessions"), 0);
+        assert_eq!(count("SELECT COUNT(*) FROM share_tokens"), 0);
+        assert_eq!(count("SELECT COUNT(*) FROM webhook_configs"), 0);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM app_settings WHERE key = 'providers.tmdb.key'"),
+            0
+        );
+
+        let raw = std::fs::read(&backup.file_path).expect("read backup bytes");
+        let text = String::from_utf8_lossy(&raw);
+        assert!(
+            !text.contains(secret),
+            "backup must not contain secret settings"
+        );
+        assert!(
+            !text.contains(&session.token),
+            "backup must not contain session tokens"
+        );
+        assert!(
+            !text.contains(&share.token),
+            "backup must not contain share tokens"
+        );
+        assert!(
+            !text.contains(&webhook.url),
+            "backup must not contain webhook credentials"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file_mode = std::fs::metadata(&backup.file_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(file_mode, 0o600, "backup files must be owner-only");
+            let dir_mode = std::fs::metadata(&backups_dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700, "backups directory must be owner-only");
+        }
+
+        svc.restore(backup.id.clone())
+            .await
+            .expect("restore accepted");
+        let marker = backups_dir.join("restore.pending");
+        assert!(marker.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&marker).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "restore marker must be owner-only");
+        }
+    }
+
+    #[test]
+    fn failed_snapshot_cleanup_removes_main_and_sidecar_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let snapshot = dir.path().join("snapshot.db");
+        std::fs::write(&snapshot, b"main").expect("main");
+        for suffix in ["-wal", "-shm", "-journal"] {
+            std::fs::write(snapshot_sidecar(&snapshot, suffix), suffix).expect("sidecar");
+        }
+        remove_snapshot_files(&snapshot);
+        assert!(!snapshot.exists());
+        for suffix in ["-wal", "-shm", "-journal"] {
+            assert!(!snapshot_sidecar(&snapshot, suffix).exists());
+        }
     }
 
     #[tokio::test]

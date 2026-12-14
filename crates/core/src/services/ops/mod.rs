@@ -3,6 +3,7 @@
 
 pub mod activity_feed;
 pub mod backup;
+mod backup_scrub;
 pub mod cache_cleaner;
 pub mod db_maintenance;
 pub mod duplicates;

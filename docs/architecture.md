@@ -1287,7 +1287,7 @@ multiple apply hooks; the provider runtime registers one via a
 and spawns an async validate-and-rebuild task; a changed enabled keyed
 credential is validated with `ProviderCredentialValidator` before swapping,
 accepting `Valid` and `Unverified` (transient) and rejecting `Invalid` while
-keeping the working gateway. Rapid changes are last-wins: the newest sequence
+omitting the rejected provider and swapping in a gateway without it. Rapid changes are last-wins: the newest sequence
 rebuilds from the store's current effective config, and a rebuild never swaps
 stale state. Rebuilds reuse the boot gateway builder, the shared
 `ProviderPacerRegistry`, and the shared `ProviderCooldownRegistry`, and swap
