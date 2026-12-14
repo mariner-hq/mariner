@@ -292,7 +292,7 @@ describe("SetupWizardPage", () => {
 
     view = renderWithProvider(<SetupWizardPage />);
 
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin" }));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/admin/libraries" }));
   });
 
   it("redirects home when libraries already exist — first run is over", async () => {

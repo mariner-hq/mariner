@@ -65,7 +65,7 @@ export function SetupWizardPage() {
     } else if (preferencesPending) {
       return;
     } else if (step === 1 && setupCompleted) {
-      void navigate({ to: "/admin" });
+      void navigate({ to: "/admin/libraries" });
     } else if (libraries.length > 0 && step === 1) {
       void navigate({ to: "/" });
     }
@@ -87,7 +87,7 @@ export function SetupWizardPage() {
   if (currentUser && !currentUser.is_admin) return null;
   if (step === 1 && (setupCompleted || libraries.length > 0)) return null;
 
-  async function completeSetup(destination: "/" | "/admin" = "/") {
+  async function completeSetup(destination: "/" | "/admin/libraries" = "/") {
     try {
       await setPreference.mutateAsync({ key: SETUP_COMPLETION_KEY, value: true });
     } catch {
