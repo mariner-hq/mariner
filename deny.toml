@@ -2,15 +2,11 @@
 #
 # The allowlist is deliberately permissive for permissive licenses and rejects
 # copyleft except MPL-2.0 where a dependency justifies it. `multiple-versions`
-# is a warning (the graph is large); unknown sources are hard denials.
-#
-# `yanked` is a warning because ecdsa 0.17.0 is the only published release and
-# is currently yanked; openidconnect 4.x pulls it through p256 0.14 and no
-# replacement exists yet. Revisit when a non-yanked ecdsa ships.
+# is a warning (the graph is large); yanked and unknown sources are hard denials.
 
 [advisories]
 version = 2
-yanked = "warn"
+yanked = "deny"
 ignore = [
   # rsa 0.9 is transitive through openidconnect 4.x; used only for public-key
   # JWT verification, not the private-key decryption path the Marvin attack
