@@ -100,3 +100,4 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-104](104-supply-chain-controls-on-release-artifacts.md) | Supply-chain controls on release artifacts | release | accepted | `adr-104.sh` |
 | [ADR-105](105-library-roots-are-read-only-by-default.md) | Library roots are read-only by default | backend | accepted | `adr-105.sh` |
 | [ADR-106](106-sse-is-the-viewer-scoped-event-transport.md) | SSE is the viewer-scoped event transport | backend | accepted | `mod.rs`, `serialization.rs`, `events.rs` |
+| [ADR-107](107-runtime-config-is-hot-by-default.md) | Runtime config is hot by default | backend | policy | policy (not machine-enforced) |

@@ -433,8 +433,8 @@ impl EnrichmentService {
             return error_row("apply target needs provider and provider_id".to_owned());
         }
 
-        match self
-            .gateway()
+        let gateway = self.gateway();
+        match gateway
             .fetch_provider_details(&provider, &provider_id, &library_type)
             .await
         {

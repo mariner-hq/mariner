@@ -324,6 +324,22 @@ mod tests {
         );
         assert!(editable.iter().all(|e| e["source"] == "default"));
         assert!(body["read_only"].as_array().unwrap().len() >= 8);
+        for key in [
+            "providers.tmdb.key",
+            "providers.tmdb.enabled",
+            "providers.tvdb.key",
+            "providers.tvdb.enabled",
+            "providers.tvmaze.enabled",
+        ] {
+            let entry = editable
+                .iter()
+                .find(|e| e["key"].as_str() == Some(key))
+                .unwrap_or_else(|| panic!("missing editable setting {key}"));
+            assert_eq!(
+                entry["restart_required"], false,
+                "{key} must apply without a restart"
+            );
+        }
     }
 
     #[tokio::test]
@@ -674,6 +690,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["value"], serde_json::Value::Null);
+        assert_eq!(body["restart_required"], false);
         let overrides = app_setting::find_all(&db.pool).await.unwrap();
         assert_eq!(overrides.len(), 1);
         assert_eq!(overrides[0].key, "providers.tvdb.key");

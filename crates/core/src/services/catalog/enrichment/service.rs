@@ -10,7 +10,7 @@ use crate::services::QueueService;
 pub struct EnrichmentService {
     pool: SqlitePool,
 
-    gateway: Gateway,
+    gateway: GatewayHandle,
 
     queue: Arc<EnrichmentQueue>,
     events: EventBus,
@@ -34,13 +34,13 @@ pub struct EnrichmentService {
 impl EnrichmentService {
     pub fn new(
         pool: SqlitePool,
-        gateway: Gateway,
+        gateway: impl Into<GatewayHandle>,
         events: EventBus,
         write_actor: WriteActorHandle,
     ) -> Self {
         Self {
             pool,
-            gateway,
+            gateway: gateway.into(),
             queue: Arc::new(EnrichmentQueue::new(1)),
             events,
             per_item_timeout: Duration::from_secs(120),
@@ -72,9 +72,9 @@ impl EnrichmentService {
         self.job_queue.get()
     }
 
-    /// The provider gateway, for bulk preview resolution.
-    pub(super) fn gateway(&self) -> &Gateway {
-        &self.gateway
+    /// A snapshot of the provider gateway, for bulk preview resolution.
+    pub(super) fn gateway(&self) -> Arc<Gateway> {
+        self.gateway.snapshot()
     }
 
     /// The per-item bound shared by the scan bulk loop and the queued job.
@@ -125,7 +125,7 @@ impl EnrichmentService {
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn new_for_test(
         pool: SqlitePool,
-        gateway: Gateway,
+        gateway: impl Into<GatewayHandle>,
         events: EventBus,
         write_actor: WriteActorHandle,
     ) -> Self {
@@ -721,12 +721,12 @@ impl EnrichmentService {
 
     /// The match-provider display names configured on this server — the health page picker.
     pub fn provider_names(&self) -> Vec<String> {
-        self.gateway.match_provider_names()
+        self.gateway.snapshot().match_provider_names()
     }
 
     /// The default (first-configured) match provider for a library type — the preselect.
     pub fn default_provider_for(&self, library_type: &LibraryType) -> Option<String> {
-        self.gateway.default_provider_for(library_type)
+        self.gateway.snapshot().default_provider_for(library_type)
     }
 
     /// Raw search against one named provider for an item, returning every
@@ -741,7 +741,8 @@ impl EnrichmentService {
         let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
             EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
         })?;
-        self.gateway
+        let gateway = self.gateway.snapshot();
+        gateway
             .search_provider(provider, query, &library_type)
             .await
             .map_err(EnrichmentError::Gateway)
@@ -756,7 +757,8 @@ impl EnrichmentService {
         query: &str,
     ) -> Result<Vec<ProviderSearchResult>, EnrichmentError> {
         tv_show::find_by_id(&self.pool, show_id).await?;
-        self.gateway
+        let gateway = self.gateway.snapshot();
+        gateway
             .search_provider(provider, query, &LibraryType::Tv)
             .await
             .map_err(EnrichmentError::Gateway)
@@ -811,8 +813,8 @@ impl EnrichmentService {
             }
         });
 
-        let metadata = self
-            .gateway
+        let gateway = self.gateway.snapshot();
+        let metadata = gateway
             .fetch_provider_details(provider, provider_id, &library_type)
             .await
             .map_err(EnrichmentError::Gateway)?;
@@ -880,8 +882,8 @@ impl EnrichmentService {
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
         let library_id = show.library_id;
 
-        let metadata = self
-            .gateway
+        let gateway = self.gateway.snapshot();
+        let metadata = gateway
             .fetch_provider_details(provider, provider_id, &LibraryType::Tv)
             .await
             .map_err(EnrichmentError::Gateway)?;
@@ -942,8 +944,8 @@ impl EnrichmentService {
             track_number: None,
         };
 
-        let metadata = self
-            .gateway
+        let gateway = self.gateway.snapshot();
+        let metadata = gateway
             .resolve(&parsed, &LibraryType::Tv)
             .await
             .map_err(EnrichmentError::Gateway)?;
@@ -987,8 +989,9 @@ impl EnrichmentService {
 
         // Prefer the show's stored canonical provider id; fall back to a title search
         // for shows that have never been resolved (mirrors `enrich_show`).
+        let gateway = self.gateway.snapshot();
         let metadata = if let (Some(provider), Some(pid)) = (&show.provider, &show.provider_id) {
-            self.gateway
+            gateway
                 .fetch_provider_details(provider, pid, &LibraryType::Tv)
                 .await
                 .map_err(EnrichmentError::Gateway)?
@@ -1003,7 +1006,7 @@ impl EnrichmentService {
                 track_number: None,
             };
 
-            self.gateway
+            gateway
                 .resolve(&parsed, &LibraryType::Tv)
                 .await
                 .map_err(EnrichmentError::Gateway)?
@@ -1285,7 +1288,8 @@ impl EnrichmentService {
         parsed: &ParsedFilename,
         library_type: &LibraryType,
     ) -> Result<ProviderMetadata, EnrichmentError> {
-        self.gateway
+        let gateway = self.gateway.snapshot();
+        gateway
             .resolve(parsed, library_type)
             .await
             .map_err(EnrichmentError::Gateway)

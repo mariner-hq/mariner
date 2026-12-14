@@ -143,7 +143,7 @@ describe("SetupWizardPage", () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
     mocks("settings.providers.validate.post").mockResolvedValue(apiOk({ status: "valid" }));
     mocks("settings.update.put").mockResolvedValue(
-      apiOk({ key: "providers.tmdb.key", value: null, source: "db", restart_required: true, applied: true }),
+      apiOk({ key: "providers.tmdb.key", value: null, source: "db", restart_required: false, applied: true }),
     );
 
     view = renderWithProvider(<SetupWizardPage />);
@@ -192,7 +192,7 @@ describe("SetupWizardPage", () => {
   it("persists the TVmaze opt-in toggle from the providers step", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
     mocks("settings.update.put").mockResolvedValue(
-      apiOk({ key: "providers.tvmaze.enabled", value: true, source: "db", restart_required: true, applied: true }),
+      apiOk({ key: "providers.tvmaze.enabled", value: true, source: "db", restart_required: false, applied: true }),
     );
 
     view = renderWithProvider(<SetupWizardPage />);

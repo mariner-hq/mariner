@@ -188,11 +188,13 @@ pub enum EnrichmentTask {
 }
 
 mod bulk;
+mod gateway;
 mod pool;
 mod queue;
 mod service;
 
 pub use bulk::*;
+pub use gateway::GatewayHandle;
 pub use pool::*;
 pub use queue::*;
 pub use service::*;

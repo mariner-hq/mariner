@@ -10,13 +10,16 @@ use async_trait::async_trait;
 use crate::{ProviderError, ProviderPacerRegistry, TmdbProvider, TvdbProvider};
 
 /// A provider whose credential can be checked against its live API.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProviderCredential {
     Tmdb,
     Tvdb,
 }
 
 impl ProviderCredential {
+    /// Every keyed provider that supports live credential validation.
+    pub const ALL: [Self; 2] = [Self::Tmdb, Self::Tvdb];
+
     /// Parse the API/provider identifier (`tmdb`, `tvdb`).
     pub fn parse(name: &str) -> Option<Self> {
         match name {

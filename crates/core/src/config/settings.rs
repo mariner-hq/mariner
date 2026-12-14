@@ -442,35 +442,35 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         key: "providers.tmdb.enabled",
         kind: SettingKind::Bool,
         env_var: None,
-        hot: false, // providers constructed at startup
+        hot: true, // swaps the provider gateway without a restart
         section: SettingSection::Providers,
     },
     SettingDef {
         key: "providers.tmdb.key",
         kind: SettingKind::Secret,
         env_var: Some("MARINER_PROVIDERS__TMDB__KEY"),
-        hot: false, // providers constructed at startup
+        hot: true, // rebuilt + swapped after credential validation
         section: SettingSection::Providers,
     },
     SettingDef {
         key: "providers.tvdb.enabled",
         kind: SettingKind::Bool,
         env_var: None,
-        hot: false, // providers constructed at startup
+        hot: true, // swaps the provider gateway without a restart
         section: SettingSection::Providers,
     },
     SettingDef {
         key: "providers.tvdb.key",
         kind: SettingKind::Secret,
         env_var: Some("MARINER_PROVIDERS__TVDB__KEY"),
-        hot: false, // providers constructed at startup
+        hot: true, // rebuilt + swapped after credential validation
         section: SettingSection::Providers,
     },
     SettingDef {
         key: "providers.tvmaze.enabled",
         kind: SettingKind::Bool,
         env_var: None,
-        hot: false,
+        hot: true, // keyless provider rebuild + gateway swap
         section: SettingSection::Providers,
     },
     SettingDef {

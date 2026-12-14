@@ -66,11 +66,11 @@ const SETTINGS: SettingsResponse = {
     { key: "enrichment.metadata_language", value: "en-US", source: "default", restart_required: true, kind: "string", is_set: true, section: "enrichment" },
     { key: "enrichment.probe_enabled", value: true, source: "default", restart_required: true, kind: "bool", is_set: true, section: "enrichment" },
     { key: "enrichment.max_concurrent", value: 1, source: "default", restart_required: true, kind: "usize", is_set: true, section: "enrichment" },
-    { key: "providers.tmdb.enabled", value: true, source: "default", restart_required: true, kind: "bool", is_set: true, section: "providers" },
-    { key: "providers.tmdb.key", value: null, source: "default", restart_required: true, kind: "secret", is_set: false, section: "providers" },
-    { key: "providers.tvdb.enabled", value: true, source: "default", restart_required: true, kind: "bool", is_set: true, section: "providers" },
-    { key: "providers.tvdb.key", value: null, source: "default", restart_required: true, kind: "secret", is_set: false, section: "providers" },
-    { key: "providers.tvmaze.enabled", value: false, source: "default", restart_required: true, kind: "bool", is_set: true, section: "providers" },
+    { key: "providers.tmdb.enabled", value: true, source: "default", restart_required: false, kind: "bool", is_set: true, section: "providers" },
+    { key: "providers.tmdb.key", value: null, source: "default", restart_required: false, kind: "secret", is_set: false, section: "providers" },
+    { key: "providers.tvdb.enabled", value: true, source: "default", restart_required: false, kind: "bool", is_set: true, section: "providers" },
+    { key: "providers.tvdb.key", value: null, source: "default", restart_required: false, kind: "secret", is_set: false, section: "providers" },
+    { key: "providers.tvmaze.enabled", value: false, source: "default", restart_required: false, kind: "bool", is_set: true, section: "providers" },
     { key: "hardware.encoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", is_set: true, section: "hardware" },
     { key: "hardware.encoding.device", value: "nvenc:0", source: "file", restart_required: true, kind: "string", is_set: true, section: "hardware" },
     { key: "hardware.decoding.enabled", value: true, source: "file", restart_required: true, kind: "bool", is_set: true, section: "hardware" },
@@ -428,7 +428,7 @@ describe("SettingsPage", () => {
   it("toggles the TVmaze opt-in from the Enrichment card", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     updatePutMock.mockResolvedValue(
-      apiOk({ key: "providers.tvmaze.enabled", value: true, source: "db", restart_required: true, applied: true }),
+      apiOk({ key: "providers.tvmaze.enabled", value: true, source: "db", restart_required: false, applied: true }),
     );
     renderSettings();
 

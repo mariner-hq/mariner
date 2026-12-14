@@ -55,8 +55,8 @@ pub use duplicates::{DuplicateService, ResolveDuplicates};
 pub use enrichment::{
     EnrichmentError, EnrichmentFailure, EnrichmentJobConfig, EnrichmentJobFilter,
     EnrichmentJobTarget, EnrichmentMode, EnrichmentPreviewRow, EnrichmentQueue, EnrichmentReport,
-    EnrichmentService, EnrichmentTargetKind, EnrichmentTask, EnrichmentWorkerPool, JOB_KIND,
-    MAX_BULK_TARGETS, MAX_PREVIEW_TARGETS, PendingEnrichmentPage,
+    EnrichmentService, EnrichmentTargetKind, EnrichmentTask, EnrichmentWorkerPool, GatewayHandle,
+    JOB_KIND, MAX_BULK_TARGETS, MAX_PREVIEW_TARGETS, PendingEnrichmentPage,
 };
 pub use error::ServiceError;
 pub use favorite::FavoriteService;
