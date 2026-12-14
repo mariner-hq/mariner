@@ -166,38 +166,53 @@ impl ProviderGatewayRuntime {
             return;
         };
         let config = store.effective();
-        let keys = match self.prepare_keys(&config).await {
-            Ok(keys) => keys,
-            Err(provider) => {
-                if self.generation.load(Ordering::SeqCst) == sequence {
-                    let name = provider.as_str();
-                    let message = format!(
-                        "Provider configuration for {name} was rejected; the previous provider gateway remains active."
-                    );
-                    tracing::warn!(
-                        provider = name,
-                        "provider gateway rebuild rejected; keeping the working gateway"
-                    );
-                    self.state.finish_rebuild(Some(message));
-                }
-                return;
-            }
-        };
+        let prepared = self.prepare_keys(&config).await;
         if self.generation.load(Ordering::SeqCst) != sequence {
             return;
         }
-        let gateway =
-            build_gateway_with_keys(&config, &keys, self.pacers.clone(), self.cooldowns.clone());
+        let gateway = build_gateway_with_keys(
+            &config,
+            &prepared.keys,
+            self.pacers.clone(),
+            self.cooldowns.clone(),
+        );
         if self.generation.load(Ordering::SeqCst) != sequence {
             return;
         }
+        // Always swap: a rejected provider is omitted from the new gateway
+        // instead of leaving the old gateway (and its old credentials) active.
         self.handle.replace(gateway);
-        self.state.finish_rebuild(None);
+        let error = if prepared.rejected.is_empty() {
+            None
+        } else {
+            let names: Vec<&str> = prepared
+                .rejected
+                .iter()
+                .map(|provider| provider.as_str())
+                .collect();
+            for name in &names {
+                tracing::warn!(
+                    provider = name,
+                    "provider configuration rejected; provider omitted from active gateway"
+                );
+            }
+            Some(format!(
+                "Provider configuration for {} was rejected; {} omitted from the active gateway.",
+                names.join(", "),
+                if names.len() == 1 {
+                    "provider"
+                } else {
+                    "providers"
+                }
+            ))
+        };
+        self.state.finish_rebuild(error);
         tracing::info!("provider gateway rebuilt from updated config");
     }
 
-    async fn prepare_keys(&self, config: &Config) -> Result<GatewayKeys, ProviderCredential> {
+    async fn prepare_keys(&self, config: &Config) -> PreparedKeys {
         let mut keys = GatewayKeys::default();
+        let mut rejected = Vec::new();
 
         for provider in ProviderCredential::ALL {
             let name = provider.as_str();
@@ -223,13 +238,18 @@ impl ProviderGatewayRuntime {
                     if acceptable(&check) {
                         set_key(&mut keys, provider, Some(key));
                     } else {
-                        return Err(provider);
+                        rejected.push(provider);
                     }
                 }
             }
         }
-        Ok(keys)
+        PreparedKeys { keys, rejected }
     }
+}
+
+struct PreparedKeys {
+    keys: GatewayKeys,
+    rejected: Vec<ProviderCredential>,
 }
 
 #[cfg(test)]
@@ -353,7 +373,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn invalid_key_keeps_working_gateway() {
+    async fn invalid_key_omits_provider_instead_of_keeping_old_gateway() {
         let mut config = Config::default();
         config
             .providers
@@ -368,12 +388,8 @@ mod tests {
                 }
             }
         });
-        let runtime = ProviderGatewayRuntime::boot(
-            &store,
-            validator.clone(),
-            Arc::new(ProviderCredentialState::default()),
-        )
-        .await;
+        let state = Arc::new(ProviderCredentialState::default());
+        let runtime = ProviderGatewayRuntime::boot(&store, validator, state.clone()).await;
         let handle = runtime.gateway_handle();
         assert!(has_provider(&handle, "tmdb"));
         let working = handle.snapshot();
@@ -383,18 +399,18 @@ mod tests {
             .expect("set invalid provider key");
 
         wait_until(|| {
-            validator
-                .calls()
-                .iter()
-                .any(|(provider, key)| *provider == ProviderCredential::Tmdb && key == "bad-key")
+            let status = state.gateway_status();
+            !status.pending && status.error.is_some()
         })
         .await;
-        let _guard = runtime.rebuild_lock.lock().await;
         assert!(
-            Arc::ptr_eq(&working, &handle.snapshot()),
-            "an invalid key must not replace the working gateway"
+            !Arc::ptr_eq(&working, &handle.snapshot()),
+            "a rejected key must swap in a gateway without the rejected provider"
         );
-        assert!(has_provider(&handle, "tmdb"));
+        assert!(
+            !has_provider(&handle, "tmdb"),
+            "the old working key must not remain active after a rejected rotation"
+        );
     }
 
     #[tokio::test]
@@ -665,7 +681,6 @@ mod tests {
         let state = Arc::new(ProviderCredentialState::default());
         let runtime = ProviderGatewayRuntime::boot(&store, validator, state.clone()).await;
         let handle = runtime.gateway_handle();
-        let before = handle.snapshot();
         assert!(!has_provider(&handle, "tmdb"));
 
         store
@@ -677,10 +692,7 @@ mod tests {
         })
         .await;
 
-        assert!(
-            Arc::ptr_eq(&before, &handle.snapshot()),
-            "a rejected rebuild keeps the working gateway"
-        );
+        assert!(!has_provider(&handle, "tmdb"));
         let snapshot = snapshot_with_state(&store, state).await;
         assert_eq!(
             provider_key_entry(&snapshot).credential_status,
@@ -689,8 +701,9 @@ mod tests {
         assert!(!snapshot.provider_gateway_pending);
         let error = snapshot
             .provider_gateway_error
-            .expect("rebuild failure must surface to the settings response");
+            .expect("rebuild rejection must surface to the settings response");
         assert!(error.contains("tmdb"));
+        assert!(error.contains("omitted"));
         assert!(
             !error.contains("bad-key") && !error.contains("provider rejected"),
             "the error surface must not echo credential or provider detail: {error}"
@@ -698,7 +711,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reset_to_invalid_file_key_surfaces_rejection_and_keeps_gateway() {
+    async fn reset_to_invalid_file_key_surfaces_rejection_and_omits_provider() {
         let db = crate::test_support::test_db().await;
         let mut config = Config::default();
         config
@@ -741,10 +754,13 @@ mod tests {
         .await;
 
         assert!(
-            Arc::ptr_eq(&working, &handle.snapshot()),
-            "a rejected reset keeps the previous working gateway active"
+            !Arc::ptr_eq(&working, &handle.snapshot()),
+            "a rejected reset swaps in a gateway without the rejected provider"
         );
-        assert!(has_provider(&handle, "tmdb"));
+        assert!(
+            !has_provider(&handle, "tmdb"),
+            "the old working key must not remain active after reset to an invalid key"
+        );
         let snapshot = snapshot_with_state(&store, state).await;
         assert_eq!(
             provider_key_entry(&snapshot).credential_status,
@@ -755,7 +771,7 @@ mod tests {
             snapshot
                 .provider_gateway_error
                 .as_deref()
-                .is_some_and(|error| error.contains("tmdb"))
+                .is_some_and(|error| error.contains("tmdb") && error.contains("omitted"))
         );
     }
 

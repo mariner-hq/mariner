@@ -56,6 +56,10 @@ list builders, and the write-actor templates -- stays on runtime
 (`crates/db/src/models/`) and the write templates in
 `crates/db/src/write_actor.rs`; the paths above are superseded by ADR-073.
 
+**Amendment (2026-12-15):** `services/ops/backup.rs` may run scrub SQL with
+rusqlite against a standalone backup snapshot file; it never writes the live
+database. The guard explicitly exempts that file for this snapshot-only path.
+
 ## Enforcement
 
 - `scripts/adr/guards/adr-014.sh` — enforces this decision.

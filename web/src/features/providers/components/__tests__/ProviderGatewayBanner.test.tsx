@@ -19,7 +19,7 @@ describe("ProviderGatewayBanner", () => {
     render(
       <ProviderGatewayBanner
         pending={false}
-        error="Provider configuration for tmdb was rejected; the previous provider gateway remains active."
+        error="Provider configuration for tmdb was rejected; provider omitted from the active gateway."
       />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent("Provider configuration for tmdb was rejected");

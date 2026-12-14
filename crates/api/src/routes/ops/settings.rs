@@ -841,7 +841,7 @@ mod tests {
         assert_eq!(entry["is_set"], true);
 
         credential_state.finish_rebuild(Some(
-            "Provider configuration for tmdb was rejected; the previous provider gateway remains active."
+            "Provider configuration for tmdb was rejected; provider omitted from the active gateway."
                 .to_owned(),
         ));
         let res = app.oneshot(request(&token)).await.unwrap();

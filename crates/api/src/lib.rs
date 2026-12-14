@@ -169,11 +169,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
 </head>
 <body>
 
-<script
-        id="api-reference"
-        type="application/json">
-    $spec
-</script>
+<div id="api-reference" data-url="/api/v1/openapi.json"></div>
 <script src="/api/v1/docs/scalar.js"></script>
 </body>
 </html>"#;
@@ -1675,9 +1671,11 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
         .set_x_request_id(MakeRequestUuid)
         .layer(trace)
         .propagate_x_request_id()
-        // Security headers on every response. The CSP's 'unsafe-inline' is required
-        // by the Scalar template, but its bundle is vendored and served same-origin;
-        // `img-src https:` allows hotlinked artwork, and HSTS comes from the proxy.
+        // Security headers on every response. Scripts are same-origin only (the
+        // Scalar bundle is vendored and the docs page loads the spec via URL).
+        // `style-src 'unsafe-inline'` remains required for theme-package CSS
+        // injected at runtime and component-owned style variables; `img-src https:`
+        // allows hotlinked artwork, and HSTS comes from the proxy.
         .layer(
             tower_http::set_header::SetResponseHeaderLayer::overriding(
                 axum::http::header::X_CONTENT_TYPE_OPTIONS,
@@ -1700,7 +1698,7 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
             tower_http::set_header::SetResponseHeaderLayer::overriding(
                 axum::http::header::CONTENT_SECURITY_POLICY,
                 axum::http::HeaderValue::from_static(
-                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'",
+                    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
                 ),
             ),
         )
@@ -1997,10 +1995,23 @@ mod tests {
             .unwrap();
 
         assert_eq!(res.status(), StatusCode::OK);
+        let csp = res
+            .headers()
+            .get("content-security-policy")
+            .and_then(|value| value.to_str().ok())
+            .expect("CSP header present");
+        assert!(
+            csp.contains("script-src 'self'") && !csp.contains("script-src 'self' 'unsafe-inline'"),
+            "scripts must be same-origin only, got CSP: {csp}"
+        );
         let text = body_text(res).await;
         assert!(
             text.contains("scalar"),
             "response should contain Scalar UI HTML"
+        );
+        assert!(
+            text.contains("data-url=\"/api/v1/openapi.json\""),
+            "docs page must load the OpenAPI spec by URL, not inline"
         );
     }
 

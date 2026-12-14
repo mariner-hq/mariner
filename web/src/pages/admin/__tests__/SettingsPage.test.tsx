@@ -425,7 +425,7 @@ describe("SettingsPage", () => {
         ...SETTINGS,
         provider_gateway_pending: true,
         provider_gateway_error:
-          "Provider configuration for tmdb was rejected; the previous provider gateway remains active.",
+          "Provider configuration for tmdb was rejected; provider omitted from the active gateway.",
       }),
     );
     renderSettings();
