@@ -7,7 +7,7 @@ const formatHours = (n: number) => `${n}h`;
 export const strings = {
   brand: {
     name: "Mariner",
-    wordmark: "MARINER",
+    wordmark: "Mariner",
     wordmarkTagline: "SELF-HOSTED MEDIA SERVER",
     tagline: "Your media. Your server. Your rules, forever.",
     footer: "© Mariner Media Server. Community Funded.",
@@ -86,6 +86,7 @@ export const strings = {
       admin: "Admin",
       settings: "Settings",
       help: "Help",
+      more: "More destinations",
     },
     primaryNav: "Primary navigation",
     profile: {
@@ -253,7 +254,49 @@ export const strings = {
       error: "Couldn't update that device.",
     },
   },
+  music: {
+    title: "Music",
+    listen: "Listen",
+    artists: "Artists",
+    albums: "Albums",
+    album: "Album",
+    tracks: "Tracks",
+    player: "Music player",
+    nowPlaying: "Now playing",
+    previous: "Previous track",
+    next: "Next track",
+    playAlbum: "Play album",
+    shuffle: "Shuffle",
+    albumCount: (count: number) => `${count} ${count === 1 ? "album" : "albums"}`,
+    empty: "No music libraries yet",
+    emptyBody: "Any music libraries you can access will appear here.",
+    noAlbums: "No albums available",
+    noTracks: "No tracks available",
+    artistsUnavailable: "Couldn't load artists",
+    artistUnavailable: "This artist is unavailable",
+    albumUnavailable: "This album is unavailable",
+    tracksUnavailable: "Couldn't load tracks",
+    trackUnavailable: "Couldn't play this track",
+    queueUnavailable: "Couldn't prepare the album for playback. Try again.",
+  },
   home: {
+    welcome: "Welcome home",
+    welcomeByName: (name: string) => `Welcome back, ${name}`,
+    remote: "Remote control",
+    spotlight: "Your media at a glance",
+    details: "Details",
+    openTrackDetails: (title: string) => `Details for ${title}`,
+    resume: "Resume",
+    untitled: "Untitled",
+    browseMusic: "Browse music",
+    continueListening: "Continue listening",
+    newMusic: "New in music",
+    favoriteMusic: "From your favorites",
+    playTrack: (title: string, resume: boolean) => resume ? `Resume ${title}` : `Play ${title}`,
+    watchTogether: "Watch together",
+    roomInvitation: "Make it a movie night",
+    openRoom: "Open room",
+    roomHost: (host: string, count: number) => `${host} · ${count} ${count === 1 ? "viewer" : "viewers"}`,
     continueWatching: "Continue watching",
     upNext: "Up next",
     /** Up-next context line: `Show · S2E5`; the episode title stays the card's title. */
@@ -261,10 +304,6 @@ export const strings = {
       `${showTitle} · ${episodeLabel}`,
     featured: "Featured",
     minutesLeft: (time: string) => `${time} left`,
-    moreInfo: "More Info",
-    heroPrevious: "Previous featured title",
-    heroNext: "Next featured title",
-    heroSlide: (index: number) => `Featured title ${index}`,
     myFavorites: "My favorites",
     // Role-aware empty state: admin sets up the first library, a user asks the owner.
     emptyTitle: "Your library is waiting",
@@ -492,7 +531,7 @@ export const strings = {
     count: (n: number) => `${n} genres`,
     itemCount: (n: number) => (n === 1 ? "1 title" : `${n} titles`),
     emptyTitle: "No genres yet",
-    emptyBody: "Tags from metadata enrichment — browse movies, TV shows, and music by their genres here.",
+    emptyBody: "Genres appear here as Mariner identifies your movies and TV shows.",
   },
   peopleList: {
     title: "People",
@@ -694,7 +733,8 @@ export const strings = {
     editPlaylistTitle: "Edit Smart Playlist",
     notEditableTitle: "This playlist can't be edited here",
     notEditableBody: "It uses nested rule groups the builder can't display. Recreate it to edit in the builder.",
-    builderHint: "Saved as rules, not a snapshot — the playlist re-evaluates itself as your library changes.",
+    builderHint: "Choose what to include. Your playlist updates automatically as your library changes.",
+    emptyRuleOptions: "No values available for this filter yet.",
     nameLabel: "Name",
     namePlaceholder: "e.g. Weekend Sci-Fi",
     matchAll: "Match all",
@@ -1005,8 +1045,8 @@ export const strings = {
       expiryDays: (n: number) => `${n}d`,
     },
     comingSoon: {
-      title: "Not available in this build",
-      body: "This feature is tracked on the roadmap and wasn't built yet — nothing here is simulated.",
+      title: "On the roadmap",
+      body: "This feature is planned for a future release. Check the roadmap to see what’s coming.",
       roadmap: "View the roadmap",
     },
     webhooks: {
@@ -1026,7 +1066,7 @@ export const strings = {
     },
     appearance: {
       title: "Appearance",
-      body: "Choose the server theme, or import a theme package. A theme controls colour, type, density, navigation, and layout.",
+      body: "Choose the server theme, or import a theme package. Themes change the colour palette while keeping the same controls and layout.",
       current: "Current theme",
       engineTitle: "Theming engine",
       engineBody:
@@ -1727,7 +1767,7 @@ export const strings = {
     statusExpired: "Expired",
     statusRevoked: "Revoked",
     never: "Never",
-    requestBody: "Looking for a movie or show? Let the admin know.",
+    requestBody: "Review movie and TV requests from people on your server.",
     sendRequest: "Send request",
     inbox: "Inbox",
     landingTitle: "You've been invited",
@@ -2037,7 +2077,7 @@ export const strings = {
     },
   },
   tour: {
-    title: "Welcome to Mariner",
+    title: "Quick tour",
     next: "Next",
     back: "Back",
     done: "Got it",
@@ -2047,11 +2087,11 @@ export const strings = {
     steps: {
       welcome: {
         title: "Welcome to Mariner",
-        body: "Here's the tour — a quick look at how the app is laid out.",
+        body: "Start on Home to resume a title, discover a daily pick, or join a watch room.",
       },
       browse: {
         title: "Browse your library",
-        body: "Featured picks and recently added rows put your media front and centre.",
+        body: "Open a poster to see the details. Choose Play to start watching or Watch together to invite someone.",
       },
       search: {
         title: "Find anything fast",
@@ -2059,7 +2099,7 @@ export const strings = {
       },
       navigate: {
         title: "Move around",
-        body: "Jump between Home, Movies, Shows and more from the navigation.",
+        body: "Jump between Movies and TV from the desktop navigation. Use Filters to narrow the results to a library.",
       },
       profile: {
         title: "Make it yours",

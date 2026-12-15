@@ -25,23 +25,20 @@ describe("MarinerSpinner", () => {
     expect(container.querySelector("rect")).not.toBeNull();
   });
 
-  it("keeps gradient and animation ids unique across instances", () => {
+  it("lets a player override the bearing colour without changing other spinners", () => {
     const { container } = render(
       <>
-        <MarinerSpinner />
+        <MarinerSpinner accentColor="currentColor" />
         <MarinerSpinner />
       </>,
     );
-    const ids = Array.from(container.querySelectorAll("[id]")).map((el) => el.getAttribute("id"));
-    expect(new Set(ids).size).toBe(ids.length);
+    const marks = container.querySelectorAll("svg svg");
+    expect(marks[0]).toHaveAttribute("fill", "currentColor");
+    expect(marks[1]).toHaveAttribute("fill", "var(--theme-accent-sea-glass)");
   });
 
-  it("emits a scoped <style> tag with animation keyframes", () => {
-    const { container } = render(<MarinerSpinner />);
-    const style = container.querySelector("style");
-    expect(style).not.toBeNull();
-    expect(style!.textContent).toMatch(/@keyframes/);
-    expect(style!.textContent).toMatch(/spin/);
-    expect(style!.textContent).toMatch(/waveBob/);
+  it("uses the supplied period for the orbit", () => {
+    const { container } = render(<MarinerSpinner speed={2} />);
+    expect(container.querySelector<SVGGElement>(".port-light-loader")?.style.getPropertyValue("--orbit-period")).toBe("2s");
   });
 });

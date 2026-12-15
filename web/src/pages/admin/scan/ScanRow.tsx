@@ -46,16 +46,16 @@ export function ScanRow({ library }: { library: LibraryResponse }) {
           scanning={scanning}
         />
       </TableCell>
-      <TableCell className="text-right">
+      <TableCell className="text-end">
         <div className="flex items-center justify-end gap-2">
           {error && (
-            <span role="alert" className="mr-auto flex items-center gap-1.5 text-xs text-error">
+            <span role="alert" className="me-auto flex items-center gap-1.5 text-xs text-error">
               <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               {error}
             </span>
           )}
           {report && (
-            <span className="mr-auto text-xs text-on-surface-variant">
+            <span className="me-auto text-xs text-on-surface-variant">
               {report.total_pending === 0
                 ? strings.admin.scan.thumbnailsUpToDate
                 : strings.admin.scan.thumbnailsQueued(report.enqueued, report.dropped, report.total_pending)}

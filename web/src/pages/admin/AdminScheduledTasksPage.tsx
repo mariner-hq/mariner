@@ -303,7 +303,7 @@ export function AdminScheduledTasksPage() {
           }
         />
       ) : (
-        <div className="space-y-4">
+        <div className="admin-task-list space-y-4">
           <div className="flex items-center justify-end gap-3">
             {availableKinds.length === 0 && (
               <span className="text-xs text-on-surface-variant">{strings.admin.tasks.allScheduled}</span>
@@ -333,7 +333,7 @@ export function AdminScheduledTasksPage() {
                   <TableHead>{strings.admin.tasks.lastRun}</TableHead>
                   <TableHead>{strings.admin.tasks.nextRun}</TableHead>
                   <TableHead>{strings.admin.tasks.enabled}</TableHead>
-                  <TableHead className="text-right">{strings.admin.tasks.run}</TableHead>
+                  <TableHead className="text-end">{strings.admin.tasks.run}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -352,7 +352,7 @@ export function AdminScheduledTasksPage() {
                     <TableCell className="text-on-surface-variant">
                       <button
                         type="button"
-                        className="text-left hover:text-on-surface"
+                        className="text-start hover:text-on-surface"
                         onClick={() => {
                           setEditing(task);
                           setEditSchedule(task.schedule);
@@ -390,7 +390,7 @@ export function AdminScheduledTasksPage() {
                         }
                       />
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="text-end">
                       <div className="flex justify-end gap-1">
                         <Button
                           variant="ghost"
@@ -575,7 +575,7 @@ function RunHistory({ taskId }: { taskId: string | null }) {
     return <p className="text-sm text-on-surface-variant">{strings.admin.tasks.historyEmpty}</p>;
   }
   return (
-    <ul className="max-h-dialog space-y-2 overflow-y-auto pr-1">
+    <ul className="max-h-dialog space-y-2 overflow-y-auto pe-1">
       {runs.map((entry) => (
         <li key={entry.id} className="rounded-lg border border-outline-variant/40 px-3 py-2">
           <div className="flex items-center justify-between gap-2">

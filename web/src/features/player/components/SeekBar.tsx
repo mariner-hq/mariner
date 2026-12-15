@@ -120,6 +120,7 @@ export function SeekBar({ duration, position, buffered, sessionStart, disabled, 
   return (
     <div
       ref={trackRef}
+      dir="ltr"
       role="slider"
       aria-valuemin={0}
       aria-valuemax={Math.round(total)}

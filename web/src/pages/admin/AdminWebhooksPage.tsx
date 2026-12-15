@@ -126,7 +126,7 @@ export function AdminWebhooksPage() {
               <TableHead>{strings.settings.url}</TableHead>
               <TableHead>{strings.admin.webhooks.events}</TableHead>
               <TableHead>{strings.admin.webhooks.test}</TableHead>
-              <TableHead className="text-right">{strings.settings.delete}</TableHead>
+              <TableHead className="text-end">{strings.settings.delete}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -167,7 +167,7 @@ export function AdminWebhooksPage() {
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="text-end">
                     <button
                       type="button"
                       aria-label={strings.admin.webhooks.deleteLabel(webhook.url)}

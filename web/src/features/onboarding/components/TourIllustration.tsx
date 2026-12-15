@@ -1,6 +1,6 @@
 /* eslint-disable react/no-array-index-key -- static illustration rows */
 import type { ReactNode } from "react";
-import { Accessibility, Bell, Film, Heart, Home, Library, LogOut, Search, Tags, User } from "lucide-react";
+import { Accessibility, Bell, Film, Heart, Home, LogOut, Tv, Search, User, Users } from "lucide-react";
 import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
@@ -22,8 +22,7 @@ function Poster({ className }: { className?: string }) {
   return <span className={cn("block rounded-md bg-on-surface-variant/15", className)} />;
 }
 
-/** The real primary-nav icons, in order — so the mock rail matches the app. */
-const RAIL_ICONS = [Home, Film, Tags, Library, Heart] as const;
+const NAV_ICONS = [Home, Film, Tv, Heart] as const;
 
 /** Faux top bar matching the shell: real logo left, centred search, actions
  *  right; `focus="profile"` highlights the account avatar. */
@@ -45,16 +44,16 @@ function TopBar({ focus }: { focus?: "profile" }) {
   );
 }
 
-function Rail({ focus }: { focus?: boolean }) {
+function Navigation({ focus }: { focus?: boolean }) {
   return (
     <div
       className={cn(
-        "hidden w-20 shrink-0 flex-col gap-1.5 rounded-md border-r border-outline-variant/30 p-2 sm:flex",
+        "flex items-center gap-2 rounded-md border border-outline-variant/30 p-2",
         focus && RING,
       )}
     >
-      {RAIL_ICONS.map((Icon, index) => (
-                <div
+      {NAV_ICONS.map((Icon, index) => (
+        <div
           key={index}
           className={cn("flex items-center gap-2 rounded-md px-2 py-1.5", index === 0 && "bg-accent-sea-glass/15")}
         >
@@ -62,7 +61,7 @@ function Rail({ focus }: { focus?: boolean }) {
             className={cn("h-3 w-3", index === 0 ? "text-accent-sea-glass" : "text-on-surface-variant/40")}
             aria-hidden="true"
           />
-          <Bar className="w-8" />
+          <Bar className="hidden w-8 sm:block" />
         </div>
       ))}
     </div>
@@ -73,8 +72,8 @@ function Rows({ count = 4 }: { count?: number }) {
   return (
     <div className="flex gap-2">
       {Array.from({ length: count }).map((_, index) => (
-                <div key={index} className="flex-1 space-y-1.5">
-          <Poster className="aspect-[2/3] w-full" />
+        <div key={index} className="flex-1 space-y-1.5">
+          <Poster className="h-12 w-full" />
           <Bar className="w-4/5" />
           <Bar className="w-2/5" />
         </div>
@@ -112,7 +111,6 @@ function SearchPalette() {
     strings.search.filterAll,
     strings.search.filterMovies,
     strings.search.filterTv,
-    strings.search.filterMusic,
     strings.search.filterPeople,
   ];
   return (
@@ -141,8 +139,8 @@ function SearchPalette() {
       </div>
       <div className="mt-3 grid grid-cols-5 gap-2">
         {Array.from({ length: 5 }).map((_, index) => (
-                    <div key={index} className="space-y-1">
-            <Poster className="aspect-[2/3] w-full" />
+          <div key={index} className="space-y-1">
+            <Poster className="h-20 w-full" />
             <Bar className="w-4/5" />
           </div>
         ))}
@@ -162,12 +160,12 @@ function Body({ variant }: { variant: TourIllustrationVariant }) {
 
   // welcome / browse / navigate share the app skeleton.
   return (
-    <div className="flex flex-1 gap-2 p-3">
-      <Rail focus={variant === "navigate"} />
-      <div className="min-w-0 flex-1 space-y-3">
+    <div className="min-w-0 flex-1 space-y-3 p-3">
+      <Navigation focus={variant === "navigate"} />
+      <div className="flex gap-2">
         <div
           className={cn(
-            "relative flex h-24 items-center justify-center rounded-lg bg-gradient-to-br from-accent-sea-glass/25 to-surface-container-highest",
+            "relative flex h-16 flex-2 items-center justify-center rounded-lg bg-gradient-to-br from-accent-sea-glass/25 to-surface-container-highest",
             variant === "browse" && RING,
           )}
         >
@@ -177,8 +175,11 @@ function Body({ variant }: { variant: TourIllustrationVariant }) {
             </span>
           )}
         </div>
-        <Rows />
+        <div className="flex flex-1 items-center justify-center rounded-lg bg-surface-container-high">
+          <Users className="size-4 text-on-surface-variant" />
+        </div>
       </div>
+      <Rows />
     </div>
   );
 }

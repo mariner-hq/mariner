@@ -68,9 +68,9 @@ export function ThemePicker({
               if (!active) onSelect(option.id);
             }}
             className={cn(
-              "flex min-h-12 items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "flex min-h-14 items-center justify-between gap-3 rounded-xl border px-4 py-3 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active
-                ? "border-accent-sea-glass bg-accent-sea-glass/10"
+                ? "border-transparent bg-accent-sea-glass/15"
                 : "border-outline-variant/40 hover:border-outline-variant hover:bg-surface-container-high",
               applying && "opacity-60",
             )}

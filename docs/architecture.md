@@ -1087,24 +1087,23 @@ manifests are shared (`Vec<Arc<ThemeManifest>>`) rather than re-parsed on
 rebuild, and `resolve` is a map lookup plus `Arc::clone`. `ThemeService`
 builds the catalog single-flight (concurrent cold misses share one rebuild) and
 caches the rendered boot script per `(resolved theme id, ProfileKind, engine
-state)`, bounded at packages × 3 personas and cleared by any mutation. `GET /api/v1/theme/boot.js` is a public,
+state)`, bounded at packages × 2 profile policies and cleared by any mutation. `GET /api/v1/theme/boot.js` is a public,
 render-blocking, same-origin script linked before the SPA module in
-`web/index.html`; it sets every `--theme-*` custom property and the layout
+`web/index.html`; it sets the palette custom properties and application-owned layout
 `data-*` roles on `<html>` before first paint, then exposes the manifest on
 `window.__MARINER_THEME__`. Tokens in `web/src/index.css` are declared as
-`var(--theme-*)`, so an override repaints and rescales the UI without touching
+`var(--theme-*)`, so an override repaints the UI without touching
 a component. `GET /api/v1/themes` is the authenticated catalog. Uploaded
 packages live in `themes` and the single active selection plus kill switch in
 `theme_state`; admins import/activate/delete and toggle the engine through
 `/api/v1/admin/themes/*`, all writes through the WriteActor. Deleting an upload
 also clears every `profiles.theme_id` that named it (WriteActor update), so the
 stale-selection fallback is never reached for a package that no longer exists.
-Boot resolves
-`profile.theme_id` first, then `profile.kind` to the `kid`/`grandparent`
-package, then the active package; a 1.5 s timeout falls back to the embedded
-default. Disabling the engine pins every viewer to that default. The optional
-power-CSS layer remains deferred (see
-[the themes guide](https://github.com/mariner-hq/mariner-docs/blob/main/docs/features/themes.md)).
+Boot resolves `profile.theme_id` first, then the kid preset for kid profiles,
+then the active package; a 1.5 s timeout falls back to the embedded default.
+Disabling the engine pins every viewer to that default. The shared
+`themes/contract.json` palette allowlist excludes layout, fonts, capabilities
+and custom CSS. Kid navigation and rating text are profile policy.
 
 **OpenAPI spec pipeline:** the spec is a compile-time
 utoipa constant. `bin/gen-openapi.sh` runs `mariner --dump-openapi` to write

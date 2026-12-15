@@ -33,7 +33,7 @@ copy; guests' playback is never tracked here (no per-guest stats).
 
 **P13.3, Guest landing page**
 **Prompt:** A minimal, branded page reached from a share link: centered
-Mariner wave mark, a warm greeting, "You've been invited to watch
+Mariner Port Light mark, a warm greeting, "You've been invited to watch
 [Library: Movies / this title]", and a single primary button "Browse" or
 "Watch now". A quiet footer line: "Powered by Mariner · Self-hosted,
 always free". The page is a destination, not an app, no nav, no login.
@@ -41,7 +41,7 @@ always free". The page is a destination, not an app, no nav, no login.
 MAR-074 follow-ups); desktop + mobile; variants, expired state: "This
 invitation has expired, ask the owner for a new link"; revoked state:
 "This invitation was cancelled by its owner"; both calm, distinct, with a
-wave motif.
+Port Light mark.
 **Key elements:** the two failure states must read differently (the API
 distinguishes them); no sign-up ever; the page never reveals content
 outside the token's scope.

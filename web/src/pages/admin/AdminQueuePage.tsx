@@ -122,7 +122,7 @@ function ProgressCell({ job }: { job: JobRow }) {
           aria-label={strings.admin.queue.progress}
           className="flex-1"
         />
-        <span className="w-10 shrink-0 text-right text-label-sm text-on-surface-variant">
+        <span className="w-10 shrink-0 text-end text-label-sm text-on-surface-variant">
           {percent == null ? "" : `${Math.round(percent)}%`}
         </span>
       </div>
@@ -173,9 +173,9 @@ function StatCard({
   tone?: "accent" | "error" | "success";
 }) {
   return (
-    <div className="rounded-xl border border-outline-variant/30 bg-surface-container p-4">
+    <div className="min-w-0 rounded-2xl border chrome-border bg-surface-container/80 p-5">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-label-md font-label-md uppercase tracking-wider text-on-surface-variant">
+        <p className="text-sm font-medium text-on-surface-variant">
           {label}
         </p>
         <Icon
@@ -189,7 +189,7 @@ function StatCard({
           aria-hidden="true"
         />
       </div>
-      <p className="mt-2 text-headline-lg font-headline-lg text-on-surface">{value}</p>
+      <p className="mt-4 text-4xl font-semibold tracking-tight text-on-surface tabular-nums">{value}</p>
       <p className="mt-0.5 truncate text-label-sm text-on-surface-variant">{hint}</p>
     </div>
   );
@@ -410,7 +410,7 @@ export function AdminQueuePage() {
           onRetry={() => void summary.refetch()}
         />
 
-        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-outline-variant/30 bg-surface-container p-3">
+        <div className="flex flex-wrap items-end gap-4 rounded-2xl border chrome-border bg-surface-container/75 p-5">
           <div className="w-44">
             <label
               htmlFor="queue-status"
@@ -453,7 +453,7 @@ export function AdminQueuePage() {
               className="w-full"
             />
           </div>
-          <div className="ml-auto flex items-center gap-2 pb-1">
+          <div className="ms-auto flex items-center gap-2 pb-1">
             <Tooltip content={strings.admin.queue.liveHint} side="top">
               <span className="inline-flex items-center gap-1.5 text-label-sm text-on-surface-variant">
                 <span
@@ -472,7 +472,7 @@ export function AdminQueuePage() {
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded-xl border border-outline-variant/30">
+        <div className="min-w-0">
           <Table>
             <TableHeader>
               <TableRow>
@@ -482,7 +482,7 @@ export function AdminQueuePage() {
                 <TableHead>{strings.admin.queue.progress}</TableHead>
                 <TableHead>{strings.admin.queue.attempts}</TableHead>
                 <TableHead>{strings.admin.queue.started}</TableHead>
-                <TableHead className="text-right">{strings.admin.queue.actions}</TableHead>
+                <TableHead className="text-end">{strings.admin.queue.actions}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

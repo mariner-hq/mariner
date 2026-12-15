@@ -36,6 +36,7 @@ export function SeasonPage() {
       : null;
   useEffect(() => {
     pinPoster(seasonArt);
+    return () => pinPoster(null);
   }, [pinPoster, seasonArt]);
 
   if (isLoading) {

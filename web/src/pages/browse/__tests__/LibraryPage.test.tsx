@@ -35,7 +35,7 @@ import { authSession } from "@/test/mocks/auth";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { strings } from "@/lib/strings";
 import { BROWSE_PAGE_SIZE } from "@/hooks/use-browse";
-import { browseSearchDefaults, validateBrowseSearch } from "@/lib/browse-search";
+import { browseSearchDefaults, validateLibrarySearch } from "@/lib/browse-search";
 import { parseSearch, stringifySearch } from "@/lib/search-serialization";
 import { RECENT_SORT } from "@/lib/browse-model";
 
@@ -68,10 +68,7 @@ function renderLibraryPage(initialPath = "/library") {
   const libraryRoute = createRoute({
     getParentRoute: () => shellRoute,
     path: "/library",
-    validateSearch: (search: Record<string, unknown>) => ({
-      library: typeof search.library === "string" ? search.library : "",
-      ...validateBrowseSearch(search, RECENT_SORT),
-    }),
+    validateSearch: validateLibrarySearch,
     search: {
       middlewares: [stripSearchParams({ ...browseSearchDefaults(RECENT_SORT), library: "" })],
     },
@@ -94,6 +91,24 @@ function renderLibraryPage(initialPath = "/library") {
 }
 
 describe("LibraryPage", () => {
+  it("combines movie libraries and keeps the section when narrowing to one library", async () => {
+    listGetMock.mockResolvedValue(apiOk([...LIBRARIES, makeLibrary({ id: "archive", name: "Archive" })]));
+    browseListMock.mockResolvedValue(apiOk({ items: [], limit: BROWSE_PAGE_SIZE, offset: 0, total: 0 }));
+    const { router } = renderLibraryPage("/library?section=movie");
+    fireEvent.click(await screen.findByRole("button", { name: strings.browse.filtersTitle }));
+    const panel = within(await screen.findByRole("dialog", { name: strings.browse.filtersTitle }));
+    expect(panel.queryByText("TV Shows")).not.toBeInTheDocument();
+    fireEvent.click(panel.getByRole("button", { name: `${strings.browse.filterLibrary}: Archive` }));
+    await waitFor(() => expect(browseListMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      scope: { kind: "all" },
+      filter: expect.objectContaining({ children: expect.arrayContaining([
+        expect.objectContaining({ field: "kind", value: { type: "text_list", value: ["movie"] } }),
+        expect.objectContaining({ field: "library", value: { type: "text_list", value: ["archive"] } }),
+      ]) }),
+    })));
+    expect(router.state.location.search).toMatchObject({ section: "movie", library_in: "archive" });
+  });
+
   it("shows the loading state during initial load before items resolve", async () => {
     // Items never resolve — query stays in loading state.
     browseListMock.mockReturnValue(new Promise(() => {}));

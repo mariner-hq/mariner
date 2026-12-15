@@ -62,7 +62,7 @@ export const ShellNavStrip = memo(function ShellNavStrip({
           );
         })}
         {isAdmin && (
-          <li className={tiles ? "shrink-0" : "ml-auto shrink-0"}>
+          <li className={tiles ? "shrink-0" : "ms-auto shrink-0"}>
             <Link
               to="/admin"
               aria-label={strings.shell.nav.admin}

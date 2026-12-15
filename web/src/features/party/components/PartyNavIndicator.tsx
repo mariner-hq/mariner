@@ -30,7 +30,7 @@ function PartyRow({ party }: { party: PartySummary }) {
         popover?.close();
         void navigate({ to: "/party/$id", params: { id: party.id } });
       }}
-      className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-surface-container"
+      className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start transition-colors hover:bg-surface-container"
     >
       <ArtImage
         src={party.poster_url}
@@ -77,7 +77,7 @@ export function PartyNavIndicator() {
           <PartyPopper className="h-5 w-5" />
           {liveCount > 0 && (
             <span
-              className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-accent-sea-glass"
+              className="absolute end-2 top-2 h-2.5 w-2.5 rounded-full bg-accent-sea-glass"
               aria-hidden="true"
             />
           )}

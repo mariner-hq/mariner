@@ -92,7 +92,7 @@ function DebouncedSlider({
         max={max}
         className="max-w-xs"
       />
-      <span className="w-10 text-right text-sm tabular-nums text-on-surface-variant">
+      <span className="w-10 text-end text-sm tabular-nums text-on-surface-variant">
         {local}
         {suffix}
       </span>

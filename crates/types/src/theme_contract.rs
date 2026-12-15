@@ -17,7 +17,6 @@ pub struct ThemeLimits {
     pub token_value_bytes: usize,
     pub extends_depth: usize,
     pub import_body_bytes: usize,
-    pub css_bytes: usize,
 }
 
 /// The checked-in theme contract (see `themes/contract.json`).
@@ -28,7 +27,7 @@ pub struct ThemeContract {
     pub default_id: String,
     pub limits: ThemeLimits,
     pub layout_roles: Vec<String>,
-    pub layout_owned_tokens: Vec<String>,
+    pub palette_tokens: Vec<String>,
     pub forbidden_value_parts: Vec<String>,
     pub enums: BTreeMap<String, Vec<String>>,
 }

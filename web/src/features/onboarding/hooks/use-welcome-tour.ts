@@ -15,6 +15,18 @@ export interface WelcomeTourState {
   finish: () => void;
 }
 
+export function useTourSteps() {
+  const [stepIndex, setStepIndex] = useState(0);
+  const next = useCallback(() => {
+    setStepIndex((current) => Math.min(current + 1, TOUR_STEPS.length - 1));
+  }, []);
+  const back = useCallback(() => {
+    setStepIndex((current) => Math.max(current - 1, 0));
+  }, []);
+  const reset = useCallback(() => setStepIndex(0), []);
+  return { stepIndex, stepCount: TOUR_STEPS.length, next, back, reset };
+}
+
 /**
  * First-run tour state: opens once preferences load and the account has not
  * completed it. Completion is written optimistically; a failed write rolls back
@@ -23,7 +35,7 @@ export interface WelcomeTourState {
 export function useWelcomeTour(): WelcomeTourState {
   const { data: preferences, isLoading, isError } = usePreferences();
   const setPreference = useSetPreference();
-  const [stepIndex, setStepIndex] = useState(0);
+  const { reset, ...steps } = useTourSteps();
 
   const completed =
     preferences?.find((preference) => preference.key === TOUR_COMPLETION_KEY)?.value === true;
@@ -35,31 +47,20 @@ export function useWelcomeTour(): WelcomeTourState {
   const wasActive = useRef(false);
   useEffect(() => {
     if (active && !wasActive.current && !setPreference.isError) {
-      setStepIndex(0);
+      reset();
     }
     wasActive.current = active;
-  }, [active, setPreference.isError]);
+  }, [active, setPreference.isError, reset]);
 
   const { mutate } = setPreference;
   const finish = useCallback(() => {
     mutate({ key: TOUR_COMPLETION_KEY, value: true });
   }, [mutate]);
 
-  const next = useCallback(() => {
-    setStepIndex((current) => Math.min(current + 1, TOUR_STEPS.length - 1));
-  }, []);
-
-  const back = useCallback(() => {
-    setStepIndex((current) => Math.max(current - 1, 0));
-  }, []);
-
   return {
     active,
-    stepIndex,
-    stepCount: TOUR_STEPS.length,
+    ...steps,
     saveError: setPreference.isError,
-    next,
-    back,
     finish,
   };
 }

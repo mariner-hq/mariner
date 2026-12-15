@@ -1,0 +1,230 @@
+<!doctype html>
+<!-- Throwaway identity prototype. Open directly or serve designs/ with python3 -m http.server.
+     Which of five maritime marks feels like Mariner at both 16px and wordmark scale? -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mariner · Five bearings</title>
+<style>
+@font-face{font-family:Inter;src:url(../web/public/fonts/inter-latin.woff2) format("woff2");font-weight:100 900;font-display:swap}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#09121d;--panel:#101d2a;--ink:#f2f7fa;--dim:#a1b5c5;--accent:#37d2bc;--line:#253544;--alt:#c9fff3}
+:root[data-palette=day]{color-scheme:light;--bg:#edf3f4;--panel:#fff;--ink:#11293a;--dim:#496070;--line:#cadadd;--accent:#007b71;--alt:#073b4b}
+:root[data-palette=cinema]{--bg:#080e1f;--panel:#101932;--ink:#f8f2e7;--dim:#b3bace;--line:#293453;--accent:#f4bd63;--alt:#fff0d6}
+:root[data-palette=mono]{--bg:#121212;--panel:#1b1b1b;--ink:#fff;--dim:#bbb;--line:#383838;--accent:#fff;--alt:#fff}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+button,a{color:inherit;font:inherit;cursor:pointer}
+button{background:none;border:0;padding:0}
+button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+main{max-width:1512px;margin:auto;padding:0 5vw 110px}
+header,.row,.sample,.controls,footer,.lockup,.scale,.deck,.swatches,.nav{display:flex;align-items:center}
+header,.row,.sample{justify-content:space-between;gap:16px}
+header{padding:24px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.eyebrow,.num,small{font:600 11px/1.4 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.13em;color:var(--dim)}
+.eyebrow{display:flex;align-items:center;gap:12px}
+.rose{color:var(--accent);width:32px;height:32px}
+.swatches{gap:4px;padding:4px;background:var(--panel);border-radius:14px;border:1px solid var(--line)}
+.swatches button{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:550;padding:8px 13px;border-radius:10px;color:var(--dim)}
+.swatches button:before{content:"";width:12px;height:12px;border-radius:50%;background:var(--chip);box-shadow:0 0 0 1px #8886}
+.swatches button[aria-pressed=true],.swatches button:hover{background:var(--line);color:var(--ink)}
+.intro{margin:24px 0 20px;align-items:end}
+h1,h2,p{margin:0}h1{font-size:clamp(32px,3vw,54px);line-height:1.1;letter-spacing:-.055em;font-weight:680}
+.intro p{color:var(--dim);margin-top:8px;font-size:15px}
+.deck{gap:12px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+.card{position:relative;display:grid;justify-items:center;gap:12px;padding:20px 10px 15px;border-radius:18px;border:1px solid var(--line);background:var(--panel);font-weight:560;font-size:14px}
+.card .num{position:absolute;inset:13px auto auto 15px;font-size:10px}
+.card svg{width:clamp(60px,6.6vw,100px)}
+.card:hover{border-color:var(--dim)}
+.card[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 6%,var(--panel))}
+.card[aria-pressed=true] .num,.accent{color:var(--accent)}
+.card[aria-pressed=true]:after{position:absolute;content:"";top:16px;right:16px;border-radius:50%;background:var(--accent);width:7px;height:7px}
+.mark{display:block;flex:none;color:var(--accent);fill:currentColor;overflow:visible}
+.mark .light{fill:var(--alt)}
+.study{margin:20px 0 16px;display:grid;grid-template-columns:1.7fr 1fr;border:1px solid var(--line);border-radius:22px;overflow:hidden;background:var(--panel)}
+.canvas{isolation:isolate;position:relative;min-height:320px;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at 42% 42%,color-mix(in srgb,var(--accent) 6%,transparent),transparent 72%)}
+.chart{position:absolute;inset:0;width:100%;height:100%;z-index:-1;stroke:var(--dim);opacity:.11;fill:none;stroke-width:.7}
+.lockup{gap:.22em;font-size:clamp(48px,5.25vw,86px);font-weight:760;letter-spacing:-.062em;line-height:1}
+.lockup .mark{width:1.24em}
+.views{position:absolute;top:16px;left:20px;display:flex;gap:4px;padding:4px;background:var(--bg);border-radius:12px}
+.views button{padding:7px 12px;border-radius:9px;color:var(--dim);font-size:13px;font-weight:550}
+.views button[aria-pressed=true],.views button:hover{background:var(--line);color:var(--ink)}
+.loader{display:grid;place-items:center;gap:16px;color:var(--dim);font-size:14px}
+.canvas[data-view=loading]{background:var(--bg)}
+.canvas[data-view=loading] :is(.lockup,.chart,.lat),.canvas[data-view=brand] .loader{display:none}
+.scale .motion{display:grid;justify-items:center;gap:7px;color:var(--dim)}
+.motion:hover small,.motion[aria-pressed=true] small{color:var(--accent)}
+.spinner{display:grid;place-items:center;position:relative;width:64px;height:64px}
+.spinner .mark{width:38px;transform-origin:center}
+.bearing{position:absolute;inset:0;fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linecap:round}
+@keyframes orbit{to{transform:rotate(1turn)}}
+@keyframes swell{50%{transform:translateY(-3px)}}
+@keyframes tide{50%{transform:rotate(-14deg)}}
+@keyframes signal{50%{opacity:.35}}
+@keyframes wake{50%{transform:translateX(5px)}}
+@keyframes sail{50%{transform:translateY(-3px) rotate(5deg)}}
+@media(prefers-reduced-motion:no-preference){
+  .bearing{animation:orbit 1.35s linear infinite}
+  .spinner .mark{animation:var(--motion) 1.8s ease-in-out infinite}
+  .spinner[data-concept=A]{--motion:swell}
+  .spinner[data-concept=B]{--motion:tide}
+  .spinner[data-concept=C] .mark path:not(:first-child){animation:signal 1.35s ease-in-out infinite}
+  .spinner[data-concept=D]{--motion:wake}
+  .spinner[data-concept=E]{--motion:sail}
+}
+.canvas .lat{position:absolute;bottom:22px;left:26px;font-size:10px}
+.canvas a{position:absolute;bottom:16px;right:20px;display:flex;align-items:center;gap:8px;text-decoration:none;padding:7px 12px;border-radius:9px;font-size:13px;font-weight:550}
+.canvas a:hover{background:var(--line)}
+.notes{border-left:1px solid var(--line);padding:clamp(24px,2vw,36px);display:flex;flex-direction:column;justify-content:center}
+h2{font-size:clamp(26px,2.3vw,38px);letter-spacing:-.045em;line-height:1.15;margin:8px 0 12px}
+.notes p{font-size:15px;color:var(--dim);line-height:1.6;max-width:46ch}
+.scale{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);gap:clamp(10px,1.2vw,24px);align-items:end;flex-wrap:wrap}
+.scale span{display:grid;gap:7px;justify-items:center}
+.scale small{font-size:10px}
+.tile{display:grid;place-items:center;width:64px;height:64px;border-radius:16px;background:var(--bg);border:1px solid var(--line)}
+.sample{padding:18px 26px;background:var(--panel);border:1px solid var(--line);border-radius:18px}
+.sample .lockup{font-size:25px;gap:9px}
+.sample .mark{width:34px}
+.nav{gap:2vw;font-size:14px;color:var(--dim);margin-inline-end:auto;margin-inline-start:2vw}
+.nav b{color:var(--ink);font-weight:600;position:relative}
+.nav b:after{content:"";position:absolute;bottom:-9px;left:25%;width:50%;height:3px;background:var(--accent);border-radius:4px}
+.account{display:flex;align-items:center;gap:20px}
+.avatar{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:14px;background:var(--line)}
+footer{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);border-radius:18px;gap:14px;padding:7px;background:var(--panel);border:1px solid var(--line);box-shadow:0 8px 32px #0003;white-space:nowrap;z-index:2}
+footer button{border-radius:12px;width:40px;height:38px;display:grid;place-items:center;background:var(--bg)}
+footer button:hover{background:var(--line)}
+footer strong{font-size:13px;letter-spacing:-.01em;font-weight:580;min-width:120px;text-align:center}
+footer small{letter-spacing:0;font-size:12px}
+@media(max-width:900px){.study{grid-template-columns:1fr}.canvas{min-height:280px}.notes{border:0;border-top:1px solid var(--line)}.notes p{max-width:none}.nav span:nth-last-child(-n+2){display:none}.card{padding-top:30px;font-size:12px}.intro small{display:none}.scale{gap:30px}.deck{gap:6px}}
+@media(max-width:600px){header{justify-content:center}.swatches button{padding:8px;font-size:12px}.swatches button:before{display:none}.card{font-size:0;gap:0;padding:17px 3px;border-radius:12px}.card svg{width:80%}.card .num{display:none}.card[aria-pressed=true]:after{top:6px;right:6px;width:4px;height:4px}.lockup{font-size:12vw}.canvas{min-height:230px}.canvas .lat,.nav{display:none}.notes{padding:20px}.scale{justify-content:space-between;gap:10px}.intro{margin-top:24px}.sample{padding:15px}.sample .lockup{font-size:22px}}
+</style>
+<main>
+  <header>
+    <div class="eyebrow"><svg class="rose" viewBox="0 0 32 32" fill="none" stroke="currentColor"><circle cx="16" cy="16" r="12"/><path d="M16 0V6M16 26V32M0 16H6M26 16H32"/><path fill="currentColor" d="M11 22L14 14L21 9L18 17Z"/></svg>Mariner &nbsp;/&nbsp; Identity study</div>
+    <div class="swatches" aria-label="Palette" role="group">
+      <button data-theme="night" style="--chip:#37d2bc">Sea glass</button>
+      <button data-theme="day" style="--chip:#eef5f8">Daylight</button>
+      <button data-theme="cinema" style="--chip:#f4bd63">Cinema</button>
+      <button data-theme="mono" style="--chip:linear-gradient(90deg,#fff 50%,#111 50%)">Mono</button>
+    </div>
+  </header>
+  <div class="row intro">
+    <div><h1>Five bearings.</h1><p>Your media. Your server. Your rules, forever.</p></div>
+    <small>Choose a mark to preview it below</small>
+  </div>
+  <div class="deck" role="group" aria-label="Logo concepts"></div>
+  <section class="study">
+    <div class="canvas" data-view="brand">
+      <svg class="chart" viewBox="0 0 720 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <circle cx="360" cy="180" r="148"/><circle cx="360" cy="180" r="225"/>
+        <circle cx="360" cy="180" r="218" stroke-dasharray="1 9" stroke-width="8"/>
+        <path d="M360 0V360M0 180H720M0 0L720 360M720 0L0 360" stroke-dasharray="3 7"/>
+      </svg>
+      <div class="views" role="group" aria-label="Preview">
+        <button data-view="brand">Wordmark</button>
+        <button data-view="loading">Loading state</button>
+      </div>
+      <div class="lockup"></div>
+      <div class="loader"><div id="loading-mark"></div>Loading…</div>
+      <small class="lat">Latakia · Mediterranean coast</small>
+      <a id="download" download>Save SVG <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3V16M6 10L12 16L18 10M4 16V21H20V16"/></svg></a>
+    </div>
+    <div class="notes" aria-live="polite">
+      <small class="accent" id="theme"></small>
+      <h2></h2>
+      <p id="story"></p>
+      <div class="scale"></div>
+    </div>
+  </section>
+  <div class="sample" aria-label="Desktop navigation preview">
+    <div class="lockup"></div>
+    <div class="nav"><b>Home</b><span>Movies</span><span>TV</span><span>Genres</span><span>Collections</span><span>Favorites</span></div>
+    <div class="account"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15L22 22"/></svg><span class="avatar">M</span></div>
+  </div>
+</main>
+<footer>
+  <button id="prev" aria-label="Previous concept" title="Previous (←)"><svg width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"><path d="M12 3L6 9L12 15"/></svg></button>
+  <strong></strong><small id="count"></small>
+  <button id="next" aria-label="Next concept" title="Next (→)"><svg width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"><path d="M6 3L12 9L6 15"/></svg></button>
+</footer>
+<script>
+const ideas = [
+  ['Breakwater','The initial · Shelter',
+    'Two seawalls form an M around a sheltered stretch of water. The gap beneath the crest is the way in: your library stays at home, but you can reach it from anywhere.',
+    `<path d="M5 84 17 20Q18 14 23 14H29L50 46 71 14H77Q82 14 83 20L95 84H76L69 45 50 72 31 45 24 84Z"/>
+     <path class="light" d="M5 84 17 20Q18 14 23 14H29L41 32 31 45 24 84Z"/>
+     <path d="M29 14 50 46 40 58 22 31Z"/>`],
+  ['Mother Tide','The origin · Care',
+    'A curling wave cups a small sun. It holds the two ideas behind the name in one gesture: the woman who raised you and the sea you grew up beside.',
+    `<circle class="light" cx="54" cy="39" r="13"/>
+     <path d="M88 60C82 78 67 91 47 91 24 91 7 74 7 52 7 29 24 11 47 9 63 8 77 15 85 27 68 14 42 13 30 31 17 50 30 72 52 72 67 72 76 63 80 50 81 63 75 73 66 79 75 76 83 69 88 60Z"/>
+     <path d="M34 46C40 59 58 63 69 52 77 44 77 34 71 25 86 35 81 55 68 63 54 72 36 63 34 46Z"/>`],
+  ['Port Light','The signal · Playback',
+    'A lighthouse on the Latakia coast sends out a play-shaped beam. The source of the signal is your own server. The horizon doubles as the base of the tower.',
+    `<path d="M17 29 31 16 45 29V33H17ZM21 51H41L46 78H16ZM11 82H52L58 89H5Z"/>
+     <path class="light" d="M25 38H37V46H25Z M47 12 95 39Q99 42 95 45L47 72Z"/>
+     <path d="M47 12 95 39Q97 40 97 42H47Z"/>`],
+  ['Open Water','The promise · Freedom',
+    'A continuous band folds through a play triangle and opens into a wake. No enclosing box, no lock. It stands for a player that never asks you to buy your own library back.',
+    `<path d="M14 54V23C14 12 25 6 35 12L86 41C94 46 94 55 86 60L35 89C24 95 14 88 14 77V68L32 58V70L66 50 32 30V44Z"/>
+     <path class="light" d="M14 54V23Q14 17 19 13L32 30V44ZM14 68 43 51 52 56 14 78Z"/>`],
+  ['Flagship','The fleet · Community',
+    'Three sails share one waterline. The lead sail takes the wind, the others follow, and the negative space keeps each vessel distinct. A fleet led by people, not a platform.',
+    `<path d="M5 65 34 27 24 65ZM31 65 66 6 59 65Z"/>
+     <path class="light" d="M72 25 95 65H66Z"/>
+     <path d="M6 72H94L82 83Q78 87 70 87H30Q22 87 18 83Z"/>`]
+];
+const $ = s=>document.querySelector(s);
+const params=new URLSearchParams(location.search);
+let index=Math.max(0,ideas.findIndex((_,i)=>String.fromCharCode(i+65)===params.get('variant')));
+let palette=['day','cinema','mono'].includes(params.get('palette'))?params.get('palette'):'night';
+let view=params.get('view')==='loading'?'loading':'brand';
+const letter=i=>String.fromCharCode(65+i);
+const svg=(i,size)=>`<svg xmlns="http://www.w3.org/2000/svg" class="mark" aria-hidden="true" viewBox="0 0 100 100" ${size?`width="${size}" height="${size}"`:''}>${ideas[i][3]}</svg>`;
+const spinner=i=>`<i class="spinner" data-concept="${letter(i)}" aria-hidden="true">
+  <svg class="bearing" viewBox="0 0 64 64">
+    <circle cx="32" cy="32" r="29" opacity=".16"/>
+    <path d="M3 32A29 29 0 0 1 43 5.17"/>
+    <circle cx="50" cy="9.26" r="2" fill="var(--accent)" stroke="none"/>
+  </svg>${svg(i,38)}
+</i>`;
+ideas.forEach(([name],i)=>{
+  const b=document.createElement('button');
+  b.className='card';b.innerHTML=`<span class="num">${letter(i)}</span>${svg(i)}${name}`;
+  b.onclick=()=>show(i);$('.deck').append(b);
+});
+function show(n){
+  index=(n+ideas.length)%ideas.length;
+  const [name,theme,story,paths]=ideas[index];
+  document.documentElement.dataset.palette=palette;
+  document.querySelectorAll('.card').forEach((el,i)=>el.setAttribute('aria-pressed',i===index));
+  document.querySelectorAll('[data-theme]').forEach(el=>el.setAttribute('aria-pressed',el.dataset.theme===palette));
+  document.querySelectorAll('.lockup').forEach(el=>el.innerHTML=svg(index)+'Mariner');
+  $('#theme').textContent=theme;$('h2').textContent=name;$('#story').textContent=story;
+  $('.scale').innerHTML=[16,24,32,48].map(s=>`<span>${svg(index,s)}<small>${s}px</small></span>`).join('')+`<span><i class="tile">${svg(index,48)}</i><small>App</small></span><button class="motion" aria-label="Preview loading state">${spinner(index)}<small>Loading</small></button>`;
+  $('#loading-mark').innerHTML=spinner(index);
+  $('.motion').onclick=()=>setView(view==='loading'?'brand':'loading');
+  $('footer strong').textContent=letter(index)+' · '+name;$('#count').textContent=`${index+1} / ${ideas.length}`;
+  const color=k=>getComputedStyle(document.documentElement).getPropertyValue('--'+k).trim();
+  const data=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="${color('accent')}"><title>Mariner · ${name}</title>${paths.replaceAll('class="light"',`fill="${color('alt')}"`)}</svg>`;
+  $('#download').href='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(data);
+  $('#download').download=`mariner-${name.toLowerCase().replaceAll(' ','-')}-${palette}.svg`;
+  setView(view);
+}
+function setView(next){
+  view=next;
+  $('.canvas').dataset.view=view;
+  document.querySelectorAll('.views button').forEach(el=>el.setAttribute('aria-pressed',el.dataset.view===view));
+  $('.motion').setAttribute('aria-pressed',view==='loading');
+  if(location.protocol!=='file:') history.replaceState(null,'',`?variant=${letter(index)}&palette=${palette}&view=${view}`);
+}
+document.querySelectorAll('.views button').forEach(el=>el.onclick=()=>setView(el.dataset.view));
+$('#prev').onclick=()=>show(index-1);$('#next').onclick=()=>show(index+1);
+document.querySelectorAll('[data-theme]').forEach(el=>el.onclick=()=>{palette=el.dataset.theme;show(index)});
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey)return;
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();show(index+(e.key==='ArrowRight'?1:-1))}
+  if(/^[1-5]$/.test(e.key))show(Number(e.key)-1);
+});
+show(index);
+</script>
+</html>

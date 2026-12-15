@@ -14,7 +14,6 @@ const THEME = resolveTheme(
     id: "test",
     name: "Test",
     tokens: { surface: "#123" },
-    layout: { nav: "tiles" },
   }),
 );
 
@@ -24,7 +23,6 @@ const PREVIEW = resolveTheme(
     id: "preview",
     name: "Preview",
     tokens: { surface: "#abc" },
-    layout: { nav: "top" },
   }),
 );
 
@@ -86,7 +84,7 @@ describe("ThemeProvider", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByText("test:tiles")).toBeInTheDocument();
+    expect(screen.getByText("test:top")).toBeInTheDocument();
     expect(document.documentElement.dataset.theme).toBe("test");
     expect(document.documentElement.style.getPropertyValue("--theme-surface")).toBe("#123");
   });
@@ -100,8 +98,8 @@ describe("ThemeProvider", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByText("test:tiles")).toBeInTheDocument();
-    expect(document.documentElement.dataset.nav).toBe("tiles");
+    expect(screen.getByText("test:top")).toBeInTheDocument();
+    expect(document.documentElement.dataset.nav).toBe("top");
   });
 
   it("exposes null when no theme is available", () => {
@@ -139,7 +137,6 @@ describe("ThemeProvider", () => {
         id: "test",
         name: "Test edit",
         tokens: { surface: "#abc" },
-        layout: { nav: "top" },
       }),
     );
 
@@ -169,7 +166,7 @@ describe("ThemeProvider", () => {
     expect(document.documentElement.style.getPropertyValue("--theme-surface")).toBe("#abc");
 
     fireEvent.click(screen.getByRole("button", { name: "Stop same-id preview" }));
-    expect(document.documentElement.dataset.nav).toBe("tiles");
+    expect(document.documentElement.dataset.nav).toBe("top");
     expect(document.documentElement.style.getPropertyValue("--theme-surface")).toBe("#123");
   });
 });

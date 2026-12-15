@@ -159,7 +159,7 @@ export function usePlayerData(
    *  (a party has no queue, so no member is offered a solo advance). */
   partyMode = false,
 ) {
-  const { data: item, isLoading: itemLoading } = useQuery({
+  const { data: item, isLoading: itemLoading, isError: itemError, refetch: refetchItem } = useQuery({
     queryKey: itemKeys.detail(activeItemId),
     queryFn: async () => assertOk(await client.items.getById.get(activeItemId)),
     enabled: activeItemId.length > 0,
@@ -229,6 +229,8 @@ export function usePlayerData(
   return {
     item,
     itemLoading,
+    itemError,
+    refetchItem,
     technicalInfo,
     technicalInfoError,
     hlsSession,

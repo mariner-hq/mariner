@@ -25,7 +25,7 @@ export function BulkActionBar({
       <span className="text-sm font-medium text-on-surface">
         {strings.admin.healthReal.bulk.selected(selectedCount)}
       </span>
-      <div className="ml-auto flex flex-wrap items-center gap-2">
+      <div className="ms-auto flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" className="gap-1.5" disabled={busy} onClick={onAutoMatchSelected}>
           <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
           {strings.admin.healthReal.bulk.autoMatchSelected}

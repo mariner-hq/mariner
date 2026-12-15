@@ -10,6 +10,8 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/shell/AppShell";
+import { ThemeProvider } from "@/features/theming/ThemeProvider";
+import { resolveTheme } from "@/features/theming/lib/resolve";
 import { strings } from "@/lib/strings";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { authSession } from "@/test/mocks/auth";
@@ -21,7 +23,8 @@ vi.mock("@/hooks/use-auth", () => ({
   useLogout: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
-function renderAppShell(initialEntry = "/") {
+function renderAppShell(initialEntry = "/", rail = false) {
+  const theme = resolveTheme({ schema: 1, id: "test", name: "Test", tokens: {} });
   const rootRoute = createRootRoute({ component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => rootRoute, id: "shell", component: AppShell });
   const homeRoute = createRoute({ getParentRoute: () => shellRoute, path: "/", component: Outlet });
@@ -48,7 +51,9 @@ function renderAppShell(initialEntry = "/") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <ThemeProvider theme={rail ? { ...theme, layout: { ...theme.layout, nav: "rail" } } : null}>
+        <RouterProvider router={router} />
+      </ThemeProvider>
     </QueryClientProvider>,
   );
 }
@@ -71,7 +76,7 @@ describe("AppShell", () => {
   });
 
   it("renders the rail navigation and profile", async () => {
-    renderAppShell();
+    renderAppShell("/", true);
 
     expect(await screen.findByText("Downloads")).toBeInTheDocument();
     // Rail + mobile bottom nav both render the section labels.
@@ -80,18 +85,19 @@ describe("AppShell", () => {
     expect(screen.getAllByText("Admin").length).toBeGreaterThan(0);
   });
 
-  it("falls back to the kid bottom nav when the boot payload is missing", async () => {
+  it("keeps top navigation restricted for kids without a boot payload", async () => {
     vi.mocked(useCurrentUser).mockReturnValue(
       authSession({ username: "kid", display_name: "Kid", kind: "kid" }) as never,
     );
     renderAppShell();
 
-    expect(await screen.findByRole("navigation", { name: strings.shell.primaryNav })).toBeInTheDocument();
-    expect(document.documentElement.dataset.nav).toBe("bottom");
+    expect(await screen.findByText(strings.libraryTypes.movie)).toBeInTheDocument();
+    expect(screen.queryByText(strings.downloads.title)).not.toBeInTheDocument();
+    expect(document.documentElement.dataset.nav).toBe("top");
   });
 
   it("swaps the rail to the grouped admin nav while on an admin page", async () => {
-    renderAppShell("/admin");
+    renderAppShell("/admin", true);
 
     // Grouped admin nav replaces the primary nav on admin routes.
     expect(await screen.findByText(strings.admin.navGroups.library)).toBeInTheDocument();
@@ -102,7 +108,7 @@ describe("AppShell", () => {
   });
 
   it("collapses the rail to an icon dock and expands it again", async () => {
-    renderAppShell();
+    renderAppShell("/", true);
 
     const toggle = await screen.findByRole("button", { name: strings.shell.collapseSidebar });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
@@ -129,6 +135,18 @@ describe("AppShell", () => {
     renderAppShell();
 
     expect(await screen.findByRole("button", { name: strings.shell.nav.help })).toBeInTheDocument();
+  });
+
+  it("replays Help over the current admin page and dismisses in place", async () => {
+    renderAppShell("/admin");
+    const dock = await screen.findByText(strings.admin.navGroups.library);
+    fireEvent.click(screen.getByRole("button", { name: strings.shell.profile.menuLabel }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: strings.shell.nav.help }));
+    expect(await screen.findByRole("dialog", { name: strings.tour.title })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: strings.tour.next }));
+    fireEvent.click(screen.getByRole("button", { name: strings.tour.skip }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(dock).toBeInTheDocument();
   });
 
   it("hides the settings shortcut from a non-admin", async () => {

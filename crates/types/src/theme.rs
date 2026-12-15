@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use utoipa::ToSchema;
 
-/// A raw theme package as authored on disk. `layout` and `capabilities` are
-/// optional so a package can inherit them through `extends`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThemeManifest {
@@ -20,13 +18,6 @@ pub struct ThemeManifest {
     pub extends: Option<String>,
     #[serde(default)]
     pub tokens: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub layout: Option<ThemeLayoutPatch>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capabilities: Option<ThemeCapabilitiesPatch>,
-    /// Optional admin-only, sanitized power-CSS layer (scoped to the package).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub css: Option<String>,
 }
 
 /// The closed layout vocabulary: an invalid token is a parse error rather than a
@@ -136,7 +127,7 @@ pub struct ThemeLayout {
 impl Default for ThemeLayout {
     fn default() -> Self {
         Self {
-            nav: NavRole::Rail,
+            nav: NavRole::Top,
             nav_set: NavSet::Full,
             targets: TargetSize::Standard,
             density: Density::Comfortable,
@@ -151,82 +142,12 @@ impl Default for ThemeLayout {
     }
 }
 
-/// A partial layout, exactly as a package authors it. Missing roles inherit from
-/// the parent package or the defaults.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ThemeLayoutPatch {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nav: Option<NavRole>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nav_set: Option<NavSet>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub targets: Option<TargetSize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub density: Option<Density>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content: Option<ContentWidth>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hero: Option<HeroMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cards: Option<CardShape>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub motion: Option<MotionMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chrome: Option<ChromeMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub focus: Option<FocusMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub type_scale: Option<TypeScale>,
-}
-
-impl ThemeLayoutPatch {
-    /// Overlay the roles this package declares onto an inherited layout.
-    pub fn apply(&self, layout: &mut ThemeLayout) {
-        macro_rules! apply {
-            ($field:ident) => {
-                if let Some(value) = self.$field {
-                    layout.$field = value;
-                }
-            };
-        }
-        apply!(nav);
-        apply!(nav_set);
-        apply!(targets);
-        apply!(density);
-        apply!(content);
-        apply!(hero);
-        apply!(cards);
-        apply!(motion);
-        apply!(chrome);
-        apply!(focus);
-        apply!(type_scale);
-    }
-}
-
-/// Presentation policy that travels with a persona package. Access control
+/// Presentation policy applied by profile kind. Access control
 /// never depends on this (it is appearance, not authorization).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThemeCapabilities {
     pub show_rating_text: bool,
-}
-
-/// A partial capability set; missing values inherit from the parent package.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ThemeCapabilitiesPatch {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub show_rating_text: Option<bool>,
-}
-
-impl ThemeCapabilitiesPatch {
-    /// Overlay the capabilities this package declares onto inherited values.
-    pub fn apply(&self, capabilities: &mut ThemeCapabilities) {
-        if let Some(value) = self.show_rating_text {
-            capabilities.show_rating_text = value;
-        }
-    }
 }
 
 impl Default for ThemeCapabilities {
@@ -249,8 +170,6 @@ pub struct ResolvedTheme {
     pub tokens: BTreeMap<String, String>,
     pub layout: ThemeLayout,
     pub capabilities: ThemeCapabilities,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub css: Option<String>,
 }
 
 /// Where a package came from.

@@ -1,24 +1,27 @@
 /* eslint-disable react-refresh/only-export-components -- isActive is a plain
    function export consumed by the rail + bottom nav (shadcn-style precedent). */
 import { Link, useLocation } from "@tanstack/react-router";
-import { Download, Film, Heart, Home, Library, Tags, Users } from "lucide-react";
+import { Download, Film, Heart, Home, Library, Music2, Tags, Users } from "lucide-react";
 import { strings } from "@/lib/strings";
+import { surfaces } from "@/lib/surfaces";
 import { cn } from "@/lib/utils";
 
-export const PRIMARY_NAV = [
+const destinations = [
   { to: "/", label: strings.shell.nav.home, icon: Home },
   { to: "/library", label: strings.shell.nav.libraries, icon: Film },
+  { to: "/music", label: strings.music.title, icon: Music2 },
   { to: "/genres", label: strings.shell.nav.genres, icon: Tags },
   { to: "/collections", label: strings.shell.nav.collections, icon: Library },
   { to: "/favorites", label: strings.shell.nav.favorites, icon: Heart },
   { to: "/people", label: strings.shell.nav.people, icon: Users },
   { to: "/downloads", label: strings.downloads.title, icon: Download },
 ] as const;
+export const PRIMARY_NAV = destinations.filter(({ to }) => surfaces.music || to !== "/music");
 
 /** Bottom-nav subset drawn from PRIMARY_NAV so icons/labels never drift from
  *  the rail; the admin entry is appended by the caller. */
-export const BOTTOM_NAV = PRIMARY_NAV.filter(
-  (item) => item.to === "/" || item.to === "/library" || item.to === "/favorites",
+export const BOTTOM_NAV: readonly NavItem[] = PRIMARY_NAV.filter(
+  (item) => item.to === "/" || item.to === "/library" || item.to === "/music" || item.to === "/favorites",
 );
 
 /** A navigation destination (a `PRIMARY_NAV` entry). */
@@ -26,7 +29,7 @@ export type NavItem = (typeof PRIMARY_NAV)[number];
 
 /** Theme `navSet` filters; components never branch on a persona or theme id. */
 export const SIMPLE_NAV: readonly NavItem[] = PRIMARY_NAV.filter((item) =>
-  ["/", "/library", "/favorites", "/downloads"].includes(item.to),
+  ["/", "/library", "/music", "/favorites", "/downloads"].includes(item.to),
 );
 
 export const KID_NAV: readonly NavItem[] = PRIMARY_NAV.filter((item) =>
@@ -43,6 +46,7 @@ export function navFor(
 
 /** True when `to` matches the current route (`/` matches exactly, others by prefix). */
 export function isActive(pathname: string, to: string): boolean {
+  if (to === "/music" && (pathname.startsWith("/album/") || pathname.startsWith("/artist/"))) return true;
   return to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`);
 }
 

@@ -110,6 +110,7 @@ export function CollectionsPage() {
     return (
       <>
         <EmptyState
+          pageTitle={strings.collections.title}
           title={strings.collections.emptyTitle}
           body={strings.collections.emptyBody}
           action={
@@ -141,7 +142,7 @@ export function CollectionsPage() {
     <div className="py-4">
       <div className="mb-8 flex flex-wrap items-end justify-between gap-3 border-b border-outline-variant/30 pb-4">
         <div>
-          <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{strings.collections.title}</h1>
+          <h1 className="browse-title text-on-surface">{strings.collections.title}</h1>
           <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.collections.count(cards.length)}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -181,7 +182,7 @@ export function CollectionsPage() {
       </div>
 
       {view === "list" ? (
-        <ul className="divide-y divide-outline-variant/20">
+        <ul className="browse-list">
           {orderedCards.map((card) => (
             <li key={card.id}>
               <button
@@ -193,7 +194,7 @@ export function CollectionsPage() {
                     search: DEFAULT_BROWSE_SEARCH,
                   })
                 }
-                className="flex w-full items-center justify-between gap-4 rounded-lg px-2 py-3 text-left transition-colors hover:bg-surface-container"
+                className="flex w-full items-center justify-between gap-4 rounded-lg px-2 py-3 text-start transition-colors hover:bg-surface-container"
               >
                 <span className="truncate font-medium text-on-surface">{card.name}</span>
                 <span className="shrink-0 text-label-md text-on-surface-variant">

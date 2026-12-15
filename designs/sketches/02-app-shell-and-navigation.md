@@ -8,12 +8,10 @@ modes (MAR-081, MAR-089) are planned.
 ---
 
 **P2.1, Desktop app shell**
-**Prompt:** A dark media-server app frame. Slim top bar across the top: small
-logo mark on the left, a centered search field, and on the right an activity
-bell and a circular profile avatar. Below it, a narrow left rail with
-navigation icons + labels (Home, Libraries, Favorites, Collections,
-Playlists) and, lower, an "Admin" group (Users, Shares, Settings). The main
-content area is empty-but-ready, a large poster grid space.
+**Prompt:** A dark media-server app frame with a single top bar. Place the
+Mariner mark, Home, Libraries, Music, Favorites and More before search.
+Keep activity, watch rooms when available, and the account capsule on the
+right. Rail themes retain the vertical navigation column.
 **Covers:** standard user + admin (admin sees the extra group), desktop 16:9.
 **Key elements:** rail collapses to icons on narrow widths; active section is
 clearly highlighted; the bell carries an unread dot when the activity feed
@@ -52,10 +50,9 @@ few big buttons instead of dense menus. Calm, legible, uncluttered.
 keyboard/arrow navigation is first-class.
 
 **P2.5, Mobile shell**
-**Prompt:** The same app in a phone viewport: top bar slimmed to logo +
-avatar, a bottom navigation bar with five rounded icons (Home, Search,
-Library, Profile, and an overflow), content as a single-column poster grid
-with horizontal rows. Thumb-friendly spacing.
+**Prompt:** The same app in a phone viewport: compact mark, search, activity
+and account above; Home, Libraries, Music, Favorites and overflow below.
+Keep the music transport above the safe area and the bottom navigation.
 **Covers:** standard user, mobile portrait; variant, landscape with a
 compact left rail.
 **Key elements:** bottom nav mirrors the desktop rail; the player is one tap

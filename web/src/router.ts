@@ -11,6 +11,7 @@ import { authGuardRoute, rootRoute, shellRoute } from "@/routes/layout.routes";
 import { aboutRoute, donateRoute, roadmapRoute, setupRoute } from "@/routes/meta.routes";
 import { partyRoute, remoteRoute } from "@/routes/party.routes";
 import { playerRoute } from "@/routes/player.routes";
+import { albumRoute, artistRoute, musicRoute } from "@/routes/music.routes";
 import { profileRoute } from "@/routes/profile.routes";
 import { favoritesRoute, genreRoute, genresListRoute, homeRoute, itemRoute, libraryRoute, personRoute, peopleListRoute, searchRoute, seasonRoute, showRoute } from "@/routes/browse.routes";
 
@@ -20,6 +21,9 @@ const routeTree = rootRoute.addChildren([
   authGuardRoute.addChildren([
     shellRoute.addChildren([
       homeRoute,
+      musicRoute,
+      artistRoute,
+      albumRoute,
       libraryRoute,
       itemRoute,
       showRoute,
@@ -84,7 +88,7 @@ const routeTree = rootRoute.addChildren([
   rootNotFoundRoute,
 ]);
 
-export const router = createRouter({ routeTree, parseSearch, stringifySearch });
+export const router = createRouter({ routeTree, parseSearch, stringifySearch, scrollRestoration: true });
 
 // Registers the router so `to: "/login"` etc. are compile-checked.
 declare module "@tanstack/react-router" {

@@ -131,7 +131,7 @@ export function SetupWizardPage() {
         <WavePattern fill className="h-full w-full text-on-surface" />
       </div>
 
-      <div className="relative z-10 w-full max-w-lg rounded-xl border border-outline-variant/30 bg-surface-container-high p-8 shadow-2xl">
+      <div className="welcome-canvas relative z-10 w-full max-w-2xl rounded-2xl border chrome-border p-8 shadow-2xl md:p-12">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
             <MarinerMark size={28} aria-hidden="true" />
@@ -152,7 +152,7 @@ export function SetupWizardPage() {
         {step === 1 && (
           <div className="mt-10 text-center">
             <MarinerMark className="mx-auto h-50 w-50" aria-hidden="true" />
-            <h1 className="mt-6 text-headline-lg font-headline-lg text-on-surface">{strings.setup.getStarted}</h1>
+            <h1 className="browse-title mt-6 text-on-surface">{strings.setup.getStarted}</h1>
             <p className="mx-auto mt-3 max-w-sm text-body-md text-on-surface-variant">{strings.setup.welcomeBody}</p>
             <Button variant="accent" className="mt-8" onClick={() => setStep(2)}>
               {strings.setup.getStarted}

@@ -25,7 +25,7 @@ export function PlayerErrorOverlay({ variant, message, children }: PlayerErrorOv
       className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/60 px-6 text-center text-on-media backdrop-blur-sm"
     >
       {variant === "buffering" ? (
-        <MarinerSpinner size={128} aria-hidden="true" />
+        <MarinerSpinner size={64} className="[--theme-on-surface:var(--theme-on-media)]" accentColor="var(--theme-on-media-accent)" aria-hidden="true" />
       ) : (
         <Icon className="h-10 w-10 text-on-media/70" aria-hidden="true" />
       )}

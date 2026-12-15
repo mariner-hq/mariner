@@ -43,27 +43,26 @@ export function Dialog({ open, onOpenChange, title, description, children, class
         type="button"
         aria-label={strings.common.closeDialog}
         tabIndex={-1}
-        className="absolute inset-0 cursor-default bg-overlay-scrim"
+        className="absolute inset-0 cursor-default bg-overlay-scrim backdrop-blur-md"
         onClick={() => onOpenChangeRef.current(false)}
       />
       <div
         ref={panelRef}
         tabIndex={-1}
         className={cn(
-          "relative w-full max-w-md rounded-xl border border-outline-variant bg-surface-container-high p-6 shadow-2xl focus:outline-none",
+          "relative w-full max-w-md rounded-2xl border chrome-border bg-surface-container-high p-6 shadow-2xl focus:outline-none",
           className,
         )}
       >
-        <div className="absolute left-0 top-0 h-1 w-full rounded-t-xl bg-gradient-to-r from-transparent via-accent-sea-glass/50 to-transparent" />
         <button
           type="button"
           aria-label={strings.common.closeDialog}
           onClick={() => onOpenChange(false)}
-          className="absolute right-4 top-4 rounded-full p-1 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+          className="absolute end-4 top-4 rounded-full p-1 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
         >
           <X className="h-4 w-4" />
         </button>
-        <h2 id={titleId} className="text-headline-md font-headline-md text-on-surface">{title}</h2>
+        <h2 id={titleId} className="pe-8 text-headline-md font-semibold tracking-tight text-on-surface">{title}</h2>
         {description && <p className="mt-1 text-body-md text-on-surface-variant">{description}</p>}
         <div className="mt-5">{children}</div>
       </div>

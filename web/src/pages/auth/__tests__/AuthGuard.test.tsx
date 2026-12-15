@@ -101,6 +101,7 @@ describe("AuthGuard", () => {
           }),
         ],
         continue_watching: [],
+        up_next: [],
         favorites: [],
         recently_added: [],
       }),

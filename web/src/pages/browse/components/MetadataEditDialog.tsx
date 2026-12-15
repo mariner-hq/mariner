@@ -151,7 +151,7 @@ export function MetadataEditDialog({ itemId, open, onClose, itemTitle }: Metadat
           {strings.error.generic}
         </p>
       ) : (
-        <div className="max-h-[65vh] space-y-5 overflow-y-auto pr-1">
+        <div className="max-h-[65vh] space-y-5 overflow-y-auto pe-1">
           {FIELDS.map((field) => {
             const overrideValue = overrideFor(field.name);
             return (

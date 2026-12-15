@@ -6,6 +6,7 @@ import { PosterCard, type PosterCardData } from "@/components/media/PosterCard";
 import { entryId, entryItem, entryPosterCard, isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/features/theming/hooks/use-theme";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 
@@ -32,12 +33,13 @@ export interface MediaRowProps {
   variant?: "poster" | "wide";
   aspect?: string;
   className?: string;
+  scrollId?: string;
 }
 
-/** Horizontal scroll strip with edge fades; the track's padding equals the fade
- *  width, so at rest no card sits under a fade. Arrows show only while scrollable. */
-function MediaScroller({ children }: { children: ReactNode }) {
+/** Keep paging controls alongside the heading, clear of artwork and actions. */
+function MediaScroller({ children, scrollId }: { children: ReactNode; scrollId?: string }) {
   const trackRef = useRef<HTMLDivElement>(null);
+  const theme = useTheme();
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
   // Listener effects only track the item COUNT — a fresh `children` identity
@@ -49,8 +51,10 @@ function MediaScroller({ children }: { children: ReactNode }) {
     if (!el) return;
     const { scrollLeft, scrollWidth, clientWidth } = el;
     // Epsilon so sub-pixel rounding at the ends doesn't keep a dead arrow alive.
-    const left = scrollLeft > 4;
-    const right = scrollLeft + clientWidth < scrollWidth - 4;
+    const rtl = getComputedStyle(el).direction === "rtl";
+    const offset = rtl ? scrollWidth - clientWidth + scrollLeft : scrollLeft;
+    const left = offset > 4;
+    const right = offset + clientWidth < scrollWidth - 4;
     setCanLeft((previous) => (previous === left ? previous : left));
     setCanRight((previous) => (previous === right ? previous : right));
   }, []);
@@ -81,7 +85,7 @@ function MediaScroller({ children }: { children: ReactNode }) {
   const scrollByPage = (direction: -1 | 1) => {
     const el = trackRef.current;
     if (!el) return;
-    const reduced =
+    const reduced = theme?.layout.motion === "reduced" ||
       typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.scrollBy({
       left: direction * Math.max(el.clientWidth * 0.8, 320),
@@ -93,18 +97,17 @@ function MediaScroller({ children }: { children: ReactNode }) {
     <div className="relative">
       <div
         ref={trackRef}
-        className="scrollbar-hidden flex snap-x gap-4 overflow-x-auto px-6 pb-2 scroll-px-6 md:px-8 md:scroll-px-8"
+        data-scroll-restoration-id={scrollId}
+        className="media-track scrollbar-hidden flex snap-x overflow-x-auto py-1"
       >
         {children}
       </div>
-      <div className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-linear-to-r from-background to-transparent md:w-8" />
-      <div className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-linear-to-l from-background to-transparent md:w-8" />
       {canLeft && (
         <button
           type="button"
           aria-label={strings.common.scrollLeft}
           onClick={() => scrollByPage(-1)}
-          className="absolute left-1 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center hero-action rounded-full border text-on-media opacity-90 shadow-lg backdrop-blur-md transition md:flex"
+          className="absolute end-12 bottom-full mb-1 hidden size-11 items-center justify-center rounded-full text-on-surface-variant chrome-hover md:flex rtl:end-0"
         >
           <ChevronLeft className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -114,7 +117,7 @@ function MediaScroller({ children }: { children: ReactNode }) {
           type="button"
           aria-label={strings.common.scrollRight}
           onClick={() => scrollByPage(1)}
-          className="absolute right-1 top-1/2 z-20 hidden h-10 w-10 -translate-y-1/2 items-center justify-center hero-action rounded-full border text-on-media opacity-90 shadow-lg backdrop-blur-md transition md:flex"
+          className="absolute end-0 bottom-full mb-1 hidden size-11 items-center justify-center rounded-full text-on-surface-variant chrome-hover md:flex rtl:end-12"
         >
           <ChevronRight className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -133,6 +136,7 @@ export function MediaRow({
   variant = "poster",
   aspect,
   className,
+  scrollId,
 }: MediaRowProps) {
   // The wide variant is file-level only — every item is a playable item, never a
   // whole-show tag; filter drops a stray tagged entry instead of asserting it.
@@ -140,8 +144,8 @@ export function MediaRow({
     const playable = items.filter((item): item is ItemResponse => !isLibraryEntry(item));
     return (
       <section className={cn("space-y-3", className)}>
-        <h2 className="text-label-md uppercase tracking-widest text-on-surface-variant">{title}</h2>
-        <MediaScroller>
+        <h2 className="wrap-break-word text-xl font-semibold tracking-tight text-on-surface md:pe-24">{title}</h2>
+        <MediaScroller scrollId={scrollId}>
           {playable.map((item) => (
             <div key={item.id} className="row-card shrink-0 snap-start">
               <ContinueWatchingCard
@@ -161,8 +165,8 @@ export function MediaRow({
 
   return (
     <section className={cn("space-y-3", className)}>
-      <h2 className="text-label-md uppercase tracking-widest text-on-surface-variant">{title}</h2>
-      <MediaScroller>
+      <h2 className="wrap-break-word text-xl font-semibold tracking-tight text-on-surface md:pe-24">{title}</h2>
+      <MediaScroller scrollId={scrollId}>
         {items.map((item) => {
           // Normalize a tagged entry or a raw playable item onto the card surface.
           const isTagged = isLibraryEntry(item);
@@ -172,7 +176,7 @@ export function MediaRow({
           const playable = isTagged && !isShow ? entryItem(item) : null;
           const playId = isTagged ? (isShow ? null : (playable?.id ?? id)) : id;
           return (
-            <div key={id} className="w-36 shrink-0 snap-start sm:w-40">
+            <div key={id} className="row-poster shrink-0 snap-start">
               <PosterCard
                 item={card}
                 aspect={aspect}

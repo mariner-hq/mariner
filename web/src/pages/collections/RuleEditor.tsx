@@ -11,6 +11,7 @@ import {
   LIBRARY_TYPES,
 } from "@/lib/constants";
 import { strings } from "@/lib/strings";
+import { surfaces } from "@/lib/surfaces";
 import { cn } from "@/lib/utils";
 import { DEFAULT_PROVIDER_SCORE, type FilterClause, type FilterValue } from "@/lib/browse-model";
 import {
@@ -42,7 +43,7 @@ export function RuleEditor({ clause, index, onChange, onRemove }: RuleEditorProp
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-3 rounded-xl bg-surface/70 p-3">
       <Select
         aria-label={strings.collections.ruleField(index + 1)}
         value={clause.field}
@@ -51,7 +52,7 @@ export function RuleEditor({ clause, index, onChange, onRemove }: RuleEditorProp
           const next = RULE_FIELD_OPTIONS.find((option) => option.value === event.target.value);
           if (next) onChange(changeClauseField(clause, next.value));
         }}
-        className="min-w-36"
+        className="min-w-36 flex-1"
       />
 
       {spec.operators.length > 1 && (
@@ -80,7 +81,7 @@ export function RuleEditor({ clause, index, onChange, onRemove }: RuleEditorProp
         type="button"
         aria-label={strings.collections.removeRule(index + 1)}
         onClick={onRemove}
-        className="rounded-md p-2 text-on-surface-variant transition-colors hover:text-error"
+        className="ms-auto rounded-lg p-3 text-on-surface-variant hover:bg-error-container/25 transition-colors hover:text-error"
       >
         <Trash2 className="h-4 w-4" aria-hidden="true" />
       </button>
@@ -106,7 +107,7 @@ function ValueControl({
   if (control === "bool") {
     const current = clause.value.type === "bool" ? clause.value.value : false;
     return (
-      <div role="group" aria-label={label} className="flex gap-1.5">
+      <div role="group" aria-label={label} className="flex gap-1 rounded-xl bg-surface-container p-1">
         {[
           { value: true, text: strings.collections.watchedYes },
           { value: false, text: strings.collections.watchedNo },
@@ -117,10 +118,10 @@ function ValueControl({
             aria-pressed={current === option.value}
             onClick={() => onChange({ type: "bool", value: option.value })}
             className={cn(
-              "rounded-full border px-3 py-1 text-label-md transition-colors",
+              "min-h-10 rounded-lg px-4 py-2 text-sm font-medium transition-colors",
               current === option.value
-                ? "border-accent-sea-glass bg-accent-sea-glass/15 text-accent-sea-glass"
-                : "border-outline-variant text-on-surface-variant hover:text-on-surface",
+                ? "bg-surface-container-highest text-on-surface shadow-sm"
+                : "text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface",
             )}
           >
             {option.text}
@@ -172,14 +173,17 @@ function ValueControl({
     const values = clause.value.type === "text_list" ? clause.value.value : [];
     const options =
       clause.field === "kind"
-        ? LIBRARY_TYPES.map((kind) => ({ value: kind, label: LIBRARY_TYPE_LABELS[kind] }))
+        ? LIBRARY_TYPES.filter((kind) => surfaces.music || kind !== "music").map((kind) => ({ value: kind, label: LIBRARY_TYPE_LABELS[kind] }))
         : clause.field === "genre"
           ? genres.map((genre) => ({ value: genre.id, label: genre.name }))
           : clause.field === "library"
-            ? libraries.map((library) => ({ value: library.id, label: library.name }))
+            ? libraries.filter((library) => surfaces.music || library.type !== "music").map((library) => ({ value: library.id, label: library.name }))
             : CONTENT_RATINGS.map((rating) => ({ value: rating, label: rating }));
     return (
-      <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
+      <div role="group" aria-label={label} className="order-last flex max-h-48 basis-full flex-wrap gap-1.5 overflow-y-auto">
+        {options.length === 0 && (
+          <p className="px-2 py-1 text-sm text-on-surface-variant">{strings.collections.emptyRuleOptions}</p>
+        )}
         {options.map((option) => {
           const active = values.includes(option.value);
           return (
@@ -196,10 +200,10 @@ function ValueControl({
                 })
               }
               className={cn(
-                "rounded-full border px-2.5 py-1 text-label-md transition-colors",
+                "min-h-10 rounded-lg px-4 py-2 text-sm font-medium transition-colors",
                 active
-                  ? "border-accent-sea-glass bg-accent-sea-glass/15 text-accent-sea-glass"
-                  : "border-outline-variant text-on-surface-variant hover:text-on-surface",
+                  ? "bg-surface-container-highest text-on-surface shadow-sm"
+                  : "text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface",
               )}
             >
               {option.label}

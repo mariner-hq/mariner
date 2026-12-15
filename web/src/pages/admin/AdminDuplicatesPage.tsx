@@ -121,7 +121,7 @@ export function AdminDuplicatesPage() {
           }
         />
       ) : (
-        <div className="space-y-4">
+        <>
           {duplicates.length === 0 && (
             <EmptyState title={strings.admin.duplicatesReal.empty} body={strings.admin.duplicatesReal.emptyBody} />
           )}
@@ -130,7 +130,7 @@ export function AdminDuplicatesPage() {
             return (
               <div
                 key={group.group_key}
-                className="rounded-xl border border-outline-variant/30 bg-surface-container p-5"
+                className="mb-4 rounded-2xl border chrome-border bg-surface-container p-5"
               >
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-on-surface-variant">
                   <span className="flex items-center gap-1.5">
@@ -223,7 +223,7 @@ export function AdminDuplicatesPage() {
               )}
             </details>
           )}
-        </div>
+        </>
       )}
 
       <Dialog

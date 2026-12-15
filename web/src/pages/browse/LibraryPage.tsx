@@ -26,6 +26,7 @@ import {
 } from "@/lib/library-item";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
+import { surfaces } from "@/lib/surfaces";
 import { BrowseToolbar } from "@/components/browse/BrowseToolbar";
 import { useBrowseEntries } from "@/hooks/use-browse";
 import { gridIsLoading, mergeBrowseState } from "@/lib/browse-search";
@@ -39,6 +40,7 @@ export function LibraryPage() {
   const navigate = useNavigate();
   const search = useSearch({ from: "/auth-guard/shell/library" });
   const { library, sort, view } = search;
+  const section = "section" in search && (search.section === "movie" || search.section === "tv") ? search.section : undefined;
   const filters = filterParams(search);
   const [downloadItem, setDownloadItem] = useState<ItemResponse | null>(null);
   const closeDownloadDialog = useCallback(() => setDownloadItem(null), []);
@@ -46,15 +48,17 @@ export function LibraryPage() {
 
   const { data: user } = useCurrentUser();
   const {
-    data: libraries = [],
+    data: available = [],
     isLoading: librariesLoading,
     isError: librariesError,
     refetch: refetchLibraries,
   } = useLibraries();
-  const current = libraries.find((l) => l.id === library) ?? (libraries.length > 0 ? libraries[0] : undefined);
+  const libraries = available.filter(({ type }) => section ? type === section : surfaces.music || type !== "music");
+  const current = libraries.find((l) => l.id === library) ?? libraries.at(0);
   const libraryId = current?.id ?? "";
   const { items: entries, total, hasMore, loadMore, isLoading, isFetching, isError, refetch } =
-    useBrowseEntries({ kind: "library", id: libraryId }, sort, filters);
+    useBrowseEntries(section && current ? { kind: "all" } : { kind: "library", id: libraryId },
+      sort, section ? { ...filters, kind_in: section } : filters);
   const progressMap = useProgressMap();
   const startScan = useStartScan();
   const [scanError, setScanError] = useState<string | null>(null);
@@ -68,6 +72,7 @@ export function LibraryPage() {
       to: "/library",
       search: {
         library,
+        ...(section && { section }),
         sort: merged.sort,
         view: merged.view,
         ...merged.filters,
@@ -122,6 +127,7 @@ export function LibraryPage() {
     const isAdmin = user?.is_admin === true;
     return (
       <EmptyState
+        pageTitle={section ? strings.libraryTypes[section] : strings.shell.nav.libraries}
         title={isAdmin ? strings.home.emptyTitle : strings.library.emptyNoLibrariesTitle}
         body={isAdmin ? strings.home.emptyBody : strings.library.emptyNoLibrariesBody}
         action={
@@ -148,12 +154,13 @@ export function LibraryPage() {
 
   return (
     <div className="py-4">
-      <LibrarySwitcher libraries={libraries} activeId={current.id} sort={sort} filters={filters} view={view} />
+      {!section && <LibrarySwitcher libraries={libraries} activeId={current.id} sort={sort} filters={filters} view={view} />}
       <BrowseToolbar
+        section={section}
         heading={
           <div>
-            <h1 className="text-display-hero font-display-hero uppercase tracking-wider text-on-surface">
-              {current.name}
+            <h1 className="browse-title text-on-surface">
+              {section ? strings.libraryTypes[section] : current.name}
             </h1>
             <p className="mt-2 flex items-center gap-2 text-numeral-data text-on-surface-variant">
               <Film className="h-4 w-4" aria-hidden="true" />
@@ -194,7 +201,7 @@ export function LibraryPage() {
             view={view}
             onSelect={goToEntry}
             emptyAction={
-              <Button variant="accent" disabled={startScan.isPending} onClick={runScan}>
+              (!section || (libraries.length === 1 && user?.is_admin)) && <Button variant="accent" disabled={startScan.isPending} onClick={runScan}>
                 {strings.library.emptyAction}
               </Button>
             }

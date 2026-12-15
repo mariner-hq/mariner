@@ -105,7 +105,7 @@ export function AdminScanPage() {
               <TableRow>
                 <TableHead>{strings.admin.nav.libraries}</TableHead>
                 <TableHead>{strings.admin.scan.status}</TableHead>
-                <TableHead className="text-right">{strings.admin.scan.actions}</TableHead>
+                <TableHead className="text-end">{strings.admin.scan.actions}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

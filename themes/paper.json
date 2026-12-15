@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "paper",
   "name": "Paper",
-  "description": "A warm serif reading theme on cream paper, with a top navigation and no motion.",
+  "description": "Warm ink on cream paper.",
   "extends": "mariner-light",
   "tokens": {
     "background": "#faf7f2",
@@ -32,7 +32,6 @@
     "tertiary": "#7c2d12",
     "tertiary-foreground": "#fff7ed",
     "warning": "#b45309",
-    "font-sans": "Georgia, \"Times New Roman\", serif",
     "chrome-border": "rgba(43, 36, 29, 0.14)",
     "chrome-surface": "rgba(43, 36, 29, 0.04)",
     "chrome-hover": "rgba(43, 36, 29, 0.08)",
@@ -44,20 +43,5 @@
     "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
     "hero-button-border-hover": "rgba(255, 255, 255, 0.25)",
     "chrome-scrim": "rgba(248, 250, 252, 0.78)"
-  },
-  "layout": {
-    "nav": "top",
-    "navSet": "full",
-    "density": "comfortable",
-    "content": "boxed",
-    "hero": "simple",
-    "cards": "poster",
-    "motion": "reduced",
-    "chrome": "flat",
-    "focus": "subtle",
-    "typeScale": "standard"
-  },
-  "capabilities": {
-    "showRatingText": true
   }
 }

@@ -94,7 +94,7 @@ export function AdminUsersPage() {
               <TableHead>{strings.admin.users.contentLimit}</TableHead>
               <TableHead>{strings.admin.users.lastActive}</TableHead>
               <TableHead>{strings.admin.users.created}</TableHead>
-              <TableHead className="text-right">{strings.admin.users.edit}</TableHead>
+              <TableHead className="text-end">{strings.admin.users.edit}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -135,13 +135,13 @@ export function AdminUsersPage() {
                     {lastActive !== undefined ? formatRelativeTime(lastActive) : strings.admin.users.neverActive}
                   </TableCell>
                   <TableCell className="text-on-surface-variant">{formatDate(user.created_at)}</TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="text-end">
                     <span className="inline-flex items-center gap-2">
                       <Link
                         to="/admin/users/$id"
                         params={{ id: user.id }}
                         aria-label={strings.admin.users.editLabel(user.username)}
-                        className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+                        className="rounded-xl p-3 text-on-surface-variant transition-colors hover:bg-surface-container-highest hover:text-on-surface"
                       >
                         <Pencil className="h-4 w-4" />
                       </Link>
@@ -150,7 +150,7 @@ export function AdminUsersPage() {
                         aria-label={strings.admin.users.deleteLabel(user.username)}
                         disabled={isSelf}
                         onClick={() => setDeleteTarget(user)}
-                        className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-error disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-on-surface-variant"
+                        className="rounded-xl p-3 text-on-surface-variant transition-colors hover:bg-surface-container-highest hover:text-error disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-on-surface-variant"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>

@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "kid",
   "name": "Kid",
-  "description": "A bright, uncluttered kids' theme with big bottom-nav targets and no rating text.",
+  "description": "Warm cream, orange and teal.",
   "extends": "mariner-light",
   "tokens": {
     "background": "#fff7ed",
@@ -57,21 +57,5 @@
     "hero-button-border": "rgba(255, 255, 255, 0.15)",
     "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
     "hero-button-border-hover": "rgba(255, 255, 255, 0.25)"
-  },
-  "layout": {
-    "nav": "bottom",
-    "navSet": "kid",
-    "density": "spacious",
-    "content": "wide",
-    "hero": "simple",
-    "cards": "poster",
-    "motion": "full",
-    "chrome": "glass",
-    "focus": "bold",
-    "typeScale": "standard",
-    "targets": "large"
-  },
-  "capabilities": {
-    "showRatingText": false
   }
 }

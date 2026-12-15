@@ -124,7 +124,7 @@ export function AdminBackupPage() {
                 <TableCell>{backup.created_by ?? "—"}</TableCell>
                 <TableCell className="text-on-surface-variant">{formatDate(backup.created_at)}</TableCell>
                 <TableCell className="text-on-surface-variant">{formatBytes(backup.size_bytes)}</TableCell>
-                <TableCell className="text-right">
+                <TableCell className="text-end">
                   <div className="flex items-center justify-end gap-2">
                     <Button variant="outline" size="sm" asChild>
                       <a href={`/api/v1/backups/${backup.id}`}>

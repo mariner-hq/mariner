@@ -79,16 +79,16 @@ function SystemCard({ info }: { info: SystemInfoResponse }) {
     { label: strings.admin.overviewReal.architecture, value: info.arch },
   ];
   return (
-    <section className="flex h-full flex-col rounded-xl border border-outline-variant/30 bg-surface-container p-5">
-      <h2 className="flex items-center gap-2 text-headline-md font-headline-md text-on-surface">
-        <Server className="h-5 w-5 text-accent-sea-glass" aria-hidden="true" />
+    <section className="flex h-full flex-col min-w-0 rounded-2xl border chrome-border bg-surface-container/80 p-6">
+      <h2 className="flex items-center gap-3 text-xl font-semibold text-on-surface">
+        <Server className="size-10 rounded-xl bg-surface-container-high p-2.5 text-accent-sea-glass" aria-hidden="true" />
         {strings.admin.overviewReal.system}
       </h2>
-      <dl className="mt-4 space-y-3">
+      <dl className="mt-5 divide-y divide-outline-variant/25">
         {rows.map(({ label, value }) => (
-          <div key={label} className="flex items-center justify-between gap-3 text-sm">
+          <div key={label} className="flex items-center justify-between gap-3 py-2.5 text-sm">
             <dt className="shrink-0 text-on-surface-variant">{label}</dt>
-            <dd className="truncate text-right font-medium text-on-surface">{value}</dd>
+            <dd className="truncate text-end font-medium text-on-surface">{value}</dd>
           </div>
         ))}
       </dl>
@@ -100,14 +100,14 @@ function SystemCard({ info }: { info: SystemInfoResponse }) {
  *  first block reads as one aligned row. */
 function StatTiles({ counts }: { counts: SystemCountsResponse }) {
   return (
-    <div className="grid h-full grid-cols-2 gap-3 auto-rows-fr sm:grid-cols-4">
+    <div className="grid h-full grid-cols-2 gap-3 auto-rows-fr sm:grid-cols-4 lg:grid-cols-2 2xl:grid-cols-4">
       {STAT_TILES.map(({ id, label, icon: Icon, value }) => (
-        <div key={id} className="flex flex-col justify-center rounded-xl border border-outline-variant/30 bg-surface-container p-4">
+        <div key={id} className="flex flex-col justify-between gap-5 rounded-2xl border chrome-border bg-surface-container-high/80 p-5">
           <span className="flex items-center gap-1.5 text-sm text-on-surface-variant">
             <Icon className="h-4 w-4 shrink-0 text-accent-sea-glass" aria-hidden="true" />
             {label}
           </span>
-          <p className="mt-2 text-headline-lg font-headline-lg text-on-surface">{value(counts)}</p>
+          <p className="text-4xl font-semibold tracking-tight text-on-surface tabular-nums">{value(counts)}</p>
         </div>
       ))}
     </div>
@@ -133,9 +133,9 @@ function StorageCard({ storage }: { storage: StorageResponse }) {
   if (otherBytes > 0) typeRows.push({ label: strings.libraryTypes.other, bytes: otherBytes });
 
   return (
-    <section className="flex h-full flex-col rounded-xl border border-outline-variant/30 bg-surface-container p-5">
-      <h2 className="flex items-center gap-2 text-headline-md font-headline-md text-on-surface">
-        <HardDrive className="h-5 w-5 text-accent-sea-glass" aria-hidden="true" />
+    <section className="flex h-full flex-col min-w-0 rounded-2xl border chrome-border bg-surface-container/80 p-6">
+      <h2 className="flex items-center gap-3 text-xl font-semibold text-on-surface">
+        <HardDrive className="size-10 rounded-xl bg-surface-container-high p-2.5 text-accent-sea-glass" aria-hidden="true" />
         {strings.admin.overviewReal.storage}
       </h2>
 
@@ -147,7 +147,7 @@ function StorageCard({ storage }: { storage: StorageResponse }) {
       {typeRows.length > 0 && (
         <ul className="mt-3 space-y-1.5 border-t border-outline-variant/20 pt-3">
           {typeRows.map(({ label, bytes }) => (
-            <li key={label} className="flex items-center justify-between gap-3 text-sm">
+            <li key={label} className="flex items-center justify-between gap-3 py-2.5 text-sm">
               <span className="text-on-surface-variant">{label}</span>
               <span className="text-numeral-data text-on-surface">{formatBytes(bytes)}</span>
             </li>
@@ -170,9 +170,9 @@ function StorageCard({ storage }: { storage: StorageResponse }) {
 
 function RecentActivityCard({ entries }: { entries: ActivityFeedEntryDto[] }) {
   return (
-    <section className="flex h-full flex-col rounded-xl border border-outline-variant/30 bg-surface-container p-5">
-      <h2 className="flex items-center gap-2 text-headline-md font-headline-md text-on-surface">
-        <Activity className="h-5 w-5 text-accent-sea-glass" aria-hidden="true" />
+    <section className="flex h-full flex-col min-w-0 rounded-2xl border chrome-border bg-surface-container/80 p-6">
+      <h2 className="flex items-center gap-3 text-xl font-semibold text-on-surface">
+        <Activity className="size-10 rounded-xl bg-surface-container-high p-2.5 text-accent-sea-glass" aria-hidden="true" />
         {strings.admin.overviewReal.recentActivity}
       </h2>
       {entries.length > 0 ? (

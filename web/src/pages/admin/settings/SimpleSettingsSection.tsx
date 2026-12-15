@@ -118,7 +118,7 @@ export function SimpleSettingsSection({ title, defs, settings }: SimpleSettingsS
           const error = errors[def.key];
           return (
             <div key={def.key}>
-              <div className="flex items-center justify-between gap-4 rounded-lg border border-outline-variant/30 bg-surface px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-surface/65 p-4 transition-colors focus-within:bg-surface">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <p className="text-sm font-medium text-on-surface">{def.label}</p>
                   <Tooltip content={def.description} side="top">

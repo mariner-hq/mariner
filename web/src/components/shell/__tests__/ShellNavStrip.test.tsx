@@ -30,7 +30,6 @@ function renderStrip({
       schema: 1,
       id: "test",
       name: "Test",
-      layout: { targets },
     }),
   );
   const rootRoute = createRootRoute({
@@ -52,7 +51,7 @@ function renderStrip({
     history: createMemoryHistory({ initialEntries: [path] }),
   });
   return render(
-    <ThemeProvider theme={theme}>
+    <ThemeProvider theme={{ ...theme, layout: { ...theme.layout, targets } }}>
       <RouterProvider router={router} />
     </ThemeProvider>,
   );
@@ -88,7 +87,7 @@ describe("ShellNavStrip", () => {
     expect(await screen.findByText(strings.shell.nav.admin)).toBeInTheDocument();
   });
 
-  it("grows every link when the theme targets large tap sizes", async () => {
+  it("grows every link when the shell requests large tap targets", async () => {
     renderStrip({ variant: "top", targets: "large" });
     const link = await screen.findByRole("link", { name: strings.shell.nav.home });
     expect(link).toHaveClass("text-lg");

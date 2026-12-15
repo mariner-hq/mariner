@@ -49,6 +49,9 @@ import { usePartyMode } from "@/features/player/hooks/use-party-mode";
 import { useSubtitleState } from "@/features/player/hooks/use-subtitle-state";
 import { useVideoEvents } from "@/features/player/hooks/use-video-events";
 import { MiniPlayer } from "@/features/player/components/MiniPlayer";
+import { MusicTransport } from "@/features/player/components/MusicTransport";
+import { MusicPlaybackContext } from "@/features/player/hooks/use-music-playback";
+import { useMusicQueue } from "@/features/player/hooks/use-music-queue";
 import { PlayerShell } from "@/features/player/components/PlayerShell";
 import { SubtitleLayer } from "@/features/player/components/SubtitleLayer";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -81,6 +84,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const {
     item,
     itemLoading,
+    itemError,
+    refetchItem,
     technicalInfo,
     technicalInfoError,
     hlsSession,
@@ -351,6 +356,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     playing,
   });
 
+  const openMusicTrack = useCallback((id: string) => {
+    if (id !== activeItemId) {
+      persistNow();
+      endSessionRef.current();
+      setStartSeconds(null);
+      setActiveItemId(id);
+    }
+    setIsMini(true);
+  }, [activeItemId, persistNow]);
+  const { queue: musicQueue, start: startMusic, step: stepMusic, clear: clearMusic } = useMusicQueue(openMusicTrack);
+
   /* The party detail proved this party belongs to a DIFFERENT item (stale share
      / forged ?party=): drop party state so playback proceeds solo, and reset the
      forced-HLS mode so a direct-play-capable item gets its real decision. */
@@ -429,13 +445,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       position = playbackState?.position_seconds ?? 0;
     }
 
-    if (position === null || playerPrefs.resumeBehaviour === "restart") {
+    if (position === null || (musicQueue ? !musicQueue.resume : playerPrefs.resumeBehaviour === "restart")) {
       setResumePosition(null);
       autoPlayRef.current = true;
       setStartSeconds(0);
       return;
     }
-    if (playerPrefs.resumeBehaviour === "resume") {
+    if (musicQueue || playerPrefs.resumeBehaviour === "resume") {
       setResumePosition(null);
       autoPlayRef.current = true;
       // `0` = anchored-window start (remux/HLS); `null` = no seek — only direct parks a position.
@@ -454,6 +470,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     playbackState,
     partyActive,
     playerPrefs.resumeBehaviour,
+    musicQueue,
   ]);
 
   // The attach/keepalive source: party's shared session in party mode, the solo session otherwise.
@@ -564,6 +581,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   finishItemRef.current = activeItemId;
   finishPartyRef.current = partyActive;
   const handleFinished = useCallback(() => {
+    if (musicQueue) {
+      stepMusic(1, finishItemRef.current);
+      return;
+    }
     const action = finishAction(finishBehaviourRef.current, {
       party: finishPartyRef.current,
       hasItem: finishItemRef.current.length > 0,
@@ -573,7 +594,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     } else if (action === "details") {
       void navigate({ to: "/item/$id", params: { id: finishItemRef.current } });
     }
-  }, [navigate]);
+  }, [navigate, musicQueue, stepMusic]);
 
   useVideoEvents({
     videoRef,
@@ -772,8 +793,39 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       openPartyLeaveConfirm(close);
       return;
     }
+    clearMusic();
     close();
-  }, [openPartyLeaveConfirm, close, party.failureMessage]);
+  }, [openPartyLeaveConfirm, close, clearMusic, party.failureMessage]);
+
+  const openVideo = useCallback((itemId: string) => {
+    clearMusic();
+    open(itemId);
+  }, [clearMusic, open]);
+
+  const playMusic = useCallback((trackIds: readonly string[], index: number, resume = false) => {
+    const start = () => {
+      // A room may be playing the same item. Leave it before reusing the
+      // transport, so the solo queue never sends commands to the shared session.
+      if (partyActiveRef.current) {
+        partyItemRef.current = "";
+        setPartyId("");
+        setPlayback(null);
+        setStartSeconds(null);
+      }
+      startMusic(trackIds, index, resume);
+      if (trackIds[index] === activeItemId && !playing && !partyActiveRef.current) togglePlay();
+    };
+    if (partyActiveRef.current) openPartyLeaveConfirm(start);
+    else start();
+  }, [activeItemId, openPartyLeaveConfirm, playing, startMusic, togglePlay]);
+
+  const musicPlayback = useMemo(() => ({
+    play: playMusic,
+    activeId: musicQueue ? activeItemId : null,
+    activeTrack: musicQueue && item?.id === activeItemId ? item : null,
+    playing: musicQueue !== null && playing,
+    toggle: togglePlay,
+  }), [playMusic, musicQueue, activeItemId, item, playing, togglePlay]);
 
   /* A direct load/refresh onto a room still in its Lobby has nothing to attach
      to: close this player session and land in the lobby. */
@@ -798,7 +850,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       },
       skip: () => skipActionRef.current?.(),
     },
-    activeItemId.length > 0,
+    activeItemId.length > 0 && !musicQueue,
   );
 
   const loading =
@@ -927,7 +979,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           void refetchHls();
         },
         dismissError,
-        open,
+        open: openVideo,
         leave,
         closeMini: requestCloseMini,
         enterMini,
@@ -958,7 +1010,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       toggleMute, toggleFullscreen, enterMini, openSettings, openSubtitles,
       closeSettings, openChat, closeChat, setSubtitle, setSubtitleOffset, setSubtitleStyle, setQuality, setSettingsOpen,
       setSettingsTab, setNextUpVisible, setAutoplayNext, setResumeOpen,
-      resumeFromPosition, refetchHls, dismissError, open, leave, requestCloseMini, exitMini,
+      resumeFromPosition, refetchHls, dismissError, openVideo, leave, requestCloseMini, exitMini,
       openPartyLeaveConfirm,
       leaveParty,
       // Discrete party-slice values, NOT the controller object (per-render identity).
@@ -980,7 +1032,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   return (
     <PlayerPositionContext.Provider value={positionValue}>
       <PlayerContext.Provider value={value}>
-        {children}
+        <MusicPlaybackContext.Provider value={musicPlayback}>{children}</MusicPlaybackContext.Provider>
         {activeItemId.length > 0 && (
           <div
             ref={stageRef}
@@ -988,7 +1040,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             data-testid="player-stage"
             className={cn(
               "fixed bg-black transition-right duration-300",
-              isMini
+              musicQueue
+                ? "music-transport-stage z-50 overflow-hidden rounded-xl"
+                : isMini
                 ? "bottom-4 right-4 z-50 aspect-video w-mini-player max-w-mini-player overflow-hidden rounded-xl border border-outline-variant shadow-2xl"
                 : settingsOpen || chatOpen
                   ? "inset-y-0 left-0 right-80 z-40"
@@ -1002,13 +1056,29 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             <video
               ref={videoRef}
               data-testid="player-video"
-              className="h-full w-full object-contain"
+              className={musicQueue ? "pointer-events-none absolute size-px opacity-0" : "h-full w-full object-contain"}
+              aria-hidden={musicQueue ? true : undefined}
               playsInline
               onClick={togglePlayAction}
               onDoubleClick={toggleFullscreen}
             />
-            <SubtitleLayer itemId={activeItemId} trackId={effectiveSubtitleId} offset={subtitleOffset} />
-            {isMini ? <MiniPlayer /> : <PlayerShell />}
+            {musicQueue ? (
+              <MusicTransport
+                item={item ?? null}
+                playing={playing}
+                error={Boolean(itemError || videoError || hlsError)}
+                previous={musicQueue.index > 0 ? () => { stepMusic(-1); } : undefined}
+                next={musicQueue.index + 1 < musicQueue.trackIds.length ? () => { stepMusic(1); } : undefined}
+                onToggle={togglePlay}
+                onRetry={itemError ? () => void refetchItem() : dismissError}
+                onClose={requestCloseMini}
+              />
+            ) : (
+              <>
+                <SubtitleLayer itemId={activeItemId} trackId={effectiveSubtitleId} offset={subtitleOffset} />
+                {isMini ? <MiniPlayer /> : <PlayerShell />}
+              </>
+            )}
           </div>
         )}
         {/* Confirm-before-leave, shared by the chrome exits and the mini-player close. */}

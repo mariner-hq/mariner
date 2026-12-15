@@ -24,10 +24,6 @@ const KID: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../themes/kid.json"
 ));
-const GRANDPARENT: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../themes/grandparent.json"
-));
 const HIGH_CONTRAST: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../themes/high-contrast.json"
@@ -55,11 +51,10 @@ const PAPER: &str = include_str!(concat!(
 
 /// Every built-in package in catalog order; the first is the default. Persona
 /// packs resolve from `profile.kind`; the rest are selectable server-wide.
-const BUILTIN_MANIFESTS: [&str; 10] = [
+const BUILTIN_MANIFESTS: [&str; 9] = [
     MARINER_DARK,
     MARINER_LIGHT,
     KID,
-    GRANDPARENT,
     HIGH_CONTRAST,
     TURTLE,
     MIDNIGHT_CINEMA,
@@ -201,30 +196,19 @@ impl ThemeRegistry {
             )));
         }
 
-        let (mut tokens, mut layout, mut capabilities, parent_description) =
-            match theme.extends.as_deref() {
-                Some(parent_id) => {
-                    let parent = self
-                        .get(parent_id)
-                        .ok_or_else(|| ThemeError::UnknownParent {
-                            child: theme.id.clone(),
-                            parent: parent_id.to_owned(),
-                        })?;
-                    let resolved = self.resolve_chain(parent, seen)?;
-                    (
-                        resolved.tokens,
-                        resolved.layout,
-                        resolved.capabilities,
-                        resolved.description,
-                    )
-                }
-                None => (
-                    BTreeMap::new(),
-                    ThemeLayout::default(),
-                    ThemeCapabilities::default(),
-                    None,
-                ),
-            };
+        let (mut tokens, parent_description) = match theme.extends.as_deref() {
+            Some(parent_id) => {
+                let parent = self
+                    .get(parent_id)
+                    .ok_or_else(|| ThemeError::UnknownParent {
+                        child: theme.id.clone(),
+                        parent: parent_id.to_owned(),
+                    })?;
+                let resolved = self.resolve_chain(parent, seen)?;
+                (resolved.tokens, resolved.description)
+            }
+            None => (BTreeMap::new(), None),
+        };
 
         tokens.extend(theme.tokens.clone());
         if tokens.len() > contract().limits.token_count {
@@ -235,12 +219,6 @@ impl ThemeRegistry {
                 contract().limits.token_count
             )));
         }
-        if let Some(child_layout) = &theme.layout {
-            child_layout.apply(&mut layout);
-        }
-        if let Some(child_capabilities) = &theme.capabilities {
-            child_capabilities.apply(&mut capabilities);
-        }
 
         Ok(ResolvedTheme {
             schema: theme.schema,
@@ -248,9 +226,8 @@ impl ThemeRegistry {
             name: theme.name.clone(),
             description: theme.description.clone().or(parent_description),
             tokens,
-            layout,
-            capabilities,
-            css: theme.css.clone(),
+            layout: ThemeLayout::default(),
+            capabilities: ThemeCapabilities::default(),
         })
     }
 }

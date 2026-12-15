@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "turtle",
   "name": "Turtle",
-  "description": "A warm, low-blue-light sepia theme with generous spacing, no hero, large type, and reduced motion.",
+  "description": "Warm, low-blue-light sepia.",
   "extends": "mariner-dark",
   "tokens": {
     "background": "#141210",
@@ -39,20 +39,5 @@
     "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
     "hero-button-border-hover": "rgba(255, 255, 255, 0.25)",
     "chrome-scrim": "rgba(19, 19, 20, 0.55)"
-  },
-  "layout": {
-    "nav": "rail",
-    "navSet": "simple",
-    "density": "spacious",
-    "content": "boxed",
-    "hero": "none",
-    "cards": "poster",
-    "motion": "reduced",
-    "chrome": "flat",
-    "focus": "bold",
-    "typeScale": "large"
-  },
-  "capabilities": {
-    "showRatingText": true
   }
 }

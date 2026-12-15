@@ -31,7 +31,7 @@ cases, the UI can detect which from the error code; never leaks the
 existence of hidden content beyond the restriction itself.
 
 **P16.3, Generic failure (500) with retry**
-**Prompt:** A centered state: a soft gear/wave motif, "Something went
+**Prompt:** A centered state: the Port Light mark, "Something went
 wrong on the server", a muted line "This wasn't your fault, the details
 were logged", a "Try again" primary button, and a quiet "If it keeps
 happening, check the server log" note. The shell remains; content area

@@ -1,4 +1,4 @@
-//! Theme packages: declarative token and layout manifests. Built-ins are
+//! Theme packages: declarative palettes. Built-ins are
 //! embedded from `themes/*.json`, so the binary has no runtime file dependency;
 //! uploaded packages use the same registry once persisted.
 
@@ -39,45 +39,28 @@ mod tests {
                 .iter()
                 .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
                 .collect(),
-            layout: None,
-            capabilities: None,
-            css: None,
         }
     }
 
     #[test]
     fn builtin_manifest_parses_and_is_complete() {
         let registry = ThemeRegistry::try_builtin().expect("built-in themes must parse");
-        assert!(registry.list().len() >= 10);
+        assert!(registry.list().len() >= 9);
         let theme = registry.default_theme().expect("default theme exists");
         assert_eq!(theme.id, default_theme_id());
         assert_eq!(theme.schema, contract().schema);
-        assert!(theme.tokens.len() > 100, "every token must be declared");
-        assert!(theme.layout.is_some());
+        assert_eq!(theme.tokens.len(), contract().palette_tokens.len());
     }
 
     #[test]
-    fn persona_packs_override_layout_and_capabilities() {
+    fn palettes_preserve_layout_and_capabilities() {
         let registry = ThemeRegistry::try_builtin().expect("built-in themes must parse");
 
-        let kid = registry.resolve(Some("kid")).expect("kid resolves");
-        assert_eq!(kid.layout.nav, NavRole::Bottom);
-        assert_eq!(kid.layout.nav_set, NavSet::Kid);
-        assert_eq!(kid.layout.targets, TargetSize::Large);
-        assert_eq!(kid.layout.focus, FocusMode::Bold);
-        assert!(!kid.capabilities.show_rating_text);
-
-        let grandparent = registry
-            .resolve(Some("grandparent"))
-            .expect("grandparent resolves");
-        assert_eq!(grandparent.layout.nav, NavRole::Rail);
-        assert_eq!(grandparent.layout.nav_set, NavSet::Simple);
-        assert_eq!(grandparent.layout.targets, TargetSize::Large);
-        assert_eq!(grandparent.layout.hero, HeroMode::None);
-        assert_eq!(grandparent.layout.type_scale, TypeScale::Large);
-        assert_eq!(grandparent.layout.motion, MotionMode::Reduced);
-        assert!(grandparent.capabilities.show_rating_text);
-
+        for entry in registry.list() {
+            let resolved = registry.resolve(Some(&entry.id)).expect("palette resolves");
+            assert_eq!(resolved.layout, ThemeLayout::default());
+            assert_eq!(resolved.capabilities, ThemeCapabilities::default());
+        }
         let light = registry
             .resolve(Some("mariner-light"))
             .expect("mariner-light resolves");
@@ -92,7 +75,7 @@ mod tests {
         let registry = ThemeRegistry::try_builtin().expect("built-in theme must parse");
         let resolved = registry.resolve(None).expect("default resolves");
         assert_eq!(resolved.id, default_theme_id());
-        assert_eq!(resolved.layout.nav, NavRole::Rail);
+        assert_eq!(resolved.layout.nav, NavRole::Top);
         assert!(resolved.capabilities.show_rating_text);
         assert_eq!(
             resolved
@@ -104,18 +87,9 @@ mod tests {
     }
 
     #[test]
-    fn resolve_merges_parent_tokens_and_child_layout() {
-        let mut parent = manifest("parent", None, &[("accent", "#000"), ("bg", "#111")]);
-        parent.layout = Some(ThemeLayoutPatch {
-            density: Some(Density::Compact),
-            type_scale: Some(TypeScale::Large),
-            ..ThemeLayoutPatch::default()
-        });
-        let mut child = manifest("child", Some("parent"), &[("accent", "#fff")]);
-        child.layout = Some(ThemeLayoutPatch {
-            nav: Some(NavRole::Tiles),
-            ..ThemeLayoutPatch::default()
-        });
+    fn resolve_merges_parent_and_child_colors() {
+        let parent = manifest("parent", None, &[("accent", "#000"), ("bg", "#111")]);
+        let child = manifest("child", Some("parent"), &[("accent", "#fff")]);
         let registry = registry_with(vec![parent, child]);
 
         let resolved = registry.resolve(Some("child")).expect("resolves");
@@ -124,10 +98,6 @@ mod tests {
             Some("#fff")
         );
         assert_eq!(resolved.tokens.get("bg").map(String::as_str), Some("#111"));
-        assert_eq!(resolved.layout.nav, NavRole::Tiles);
-        // Omitted roles inherit the parent's non-default values.
-        assert_eq!(resolved.layout.density, Density::Compact);
-        assert_eq!(resolved.layout.type_scale, TypeScale::Large);
     }
 
     #[test]
@@ -158,10 +128,10 @@ mod tests {
     fn catalog_lists_the_builtins() {
         let registry = ThemeRegistry::try_builtin().expect("built-in themes must parse");
         let themes = registry.list();
-        assert!(themes.len() >= 10);
+        assert!(themes.len() >= 9);
         assert_eq!(themes[0].id, default_theme_id());
         assert!(themes.iter().any(|theme| theme.id == "kid"));
-        assert!(themes.iter().any(|theme| theme.id == "grandparent"));
+        assert!(!themes.iter().any(|theme| theme.id == "grandparent"));
         assert!(themes.iter().any(|theme| theme.id == "mariner-light"));
         assert!(themes.iter().any(|theme| theme.id == "vaporwave"));
     }
@@ -203,44 +173,15 @@ mod tests {
     }
 
     #[test]
-    fn sanitizes_power_css_and_scopes_selectors() {
-        let raw = r##"{"schema":1,"id":"x","name":"X","css":"body { color: #fff; background: #000 } a:hover, :root { --theme-accent-sea-glass: #0ff }"}"##;
-        let manifest = parse_manifest(raw).expect("css sanitizes");
-        let css = manifest.css.expect("sanitized css");
-        assert!(css.contains("html[data-theme=\"x\"] body{color:#fff;background:#000;}"));
-        assert!(css.contains("html[data-theme=\"x\"] a:hover,html[data-theme=\"x\"]{"));
-        let reparsed = parse_manifest(
-            &serde_json::json!({
-                "schema": 1,
-                "id": "x",
-                "name": "X",
-                "css": css,
-            })
-            .to_string(),
-        )
-        .expect("sanitized css reparses");
-        assert_eq!(reparsed.css.as_deref(), Some(css.as_str()));
-    }
-
-    #[test]
-    fn rejects_unsafe_power_css() {
-        for css in [
-            "@import 'x.css';",
-            "body { background-image: url(x) }",
-            "body { color: expression(alert(1)) }",
-            "body { content: 'x' }",
-            "body { position: fixed }",
+    fn rejects_non_palette_overrides() {
+        for field in [
+            r#""layout":{"hero":"none"}"#,
+            r#""capabilities":{}"#,
+            r#""css":"body {color:red}""#,
+            r#""tokens":{"font-sans":"serif"}"#,
         ] {
-            let raw = serde_json::json!({
-                "schema": 1,
-                "id": "x",
-                "name": "X",
-                "css": css,
-            })
-            .to_string();
             assert!(
-                matches!(parse_manifest(&raw), Err(ThemeError::Invalid(_))),
-                "expected css to be rejected: {css}"
+                parse_manifest(&format!(r#"{{"schema":1,"id":"x","name":"X",{field}}}"#)).is_err()
             );
         }
     }
@@ -378,18 +319,7 @@ mod tests {
             "schema": 1,
             "id": "custom",
             "name": "Custom",
-            "tokens": {"surface": "#000"},
-            "layout": {
-                "nav": "top",
-                "density": "compact",
-                "content": "boxed",
-                "hero": "none",
-                "cards": "landscape",
-                "motion": "reduced",
-                "chrome": "flat",
-                "focus": "bold",
-                "typeScale": "large"
-            }
+            "tokens": {"surface": "#000"}
         }"##;
         let imported = service.import(manifest).await.expect("import");
         assert_eq!(imported.source, ThemeSource::Upload);
@@ -432,7 +362,7 @@ mod tests {
             .with_write_actor(db.handle.clone());
 
         let base = r##"{"schema":1,"id":"base","name":"Base","tokens":{"surface":"#111"}}"##;
-        let child = r##"{"schema":1,"id":"child","name":"Child","extends":"base","tokens":{"accent":"#222"}}"##;
+        let child = r##"{"schema":1,"id":"child","name":"Child","extends":"base","tokens":{"primary":"#222"}}"##;
         service.import(base).await.expect("import base");
         service.import(child).await.expect("import child");
 

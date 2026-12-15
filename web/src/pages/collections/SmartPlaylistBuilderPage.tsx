@@ -110,137 +110,137 @@ export function SmartPlaylistBuilderPage({
   }
 
   return (
-    <div className="mx-auto max-w-3xl py-4">
-      <div className="mb-8 border-b border-outline-variant/30 pb-4">
-        <h1 className="text-headline-lg font-headline-lg text-on-surface">
+    <div className="mx-auto max-w-6xl py-5">
+      <div className="mb-8">
+        <h1 className="browse-title text-on-surface">
           {isEdit ? strings.collections.editPlaylistTitle : strings.collections.newPlaylistTitle}
         </h1>
-        <p className="mt-1 text-body-md text-on-surface-variant">{strings.collections.builderHint}</p>
+        <p className="mt-3 text-body-lg text-on-surface-variant">{strings.collections.builderHint}</p>
       </div>
 
-      <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">
-        <label htmlFor="playlist-name" className="block text-headline-md font-headline-md text-on-surface">
-          {strings.collections.nameLabel}
-        </label>
-        <input
-          id="playlist-name"
-          type="text"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder={strings.collections.namePlaceholder}
-          className={cn(FIELD_INPUT_CLASSES, "mt-2 w-full")}
-        />
+      <section className="grid gap-6 lg:grid-cols-[minmax(15rem,1fr)_minmax(0,2.4fr)] lg:items-start">
+        <div className="space-y-4 rounded-2xl border chrome-border bg-surface-container/85 p-6">
+          <label htmlFor="playlist-name" className="block text-lg font-semibold text-on-surface">
+            {strings.collections.nameLabel}
+          </label>
+          <input
+            id="playlist-name"
+            type="text"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder={strings.collections.namePlaceholder}
+            className={cn(FIELD_INPUT_CLASSES, "mt-2 w-full")}
+          />
 
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+          <SortMenu
+            align="left"
+            value={sort}
+            onChange={setSort}
+            fields={SORT_FIELD_OPTIONS}
+            isField={isSortField}
+            fieldLabel={(field) => (isSortField(field) ? sortFieldLabel(field) : field)}
+            fieldHint={sortFieldHint}
+            defaultField="added"
+            tiebreakerField="title"
+            label={strings.library.sortBy}
+          />
+          <span
+            role="status"
+            className="block border-t chrome-border pt-5 text-lg font-semibold text-on-surface tabular-nums"
+          >
+            {previewLabel()}
+          </span>
+        </div>
+        <div className="min-w-0">
           <h2 className="flex items-center gap-2 text-headline-md font-headline-md text-on-surface">
             <Sparkles className="h-5 w-5 text-accent-sea-glass" aria-hidden="true" />
             {strings.browse.filters}
           </h2>
-          <div className="flex items-center gap-3">
-            <span
-              role="status"
-              className="inline-flex h-9 items-center rounded-full border border-outline-variant bg-surface-container-high px-3 text-label-md text-on-surface-variant"
-            >
-              {previewLabel()}
-            </span>
-            <SortMenu
-              value={sort}
-              onChange={setSort}
-              fields={SORT_FIELD_OPTIONS}
-              isField={isSortField}
-              fieldLabel={(field) => (isSortField(field) ? sortFieldLabel(field) : field)}
-              fieldHint={sortFieldHint}
-              defaultField="added"
-              tiebreakerField="title"
-              label={strings.library.sortBy}
-            />
-          </div>
-        </div>
-
-        <div className="mt-4 space-y-4">
-          {draft.groups.map((group, groupIndex) => (
-            <div key={group.id} className="rounded-lg border border-outline-variant/40 bg-surface-container-high/40 p-3">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div role="group" aria-label={strings.collections.groupToggle(groupIndex + 1)} className="flex gap-1.5">
-                  {(["and", "or"] as const).map((conjunction) => (
+          <div className="mt-4 space-y-4">
+            {draft.groups.map((group, groupIndex) => (
+              <div key={group.id} className="rounded-2xl border chrome-border bg-surface-container/80 p-4 sm:p-6">
+                <div className="mb-5 flex items-center justify-between gap-2">
+                  <div role="group" aria-label={strings.collections.groupToggle(groupIndex + 1)} className="flex gap-1 rounded-xl bg-surface/75 p-1">
+                    {(["and", "or"] as const).map((conjunction) => (
+                      <button
+                        key={conjunction}
+                        type="button"
+                        aria-pressed={group.conjunction === conjunction}
+                        onClick={() => updateGroup(group.id, { conjunction })}
+                        className={cn(
+                          "min-h-10 rounded-lg px-4 py-2 text-sm font-medium transition-colors",
+                          group.conjunction === conjunction
+                            ? "bg-surface-container-highest text-on-surface shadow-sm"
+                            : "text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface",
+                        )}
+                      >
+                        {conjunction === "and" ? strings.collections.matchAll : strings.collections.matchAny}
+                      </button>
+                    ))}
+                  </div>
+                  {draft.groups.length > 1 && (
                     <button
-                      key={conjunction}
                       type="button"
-                      aria-pressed={group.conjunction === conjunction}
-                      onClick={() => updateGroup(group.id, { conjunction })}
-                      className={cn(
-                        "rounded-full border px-3 py-1 text-label-md transition-colors",
-                        group.conjunction === conjunction
-                          ? "border-accent-sea-glass bg-accent-sea-glass/15 text-accent-sea-glass"
-                          : "border-outline-variant text-on-surface-variant hover:text-on-surface",
-                      )}
+                      aria-label={strings.collections.removeGroup}
+                      onClick={() =>
+                        setDraft((current) => ({
+                          ...current,
+                          groups: current.groups.filter((entry) => entry.id !== group.id),
+                        }))
+                      }
+                      className="rounded-md p-1.5 text-on-surface-variant transition-colors hover:text-error"
                     >
-                      {conjunction === "and" ? strings.collections.matchAll : strings.collections.matchAny}
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  {group.clauses.map((clause, clauseIndex) => (
+                    <RuleEditor
+                      key={clause.id}
+                      clause={clause}
+                      index={clauseIndex}
+                      onChange={(next) =>
+                        updateGroup(group.id, {
+                          clauses: group.clauses.map((entry) => (entry.id === clause.id ? next : entry)),
+                        })
+                      }
+                      onRemove={() =>
+                        updateGroup(group.id, {
+                          clauses: group.clauses.filter((entry) => entry.id !== clause.id),
+                        })
+                      }
+                    />
                   ))}
                 </div>
-                {draft.groups.length > 1 && (
-                  <button
-                    type="button"
-                    aria-label={strings.collections.removeGroup}
-                    onClick={() =>
-                      setDraft((current) => ({
-                        ...current,
-                        groups: current.groups.filter((entry) => entry.id !== group.id),
-                      }))
-                    }
-                    className="rounded-md p-1.5 text-on-surface-variant transition-colors hover:text-error"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
 
-              <div className="space-y-3">
-                {group.clauses.map((clause, clauseIndex) => (
-                  <RuleEditor
-                    key={clause.id}
-                    clause={clause}
-                    index={clauseIndex}
-                    onChange={(next) =>
-                      updateGroup(group.id, {
-                        clauses: group.clauses.map((entry) => (entry.id === clause.id ? next : entry)),
-                      })
-                    }
-                    onRemove={() =>
-                      updateGroup(group.id, {
-                        clauses: group.clauses.filter((entry) => entry.id !== clause.id),
-                      })
-                    }
-                  />
-                ))}
+                <button
+                  type="button"
+                  onClick={() => updateGroup(group.id, { clauses: [...group.clauses, makeClause()] })}
+                  className="mt-4 flex min-h-11 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-on-surface transition-colors hover:bg-surface-container-high"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  {strings.collections.addRule}
+                </button>
               </div>
+            ))}
+          </div>
 
-              <button
-                type="button"
-                onClick={() => updateGroup(group.id, { clauses: [...group.clauses, makeClause()] })}
-                className="mt-3 flex items-center gap-2 text-sm text-accent-sea-glass transition-colors hover:text-accent-sea-glass/80"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                {strings.collections.addRule}
-              </button>
-            </div>
-          ))}
+          <button
+            type="button"
+            onClick={() =>
+              setDraft((current) => ({
+                ...current,
+                groups: [...current.groups, { id: groupId(), conjunction: "and", clauses: [makeClause()] }],
+              }))
+            }
+            className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-outline-variant text-sm font-semibold text-on-surface-variant transition-colors hover:bg-surface-container-high"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {strings.collections.addGroup}
+          </button>
         </div>
-
-        <button
-          type="button"
-          onClick={() =>
-            setDraft((current) => ({
-              ...current,
-              groups: [...current.groups, { id: groupId(), conjunction: "and", clauses: [makeClause()] }],
-            }))
-          }
-          className="mt-4 flex items-center gap-2 text-sm text-accent-sea-glass transition-colors hover:text-accent-sea-glass/80"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          {strings.collections.addGroup}
-        </button>
       </section>
 
       {(createPlaylist.isError || updatePlaylist.isError) && (
@@ -249,7 +249,7 @@ export function SmartPlaylistBuilderPage({
         </p>
       )}
 
-      <div className="mt-6 flex justify-end gap-3">
+      <div className="mt-8 flex justify-end gap-3 border-t chrome-border pt-6">
         <Button
           variant="ghost"
           onClick={() =>

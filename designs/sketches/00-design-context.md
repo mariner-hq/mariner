@@ -30,7 +30,7 @@ donations, never by gating features.
   night-time viewing, not corporate dashboards, not gamer neon.
 - **Poster-forward.** Artwork is the hero: portrait poster cards in
   horizontal rows, hero backdrops on detail pages. Missing art gets a quiet,
-  tasteful placeholder (a simple wave/compass motif, no invented logo).
+  tasteful placeholder (the Port Light lighthouse on a gradient).
 - **Approachable.** Plain language everywhere ("We matched this automatically",
   not "needs_review"). Errors explain and offer a next step.
 - **Familiar media-server layout** (Plex/Jellyfin-like) so migration feels

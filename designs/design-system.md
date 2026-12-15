@@ -158,7 +158,7 @@ spacing:
   (hairline strokes and subtle tonal shifts, not high-contrast blocks);
   verbatim & honest communication ("This page drifted offshore" for a
   404, never technical-deadpan, never corporate).
-- **Mark:** a simple **wave / compass line mark**, used small in the
+- **Mark:** the **Port Light** lighthouse, used small in the
   top bar, large on auth and guest pages, and as the placeholder motif
   for missing media artwork (drawn once, reused everywhere).
 
@@ -198,9 +198,10 @@ Rules:
 
 ## 4. Typography: decided
 
-- **UI face:** **Inter** (SIL OFL, license-safe under ADR-029's no-GPL
-  rule). System-font fallback stack for the shipped binary (no font
-  bundling in v1); `web/` may load Inter at runtime.
+- **UI face:** **Inter** (SIL OFL). Web serves its Latin variable subset
+  and license from `web/public/fonts/`; other glyphs use the system
+  fallback stack. The subset is from `@fontsource-variable/inter@5.2.8`.
+  No external font request.
 - **Display:** the same family, heavier weights, generous tracking, no
   second display face in v1.
 - **Scale:** compact but legible, 14px base UI, 24 to 40px page titles,
@@ -226,11 +227,9 @@ Rules:
   card ever rests under a fade) and **paging arrows** that appear only
   while the strip can actually scroll in that direction; row headers
   20px, 2 to 3 rows visible above the fold.
-- **Page width** fills the shell column up to a comfortable cap that
-  ramps to **75% of the column on ultra-wide screens** (`max(1440px,
-  75%)`, still centered), the fixed 1440px cap read ~66% of the column
-  on 2560-wide displays; content never hugs the bezels (TV-sized screens
-  get a larger row height, not more columns).
+- **Page width** in the wide top-navigation layout follows Hearth: shared
+  4vw desktop insets, centered up to 150rem. Other wide layouts retain
+  `max(1440px, 75%)`; boxed packages retain the 1200px cap.
 - **Hit targets ≥ 44px** on touch; rail collapses to icons ≤ 1024px.
 
 ---
@@ -242,10 +241,11 @@ Rules:
   (elevated + backdrop blur/dim).
 - **Cards:** rounded ~8 to 12px, subtle border + soft shadow; hover lifts
   ~2px and reveals quick actions (play, favorite, menu).
-- **Player overlays:** always translucent with a gradient scrim ,
-  controls never sit on raw video.
+- **Media overlays:** give text and controls a scrim on photography or
+  video. Flat chrome uses a solid surface. Use the same sea-glass and
+  outline button treatments over art and on neutral surfaces.
 - **Poster treatment:** artwork fills the card edge-to-edge (no white
-  frames); missing art = wave motif on deep gradient (§7).
+  frames); missing art = Port Light on a deep gradient (§7).
 
 ---
 
@@ -255,9 +255,10 @@ Rules:
   stroke, rounded caps; filled state only for active/favorited. The
   screen exports used Material Symbols; ports map symbols to lucide
   equivalents (e.g. `sailing` → `Sailboat`, `oil_barrel` → `Film`).
-- **Wave motif:** the recurring brand glyph, auth backdrop, empty
-  states, placeholders, guest pages. Drawn once (`WavePattern`), reused
-  everywhere.
+- **Port Light:** the lighthouse with a play-shaped beam. Use `MarinerMark`
+  for the app, empty states, placeholders and guest pages. Keep the beam
+  pointing right in RTL. Only the loading state pulses the light and orbits
+  the bearing; both stop for reduced motion.
 - **Empty states:** illustrated (soft, flat, dark-palette) with one
   action. Never a bare message.
 - **Avatars:** photos/art-first; initials only as a fallback inside the
@@ -280,11 +281,9 @@ Rules:
 - Progress updates (downloads, scans, party sync) animate gently; live
   feed entries slide in with a quiet "N new" pill.
 - **`prefers-reduced-motion`** disables all of the above.
-- **Cinema hero auto-advance:** the home carousel moves every 10s and
-  wraps endlessly. It pauses while the pointer hovers the carousel or
-  keyboard focus is inside it, and never auto-moves for
-  `prefers-reduced-motion` users (JS-driven, so not covered by the CSS
-  media query).
+- **Hearth spotlight:** cards change with the feed and user actions. No
+  timed rotation. Either the theme's reduced-motion role or the OS
+  preference disables animated scrolling and decorative motion.
 
 ### Sanctioned CSS utilities (`web/src/index.css`)
 
@@ -335,7 +334,7 @@ screen is built from. Anatomy notes here; exact visuals in the screens.
 | Modal / dialog | centered, elevated + dim, one primary action; used for PIN, share, rematch, forms |
 | Menu / dropdown | dark, rounded; item overflow menu is the single per-item action home |
 | Toast / banner | top-right toasts (downloads), top bar banners (offline, warnings) |
-| Empty state | illustration (wave motif) + headline + one action |
+| Empty state | Port Light + headline + one action |
 | Skeleton | poster-shaped shimmer for all grids |
 | Input / field | dark surface, visible sea-glass focus ring; labels above, errors inline |
 | Textarea | multi-line sibling of Input (overview fields); same surface, ring, and disabled treatment |
@@ -365,20 +364,24 @@ active/selected → disabled**, plus the five content states:
 
 ## 11. Layouts
 
-1. **Shell**, translucent glass top bar with a centered, wide glass search pill, activity bell, and account capsule (name + chevron) at the right; beside it a **full-height left rail** (starts at the viewport top, never below the top bar) that collapses to an icon dock on desktop via the top bar's panel toggle; admin sits at the rail's foot; bottom nav on mobile.
-2. **Home**, cinema hero carousel (one spotlight slide from the newest
-   content, backdrop scrims, chevron + pill-dot navigation, 10s
-   auto-advance that pauses on hover/focus, and a quick-favorite heart on
-   each slide). Slide art **stretches to fill the panel at any aspect
-   ratio** (`object-fill`, the same treatment the detail-page hero gives
-   its backdrop wash): the whole image shows edge-to-edge whether it is a
-   proper 16:9 backdrop, a wider 2.39:1 still, or a poster, and it is
-   never cover-cropped into a random zoom → wide 16:9 continue-watching
-   row (single play affordance) → portrait recent-additions row per
-   library → favorites rail when the user has favorites. Curated rails
-   only surface entries with real metadata + art.
+1. **Shell**, one desktop header in the default packages with the Mariner
+   mark, Home, Libraries, Music, Favorites and overflow, plus search,
+   activity and account. Rail packages keep a full-height collapsible dock.
+   Phone navigation sits at the bottom with overflow and a compact search
+   control at the top. Routes and roles determine destination visibility.
+2. **Home (Hearth)**, a welcome header followed by the available Watch,
+   Listen and Together cards, then Continue Watching, Up Next, Featured,
+   Favorites and the per-library rows. A promoted item leaves only its own
+   source row. Landscape art is proportionately cropped; missing or
+   unsuitable art uses the Mariner mark. Album art stays square.
+   `hero: cinema` shows the full composition, `simple` uses solid surfaces
+   and `none` gives the rows the full space. The composition responds to
+   the space inside the shell: a single column at narrow widths, two
+   secondary columns once they fit, three cards across from 64rem.
 3. **Library/browse**, header + toolbar + responsive poster grid.
-4. **Detail**, hero backdrop + poster + meta + action bar + cast/rows.
+4. **Detail**, a contained artwork surface with poster, title, metadata
+   and a wrapping action bar. Credits, technical data and related entries
+   follow. Flat themes suppress the backdrop.
 5. **Player**, full-bleed video, minimal chrome, overlays on demand.
 6. **Admin**, dense-but-calm tables/cards; forms as modals or
    two-column pages.
@@ -442,11 +445,11 @@ catalog and the system default.
 1. Accent: **sea-glass green `#14B8A6`** (amber was an alternative in
    the draft; no shipped screen uses it).
 2. Typography: **single-family Inter**, no display serif.
-3. Mark: **wave / compass line mark** (used for auth, placeholders).
+3. Mark: **Port Light** (used for auth, placeholders).
 4. Dark theme only in v1, confirmed deferral of light theme.
 
 **Still open (post-v1 or needs design work):**
-- Poster placeholder: wave motif on gradient, exact direction/tile
+- Poster placeholder: Port Light on gradient, exact direction/tile
   texture.
 - Player overlay density on TV-sized screens vs. desktop.
 

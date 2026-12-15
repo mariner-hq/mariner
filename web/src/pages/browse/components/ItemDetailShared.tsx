@@ -70,7 +70,7 @@ export function PersonLink({
       aria-label={strings.detail.openPerson(capitalizeName(person.name))}
       // `person_id` is the people-table id (`id` is the credit-row id).
       onClick={() => void navigate({ to: "/person/$id", params: { id: person.person_id }, search: DEFAULT_BROWSE_SEARCH })}
-      className={cn("text-left transition-colors hover:text-accent-sea-glass", className)}
+      className={cn("text-start transition-colors hover:text-accent-sea-glass", className)}
     >
       {children}
     </button>

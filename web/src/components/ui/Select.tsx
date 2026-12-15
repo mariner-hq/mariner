@@ -19,7 +19,7 @@ export function Select({ options, placeholder, className, ...props }: SelectProp
   return (
     <select
       className={cn(
-        "rounded-md border border-outline-variant bg-surface-container px-3 py-2 text-sm text-on-surface focus:border-accent-sea-glass focus:outline-none",
+        "min-h-11 rounded-xl border border-outline-variant/50 bg-surface-container px-3 py-2 text-sm text-on-surface transition-colors hover:border-outline-variant focus:border-accent-sea-glass focus:outline-none",
         className,
       )}
       {...props}

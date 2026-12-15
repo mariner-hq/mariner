@@ -33,6 +33,7 @@ function serialize(keys: SortKey[]): string {
 }
 
 interface SortMenuProps {
+  align?: "left" | "right";
   /** Serialized sort list (URL form). */
   value: string;
   onChange: (next: string) => void;
@@ -51,6 +52,7 @@ interface SortMenuProps {
  * are the row identity.
  */
 export function SortMenu({
+  align = "right",
   value,
   onChange,
   fields,
@@ -90,7 +92,7 @@ export function SortMenu({
   return (
     <Popover
       label={label}
-      align="right"
+      align={align}
       trigger={
         <span className={TOOLBAR_CONTROL_CLASSES}>
           <SortAsc className="h-4 w-4" aria-hidden="true" />
@@ -144,7 +146,7 @@ export function SortMenu({
                   </button>
                 )}
               </div>
-              {hint && <p className="mt-1 pl-1 text-xs text-on-surface-variant">{hint}</p>}
+              {hint && <p className="mt-1 ps-1 text-xs text-on-surface-variant">{hint}</p>}
             </div>
           );
         })}

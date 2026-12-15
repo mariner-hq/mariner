@@ -8,7 +8,7 @@ export function AdminSidebarNav({ collapsed = false }: { collapsed?: boolean }) 
   return (
     <div
       className={cn(
-        "scrollbar-hidden min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-2",
+        "min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-3 py-2",
         collapsed && "space-y-2",
       )}
     >
@@ -22,9 +22,9 @@ export function AdminSidebarNav({ collapsed = false }: { collapsed?: boolean }) 
         />
       </div>
       {ADMIN_NAV_GROUPS.map((group) => (
-        <div key={group.label} className="space-y-2">
+        <div key={group.label} className="space-y-1">
           {!collapsed && (
-            <p className="px-4 text-label-md uppercase tracking-wider text-on-surface-variant">{group.label}</p>
+            <p className="px-4 pb-1 text-label-md font-semibold uppercase tracking-wider text-on-surface-variant">{group.label}</p>
           )}
           {group.items.map((item) => (
             <RailLink key={item.to} to={item.to} label={item.label} icon={item.icon} collapsed={collapsed} />

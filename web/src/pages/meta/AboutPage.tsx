@@ -79,11 +79,11 @@ function ProviderCard({
  *  notice and approved logo, TheTVDB's direct link, and the TVmaze credit. */
 export function AboutPage() {
   return (
-    <div className="maritime-gradient vignette relative min-h-screen overflow-hidden">
+    <div className="welcome-canvas relative min-h-screen overflow-hidden">
       <div className="pointer-events-none absolute inset-0 opacity-5">
         <WavePattern fill className="h-full w-full text-on-surface" />
       </div>
-      <div className="relative z-10 mx-auto w-full max-w-3xl px-gutter-mobile py-10 md:px-gutter-desktop">
+      <div className="relative z-10 mx-auto w-full max-w-5xl px-gutter-mobile py-10 md:px-gutter-desktop">
         <Link
           to="/"
           className="inline-flex items-center gap-2 text-sm text-on-surface-variant transition-colors hover:text-on-surface"
@@ -100,7 +100,7 @@ export function AboutPage() {
         </header>
 
         <main className="mt-8 space-y-6">
-          <section className="rounded-xl border border-outline-variant/30 bg-surface-container-high p-6">
+          <section className="rounded-2xl border chrome-border bg-surface/75 p-8 shadow-xl backdrop-blur-xl">
             <div className="flex flex-col items-center gap-5 text-center sm:flex-row sm:text-left">
               <MarinerMark size={112} className="shrink-0" aria-hidden="true" />
               <div>

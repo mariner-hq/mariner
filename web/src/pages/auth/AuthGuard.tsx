@@ -32,7 +32,7 @@ export function AuthGuard() {
   // The player engine lives above both the app shell and the player route so its <video> element and
   // HLS session survive navigation — the mini-player floats over the app with the same session.
   return (
-    <PlayerProvider>
+    <PlayerProvider key={user.id}>
       <Outlet />
     </PlayerProvider>
   );

@@ -268,18 +268,7 @@ mod tests {
         "schema": 1,
         "id": "custom",
         "name": "Custom",
-        "tokens": {"surface": "#000"},
-        "layout": {
-            "nav": "top",
-            "density": "compact",
-            "content": "boxed",
-            "hero": "none",
-            "cards": "landscape",
-            "motion": "reduced",
-            "chrome": "flat",
-            "focus": "bold",
-            "typeScale": "large"
-        }
+        "tokens": {"surface": "#000"}
     }"##;
 
     fn import_body() -> String {
@@ -376,9 +365,9 @@ mod tests {
         }
         assert!(script.contains("r.style.colorScheme=t.tokens['color-scheme']"));
         assert!(script.contains("window.__MARINER_THEME_ENGINE__=true"));
-        assert!(script.contains("theme-power-css"));
+        assert!(!script.contains("theme-power-css"));
         assert!(script.contains("\"id\":\"mariner-dark\""));
-        assert!(script.contains("\"nav\":\"rail\""));
+        assert!(script.contains("\"nav\":\"top\""));
         assert!(script.contains("\"navSet\":\"full\""));
         assert!(script.contains("\"density\":\"comfortable\""));
         assert!(script.contains("--theme-"));
@@ -426,7 +415,7 @@ mod tests {
         let bytes = res.into_body().collect().await.unwrap().to_bytes();
         let script = String::from_utf8(bytes.to_vec()).unwrap();
         assert!(script.contains("\"id\":\"kid\""));
-        assert!(script.contains("\"nav\":\"bottom\""));
+        assert!(script.contains("\"nav\":\"top\""));
         assert!(script.contains("\"navSet\":\"kid\""));
         assert!(script.contains("\"showRatingText\":false"));
     }
@@ -814,7 +803,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn power_css_is_sanitized_and_scoped_in_the_boot_payload() {
+    async fn rejects_non_palette_css() {
         let (app, token, _db) = admin_app().await;
         let body = r##"{"manifest":{"schema":1,"id":"css-theme","name":"CSS Theme","css":"body { color: #fff; background: #000 }"}}"##;
         let res = app
@@ -830,36 +819,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-
-        let res = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("PUT")
-                    .uri("/api/v1/admin/themes/css-theme/activate")
-                    .header("cookie", cookie(&token))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::NO_CONTENT);
-
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .uri("/api/v1/theme/boot.js")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let bytes = res.into_body().collect().await.unwrap().to_bytes();
-        let script = String::from_utf8(bytes.to_vec()).unwrap();
-        assert!(script.contains("html[data-theme="));
-        assert!(script.contains("color:#fff;background:#000;"));
-        assert!(script.contains("theme-power-css"));
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

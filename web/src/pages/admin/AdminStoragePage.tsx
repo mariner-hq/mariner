@@ -227,7 +227,7 @@ function DownloadRow({ download, onDelete, deleting }: { download: AdminDownload
           )}
         </span>
       </TableCell>
-      <TableCell className="text-right">
+      <TableCell className="text-end">
         <Button variant="outline" size="sm" onClick={onDelete} disabled={deleting}>
           {strings.admin.storageReal.deleteDownload}
         </Button>

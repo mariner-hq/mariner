@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { CalendarClock, Plus } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { LibraryCard } from "@/components/admin/LibraryCard";
@@ -17,7 +17,6 @@ import type { components } from "@/types/api";
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 
 export function AdminLibrariesPage() {
-  const navigate = useNavigate();
   const { data: libraries = [], isPending, isError, refetch } = useLibraries({
     // Poll while any library has an active walk or background run — the API is authoritative,
     // SSE only refines the live counters.
@@ -55,12 +54,20 @@ export function AdminLibrariesPage() {
       title={strings.admin.nav.libraries}
       body={strings.admin.overview.librariesBody}
       actions={
-        <Link to="/admin/libraries/new" search={{ library: undefined }}>
-          <Button variant="accent" className="gap-2">
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {strings.admin.libraries.add}
+        <div className="flex flex-wrap gap-3">
+          <Button asChild variant="outline">
+            <Link to="/admin/tasks">
+              <CalendarClock className="size-4" aria-hidden="true" />
+              {strings.admin.schedules.add}
+            </Link>
           </Button>
-        </Link>
+          <Button asChild variant="accent">
+            <Link to="/admin/libraries/new" search={{ library: undefined }}>
+              <Plus className="size-5" aria-hidden="true" />
+              {strings.admin.libraries.add}
+            </Link>
+          </Button>
+        </div>
       }
     >
       {isPending ? (
@@ -77,29 +84,10 @@ export function AdminLibrariesPage() {
       ) : libraries.length === 0 ? (
         <EmptyState title={strings.admin.libraries.emptyTitle} body={strings.admin.libraries.emptyBody} />
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-5 sm:grid-cols-2 2xl:grid-cols-3">
           {libraries.map((library) => (
-            <div key={library.id} className="flex flex-col gap-2">
-              <LibraryCard library={library} onDelete={() => setDeleteTarget(library)} />
-              <Button
-                variant="ghost"
-                size="sm"
-                className="w-full gap-1.5 border border-outline-variant/30 bg-surface-container-high text-on-surface hover:bg-surface-container-highest hover:text-on-surface"
-                onClick={() => void navigate({ to: "/admin/tasks" })}
-              >
-                <CalendarClock className="h-4 w-4" aria-hidden="true" />
-                {strings.admin.schedules.add}
-              </Button>
-            </div>
+            <LibraryCard key={library.id} library={library} onDelete={() => setDeleteTarget(library)} />
           ))}
-          <Link
-            to="/admin/libraries/new"
-            search={{ library: undefined }}
-            className="flex min-h-36 items-center justify-center gap-2 rounded-xl border border-dashed border-outline-variant text-on-surface-variant transition-colors hover:border-accent-sea-glass hover:text-accent-sea-glass"
-          >
-            <Plus className="h-5 w-5" aria-hidden="true" />
-            {strings.admin.libraries.add}
-          </Link>
         </div>
       )}
 

@@ -1,309 +1,234 @@
-import { useMemo } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { CinemaHero, type CinemaHeroSlide } from "@/components/media/CinemaHero";
+import { MonitorSmartphone } from "lucide-react";
 import { MediaRow } from "@/components/media/MediaRow";
-import { SimpleHero } from "@/components/media/SimpleHero";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
-import { WelcomeTour } from "@/features/onboarding/WelcomeTour";
-import { useTheme } from "@/features/theming/hooks/use-theme";
-import { EmptyState } from "@/components/ui/EmptyState";
-import { ErrorState } from "@/components/ui/ErrorState";
 import { Button } from "@/components/ui/Button";
-import { useHomeFeed } from "@/hooks/use-items";
-import { useCurrentUser } from "@/hooks/use-auth";
-import { isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
-import { episodeContextLabel, itemDisplayTitle } from "@/lib/item-title";
-import { POSTER_ASPECTS } from "@/lib/constants";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { HomeEmptyState } from "@/features/home/components/HomeEmptyState";
+import { ListenSpotlight } from "@/features/home/components/ListenSpotlight";
+import { TogetherSpotlight } from "@/features/home/components/TogetherSpotlight";
+import { WatchSpotlight } from "@/features/home/components/WatchSpotlight";
+import { selectHomeRoom, selectHomeSpotlight, videoFeed, watchProgress } from "@/features/home/lib/home-spotlight";
+import { surfaces } from "@/lib/surfaces";
+import { useHomeDirectionalFocus } from "@/features/home/hooks/use-home-directional-focus";
+import { WelcomeTour } from "@/features/onboarding/WelcomeTour";
+import { useActiveParties } from "@/features/party/hooks/use-active-parties";
 import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
+import { useMusicPlayback } from "@/features/player/hooks/use-music-playback";
+import { useTheme } from "@/features/theming/hooks/use-theme";
+import { useCurrentUser } from "@/hooks/use-auth";
+import { useHomeFeed } from "@/hooks/use-items";
+import { POSTER_ASPECTS } from "@/lib/constants";
+import { episodeContextLabel, itemDisplayTitle } from "@/lib/item-title";
+import { isTvEntry } from "@/lib/library-item";
 import { strings } from "@/lib/strings";
-import type { components } from "@/types/api";
-
-type ItemResponse = components["schemas"]["ItemResponse"];
-
-/** Hero carousel depth — the server already caps featured, this guards. */
-const HERO_SLIDES = 6;
-
-const FAVORITES_ROW_LIMIT = 12;
-
-/** Hero meta line: year · rating, plus runtime for movies/music (TV shows carry none). */
-function heroMeta(entry: LibraryItemResponse): string {
-  if (isTvEntry(entry)) {
-    const show = entry.show;
-    return strings.detail.yearAndRating(show.year, show.content_rating);
-  }
-  const item = entry.item;
-  return [
-    strings.detail.yearAndRating(item.year, item.content_rating),
-    item.runtime ? strings.detail.runtime(item.runtime) : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-/** Map featured entries to hero slides: whole shows surface as the show and are
- *  not playable, movie/music entries unwrap to the playable item. */
-function buildHeroSlides(entries: LibraryItemResponse[]): CinemaHeroSlide[] {
-  return entries.slice(0, HERO_SLIDES).map((entry) => {
-    if (isTvEntry(entry)) {
-      const show = entry.show;
-      return {
-        id: show.id,
-        title: show.title,
-        meta: heroMeta(entry),
-        overview: show.overview ?? null,
-        artUrl: show.backdrop_url ?? show.poster_url,
-        playable: false,
-      };
-    }
-    const item = entry.item;
-    return {
-      id: item.id,
-      title: itemDisplayTitle(item),
-      eyebrow: item.genres[0]?.name,
-      meta: heroMeta(entry),
-      overview: item.overview ?? null,
-      artUrl: item.backdrop_url ?? item.poster_url,
-      playable: true,
-      favorited: item.favorited,
-    };
-  });
-}
-
-/** Watched-fraction map for continue-watching, from the feed rows' saved
- *  positions — no extra request. */
-function progressFrom(rows: ItemResponse[]): Record<string, number> {
-  const map: Record<string, number> = {};
-  for (const item of rows) {
-    const pos = item.position_seconds;
-    const dur = item.duration_seconds;
-    if (typeof pos === "number" && typeof dur === "number" && dur > 0) {
-      map[item.id] = Math.min(pos / dur, 1);
-    }
-  }
-  return map;
-}
-
-/** Context-label map for up-next from the feed payload — no extra request. */
-function contextsFrom(rows: ItemResponse[]): Record<string, string> {
-  const map: Record<string, string> = {};
-  for (const item of rows) {
-    const label = episodeContextLabel(item);
-    if (label) map[item.id] = label;
-  }
-  return map;
-}
 
 export function HomePage() {
   const { data: user } = useCurrentUser();
-  // The whole home page is one request; the `?? []` guards stop a section from
-  // crashing on undefined data.
   const feed = useHomeFeed();
   const navigate = useNavigate();
   const theme = useTheme();
-  const heroMode = theme?.layout.hero ?? "cinema";
-
-  // Deriving these lists behind memos keeps the section memos below stable: an
-  // inline `feed.data?.featured ?? []` would be a fresh array every render.
-  const feedData = feed.data;
-  const featured = useMemo(() => feedData?.featured ?? [], [feedData]);
-  const continueWatching = useMemo(() => feedData?.continue_watching ?? [], [feedData]);
-  const upNext = useMemo(() => feedData?.up_next ?? [], [feedData]);
-  const favorites = useMemo(() => feedData?.favorites.slice(0, FAVORITES_ROW_LIMIT) ?? [], [feedData]);
-  const libraryRows = useMemo(() => feedData?.recently_added ?? [], [feedData]);
-  const libraries = useMemo(() => feedData?.libraries ?? [], [feedData]);
-  const totalItems = libraries.reduce((n, library) => n + library.item_count, 0);
-
-  const heroSlides = useMemo(() => buildHeroSlides(featured), [featured]);
-  // The ambient backdrop echoes the hero art until a card hover takes over.
-  const defaultWash = heroSlides.find((slide) => slide.artUrl)?.artUrl ?? null;
-  usePosterDefault(defaultWash);
-  const progress = useMemo(() => progressFrom(continueWatching), [continueWatching]);
-  const upNextContext = useMemo(() => contextsFrom(upNext), [upNext]);
+  const musicPlayback = useMusicPlayback();
+  const hero = theme?.layout.hero ?? "cinema";
+  const showSpotlight = hero !== "none";
+  const simple = hero === "simple" || theme?.layout.chrome === "flat";
+  const fullNavigation = (theme?.layout.navSet ?? (user?.profile.kind === "kid" ? "kid" : "full")) === "full";
+  // The shell's room indicator owns polling. Home only observes the shared cache.
+  const parties = useActiveParties({ enabled: showSpotlight && fullNavigation, refetchInterval: false });
+  const room = showSpotlight && fullNavigation && !parties.isError ? selectHomeRoom(parties.data) : undefined;
+  const data = feed.data && !surfaces.music ? videoFeed(feed.data) : feed.data;
+  const homeRegion = useHomeDirectionalFocus(Boolean(data));
+  const selection = data && showSpotlight ? selectHomeSpotlight(data) : undefined;
+  const featured = selection?.featured;
+  const watchItem = selection?.resume ?? selection?.next;
+  const watch = watchItem ?? (featured && (isTvEntry(featured) ? featured.show : featured.item));
+  const watchId = watch?.id;
+  const isShow = featured !== undefined && isTvEntry(featured);
+  const musicLibrary = selection?.musicLibrary;
+  const activeTrack = musicPlayback?.activeTrack;
+  const currentTrack = data?.libraries.some((library) => library.type === "music" && library.id === activeTrack?.library_id)
+    ? activeTrack : undefined;
+  const track = currentTrack ?? selection?.musicResume ?? selection?.newestTrack ?? selection?.favoriteTrack;
+  const resumeTrack = Boolean(currentTrack || selection?.musicResume);
+  const playingTrack = track !== undefined && musicPlayback?.activeId === track.id && musicPlayback.playing;
+  const canStartRoom = fullNavigation && parties.isSuccess && !room && watchId !== undefined && !isShow;
+  usePosterDefault(simple || theme?.layout.motion === "reduced" ? null : watch?.backdrop_url ?? null);
 
   function goToItem(id: string) {
     void navigate({ to: "/item/$id", params: { id } });
   }
 
-  function goToEntry(id: string, isShow: boolean) {
-    void navigate({ to: isShow ? "/show/$id" : "/item/$id", params: { id } });
+  function goToEntry(id: string, show: boolean) {
+    void navigate({ to: show ? "/show/$id" : "/item/$id", params: { id } });
   }
 
   function goToPlayer(id: string) {
-    // The continue-watching row already carries the saved position, so hand it to
-    // the player: the resume dialog opens at the right spot without a second
-    // round-trip that could disagree with the list.
-    const row = continueWatching.find((item) => item.id === id);
-    if (row?.position_seconds != null && row.position_seconds > 0) {
-      setPlaybackLaunch(id, row.position_seconds, row.duration_seconds ?? 0);
+    const item = data?.continue_watching.find((row) => row.id === id);
+    if (item?.position_seconds != null && item.position_seconds > 0) {
+      setPlaybackLaunch(id, item.position_seconds, item.duration_seconds ?? 0);
     }
     void navigate({ to: "/player/$id", params: { id } });
   }
 
-  // Wait for the feed before showing the empty state, or the role-aware CTA
-  // would flash on a server that already has content.
   if (feed.isLoading) {
     return (
-      <div className="space-y-12 py-4">
-        <div className="hero-stage animate-pulse rounded-2xl bg-surface-container-high" />
-        <div className="space-y-4">
-          <div className="h-4 w-56 animate-pulse rounded bg-surface-container-high" />
-          <div className="flex gap-4 overflow-hidden">
-            {Array.from({ length: 6 }).map((_, index) => (
-              // eslint-disable-next-line react/no-array-index-key -- static skeleton positions
-<div key={index} className="aspect-2/3 w-36 shrink-0 animate-pulse rounded-xl bg-surface-container-high" />
-            ))}
+      <div className="home-shell space-y-6 py-6" aria-busy="true">
+        <Skeleton className="h-10 w-48 rounded-lg" />
+        {showSpotlight && (
+          <div className="home-spotlight home-spotlight-loading">
+            <Skeleton className="home-watch rounded-xl" />
+            <Skeleton className="home-listen rounded-xl" />
+            <Skeleton className="home-together rounded-xl" />
           </div>
+        )}
+        <Skeleton className="h-6 w-40 rounded-lg" />
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          {[0, 1, 2, 3].map((slot) => <Skeleton key={slot} className="aspect-video rounded-lg" />)}
         </div>
       </div>
     );
   }
 
-  if (feed.isError) {
+  if (!data) {
     return (
       <ErrorState
         role="status"
         title={strings.error.generic}
-        action={
-          <Button variant="outline" size="sm" onClick={() => void feed.refetch()}>
-            {strings.error.retry}
-          </Button>
-        }
+        action={<Button variant="outline" size="sm" onClick={() => void feed.refetch()}>{strings.error.retry}</Button>}
       />
     );
   }
 
-  const nothingToShow =
-    featured.length === 0 &&
-    continueWatching.length === 0 &&
-    upNext.length === 0 &&
-    favorites.length === 0 &&
-    libraryRows.length === 0;
-
-  const noLibraries = libraries.length === 0;
-  const noItems = !noLibraries && totalItems === 0;
-  const nothingPresentable = !noLibraries && totalItems > 0 && nothingToShow;
-
-  if (noLibraries || noItems || nothingPresentable) {
-    // Three empty cases: no libraries at all (an admin can create the first),
-    // libraries with no items yet (scan them, or wait), or libraries holding
-    // items that none clear the home art/title gate for.
-    const isAdmin = user?.is_admin === true;
-    return (
-      <>
-        <WelcomeTour />
-        <EmptyState
-          title={
-            noLibraries
-              ? strings.home.emptyTitle
-              : nothingPresentable
-                ? strings.home.emptyNoArtTitle
-                : strings.home.emptyNoItemsTitle
-          }
-          body={
-            noLibraries
-              ? isAdmin
-                ? strings.home.emptyBody
-                : strings.home.emptyAskOwner
-              : nothingPresentable
-                ? isAdmin
-                  ? strings.home.emptyNoArtManageBody
-                  : strings.home.emptyNoArtViewerBody
-                : strings.home.emptyNoItems
-          }
-          action={
-            isAdmin && noLibraries ? (
-              <Button variant="accent" onClick={() => void navigate({ to: "/admin/libraries" })}>
-                {strings.home.emptyAction}
-              </Button>
-            ) : isAdmin && nothingPresentable ? (
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button variant="accent" onClick={() => void navigate({ to: "/admin/health" })}>
-                  {strings.home.emptyNoArtHealth}
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => void navigate({ to: "/admin/settings" })}
-                >
-                  {strings.home.emptyNoArtProviders}
-                </Button>
-              </div>
-            ) : isAdmin && noItems ? (
-              <Button variant="accent" onClick={() => void navigate({ to: "/admin/libraries" })}>
-                {strings.home.emptyGoToLibraries}
-              </Button>
-            ) : undefined
-          }
-        />
-      </>
-    );
-  }
+  const musicLibraries = new Set(data.libraries.filter((library) => library.type === "music").map(({ id }) => id));
+  const continueWatching = data.continue_watching.filter((item) =>
+    item.id !== selection?.resume?.id && !musicLibraries.has(item.library_id));
+  const continueListening = data.continue_watching.filter((item) =>
+    item.id !== track?.id && musicLibraries.has(item.library_id));
+  const upNext = data.up_next.filter((item) => item.id !== selection?.next?.id);
+  const discovery = featured ? [] : data.featured;
+  const favorites = data.favorites.slice(0, 12);
+  const hasLibraries = data.libraries.length > 0;
+  const hasItems = data.libraries.some((library) => library.item_count > 0);
+  const hasRows = continueWatching.length > 0 || continueListening.length > 0 || upNext.length > 0 || discovery.length > 0
+    || favorites.length > 0 || data.recently_added.length > 0;
+  const hasSpotlight = Boolean(watch || (hasItems && musicLibrary) || room);
+  const hasPresentableMedia = Boolean(watch || track || hasRows);
+  const name = user?.profile.display_name || user?.display_name || user?.username;
 
   return (
-    <div className="space-y-12 py-4">
+    <div ref={homeRegion} className="home-shell space-y-6 pt-2 pb-6 md:space-y-8 md:pt-6">
       <WelcomeTour />
+      <div className="home-welcome flex items-center justify-between gap-3">
+        <h1 className="min-w-0 wrap-break-word text-headline-md font-headline-md text-on-surface md:text-headline-lg md:font-headline-lg">
+          {name ? strings.home.welcomeByName(name) : strings.home.welcome}
+        </h1>
+        {surfaces.remote && fullNavigation && hasItems && (
+          <Button type="button" variant="ghost" className="min-h-11 min-w-11 shrink-0 px-2" aria-label={strings.home.remote} onClick={() => void navigate({ to: "/remote" })}>
+            <MonitorSmartphone className="size-4" aria-hidden="true" />
+            <span className="hidden sm:inline">{strings.home.remote}</span>
+          </Button>
+        )}
+      </div>
 
-      {featured.length > 0 && heroMode !== "none" && heroSlides.length > 0 && (
-        <section className="space-y-4">
-          <h2 className="text-label-md uppercase tracking-widest text-on-surface-variant">{strings.home.featured}</h2>
-          {heroMode === "cinema" ? (
-            <CinemaHero
-              slides={heroSlides}
-              onOpen={(slide) => goToEntry(slide.id, !slide.playable)}
-              onPlay={(slide) => goToPlayer(slide.id)}
+      {hasSpotlight && (
+        <section
+          aria-label={strings.home.spotlight}
+          className="home-spotlight"
+          data-simple={simple || undefined}
+        >
+          {watch && watchId && (
+            <WatchSpotlight
+              media={watch}
+              context={watchItem && episodeContextLabel(watchItem)}
+              simple={simple}
+              label={selection?.resume ? strings.home.continueWatching : selection?.next ? strings.home.upNext : strings.home.featured}
+              resumeItem={selection?.resume}
+              onDetails={() => goToEntry(watchId, isShow)}
+              onPlay={isShow ? undefined : () => goToPlayer(watchId)}
             />
-          ) : (
-            <SimpleHero
-              slide={heroSlides[0]}
-              onOpen={(slide) => goToEntry(slide.id, !slide.playable)}
-              onPlay={(slide) => goToPlayer(slide.id)}
+          )}
+          {hasItems && musicLibrary && (
+            <ListenSpotlight
+              item={track}
+              libraryName={data.libraries.find((library) => library.id === track?.library_id)?.name ?? musicLibrary.name}
+              label={playingTrack ? strings.music.nowPlaying : resumeTrack ? strings.home.continueListening : selection.newestTrack ? strings.home.newMusic : track ? strings.home.favoriteMusic : strings.home.browseMusic}
+              resume={resumeTrack}
+              playing={playingTrack}
+              onBrowse={() => void navigate({ to: "/music" })}
+              onDetails={track && (() => {
+                if (track.album_id) void navigate({ to: "/album/$id", params: { id: track.album_id } });
+                else goToItem(track.id);
+              })}
+              onPlay={track && (() => {
+                if (!musicPlayback) goToPlayer(track.id);
+                else if (musicPlayback.activeId === track.id) musicPlayback.toggle();
+                else musicPlayback.play([track.id], 0, Boolean(selection.musicResume));
+              })}
             />
+          )}
+          {room ? (
+            <TogetherSpotlight
+              room={room}
+              simple={simple}
+              onOpen={() => void navigate({ to: "/party/$id", params: { id: room.id } })}
+            />
+          ) : canStartRoom && watch && (
+            <TogetherSpotlight itemId={watchId} title={itemDisplayTitle(watch) ?? strings.home.untitled} poster={watch.poster_url} simple={simple} />
           )}
         </section>
       )}
 
+      {!hasPresentableMedia && (
+        <HomeEmptyState
+          hasLibraries={hasLibraries}
+          hasItems={hasItems}
+          isAdmin={user?.is_admin === true}
+          onNavigate={(to) => void navigate({ to })}
+        />
+      )}
+
       {continueWatching.length > 0 && (
         <MediaRow
+          scrollId="home-resume"
           variant="wide"
           title={strings.home.continueWatching}
           items={continueWatching}
-          progress={progress}
+          progress={Object.fromEntries(continueWatching.map((item) => [item.id, watchProgress(item)?.fraction ?? 0]))}
           onSelect={goToItem}
           onPlay={goToPlayer}
         />
       )}
-
-      {/* Up next — the server owns the sequence walk and omits shows already in
-          continue watching; empty renders no section. */}
       {upNext.length > 0 && (
         <MediaRow
+          scrollId="home-next"
           variant="wide"
           title={strings.home.upNext}
           items={upNext}
-          context={upNextContext}
+          context={Object.fromEntries(upNext.map((item) => [item.id, episodeContextLabel(item) ?? ""]))}
           onSelect={goToItem}
           onPlay={goToPlayer}
         />
       )}
-
-      {favorites.length > 0 && (
+      {continueListening.length > 0 && (
         <MediaRow
-          title={strings.home.myFavorites}
-          items={favorites}
-          // Favorites mixes movies and TV episodes — force the movie 2:3
-          // portrait so the rail reads uniform (same choice as FavoritesPage).
-          aspect={POSTER_ASPECTS.movie}
+          scrollId="home-listening"
+          title={strings.home.continueListening}
+          items={continueListening}
+          aspect={POSTER_ASPECTS.music}
           onSelect={goToItem}
+          onPlay={(id) => {
+            if (musicPlayback) musicPlayback.play([id], 0, true);
+            else goToPlayer(id);
+          }}
         />
       )}
-
-      {/* One "recently added" row per library, each titled by its own library. */}
-      {libraryRows.map((row) => (
-        <MediaRow
-          key={row.library.id}
-          title={row.library.name}
-          items={row.recently_added}
-          onSelect={goToEntry}
-        />
+      {discovery.length > 0 && <MediaRow scrollId="home-featured" title={strings.home.featured} items={discovery} onSelect={goToEntry} />}
+      {favorites.length > 0 && (
+        <MediaRow scrollId="home-favorites" title={strings.home.myFavorites} items={favorites} aspect={POSTER_ASPECTS.movie} onSelect={goToItem} />
+      )}
+      {data.recently_added.map(({ library, recently_added }) => (
+        <MediaRow key={library.id} scrollId={`home-library-${library.id}`} title={library.name} items={recently_added} aspect={library.type === "music" ? POSTER_ASPECTS.music : undefined} onSelect={goToEntry} />
       ))}
     </div>
   );

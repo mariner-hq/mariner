@@ -70,7 +70,7 @@ const LIBRARY = makeLibrary({ name: "Movies", item_count: 1 });
 /** The home page renders from ONE `/home` feed response — the server decides
  *  presentability per section; fixtures carry art like enriched content. */
 function seedFeed(payload: Record<string, unknown>) {
-  homeGetMock.mockResolvedValue(apiOk(payload));
+  homeGetMock.mockResolvedValue(apiOk({ up_next: [], ...payload }));
 }
 
 function movieEntry(title: string, overrides: Record<string, unknown> = {}) {
@@ -125,6 +125,7 @@ describe("HomePage", () => {
         featured: [],
         continue_watching: [],
         favorites: [makeItem({ id: "fav-1", title: "Example Title" })],
+        up_next: [],
         recently_added: [],
       }),
     );
@@ -141,7 +142,10 @@ describe("HomePage", () => {
       apiOk({
         libraries: [LIBRARY],
         featured: [],
-        continue_watching: [makeItem({ id: "cw-1", title: "Mid Episode", updated_at: 20 })],
+        continue_watching: [
+          makeItem({ id: "lead", title: "Lead Episode", position_seconds: 30, duration_seconds: 60 }),
+          makeItem({ id: "cw-1", title: "Mid Episode", updated_at: 20 }),
+        ],
         up_next: [
           makeItem({
             id: "next-1",
@@ -158,7 +162,7 @@ describe("HomePage", () => {
 
     renderHomePage();
 
-    expect(await screen.findByText(strings.home.continueWatching)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: strings.home.continueWatching })).toBeInTheDocument();
     expect(screen.getByText(strings.home.upNext)).toBeInTheDocument();
     expect(screen.getAllByText("Breakage").length).toBeGreaterThan(0);
     expect(screen.getByText("Example Title · S2E5")).toBeInTheDocument();
@@ -229,14 +233,14 @@ describe("HomePage", () => {
     renderHomePage();
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "Open Example Title · S2E5 · Breakage details" }),
+      await screen.findByRole("button", { name: strings.home.openTrackDetails("Breakage") }),
     );
     expect(navigateRef.current).toHaveBeenCalledWith({
       to: "/item/$id",
       params: { id: "next-1" },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /^Play / }));
+    fireEvent.click(screen.getByRole("button", { name: strings.detail.play }));
     expect(navigateRef.current).toHaveBeenCalledWith({
       to: "/player/$id",
       params: { id: "next-1" },
@@ -265,7 +269,7 @@ describe("HomePage", () => {
 
     renderHomePage();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Play / }));
+    fireEvent.click(await screen.findByRole("button", { name: strings.home.resume }));
     expect(setPlaybackLaunchMock).toHaveBeenCalledWith("cw-1", 300, 1000);
   });
 
@@ -277,6 +281,7 @@ describe("HomePage", () => {
         libraries: [movies, tv],
         featured: [],
         continue_watching: [],
+        up_next: [],
         favorites: [],
         recently_added: [
           { library: movies, recently_added: [movieEntry("A Movie")] },
@@ -314,6 +319,7 @@ describe("HomePage", () => {
         ],
         continue_watching: [],
         favorites: [],
+        up_next: [],
         recently_added: [],
       }),
     );

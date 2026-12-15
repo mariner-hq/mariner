@@ -216,9 +216,7 @@ describe("SearchPage", () => {
     await waitFor(() => expect(screen.getAllByText("Dab Show").length).toBeGreaterThan(0));
     expect(screen.queryAllByText("Example Title").length).toBe(0);
 
-    fireEvent.click(screen.getByRole("tab", { name: strings.search.filterMusic }));
-    await waitFor(() => expect(screen.getAllByText("Dab Track").length).toBeGreaterThan(0));
-    expect(screen.queryAllByText("Dab Show").length).toBe(0);
+    expect(screen.queryByRole("tab", { name: strings.search.filterMusic })).not.toBeInTheDocument();
 
     // One request served every tab — switching never refetched.
     expect(searchMock).toHaveBeenCalledTimes(1);

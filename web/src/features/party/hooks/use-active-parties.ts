@@ -9,9 +9,10 @@ import type { PartySummary } from "@/features/party/lib/party-types";
 /** Visible-party list queries for the nav dropdown and item-page join
  *  affordance; polled while mounted (TanStack pauses unfocused tabs). */
 
-export function useActiveParties(options?: { refetchInterval?: number | false }) {
+export function useActiveParties(options?: { enabled?: boolean; refetchInterval?: number | false }) {
   return useQuery({
     queryKey: partyKeys.lists,
+    enabled: options?.enabled,
     queryFn: async (): Promise<PartySummary[]> =>
       assertOk(await client.party.parties.get()),
     // 30 s when nothing is visible (discovery), 5 s while one is — a terminated
@@ -24,9 +25,9 @@ export function useActiveParties(options?: { refetchInterval?: number | false })
   });
 }
 
-/** Active party for one item, keyed off the list's item_id. */
+/** Active party for one item. The shell's indicator polls the shared list. */
 export function usePartyForItem(itemId: string): PartySummary | null {
-  const { data } = useActiveParties();
+  const { data } = useActiveParties({ enabled: itemId.length > 0, refetchInterval: false });
   if (!itemId) return null;
   return data?.find((party) => party.item_id === itemId) ?? null;
 }

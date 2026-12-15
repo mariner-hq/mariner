@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "high-contrast",
   "name": "High Contrast",
-  "description": "Stark black-and-white surfaces with a bright sea-glass accent, bold focus, and flat chrome.",
+  "description": "Bright text and sea glass on black.",
   "extends": "mariner-dark",
   "tokens": {
     "background": "#000000",
@@ -35,21 +35,11 @@
     "hero-button-border": "rgba(255, 255, 255, 0.15)",
     "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
     "hero-button-border-hover": "rgba(255, 255, 255, 0.25)",
-    "chrome-scrim": "rgba(19, 19, 20, 0.55)"
-  },
-  "layout": {
-    "nav": "rail",
-    "navSet": "full",
-    "density": "comfortable",
-    "content": "wide",
-    "hero": "cinema",
-    "cards": "poster",
-    "motion": "reduced",
-    "chrome": "flat",
-    "focus": "bold",
-    "typeScale": "standard"
-  },
-  "capabilities": {
-    "showRatingText": true
+    "chrome-scrim": "rgba(19, 19, 20, 0.55)",
+    "surface": "#000000",
+    "foreground": "#ffffff",
+    "on-primary": "#000000",
+    "maritime-inner": "#101010",
+    "maritime-outer": "#000000"
   }
 }

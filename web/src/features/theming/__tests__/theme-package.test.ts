@@ -92,16 +92,16 @@ describe("mariner-dark theme package", () => {
     expect(Object.keys(DEFAULT_LAYOUT)).toEqual(contract.layoutRoles);
   });
 
-  it("is a complete mirror of the CSS token layer", () => {
+  it("is a complete mirror of the CSS palette", () => {
     const theme = readBuiltin();
     const css = normalize(cssRootTokens());
     const tokenCss = Object.fromEntries(
       Object.entries(css).filter(
-        ([key]) => !LAYOUT_OWNED_TOKENS.has(key) && !key.startsWith("shell-"),
+        ([key]) => contract.paletteTokens.includes(key),
       ),
     );
     expect(theme.tokens).toEqual(tokenCss);
-    expect(Object.keys(theme.tokens).length).toBeGreaterThan(100);
+    expect(Object.keys(theme.tokens).length).toBe(contract.paletteTokens.length);
     for (const key of LAYOUT_OWNED_TOKENS) expect(theme.tokens[key]).toBeUndefined();
     expect(Object.keys(theme.tokens).some((key) => key.startsWith("shell-"))).toBe(false);
   });
@@ -130,7 +130,7 @@ describe("mariner-dark theme package", () => {
   it("validates every built-in package against the token layer", () => {
     const css = normalize(cssRootTokens());
     const files = readdirSync(path.join(REPO_ROOT, "themes")).filter((file) => file.endsWith(".json") && file !== "contract.json");
-    expect(files.length).toBeGreaterThanOrEqual(10);
+    expect(files.length).toBeGreaterThanOrEqual(9);
     for (const file of files) {
       const raw = readFileSync(path.join(REPO_ROOT, "themes", file), "utf8");
       const pkg = parseThemePackage(raw);
@@ -144,7 +144,7 @@ describe("mariner-dark theme package", () => {
     const resolved = resolveTheme(readBuiltin());
     expect(resolved.id).toBe("mariner-dark");
     expect(resolved.layout).toEqual({
-      nav: "rail",
+      nav: "top",
       navSet: "full",
       targets: "standard",
       density: "comfortable",
@@ -167,27 +167,13 @@ describe("mariner-dark theme package", () => {
 
     expect(root.dataset.theme).toBe("mariner-dark");
     expect(root.dataset.colorScheme).toBe("dark");
-    expect(root.dataset.nav).toBe("rail");
+    expect(root.dataset.nav).toBe("top");
     expect(root.dataset.navSet).toBe("full");
     expect(root.dataset.targets).toBe("standard");
     expect(root.dataset.density).toBe("comfortable");
     expect(root.dataset.typeScale).toBe("standard");
     expect(root.style.getPropertyValue("--theme-surface-container-high")).toBe("#2a2a2b");
     expect(root.style.getPropertyValue("--theme-spacing")).toBe("");
-  });
-
-  it("applies and removes a server-sanitized power-CSS layer", () => {
-    const resolved = resolveTheme(readBuiltin());
-    const root = document.createElement("div");
-    document.body.appendChild(root);
-
-    applyTheme({ ...resolved, css: 'html[data-theme="mariner-dark"] body{color:red;}' }, root);
-    const style = document.getElementById("theme-power-css");
-    expect(style?.textContent).toContain("color:red");
-
-    applyTheme(resolved, root);
-    expect(document.getElementById("theme-power-css")).toBeNull();
-    root.remove();
   });
 
   it("clears stale tokens when switching to a leaner package", () => {
@@ -197,7 +183,7 @@ describe("mariner-dark theme package", () => {
         schema: 1,
         id: "first",
         name: "First",
-        tokens: { surface: "#111", accent: "#222" },
+        tokens: { surface: "#111", primary: "#222" },
       }),
     );
     const second = resolveTheme(
@@ -213,7 +199,7 @@ describe("mariner-dark theme package", () => {
     applyTheme(second, root);
 
     expect(root.style.getPropertyValue("--theme-surface")).toBe("#333");
-    expect(root.style.getPropertyValue("--theme-accent")).toBe("");
+    expect(root.style.getPropertyValue("--theme-primary")).toBe("");
   });
 
   it("keeps active-navigation text above AA contrast in every built-in", () => {
@@ -257,7 +243,7 @@ describe("theme package validation", () => {
 
   it("rejects unknown layout roles", () => {
     expect(() => validateThemePackage({ ...minimal, layout: { nav: "carousel" } })).toThrow(
-      /layout.nav/,
+      /unknown package field/,
     );
   });
 
@@ -290,7 +276,7 @@ describe("theme package validation", () => {
 
   it("rejects external image references", () => {
     for (const value of ["image-set('//host/x.png' 1x)", "-webkit-image-set('//host/x.png' 1x)"]) {
-      expect(() => validateThemePackage({ ...minimal, tokens: { logo: value } })).toThrow(
+      expect(() => validateThemePackage({ ...minimal, tokens: { surface: value } })).toThrow(
         /forbidden reference/,
       );
     }
@@ -318,10 +304,10 @@ describe("theme package validation", () => {
   it("rejects layout-owned values in the token map", () => {
     expect(() =>
       validateThemePackage({ ...minimal, tokens: { spacing: "0.3rem" } }),
-    ).toThrow(/layout-owned/);
+    ).toThrow(/not a palette token/);
     expect(() =>
       validateThemePackage({ ...minimal, tokens: { "shell-nav-expanded": "20rem" } }),
-    ).toThrow(/layout-owned/);
+    ).toThrow(/not a palette token/);
   });
 });
 
@@ -330,26 +316,20 @@ describe("resolveTheme", () => {
     schema: 1,
     id: "parent",
     name: "Parent",
-    tokens: { surface: "#111", accent: "#222" },
-    layout: { nav: "rail", density: "compact", typeScale: "large" },
-    capabilities: { showRatingText: false },
+    tokens: { surface: "#111", primary: "#222" },
   });
   const child = validateThemePackage({
     schema: 1,
     id: "child",
     name: "Child",
     extends: "parent",
-    tokens: { accent: "#333" },
-    layout: { nav: "tiles" },
+    tokens: { primary: "#333" },
   });
 
   it("merges parent tokens and child overrides", () => {
     const resolved = resolveTheme(child, { parent });
-    expect(resolved.tokens).toEqual({ surface: "#111", accent: "#333" });
-    expect(resolved.layout.nav).toBe("tiles");
-    expect(resolved.layout.density).toBe("compact");
-    expect(resolved.layout.typeScale).toBe("large");
-    expect(resolved.capabilities.showRatingText).toBe(false);
+    expect(resolved.tokens).toEqual({ surface: "#111", primary: "#333" });
+    expect(resolved.layout).toEqual(DEFAULT_LAYOUT);
   });
 
   it("rejects an unknown parent", () => {

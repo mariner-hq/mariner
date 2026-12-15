@@ -104,7 +104,7 @@ export function AdminSharesPage() {
               <TableHead>{strings.guest.target}</TableHead>
               <TableHead>{strings.guest.status}</TableHead>
               <TableHead>{strings.guest.expires}</TableHead>
-              <TableHead className="text-right">{strings.guest.actions}</TableHead>
+              <TableHead className="text-end">{strings.guest.actions}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -125,7 +125,7 @@ export function AdminSharesPage() {
                   <TableCell className="text-on-surface-variant">
                     {token.expires_at != null ? formatDate(token.expires_at) : strings.admin.shares.never}
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="text-end">
                     <span className="inline-flex items-center gap-1.5">
                       {status !== "revoked" && (
                         <Button

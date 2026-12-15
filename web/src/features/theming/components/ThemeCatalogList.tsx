@@ -18,15 +18,15 @@ export function ThemeCatalogList({
   onDelete: (theme: ThemeSummary) => void;
 }) {
   return (
-    <ul className="divide-y divide-outline-variant/20 rounded-xl border border-outline-variant/30">
+    <ul className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
       {themes.map((theme) => (
         <li
           key={theme.id}
-          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+          className="flex min-w-0 flex-col justify-between gap-5 rounded-2xl border chrome-border bg-surface-container/85 p-5"
         >
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="truncate text-sm font-medium text-on-surface">{theme.name}</p>
+              <p className="wrap-anywhere text-lg font-semibold tracking-tight text-on-surface">{theme.name}</p>
               <Badge variant="outline">
                 {theme.source === "builtin"
                   ? strings.admin.appearance.builtin
@@ -37,7 +37,7 @@ export function ThemeCatalogList({
               )}
             </div>
             {theme.description && (
-              <p className="mt-0.5 text-xs text-on-surface-variant">{theme.description}</p>
+              <p className="mt-2 text-sm leading-relaxed text-on-surface-variant">{theme.description}</p>
             )}
           </div>
           <div className="flex items-center gap-2">

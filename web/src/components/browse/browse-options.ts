@@ -22,4 +22,4 @@ export const VIEW_OPTIONS: readonly ViewOption<ViewMode>[] = VIEW_MODES.map((val
 
 /** One shape for every browse toolbar control, so the row lines up at a uniform height. */
 export const TOOLBAR_CONTROL_CLASSES =
-  "inline-flex h-9 items-center gap-2 rounded-lg border border-outline-variant bg-surface-container-high px-3 text-label-md text-on-surface transition-colors hover:bg-surface-container";
+  "inline-flex min-h-11 items-center gap-2.5 rounded-xl border chrome-border bg-surface-container/85 px-4 text-body-md font-semibold text-on-surface transition-colors hover:bg-surface-container-high";

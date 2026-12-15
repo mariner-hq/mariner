@@ -63,7 +63,7 @@ export function AdminDevicesPage() {
                     <TableHead>{strings.admin.devices.device}</TableHead>
                     <TableHead>{strings.admin.devices.lastActive}</TableHead>
                     <TableHead>{strings.admin.devices.signedIn}</TableHead>
-                    <TableHead className="text-right">{strings.admin.devices.revoke}</TableHead>
+                    <TableHead className="text-end">{strings.admin.devices.revoke}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -92,7 +92,7 @@ export function AdminDevicesPage() {
                           {strings.admin.devices.sessions(device.active_session_count)}
                         </Badge>
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="text-end">
                         <Button
                           variant="ghost"
                           size="sm"

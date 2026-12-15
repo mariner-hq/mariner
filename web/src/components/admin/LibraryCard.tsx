@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { AlertCircle, Loader2, MoreVertical, Pencil, Play, Trash2 } from "lucide-react";
+import { AlertCircle, Film, Folder, Loader2, MoreVertical, Pencil, Play, Trash2, Tv } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { DropdownMenu, DropdownMenuItem } from "@/components/ui/DropdownMenu";
 import { Progress } from "@/components/ui/Progress";
@@ -36,6 +36,7 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
   // Scan-button gating only; `ticker` is undefined on a fresh mount.
   const processing = library.enrichment_status === "running" || library.probe_status === "running";
   const busyForScan = scanning || processing || isBackgroundProcessing(ticker ?? {});
+  const LibraryIcon = library.type === "movie" ? Film : library.type === "tv" ? Tv : Folder;
 
   // Clear any stale start-scan error once the walk begins.
   useEffect(() => {
@@ -45,9 +46,10 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
   }, [ticker]);
 
   return (
-    <article className="flex flex-1 flex-col rounded-xl border border-outline-variant/30 bg-surface-container-high p-5">
+    <article className="flex min-h-56 min-w-0 flex-col rounded-2xl border chrome-border bg-linear-to-br from-surface-container-high to-surface-container p-6">
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+        <LibraryIcon className="size-14 shrink-0 rounded-xl bg-accent-sea-glass/10 p-3.5 text-accent-sea-glass" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
           <h2 className="truncate text-headline-md font-headline-md text-on-surface">{library.name}</h2>
           <Badge variant="accent" className="mt-1">
             {LIBRARY_TYPE_LABELS[asLibraryType(library.type)]}
@@ -91,8 +93,8 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
         </DropdownMenu>
       </div>
 
-      <p className="mt-3 truncate font-mono text-xs text-on-surface-variant">{library.path}</p>
-      <p className="mt-1 text-sm text-on-surface-variant">{strings.admin.itemsCount(library.item_count)}</p>
+      <p className="mt-5 truncate font-mono text-sm text-on-surface-variant" title={library.path}>{library.path}</p>
+      <p className="mt-2 text-body-lg font-medium text-on-surface">{strings.admin.itemsCount(library.item_count)}</p>
 
       <div className="mt-auto pt-4">
         <ScanStatusSection library={library} ticker={ticker} scanning={scanning} scanError={scanError} />

@@ -70,6 +70,7 @@ function seedContent() {
         }),
       ],
       continue_watching: [makeItem({ id: "i1", title: "Example Title", updated_at: 20 })],
+      up_next: [],
       favorites: [],
       recently_added: [],
     }),
@@ -139,7 +140,7 @@ describe("HomePage onboarding tour", () => {
   it("shows the tour on an empty library (self-contained walkthrough)", async () => {
     // No libraries at all: the empty state renders and the tour still runs anyway.
     homeGetMock.mockResolvedValue(
-      apiOk({ libraries: [], featured: [], continue_watching: [], favorites: [], recently_added: [] }),
+      apiOk({ libraries: [], featured: [], continue_watching: [], up_next: [], favorites: [], recently_added: [] }),
     );
     seedCompleted(false);
 

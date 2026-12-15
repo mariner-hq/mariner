@@ -9,22 +9,22 @@ MAR-099).
 ---
 
 **P3.1, Home, populated rows (default state)**
-**Prompt:** A dark, cinematic home screen for a media server, scrolling
-vertically through horizontal poster rows. Top row: "Continue watching" with
-wide cards and slim progress bars, then "Next up", "Recently added",
-"Favorites", and a genre row, each a clean horizontal strip of portrait
-poster cards with soft shadows. The top bar and rail from the app shell
-frame the content. Calm, premium, poster-forward.
+**Prompt:** A quiet cinematic Home in Mariner navy, neutral surfaces and
+sea-glass. A welcome heading leads into Watch, Listen and Together cards.
+The lead watch card is wide, the listening card centers square artwork,
+and the room card states whether a room is live or waiting. Omit cards that
+have no supported action. Continue with the horizontal rails specified in
+[the design system](../design-system.md#11-layouts).
 **Covers:** standard user with an active library, desktop; variants, kid
 profile (simplified rows), empty-ish library (rows thin out gracefully).
-**Key elements:** rows are ordered by relevance for unconfigured users
-(MAR-054 planned, a subtle "Why this?" affordance on the row header is
-acceptable); every card links to detail or play; skeleton cards while
-loading.
+**Key elements:** keep server order and avoid the same promoted item in its
+source row. No timed rotation. On phones the watch card leads, with Listen
+and Together sharing the following row only if both fit. See the
+[Hearth migration guide](../hearth-migration.md) for sizing and fallbacks.
 
 **P3.2, Home, empty library**
 **Prompt:** The same shell with no poster cards anywhere. Centered, friendly
-empty state: a soft illustrated wave/compass motif, a headline like "Your
+empty state: the Port Light lighthouse, a headline like "Your
 library is waiting", and one clear action, for the admin "Add your first
 library", for a standard user "Ask the server owner to add content". No
 gloom; the dark backdrop feels like a quiet room, not an error.

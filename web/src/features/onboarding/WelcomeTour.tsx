@@ -6,7 +6,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { TourIllustration } from "./components/TourIllustration";
-import { useWelcomeTour } from "./hooks/use-welcome-tour";
+import { useTourSteps, useWelcomeTour, type WelcomeTourState } from "./hooks/use-welcome-tour";
 import { TOUR_STEPS } from "./lib/tour-steps";
 
 /**
@@ -14,27 +14,35 @@ import { TOUR_STEPS } from "./lib/tour-steps";
  * state, even an empty library. Completion is stored per account.
  */
 export function WelcomeTour() {
-  const { active, stepIndex, stepCount, saveError, next, back, finish } = useWelcomeTour();
+  const tour = useWelcomeTour();
+  return tour.active ? <TourDialog {...tour} /> : null;
+}
+
+/** Manual Help is local to the current shell and never changes first-run preferences. */
+export function TourReplay({ onClose }: { onClose: () => void }) {
+  const steps = useTourSteps();
+  return <TourDialog {...steps} saveError={false} finish={onClose} />;
+}
+
+function TourDialog({ stepIndex, stepCount, saveError, next, back, finish }: Omit<WelcomeTourState, "active">) {
   const step = TOUR_STEPS[stepIndex];
 
   // Arrow keys drive the steps; Dialog owns the focus trap and Escape.
   useEffect(() => {
-    if (!active) return;
     function onKey(event: KeyboardEvent) {
-      if (event.key === "ArrowRight") {
+      const rtl = document.documentElement.dir === "rtl";
+      if (event.key === (rtl ? "ArrowLeft" : "ArrowRight")) {
         event.preventDefault();
         if (stepIndex < stepCount - 1) next();
         else finish();
-      } else if (event.key === "ArrowLeft") {
+      } else if (event.key === (rtl ? "ArrowRight" : "ArrowLeft")) {
         event.preventDefault();
         back();
       }
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [active, stepIndex, stepCount, next, back, finish]);
-
-  if (!active) return null;
+  }, [stepIndex, stepCount, next, back, finish]);
 
   const isLast = stepIndex === stepCount - 1;
 
@@ -47,19 +55,18 @@ export function WelcomeTour() {
         if (!open) finish();
       }}
       title={strings.tour.title}
-      className="max-w-2xl p-6"
+      className="max-w-2xl p-5 sm:p-7"
     >
-      <TourIllustration variant={step.key} />
-      <h3 className="mt-4 text-headline-md font-headline-md text-on-surface">{step.title}</h3>
-      <p className="mt-1.5 text-body-md text-on-surface-variant">{step.body}</p>
-      {saveError && (
-        <p role="alert" className="mt-2 text-xs text-error">
-          {strings.tour.saveError}
-        </p>
-      )}
-
-      <div className="mt-5 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5" aria-hidden="true">
+      <div className="tour-stage">
+        <div aria-live="polite">
+          <h3 className="text-headline-md font-bold tracking-tight text-on-surface">{step.title}</h3>
+          <p className="mt-2 text-body-lg text-on-surface-variant">{step.body}</p>
+        </div>
+        <div className="tour-art"><TourIllustration variant={step.key} /></div>
+      </div>
+      {saveError && <p role="alert" className="mt-2 text-xs text-error">{strings.tour.saveError}</p>}
+      <div className="mt-5 flex items-center justify-between gap-3 border-t chrome-border pt-5">
+        <div className="hidden items-center gap-1.5 sm:flex" aria-hidden="true">
           {Array.from({ length: stepCount }, (_, dotIndex) => (
             <span
               key={dotIndex}
@@ -83,13 +90,13 @@ export function WelcomeTour() {
           </button>
           {stepIndex > 0 && (
             <Button variant="ghost" size="sm" className="gap-1.5" onClick={back}>
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <ArrowLeft className="h-4 w-4 rtl:rotate-180" aria-hidden="true" />
               {strings.tour.back}
             </Button>
           )}
           <Button variant="accent" size="sm" className="gap-1.5" onClick={isLast ? finish : next}>
             {isLast ? strings.tour.done : strings.tour.next}
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            <ArrowRight className="h-4 w-4 rtl:rotate-180" aria-hidden="true" />
           </Button>
         </div>
       </div>

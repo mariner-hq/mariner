@@ -133,7 +133,7 @@ export function PosterCard({
 
         {/* Always visible on touch; hover/focus-revealed on desktop. */}
         {(onFavorite || menuContent) && (
-          <div className="absolute right-2 top-2 flex flex-col gap-2 opacity-100 transition-fade-hide duration-150 lg:invisible lg:opacity-0 lg:group-hover:visible lg:group-hover:opacity-100 lg:group-focus-within:visible lg:group-focus-within:opacity-100">
+          <div className="absolute end-2 top-2 flex flex-col gap-2 opacity-100 transition-fade-hide duration-150 lg:invisible lg:opacity-0 lg:group-hover:visible lg:group-hover:opacity-100 lg:group-focus-within:visible lg:group-focus-within:opacity-100">
             {onFavorite && (
               <button
                 type="button"
@@ -166,7 +166,7 @@ export function PosterCard({
         )}
 
         {typeof progress === "number" && (
-          <div className="absolute bottom-0 left-0 w-full">
+          <div className="absolute bottom-0 start-0 w-full">
             <Progress value={progress * 100} />
           </div>
         )}

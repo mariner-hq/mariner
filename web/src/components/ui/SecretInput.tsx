@@ -52,7 +52,7 @@ export function SecretInput({
   return (
     <div
       className={cn(
-        "flex items-center gap-1 rounded-md border border-outline-variant bg-background pl-3 pr-1 focus-within:ring-1 focus-within:ring-ring",
+        "flex items-center gap-1 rounded-md border border-outline-variant bg-background ps-3 pe-1 focus-within:ring-1 focus-within:ring-ring",
         className,
       )}
     >

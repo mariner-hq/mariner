@@ -16,6 +16,7 @@ import { type MediaFilter } from "@/lib/constants";
 import { useSearchResults } from "@/hooks/use-items";
 import { entryId, entryPosterCard } from "@/lib/library-item";
 import { strings } from "@/lib/strings";
+import { surfaces } from "@/lib/surfaces";
 
 type Filter = MediaFilter;
 
@@ -23,7 +24,7 @@ const FILTER_TABS: TabItem<Filter>[] = [
   { id: "all", label: strings.search.filterAll },
   { id: "movie", label: strings.search.filterMovies },
   { id: "tv", label: strings.search.filterTv },
-  { id: "music", label: strings.search.filterMusic },
+  ...(surfaces.music ? [{ id: "music" as const, label: strings.search.filterMusic }] : []),
   { id: "people", label: strings.search.filterPeople },
 ];
 
@@ -43,7 +44,7 @@ export function SearchPage() {
   // Query + filter live in the URL (deep-linkable); validateSearch guarantees both.
   const search = useSearch({ from: "/auth-guard/shell/search" });
   const query = search.q;
-  const filter: Filter = search.filter;
+  const filter: Filter = !surfaces.music && search.filter === "music" ? "all" : search.filter;
 
   /** Close by returning to the opener: in-palette changes replace history, so
    *  one step back is always the opener; a deep-linked palette closes home. */
@@ -63,8 +64,9 @@ export function SearchPage() {
   const trimmed = query.trim();
   const debouncedQuery = useDebouncedValue(trimmed);
 
-  const { items, people, suggestion, isLoading, isFetching, isError, hasMore, loadMore, data: page } =
+  const { items: results, people, suggestion, isLoading, isFetching, isError, hasMore, loadMore, data: page } =
     useSearchResults(debouncedQuery);
+  const items = results.filter((item) => surfaces.music || item.kind !== "music");
 
   // Tabs filter the single response client-side — switching never refetches.
   const visibleItems = items.filter((item) => {
@@ -115,7 +117,7 @@ export function SearchPage() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-overlay-scrim p-4 pt-16"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-overlay-scrim p-4 pt-[10vh] backdrop-blur-xl"
       role="dialog"
       aria-modal="true"
       aria-label={strings.search.label}
@@ -130,14 +132,14 @@ export function SearchPage() {
       <div
         ref={panelRef}
         tabIndex={-1}
-        className="relative flex max-h-dialog w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-outline-variant bg-surface-container-high shadow-2xl focus:outline-none"
+        className="search-palette relative flex max-h-[80vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border chrome-border bg-surface shadow-2xl focus:outline-none"
       >
-        <div className="p-4">
+        <div className="border-b chrome-border p-5 md:px-8 md:pt-7">
           <form onSubmit={onSubmit} className="relative" role="search">
             <button
               type="submit"
               aria-label={strings.search.label}
-              className="absolute left-2 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center text-on-surface-variant transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-sea-glass"
+              className="absolute start-2 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center text-on-surface-variant transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-sea-glass"
             >
               <Search className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -149,7 +151,7 @@ export function SearchPage() {
               aria-label={strings.search.label}
               // eslint-disable-next-line jsx-a11y/no-autofocus -- the search page exists to type a query
               autoFocus
-              className="w-full rounded-full border border-outline-variant bg-surface-container py-3.5 pl-12 pr-4 text-body-lg text-on-surface placeholder:text-on-surface-variant transition-all focus:border-accent-sea-glass focus:outline-none focus:ring-1 focus:ring-accent-sea-glass"
+              className="w-full rounded-lg bg-transparent py-3 ps-14 pe-4 text-headline-md font-semibold tracking-tight text-on-surface placeholder:text-on-surface-variant focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-sea-glass"
             />
           </form>
 
@@ -158,7 +160,7 @@ export function SearchPage() {
           </div>
         </div>
 
-        <div className="overflow-y-auto p-4">
+        <div className="overflow-y-auto p-5 md:p-8">
           {metaReady && suggestion && (
             <p className="mb-3 text-body-md text-on-surface-variant">
               {strings.search.didYouMean}{" "}

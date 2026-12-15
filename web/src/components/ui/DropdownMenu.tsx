@@ -17,6 +17,7 @@ export interface DropdownMenuProps {
   children: ReactNode;
   label: string;
   align?: "left" | "right";
+  side?: "top" | "bottom";
   className?: string;
 }
 
@@ -27,7 +28,7 @@ const MENU_ITEM_SELECTOR = "[role='menuitem'], [role='menuitemcheckbox']";
 
 /** WAI-ARIA menu-button pattern: focus moves into the menu on open,
  *  Arrow/Home/End navigate, Escape returns focus to the trigger, Tab moves on. */
-export function DropdownMenu({ trigger, children, label, align = "right", className }: DropdownMenuProps) {
+export function DropdownMenu({ trigger, children, label, align = "right", side = "bottom", className }: DropdownMenuProps) {
   const { open, setOpen, toggle, close, rootRef, triggerRef } = usePopover();
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerId = useId();
@@ -99,8 +100,9 @@ export function DropdownMenu({ trigger, children, label, align = "right", classN
             aria-labelledby={triggerId}
             onKeyDown={onMenuKeyDown}
             className={cn(
-              "absolute top-full z-40 mt-2 min-w-40 rounded-lg border border-outline-variant bg-surface-container-high p-1 shadow-2xl",
-              align === "right" ? "right-0" : "left-0",
+              "absolute z-40 max-h-[min(32rem,72dvh)] w-max min-w-56 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border chrome-border bg-surface-container-high p-2 shadow-2xl",
+              side === "top" ? "bottom-full mb-2" : "top-full mt-2",
+              align === "right" ? "end-0" : "start-0",
             )}
           >
             {children}
@@ -142,11 +144,11 @@ export function DropdownMenuItem({
         menu?.close();
       }}
       className={cn(
-        "flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors",
+        "flex min-h-11 w-full items-center gap-3 rounded-xl px-3.5 py-2 text-start text-sm font-medium transition-colors [&>svg]:size-4.5 [&>svg]:shrink-0",
         disabled && "cursor-not-allowed opacity-50",
         destructive
           ? "text-error hover:bg-error-container/40"
-          : "text-on-surface hover:bg-surface-container",
+          : "text-on-surface hover:bg-surface-container-highest focus-visible:bg-surface-container-highest",
       )}
     >
       {children}

@@ -37,10 +37,10 @@ function DownloadRowItem({
 }) {
   const percent = row.progress?.percent ?? null;
   return (
-    <li className="rounded-xl border border-outline-variant/30 bg-surface-container p-4">
+    <li className="rounded-2xl border chrome-border bg-surface-container/80 p-5 transition-colors hover:bg-surface-container-high">
       <div className="flex items-start justify-between gap-4">
         <div className="flex min-w-0 items-start gap-3">
-          <Download className="mt-0.5 h-5 w-5 shrink-0 text-on-surface-variant" aria-hidden="true" />
+          <Download className="size-12 shrink-0 rounded-xl bg-accent-sea-glass/10 p-3 text-accent-sea-glass" aria-hidden="true" />
           <div className="min-w-0">
             <p className="truncate font-medium text-on-surface">{row.title}</p>
             <p className="mt-0.5 text-label-md text-on-surface-variant">
@@ -67,7 +67,7 @@ function DownloadRowItem({
                   indeterminate={percent == null}
                   aria-label={strings.downloads.progressLabel}
                 />
-                <span className="w-10 shrink-0 text-right text-label-sm text-on-surface-variant">
+                <span className="w-10 shrink-0 text-end text-label-sm text-on-surface-variant">
                   {percent == null ? "" : `${Math.round(percent)}%`}
                 </span>
               </div>
@@ -139,9 +139,9 @@ export function DownloadsPage() {
     deleteDownload.isPending || cancelDownload.isPending || retryDownload.isPending;
 
   return (
-    <div className="mx-auto max-w-2xl py-4">
-      <div className="mb-8 border-b border-outline-variant/30 pb-4">
-        <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">
+    <div className="py-4">
+      <div className="mb-8">
+        <h1 className="browse-title text-on-surface">
           {strings.downloads.title}
         </h1>
         <p className="mt-2 text-body-md text-on-surface-variant">{strings.downloads.body}</p>

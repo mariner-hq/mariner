@@ -24,7 +24,7 @@ export function ViewToggle<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className="flex h-9 items-center rounded-lg border border-outline-variant bg-surface-container-high p-1"
+      className="flex min-h-11 items-center gap-1 rounded-xl border chrome-border bg-surface-container/85 p-1"
     >
       {options.map((option) => {
         const Icon = option.icon;
@@ -37,13 +37,13 @@ export function ViewToggle<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(option.value)}
             className={cn(
-              "flex h-7 w-7 items-center justify-center rounded-md transition-colors",
+              "flex h-8 w-11 items-center justify-center rounded-lg transition-colors",
               active
-                ? "bg-secondary-container text-accent-sea-glass"
+                ? "bg-accent-sea-glass/15 text-accent-sea-glass"
                 : "text-on-surface-variant hover:text-on-surface",
             )}
           >
-            <Icon className="h-4 w-4" aria-hidden="true" />
+            <Icon className="size-5" aria-hidden="true" />
           </button>
         );
       })}

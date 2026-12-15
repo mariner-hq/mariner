@@ -83,7 +83,7 @@ export function LanguageSelect({ id, value, onChange, className, ...rest }: Lang
                 onClick={() => toggle(option.code)}
                 aria-pressed={selected}
                 className={cn(
-                  "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors",
+                  "flex w-full items-center gap-2 rounded px-2 py-1.5 text-start text-sm transition-colors",
                   selected
                     ? "bg-secondary-container text-on-secondary-container"
                     : "text-on-surface hover:bg-surface-container",

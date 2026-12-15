@@ -64,7 +64,7 @@ export function AvatarPicker({ value, displayName, onSelect, disabled }: AvatarP
       tabIndex={0}
       aria-label={strings.profile.avatar.title}
       onKeyDown={onKeyDown}
-      className="grid max-h-64 grid-cols-6 gap-2 overflow-y-auto pr-1"
+      className="grid max-h-64 grid-cols-6 gap-2 overflow-y-auto pe-1"
     >
       <button
         type="button"
@@ -78,7 +78,7 @@ export function AvatarPicker({ value, displayName, onSelect, disabled }: AvatarP
           "flex h-12 w-12 items-center justify-center rounded-full border text-sm font-medium",
           value === null
             ? "border-accent-sea-glass ring-2 ring-accent-sea-glass/40"
-            : "border-outline-variant hover:border-accent-sea-glass/60",
+            : "border-outline-variant hover:border-outline-variant",
           disabled && "opacity-50",
         )}
       >
@@ -98,7 +98,7 @@ export function AvatarPicker({ value, displayName, onSelect, disabled }: AvatarP
             "h-12 w-12 overflow-hidden rounded-full border",
             value === key
               ? "border-accent-sea-glass ring-2 ring-accent-sea-glass/40"
-              : "border-outline-variant hover:border-accent-sea-glass/60",
+              : "border-outline-variant hover:border-outline-variant",
             disabled && "opacity-50",
           )}
         >

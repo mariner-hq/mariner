@@ -22,14 +22,31 @@ const CONTAINER_MIME: Record<string, string> = {
   mpeg: "video/mpeg",
 };
 
+const AUDIO_MIME: Record<string, string> = {
+  mp3: "audio/mpeg",
+  flac: "audio/flac",
+  wav: "audio/wav",
+  aac: "audio/aac",
+  ogg: "audio/ogg",
+  mov: "audio/mp4",
+  mp4: "audio/mp4",
+  m4a: "audio/mp4",
+  webm: "audio/webm",
+};
+
+function audioOnly(summary: TechnicalSummary | null): boolean {
+  return Boolean(summary?.audio_codec && !summary.video_codec);
+}
+
 /** Bare container MIME for the probed source, or null if unsupported. Codecs
  *  are appended by the caller so the probe never carries two `codecs=`. */
 export function directPlayMime(summary: TechnicalSummary | null): string | null {
   if (!summary?.container) return null;
+  const types = audioOnly(summary) ? AUDIO_MIME : CONTAINER_MIME;
   return (
     summary.container
       .split(",")
-      .map((part) => CONTAINER_MIME[part.trim()])
+      .map((part) => types[part.trim()])
       .find(Boolean) ?? null
   );
 }
@@ -73,6 +90,9 @@ export function canDirectPlay(video: HTMLVideoElement | null, summary: Technical
   const mime = directPlayMime(summary);
   if (!video || !mime) return false;
   const codecs = [summary?.video_codec, summary?.audio_codec].filter(Boolean) as string[];
+  // MP3 and PCM WAV are identified by their MIME; RFC 6381 video-container
+  // codec strings reject otherwise playable files in some browsers.
+  if (mime === "audio/mpeg" || mime === "audio/wav") return acceptsAny(video, [mime]);
   return acceptsAny(video, probesFor(mime, codecs));
 }
 
