@@ -1,11 +1,27 @@
 import { useQuery } from "@tanstack/react-query";
+import { useQueryCacheData } from "@/hooks/use-query-cache";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { musicKeys } from "@/lib/query-keys";
+import { homeKeys, musicKeys } from "@/lib/query-keys";
 import type { components } from "@/types/api";
 
 const TRACKS_PER_PAGE = 40;
+
+/** Album summaries lack art. Reuse an existing Home cache without fetching it on deep links. */
+export function useCachedAlbumCovers() {
+  const feed = useQueryCacheData<components["schemas"]["HomeResponse"]>(homeKeys.feed);
+  const covers = new Map<string, string>();
+  for (const row of feed?.recently_added ?? []) {
+    if (row.library.type !== "music") continue;
+    for (const entry of row.recently_added) {
+      if (entry.kind === "music" && entry.item.album_id && entry.item.poster_url) {
+        covers.set(entry.item.album_id, entry.item.poster_url);
+      }
+    }
+  }
+  return covers;
+}
 
 export function useMusicArtists() {
   return useQuery({

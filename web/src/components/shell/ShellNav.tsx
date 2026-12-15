@@ -79,7 +79,7 @@ export function RailLink({
       aria-label={collapsed ? label : undefined}
       title={collapsed ? label : undefined}
       className={cn(
-        "flex w-full items-center rounded-lg border transition-all active:scale-95",
+        "flex w-full items-center rounded-lg border transition-all motion-allowed:active:scale-95",
         collapsed ? "h-11 justify-center px-0" : "gap-3 px-4 py-3",
         large && !collapsed && "py-4 text-lg",
         active

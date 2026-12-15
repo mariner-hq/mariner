@@ -91,22 +91,25 @@ function renderLibraryPage(initialPath = "/library") {
 }
 
 describe("LibraryPage", () => {
-  it("combines movie libraries and keeps the section when narrowing to one library", async () => {
-    listGetMock.mockResolvedValue(apiOk([...LIBRARIES, makeLibrary({ id: "archive", name: "Archive" })]));
+  it.each(["movie", "tv"] as const)("keeps %s scoped when filtering and can return to Libraries", async (section) => {
+    listGetMock.mockResolvedValue(apiOk([...LIBRARIES, makeLibrary({ id: "archive", name: "Archive", type: section })]));
     browseListMock.mockResolvedValue(apiOk({ items: [], limit: BROWSE_PAGE_SIZE, offset: 0, total: 0 }));
-    const { router } = renderLibraryPage("/library?section=movie");
+    const { router } = renderLibraryPage(`/library?section=${section}`);
     fireEvent.click(await screen.findByRole("button", { name: strings.browse.filtersTitle }));
     const panel = within(await screen.findByRole("dialog", { name: strings.browse.filtersTitle }));
-    expect(panel.queryByText("TV Shows")).not.toBeInTheDocument();
+    expect(panel.queryByText(section === "movie" ? "TV Shows" : "Movies")).not.toBeInTheDocument();
     fireEvent.click(panel.getByRole("button", { name: `${strings.browse.filterLibrary}: Archive` }));
     await waitFor(() => expect(browseListMock).toHaveBeenLastCalledWith(expect.objectContaining({
       scope: { kind: "all" },
       filter: expect.objectContaining({ children: expect.arrayContaining([
-        expect.objectContaining({ field: "kind", value: { type: "text_list", value: ["movie"] } }),
+        expect.objectContaining({ field: "kind", value: { type: "text_list", value: [section] } }),
         expect.objectContaining({ field: "library", value: { type: "text_list", value: ["archive"] } }),
       ]) }),
     })));
-    expect(router.state.location.search).toMatchObject({ section: "movie", library_in: "archive" });
+    expect(router.state.location.search).toMatchObject({ section, library_in: "archive" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(await screen.findByRole("link", { name: strings.shell.nav.libraries }));
+    await waitFor(() => expect(router.state.location.search).not.toHaveProperty("section"));
   });
 
   it("shows the loading state during initial load before items resolve", async () => {

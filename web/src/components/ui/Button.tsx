@@ -11,9 +11,9 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: "bg-primary text-primary-foreground hover:bg-primary/90",
-        accent: "bg-accent-sea-glass text-on-primary hover:bg-accent-sea-glass/90 active:scale-95",
+        accent: "bg-accent-sea-glass text-on-primary hover:bg-accent-sea-glass/90 focus-visible:ring-offset-2 focus-visible:ring-offset-surface motion-allowed:active:scale-95",
         // Light pill for CTAs on artwork; inverse-surface exists for that.
-        inverse: "bg-inverse-surface text-inverse-on-surface hover:bg-inverse-surface/90 active:scale-95",
+        inverse: "bg-inverse-surface text-inverse-on-surface hover:bg-inverse-surface/90 motion-allowed:active:scale-95",
         outline: "border chrome-border bg-surface-container/85 text-on-surface hover:bg-surface-container-highest",
         ghost: "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",
         destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",

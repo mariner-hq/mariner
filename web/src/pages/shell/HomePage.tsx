@@ -21,7 +21,7 @@ import { useCurrentUser } from "@/hooks/use-auth";
 import { useHomeFeed } from "@/hooks/use-items";
 import { POSTER_ASPECTS } from "@/lib/constants";
 import { episodeContextLabel, itemDisplayTitle } from "@/lib/item-title";
-import { isTvEntry } from "@/lib/library-item";
+import { entryId, isTvEntry } from "@/lib/library-item";
 import { strings } from "@/lib/strings";
 
 export function HomePage() {
@@ -106,7 +106,9 @@ export function HomePage() {
   const continueListening = data.continue_watching.filter((item) =>
     item.id !== track?.id && musicLibraries.has(item.library_id));
   const upNext = data.up_next.filter((item) => item.id !== selection?.next?.id);
-  const discovery = featured ? [] : data.featured;
+  const discovery = featured
+    ? data.featured.filter((entry) => entry.kind !== featured.kind || entryId(entry) !== watchId)
+    : data.featured;
   const favorites = data.favorites.slice(0, 12);
   const hasLibraries = data.libraries.length > 0;
   const hasItems = data.libraries.some((library) => library.item_count > 0);
@@ -223,7 +225,14 @@ export function HomePage() {
           }}
         />
       )}
-      {discovery.length > 0 && <MediaRow scrollId="home-featured" title={strings.home.featured} items={discovery} onSelect={goToEntry} />}
+      {discovery.length > 0 && (
+        <MediaRow
+          scrollId="home-featured"
+          title={featured ? strings.home.moreToDiscover : strings.home.featured}
+          items={discovery}
+          onSelect={goToEntry}
+        />
+      )}
       {favorites.length > 0 && (
         <MediaRow scrollId="home-favorites" title={strings.home.myFavorites} items={favorites} aspect={POSTER_ASPECTS.movie} onSelect={goToItem} />
       )}

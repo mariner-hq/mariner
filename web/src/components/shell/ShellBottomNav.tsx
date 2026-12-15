@@ -25,7 +25,7 @@ export const ShellBottomNav = memo(function ShellBottomNav({
   const largeTargets = theme?.layout.targets === "large";
   const adminActive = isActive(pathname, "/admin");
   const itemClass = cn(
-    "flex min-w-11 flex-col items-center justify-center rounded-lg px-1 text-center transition-transform active:scale-95",
+    "flex min-w-11 flex-col items-center justify-center rounded-lg px-1 text-center transition-transform motion-allowed:active:scale-95",
     largeTargets ? "min-h-14 flex-1" : "min-h-12 flex-1",
   );
   return (

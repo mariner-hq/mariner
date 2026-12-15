@@ -108,7 +108,7 @@ function SeasonCard({ season, posterFallback }: { season: SeasonResponse; poster
       className="group text-start"
     >
       {/* Aspect lives on the frame so a missing poster's logo fills the same portrait box as enriched seasons. */}
-      <div className="aspect-2/3 w-full overflow-hidden rounded-lg border border-outline-variant/20 bg-surface-container shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5">
+      <div className="aspect-2/3 w-full overflow-hidden rounded-lg border border-outline-variant/20 bg-surface-container shadow-sm transition-transform duration-200 motion-allowed:group-hover:-translate-y-0.5">
         <ArtImage
           src={season.poster_url ?? posterFallback}
           alt=""

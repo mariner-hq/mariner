@@ -64,7 +64,7 @@ export function ContinueWatchingCard({ item, context, progress, onClick, onPlay,
       }}
       onMouseLeave={() => setHoveredSrc(null)}
     >
-      <div className="relative aspect-video overflow-hidden rounded-xl border border-outline-variant/30 bg-surface-container shadow-lg transition-transform duration-200 group-hover:-translate-y-0.5">
+      <div className="relative aspect-video overflow-hidden rounded-xl border border-outline-variant/30 bg-surface-container shadow-lg transition-transform duration-200 motion-allowed:group-hover:-translate-y-0.5">
         {onClick ? (
           <button type="button" aria-label={openLabel} onClick={onClick} className="absolute inset-0 h-full w-full">
             {art}

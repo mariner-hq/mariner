@@ -92,6 +92,22 @@ beforeEach(() => {
 });
 
 describe("HomePage", () => {
+  it("promotes one daily pick and keeps every other title discoverable", async () => {
+    seedFeed({
+      libraries: [LIBRARY],
+      featured: [movieEntry("North", { id: "north" }), movieEntry("South", { id: "south" })],
+      continue_watching: [],
+      favorites: [],
+      recently_added: [],
+    });
+    renderHomePage();
+    const hero = await screen.findByRole("heading", { level: 2, name: /^(North|South)$/ });
+    expect(screen.getAllByText(strings.home.featured)).toHaveLength(1);
+    expect(screen.getAllByText(hero.textContent ?? "")).toHaveLength(1);
+    expect(screen.getByText(strings.home.moreToDiscover)).toBeInTheDocument();
+    expect(screen.getAllByText(hero.textContent === "North" ? "South" : "North").length).toBeGreaterThan(0);
+  });
+
   function seedContent() {
     seedFeed({
       libraries: [LIBRARY],

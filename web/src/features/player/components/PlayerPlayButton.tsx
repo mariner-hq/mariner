@@ -26,7 +26,7 @@ export const PlayerPlayButton = memo(function PlayerPlayButton({ visible, chrome
         type="button"
         aria-label={strings.player.play}
         onClick={onPlay}
-        className="pointer-events-auto flex h-20 w-20 items-center justify-center rounded-full bg-primary-container/40 text-on-surface backdrop-blur-sm transition-all hover:scale-110 hover:bg-accent-sea-glass hover:text-on-primary"
+        className="pointer-events-auto flex h-20 w-20 items-center justify-center rounded-full bg-primary-container/40 text-on-surface backdrop-blur-sm transition-all motion-allowed:hover:scale-110 hover:bg-accent-sea-glass hover:text-on-primary"
       >
         <Play className="h-10 w-10 fill-current" />
       </button>

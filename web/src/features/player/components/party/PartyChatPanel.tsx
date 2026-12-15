@@ -95,7 +95,7 @@ export const PartyChatPanel = memo(function PartyChatPanel({
                 key={emoji}
                 type="button"
                 onClick={() => fireReaction(emoji)}
-                className="rounded-lg p-1 text-xl transition-transform hover:scale-125"
+                className="rounded-lg p-1 text-xl transition-transform motion-allowed:hover:scale-125"
                 aria-label={strings.party.chat.reactWith(emoji)}
               >
                 {emoji}

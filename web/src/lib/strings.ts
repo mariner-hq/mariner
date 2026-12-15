@@ -304,6 +304,7 @@ export const strings = {
     upNextContext: (showTitle: string, episodeLabel: string) =>
       `${showTitle} · ${episodeLabel}`,
     featured: "Featured",
+    moreToDiscover: "More to discover",
     minutesLeft: (time: string) => `${time} left`,
     myFavorites: "My favorites",
     // Role-aware empty state: admin sets up the first library, a user asks the owner.

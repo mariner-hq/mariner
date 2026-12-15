@@ -52,7 +52,7 @@ export function WatchSpotlight({ media, label, context, simple, resumeItem, onDe
           {label}
         </p>
         <div className="min-w-0">
-          <h2 data-short={title.length <= 16 || undefined} className="wrap-break-word text-balance font-bold">
+          <h2 className="wrap-break-word text-balance font-bold">
             {title}
           </h2>
           {metadata && <p className="mt-2 text-body-md tabular-nums">{metadata}</p>}

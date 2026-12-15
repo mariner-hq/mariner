@@ -28,7 +28,10 @@ export function videoFeed(feed: Feed): Feed {
   };
 }
 
-export function selectHomeSpotlight(feed: Feed, day = Math.floor(Date.now() / 86_400_000)) {
+// A UTC day keeps the same ordered pool in sync across time zones and DST.
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function selectHomeSpotlight(feed: Feed, day = Math.floor(Date.now() / DAY_MS)) {
   const libraries = new Map(feed.libraries.map((library) => [library.id, library]));
   const playable = (item: Item) => item.missing_since == null && libraries.has(item.library_id);
   const music = (item: Item) => playable(item) && libraries.get(item.library_id)?.type === "music";

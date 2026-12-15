@@ -19,7 +19,7 @@ export function CollectionCard({ name, itemCount, kind, onClick }: CollectionCar
     <button
       type="button"
       onClick={onClick}
-      className="collection-sleeve group flex min-h-52 flex-col justify-between gap-5 rounded-2xl border chrome-border bg-surface-container p-6 text-start transition duration-150 hover:-translate-y-1 hover:border-outline-variant hover:bg-surface-container-high"
+      className="collection-sleeve group flex min-h-52 flex-col justify-between gap-5 rounded-2xl border chrome-border bg-surface-container p-6 text-start transition duration-150 motion-allowed:hover:-translate-y-1 hover:border-outline-variant hover:bg-surface-container-high"
     >
       <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-secondary-container text-on-secondary-container transition-colors group-hover:bg-accent-sea-glass/15 group-hover:text-accent-sea-glass">
         {isSmart ? <Sparkles className="h-6 w-6" aria-hidden="true" /> : <Layers className="h-6 w-6" aria-hidden="true" />}

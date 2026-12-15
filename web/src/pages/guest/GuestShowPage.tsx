@@ -89,7 +89,7 @@ function SeasonCard({
 }) {
   return (
     <button type="button" aria-label={strings.show.seasonMeta(season.season_number)} onClick={onOpen} className="group text-left">
-      <div className="aspect-2/3 w-full overflow-hidden rounded-lg border border-outline-variant/20 bg-surface-container shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5">
+      <div className="aspect-2/3 w-full overflow-hidden rounded-lg border border-outline-variant/20 bg-surface-container shadow-sm transition-transform duration-200 motion-allowed:group-hover:-translate-y-0.5">
         <ArtImage
           src={season.poster_url ?? posterFallback}
           alt=""

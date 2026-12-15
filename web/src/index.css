@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+@custom-variant motion-allowed {
+  @media (prefers-reduced-motion: no-preference) {
+    &:where(html:not([data-motion="reduced"]) *) {
+      @slot;
+    }
+  }
+}
+
 @font-face {
   font-family: Inter;
   src: url("/fonts/inter-latin.woff2") format("woff2");
@@ -725,7 +733,7 @@ html[data-chrome="flat"] :is(.empty-harbor, .collection-sleeve, .search-palette,
   line-height: 1;
   letter-spacing: -0.055em;
 }
-.home-watch[data-art] h2[data-short] {
+.home-watch[data-art] h2 {
   font-weight: 850;
   font-style: italic;
   text-transform: uppercase;
@@ -772,6 +780,7 @@ html[data-chrome="flat"] :is(.empty-harbor, .collection-sleeve, .search-palette,
 
 .home-watch[data-art] .home-watch-content {
   background:
+    linear-gradient(180deg, var(--theme-overlay-scrim), transparent 50%),
     linear-gradient(0deg, var(--theme-overlay-scrim), transparent 78%),
     linear-gradient(var(--art-angle, 110deg), var(--theme-overlay-scrim), transparent 75%);
 }

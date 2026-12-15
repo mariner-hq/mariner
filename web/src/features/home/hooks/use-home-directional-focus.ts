@@ -4,7 +4,8 @@ export function useHomeDirectionalFocus(ready: boolean) {
   const region = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const root = region.current;
-    if (!ready || !root) return;
+    // Only a directional host opts in. Ordinary desktop arrows scroll natively.
+    if (!ready || !root?.closest('[data-input="directional"]')) return;
     const keydown = (event: KeyboardEvent) => navigateHomeControls(event, root);
     root.addEventListener("keydown", keydown);
     return () => root.removeEventListener("keydown", keydown);
@@ -30,9 +31,9 @@ function navigateHomeControls(event: KeyboardEvent, region: HTMLElement) {
   let bestCost = Infinity;
 
   for (const candidate of region.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]")) {
-    if (candidate === active || candidate.tabIndex < 0 || candidate.getClientRects().length === 0) continue;
-    if (getComputedStyle(candidate).visibility !== "visible") continue;
+    if (candidate === active || candidate.tabIndex < 0 || candidate.closest("[role=dialog], [role=menu], [inert]")) continue;
     const bounds = candidate.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) continue;
     const dx = bounds.left + bounds.width / 2 - x;
     const dy = bounds.top + bounds.height / 2 - y;
     const forward = (horizontal ? dx : dy) * direction;
@@ -42,7 +43,7 @@ function navigateHomeControls(event: KeyboardEvent, region: HTMLElement) {
     // candidate exists, instead of jumping to an unrelated nearby action.
     const drift = Math.abs(horizontal ? dy : dx);
     const cost = forward + drift * 2;
-    if (cost < bestCost) {
+    if (cost < bestCost && getComputedStyle(candidate).visibility === "visible") {
       bestCost = cost;
       best = candidate;
     }

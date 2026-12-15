@@ -51,7 +51,7 @@ function MediaScroller({ children, scrollId }: { children: ReactNode; scrollId?:
     if (!el) return;
     const { scrollLeft, scrollWidth, clientWidth } = el;
     // Epsilon so sub-pixel rounding at the ends doesn't keep a dead arrow alive.
-    const rtl = getComputedStyle(el).direction === "rtl";
+    const rtl = el.matches(":dir(rtl)");
     const offset = rtl ? scrollWidth - clientWidth + scrollLeft : scrollLeft;
     const left = offset > 4;
     const right = offset + clientWidth < scrollWidth - 4;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { selectHomeRoom, selectHomeSpotlight, watchProgress } from "@/features/home/lib/home-spotlight";
 import { makeItem, makeLibrary, makeMovieEntry } from "@/test/factories";
 import type { components } from "@/types/api";
@@ -20,6 +20,21 @@ function feed(overrides: Partial<Feed>): Feed {
 }
 
 describe("Hearth selection", () => {
+  it("rotates the default pick at UTC midnight", () => {
+    const first = makeMovieEntry({ id: "one" });
+    const second = makeMovieEntry({ id: "two" });
+    const pool = feed({ featured: [first, second] });
+    const clock = vi.spyOn(Date, "now");
+    try {
+      clock.mockReturnValue(Date.parse("1970-01-01T23:59:59.999Z"));
+      expect(selectHomeSpotlight(pool).featured).toBe(first);
+      clock.mockReturnValue(Date.parse("1970-01-02T00:00:00Z"));
+      expect(selectHomeSpotlight(pool).featured).toBe(second);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("uses a single daily pick across the combined featured pool", () => {
     const first = makeMovieEntry({ id: "one" });
     const second = makeMovieEntry({ id: "two" });

@@ -88,7 +88,7 @@ export function CreditRow({ person, role }: { person: CastSummary | CrewSummary;
           name={name}
           src={person.headshot_url}
           size="xl"
-          className="transition-transform duration-200 group-hover:scale-105"
+          className="transition-transform duration-200 motion-allowed:group-hover:scale-105"
         />
         <div className="min-w-0">
           <p className="truncate text-body-lg font-medium text-on-surface transition-colors group-hover:text-accent-sea-glass">

@@ -146,8 +146,8 @@ export const ShellTopBar = memo(function ShellTopBar({
                 key={section}
                 to="/library"
                 search={{ ...browseSearchDefaults(RECENT_SORT), library: "", section }}
-                aria-current={pathname === "/library" && (locationSearch.section ?? "movie") === section ? "page" : undefined}
-                data-selected={pathname === "/library" && (locationSearch.section ?? "movie") === section || undefined}
+                aria-current={pathname === "/library" && locationSearch.section === section ? "page" : undefined}
+                data-selected={pathname === "/library" && locationSearch.section === section || undefined}
               >
                 {section === "movie" ? strings.libraryTypes.movie : strings.libraryTypes.tv}
               </Link>
@@ -205,15 +205,6 @@ export const ShellTopBar = memo(function ShellTopBar({
         >
           <Search className="size-5" aria-hidden="true" />
         </Link>
-        <button
-          type="button"
-          onClick={onReplayTour}
-          aria-label={strings.shell.nav.help}
-          title={strings.shell.nav.help}
-          className={cn("hidden size-11 items-center justify-center rounded-full text-on-surface-variant transition-colors chrome-hover hover:text-on-surface", !topNav && "sm:flex")}
-        >
-          <Compass className="h-5 w-5" aria-hidden="true" />
-        </button>
         <Popover
           label={unreadCount > 0 ? strings.activity.unreadCount(unreadCount) : strings.activity.title}
           contentClassName="w-80"

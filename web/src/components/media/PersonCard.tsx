@@ -30,7 +30,7 @@ export function PersonCard({ person, onClick, className }: PersonCardProps) {
         name={name}
         src={person.headshot_url}
         size="xl"
-        className="size-28 shadow-lg transition-transform duration-150 group-hover:-translate-y-1 group-focus-visible:-translate-y-1"
+        className="size-28 shadow-lg transition-transform duration-150 motion-allowed:group-hover:-translate-y-1 motion-allowed:group-focus-visible:-translate-y-1"
       />
       <h3 className="mt-4 max-w-full truncate text-body-lg font-semibold tracking-tight text-on-surface transition-colors group-hover:text-accent-sea-glass">
         {name}

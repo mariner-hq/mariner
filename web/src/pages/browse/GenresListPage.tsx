@@ -63,13 +63,13 @@ export function GenresListPage() {
             type="button"
             aria-label={titleCase(genre.name)}
             onClick={() => void navigate({ to: "/genre/$id", params: { id: genre.id }, search: DEFAULT_BROWSE_SEARCH })}
-            className="group relative aspect-video overflow-hidden rounded-xl border border-outline-variant/20 bg-surface-container text-start transition-all hover:-translate-y-0.5 hover:border-outline-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="group relative aspect-video overflow-hidden rounded-xl border border-outline-variant/20 bg-surface-container text-start transition-all motion-allowed:hover:-translate-y-0.5 hover:border-outline-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ArtImage
               src={genre.image_url ?? null}
               alt=""
               fallback={<MissingArtwork className="h-full w-full" />}
-              className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+              className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 motion-allowed:group-hover:scale-105"
             />
             <span
               aria-hidden="true"

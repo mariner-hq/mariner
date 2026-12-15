@@ -131,10 +131,20 @@ describe("AppShell", () => {
     expect(await screen.findByRole("link", { name: strings.shell.nav.settings })).toBeInTheDocument();
   });
 
-  it("shows the help/product-tour control in the top bar", async () => {
-    renderAppShell();
+  it.each(["", "movie", "tv"])("marks only the requested library section current: %s", async (section) => {
+    renderAppShell(section ? `/library?section=${section}` : "/library");
+    const movies = await screen.findByRole("link", { name: strings.libraryTypes.movie });
+    const tv = screen.getByRole("link", { name: strings.libraryTypes.tv });
+    expect(movies.getAttribute("aria-current")).toBe(section === "movie" ? "page" : null);
+    expect(tv.getAttribute("aria-current")).toBe(section === "tv" ? "page" : null);
+  });
 
-    expect(await screen.findByRole("button", { name: strings.shell.nav.help })).toBeInTheDocument();
+  it("keeps Help in the profile menu only", async () => {
+    renderAppShell();
+    const profile = await screen.findByRole("button", { name: strings.shell.profile.menuLabel });
+    expect(screen.queryByRole("button", { name: strings.shell.nav.help })).not.toBeInTheDocument();
+    fireEvent.click(profile);
+    expect(await screen.findByRole("menuitem", { name: strings.shell.nav.help })).toBeInTheDocument();
   });
 
   it("replays Help over the current admin page and dismisses in place", async () => {

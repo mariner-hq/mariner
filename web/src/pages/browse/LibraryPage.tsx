@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Film } from "lucide-react";
 import { CollectionPickerDialog } from "@/components/collections/CollectionPickerDialog";
 import { DownloadDialog } from "@/components/downloads/DownloadDialog";
@@ -165,6 +165,11 @@ export function LibraryPage() {
             <p className="mt-2 flex items-center gap-2 text-numeral-data text-on-surface-variant">
               <Film className="h-4 w-4" aria-hidden="true" />
               {countLabel}
+              {section && (
+                <Link to="/library" search={{ library: "", sort, view }} className="ms-2 underline underline-offset-4 hover:text-on-surface">
+                  {strings.shell.nav.libraries}
+                </Link>
+              )}
             </p>
           </div>
         }
