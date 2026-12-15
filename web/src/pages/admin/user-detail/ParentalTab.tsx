@@ -137,7 +137,7 @@ export function ParentalTab({ userId, user }: ParentalTabProps) {
             {saveError}
           </span>
         )}
-        <Button variant="accent" onClick={() => void save()} disabled={updateUser.isPending} className="ml-auto">
+        <Button variant="accent" onClick={() => void save()} disabled={updateUser.isPending} className="ms-auto">
           {updateUser.isPending ? strings.admin.users.saving : strings.admin.users.save}
         </Button>
       </div>

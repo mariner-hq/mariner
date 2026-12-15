@@ -29,16 +29,19 @@ import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton
 import { RelatedItems } from "./components/RelatedItems";
 import { extractYear } from "@/lib/format";
 import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
+import { useMusicPlayback } from "@/features/player/hooks/use-music-playback";
 import { strings } from "@/lib/strings";
 
 export function ItemDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/item/$id" });
   const navigate = useNavigate();
+  const musicPlayback = useMusicPlayback();
   const { data: item, isLoading } = useItem(id);
   // The library type is authoritative for "can this item have subtitles?" —
   // album/track numbers are unreliable and songs have no video tracks.
   const { data: library } = useLibrary(item?.library_id ?? "");
   const canHaveSubtitles = library?.type === "movie" || library?.type === "tv";
+  const isMusic = library?.type === "music";
   const { data: currentUser } = useCurrentUser();
   const showRating = useShowRating();
   // Art curation and per-field metadata overrides are admin-only (the server refuses both).
@@ -68,6 +71,7 @@ export function ItemDetailPage() {
   const { poster: heroPoster, backdrop: heroBackdrop } = useEpisodeArt(item ?? {});
   useEffect(() => {
     pinPoster(heroPoster);
+    return () => pinPoster(null);
   }, [pinPoster, heroPoster]);
 
   if (isLoading) {
@@ -119,7 +123,7 @@ export function ItemDetailPage() {
 
   // Pre-play hint: video items only, once probed; null keeps the chips row empty.
   const playbackBadge =
-    item.album_id == null && technical?.summary ? (
+    canHaveSubtitles && technical?.summary ? (
       <PlaybackModeBadge summary={technical.summary} />
     ) : null;
   const hasChips = Boolean(playbackBadge) || item.genres.length > 0;
@@ -137,7 +141,6 @@ export function ItemDetailPage() {
             : effectiveYear !== null
               ? String(effectiveYear)
               : null,
-          runtimeMinutes ? strings.detail.runtime(runtimeMinutes) : null,
         ]
           .filter(Boolean)
           .join(" · ")}
@@ -166,10 +169,15 @@ export function ItemDetailPage() {
             <Button
               variant="accent"
               className="gap-2"
+              disabled={item.missing_since != null}
               onClick={() => {
                 // Hand the saved position to the player as a launch hint, so opening
                 // resumes without a round-trip that could disagree with the row.
                 if (resume) setPlaybackLaunch(item.id, resume.positionSeconds, resume.durationSeconds);
+                if (isMusic && musicPlayback) {
+                  musicPlayback.play([item.id], 0, Boolean(resume));
+                  return;
+                }
                 void navigate({ to: "/player/$id", params: { id: item.id } });
               }}
             >
@@ -177,7 +185,11 @@ export function ItemDetailPage() {
               {typeof progress === "number" && progress > 0 ? strings.detail.resume : strings.detail.play}
             </Button>
             {/* Watch together — video items only (music tracks can't join a shared session). */}
-            {item.album_id == null && <WatchTogetherButton itemId={item.id} />}
+            {canHaveSubtitles && item.missing_since == null && <WatchTogetherButton itemId={item.id} />}
+            <TrailersSection trailers={item.trailers} />
+            <div className="detail-tools flex flex-wrap items-center gap-2">
+            <FavoriteButton item={item} />
+            {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
             {/* Movie/TV libraries only (a loose song has no album). Download is a user
                 action; playback selection stays in the player. */}
             {canHaveSubtitles && (
@@ -210,9 +222,6 @@ export function ItemDetailPage() {
                 )}
               </>
             )}
-            <FavoriteButton item={item} />
-            {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
-            <TrailersSection trailers={item.trailers} />
             {/* Admin-only: both write metadata overrides the server refuses for
                 non-admins. Episodes carry stills/overrides too, not just movies. */}
             {isAdmin && (
@@ -249,6 +258,7 @@ export function ItemDetailPage() {
                 />
               </>
             )}
+            </div>
           </>
         }
         backLink={backLink}

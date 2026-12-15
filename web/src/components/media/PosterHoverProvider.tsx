@@ -52,7 +52,7 @@ function PosterAmbient({ src }: { src: string | null }) {
   // glyph would leak into the wash at 15% opacity.
   const effectiveSrc = errored ? TRANSPARENT_PIXEL : (src ?? TRANSPARENT_PIXEL);
   return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-105 overflow-hidden">
+    <div aria-hidden="true" className="poster-ambient pointer-events-none fixed inset-0 -z-10 overflow-hidden">
       <img
         key={effectiveSrc}
         src={effectiveSrc}
@@ -64,7 +64,6 @@ function PosterAmbient({ src }: { src: string | null }) {
           src ? "opacity-15" : "opacity-0",
         )}
       />
-      <div className="absolute inset-x-0 bottom-0 h-40 bg-linear-to-b from-transparent to-background" />
     </div>
   );
 }

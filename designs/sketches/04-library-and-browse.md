@@ -23,7 +23,7 @@ current sort.
 each with a soft shadow and rounded corners: (1) portrait poster card, (2)
 landscape episode card with a thin progress bar, (3) square album card with
 a play glyph, (4) a person card with a circular headshot, and (5) a
-missing-art placeholder, a gentle wave motif on a deep gradient with the
+missing-art placeholder, the Port Light mark on a deep gradient with the
 title in quiet type. Hover state shown on the poster card: a centered play
 button and small corner icons (favorite, overflow menu).
 **Covers:** all browse surfaces; desktop; variants, focused/selected state,

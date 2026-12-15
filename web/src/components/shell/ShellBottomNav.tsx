@@ -2,6 +2,7 @@ import { memo } from "react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Shield } from "lucide-react";
 import { BOTTOM_NAV, isActive, type NavItem } from "@/components/shell/ShellNav";
+import { ShellMoreMenu } from "@/components/shell/ShellMoreMenu";
 import { useTheme } from "@/features/theming/hooks/use-theme";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
@@ -12,24 +13,26 @@ export const ShellBottomNav = memo(function ShellBottomNav({
   isAdmin,
   primary = false,
   items = BOTTOM_NAV,
+  overflow,
 }: {
   isAdmin: boolean;
   primary?: boolean;
   items?: readonly NavItem[];
+  overflow?: readonly NavItem[];
 }) {
   const { pathname } = useLocation();
   const theme = useTheme();
   const largeTargets = theme?.layout.targets === "large";
   const adminActive = isActive(pathname, "/admin");
   const itemClass = cn(
-    "flex flex-col items-center justify-center rounded-lg transition-transform active:scale-90",
-    largeTargets ? "h-14 w-20" : "h-12 w-16",
+    "flex min-w-11 flex-col items-center justify-center rounded-lg px-1 text-center transition-transform motion-allowed:active:scale-95",
+    largeTargets ? "min-h-14 flex-1" : "min-h-12 flex-1",
   );
   return (
     <nav
       aria-label={strings.shell.primaryNav}
       className={cn(
-        "scrollbar-hidden fixed bottom-0 left-0 z-40 flex w-full items-center justify-around gap-1 overflow-x-auto rounded-t-xl border-t border-outline-variant bg-surface-container-high px-gutter-mobile py-2 shadow-lg",
+        "shell-bottom-nav fixed bottom-0 start-0 z-40 flex w-full items-center justify-around gap-1 border-t border-outline-variant bg-surface-container-high px-gutter-mobile pt-2 shadow-lg",
         !primary && "lg:hidden",
       )}
     >
@@ -53,7 +56,9 @@ export const ShellBottomNav = memo(function ShellBottomNav({
           </Link>
         );
       })}
-      {isAdmin && (
+      {overflow ? (
+        <ShellMoreMenu items={overflow} isAdmin={isAdmin} above />
+      ) : isAdmin && (
         <Link
           to="/admin"
           aria-label={strings.shell.nav.admin}

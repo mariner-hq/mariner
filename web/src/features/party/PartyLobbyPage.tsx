@@ -173,11 +173,13 @@ export function PartyLobbyPage() {
   const busy = join.isPending || ready.isPending || start.isPending || leaving;
 
   return (
-    <div className="mx-auto max-w-2xl">
-      <header className="mb-6">
-        <p className="text-label-md uppercase tracking-wider text-on-surface-variant">{strings.party.title}</p>
-        <h1 className="mt-1 text-headline-lg font-headline-lg text-on-surface">{party.item_title}</h1>
-        <p className="mt-1 flex items-center gap-2 text-body-sm text-on-surface-variant">
+    <div className="room-stage relative isolate mx-auto my-6 grid max-w-6xl gap-6 overflow-hidden rounded-2xl border chrome-border bg-surface-container p-6 md:grid-cols-2 md:items-center md:gap-10 md:p-10">
+      <header className="min-w-0">
+        <ArtImage src={party.poster_url} alt="" className="absolute inset-0 -z-10 size-full scale-125 object-cover opacity-20 blur-3xl" />
+        <ArtImage src={party.poster_url} alt="" className="mb-6 aspect-poster w-40 rounded-xl object-cover shadow-2xl md:w-52" />
+        <p className="flex items-center gap-2 font-semibold text-accent-sea-glass"><PartyPopper className="size-5" aria-hidden="true" />{strings.party.title}</p>
+        <h1 className="browse-title mt-3 wrap-break-word text-on-surface">{party.item_title}</h1>
+        <p className="mt-5 flex items-center gap-3 text-body-lg text-on-surface-variant">
           <Avatar
             name={party.created_by.display_name}
             src={avatarUrl(party.created_by.avatar_key)}
@@ -187,6 +189,7 @@ export function PartyLobbyPage() {
         </p>
       </header>
 
+      <div className="min-w-0 rounded-2xl border chrome-border bg-surface/85 p-5 shadow-xl md:p-7">
       {roomStatus === "evicted" && !isMember && (
         <p role="alert" className="mb-4 text-body-sm text-on-surface-variant">
           {strings.party.notAMember}
@@ -198,12 +201,6 @@ export function PartyLobbyPage() {
         </p>
       )}
 
-      <div className="flex flex-col gap-6 md:flex-row">
-        <ArtImage
-          src={party.poster_url}
-          alt=""
-          className="aspect-poster h-64 w-44 shrink-0 rounded-xl border border-outline-variant/40 object-cover md:h-80 md:w-56"
-        />
         <div className="min-w-0 flex-1">
           <div className="mb-4 flex items-center gap-2">
             <Badge variant={isLive ? "accent" : "muted"}>{isLive ? strings.party.live : strings.party.lobby}</Badge>
@@ -217,7 +214,7 @@ export function PartyLobbyPage() {
               return (
                 <li
                   key={seat.user_id}
-                  className="flex items-center gap-3 rounded-lg border border-outline-variant/30 bg-surface-container-high/60 p-3"
+                  className="flex items-center gap-3 rounded-xl bg-surface-container-high/70 p-4"
                 >
                   <Avatar
                     name={seat.display_name}

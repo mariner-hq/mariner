@@ -49,7 +49,7 @@ export interface ThemeCapabilities {
   showRatingText: boolean;
 }
 
-/** A raw package: layout/capabilities may be inherited through `extends`. */
+/** A raw package: colors may be inherited through `extends`. */
 export interface ThemePackage {
   schema: number;
   id: string;
@@ -57,9 +57,6 @@ export interface ThemePackage {
   description?: string;
   extends?: string;
   tokens: Record<string, string>;
-  layout?: Partial<ThemeLayout>;
-  capabilities?: Partial<ThemeCapabilities>;
-  css?: string;
 }
 
 /** A package with `extends` resolved and every role concrete. */
@@ -71,12 +68,10 @@ export interface ResolvedTheme {
   tokens: Record<string, string>;
   layout: ThemeLayout;
   capabilities: ThemeCapabilities;
-  /** Sanitized, scoped admin power-CSS (server-produced only). */
-  css?: string;
 }
 
 export const DEFAULT_LAYOUT: ThemeLayout = {
-  nav: "rail",
+  nav: "top",
   navSet: "full",
   targets: "standard",
   density: "comfortable",
@@ -111,12 +106,7 @@ const TOP_LEVEL_KEYS = new Set([
   "description",
   "extends",
   "tokens",
-  "layout",
-  "capabilities",
-  "css",
 ]);
-const LAYOUT_KEYS = new Set(Object.keys(DEFAULT_LAYOUT));
-const CAPABILITY_KEYS = new Set(Object.keys(DEFAULT_CAPABILITIES));
 const TOKEN_KEY_PATTERN = /^[a-z][a-z0-9-]*$/;
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 const MAX_ID_LENGTH = contract.limits.idBytes;
@@ -124,8 +114,8 @@ const MAX_TOKEN_KEY_LENGTH = contract.limits.tokenKeyBytes;
 const MAX_TOKEN_COUNT = contract.limits.tokenCount;
 const MAX_TOKEN_VALUE_LENGTH = contract.limits.tokenValueBytes;
 const MAX_MANIFEST_BYTES = contract.limits.manifestBytes;
-/** Geometry values owned by a layout role, never by a theme token. */
-const LAYOUT_OWNED_TOKENS = new Set(contract.layoutOwnedTokens);
+/** Only these properties may be set by a palette. */
+const PALETTE_TOKENS = new Set(contract.paletteTokens);
 // Safe CSS token surface: colours, lengths, font stacks, calc()/max()/var(). It
 // excludes `:`, `;`, `{`, `}`, `@`, `\`, `<`, `>` and `&`, and only allows an
 // ASCII space, so the client accepts exactly what the server does.
@@ -134,19 +124,6 @@ const FORBIDDEN_VALUE_PARTS = contract.forbiddenValueParts;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function validateEnum<T extends string>(
-  value: unknown,
-  allowed: readonly T[],
-  field: string,
-  issues: string[],
-): value is T {
-  if (typeof value !== "string" || !(allowed as readonly string[]).includes(value)) {
-    issues.push(`${field} must be one of ${allowed.join(", ")}`);
-    return false;
-  }
-  return true;
 }
 
 /** A token value safe to forward to `CSSStyleDeclaration.setProperty`. */
@@ -235,111 +212,14 @@ export function validateThemePackage(raw: unknown): ThemePackage {
           issues.push(`invalid token name: ${key}`);
           continue;
         }
-        if (LAYOUT_OWNED_TOKENS.has(key) || key.startsWith("shell-")) {
-          issues.push(`token ${key} is layout-owned; use the layout role`);
+        if (!PALETTE_TOKENS.has(key)) {
+          issues.push(`token ${key} is not a palette token`);
           continue;
         }
+        if (key === "color-scheme" && value !== "dark" && value !== "light") issues.push("invalid color scheme");
         validateTokenValue(key, value, issues);
         if (typeof value === "string") tokens[key] = value;
       }
-    }
-  }
-
-  const layout: Partial<ThemeLayout> = {};
-  if (raw.layout !== undefined) {
-    if (!isRecord(raw.layout)) {
-      issues.push("layout must be an object");
-    } else {
-      for (const key of Object.keys(raw.layout)) {
-        if (!LAYOUT_KEYS.has(key)) issues.push(`unknown layout role: ${key}`);
-      }
-      if ("nav" in raw.layout && validateEnum(raw.layout.nav, NAV_ROLES, "layout.nav", issues)) {
-        layout.nav = raw.layout.nav;
-      }
-      if (
-        "navSet" in raw.layout &&
-        validateEnum(raw.layout.navSet, NAV_SET_ROLES, "layout.navSet", issues)
-      ) {
-        layout.navSet = raw.layout.navSet;
-      }
-      if (
-        "targets" in raw.layout &&
-        validateEnum(raw.layout.targets, TARGET_ROLES, "layout.targets", issues)
-      ) {
-        layout.targets = raw.layout.targets;
-      }
-      if (
-        "density" in raw.layout &&
-        validateEnum(raw.layout.density, DENSITY_ROLES, "layout.density", issues)
-      ) {
-        layout.density = raw.layout.density;
-      }
-      if (
-        "content" in raw.layout &&
-        validateEnum(raw.layout.content, CONTENT_ROLES, "layout.content", issues)
-      ) {
-        layout.content = raw.layout.content;
-      }
-      if ("hero" in raw.layout && validateEnum(raw.layout.hero, HERO_ROLES, "layout.hero", issues)) {
-        layout.hero = raw.layout.hero;
-      }
-      if (
-        "cards" in raw.layout &&
-        validateEnum(raw.layout.cards, CARD_ROLES, "layout.cards", issues)
-      ) {
-        layout.cards = raw.layout.cards;
-      }
-      if (
-        "motion" in raw.layout &&
-        validateEnum(raw.layout.motion, MOTION_ROLES, "layout.motion", issues)
-      ) {
-        layout.motion = raw.layout.motion;
-      }
-      if (
-        "chrome" in raw.layout &&
-        validateEnum(raw.layout.chrome, CHROME_ROLES, "layout.chrome", issues)
-      ) {
-        layout.chrome = raw.layout.chrome;
-      }
-      if (
-        "focus" in raw.layout &&
-        validateEnum(raw.layout.focus, FOCUS_ROLES, "layout.focus", issues)
-      ) {
-        layout.focus = raw.layout.focus;
-      }
-      if (
-        "typeScale" in raw.layout &&
-        validateEnum(raw.layout.typeScale, TYPE_SCALE_ROLES, "layout.typeScale", issues)
-      ) {
-        layout.typeScale = raw.layout.typeScale;
-      }
-    }
-  }
-
-  const capabilities: Partial<ThemeCapabilities> = {};
-  if (raw.capabilities !== undefined) {
-    if (!isRecord(raw.capabilities)) {
-      issues.push("capabilities must be an object");
-    } else {
-      for (const key of Object.keys(raw.capabilities)) {
-        if (!CAPABILITY_KEYS.has(key)) issues.push(`unknown capability: ${key}`);
-      }
-      if ("showRatingText" in raw.capabilities) {
-        if (typeof raw.capabilities.showRatingText !== "boolean") {
-          issues.push("capabilities.showRatingText must be a boolean");
-        } else {
-          capabilities.showRatingText = raw.capabilities.showRatingText;
-        }
-      }
-    }
-  }
-
-  const css = raw.css;
-  if (css !== undefined) {
-    if (typeof css !== "string") {
-      issues.push("css must be a string");
-    } else if (new TextEncoder().encode(css).length > contract.limits.cssBytes) {
-      issues.push(`css must be at most ${contract.limits.cssBytes} bytes`);
     }
   }
 
@@ -355,9 +235,6 @@ export function validateThemePackage(raw: unknown): ThemePackage {
     ...(typeof description === "string" ? { description } : {}),
     ...(typeof extendsId === "string" ? { extends: extendsId } : {}),
     tokens,
-    ...(Object.keys(layout).length > 0 ? { layout } : {}),
-    ...(Object.keys(capabilities).length > 0 ? { capabilities } : {}),
-    ...(typeof css === "string" ? { css } : {}),
   };
 }
 
@@ -387,12 +264,6 @@ export function isResolvedTheme(value: unknown): value is ResolvedTheme {
   if (value.description !== null && (typeof value.description !== "string" || value.description.length > 280)) {
     return false;
   }
-  if (
-    value.css !== undefined &&
-    (typeof value.css !== "string" || new TextEncoder().encode(value.css).length > contract.limits.cssBytes)
-  ) {
-    return false;
-  }
   if (!isRecord(value.tokens) || !isRecord(value.layout) || !isRecord(value.capabilities)) {
     return false;
   }
@@ -402,6 +273,8 @@ export function isResolvedTheme(value: unknown): value is ResolvedTheme {
     if (
       !TOKEN_KEY_PATTERN.test(key) ||
       key.length > MAX_TOKEN_KEY_LENGTH ||
+      !PALETTE_TOKENS.has(key) ||
+      (key === "color-scheme" && token !== "dark" && token !== "light") ||
       !isSafeTokenValue(token)
     ) {
       return false;

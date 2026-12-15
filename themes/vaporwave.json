@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "vaporwave",
   "name": "Vaporwave",
-  "description": "Neon pink and cyan on deep violet, with tile navigation, a static hero, and landscape cards.",
+  "description": "Neon pink and cyan on deep violet.",
   "extends": "mariner-dark",
   "tokens": {
     "background": "#140a1e",
@@ -32,20 +32,5 @@
     "hero-button-bg-hover": "rgba(0, 0, 0, 0.6)",
     "hero-button-border-hover": "rgba(255, 255, 255, 0.25)",
     "chrome-scrim": "rgba(19, 19, 20, 0.55)"
-  },
-  "layout": {
-    "nav": "tiles",
-    "navSet": "full",
-    "density": "comfortable",
-    "content": "boxed",
-    "hero": "simple",
-    "cards": "landscape",
-    "motion": "full",
-    "chrome": "glass",
-    "focus": "bold",
-    "typeScale": "standard"
-  },
-  "capabilities": {
-    "showRatingText": true
   }
 }

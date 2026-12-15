@@ -28,7 +28,7 @@ export function Switch({ checked, onCheckedChange, label, disabled, className }:
       <span
         className={cn(
           "inline-block h-4 w-4 transform rounded-full transition-transform",
-          checked ? "translate-x-6 bg-on-primary" : "translate-x-1 bg-on-surface-variant",
+          checked ? "translate-x-6 bg-on-primary rtl:-translate-x-6" : "translate-x-1 bg-on-surface-variant rtl:-translate-x-1",
         )}
       />
     </button>

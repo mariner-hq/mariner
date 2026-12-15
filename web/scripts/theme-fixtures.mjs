@@ -44,7 +44,7 @@ function resolveTheme(pkg, packages, seen = new Set()) {
     name: pkg.name,
     tokens: { ...(parent?.tokens ?? {}), ...(pkg.tokens ?? {}) },
     layout: {
-      nav: "rail",
+      nav: "top",
       navSet: "full",
       targets: "standard",
       density: "comfortable",
@@ -55,15 +55,10 @@ function resolveTheme(pkg, packages, seen = new Set()) {
       chrome: "glass",
       focus: "subtle",
       typeScale: "standard",
-      ...(parent?.layout ?? {}),
-      ...(pkg.layout ?? {}),
     },
     capabilities: {
       showRatingText: true,
-      ...(parent?.capabilities ?? {}),
-      ...(pkg.capabilities ?? {}),
     },
-    css: pkg.css ?? parent?.css,
   };
 }
 
@@ -77,7 +72,6 @@ function cssAsset() {
 function html(theme) {
   const tokens = JSON.stringify(theme.tokens).replace(/</g, "\\u003c");
   const layout = JSON.stringify(theme.layout);
-  const css = JSON.stringify(theme.css ?? "");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -143,19 +137,12 @@ function html(theme) {
 <script>
   const tokens = ${tokens};
   const layout = ${layout};
-  const css = ${css};
   const root = document.documentElement;
   root.dataset.theme = ${JSON.stringify(theme.id)};
   root.dataset.colorScheme = tokens["color-scheme"] ?? "dark";
   root.style.colorScheme = tokens["color-scheme"] ?? "dark";
   for (const [key, value] of Object.entries(layout)) root.dataset[key] = value;
   for (const [key, value] of Object.entries(tokens)) root.style.setProperty("--theme-" + key, value);
-  if (css) {
-    const style = document.createElement("style");
-    style.id = "theme-power-css";
-    style.textContent = css;
-    document.head.appendChild(style);
-  }
 </script>
 </body>
 </html>`;

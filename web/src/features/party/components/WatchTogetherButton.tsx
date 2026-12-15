@@ -21,8 +21,8 @@ export function WatchTogetherButton({ itemId }: { itemId: string }) {
   };
 
   return (
-    <span className="inline-flex flex-col items-start gap-1">
-      <Button variant="outline" className="gap-2" onClick={handleClick} disabled={create.isPending}>
+    <span className="inline-flex max-w-full flex-col items-start gap-1">
+      <Button variant="outline" className="min-h-11 max-w-full gap-2 whitespace-normal text-start" onClick={handleClick} disabled={create.isPending}>
         {create.isPending ? (
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
         ) : party ? (

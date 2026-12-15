@@ -9,7 +9,7 @@ except the donation stance, which is a real product decision (ADR-008).
 
 **P15.1, Setup wizard, welcome**
 **Prompt:** A calm, dark full-screen wizard opening on a fresh server: a
-large wave/compass mark, the server name, a warm headline ("Let's set up
+large Port Light mark, the server name, a warm headline ("Let's set up
 your Mariner"), one line of plain copy ("Point it at your media folders
 and it will do the rest"), and a step indicator (1 of 4) with a "Get
 started" button. No clutter, the ocean-vibe backdrop, one action.
@@ -69,7 +69,7 @@ progress dots show position, no long text.
 
 **P15.6, Donation / support page (planned, MAR-041)**
 **Prompt:** A standalone page, reachable from the profile menu or
-settings: a warm, minimal page, the wave mark, "Mariner is free,
+settings: a warm, minimal page, the Port Light mark, "Mariner is free,
 forever", a short honest paragraph ("No subscriptions, no paywalls, no
 'Pro', this page exists for those who want to help it grow"), a few
 donation platform buttons (GitHub Sponsors, Open Collective, Ko-fi as

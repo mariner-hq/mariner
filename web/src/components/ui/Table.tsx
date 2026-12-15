@@ -4,34 +4,34 @@ import { cn } from "@/lib/utils";
 /** Admin table primitives; pages wrap these to render cards on mobile. */
 export function Table({ className, ...props }: HTMLAttributes<HTMLTableElement>) {
   return (
-    <div className="w-full overflow-x-auto rounded-lg border border-outline-variant/40">
-      <table className={cn("w-full text-left text-sm", className)} {...props} />
+    <div className="w-full overflow-x-auto rounded-2xl border chrome-border bg-surface-container/75">
+      <table className={cn("w-full text-start text-sm tabular-nums", className)} {...props} />
     </div>
   );
 }
 
 export function TableHeader({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
-  return <thead className={cn("bg-surface-container text-on-surface-variant", className)} {...props} />;
+  return <thead className={cn("border-b chrome-border bg-surface-container-high/80 text-on-surface-variant", className)} {...props} />;
 }
 
 export function TableBody({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
-  return <tbody className={cn("divide-y divide-outline-variant/20 bg-surface", className)} {...props} />;
+  return <tbody className={cn("divide-y divide-outline-variant/25 [&>tr]:transition-colors [&>tr:hover]:bg-surface-container-high [&>tr:focus-within]:bg-surface-container-high", className)} {...props} />;
 }
 
 export function TableRow({ className, ...props }: HTMLAttributes<HTMLTableRowElement>) {
-  return <tr className={cn("transition-colors hover:bg-surface-container/60", className)} {...props} />;
+  return <tr className={className} {...props} />;
 }
 
 export function TableHead({ className, scope = "col", ...props }: ThHTMLAttributes<HTMLTableCellElement>) {
   return (
     <th
       scope={scope}
-      className={cn("px-4 py-3 text-xs font-medium uppercase tracking-wider", className)}
+      className={cn("px-5 py-4 text-start text-sm font-semibold whitespace-nowrap", className)}
       {...props}
     />
   );
 }
 
 export function TableCell({ className, ...props }: TdHTMLAttributes<HTMLTableCellElement>) {
-  return <td className={cn("px-4 py-3 text-on-surface", className)} {...props} />;
+  return <td className={cn("px-5 py-4 text-on-surface first:font-medium", className)} {...props} />;
 }

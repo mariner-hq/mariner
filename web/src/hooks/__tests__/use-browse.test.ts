@@ -67,6 +67,12 @@ describe("useBrowseEntries", () => {
           operator: "gte",
           value: { type: "number", value: 2000 },
         },
+        {
+          kind: "clause",
+          field: "kind",
+          operator: "not_in",
+          value: { type: "text_list", value: ["music"] },
+        },
       ],
     });
   });
@@ -127,7 +133,9 @@ describe("useBrowseFavorites", () => {
 
     expect(favoritesMock).toHaveBeenCalledWith({
       scope: { kind: "favorites" },
-      filter: undefined,
+      filter: expect.objectContaining({
+        children: [expect.objectContaining({ field: "kind", operator: "not_in", value: { type: "text_list", value: ["music"] } })],
+      }),
       sorts: ["added_desc"],
       offset: 0,
       limit: 24,

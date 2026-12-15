@@ -5,6 +5,7 @@ import { useGenres } from "@/hooks/use-genres";
 import { useLibraries } from "@/hooks/use-libraries";
 import { CONTENT_RATINGS, LIBRARY_TYPE_LABELS, LIBRARY_TYPES } from "@/lib/constants";
 import { strings } from "@/lib/strings";
+import { surfaces } from "@/lib/surfaces";
 import {
   DEFAULT_PROVIDER_SCORE,
   filterClauses,
@@ -97,6 +98,7 @@ const TEXT_FIELDS = [
 }[];
 
 interface FilterSheetProps {
+  section?: "movie" | "tv";
   /** The clause params from the URL. */
   filters: FilterParams;
   onChange: (next: FilterParams) => void;
@@ -106,10 +108,11 @@ interface FilterSheetProps {
  * Filter editor popover — upserts one clause per field+operator. Genre options are
  * viewer-scoped, so the picker never offers a genre with no visible content.
  */
-export function FilterSheet({ filters, onChange }: FilterSheetProps) {
+export function FilterSheet({ filters, section, onChange }: FilterSheetProps) {
   const clauses = filterClauses(filters);
   const { data: genres = [] } = useGenres();
-  const { data: libraries = [] } = useLibraries();
+  const { data: available = [] } = useLibraries();
+  const libraries = available.filter(({ type }) => section ? type === section : surfaces.music || type !== "music");
 
   function setList(field: FilterField, values: string[]) {
     onChange(setListParam(filters, field, values));
@@ -171,7 +174,7 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
   return (
     <FilterPopover
       activeCount={activeCount}
-      contentClassName="w-80 max-h-[70vh] overflow-y-auto p-4"
+      contentClassName="w-96 max-h-[72vh] overflow-y-auto p-5"
     >
       <div className="space-y-4">
         <FilterGroup label={strings.browse.filterMetadata}>
@@ -179,13 +182,13 @@ export function FilterSheet({ filters, onChange }: FilterSheetProps) {
             {strings.browse.filterUnmatched}
           </ToggleChip>
         </FilterGroup>
-        <FilterGroup label={strings.browse.filterType}>
-          {LIBRARY_TYPES.map((kind) => (
+        {!section && <FilterGroup label={strings.browse.filterType}>
+          {LIBRARY_TYPES.filter((kind) => surfaces.music || kind !== "music").map((kind) => (
             <ToggleChip key={kind} active={kinds.includes(kind)} onClick={() => toggleKind(kind)}>
               {LIBRARY_TYPE_LABELS[kind]}
             </ToggleChip>
           ))}
-        </FilterGroup>
+        </FilterGroup>}
 
         <FilterGroup label={strings.browse.filterGenre}>
           {genres.length === 0 ? (

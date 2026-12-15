@@ -21,6 +21,7 @@ interface BrowseToolbarProps {
   sort: string;
   /** Omitted by a surface with no clause vocabulary (the people index). */
   filters?: FilterParams;
+  section?: "movie" | "tv";
   /** Omitted by a surface with a single layout. */
   view?: ViewMode;
   onSortChange: (sort: string) => void;
@@ -36,6 +37,7 @@ interface BrowseToolbarProps {
  */
 export function BrowseToolbar({
   heading,
+  section,
   sort,
   filters,
   view,
@@ -55,7 +57,7 @@ export function BrowseToolbar({
         {heading && <div>{heading}</div>}
         <div className="flex flex-wrap items-center gap-3 self-start sm:self-end">
           {filters !== undefined && onFiltersChange !== undefined && (
-            <FilterSheet filters={filters} onChange={onFiltersChange} />
+            <FilterSheet filters={filters} section={section} onChange={onFiltersChange} />
           )}
           <SortMenu
             value={sort}

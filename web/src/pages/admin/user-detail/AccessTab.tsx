@@ -115,7 +115,7 @@ export function AccessTab({ userId, user }: AccessTabProps) {
             {saveError}
           </span>
         )}
-        <Button variant="accent" onClick={() => void save()} disabled={setLibraries.isPending} className="ml-auto">
+        <Button variant="accent" onClick={() => void save()} disabled={setLibraries.isPending} className="ms-auto">
           {setLibraries.isPending ? strings.admin.users.saving : strings.admin.users.save}
         </Button>
       </div>

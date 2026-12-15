@@ -48,8 +48,8 @@ export function Popover({ trigger, children, label, align = "right", className, 
             aria-label={label}
             tabIndex={-1}
             className={cn(
-              "absolute top-full z-40 mt-2 rounded-lg border border-outline-variant bg-surface-container-high shadow-2xl focus:outline-none",
-              align === "right" ? "right-0" : "left-0",
+              "absolute top-full z-40 mt-3 rounded-2xl border chrome-border bg-surface-container-high shadow-2xl focus:outline-none",
+              align === "right" ? "end-0" : "start-0",
               contentClassName,
             )}
           >

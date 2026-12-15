@@ -42,7 +42,7 @@ export function RemotePage() {
           type="button"
           aria-label={paused ? strings.player.play : strings.player.pause}
           onClick={togglePaused}
-          className="flex h-40 w-40 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container-high/70 backdrop-blur transition-transform active:scale-95"
+          className="flex h-40 w-40 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container-high/70 backdrop-blur transition-transform motion-allowed:active:scale-95"
         >
           <Hand className="h-20 w-20 text-accent-sea-glass" aria-hidden="true" />
         </button>

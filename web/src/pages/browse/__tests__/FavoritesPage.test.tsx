@@ -62,9 +62,7 @@ describe("FavoritesPage", () => {
 
     expect(await screen.findByText("Favorites")).toBeInTheDocument();
     // The title renders both in the hover overlay and under the art.
-    expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("Example Title")).length).toBeGreaterThan(0);
     expect(favoritesMock).toHaveBeenCalledWith(
       expect.objectContaining({ scope: { kind: "favorites" }, offset: 0 }),
     );

@@ -52,7 +52,7 @@ export const PlayerTopBar = memo(function PlayerTopBar({
           onClick={onBack}
           className="rounded-full p-unit text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent"
         >
-          <ArrowLeft className="h-6 w-6" />
+          <ArrowLeft className="h-6 w-6 rtl:rotate-180" />
         </button>
         <div>
           <h1 className="m-0 text-headline-md font-headline-md tracking-tight text-on-media">

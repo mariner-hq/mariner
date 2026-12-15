@@ -8,6 +8,15 @@ const TABS = [
 ];
 
 describe("Tabs", () => {
+  it("moves left to the next tab in RTL", () => {
+    const change = vi.fn();
+    render(<Tabs tabs={[...TABS, { id: "c", label: "C" }]} value="b" onValueChange={change} />);
+    screen.getByRole("tablist").style.direction = "rtl";
+    fireEvent.keyDown(screen.getByRole("tab", { name: "B" }), { key: "ArrowLeft" });
+    expect(change).toHaveBeenCalledWith("c");
+    expect(screen.getByRole("tab", { name: "C" })).toHaveFocus();
+  });
+
   it("marks the active tab", () => {
     render(<Tabs tabs={TABS} value="a" onValueChange={() => {}} />);
     expect(screen.getByRole("tab", { name: "A" })).toHaveAttribute("aria-selected", "true");

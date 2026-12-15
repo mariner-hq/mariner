@@ -10,7 +10,7 @@ export interface LoadingStateProps {
 
 /** Full-surface loading state — use while a query is pending so the empty state
  *  cannot flash before the data resolves. */
-export function LoadingState({ label, className, size = 160 }: LoadingStateProps) {
+export function LoadingState({ label, className, size = 64 }: LoadingStateProps) {
   return (
     <div
       role="status"

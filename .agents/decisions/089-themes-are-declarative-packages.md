@@ -1,6 +1,6 @@
 ---
 id: 089
-title: "Themes are declarative token-and-layout packages"
+title: "Themes are declarative colour palettes"
 status: accepted
 area: frontend
 date: 2026-11-28
@@ -9,39 +9,23 @@ enforced_by:
   - web/src/features/theming/__tests__/theme-package.test.ts
 ---
 
-# ADR-089: Themes are declarative token-and-layout packages
+# ADR-089: Themes are declarative colour palettes
 
 ## Rule
 
-1. **One mechanism.** A theme is a single declarative package; a persona is a
-   built-in package. There is no second rendering system for kids,
-   grandparents, accessibility, or community themes. `profile.kind` may name
-   a preset, but components never branch on it.
-2. **Two layers.**
-   - **Tokens** are CSS custom properties. Every visual constant in the
-     token layer (`@theme inline` and the `:root` defaults) is declared as
-     `var(--token)` with a `:root` default; a theme overrides the variable,
-     never the utility. Fixed geometry utilities sanctioned by
-     `designs/design-system.md` §8 → “Sanctioned CSS utilities” are the
-     documented exception.
-   - **Layout** is a closed, versioned vocabulary (`nav`, `navSet`,
-     `targets`, `density`, `content`, `hero`, `cards`, `motion`, `chrome`,
-     `focus`, `typeScale`). Components consume semantic variables and named
-     utilities (`--shell-nav-width`, `--theme-content-max`,
-     `--theme-spacing`), never per-theme components.
-3. **Packages are data.** Built-ins live in `themes/*.json`; uploads are
-   stored server-side and validated against the schema. No theme ships code.
-4. **No arbitrary CSS from non-admins.** An admin-only, sanitized, scoped
-   `theme.css` layer may accompany a package. It is prefixed under
-   `html[data-theme="<id>"]`; `@import`, `url()`, `expression()`, and external
-   references are rejected.
-5. **The server resolves, the client applies.** Resolution is per-user
-   `profiles.theme_id` → persona preset (`profile.kind`) → server default
-   (`theme_state`), then any resolvable built-in if a saved/default id is
-   stale. A render-blocking, same-origin `/api/v1/theme/boot.js` applies
-   variables and `data-*` before first paint, so there is no flash.
-6. **No per-theme components.** A new persona or theme is a new package, not
-   a fork. The old `features/personas` shell code is deleted.
+1. A theme changes only colours. Built-ins and uploads share the same
+   `themes/contract.json` palette keys, validation and `extends` resolution.
+   No package may declare layout, capabilities, typography, geometry or CSS.
+2. The application owns the shell, typography, motion and focus behaviour.
+   The boot payload includes these defaults separately from palette tokens.
+   Changing palettes must never hide content or move controls. Profile policy
+   restricts kid navigation and hides rating text regardless of palette.
+3. Use runtime variables in `@theme inline` and centralised shell offsets.
+   The default palette mirrors the palette subset of `:root`. Components
+   consume semantic tokens, never package ids.
+4. The server resolves a profile selection, then the kid preset if applicable,
+   then the server default. The same-origin render-blocking boot script applies
+   the result before first paint. Admin previews preserve profile policy.
 
 ## Enforcement
 
@@ -54,23 +38,11 @@ enforced_by:
 - `crates/core/src/services/theme/mod.rs` tests — manifest validation,
   `extends` cycles, and the per-user/persona/default resolution order.
 
-The power-CSS layer described in rule 4 is implemented as an optional `css`
-string in the manifest. The server sanitizer strips comments, rejects at-rules,
-URL/expression/escape/markup constructs, allows only paint/type properties and
-`--theme-*` custom properties, and scopes every selector under
-`html[data-theme="<id>"]`; the boot payload injects the sanitized copy.
-
 ## Consequences
 
-- One package can change colour, type, density, nav placement, content width,
-  hero/card shape, motion, and focus treatment without touching a component.
-- Arbitrary DOM rearrangement is deliberately out of scope; the admin-only
-  power-CSS layer is the escape hatch.
-- Every new visual constant in the token layer must be a token. Hardcoded
-  colours in components and one-off shell offsets are reviewed against the
-  design system; the `adr-089` guard covers the enumerated regressions.
-- `mariner-dark` is the parity fixture: extracting the theme must produce a
-  pixel-identical default.
+Palettes are interchangeable across profiles. An author cannot ship a
+different interface through a colour preference. Users choose Easy Reading
+independently, and the OS reduced-motion preference remains authoritative.
 
 ## Amendments
 
@@ -85,3 +57,6 @@ URL/expression/escape/markup constructs, allows only paint/type properties and
   catalog requires a session; boot resolution has a 1.5 s fallback to the
   embedded default; admins can disable the engine at
   `/api/v1/admin/themes/engine`, pinning everyone to that default.
+- 2026-12-15 — Hearth replaces package layout and power CSS with a palette
+  contract. The Grandparent profile follows the server default; its separate
+  package is removed.

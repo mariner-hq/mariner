@@ -60,7 +60,7 @@ export function LibraryGrid({
 
   if (view === "list") {
     return (
-      <ul className="divide-y divide-outline-variant/20">
+      <ul className="browse-list">
         {entries.map((entry) => {
           const show = isTvEntry(entry);
           const poster = entryPosterCard(entry);
@@ -79,7 +79,7 @@ export function LibraryGrid({
               <button
                 type="button"
                 onClick={() => onSelect(entry)}
-                className="flex w-full items-center gap-4 rounded-lg px-2 py-3 text-left transition-colors hover:bg-surface-container"
+                className="flex w-full items-center gap-4 rounded-lg px-2 py-3 text-start transition-colors hover:bg-surface-container"
               >
                 <ArtImage
                   src={poster.poster_url}
@@ -90,8 +90,8 @@ export function LibraryGrid({
                   className="h-20 w-14 shrink-0 rounded-md border border-outline-variant/20 bg-surface-container object-cover"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-on-surface">{poster.title}</p>
-                  <p className="mt-0.5 text-label-md text-on-surface-variant">{metaLine}</p>
+                  <p className="truncate text-lg font-semibold tracking-tight text-on-surface">{poster.title}</p>
+                  <p className="mt-1 text-body-md text-on-surface-variant">{metaLine}</p>
                 </div>
               </button>
             </li>

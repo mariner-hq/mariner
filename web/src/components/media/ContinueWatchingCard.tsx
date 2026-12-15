@@ -11,7 +11,7 @@ import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 export interface ContinueWatchingCardProps {
-  item: PosterCardData & { runtime?: number | null };
+  item: PosterCardData & { runtime?: number | null; backdrop_url?: string | null };
   /** Rail context line (`Show · S2E5`) — replaces the year/time-left meta and joins the accessible name. */
   context?: string;
   /** Watched fraction 0–1; also drives the "x min left" meta line. */
@@ -23,12 +23,13 @@ export interface ContinueWatchingCardProps {
   eager?: boolean;
 }
 
-/** Wide 16:9 continue-watching card; hover/focus reveals one affordance, the center play button. */
+/** Keep playback reachable on touch screens and the caption clear of the art. */
 export function ContinueWatchingCard({ item, context, progress, onClick, onPlay, className, eager = false }: ContinueWatchingCardProps) {
   const setHoveredSrc = useSetPosterHover();
   // Continue-watching is file-level, so episodes appear here too — fall back to the
   // season, then the show, when an episode has no art (UI-only).
-  const posterUrl = useEpisodePoster(item);
+  const poster = useEpisodePoster(item);
+  const posterUrl = item.backdrop_url || poster;
   const displayTitle = itemDisplayTitle(item);
   const hasProgress = typeof progress === "number";
   const accessibleTitle =
@@ -63,7 +64,7 @@ export function ContinueWatchingCard({ item, context, progress, onClick, onPlay,
       }}
       onMouseLeave={() => setHoveredSrc(null)}
     >
-      <div className="relative aspect-video overflow-hidden rounded-xl border border-outline-variant/30 bg-surface-container shadow-lg transition-transform duration-200 group-hover:-translate-y-0.5">
+      <div className="relative aspect-video overflow-hidden rounded-xl border border-outline-variant/30 bg-surface-container shadow-lg transition-transform duration-200 motion-allowed:group-hover:-translate-y-0.5">
         {onClick ? (
           <button type="button" aria-label={openLabel} onClick={onClick} className="absolute inset-0 h-full w-full">
             {art}
@@ -72,13 +73,8 @@ export function ContinueWatchingCard({ item, context, progress, onClick, onPlay,
           art
         )}
 
-        {/* Bottom scrim — keeps the on-art title legible over bright stills. */}
-        <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-background/95 via-background/35 to-transparent" />
-
-        {/* Hover play overlay — visibility (not just opacity) gates it so hidden
-            controls never trap focus (same pattern as PosterCard). */}
+        <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-overlay-scrim to-transparent to-55%" />
         {onPlay && (
-          <div className="pointer-events-none invisible absolute inset-0 flex items-center justify-center bg-overlay-scrim/40 opacity-0 backdrop-blur-sm transition-fade-hide duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
             <button
               type="button"
               aria-label={playLabel}
@@ -86,28 +82,26 @@ export function ContinueWatchingCard({ item, context, progress, onClick, onPlay,
                 event.stopPropagation();
                 onPlay();
               }}
-              className="pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full bg-overlay-scrim/60 text-on-media shadow-lg backdrop-blur-md transition-all hover:bg-accent-sea-glass hover:text-on-primary"
+              className="absolute bottom-2 start-2 grid size-11 place-items-center rounded-full text-on-media transition-colors hover:bg-accent-sea-glass hover:text-on-primary"
             >
-              <Play className="h-6 w-6 fill-current" />
+              <span className="grid size-8 place-items-center rounded-full border border-on-media/50 bg-overlay-scrim/40">
+                <Play className="size-4 fill-current" />
+              </span>
             </button>
-          </div>
         )}
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 p-3">
-          {displayTitle && (
-            <p className="truncate text-sm font-semibold text-on-surface drop-shadow">{displayTitle}</p>
-          )}
-          {metaText && (
-            <p className="mt-0.5 text-label-md text-on-surface-variant drop-shadow">{metaText}</p>
-          )}
-        </div>
+        {!context && metaText && (
+          <p className="pointer-events-none absolute end-4 bottom-5 text-label-md font-medium text-on-media tabular-nums">{metaText}</p>
+        )}
 
         {hasProgress && (
-          <div className="absolute bottom-0 left-0 w-full">
+          <div className="absolute bottom-0 start-0 w-full">
             <Progress value={progress * 100} />
           </div>
         )}
       </div>
+      {displayTitle && <h3 className="mt-2 truncate text-body-lg font-semibold tracking-tight text-on-surface">{displayTitle}</h3>}
+      {context && <p className="truncate text-body-md text-on-surface-variant">{context}</p>}
     </div>
   );
 }

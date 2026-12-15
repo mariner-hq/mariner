@@ -1,10 +1,9 @@
 import { memo, useState, type ReactNode } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import {
   Accessibility,
   Activity,
   Bell,
-  ChevronDown,
   Compass,
   Info,
   LogOut,
@@ -17,6 +16,9 @@ import {
 } from "lucide-react";
 import { ActivityList } from "@/components/activity/ActivityList";
 import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
+import { isActive, type NavItem } from "@/components/shell/ShellNav";
+import { RECENT_SORT } from "@/lib/browse-model";
+import { browseSearchDefaults } from "@/lib/browse-search";
 import { Avatar } from "@/components/ui/Avatar";
 import { DropdownMenu, DropdownMenuItem } from "@/components/ui/DropdownMenu";
 import { Popover, usePopoverClose } from "@/components/ui/Popover";
@@ -45,6 +47,7 @@ export interface ShellTopBarProps {
   hasRail: boolean;
   railCollapsed: boolean;
   onToggleRail: () => void;
+  topNav?: readonly NavItem[];
 }
 
 /** "View all activity" row — closes the popover before navigating. */
@@ -68,7 +71,7 @@ function ActivityLink() {
  *  capsule's axis (a padded inline span would sit them on the text baseline). */
 function IconTrigger({ children }: { children: ReactNode }) {
   return (
-    <span className="relative flex h-10 w-10 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors chrome-hover-border chrome-hover hover:text-on-surface">
+    <span className="relative flex size-11 items-center justify-center rounded-full border border-transparent text-on-surface-variant transition-colors chrome-hover-border chrome-hover hover:text-on-surface">
       {children}
     </span>
   );
@@ -93,24 +96,27 @@ export const ShellTopBar = memo(function ShellTopBar({
   hasRail,
   railCollapsed,
   onToggleRail,
+  topNav,
 }: ShellTopBarProps) {
   // Search state is local so keystrokes only re-render this component.
   const [query, setQuery] = useState("");
+  const { pathname, search: locationSearch } = useLocation();
   // Unread count feeds the trigger's accessible name; the dot itself is aria-hidden.
   const unreadCount = activity.filter((entry) => entry.unread).length;
 
   return (
     <header
       className={
-        "shell-topbar chrome-border fixed right-0 top-0 z-50 flex items-center border-b chrome-scrim px-gutter-mobile backdrop-blur-xl transition-left duration-300 ease-out md:px-gutter-desktop"
+        "shell-topbar fixed end-0 top-0 z-50 flex items-center px-gutter-mobile backdrop-blur-xl transition-left duration-300 ease-out md:px-gutter-desktop"
       }
     >
       <Link
         to="/"
-        className={cn("flex shrink-0 items-center gap-2", hasRail ? "lg:hidden" : "lg:flex")}
+        aria-label={strings.brand.name}
+        className={cn("flex min-h-11 shrink-0 items-center gap-2", hasRail ? "lg:hidden" : "lg:flex")}
       >
-        <MarinerMark size={28} aria-hidden="true" />
-        <span className="text-headline-md font-headline-md font-bold text-accent-sea-glass">
+        <MarinerMark size={34} aria-hidden="true" />
+        <span className="hidden text-headline-md font-extrabold tracking-tight text-on-surface sm:inline">
           {strings.brand.name}
         </span>
       </Link>
@@ -132,14 +138,42 @@ export const ShellTopBar = memo(function ShellTopBar({
         </button>
       )}
 
+      {topNav && (
+        <nav aria-label={strings.shell.primaryNav} className="desktop-nav ms-[2vw] hidden min-w-0 flex-wrap items-center gap-x-[1.4vw] lg:flex">
+          {topNav.map(({ to, label }) => to === "/library" ? (
+            ["movie", "tv"].map((section) => (
+              <Link
+                key={section}
+                to="/library"
+                search={{ ...browseSearchDefaults(RECENT_SORT), library: "", section }}
+                aria-current={pathname === "/library" && locationSearch.section === section ? "page" : undefined}
+                data-selected={pathname === "/library" && locationSearch.section === section || undefined}
+              >
+                {section === "movie" ? strings.libraryTypes.movie : strings.libraryTypes.tv}
+              </Link>
+            ))
+          ) : (
+            <Link
+              key={to}
+              to={to}
+              activeOptions={{ exact: to === "/" }}
+              aria-current={isActive(pathname, to) ? "page" : undefined}
+              data-selected={isActive(pathname, to) || undefined}
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
+      )}
+
       {/* Search grows to fill the space between the left chrome and the account cluster. */}
-      <div className="flex min-w-0 flex-1 justify-center px-2 md:px-4">
+      <div className={cn("flex min-w-0 flex-1 justify-center", !topNav && "px-2 md:px-4")}>
         <form
           onSubmit={(event) => {
             event.preventDefault();
             onSearch(query);
           }}
-          className="topbar-search group relative hidden w-full sm:block"
+          className={cn("topbar-search group relative hidden w-full", !topNav && "sm:block")}
           role="search"
         >
           {/* z-10 is load-bearing: the input's backdrop-blur and the button's transform
@@ -147,7 +181,7 @@ export const ShellTopBar = memo(function ShellTopBar({
           <button
             type="submit"
             aria-label={strings.shell.searchLabel}
-            className="absolute left-0 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-on-surface-variant transition-colors duration-200 hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-sea-glass group-focus-within:text-accent-sea-glass"
+            className="absolute start-0 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-on-surface-variant transition-colors duration-200 hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-sea-glass group-focus-within:text-accent-sea-glass"
           >
             <Search className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -157,21 +191,20 @@ export const ShellTopBar = memo(function ShellTopBar({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={strings.shell.searchPlaceholder}
             aria-label={strings.shell.searchLabel}
-            className="h-10 w-full rounded-full border pl-10 pr-4 text-sm text-on-surface backdrop-blur-md transition-all duration-200 placeholder:text-on-surface-variant chrome-border chrome-surface chrome-hover-border focus:border-accent-sea-glass/70 focus:outline-none focus:ring-2 focus:ring-accent-sea-glass/30"
+            className="h-10 w-full rounded-full border ps-10 pe-4 text-sm text-on-surface backdrop-blur-md transition-all duration-200 placeholder:text-on-surface-variant chrome-border chrome-surface chrome-hover-border focus:border-accent-sea-glass/70 focus:outline-none focus:ring-2 focus:ring-accent-sea-glass/30"
           />
         </form>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5 md:gap-2.5">
-        <button
-          type="button"
-          onClick={onReplayTour}
-          aria-label={strings.shell.nav.help}
-          title={strings.shell.nav.help}
-          className="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors chrome-hover hover:text-on-surface"
+      <div className="flex shrink-0 items-center gap-1.5 lg:gap-0 xl:gap-2.5">
+        <Link
+          to="/search"
+          search={{ q: "", filter: "all" }}
+          aria-label={strings.shell.searchLabel}
+          className={cn("flex size-11 items-center justify-center rounded-full text-on-surface-variant chrome-hover", !topNav && "sm:hidden")}
         >
-          <Compass className="h-5 w-5" aria-hidden="true" />
-        </button>
+          <Search className="size-5" aria-hidden="true" />
+        </Link>
         <Popover
           label={unreadCount > 0 ? strings.activity.unreadCount(unreadCount) : strings.activity.title}
           contentClassName="w-80"
@@ -179,7 +212,7 @@ export const ShellTopBar = memo(function ShellTopBar({
             <IconTrigger>
               <Bell className="h-5 w-5" />
               {activity.some((entry) => entry.unread) && (
-                <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-accent-sea-glass" aria-hidden="true" />
+                <span className="absolute end-2 top-2 h-2.5 w-2.5 rounded-full bg-accent-sea-glass" aria-hidden="true" />
               )}
             </IconTrigger>
           }
@@ -211,18 +244,19 @@ export const ShellTopBar = memo(function ShellTopBar({
           label={strings.shell.profile.menuLabel}
           trigger={
             // The wrapper button owns the accessible name; the capsule is presentational.
-            <span className="flex h-10 items-center gap-2 rounded-full border py-1 pl-1 pr-2.5 text-on-surface backdrop-blur-md transition-colors chrome-border chrome-surface chrome-hover-border chrome-hover md:pr-3.5">
-              <Avatar name={displayName} src={avatarUrl} size="sm" className="h-7 w-7 rounded-full border-0 md:h-8 md:w-8" />
-              <span className="hidden max-w-36 truncate text-sm font-medium md:block">{displayName}</span>
-              <ChevronDown className="hidden h-4 w-4 text-on-surface-variant md:block" aria-hidden="true" />
+            <span className="flex size-11 items-center justify-center rounded-full text-on-surface transition-colors chrome-hover">
+              <Avatar name={displayName} src={avatarUrl} size="sm" className="size-9 rounded-full border-0" />
             </span>
           }
         >
-          <div className="px-3 py-2">
-            <p className="text-sm font-medium text-on-surface">{displayName}</p>
-            <p className="text-xs text-on-surface-variant">{strings.shell.atUsername(username)}</p>
+          <div className="flex w-64 max-w-full items-center gap-3 px-3 py-4">
+            <Avatar name={displayName} src={avatarUrl} size="sm" className="size-11 shrink-0 rounded-full" />
+            <div className="min-w-0">
+              <p dir="auto" className="truncate font-semibold text-on-surface">{displayName}</p>
+              <bdi dir="ltr" className="block truncate text-sm text-on-surface-variant">{strings.shell.atUsername(username)}</bdi>
+            </div>
           </div>
-          <div className="mx-2 h-px bg-outline-variant/30" />
+          <div className="mx-2 mb-2 h-px bg-outline-variant/30" />
           <DropdownMenuItem onSelect={onOpenProfile}>
             <User className="h-4 w-4" />
             {strings.shell.profile.openProfile}
@@ -231,13 +265,18 @@ export const ShellTopBar = memo(function ShellTopBar({
             <Info className="h-4 w-4" />
             {strings.about.title}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={onSignOut} destructive>
-            <LogOut className="h-4 w-4" />
-            {strings.shell.profile.signOut}
+          <DropdownMenuItem onSelect={onReplayTour}>
+            <Compass className="size-4" aria-hidden="true" />
+            {strings.shell.nav.help}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={onToggleEasyReading} checked={easyReading}>
             {easyReading ? <Maximize2 className="h-4 w-4" /> : <Accessibility className="h-4 w-4" />}
             {strings.errorPages.easyReading}
+          </DropdownMenuItem>
+          <div className="mx-2 my-2 h-px bg-outline-variant/30" />
+          <DropdownMenuItem onSelect={onSignOut} destructive>
+            <LogOut className="h-4 w-4" />
+            {strings.shell.profile.signOut}
           </DropdownMenuItem>
         </DropdownMenu>
       </div>

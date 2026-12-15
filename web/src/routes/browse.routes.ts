@@ -12,7 +12,7 @@ import { GenrePage } from "@/pages/browse/GenrePage";
 import { HomePage } from "@/pages/shell/HomePage";
 import { shellRoute } from "./layout.routes";
 import { isMediaFilter, isViewMode, type MediaFilter } from "@/lib/constants";
-import { browseSearchDefaults, validateBrowseSearch } from "@/lib/browse-search";
+import { browseSearchDefaults, validateBrowseSearch, validateLibrarySearch } from "@/lib/browse-search";
 import { RECENT_SORT, DEFAULT_SORT } from "@/lib/browse-model";
 import { PEOPLE_DEFAULT_SORT } from "@/lib/people-sort";
 
@@ -25,12 +25,7 @@ export const homeRoute = createRoute({
 export const libraryRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/library",
-  validateSearch: (search: Record<string, unknown>) => ({
-    // Empty default = "the first library" — the page resolves libraries[0], never
-    // a fixture id baked into the router that could point at a deleted library.
-    library: typeof search.library === "string" ? search.library : "",
-    ...validateBrowseSearch(search, RECENT_SORT),
-  }),
+  validateSearch: validateLibrarySearch,
   // Only the state in use reaches the URL: the first filter click must not
   // materialize `library=&sort=added_desc&view=grid` alongside it.
   search: { middlewares: [stripSearchParams({ ...browseSearchDefaults(RECENT_SORT), library: "" })] },

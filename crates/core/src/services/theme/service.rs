@@ -19,8 +19,7 @@ use tracing::warn;
 fn persona_preset(kind: Option<ProfileKind>) -> Option<&'static str> {
     match kind {
         Some(ProfileKind::Kid) => Some("kid"),
-        Some(ProfileKind::Grandparent) => Some("grandparent"),
-        Some(ProfileKind::Standard) | None => None,
+        Some(ProfileKind::Grandparent | ProfileKind::Standard) | None => None,
     }
 }
 
@@ -39,8 +38,8 @@ struct BootScriptKey {
     generation: u64,
 }
 
-/// Persona slots: standard (also anonymous), kid, grandparent.
-const KIND_SLOTS: usize = 3;
+/// Two distinct policies: standard (including anonymous and grandparent), kid.
+const KIND_SLOTS: usize = 2;
 
 /// Bounded cache: every package x persona variant. The engine flag is in the key
 /// defensively; a kill-switch toggle invalidates, so normally one state per generation.
@@ -317,6 +316,7 @@ impl ThemeService {
         // per-cache-miss variant and leaves the shared resolution untouched.
         if matches!(kind, Some(ProfileKind::Kid)) && theme.capabilities.show_rating_text {
             let mut adjusted = (*theme).clone();
+            adjusted.layout.nav_set = super::NavSet::Kid;
             adjusted.capabilities.show_rating_text = false;
             return Arc::new(adjusted);
         }

@@ -42,14 +42,7 @@ function resolveInternal(
     name: theme.name,
     description: theme.description ?? parent?.description ?? null,
     tokens: { ...(parent?.tokens ?? {}), ...theme.tokens },
-    layout: { ...DEFAULT_LAYOUT, ...(parent?.layout ?? {}), ...(theme.layout ?? {}) },
-    capabilities: {
-      ...DEFAULT_CAPABILITIES,
-      ...(parent?.capabilities ?? {}),
-      ...(theme.capabilities ?? {}),
-    },
-    // Raw CSS is validated and scoped server-side; never inject a preview's
-    // unsanitized layer. The server's boot payload carries the sanitized copy.
-    css: undefined,
+    layout: { ...DEFAULT_LAYOUT },
+    capabilities: { ...DEFAULT_CAPABILITIES },
   };
 }

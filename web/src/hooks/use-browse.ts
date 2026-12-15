@@ -4,6 +4,7 @@
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { browseKeys } from "@/lib/query-keys";
+import { surfaces } from "@/lib/surfaces";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import type { LibraryItemResponse } from "@/lib/library-item";
 import type { components } from "@/types/api";
@@ -19,9 +20,14 @@ function browseRequest(
   filters: FilterParams,
   offset: number,
 ) {
+  // Mixed listings must exclude hidden kinds before pagination so counts
+  // and page boundaries agree with the visible cards.
+  const mixed = scope.kind !== "library" && scope.kind !== "all";
+  const excluded = new Set(filters.kind_not_in?.split(","));
+  if (mixed && !surfaces.music) excluded.add("music");
   return {
     scope,
-    filter: toFilterNode(filters),
+    filter: toFilterNode(excluded.size ? { ...filters, kind_not_in: [...excluded].join(",") } : filters),
     sorts: parseSortList(sort).map(sortToken),
     offset,
     limit: BROWSE_PAGE_SIZE,

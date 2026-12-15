@@ -138,7 +138,7 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
             </label>
             <div className="relative">
               <FolderOpen
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-on-surface-variant"
+                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-on-surface-variant"
                 aria-hidden="true"
               />
               <input
@@ -148,7 +148,7 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
                 placeholder={strings.admin.libraries.pathPlaceholder}
                 required
                 disabled={pathLocked}
-                className={cn(adminInputClasses, "pl-10", pathLocked && "cursor-not-allowed opacity-60")}
+                className={cn(adminInputClasses, "ps-10", pathLocked && "cursor-not-allowed opacity-60")}
               />
             </div>
             {pathLocked && <p className="text-label-md text-on-surface-variant">{strings.admin.libraries.pathLockedNote}</p>}
@@ -187,7 +187,7 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
                         <button
                           type="button"
                           onClick={() => setPath(detected.path)}
-                          className="flex w-full items-center gap-2 rounded-lg border border-outline-variant/30 bg-surface-container px-3 py-2 text-left text-sm text-on-surface transition-colors hover:border-accent-sea-glass"
+                          className="flex w-full items-center gap-2 rounded-lg border border-outline-variant/30 bg-surface-container px-3 py-2 text-start text-sm text-on-surface transition-colors hover:border-outline-variant"
                         >
                           <HardDrive className="h-4 w-4 shrink-0 text-on-surface-variant" aria-hidden="true" />
                           <span className="min-w-0 flex-1 truncate">{detected.path}</span>

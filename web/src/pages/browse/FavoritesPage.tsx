@@ -57,9 +57,10 @@ export function FavoritesPage() {
     );
   }
 
-  if (items.length === 0 && !hasFilters(filters)) {
+  if (!isError && !contentLoading && items.length === 0 && !hasFilters(filters)) {
     return (
       <EmptyState
+        pageTitle={strings.favorites.title}
         title={strings.favorites.emptyTitle}
         body={strings.favorites.emptyBody}
         action={
@@ -77,7 +78,7 @@ export function FavoritesPage() {
       <BrowseToolbar
         heading={
           <div>
-            <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">
+            <h1 className="browse-title text-on-surface">
               {strings.favorites.title}
             </h1>
             <p className="mt-2 text-numeral-data text-on-surface-variant">

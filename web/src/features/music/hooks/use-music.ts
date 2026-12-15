@@ -1,0 +1,55 @@
+import { useQuery } from "@tanstack/react-query";
+import { useQueryCacheData } from "@/hooks/use-query-cache";
+import { usePaginatedQuery } from "@/hooks/use-paginated-query";
+import { assertOk } from "@/lib/api";
+import { client } from "@/lib/client";
+import { homeKeys, musicKeys } from "@/lib/query-keys";
+import type { components } from "@/types/api";
+
+const TRACKS_PER_PAGE = 40;
+
+/** Album summaries lack art. Reuse an existing Home cache without fetching it on deep links. */
+export function useCachedAlbumCovers() {
+  const feed = useQueryCacheData<components["schemas"]["HomeResponse"]>(homeKeys.feed);
+  const covers = new Map<string, string>();
+  for (const row of feed?.recently_added ?? []) {
+    if (row.library.type !== "music") continue;
+    for (const entry of row.recently_added) {
+      if (entry.kind === "music" && entry.item.album_id && entry.item.poster_url) {
+        covers.set(entry.item.album_id, entry.item.poster_url);
+      }
+    }
+  }
+  return covers;
+}
+
+export function useMusicArtists() {
+  return useQuery({
+    queryKey: musicKeys.artists,
+    queryFn: async ({ signal }) => assertOk(await client.music.artists.get({ signal })),
+  });
+}
+
+export function useMusicArtist(id: string) {
+  return useQuery({
+    queryKey: musicKeys.artist(id),
+    queryFn: async ({ signal }) => assertOk(await client.music.artists.getById.get(id, { signal })),
+  });
+}
+
+export function useMusicAlbum(id: string) {
+  return useQuery({
+    queryKey: musicKeys.album(id),
+    enabled: Boolean(id),
+    queryFn: async ({ signal }) => assertOk(await client.music.albums.getById.get(id, { signal })),
+  });
+}
+
+export function useAlbumTracks(id: string) {
+  return usePaginatedQuery<components["schemas"]["ItemResponse"]>({
+    queryKey: musicKeys.tracks(id),
+    enabled: Boolean(id),
+    pageSize: TRACKS_PER_PAGE,
+    queryFn: async (offset) => assertOk(await client.music.albums.items.get(id, { limit: TRACKS_PER_PAGE, offset })),
+  });
+}

@@ -71,7 +71,7 @@ function ArtPickerSection({
               fallback={<MissingArtwork className="h-full w-full" />}
             />
             {variant.selected && (
-              <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-accent-sea-glass text-on-primary shadow">
+              <span className="absolute end-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-accent-sea-glass text-on-primary shadow">
                 <Check className="h-3 w-3" aria-hidden="true" />
               </span>
             )}
@@ -112,7 +112,7 @@ export function ArtPickerDialog({ itemId, open, onClose, itemTitle }: ArtPickerD
           {strings.error.generic}
         </p>
       ) : (
-        <div className="max-h-[65vh] space-y-6 overflow-y-auto pr-1">
+        <div className="max-h-[65vh] space-y-6 overflow-y-auto pe-1">
           <ArtPickerSection
             title={strings.detail.artPickerPosters}
             variants={posters}

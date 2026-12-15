@@ -11,7 +11,7 @@ pub fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
             contract().limits.manifest_bytes
         )));
     }
-    let mut manifest: ThemeManifest =
+    let manifest: ThemeManifest =
         serde_json::from_str(raw).map_err(|err| ThemeError::Invalid(err.to_string()))?;
     if manifest.schema != contract().schema {
         return Err(ThemeError::UnsupportedSchema {
@@ -60,24 +60,16 @@ pub fn parse_manifest(raw: &str) -> Result<ThemeManifest, ThemeError> {
                 contract().limits.token_key_bytes
             )));
         }
-        if contract()
-            .layout_owned_tokens
-            .iter()
-            .any(|owned| owned == key)
-            || key.starts_with("shell-")
-        {
-            return Err(ThemeError::Invalid(format!(
-                "token `{key}` is layout-owned; use the layout role"
-            )));
+        if !contract().palette_tokens.contains(key) {
+            return Err(ThemeError::Invalid(format!("not a palette token: {key}")));
         }
-        if !is_safe_token_value(value) {
+        if !is_safe_token_value(value)
+            || (key == "color-scheme" && !matches!(value.as_str(), "light" | "dark"))
+        {
             return Err(ThemeError::Invalid(format!(
                 "token `{key}` contains an unsupported value"
             )));
         }
-    }
-    if let Some(css) = manifest.css.as_deref() {
-        manifest.css = Some(sanitize_css(css, &manifest.id)?);
     }
     Ok(manifest)
 }
@@ -121,202 +113,4 @@ fn is_safe_token_value(value: &str) -> bool {
         .forbidden_value_parts
         .iter()
         .any(|part| lower.contains(part))
-}
-
-/// Paint/type properties the admin power-CSS layer may set. Layout, content,
-/// animation, and URL-bearing properties are deliberately excluded.
-const SAFE_CSS_PROPERTIES: [&str; 24] = [
-    "color",
-    "background",
-    "background-color",
-    "background-image",
-    "border",
-    "border-color",
-    "border-width",
-    "border-style",
-    "border-radius",
-    "box-shadow",
-    "text-shadow",
-    "font",
-    "font-family",
-    "font-size",
-    "font-weight",
-    "font-style",
-    "line-height",
-    "letter-spacing",
-    "text-transform",
-    "text-decoration",
-    "opacity",
-    "filter",
-    "backdrop-filter",
-    "accent-color",
-];
-
-/// The layer has no at-rules, no external references, no escapes, and only
-/// paint/type properties; every selector is prefixed with
-/// `html[data-theme="<id>"]` so a package cannot style the login page or
-/// another theme's markup.
-pub fn sanitize_css(css: &str, id: &str) -> Result<String, ThemeError> {
-    if css.len() > contract().limits.css_bytes {
-        return Err(ThemeError::Invalid(format!(
-            "css must be at most {} bytes",
-            contract().limits.css_bytes
-        )));
-    }
-    let source = strip_css_comments(css)?;
-    let lower = source.to_ascii_lowercase();
-    for part in [
-        "@",
-        "url(",
-        "expression(",
-        "javascript:",
-        "behavior:",
-        "-moz-binding",
-        "image-set(",
-        "//",
-        "\\",
-        "<",
-        ">",
-    ] {
-        if lower.contains(part) {
-            return Err(ThemeError::Invalid(format!(
-                "css contains a forbidden construct: {part}"
-            )));
-        }
-    }
-
-    let mut out = String::new();
-    let mut rest = source.as_str();
-    loop {
-        rest = rest.trim_start();
-        if rest.is_empty() {
-            break;
-        }
-        let open = rest
-            .find('{')
-            .ok_or_else(|| ThemeError::Invalid("css rule is missing `{`".to_owned()))?;
-        let selector = rest[..open].trim();
-        if selector.is_empty() || selector.contains(['}', ';']) {
-            return Err(ThemeError::Invalid("css selector is empty".to_owned()));
-        }
-        let close = rest[open + 1..]
-            .find('}')
-            .ok_or_else(|| ThemeError::Invalid("css rule is missing `}`".to_owned()))?
-            + open
-            + 1;
-        let body = &rest[open + 1..close];
-        if body.contains('{') {
-            return Err(ThemeError::Invalid(
-                "nested css rules are not supported".to_owned(),
-            ));
-        }
-
-        let mut declarations = String::new();
-        for declaration in body.split(';') {
-            let declaration = declaration.trim();
-            if declaration.is_empty() {
-                continue;
-            }
-            let (property, value) = declaration.split_once(':').ok_or_else(|| {
-                ThemeError::Invalid(format!("css declaration has no value: {declaration}"))
-            })?;
-            let property = property.trim().to_ascii_lowercase();
-            let value = value.trim();
-            let allowed =
-                property.starts_with("--") || SAFE_CSS_PROPERTIES.contains(&property.as_str());
-            if !allowed {
-                return Err(ThemeError::Invalid(format!(
-                    "css property is not allowed: {property}"
-                )));
-            }
-            if value.is_empty() || value.contains(['{', '}', ';', '<', '>', '\\']) {
-                return Err(ThemeError::Invalid(format!(
-                    "css value is not allowed: {property}"
-                )));
-            }
-            declarations.push_str(&format!("{property}:{value};"));
-        }
-        if declarations.is_empty() {
-            return Err(ThemeError::Invalid(
-                "css rule has no declarations".to_owned(),
-            ));
-        }
-
-        let mut scoped = Vec::new();
-        for part in selector.split(',') {
-            scoped.push(scope_selector(part.trim(), id)?);
-        }
-        out.push_str(&scoped.join(","));
-        out.push('{');
-        out.push_str(&declarations);
-        out.push('}');
-        rest = &rest[close + 1..];
-    }
-    if out.len() > contract().limits.css_bytes {
-        return Err(ThemeError::Invalid(
-            "scoped css exceeds the size limit".to_owned(),
-        ));
-    }
-    Ok(out)
-}
-
-fn scope_selector(selector: &str, id: &str) -> Result<String, ThemeError> {
-    if selector.is_empty() {
-        return Err(ThemeError::Invalid("css selector is empty".to_owned()));
-    }
-    let allowed = selector.chars().all(|c| {
-        c.is_alphanumeric()
-            || matches!(
-                c,
-                ' ' | '\t'
-                    | '\n'
-                    | '-'
-                    | '_'
-                    | '.'
-                    | '#'
-                    | ':'
-                    | '['
-                    | ']'
-                    | '='
-                    | '"'
-                    | '\''
-                    | '*'
-                    | '>'
-                    | '+'
-                    | '~'
-                    | '('
-                    | ')'
-                    | '%'
-            )
-    });
-    if !allowed {
-        return Err(ThemeError::Invalid(format!(
-            "css selector is not allowed: {selector}"
-        )));
-    }
-    let scope = format!("html[data-theme=\"{id}\"]");
-    if selector.starts_with(&scope) {
-        return Ok(selector.to_owned());
-    }
-    if selector == "html" || selector == ":root" {
-        Ok(scope)
-    } else {
-        Ok(format!("{scope} {selector}"))
-    }
-}
-
-fn strip_css_comments(css: &str) -> Result<String, ThemeError> {
-    let mut out = String::with_capacity(css.len());
-    let mut rest = css;
-    while let Some(start) = rest.find("/*") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let end = after
-            .find("*/")
-            .ok_or_else(|| ThemeError::Invalid("unterminated css comment".to_owned()))?;
-        out.push(' ');
-        rest = &after[end + 2..];
-    }
-    out.push_str(rest);
-    Ok(out)
 }

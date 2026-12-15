@@ -57,11 +57,11 @@ export function PeopleListPage() {
   const contentLoading = gridIsLoading(people.length, { isLoading, isFetching, total });
 
   return (
-    <div className="pb-8 px-4 pt-6 md:px-6">
+    <div className="py-4">
       <BrowseToolbar
         heading={
           <div>
-            <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">
+            <h1 className="browse-title text-on-surface">
               {strings.peopleList.title}
             </h1>
             <p className="mt-2 text-numeral-data text-on-surface-variant">
@@ -116,13 +116,13 @@ export function PeopleListPage() {
           }
         />
       ) : view === "list" ? (
-        <ul className="divide-y divide-outline-variant/20">
+        <ul className="browse-list">
           {people.map((person) => (
             <li key={person.id}>
               <button
                 type="button"
                 onClick={() => openPerson(person.id)}
-                className="flex w-full items-center gap-4 rounded-lg px-2 py-3 text-left transition-colors hover:bg-surface-container"
+                className="flex w-full items-center gap-4 rounded-lg px-2 py-3 text-start transition-colors hover:bg-surface-container"
               >
                 <Avatar name={person.name} src={person.headshot_url} size="md" />
                 <div className="min-w-0 flex-1">

@@ -12755,13 +12755,6 @@
           }
         }
       },
-      "CardShape": {
-        "type": "string",
-        "enum": [
-          "poster",
-          "landscape"
-        ]
-      },
       "CastSummary": {
         "type": "object",
         "description": "Lightweight cast reference for embedding in item responses.",
@@ -12854,13 +12847,6 @@
           }
         }
       },
-      "ChromeMode": {
-        "type": "string",
-        "enum": [
-          "glass",
-          "flat"
-        ]
-      },
       "ClearOverrideRequest": {
         "type": "object",
         "description": "Request body for clearing a manual override (DELETE).",
@@ -12946,13 +12932,6 @@
             ]
           }
         }
-      },
-      "ContentWidth": {
-        "type": "string",
-        "enum": [
-          "wide",
-          "boxed"
-        ]
       },
       "ControlAction": {
         "oneOf": [
@@ -13190,14 +13169,6 @@
             "type": "string"
           }
         }
-      },
-      "Density": {
-        "type": "string",
-        "enum": [
-          "compact",
-          "comfortable",
-          "spacious"
-        ]
       },
       "DetectedFolderResponse": {
         "type": "object",
@@ -14012,13 +13983,6 @@
           }
         }
       },
-      "FocusMode": {
-        "type": "string",
-        "enum": [
-          "subtle",
-          "bold"
-        ]
-      },
       "GenerateTrickplayRequest": {
         "type": "object",
         "description": "Body for the manual trickplay generation trigger (admin action).",
@@ -14254,14 +14218,6 @@
             "description": "Always \"ok\" when the server is healthy."
           }
         }
-      },
-      "HeroMode": {
-        "type": "string",
-        "enum": [
-          "cinema",
-          "simple",
-          "none"
-        ]
       },
       "HlsSessionResponse": {
         "type": "object",
@@ -15971,31 +15927,6 @@
             "format": "int64"
           }
         }
-      },
-      "MotionMode": {
-        "type": "string",
-        "enum": [
-          "full",
-          "reduced"
-        ]
-      },
-      "NavRole": {
-        "type": "string",
-        "description": "The closed layout vocabulary: an invalid token is a parse error rather than a\nruntime string check.",
-        "enum": [
-          "rail",
-          "top",
-          "tiles",
-          "bottom"
-        ]
-      },
-      "NavSet": {
-        "type": "string",
-        "enum": [
-          "full",
-          "simple",
-          "kid"
-        ]
       },
       "NeedsReviewPageResponse": {
         "type": "object",
@@ -18587,13 +18518,6 @@
           }
         }
       },
-      "TargetSize": {
-        "type": "string",
-        "enum": [
-          "standard",
-          "large"
-        ]
-      },
       "TechnicalInfoResponse": {
         "type": "object",
         "description": "An item's probed data and last probe verdict. `summary` is present only for\nan `ok` verdict; a pending or failed probe has no trustworthy summary.",
@@ -18748,19 +18672,6 @@
           }
         }
       },
-      "ThemeCapabilitiesPatch": {
-        "type": "object",
-        "description": "A partial capability set; missing values inherit from the parent package.",
-        "properties": {
-          "showRatingText": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
       "ThemeEngineResponse": {
         "type": "object",
         "description": "The admin kill switch state.",
@@ -18774,149 +18685,14 @@
           }
         }
       },
-      "ThemeLayoutPatch": {
-        "type": "object",
-        "description": "A partial layout, exactly as a package authors it. Missing roles inherit from\nthe parent package or the defaults.",
-        "properties": {
-          "cards": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/CardShape"
-              }
-            ]
-          },
-          "chrome": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ChromeMode"
-              }
-            ]
-          },
-          "content": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ContentWidth"
-              }
-            ]
-          },
-          "density": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Density"
-              }
-            ]
-          },
-          "focus": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/FocusMode"
-              }
-            ]
-          },
-          "hero": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/HeroMode"
-              }
-            ]
-          },
-          "motion": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/MotionMode"
-              }
-            ]
-          },
-          "nav": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/NavRole"
-              }
-            ]
-          },
-          "navSet": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/NavSet"
-              }
-            ]
-          },
-          "targets": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/TargetSize"
-              }
-            ]
-          },
-          "typeScale": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/TypeScale"
-              }
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
       "ThemeManifest": {
         "type": "object",
-        "description": "A raw theme package as authored on disk. `layout` and `capabilities` are\noptional so a package can inherit them through `extends`.",
         "required": [
           "schema",
           "id",
           "name"
         ],
         "properties": {
-          "capabilities": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ThemeCapabilitiesPatch"
-              }
-            ]
-          },
-          "css": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Optional admin-only, sanitized power-CSS layer (scoped to the package)."
-          },
           "description": {
             "type": [
               "string",
@@ -18931,16 +18707,6 @@
           },
           "id": {
             "type": "string"
-          },
-          "layout": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ThemeLayoutPatch"
-              }
-            ]
           },
           "name": {
             "type": "string"
@@ -19254,13 +19020,6 @@
             "$ref": "#/components/schemas/SeasonResponse"
           }
         }
-      },
-      "TypeScale": {
-        "type": "string",
-        "enum": [
-          "standard",
-          "large"
-        ]
       },
       "UndoDuplicateResolutionRequest": {
         "type": "object",

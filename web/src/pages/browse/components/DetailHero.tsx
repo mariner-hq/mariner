@@ -20,7 +20,7 @@ export function DetailHero({
   actions,
 }: {
   posterUrl: string | null | undefined;
-  /** Landscape wash behind the hero — falls back to the poster when absent. */
+  /** Landscape hero, with a separate portrait layout when absent. */
   backdropUrl?: string | null;
   title: string;
   tagline?: string | null;
@@ -31,48 +31,46 @@ export function DetailHero({
   chips?: ReactNode;
   actions?: ReactNode;
 }) {
-  // The background layer wants landscape art; the poster stays the universal
-  // fallback so art-less items keep the current look.
-  const wash = backdropUrl ?? posterUrl;
   return (
-    <>
-      <div className="relative -mx-gutter-mobile h-72 overflow-hidden md:-mx-gutter-desktop md:h-96">
-        <ArtImage
-          src={wash}
-          alt=""
-          loading="eager"
-          fallback={<MissingArtwork className="h-full w-full" />}
-          className="h-full w-full object-fill opacity-40"
-        />
-        <div className="absolute inset-0 bg-linear-to-t from-background via-background/40 to-transparent" />
-      </div>
-
-      <div className="relative z-10 -mt-24 flex flex-col gap-6 md:-mt-28 md:flex-row md:items-end">
+    <div data-art={Boolean(backdropUrl) || undefined} className="detail-stage relative isolate mt-6 overflow-hidden rounded-2xl bg-surface-container">
+      {backdropUrl && (
+        <div className="absolute inset-0 -z-10" aria-hidden="true">
+          <ArtImage
+            src={backdropUrl}
+            alt=""
+            loading="eager"
+            className="size-full object-cover object-[65%_center]"
+            fallback={<div className="size-full bg-overlay-scrim" />}
+          />
+          <div className="detail-shade absolute inset-0" />
+        </div>
+      )}
+      <div className="detail-composition flex flex-col gap-4 p-5 md:flex-row md:items-end md:gap-8 md:p-10">
         <ArtImage
           src={posterUrl}
-          alt={title}
+          alt=""
           loading="eager"
-          fallback={<MissingArtwork className="h-56 w-40 rounded-xl md:h-64 md:w-44" />}
-          className="h-56 w-40 shrink-0 self-start rounded-xl border border-outline-variant/40 bg-surface-container object-cover shadow-2xl md:h-64 md:w-44"
+          fallback={<MissingArtwork className="detail-poster aspect-2/3 w-24 shrink-0 rounded-lg md:w-40" />}
+          className="detail-poster aspect-2/3 w-24 shrink-0 rounded-lg border border-outline-variant/40 bg-surface-container object-cover shadow-lg md:w-40"
         />
-        <div className="min-w-0 flex-1">
+        <div className="detail-copy min-w-0 flex-1 md:max-w-full xl:max-w-[80%]">
           {backLink && <div className="mb-1">{backLink}</div>}
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{title}</h1>
+            <h1 className="min-w-0 wrap-break-word text-headline-lg font-headline-lg tracking-tight text-on-surface md:text-display-hero md:font-display-hero">{title}</h1>
             {badge}
           </div>
           {tagline && (
             <p className="mt-1 max-w-prose text-body-lg italic text-on-surface-variant">{tagline}</p>
           )}
-          {meta && <p className="mt-2 text-numeral-data text-on-surface-variant">{meta}</p>}
-          {chips && <div className="mt-3 flex flex-wrap items-center gap-2">{chips}</div>}
+          {meta && <p className="mt-3 text-body-lg font-medium text-on-surface-variant tabular-nums">{meta}</p>}
+          {chips && <div className="detail-badges mt-4 flex flex-wrap items-center gap-2">{chips}</div>}
           {overview && (
             <p className="mt-3 max-w-prose text-body-lg leading-relaxed text-on-surface-variant">{overview}</p>
           )}
-          {actions && <div className="mt-5 flex flex-wrap items-center gap-3">{actions}</div>}
+          {actions && <div className="detail-actions mt-6 flex flex-wrap items-center gap-3">{actions}</div>}
         </div>
       </div>
-    </>
+    </div>
   );
 }
 

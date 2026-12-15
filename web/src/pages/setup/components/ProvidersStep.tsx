@@ -65,7 +65,7 @@ export function ProvidersStep({
         <p className="mt-2 text-body-md text-on-surface-variant">{copy.body}</p>
       </div>
 
-      <div className="max-h-[60vh] space-y-5 overflow-y-auto pr-1">
+      <div className="max-h-[60vh] space-y-5 overflow-y-auto pe-1">
         <section aria-label={copy.groups.moviesTv} className="space-y-3">
           <h2 className="text-label-md font-label-md uppercase tracking-wider text-on-surface-variant">
             {copy.groups.moviesTv}

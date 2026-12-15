@@ -70,7 +70,7 @@ export function PersonLink({
       aria-label={strings.detail.openPerson(capitalizeName(person.name))}
       // `person_id` is the people-table id (`id` is the credit-row id).
       onClick={() => void navigate({ to: "/person/$id", params: { id: person.person_id }, search: DEFAULT_BROWSE_SEARCH })}
-      className={cn("text-left transition-colors hover:text-accent-sea-glass", className)}
+      className={cn("text-start transition-colors hover:text-accent-sea-glass", className)}
     >
       {children}
     </button>
@@ -88,7 +88,7 @@ export function CreditRow({ person, role }: { person: CastSummary | CrewSummary;
           name={name}
           src={person.headshot_url}
           size="xl"
-          className="transition-transform duration-200 group-hover:scale-105"
+          className="transition-transform duration-200 motion-allowed:group-hover:scale-105"
         />
         <div className="min-w-0">
           <p className="truncate text-body-lg font-medium text-on-surface transition-colors group-hover:text-accent-sea-glass">

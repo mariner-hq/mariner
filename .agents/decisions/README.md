@@ -95,7 +95,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-085](085-guest-share-scopes-and-token-bound-hls.md) | Guest share scopes and token-bound HLS sessions | backend | accepted | `share.rs` |
 | [ADR-086](086-share-invite-qr-uses-a-client-side-encoder.md) | The share invite QR uses a client-side encoder | frontend | accepted | `ShareQr.test.tsx` |
 | [ADR-088](088-on-demand-jobs-are-a-persisted-queue.md) | On-demand work is a persisted queue; scheduled tasks are recurrence only | backend | accepted | `tests.rs` |
-| [ADR-089](089-themes-are-declarative-packages.md) | Themes are declarative token-and-layout packages | frontend | accepted | `adr-089.sh`, `theme-package.test.ts` |
+| [ADR-089](089-themes-are-declarative-packages.md) | Themes are declarative colour palettes | frontend | accepted | `adr-089.sh`, `theme-package.test.ts` |
 | [ADR-103](103-write-actor-lanes-are-bounded.md) | Write-actor lanes are bounded and producers await | backend | accepted | `tests.rs` |
 | [ADR-104](104-supply-chain-controls-on-release-artifacts.md) | Supply-chain controls on release artifacts | release | accepted | `adr-104.sh` |
 | [ADR-105](105-library-roots-are-read-only-by-default.md) | Library roots are read-only by default | backend | accepted | `adr-105.sh` |

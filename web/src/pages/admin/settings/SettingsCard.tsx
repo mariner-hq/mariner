@@ -221,8 +221,8 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
 
   return (
     <section aria-label={title} className="flex flex-col rounded-xl border border-outline-variant/30 bg-surface-container">
-      <header className="flex items-center gap-3 border-b border-outline-variant/30 px-5 py-4">
-        <Icon className="h-5 w-5 shrink-0 text-accent-sea-glass" aria-hidden="true" />
+      <header className="flex items-center gap-3 border-b chrome-border px-6 py-5">
+        <Icon className="size-10 shrink-0 rounded-xl bg-accent-sea-glass/10 p-2.5 text-accent-sea-glass" aria-hidden="true" />
         <h2 className="text-headline-md font-headline-md text-on-surface">{title}</h2>
       </header>
 

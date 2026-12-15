@@ -39,17 +39,4 @@ export function applyTheme(
   for (const [name, value] of Object.entries(theme.tokens)) {
     root.style.setProperty(`${TOKEN_PREFIX}${name}`, value);
   }
-
-  const doc = root.ownerDocument;
-  let style = doc.getElementById("theme-power-css") as HTMLStyleElement | null;
-  if (theme.css) {
-    if (!style) {
-      style = doc.createElement("style");
-      style.id = "theme-power-css";
-      doc.head.appendChild(style);
-    }
-    style.textContent = theme.css;
-  } else if (style) {
-    style.remove();
-  }
 }

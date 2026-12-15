@@ -63,6 +63,13 @@ export const genreKeys = {
 };
 
 /** Home-screen row queries — kept off `itemKeys.detail` so fixture rows never collide with a real item id. */
+export const musicKeys = {
+  artists: ["music", "artists"] as const,
+  artist: (id: string) => ["music", "artist", id] as const,
+  album: (id: string) => ["music", "album", id] as const,
+  tracks: (id: string) => ["music", "album", id, "tracks"] as const,
+};
+
 export const homeKeys = {
   /** One request carrying every home section. */
   feed: ["home", "feed"] as const,

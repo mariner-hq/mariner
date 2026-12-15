@@ -55,7 +55,7 @@ export function FilterGroup({
 }) {
   return (
     <fieldset>
-      <legend className="mb-2 flex items-center gap-1 text-label-md uppercase tracking-wider text-on-surface-variant">
+      <legend className="mb-2 flex items-center gap-1 text-body-md font-semibold text-on-surface">
         {label}
         {hint && (
           <Tooltip content={hint}>
@@ -92,7 +92,7 @@ export function ToggleChip({
       aria-label={ariaLabel}
       onClick={onClick}
       className={cn(
-        "rounded-full border px-2.5 py-1 text-label-md transition-colors",
+        "min-h-9 rounded-xl border px-3 py-1.5 text-body-md transition-colors",
         active
           ? "border-accent-sea-glass bg-accent-sea-glass/15 text-accent-sea-glass"
           : "border-outline-variant text-on-surface-variant hover:text-on-surface",

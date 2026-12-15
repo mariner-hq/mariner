@@ -41,7 +41,7 @@ describe("SortMenu", () => {
     const trigger = screen.getByRole("button", { name: strings.library.sortBy });
     expect(trigger).toHaveTextContent("Rating");
     // One shared height for every control in the toolbar row.
-    expect(trigger.firstElementChild).toHaveClass("h-9");
+    expect(trigger.firstElementChild).toHaveClass("min-h-11");
   });
 
   it("falls back to the surface's default field for an unparseable list", () => {

@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { AdminNav } from "@/components/admin/AdminNav";
-import { useTheme } from "@/features/theming/hooks/use-theme";
 import { cn } from "@/lib/utils";
 
 export interface AdminPageHeaderProps {
@@ -12,14 +11,14 @@ export interface AdminPageHeaderProps {
 
 export function AdminPageHeader({ title, body, subline, actions }: AdminPageHeaderProps) {
   return (
-    <div className="mb-5 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+    <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="text-headline-lg font-headline-lg tracking-tight text-on-surface">{title}</h1>
-        <p className="mt-1 text-body-md text-on-surface-variant">{body}</p>
+        <h1 className="browse-title text-on-surface">{title}</h1>
+        <p className="mt-2 max-w-prose text-body-lg text-on-surface-variant">{body}</p>
         {subline && <div className="mt-1">{subline}</div>}
       </div>
       {actions && <div className="shrink-0">{actions}</div>}
-    </div>
+    </header>
   );
 }
 
@@ -30,13 +29,10 @@ export interface AdminPageLayoutProps extends AdminPageHeaderProps {
 
 /** Shared admin page skeleton: title row, admin tab bar, then content. */
 export function AdminPageLayout({ title, body, subline, actions, className, children }: AdminPageLayoutProps) {
-  const theme = useTheme();
-  const nav = theme?.layout.nav ?? "rail";
   return (
-    <div className={cn("py-4", className)}>
+    <div className={cn("admin-page py-4", className)}>
       <AdminPageHeader title={title} body={body} subline={subline} actions={actions} />
-      {/* Only the rail has a sidebar on desktop; every other nav role needs the pill bar visible there too. */}
-      <AdminNav className={nav === "rail" ? "lg:hidden" : undefined} />
+      <AdminNav className="lg:hidden" />
       {children}
     </div>
   );

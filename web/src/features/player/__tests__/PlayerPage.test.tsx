@@ -1,6 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { AlbumPage } from "@/features/music/AlbumPage";
+import { ArtistPage } from "@/features/music/ArtistPage";
+import { apiOk } from "@/test/api";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -161,7 +164,7 @@ function setupMocks(overrides?: { item?: Partial<ItemResponse> }) {
   return api;
 }
 
-function renderPlayerPage(itemId = "item-1") {
+function renderPlayerPage(itemId = "item-1", initialPath = `/player/${itemId}`) {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -178,9 +181,12 @@ function renderPlayerPage(itemId = "item-1") {
     path: "/player/$id",
     component: PlayerPage,
   });
+  const shell = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
+  const artist = createRoute({ getParentRoute: () => shell, path: "/artist/$id", component: ArtistPage });
+  const album = createRoute({ getParentRoute: () => shell, path: "/album/$id", component: AlbumPage });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([authGuardRoute.addChildren([playerRoute])]),
-    history: createMemoryHistory({ initialEntries: [`/player/${itemId}`] }),
+    routeTree: rootRoute.addChildren([authGuardRoute.addChildren([playerRoute, shell.addChildren([artist, album])])]),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   return renderWithProvider(<RouterProvider router={router} />);
 }
@@ -197,6 +203,39 @@ describe("PlayerPage", () => {
     hlsMockRef.current = null;
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  });
+
+  it("opens an artist without fetching Home, toggles the album track and advances on ended", async () => {
+    const api = setupMocks();
+    const artist = { id: "artist", name: "Coastlines" };
+    const album = { id: "album", title: "Harbor" };
+    const items = ["Dawn", "Dusk"].map((title) =>
+      mockItem({ id: title, title, album_id: album.id, season_id: null, episode_number: null }),
+    );
+    api("music.artists.getById.get").mockResolvedValue(apiOk({ artist, albums: [album] }));
+    api("music.albums.getById.get").mockResolvedValue(apiOk({ artist, album }));
+    api("music.albums.items.get").mockResolvedValue(apiOk({ items, total: 2, offset: 0 }));
+    api("items.getById.get").mockImplementation(async (id: string) => apiOk(items.find((item) => item.id === id)));
+    renderPlayerPage(undefined, "/artist/artist");
+    fireEvent.click(await screen.findByRole("link", { name: "Harbor" }));
+    expect(api("home.list.get")).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Play Dawn" }));
+    const transport = within(await screen.findByRole("complementary", { name: strings.music.player }));
+    expect(await transport.findByText("Dawn")).toBeInTheDocument();
+    fireEvent.play(videoEl());
+    const track = within(screen.getByRole("list"));
+    const pause = await track.findByRole("button", { name: strings.player.pause });
+    vi.mocked(HTMLMediaElement.prototype.pause).mockClear();
+    Object.defineProperty(videoEl(), "paused", { configurable: true, value: false });
+    fireEvent.click(pause);
+    expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
+    expect(api("music.albums.items.get")).toHaveBeenCalledTimes(2);
+    fireEvent.ended(videoEl());
+    expect(await transport.findByText("Dusk")).toBeInTheDocument();
+    expect(transport.getByRole("button", { name: strings.music.next })).toBeDisabled();
+    fireEvent.ended(videoEl());
+    expect(transport.getByText("Dusk")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Harbor" })).toBeInTheDocument();
   });
 
   it("renders the video element and streams the HLS session", async () => {

@@ -240,10 +240,10 @@ export function ResolveMetadataDialog({
                             onClick={() => setProviderId(candidate.provider_id)}
                             aria-pressed={selected}
                             className={cn(
-                              "flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors",
+                              "flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-start text-sm transition-colors",
                               selected
                                 ? "border-accent-sea-glass bg-accent-sea-glass/15 text-accent-sea-glass"
-                                : "border-outline-variant/30 bg-surface-container text-on-surface hover:border-accent-sea-glass",
+                                : "border-outline-variant/30 bg-surface-container text-on-surface hover:border-outline-variant",
                             )}
                           >
                             <span className="min-w-0">

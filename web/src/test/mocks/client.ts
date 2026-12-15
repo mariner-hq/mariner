@@ -101,6 +101,10 @@ export function createClientMockShape() {
       update: { put: apiFn() },
       deleteById: { delete: apiFn() },
     },
+    music: {
+      albums: { getById: { get: apiFn() }, items: { get: apiFn() } },
+      artists: { get: apiFn(), getById: { get: apiFn() } },
+    },
     home: {
       list: { get: apiFn() },
     },

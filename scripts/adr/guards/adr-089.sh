@@ -2,9 +2,9 @@
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
-# 1. No persona-specific shell code. Personas are theme packages (ADR-089).
+# 1. Profile policy and palette selection share one shell.
 [ ! -d web/src/features/personas ] || fail \
-  "features/personas is banned; personas are theme packages (ADR-089)"
+  "features/personas is banned; use the shared shell (ADR-089)"
 hits="$(grep -rn "data-persona" web/src 2>/dev/null || true)"
 [ -z "$hits" ] || fail \
   "data-persona is banned; use data-theme / data-* layout roles (ADR-089):"$'\n'"$hits"

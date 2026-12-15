@@ -27,13 +27,14 @@ export function Tabs<T extends string>({
     const ids = tabs.map((tab) => tab.id);
     const index = ids.indexOf(value);
     if (index === -1) return;
+    const forward = getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
     let next = index;
     switch (event.key) {
       case "ArrowRight":
-        next = (index + 1) % ids.length;
+        next = (index + forward + ids.length) % ids.length;
         break;
       case "ArrowLeft":
-        next = (index - 1 + ids.length) % ids.length;
+        next = (index - forward + ids.length) % ids.length;
         break;
       case "Home":
         next = 0;
@@ -55,7 +56,7 @@ export function Tabs<T extends string>({
       role="tablist"
       tabIndex={0}
       onKeyDown={onKeyDown}
-      className={cn("flex gap-1 border-b border-outline-variant/30", className)}
+      className={cn("flex flex-wrap gap-1.5", className)}
     >
       {tabs.map((tab) => {
         const active = tab.id === value;
@@ -68,10 +69,10 @@ export function Tabs<T extends string>({
             tabIndex={active ? 0 : -1}
             onClick={() => onValueChange(tab.id)}
             className={cn(
-              "-mb-px flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors",
+              "flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors",
               active
-                ? "border-accent-sea-glass text-on-surface"
-                : "border-transparent text-on-surface-variant hover:text-on-surface",
+                ? "bg-accent-sea-glass/15 text-accent-sea-glass"
+                : "text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface",
             )}
           >
             {tab.label}

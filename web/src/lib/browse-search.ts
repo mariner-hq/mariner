@@ -2,7 +2,7 @@
  *  trusted. Filters are one plain param per clause (`year_gte=2010`), so a listing URL stays readable. */
 
 import { isViewMode, type ViewMode } from "@/lib/constants";
-import { DEFAULT_SORT, filterParams, serializeSortList, type FilterParams, type SortKey } from "./browse-model";
+import { DEFAULT_SORT, RECENT_SORT, filterParams, serializeSortList, type FilterParams, type SortKey } from "./browse-model";
 
 export type BrowseSearchState = {
   /** Serialized ordered sort keys (`rating_desc,title_asc`). */
@@ -41,6 +41,18 @@ export function validateBrowseSearch(
 
 export function hasFilters(filters: FilterParams): boolean {
   return Object.keys(filters).length > 0;
+}
+
+/** A desktop section spans all accessible libraries. The section, unlike a
+ * removable filter chip, survives clearing filters and changing the view. */
+export function validateLibrarySearch(search: Record<string, unknown>) {
+  const section = search.section;
+  const state = validateBrowseSearch(search, RECENT_SORT);
+  if (section === "movie" || section === "tv") {
+    const { kind_in: _include, kind_not_in: _exclude, ...rest } = state;
+    return { ...rest, library: "", section };
+  }
+  return { ...state, library: typeof search.library === "string" ? search.library : "" };
 }
 
 export interface BrowseNavigation {

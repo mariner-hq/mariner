@@ -5,7 +5,8 @@
  * back to initials.
  */
 
-export const AVATAR_KEYS = [
+export const PORTRAITS = ["38", "39"] as const;
+export const CREW = [
   "1", "1-1", "1-2",
   "2", "2-1", "2-2",
   "3", "3-1", "3-2",
@@ -44,6 +45,8 @@ export const AVATAR_KEYS = [
   "36",
   "37",
 ] as const;
+
+export const AVATAR_KEYS = [...PORTRAITS, ...CREW] as const;
 
 export type AvatarKey = (typeof AVATAR_KEYS)[number];
 

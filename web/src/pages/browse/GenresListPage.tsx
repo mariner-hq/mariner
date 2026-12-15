@@ -23,12 +23,12 @@ export function GenresListPage() {
 
   if (isLoading) {
     return (
-      <div className="pb-8">
-        <header className="px-4 pt-6 md:px-6">
+      <div className="py-4">
+        <header>
           <div className="h-10 w-40 animate-pulse rounded bg-surface-container-high" />
           <div className="mt-2 h-5 w-24 animate-pulse rounded bg-surface-container-high" />
         </header>
-        <PosterGridSkeleton count={12} className="mt-10 px-4 md:px-6" />
+        <PosterGridSkeleton count={12} className="mt-10" />
       </div>
     );
   }
@@ -47,36 +47,36 @@ export function GenresListPage() {
   }
 
   if (genres.length === 0) {
-    return <EmptyState title={strings.genresList.emptyTitle} body={strings.genresList.emptyBody} />;
+    return <EmptyState pageTitle={strings.genresList.title} title={strings.genresList.emptyTitle} body={strings.genresList.emptyBody} />;
   }
 
   return (
-    <div className="pb-8">
-      <header className="px-4 pt-6 md:px-6">
-        <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{strings.genresList.title}</h1>
+    <div className="py-4">
+      <header>
+        <h1 className="browse-title text-on-surface">{strings.genresList.title}</h1>
         <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.genresList.count(genres.length)}</p>
       </header>
-      <div className="mt-8 grid grid-cols-2 gap-4 px-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 md:px-6">
+      <div className="mt-8 grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4">
         {genres.map((genre) => (
           <button
             key={genre.id}
             type="button"
             aria-label={titleCase(genre.name)}
             onClick={() => void navigate({ to: "/genre/$id", params: { id: genre.id }, search: DEFAULT_BROWSE_SEARCH })}
-            className="group relative aspect-video overflow-hidden rounded-xl border border-outline-variant/20 bg-surface-container text-left transition-all hover:-translate-y-0.5 hover:border-accent-sea-glass/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="group relative aspect-video overflow-hidden rounded-xl border border-outline-variant/20 bg-surface-container text-start transition-all motion-allowed:hover:-translate-y-0.5 hover:border-outline-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ArtImage
               src={genre.image_url ?? null}
               alt=""
               fallback={<MissingArtwork className="h-full w-full" />}
-              className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+              className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 motion-allowed:group-hover:scale-105"
             />
             <span
               aria-hidden="true"
               className="absolute inset-0 bg-gradient-to-t from-overlay-scrim via-overlay-scrim/35 to-transparent"
             />
-            <span className="relative flex h-full flex-col justify-end p-4">
-              <span className="text-headline-sm font-headline-sm leading-tight text-on-media transition-colors group-hover:text-on-media-accent">
+            <span className="relative flex h-full flex-col justify-end p-4 md:p-6">
+              <span className="text-xl font-bold leading-tight tracking-tight text-on-media transition-colors group-hover:text-on-media-accent md:text-2xl">
                 {titleCase(genre.name)}
               </span>
               <span className="mt-1 text-label-md text-on-media/70">

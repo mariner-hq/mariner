@@ -4093,8 +4093,6 @@ export interface components {
             name: string;
             path: string;
         };
-        /** @enum {string} */
-        CardShape: "poster" | "landscape";
         /** @description Lightweight cast reference for embedding in item responses. */
         CastSummary: {
             /** Format: int64 */
@@ -4131,8 +4129,6 @@ export interface components {
             body: string;
             kind: components["schemas"]["ChatKindDto"];
         };
-        /** @enum {string} */
-        ChromeMode: "glass" | "flat";
         /** @description Request body for clearing a manual override (DELETE). */
         ClearOverrideRequest: {
             /** @description One of the supported override fields (title, year, overview, runtime, poster_url). */
@@ -4168,8 +4164,6 @@ export interface components {
             name: string;
             slug?: string | null;
         };
-        /** @enum {string} */
-        ContentWidth: "wide" | "boxed";
         /** @description Transport-control action (any participant, last writer wins). */
         ControlAction: {
             /** @enum {string} */
@@ -4248,8 +4242,6 @@ export interface components {
             name: string;
             person_id: string;
         };
-        /** @enum {string} */
-        Density: "compact" | "comfortable" | "spacious";
         /** @description A media folder found on the server filesystem during setup. */
         DetectedFolderResponse: {
             /**
@@ -4532,8 +4524,6 @@ export interface components {
             show_id: string;
             show_name?: string | null;
         };
-        /** @enum {string} */
-        FocusMode: "subtle" | "bold";
         /** @description Body for the manual trickplay generation trigger (admin action). */
         GenerateTrickplayRequest: {
             /** @description Restrict the pass to one library; absent/null = every library. */
@@ -4627,8 +4617,6 @@ export interface components {
             /** @description Always "ok" when the server is healthy. */
             status: string;
         };
-        /** @enum {string} */
-        HeroMode: "cinema" | "simple" | "none";
         /**
          * @description Response body for a newly-created HLS session (the 200 body of
          *     `GET /items/{id}/hls`).
@@ -5384,16 +5372,6 @@ export interface components {
             /** Format: int64 */
             watched_seconds: number;
         };
-        /** @enum {string} */
-        MotionMode: "full" | "reduced";
-        /**
-         * @description The closed layout vocabulary: an invalid token is a parse error rather than a
-         *     runtime string check.
-         * @enum {string}
-         */
-        NavRole: "rail" | "top" | "tiles" | "bottom";
-        /** @enum {string} */
-        NavSet: "full" | "simple" | "kid";
         /**
          * @description One page of the unified needs-review list (Issue 6) — the health page's
          *     Movies / TV Shows columns. Exactly one of `items` / `shows` is populated
@@ -6419,8 +6397,6 @@ export interface components {
             uptime_seconds: number;
             version: string;
         };
-        /** @enum {string} */
-        TargetSize: "standard" | "large";
         /**
          * @description An item's probed data and last probe verdict. `summary` is present only for
          *     an `ok` verdict; a pending or failed probe has no trustworthy summary.
@@ -6473,44 +6449,15 @@ export interface components {
             video_pix_fmt?: string | null;
             video_profile?: string | null;
         };
-        /** @description A partial capability set; missing values inherit from the parent package. */
-        ThemeCapabilitiesPatch: {
-            showRatingText?: boolean | null;
-        };
         /** @description The admin kill switch state. */
         ThemeEngineResponse: {
             /** @description False pins every viewer to the built-in default package. */
             enabled: boolean;
         };
-        /**
-         * @description A partial layout, exactly as a package authors it. Missing roles inherit from
-         *     the parent package or the defaults.
-         */
-        ThemeLayoutPatch: {
-            cards?: null | components["schemas"]["CardShape"];
-            chrome?: null | components["schemas"]["ChromeMode"];
-            content?: null | components["schemas"]["ContentWidth"];
-            density?: null | components["schemas"]["Density"];
-            focus?: null | components["schemas"]["FocusMode"];
-            hero?: null | components["schemas"]["HeroMode"];
-            motion?: null | components["schemas"]["MotionMode"];
-            nav?: null | components["schemas"]["NavRole"];
-            navSet?: null | components["schemas"]["NavSet"];
-            targets?: null | components["schemas"]["TargetSize"];
-            typeScale?: null | components["schemas"]["TypeScale"];
-        };
-        /**
-         * @description A raw theme package as authored on disk. `layout` and `capabilities` are
-         *     optional so a package can inherit them through `extends`.
-         */
         ThemeManifest: {
-            capabilities?: null | components["schemas"]["ThemeCapabilitiesPatch"];
-            /** @description Optional admin-only, sanitized power-CSS layer (scoped to the package). */
-            css?: string | null;
             description?: string | null;
             extends?: string | null;
             id: string;
-            layout?: null | components["schemas"]["ThemeLayoutPatch"];
             name: string;
             /** Format: int32 */
             schema: number;
@@ -6674,8 +6621,6 @@ export interface components {
             episodes: components["schemas"]["ItemResponse"][];
             season: components["schemas"]["SeasonResponse"];
         };
-        /** @enum {string} */
-        TypeScale: "standard" | "large";
         /** @description Body for `POST /admin/duplicates/undo`. */
         UndoDuplicateResolutionRequest: {
             group_key: string;

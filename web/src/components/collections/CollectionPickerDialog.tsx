@@ -50,7 +50,7 @@ export function CollectionPickerDialog({ open, onOpenChange, targetKind, targetI
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title={strings.collections.addToCollection}>
-      <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+      <div className="max-h-72 space-y-2 overflow-y-auto pe-1">
         {isLoading ? (
           <div className="space-y-2">
             {Array.from({ length: 3 }, (_, index) => (

@@ -131,14 +131,14 @@ describe("ShowDetailPage", () => {
 
     renderShowDetailPage();
 
-    // Wallpaper + side poster + one img per season card (the seasons have no
-    // art); decorative imgs have alt="" so query the DOM, not the a11y tree.
+    // The title poster and both seasons share the same source. The backdrop
+    // stays neutral unless there is actual landscape artwork.
     await vi.waitFor(() => {
       expect(
         Array.from(document.querySelectorAll("img")).filter(
           (img) => img.getAttribute("src") === "https://show-poster.example.jpg",
         ),
-      ).toHaveLength(4);
+      ).toHaveLength(3);
     });
   });
 

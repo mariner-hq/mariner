@@ -35,7 +35,9 @@ export function ThemeProvider({
   );
   const boot = theme ?? bootFromPayload;
   const [preview, setPreview] = useState<ResolvedTheme | null>(null);
-  const resolved = preview ?? boot;
+  const resolved = useMemo(() => preview && boot
+    ? { ...preview, layout: boot.layout, capabilities: boot.capabilities }
+    : preview ?? boot, [preview, boot]);
   // Track whether the last paint came from a preview, so restoring the boot
   // theme always re-applies — even when the preview shares its id.
   const paintedPreview = useRef(false);

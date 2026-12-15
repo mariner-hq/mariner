@@ -186,7 +186,7 @@ export function AdminAppearancePage() {
                 type="file"
                 accept=".json,application/json"
                 onChange={pickFile}
-                className="block w-full cursor-pointer rounded-lg border border-outline-variant/40 bg-surface-container-high px-3 py-2 text-sm text-on-surface file:mr-3 file:rounded-md file:border-0 file:bg-surface-container-highest file:px-3 file:py-1.5 file:text-on-surface"
+                className="block w-full cursor-pointer rounded-lg border border-outline-variant/40 bg-surface-container-high px-3 py-2 text-sm text-on-surface file:me-3 file:rounded-md file:border-0 file:bg-surface-container-highest file:px-3 file:py-1.5 file:text-on-surface"
               />
               <p className="text-xs text-on-surface-variant">{strings.admin.appearance.importHint}</p>
 
