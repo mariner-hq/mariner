@@ -26,7 +26,8 @@ impl WriteActor {
                  play_count = playback_state.play_count + \
                      CASE WHEN excluded.completed = 1 AND playback_state.completed = 0 \
                           THEN 1 ELSE 0 END, \
-                 completed = excluded.completed, \
+                 completed = CASE WHEN ?8 THEN playback_state.completed \
+                                  ELSE excluded.completed END, \
                  updated_at = excluded.updated_at",
         )
         .bind(id)
@@ -36,6 +37,7 @@ impl WriteActor {
         .bind(params.duration_seconds)
         .bind(completed)
         .bind(params.updated_at)
+        .bind(params.preserve_completed)
         .execute(&mut self.conn)
         .await?;
         Ok(r.rows_affected())

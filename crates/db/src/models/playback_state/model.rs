@@ -29,6 +29,9 @@ pub struct UpsertPlaybackState {
     pub position_seconds: f64,
     pub duration_seconds: f64,
     pub completed: bool,
+    /// Session starts reset position without clearing the existing completion
+    /// state; progress updates replace it normally.
+    pub preserve_completed: bool,
     pub updated_at: i64,
 }
 

@@ -484,6 +484,7 @@ async fn delete_library_removes_items_and_dependents() {
             position_seconds: 120.0,
             duration_seconds: 600.0,
             completed: false,
+            preserve_completed: false,
             updated_at: t,
         },
     )

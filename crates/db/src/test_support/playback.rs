@@ -19,6 +19,7 @@ pub async fn seed_playback_state(
             position_seconds,
             duration_seconds,
             completed: false,
+            preserve_completed: false,
             updated_at: now,
         },
     )

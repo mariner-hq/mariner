@@ -52,6 +52,9 @@ pub const PARTY_ROOM_CHANNEL_CAPACITY: usize = 256;
 pub const PARTY_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 /// Sweep cadence: seat-grace expiry, empty-room teardown, session health.
 pub const PARTY_SWEEP_INTERVAL: Duration = Duration::from_secs(15);
+/// Periodic party-clock playback-status checkpoint cadence (matches the solo
+/// player's ~10s position-save interval).
+pub const PARTY_PLAYBACK_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(10);
 /// How long a seat with zero live connections is kept before eviction; the
 /// grace absorbs wifi blips and laptop-lid closes, since reconnect is the
 /// SSE connection itself.
@@ -164,6 +167,7 @@ impl PartySessionOps for HlsService {
 mod actor;
 mod error;
 mod model;
+mod playback;
 mod registry;
 mod service;
 

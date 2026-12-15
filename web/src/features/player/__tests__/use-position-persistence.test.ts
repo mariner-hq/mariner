@@ -35,7 +35,7 @@ function makeParts() {
   return { videoRef, liveRef, positionRef, totalDurationRef, wasPlayingRef, unmountRef, queryClient, savePosition, endSession };
 }
 
-function setup(overrides: { playing?: boolean; itemActive?: boolean } = {}) {
+function setup(overrides: { playing?: boolean; itemActive?: boolean; enabled?: boolean } = {}) {
   const parts = makeParts();
   const view = renderHook(() =>
     usePositionPersistence({
@@ -48,6 +48,7 @@ function setup(overrides: { playing?: boolean; itemActive?: boolean } = {}) {
       savePosition: parts.savePosition,
       queryClient: parts.queryClient,
       itemActive: overrides.itemActive ?? false,
+      enabled: overrides.enabled ?? true,
       endSession: parts.endSession,
       playing: overrides.playing ?? false,
     }),
@@ -103,6 +104,7 @@ describe("usePositionPersistence", () => {
         savePosition: parts.savePosition,
         queryClient: parts.queryClient,
         itemActive: false,
+        enabled: true,
         endSession: parts.endSession,
         playing: playing.value,
       }),
@@ -127,6 +129,7 @@ describe("usePositionPersistence", () => {
         savePosition: parts.savePosition,
         queryClient: parts.queryClient,
         itemActive: false,
+        enabled: true,
         endSession: parts.endSession,
         playing: playing.value,
       }),
@@ -169,6 +172,28 @@ describe("usePositionPersistence", () => {
       window.dispatchEvent(new Event("pagehide"));
     });
     expect(playbackStatePutMock).not.toHaveBeenCalled();
+    expect(endSession).not.toHaveBeenCalled();
+  });
+
+  it("makes no client writes in party mode (persistNow, interval, pause, pagehide, unmount)", async () => {
+    const { savePosition, endSession, view } = setup({
+      playing: true,
+      itemActive: true,
+      enabled: false,
+    });
+    act(() => view.result.current.persistNow());
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    act(() => {
+      view.rerender();
+    });
+    view.unmount();
+    expect(playbackStatePutMock).not.toHaveBeenCalled();
+    expect(savePosition.mutate).not.toHaveBeenCalled();
     expect(endSession).not.toHaveBeenCalled();
   });
 });

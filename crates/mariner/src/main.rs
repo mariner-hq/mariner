@@ -1052,12 +1052,15 @@ async fn run() {
     {
         use mariner_core::services::party::{PARTY_HEARTBEAT_INTERVAL, PARTY_SWEEP_INTERVAL};
         let heartbeat = state.party_service.clone();
+        let heartbeat_playback = state.playback_service.clone();
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(PARTY_HEARTBEAT_INTERVAL);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 ticker.tick().await;
-                heartbeat.heartbeat_tick(std::time::Instant::now()).await;
+                heartbeat
+                    .heartbeat_tick(std::time::Instant::now(), &heartbeat_playback)
+                    .await;
             }
         });
         let sweeper = state.party_service.clone();

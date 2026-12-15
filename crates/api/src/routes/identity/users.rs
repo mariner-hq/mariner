@@ -447,6 +447,7 @@ mod stats_tests {
                 position_seconds: 3600.0,
                 duration_seconds: 3600.0,
                 completed: true,
+                preserve_completed: false,
                 updated_at: t,
             },
         )

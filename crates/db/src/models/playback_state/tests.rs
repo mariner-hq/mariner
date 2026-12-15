@@ -84,6 +84,7 @@ async fn upsert_at(
             position_seconds: position,
             duration_seconds: duration,
             completed,
+            preserve_completed: false,
             updated_at,
         },
     )
@@ -501,6 +502,7 @@ async fn upsert_for_nonexistent_user_rejected() {
             position_seconds: 100.0,
             duration_seconds: 1000.0,
             completed: false,
+            preserve_completed: false,
             updated_at: ctx.t,
         },
     )
@@ -527,6 +529,7 @@ async fn upsert_for_nonexistent_item_rejected() {
             position_seconds: 100.0,
             duration_seconds: 1000.0,
             completed: false,
+            preserve_completed: false,
             updated_at: ctx.t,
         },
     )

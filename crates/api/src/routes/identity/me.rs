@@ -643,6 +643,7 @@ mod tests {
                 position_seconds: 10.0,
                 duration_seconds: 120.0,
                 completed: true,
+                preserve_completed: false,
                 updated_at: now_secs(),
             },
         )
