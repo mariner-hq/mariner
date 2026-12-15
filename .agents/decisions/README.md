@@ -6,7 +6,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 
 | ADR | Title | Area | Status | Enforcement |
 |---|---|---|---|---|
-| [founding premise](founding-premise.md) | Mariner is a WIP — unpublished, quality and architecture above all | process | accepted | `premise.sh` |
+| [founding premise](founding-premise.md) | Mariner is pre-1.0: quality, architecture and no breaking changes | process | accepted | `premise.sh` |
 | [ADR-000](000-toolchain-convention.md) | Toolchain convention | process | accepted | `adr-000.sh` |
 | [ADR-001](001-workspace-structure.md) | Workspace structure | backend | amended | `adr-001.sh` |
 | [ADR-002](002-web-framework-axum.md) | Web framework -- Axum | backend | accepted | `adr-002.sh` |

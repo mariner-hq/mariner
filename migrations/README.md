@@ -73,8 +73,8 @@ Grouping notes:
 
 ## Recreate a pre-baseline development database
 
-The repo is WIP and pre-release, there is no production data to preserve.
-Stop the server, then delete the main SQLite database files and restart:
+A development database created before the migration baseline has no upgrade
+path. Stop the server, then delete the main SQLite database files and restart:
 
 ```sh
 # Defaults from mariner.toml.example ([database] path = "./data/mariner.db").

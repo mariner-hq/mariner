@@ -45,7 +45,7 @@ in the PR body if a checked item isn't obvious): -->
       `test_example_toml_structure` extended to cover the new field.
 - [ ] **API surface changed** -- new/changed endpoints and DTOs are registered
       in the utoipa OpenAPI spec (ADR-028); additive-only within `/api/v1`,
-      breaking changes negotiated first.
+      with no breaking changes (a break requires a new version prefix).
 - [ ] **Schema changed** -- migration added under `migrations/`, applied via
       `sqlx migrate`, and the ERD in `docs/architecture.md` §3 updated.
 - [ ] **New dependency added** -- license is compatible with the dual

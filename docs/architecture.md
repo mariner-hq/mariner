@@ -1,9 +1,10 @@
 # Mariner architecture
 
-> **Status: pre-1.0.** Schema and APIs may change between releases. This
-> document describes the current shape, not a compatibility contract.
+> **Status: pre-1.0.** Public APIs, config keys and schemas stay compatible
+> between releases; breaking changes are not made. This document describes the
+> current shape and is kept in sync with released behavior.
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 ---
 
