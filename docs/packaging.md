@@ -44,9 +44,11 @@ The published image is `linux/amd64`. See [Multi-arch](#multi-arch).
 ## Single binary
 
 `scripts/release.sh` produces tarballs named
-`mariner-v<VERSION>-<TARGET>.tar.gz`. Each tarball contains the binary,
-`web/dist/`, `openapi/spec.json`, a README, both license files, and the
-`NOTICE` with the third-party provider attribution.
+`mariner-v<VERSION>-<LABEL>.tar.gz`, where `<LABEL>` is the Rust target with
+the vendor component dropped (`x86_64-unknown-linux-gnu` packages as
+`mariner-v<VERSION>-x86_64-linux-gnu.tar.gz`). Each tarball contains the
+binary, `web/dist/`, `openapi/spec.json`, a README, both license files, and
+the `NOTICE` with the third-party provider attribution.
 
 Targets:
 

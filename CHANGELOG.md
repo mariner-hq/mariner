@@ -13,14 +13,39 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
+## [0.3.0]: 2026-12-15
+
+Release: fresh-install metadata without keys, scheduled metadata and artwork refresh, probe verdicts, provider attribution, and security hardening.
+
 ### Added
 
 - Per-item probe verdicts (`media_probe_state`) exposed as `probe_state` / `probe_attempts` on the technical-info response, with the raw `probe_error` for admins (MAR-183).
-- The player polls a pending probe for up to a minute and shows the failed-probe reason when it gives up.
+- Guided provider setup in the first-run wizard and Settings, with live key validation, the TMDb API Read Access Token (v4) hint, and an opt-in TVmaze fallback for TV (MAR-244).
+- Keyless installs stay presentable: movies and shows with filename titles appear in library, search and detail, and home explains when items have no metadata or artwork yet (MAR-244).
+- Unmatched discovery filter in library and search, plus an unmatched bucket in Media Health (MAR-244).
+- Hot provider configuration: provider keys, provider enable flags and metadata language apply without restart (MAR-244).
+- Shared provider rate limiting with 429 fall-through and per-provider cooldown (MAR-244).
+- Scheduled metadata and artwork refresh for matched movies and shows, with per-provider max ages, retry backoff, an admin status endpoint, and cached image eviction past the provider max age (MAR-246).
+- In-app About/Credits page with the TMDb notice and logo, TVDb and TVmaze attribution, and a repository `NOTICE` (MAR-245).
+
+### Changed
+
+- Backups scrub secret settings, session tokens, share tokens and webhook configurations before storage, use restrictive file modes, and require those values to be recreated after restore (MAR-296).
+- Rejected provider configuration changes fail closed and omit the provider from the active gateway instead of keeping the old credentials (MAR-296).
+- The web app sends a stricter script CSP (`script-src 'self'`, `object-src 'none'`, `base-uri 'self'`), and the API reference loads the spec by URL (MAR-296).
+- Party mode records playback status server-side for every connected seat, and the party player no longer writes playback state from the client (MAR-235).
 
 ### Fixed
 
 - Unprobeable files no longer leave the player waiting on a null summary, and technical-info/subtitle reads stop re-enqueueing a probe for a terminal failure (MAR-183).
+- The player polls a pending probe for up to a minute and shows the failed-probe reason when it gives up (MAR-183).
+- Manual and bulk auto-enrichment no longer overwrite a verified metadata row with a filename fallback (MAR-250).
+- ecdsa updated to 0.17.1 for RUSTSEC-2026-0675.
+
+### Notes
+
+- New migrations: `media_probe_state` and `metadata_refresh_state`. Existing databases upgrade forward without data loss.
+- Linux artifact names no longer carry the Rust vendor component, for example `mariner-v0.3.0-x86_64-linux-gnu.tar.gz`.
 
 ## [0.2.0]: 2026-12-08
 

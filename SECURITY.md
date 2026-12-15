@@ -1,14 +1,14 @@
 # Security policy
 
-Mariner is an open-source project. This policy covers the released 0.2.x line; builds from
+Mariner is an open-source project. This policy covers the released 0.3.x line; builds from
 `main` between releases are development snapshots.
 
 ## Supported versions
 
 | Version | Supported |
 |---|---|
-| 0.2.x (latest patch) | Yes |
-| 0.1.x | No, upgrade to 0.2.x |
+| 0.3.x (latest patch) | Yes |
+| 0.2.x | No, upgrade to 0.3.x |
 | Development snapshots (`main`, unreleased tags) | No formal support; fixes land on `main` |
 
 Only the latest patch of the latest minor receives security fixes. Older tags are not patched.

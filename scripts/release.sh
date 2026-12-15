@@ -24,10 +24,11 @@
 #     aarch64). Targets whose toolchain is missing are skipped with a warning.
 #   - curl (host smoke test), sha256sum or shasum (checksums)
 #
-# Artifacts land in dist/:
-#   mariner-v<VERSION>-<TARGET>.tar.gz   (binary + LICENSE-MIT + LICENSE-APACHE
+# Artifacts land in dist/ (LABEL is the Rust target with the vendor component
+# dropped, e.g. x86_64-linux-gnu):
+#   mariner-v<VERSION>-<LABEL>.tar.gz    (binary + LICENSE-MIT + LICENSE-APACHE
 #                                         + NOTICE + README.txt)
-#   mariner-v<VERSION>-<TARGET>.tar.gz.sha256
+#   mariner-v<VERSION>-<LABEL>.tar.gz.sha256
 #   SHA256SUMS.txt                       (all tarballs)
 #   RELEASE_NOTES.md                     (git log since the last tag)
 # =============================================================================
@@ -136,16 +137,24 @@ build_target() {
     echo "  built target/$target/release/mariner"
 }
 
+# Artifact labels drop the Rust vendor component ("unknown") so release files
+# are named mariner-v0.3.0-x86_64-linux-gnu.tar.gz instead of ...-unknown-....
+artifact_label() {
+    printf '%s\n' "$1" | sed 's/-unknown-/-/g'
+}
+
 # ── Package one target into a versioned tarball ──────────────────────────────
 package_target() {
     local target="$1"
+    local label
+    label="$(artifact_label "$target")"
     local bin="target/$target/release/mariner"
     if [ ! -x "$bin" ]; then
         echo "  SKIP  packaging: $bin missing"
         return 1
     fi
 
-    local stage="$DIST_DIR/stage/mariner-v$VERSION-$target"
+    local stage="$DIST_DIR/stage/mariner-v$VERSION-$label"
     rm -rf "$DIST_DIR/stage"
     mkdir -p "$stage"
 
@@ -161,7 +170,7 @@ package_target() {
     # The OpenAPI contract (ADR-028) — machine-readable API surface.
     cp openapi/spec.json "$stage/"
     cat > "$stage/README.txt" <<EOF
-Mariner v$VERSION — $target
+Mariner v$VERSION — $label
 
 Self-hosted media server. Single-binary distribution.
 
@@ -179,7 +188,7 @@ License: MIT OR Apache-2.0 (see LICENSE-MIT, LICENSE-APACHE).
 Third-party attribution: see NOTICE.
 EOF
 
-    local tarball="$DIST_DIR/mariner-v$VERSION-$target.tar.gz"
+    local tarball="$DIST_DIR/mariner-v$VERSION-$label.tar.gz"
     tar -C "$DIST_DIR/stage" -czf "$tarball" "$(basename "$stage")"
     rm -rf "$DIST_DIR/stage"
     echo "  packaged $(basename "$tarball")"
