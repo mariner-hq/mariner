@@ -136,14 +136,14 @@ export function AboutPage() {
                 href={strings.about.tmdb.link}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="mt-4 inline-block max-w-full"
+                className="mt-4 block w-full max-w-96"
               >
                 <img
                   src="/providers/tmdb.svg"
                   alt={strings.about.tmdb.logoAlt}
                   width={489}
                   height={35}
-                  className="max-h-7 w-auto max-w-full"
+                  className="block h-auto w-full"
                 />
               </a>
               <p className="mt-4 rounded-lg border border-outline-variant/30 bg-surface-container p-4 text-body-md text-on-surface">

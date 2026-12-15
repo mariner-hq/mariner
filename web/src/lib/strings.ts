@@ -129,9 +129,10 @@ export const strings = {
       saved: "Saved",
     },
     avatar: {
-      title: "Example Title",
+      title: "Avatar",
       hint: "Pick a look, or use your initials.",
       initials: "Use initials",
+      portraits: { "38": "NourAlhadi", "39": "Zaina" },
       option: (n: number) => `Avatar ${n}`,
     },
     managed: {
@@ -905,7 +906,7 @@ export const strings = {
       create: "Create user",
       creating: "Creating…",
       persona: "Persona",
-      avatar: "Example Title",
+      avatar: "Avatar",
       parental: "Parental controls",
       libraryAccess: "Library access",
       screenTime: "Screen-time limits",
@@ -2087,23 +2088,23 @@ export const strings = {
     steps: {
       welcome: {
         title: "Welcome to Mariner",
-        body: "Start on Home to resume a title, discover a daily pick, or join a watch room.",
+        body: "Home keeps your next episode or unfinished movie up front. When you’re caught up, look for a daily pick.",
       },
       browse: {
-        title: "Browse your library",
-        body: "Open a poster to see the details. Choose Play to start watching or Watch together to invite someone.",
+        title: "Browse Movies and TV",
+        body: "Switch between Movies and TV in the top bar. If you have several libraries, use Filters to narrow the list.",
       },
       search: {
-        title: "Find anything fast",
-        body: "Search your whole library from the top bar, or press Ctrl/Cmd-K.",
+        title: "Find a title across libraries",
+        body: "Open Search from the top bar or press Ctrl+K (⌘K on Mac). Search by title, a person’s name or words from the description.",
       },
-      navigate: {
-        title: "Move around",
-        body: "Jump between Movies and TV from the desktop navigation. Use Filters to narrow the results to a library.",
+      room: {
+        title: "Share a movie night",
+        body: "Choose Watch together on a title and invite someone on your server. When the host pauses, the movie pauses for everyone.",
       },
       profile: {
         title: "Make it yours",
-        body: "Your profile holds your name, avatar, and playback preferences.",
+        body: "Open your avatar menu to edit your profile, turn on Easy Reading or replay this tour from Help.",
       },
     },
   },

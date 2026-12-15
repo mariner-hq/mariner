@@ -44,7 +44,7 @@ beforeEach(() => {
 });
 
 describe("WelcomeTour", () => {
-  it("walks through the mock-UI steps and finishes", async () => {
+  it("keeps the illustrations non-interactive throughout the tour", async () => {
     renderWithProvider(<WelcomeTour />);
 
     expect(await screen.findByText(strings.tour.steps.welcome.body)).toBeInTheDocument();
@@ -55,9 +55,12 @@ describe("WelcomeTour", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.tour.back }));
     expect(screen.getByText(strings.tour.steps.welcome.body)).toBeInTheDocument();
 
-    for (const key of ["browse", "search", "navigate", "profile"] as const) {
+    for (const key of ["browse", "search", "room", "profile"] as const) {
       fireEvent.click(screen.getByRole("button", { name: strings.tour.next }));
       expect(screen.getByText(strings.tour.steps[key].title)).toBeInTheDocument();
+      expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+      expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: strings.home.watchTogether })).not.toBeInTheDocument();
     }
     fireEvent.click(screen.getByRole("button", { name: strings.tour.done }));
 

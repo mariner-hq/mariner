@@ -880,6 +880,11 @@ html[data-color-scheme="light"] .detail-stage[data-art] .detail-copy > :not(.det
   --theme-accent-sea-glass: var(--theme-on-media-accent);
 }
 
+/* Port Light on darkened video uses its sea-glass lockup in every palette. */
+.playback-beacon {
+  --beacon-sea-glass: #37d2bc;
+  --beacon-light: #c9fff3;
+}
 @keyframes port-light-orbit {
   to { transform: rotate(1turn); }
 }

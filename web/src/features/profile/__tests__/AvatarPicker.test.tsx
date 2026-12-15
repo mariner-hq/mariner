@@ -1,18 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { AvatarPicker } from "@/features/profile/components/AvatarPicker";
-import { AVATAR_KEYS } from "@/features/profile/lib/avatar-art";
 import { strings } from "@/lib/strings";
 
 describe("AvatarPicker", () => {
-  it("selects a built-in key", () => {
+  it("offers the two named portraits first and preserves existing avatar selections", () => {
     const onSelect = vi.fn();
-    render(<AvatarPicker value={null} displayName="Alice" onSelect={onSelect} />);
-
-    const key = "12";
-    const option = strings.profile.avatar.option(AVATAR_KEYS.indexOf(key) + 1);
-    fireEvent.click(screen.getByRole("radio", { name: option }));
-    expect(onSelect).toHaveBeenCalledWith(key);
+    render(<AvatarPicker value="1" displayName="Alice" onSelect={onSelect} />);
+    const [nour, zaina, first] = screen.getAllByRole("radio");
+    expect(nour).toHaveAccessibleName("NourAlhadi");
+    expect(zaina).toHaveAccessibleName("Zaina");
+    expect(first).toHaveAccessibleName("Avatar 1");
+    expect(first).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "Zaina" }));
+    expect(onSelect).toHaveBeenCalledWith("39");
   });
 
   it("offers the initials fallback", () => {

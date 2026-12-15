@@ -68,7 +68,7 @@ I started building Mariner because my girlfriend and I wanted to have movie nigh
 
 I named Mariner after the woman who raised me and the sea I grew up beside. I’m from Latakia, a port city on Syria’s Mediterranean coast. When I went looking for a name for a project meant to *lead a fleet*, I found one with my mother’s name tucked inside it.
 
-My girlfriend has helped me every step of the way. When she picked the lighthouse for the logo, she reminded me that my own name, **Nour Alhadi**, means *the guiding light* in Arabic.
+My girlfriend has helped me every step of the way. When she picked the lighthouse for the logo, she reminded me that my own name, **NourAlhadi**, means *the guiding light* in Arabic.
 
 My mother’s name is in the word. Mine is in the picture.
 
@@ -76,7 +76,7 @@ We call the lighthouse **Port Light**. Look at its beam and you’ll see a play 
 
 Years from now, I want us to be able to sit down on the same couch, open a film we own, and press that button without asking anyone’s permission. That’s why every feature in Mariner will always be free.
 
-— Nour
+— NourAlhadi
 
 ## Build from source
 

@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
-import { AVATAR_KEYS, avatarSrc } from "@/features/profile/lib/avatar-art";
+import { CREW, PORTRAITS, avatarSrc, isAvatarKey } from "@/features/profile/lib/avatar-art";
 
 export interface AvatarPickerProps {
   /** `null` = initials fallback. */
@@ -22,15 +22,16 @@ function initialsOf(name: string): string {
   );
 }
 
-const AVATAR_KEY_INDEX = new Map<string, number>(
-  AVATAR_KEYS.map((key, index) => [key, index]),
-);
+const choices = [
+  ...PORTRAITS.map((key) => ({ key, label: strings.profile.avatar.portraits[key] })),
+  ...CREW.map((key, index) => ({ key, label: strings.profile.avatar.option(index + 1) })),
+  { key: null, label: strings.profile.avatar.initials },
+];
 
 /** Built-in avatar grid plus an initials choice. A roving tabindex keeps one
- *  option tabbable; arrows move, and Up/Down step by a row of six. */
+ *  option tabbable; Up/Down follow the responsive grid's resolved tracks. */
 export function AvatarPicker({ value, displayName, onSelect, disabled }: AvatarPickerProps) {
-  const index = value === null ? undefined : AVATAR_KEY_INDEX.get(value);
-  const activeIndex = index === undefined ? 0 : index + 1;
+  const selected = isAvatarKey(value) ? value : null;
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const handled = [
@@ -45,14 +46,17 @@ export function AvatarPicker({ value, displayName, onSelect, disabled }: AvatarP
     const buttons = Array.from(
       event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'),
     );
-    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const current = buttons.findIndex((button) => button === document.activeElement);
     if (current < 0) return;
     event.preventDefault();
     let next = current;
-    if (event.key === "ArrowRight") next = Math.min(buttons.length - 1, current + 1);
-    else if (event.key === "ArrowLeft") next = Math.max(0, current - 1);
-    else if (event.key === "ArrowDown") next = Math.min(buttons.length - 1, current + 6);
-    else if (event.key === "ArrowUp") next = Math.max(0, current - 6);
+    const grid = getComputedStyle(event.currentTarget);
+    const rtl = grid.direction === "rtl";
+    const columns = grid.gridTemplateColumns.split(" ").length;
+    if (event.key === (rtl ? "ArrowLeft" : "ArrowRight")) next = Math.min(buttons.length - 1, current + 1);
+    else if (event.key === (rtl ? "ArrowRight" : "ArrowLeft")) next = Math.max(0, current - 1);
+    else if (event.key === "ArrowDown") next = Math.min(buttons.length - 1, current + columns);
+    else if (event.key === "ArrowUp") next = Math.max(0, current - columns);
     else if (event.key === "Home") next = 0;
     else if (event.key === "End") next = buttons.length - 1;
     buttons[next]?.focus();
@@ -61,56 +65,41 @@ export function AvatarPicker({ value, displayName, onSelect, disabled }: AvatarP
   return (
     <div
       role="radiogroup"
-      tabIndex={0}
+      tabIndex={-1}
       aria-label={strings.profile.avatar.title}
       onKeyDown={onKeyDown}
-      className="grid max-h-64 grid-cols-6 gap-2 overflow-y-auto pe-1"
+      className="grid max-h-72 w-full grid-cols-[repeat(auto-fit,minmax(4rem,1fr))] gap-2 overflow-y-auto p-1"
     >
-      <button
-        type="button"
-        role="radio"
-        aria-checked={value === null}
-        aria-label={strings.profile.avatar.initials}
-        tabIndex={activeIndex === 0 ? 0 : -1}
-        disabled={disabled}
-        onClick={() => onSelect(null)}
-        className={cn(
-          "flex h-12 w-12 items-center justify-center rounded-full border text-sm font-medium",
-          value === null
-            ? "border-accent-sea-glass ring-2 ring-accent-sea-glass/40"
-            : "border-outline-variant hover:border-outline-variant",
-          disabled && "opacity-50",
-        )}
-      >
-        {initialsOf(displayName)}
-      </button>
-      {AVATAR_KEYS.map((key, index) => (
+      {choices.map(({ key, label }) => (
         <button
-          key={key}
+          key={key ?? "initials"}
           type="button"
           role="radio"
-          aria-checked={value === key}
-          aria-label={strings.profile.avatar.option(index + 1)}
-          tabIndex={activeIndex === index + 1 ? 0 : -1}
+          aria-checked={selected === key}
+          aria-label={label}
+          title={label}
+          tabIndex={selected === key ? 0 : -1}
           disabled={disabled}
           onClick={() => onSelect(key)}
           className={cn(
-            "h-12 w-12 overflow-hidden rounded-full border",
-            value === key
+            "aspect-square w-full overflow-hidden rounded-full border text-sm font-medium",
+            selected === key
               ? "border-accent-sea-glass ring-2 ring-accent-sea-glass/40"
               : "border-outline-variant hover:border-outline-variant",
             disabled && "opacity-50",
           )}
         >
-          <img
-            src={avatarSrc(key)}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            width={48}
-            height={48}
-            className="h-full w-full object-cover"
-          />
+          {key === null ? initialsOf(displayName) : (
+            <img
+              src={avatarSrc(key)}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              width={80}
+              height={80}
+              className="h-full w-full object-cover"
+            />
+          )}
         </button>
       ))}
     </div>

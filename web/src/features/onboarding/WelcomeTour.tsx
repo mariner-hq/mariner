@@ -10,8 +10,7 @@ import { useTourSteps, useWelcomeTour, type WelcomeTourState } from "./hooks/use
 import { TOUR_STEPS } from "./lib/tour-steps";
 
 /**
- * First-run tour of mock UI: its own illustrations mean it works on any home
- * state, even an empty library. Completion is stored per account.
+ * Static illustrations work even before the first library scan.
  */
 export function WelcomeTour() {
   const tour = useWelcomeTour();
@@ -30,6 +29,12 @@ function TourDialog({ stepIndex, stepCount, saveError, next, back, finish }: Omi
   // Arrow keys drive the steps; Dialog owns the focus trap and Escape.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      // Keep the shell's search shortcut from navigating away during Help.
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const rtl = document.documentElement.dir === "rtl";
       if (event.key === (rtl ? "ArrowLeft" : "ArrowRight")) {
         event.preventDefault();
