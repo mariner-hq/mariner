@@ -1014,6 +1014,36 @@
         }
       }
     },
+    "/api/v1/admin/metadata/refresh/status": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Scheduled metadata/artwork refresh status: configured cadences, per-provider\ntotals, and the most recently updated refresh-state rows (last refreshed and\nrecent failures). Admin only.",
+        "operationId": "get_metadata_refresh_status",
+        "responses": {
+          "200": {
+            "description": "Refresh status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetadataRefreshStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin only"
+          },
+          "503": {
+            "description": "No metadata providers configured"
+          }
+        }
+      }
+    },
     "/api/v1/admin/metadata/{item_id}/apply": {
       "post": {
         "tags": [
@@ -15774,6 +15804,135 @@
               "type": "string"
             },
             "description": "Distinct match-provider display names, sorted."
+          }
+        }
+      },
+      "MetadataRefreshProviderStatusResponse": {
+        "type": "object",
+        "description": "One provider's refresh cadence and current state totals.",
+        "required": [
+          "provider",
+          "max_age_days",
+          "tracked",
+          "failed"
+        ],
+        "properties": {
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_age_days": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "newest_refreshed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "oldest_refreshed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "tracked": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MetadataRefreshStateResponse": {
+        "type": "object",
+        "description": "One refresh-state row as exposed to admins: last success/attempt, retry\nbudget, and the last error.",
+        "required": [
+          "entity_type",
+          "entity_id",
+          "provider",
+          "provider_key",
+          "attempt_count",
+          "updated_at"
+        ],
+        "properties": {
+          "attempt_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "entity_id": {
+            "type": "string"
+          },
+          "entity_type": {
+            "type": "string"
+          },
+          "last_attempt_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_success_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "next_attempt_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_key": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MetadataRefreshStatusResponse": {
+        "type": "object",
+        "description": "Scheduled metadata/artwork refresh status summary.",
+        "required": [
+          "enabled",
+          "providers",
+          "recent"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetadataRefreshProviderStatusResponse"
+            }
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetadataRefreshStateResponse"
+            }
           }
         }
       },

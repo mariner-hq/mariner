@@ -728,6 +728,51 @@ probe_enabled = true
 # Environment variable: MARINER_ENRICHMENT__METADATA_LANGUAGE
 metadata_language = "en-US"
 
+# ── [metadata_refresh] ──────────────────────────────────────────────────────
+# Scheduled metadata and artwork refresh for matched movies and shows. The
+# `metadata_refresh` scheduled task re-fetches rows from their stored provider
+# id, updates provider-sourced fields and artwork variants, and leaves local
+# metadata overrides and NFO rows untouched. Failures are logged and retried
+# with exponential backoff.
+#
+# TMDb's API Terms of Use (section 1.C) forbid caching TMDb content longer
+# than six months, so tmdb_max_age_days is capped at 180 and defaults to 150
+# for a safety margin; cached artwork whose provider has a configured max age
+# is also evicted by image maintenance past that age. TVDb and TVmaze refresh
+# are opt-in: 0 disables a provider's scheduled refresh. The task's run
+# frequency is edited on the admin Scheduled tasks page (seeded daily at
+# 03:00 UTC).
+# Environment variables: MARINER_METADATA_REFRESH__ENABLED,
+#...TMDB_MAX_AGE_DAYS,...TVDB_MAX_AGE_DAYS,...TVMAZE_MAX_AGE_DAYS,...BATCH_SIZE
+[metadata_refresh]
+# Master switch for the scheduled refresh task.
+# Default: true
+# Environment variable: MARINER_METADATA_REFRESH__ENABLED
+enabled = true
+
+# Refresh TMDb-sourced movie/show rows older than this many days (0 disables;
+# maximum 180 because of TMDb's six-month caching limit).
+# Default: 150
+# Environment variable: MARINER_METADATA_REFRESH__TMDB_MAX_AGE_DAYS
+tmdb_max_age_days = 150
+
+# Refresh TVDb-sourced rows older than this many days. 0 disables scheduled
+# TVDb refresh.
+# Default: 0
+# Environment variable: MARINER_METADATA_REFRESH__TVDB_MAX_AGE_DAYS
+tvdb_max_age_days = 0
+
+# Refresh TVmaze-sourced rows older than this many days. 0 disables scheduled
+# TVmaze refresh.
+# Default: 0
+# Environment variable: MARINER_METADATA_REFRESH__TVMAZE_MAX_AGE_DAYS
+tvmaze_max_age_days = 0
+
+# Number of due rows fetched per database page during a refresh pass.
+# Default: 100
+# Environment variable: MARINER_METADATA_REFRESH__BATCH_SIZE
+batch_size = 100
+
 # ── [scheduler] ──────────────────────────────────────────────────────────────
 # Background-job scheduler. Jobs beyond the cap stay due and are picked up by a
 # later 60 s tick; this bounds their combined read-pool pressure.

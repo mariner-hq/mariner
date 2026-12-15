@@ -64,6 +64,12 @@ impl WriteActor {
                  OR entity_id IN (SELECT id FROM tv_shows WHERE library_id = ?1) \
                  OR entity_id IN (SELECT id FROM tv_seasons \
                     WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1))",
+            // metadata_refresh_state is polymorphic (no SQL FK).
+            "DELETE FROM metadata_refresh_state WHERE \
+                 (entity_type = 'movie' AND entity_id IN \
+                    (SELECT id FROM media_items WHERE library_id = ?1)) \
+                 OR (entity_type = 'show' AND entity_id IN \
+                    (SELECT id FROM tv_shows WHERE library_id = ?1))",
             // provider_scores is likewise polymorphic (no SQL FK).
             "DELETE FROM provider_scores WHERE entity_id IN \
                  (SELECT id FROM media_items WHERE library_id = ?1) \
@@ -139,6 +145,7 @@ impl WriteActor {
             // provider_ids is polymorphic (no FK): an item is a movie or an
             // episode, so clear both entity types.
             "DELETE FROM provider_ids WHERE entity_type IN ('movie','episode') AND entity_id = ?1",
+            "DELETE FROM metadata_refresh_state WHERE entity_type = 'movie' AND entity_id = ?1",
             "DELETE FROM provider_scores WHERE entity_type IN ('movie','episode') AND entity_id = ?1",
             "DELETE FROM share_tokens WHERE item_id = ?1",
             "DELETE FROM metadata_overrides WHERE media_item_id = ?1",

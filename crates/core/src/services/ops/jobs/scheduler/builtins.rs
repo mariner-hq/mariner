@@ -60,7 +60,8 @@ pub fn builtin_jobs(deps: JobDeps, queue_max_concurrent: usize) -> Vec<Arc<dyn J
         jobs.push(probe_job_with_global_limit(probe, queue_max_concurrent));
     }
     if let Some(enrichment) = deps.enrichment {
-        jobs.push(enrich_job(enrichment));
+        jobs.push(enrich_job(enrichment.clone()));
+        jobs.push(metadata_refresh_job(enrichment));
     }
     jobs
 }
@@ -74,6 +75,19 @@ pub(super) fn enrich_job(enrichment: EnrichmentService) -> Arc<dyn JobExecutor> 
         .on(move |ctx| {
             let enrichment = enrichment.clone();
             async move { enrichment.run_bulk_job(ctx).await }
+        })
+        .executor()
+}
+
+/// `kind = "metadata_refresh"`: refresh due matched movies/shows from their
+/// stored provider ids. Per-row failures are persisted for retry by the
+/// refresh state table, so the job itself only fails on systemic errors.
+pub(super) fn metadata_refresh_job(enrichment: EnrichmentService) -> Arc<dyn JobExecutor> {
+    Job::new(crate::services::REFRESH_JOB_KIND, "Metadata refresh")
+        .daily(3, 0)
+        .on(move |ctx| {
+            let enrichment = enrichment.clone();
+            async move { enrichment.run_refresh_job(ctx).await }
         })
         .executor()
 }
@@ -488,5 +502,23 @@ mod tests {
         assert_eq!(probe_concurrency(8, 4), 3);
         assert_eq!(probe_concurrency(8, 1), 1);
         assert_eq!(probe_concurrency(2, 8), 2);
+    }
+
+    #[tokio::test]
+    async fn metadata_refresh_job_is_seeded_daily() {
+        let db = test_db().await;
+        let enrichment = EnrichmentService::new_for_test(
+            db.pool.clone(),
+            mariner_providers::gateway::Gateway::new(),
+            crate::events::EventBus::new(),
+            db.handle.clone(),
+        )
+        .await;
+        let job = metadata_refresh_job(enrichment);
+        assert_eq!(job.kind(), crate::services::REFRESH_JOB_KIND);
+        assert_eq!(
+            job.default_spec(),
+            Some(mariner_db::models::scheduled_task::ScheduleSpec::Daily { hour: 3, minute: 0 })
+        );
     }
 }

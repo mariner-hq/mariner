@@ -316,6 +316,7 @@ async fn run() {
         &events,
         write_actor_handle.clone(),
         gateway_handle,
+        config_store.clone(),
     );
     if enrichment.is_some() {
         tracing::info!(
@@ -799,6 +800,7 @@ async fn run() {
                 config.images.cache_dir.clone(),
                 config.images.max_cache_mb,
             )
+            .with_provider_max_age_days(config.metadata_refresh.provider_max_age_days())
             .with_write_actor(write_actor_handle.clone());
             // Background: never block readiness on a large cache sweep.
             tokio::spawn(async move {
@@ -911,6 +913,7 @@ async fn run() {
                     config.images.cache_dir.clone(),
                     config.images.max_cache_mb,
                 )
+                .with_provider_max_age_days(config.metadata_refresh.provider_max_age_days())
                 .with_write_actor(write_actor_handle.clone()),
                 db: DbMaintenance::new(write_actor_handle.clone()),
                 subtitles: config
@@ -1371,11 +1374,14 @@ fn build_enrichment_service(
     events: &EventBus,
     write_actor: mariner_core::WriteActorHandle,
     gateway: mariner_core::services::GatewayHandle,
+    config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
 ) -> Option<EnrichmentService> {
     Some(
         EnrichmentService::new(pool, gateway, events.clone(), write_actor)
             .with_max_concurrent(config.enrichment.max_concurrent)
-            .with_per_item_timeout(config.enrichment.per_item_timeout_seconds),
+            .with_per_item_timeout(config.enrichment.per_item_timeout_seconds)
+            .with_refresh_config(config.metadata_refresh.clone())
+            .with_config_store(config_store),
     )
 }
 

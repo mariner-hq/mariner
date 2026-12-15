@@ -29,6 +29,8 @@ pub struct EnrichmentService {
     /// job-handler clone becomes queue-aware when boot attaches it after the
     /// registry is built.
     job_queue: Arc<std::sync::OnceLock<QueueService>>,
+    refresh_config: crate::config::MetadataRefreshConfig,
+    config_store: Option<Arc<crate::config_store::ConfigStore>>,
 }
 
 impl EnrichmentService {
@@ -49,6 +51,8 @@ impl EnrichmentService {
             write_actor,
             image_prefetch: None,
             job_queue: Arc::new(std::sync::OnceLock::new()),
+            refresh_config: crate::config::MetadataRefreshConfig::default(),
+            config_store: None,
         }
     }
 
@@ -103,9 +107,30 @@ impl EnrichmentService {
         self
     }
 
+    pub fn with_refresh_config(mut self, config: crate::config::MetadataRefreshConfig) -> Self {
+        self.refresh_config = config;
+        self
+    }
+
+    pub fn with_config_store(mut self, store: Arc<crate::config_store::ConfigStore>) -> Self {
+        self.config_store = Some(store);
+        self
+    }
+
+    pub(super) fn current_refresh_policy(&self) -> crate::config::MetadataRefreshConfig {
+        if let Some(store) = &self.config_store {
+            return store.effective().metadata_refresh;
+        }
+        self.refresh_config.clone()
+    }
+
+    pub(super) fn write_actor_handle(&self) -> &WriteActorHandle {
+        &self.write_actor
+    }
+
     /// Best-effort prefetch of an owner's poster + backdrop: fire-and-forget,
     /// bounded by the image service's semaphore, failures only logged.
-    fn spawn_image_prefetch(&self, owner: ImagePrefetchOwner) {
+    pub(super) fn spawn_image_prefetch(&self, owner: ImagePrefetchOwner) {
         let Some(images) = self.image_prefetch.clone() else {
             return;
         };
@@ -832,6 +857,7 @@ impl EnrichmentService {
                         metadata: metadata.clone(),
                         library_type: LibraryType::Movie,
                         needs_review: false,
+                        refresh: false,
                         reply: tx,
                     })
                     .await;
@@ -894,6 +920,7 @@ impl EnrichmentService {
                 show_id: show_id.clone(),
                 library_id,
                 metadata,
+                refresh: false,
                 reply: tx,
             })
             .await
@@ -1018,6 +1045,7 @@ impl EnrichmentService {
                 show_id: show_id.clone(),
                 library_id,
                 metadata,
+                refresh: false,
                 reply: tx,
             })
             .await
@@ -1106,6 +1134,7 @@ impl EnrichmentService {
                 metadata,
                 library_type,
                 needs_review: false,
+                refresh: false,
                 reply: tx,
             })
             .await

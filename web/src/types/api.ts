@@ -394,6 +394,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/metadata/refresh/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scheduled metadata/artwork refresh status: configured cadences, per-provider
+         *     totals, and the most recently updated refresh-state rows (last refreshed and
+         *     recent failures). Admin only.
+         */
+        get: operations["get_metadata_refresh_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/metadata/{item_id}/apply": {
         parameters: {
             query?: never;
@@ -5299,6 +5320,47 @@ export interface components {
             /** @description Distinct match-provider display names, sorted. */
             names: string[];
         };
+        /** @description One provider's refresh cadence and current state totals. */
+        MetadataRefreshProviderStatusResponse: {
+            /** Format: int64 */
+            failed: number;
+            /** Format: int32 */
+            max_age_days: number;
+            /** Format: int64 */
+            newest_refreshed_at?: number | null;
+            /** Format: int64 */
+            oldest_refreshed_at?: number | null;
+            provider: string;
+            /** Format: int64 */
+            tracked: number;
+        };
+        /**
+         * @description One refresh-state row as exposed to admins: last success/attempt, retry
+         *     budget, and the last error.
+         */
+        MetadataRefreshStateResponse: {
+            /** Format: int64 */
+            attempt_count: number;
+            entity_id: string;
+            entity_type: string;
+            /** Format: int64 */
+            last_attempt_at?: number | null;
+            last_error?: string | null;
+            /** Format: int64 */
+            last_success_at?: number | null;
+            /** Format: int64 */
+            next_attempt_at?: number | null;
+            provider: string;
+            provider_key: string;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        /** @description Scheduled metadata/artwork refresh status summary. */
+        MetadataRefreshStatusResponse: {
+            enabled: boolean;
+            providers: components["schemas"]["MetadataRefreshProviderStatusResponse"][];
+            recent: components["schemas"]["MetadataRefreshStateResponse"][];
+        };
         /**
          * @description The health report's missing-metadata section — media items and TV shows
          *     that have not been enriched yet. TV seasons/episodes are not surfaced
@@ -7636,6 +7698,47 @@ export interface operations {
             };
             /** @description Admin only */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_metadata_refresh_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Refresh status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetadataRefreshStatusResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No metadata providers configured */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

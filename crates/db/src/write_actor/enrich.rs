@@ -206,65 +206,80 @@ impl WriteActor {
         show_id: ShowId,
         library_id: LibraryId,
         metadata: &ProviderMetadata,
+        refresh: bool,
     ) -> Result<EnrichShowFullResult, WriteError> {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
         let mut result = EnrichShowFullResult::default();
+        if refresh {
+            let existing: Option<String> =
+                sqlx::query_scalar("SELECT provider FROM tv_shows WHERE id = ?1")
+                    .bind(show_id.as_str())
+                    .fetch_optional(&mut self.conn)
+                    .await?;
+            if existing.as_deref() == Some("nfo") {
+                return Ok(result);
+            }
+        }
 
         let backdrop_url = Self::best_backdrop_url(&metadata.images);
-        self.execute_generic_update(
-            TableName::TvShows,
-            &[
-                "provider_id",
-                "provider",
-                "poster_url",
-                "backdrop_url",
-                "overview",
-                "year",
-                "content_rating",
-                "updated_at",
-                "status",
-                "original_language",
-                "original_country",
-                "first_aired",
-                "last_aired",
-                "next_aired",
-                "average_runtime",
-                "slug",
-                "score",
-                "original_network",
-            ],
-            &[
-                SqlValue::opt_text(non_empty(metadata.provider_id.as_str())),
-                SqlValue::opt_text(non_empty(metadata.provider.as_str())),
-                SqlValue::opt_text(metadata.poster_url.as_deref()),
-                SqlValue::opt_text(backdrop_url.as_deref()),
-                SqlValue::opt_text(metadata.overview.as_deref()),
-                SqlValue::opt_integer(metadata.year),
-                SqlValue::opt_text(metadata.content_rating.as_deref()),
-                SqlValue::integer(now),
-                SqlValue::opt_text(metadata.status.as_deref()),
-                SqlValue::opt_text(metadata.original_language.as_deref()),
-                SqlValue::opt_text(metadata.original_country.as_deref()),
-                SqlValue::opt_integer(mariner_types::iso_date_to_epoch(
-                    metadata.first_aired.as_deref(),
-                )),
-                SqlValue::opt_integer(mariner_types::iso_date_to_epoch(
-                    metadata.last_aired.as_deref(),
-                )),
-                SqlValue::opt_integer(mariner_types::iso_date_to_epoch(
-                    metadata.next_aired.as_deref(),
-                )),
-                SqlValue::opt_integer(metadata.average_runtime),
-                SqlValue::opt_text(metadata.slug.as_deref()),
-                SqlValue::opt_real(metadata.score),
-                SqlValue::opt_text(metadata.networks.first().map(|n| n.name.as_str())),
-            ],
-            &["id"],
-            &[SqlValue::text(show_id.as_str())],
-        )
-        .await?;
-        result.shows_updated = 1;
+        let show_rows_updated = self
+            .execute_generic_update(
+                TableName::TvShows,
+                &[
+                    "provider_id",
+                    "provider",
+                    "poster_url",
+                    "backdrop_url",
+                    "overview",
+                    "year",
+                    "content_rating",
+                    "updated_at",
+                    "status",
+                    "original_language",
+                    "original_country",
+                    "first_aired",
+                    "last_aired",
+                    "next_aired",
+                    "average_runtime",
+                    "slug",
+                    "score",
+                    "original_network",
+                ],
+                &[
+                    SqlValue::opt_text(non_empty(metadata.provider_id.as_str())),
+                    SqlValue::opt_text(non_empty(metadata.provider.as_str())),
+                    SqlValue::opt_text(metadata.poster_url.as_deref()),
+                    SqlValue::opt_text(backdrop_url.as_deref()),
+                    SqlValue::opt_text(metadata.overview.as_deref()),
+                    SqlValue::opt_integer(metadata.year),
+                    SqlValue::opt_text(metadata.content_rating.as_deref()),
+                    SqlValue::integer(now),
+                    SqlValue::opt_text(metadata.status.as_deref()),
+                    SqlValue::opt_text(metadata.original_language.as_deref()),
+                    SqlValue::opt_text(metadata.original_country.as_deref()),
+                    SqlValue::opt_integer(mariner_types::iso_date_to_epoch(
+                        metadata.first_aired.as_deref(),
+                    )),
+                    SqlValue::opt_integer(mariner_types::iso_date_to_epoch(
+                        metadata.last_aired.as_deref(),
+                    )),
+                    SqlValue::opt_integer(mariner_types::iso_date_to_epoch(
+                        metadata.next_aired.as_deref(),
+                    )),
+                    SqlValue::opt_integer(metadata.average_runtime),
+                    SqlValue::opt_text(metadata.slug.as_deref()),
+                    SqlValue::opt_real(metadata.score),
+                    SqlValue::opt_text(metadata.networks.first().map(|n| n.name.as_str())),
+                ],
+                &["id"],
+                &[SqlValue::text(show_id.as_str())],
+            )
+            .await?;
+        result.shows_updated = show_rows_updated;
+        if show_rows_updated == 0 {
+            return Ok(result);
+        }
 
         // Show-level normalized scores (the entity the browse engine lists by).
         self.persist_scores(ScoreEntity::Show, show_id.as_str(), metadata)
@@ -434,15 +449,19 @@ impl WriteActor {
                     );
                     continue;
                 };
-                if Self::upsert_episode_metadata_guarded(
+                let written = Self::upsert_episode_metadata_guarded(
                     &mut self.conn,
                     item_id.as_str(),
                     &metadata.provider,
                     ep,
+                    refresh,
                 )
-                .await?
-                {
+                .await?;
+                if written {
                     result.episodes_written += 1;
+                }
+                if refresh && !written {
+                    continue;
                 }
 
                 // Episode ratings use the episode's own vote sample, not an
@@ -550,6 +569,7 @@ impl WriteActor {
         item_id: &str,
         provider: &str,
         ep: &ProviderEpisode,
+        refresh: bool,
     ) -> Result<bool, WriteError> {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
@@ -575,7 +595,8 @@ impl WriteActor {
                  vote_count=excluded.vote_count, absolute_number=excluded.absolute_number, \
                  finale_type=excluded.finale_type, production_code=excluded.production_code, \
                  episode_type=excluded.episode_type, updated_at=excluded.updated_at \
-                 WHERE needs_review = 1 OR provider = 'fallback'",
+                 WHERE needs_review = 1 OR provider = 'fallback' \
+                    OR (?20 AND (provider IS NULL OR provider <> 'nfo'))",
         )
         .bind(MediaMetadataId::new())
         .bind(item_id)
@@ -598,6 +619,7 @@ impl WriteActor {
         .bind(false)
         .bind(now)
         .bind(now)
+        .bind(refresh)
         .execute(conn)
         .await?;
         Ok(r.rows_affected() > 0)
@@ -641,10 +663,21 @@ impl WriteActor {
         metadata: &ProviderMetadata,
         library_type: &LibraryType,
         needs_review: bool,
+        refresh: bool,
     ) -> Result<EnrichItemFullResult, WriteError> {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
         let mut result = EnrichItemFullResult::default();
+        if refresh {
+            let existing: Option<String> =
+                sqlx::query_scalar("SELECT provider FROM media_metadata WHERE media_item_id = ?1")
+                    .bind(item_id.as_str())
+                    .fetch_optional(&mut self.conn)
+                    .await?;
+            if existing.as_deref() == Some("nfo") {
+                return Ok(result);
+            }
+        }
 
         // Registry entity type: `provider_ids` CHECK allows 'movie' | 'episode';
         // music has no registry entity, so its ids are skipped.
@@ -659,7 +692,7 @@ impl WriteActor {
         // refresh to absent/`needs_review`/`fallback` rows, so a verified title is
         // never clobbered.
         let backdrop_url = Self::best_backdrop_url(&metadata.images);
-        sqlx::query(
+        let r = sqlx::query(
             "INSERT INTO media_metadata \
                  (id, media_item_id, title, year, runtime, overview, poster_url, \
                   backdrop_url, provider_id, provider, release_date, vote_average, vote_count, \
@@ -679,7 +712,8 @@ impl WriteActor {
                  tagline = excluded.tagline, budget = excluded.budget, revenue = excluded.revenue, \
                  status = excluded.status, original_language = excluded.original_language, \
                  original_country = excluded.original_country, updated_at = excluded.updated_at \
-                 WHERE needs_review = 1 OR provider = 'fallback'",
+                 WHERE needs_review = 1 OR provider = 'fallback' \
+                    OR (?26 AND (provider IS NULL OR provider <> 'nfo'))",
         )
         .bind(MediaMetadataId::new())
         .bind(item_id.clone())
@@ -710,9 +744,14 @@ impl WriteActor {
         .bind(metadata.original_country.as_deref())
         .bind(now)
         .bind(now)
+        .bind(refresh)
         .execute(&mut self.conn)
         .await?;
-        result.items_written = 1;
+        let rows_affected = r.rows_affected();
+        result.items_written = if refresh { rows_affected } else { 1 };
+        if refresh && rows_affected == 0 {
+            return Ok(result);
+        }
 
         // Artwork variants, idempotent on (media_item_id, kind, url); cache state
         // is untouched here.

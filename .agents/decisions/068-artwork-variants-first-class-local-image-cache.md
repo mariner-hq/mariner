@@ -51,8 +51,12 @@ is derived data.
   `ImageMaintenance` (a `MaintenanceTask`: orphan sweep, size-capped LRU)
   from startup + a daily loop — the scheduled-jobs runner later (the trait is
   the seam).
-- **No TTL, no backfill:** artwork is long-lived (size-capped LRU, not TTL);
-  pre-alpha repo has no legacy data to seed.
+- **No TTL, no backfill, except provider cache-age bounds:** artwork is
+  long-lived (size-capped LRU, not TTL); pre-alpha repo has no legacy data to
+  seed. **Amendment (2026-12-15, MAR-246):** providers with a configured
+  refresh maximum age (TMDb's six-month caching restriction) also evict cached
+  image bytes past that age in `ImageMaintenance`; rows survive with
+  `cached_at` cleared so a fresh request refetches.
 - **Art picker:** `GET /items/{id}/images` (variants + best-of-kind
   `selected`), variant serve, and `PUT …/select` promoting via a **metadata
   override** (`poster_url`/`backdrop_url`) — the choice survives

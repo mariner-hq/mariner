@@ -637,6 +637,71 @@ const fn default_enrichment_max_concurrent() -> usize {
     1
 }
 
+/// Scheduled metadata and artwork refresh policy. Per-provider maximum age in
+/// days; `0` disables that provider. TMDb is bounded by its six-month caching
+/// term, so its age cannot exceed 180 days.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MetadataRefreshConfig {
+    /// Master switch for the scheduled refresh job. Default: true.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Refresh TMDb-sourced rows older than this many days. Default: 150,
+    /// leaving a margin below the six-month TMDb caching limit (max 180).
+    #[serde(default = "default_tmdb_max_age_days")]
+    pub tmdb_max_age_days: u32,
+
+    /// Refresh TVDb-sourced rows older than this many days. `0` disables
+    /// scheduled TVDb refresh. Default: 0.
+    #[serde(default = "default_disabled_max_age_days")]
+    pub tvdb_max_age_days: u32,
+
+    /// Refresh TVmaze-sourced rows older than this many days. `0` disables
+    /// scheduled TVmaze refresh. Default: 0.
+    #[serde(default = "default_disabled_max_age_days")]
+    pub tvmaze_max_age_days: u32,
+
+    /// Number of due rows fetched per database page. Default: 100.
+    #[serde(default = "default_metadata_refresh_batch_size")]
+    pub batch_size: usize,
+}
+
+impl Default for MetadataRefreshConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            tmdb_max_age_days: default_tmdb_max_age_days(),
+            tvdb_max_age_days: default_disabled_max_age_days(),
+            tvmaze_max_age_days: default_disabled_max_age_days(),
+            batch_size: default_metadata_refresh_batch_size(),
+        }
+    }
+}
+
+impl MetadataRefreshConfig {
+    /// Configured per-provider maximum cache age in days, including zero
+    /// entries (which disable that provider's scheduled refresh).
+    pub fn provider_max_age_days(&self) -> Vec<(&'static str, u32)> {
+        vec![
+            ("tmdb", self.tmdb_max_age_days),
+            ("tvdb", self.tvdb_max_age_days),
+            ("tvmaze", self.tvmaze_max_age_days),
+        ]
+    }
+}
+
+const fn default_tmdb_max_age_days() -> u32 {
+    150
+}
+
+const fn default_disabled_max_age_days() -> u32 {
+    0
+}
+
+const fn default_metadata_refresh_batch_size() -> usize {
+    100
+}
+
 const fn default_enrichment_per_item_timeout() -> u64 {
     120
 }

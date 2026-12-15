@@ -941,7 +941,7 @@ async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
         .await
         .expect("actor connection");
     let result = actor
-        .execute_enrich_show_full(show.id.clone(), lib.id.clone(), &metadata)
+        .execute_enrich_show_full(show.id.clone(), lib.id.clone(), &metadata, false)
         .await
         .expect("enrich_show_full should succeed");
 
@@ -1107,7 +1107,7 @@ async fn enrich_show_full_absolute_fallback_skips_when_local_sequence_has_gaps()
         .await
         .expect("actor connection");
     let result = actor
-        .execute_enrich_show_full(show.id.clone(), lib.id.clone(), &metadata)
+        .execute_enrich_show_full(show.id.clone(), lib.id.clone(), &metadata, false)
         .await
         .expect("enrich_show_full should succeed");
 
@@ -1260,7 +1260,7 @@ async fn enrich_show_full_absolute_fallback_never_maps_onto_specials() {
         .await
         .expect("actor connection");
     let result = actor
-        .execute_enrich_show_full(show.id.clone(), lib.id.clone(), &metadata)
+        .execute_enrich_show_full(show.id.clone(), lib.id.clone(), &metadata, false)
         .await
         .expect("enrich_show_full should succeed");
 
