@@ -1334,3 +1334,78 @@ impl LibraryMountsResponse {
         }
     }
 }
+
+// ── Admin: scheduled metadata refresh status ────────────────────────────────
+
+/// One provider's refresh cadence and current state totals.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MetadataRefreshProviderStatusResponse {
+    pub provider: String,
+    pub max_age_days: u32,
+    pub tracked: i64,
+    pub failed: i64,
+    pub oldest_refreshed_at: Option<i64>,
+    pub newest_refreshed_at: Option<i64>,
+}
+
+/// One refresh-state row as exposed to admins: last success/attempt, retry
+/// budget, and the last error.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MetadataRefreshStateResponse {
+    pub entity_type: String,
+    pub entity_id: String,
+    pub provider: String,
+    pub provider_key: String,
+    pub last_success_at: Option<i64>,
+    pub last_attempt_at: Option<i64>,
+    pub attempt_count: i64,
+    pub last_error: Option<String>,
+    pub next_attempt_at: Option<i64>,
+    pub updated_at: i64,
+}
+
+/// Scheduled metadata/artwork refresh status summary.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MetadataRefreshStatusResponse {
+    pub enabled: bool,
+    #[schema(required)]
+    pub providers: Vec<MetadataRefreshProviderStatusResponse>,
+    #[schema(required)]
+    pub recent: Vec<MetadataRefreshStateResponse>,
+}
+
+impl MetadataRefreshStatusResponse {
+    pub fn from_status(status: &mariner_core::services::MetadataRefreshStatus) -> Self {
+        Self {
+            enabled: status.enabled,
+            providers: status
+                .providers
+                .iter()
+                .map(|provider| MetadataRefreshProviderStatusResponse {
+                    provider: provider.provider.clone(),
+                    max_age_days: provider.max_age_days,
+                    tracked: provider.tracked,
+                    failed: provider.failed,
+                    oldest_refreshed_at: provider.oldest_refreshed_at,
+                    newest_refreshed_at: provider.newest_refreshed_at,
+                })
+                .collect(),
+            recent: status
+                .recent
+                .iter()
+                .map(|state| MetadataRefreshStateResponse {
+                    entity_type: state.entity_type.as_str().to_owned(),
+                    entity_id: state.entity_id.clone(),
+                    provider: state.provider.clone(),
+                    provider_key: state.provider_key.clone(),
+                    last_success_at: state.last_success_at,
+                    last_attempt_at: state.last_attempt_at,
+                    attempt_count: state.attempt_count,
+                    last_error: state.last_error.clone(),
+                    next_attempt_at: state.next_attempt_at,
+                    updated_at: state.updated_at,
+                })
+                .collect(),
+        }
+    }
+}

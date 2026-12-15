@@ -8,6 +8,7 @@ use crate::models::{
     duplicate_resolution::DuplicateAction,
     marker_analysis::{AnalysisStatus, AttemptCountOp},
     media_item::NewMediaItem,
+    metadata_refresh_state::RefreshEntityType,
     profile::NewProfile,
     tv_season::{self, TvSeason},
     tv_show::{self, TvShow},
@@ -366,6 +367,8 @@ pub enum WriteCommand {
         show_id: ShowId,
         library_id: LibraryId,
         metadata: ProviderMetadata,
+        /// Refresh mode updates verified rows too (never NFO rows).
+        refresh: bool,
         reply: oneshot::Sender<Result<EnrichShowFullResult, WriteError>>,
     },
     /// Enrich one movie/music item (or a lone episode) with the extended
@@ -379,7 +382,28 @@ pub enum WriteCommand {
         /// True when the match was auto-resolved from ambiguous results (manual
         /// applies pass `false`).
         needs_review: bool,
+        /// Refresh mode updates verified rows too (never NFO rows).
+        refresh: bool,
         reply: oneshot::Sender<Result<EnrichItemFullResult, WriteError>>,
+    },
+    /// Record a successful metadata refresh for one matched entity.
+    RecordMetadataRefreshSuccess {
+        entity_type: RefreshEntityType,
+        entity_id: String,
+        provider: String,
+        provider_key: String,
+        now: i64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    /// Record a failed refresh attempt, bumping the retry budget and backoff.
+    RecordMetadataRefreshFailure {
+        entity_type: RefreshEntityType,
+        entity_id: String,
+        provider: String,
+        provider_key: String,
+        error: String,
+        now: i64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     /// Write a filename-title fallback row, but only when the item has no
     /// metadata row yet or its row is itself a fallback. A verified/provider row
@@ -652,6 +676,7 @@ pub enum TableName {
     JobRuns,
     ProviderIds,
     ProviderScores,
+    MetadataRefreshState,
     MediaItemTrailers,
     TvShowTrailers,
     TvSeasonTrailers,
@@ -708,6 +733,7 @@ impl TableName {
             TableName::JobRuns => "job_runs",
             TableName::ProviderIds => "provider_ids",
             TableName::ProviderScores => "provider_scores",
+            TableName::MetadataRefreshState => "metadata_refresh_state",
             TableName::MediaItemTrailers => "media_item_trailers",
             TableName::TvShowTrailers => "tv_show_trailers",
             TableName::TvSeasonTrailers => "tv_season_trailers",
@@ -1036,9 +1062,10 @@ impl WriteActor {
                 show_id,
                 library_id,
                 metadata,
+                refresh,
                 ..
             } => self
-                .execute_enrich_show_full(show_id.clone(), library_id.clone(), metadata)
+                .execute_enrich_show_full(show_id.clone(), library_id.clone(), metadata, *refresh)
                 .await
                 .map(CommandOutcome::EnrichShow),
             WriteCommand::EnrichItemFull {
@@ -1046,11 +1073,56 @@ impl WriteActor {
                 metadata,
                 library_type,
                 needs_review,
+                refresh,
                 ..
             } => self
-                .execute_enrich_item_full(item_id.clone(), metadata, library_type, *needs_review)
+                .execute_enrich_item_full(
+                    item_id.clone(),
+                    metadata,
+                    library_type,
+                    *needs_review,
+                    *refresh,
+                )
                 .await
                 .map(CommandOutcome::EnrichItem),
+            WriteCommand::RecordMetadataRefreshSuccess {
+                entity_type,
+                entity_id,
+                provider,
+                provider_key,
+                now,
+                ..
+            } => self
+                .execute_record_metadata_refresh_success(
+                    *entity_type,
+                    entity_id,
+                    provider,
+                    provider_key,
+                    *now,
+                )
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::RecordMetadataRefreshFailure {
+                entity_type,
+                entity_id,
+                provider,
+                provider_key,
+                error,
+                now,
+                ..
+            } => self
+                .execute_record_metadata_refresh_failure(
+                    refresh_state::MetadataRefreshFailureWrite {
+                        entity_type: *entity_type,
+                        entity_id,
+                        provider,
+                        provider_key,
+                        error,
+                        now: *now,
+                    },
+                )
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::UpsertFallbackTitle {
                 item_id,
                 title,
@@ -1402,6 +1474,8 @@ impl WriteActor {
             WriteCommand::EnrichItem { reply, .. }
             | WriteCommand::EnrichShow { reply, .. }
             | WriteCommand::UpsertFallbackTitle { reply, .. }
+            | WriteCommand::RecordMetadataRefreshSuccess { reply, .. }
+            | WriteCommand::RecordMetadataRefreshFailure { reply, .. }
             | WriteCommand::ProbeItem { reply, .. }
             | WriteCommand::RecordProbeFailure { reply, .. }
             | WriteCommand::InsertBatch { reply, .. }
@@ -1448,6 +1522,7 @@ mod maintenance;
 mod markers;
 mod playback;
 mod probe;
+mod refresh_state;
 mod scores;
 mod sessions;
 

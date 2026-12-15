@@ -191,12 +191,14 @@ mod bulk;
 mod gateway;
 mod pool;
 mod queue;
+mod refresh;
 mod service;
 
 pub use bulk::*;
 pub use gateway::GatewayHandle;
 pub use pool::*;
 pub use queue::*;
+pub use refresh::*;
 pub use service::*;
 
 #[cfg(test)]

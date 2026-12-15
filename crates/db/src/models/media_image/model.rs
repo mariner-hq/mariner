@@ -7,6 +7,7 @@ pub struct CachedImageRow {
     pub id: ImageId,
     pub subject_id: String,
     pub kind: String,
+    pub provider: String,
     pub cached_at: Option<i64>,
     pub cached_size: Option<i64>,
 }

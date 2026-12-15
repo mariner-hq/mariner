@@ -56,7 +56,8 @@ pub use enrichment::{
     EnrichmentError, EnrichmentFailure, EnrichmentJobConfig, EnrichmentJobFilter,
     EnrichmentJobTarget, EnrichmentMode, EnrichmentPreviewRow, EnrichmentQueue, EnrichmentReport,
     EnrichmentService, EnrichmentTargetKind, EnrichmentTask, EnrichmentWorkerPool, GatewayHandle,
-    JOB_KIND, MAX_BULK_TARGETS, MAX_PREVIEW_TARGETS, PendingEnrichmentPage,
+    JOB_KIND, MAX_BULK_TARGETS, MAX_PREVIEW_TARGETS, MetadataRefreshProviderStatus,
+    MetadataRefreshStatus, PendingEnrichmentPage, REFRESH_JOB_KIND,
 };
 pub use error::ServiceError;
 pub use favorite::FavoriteService;

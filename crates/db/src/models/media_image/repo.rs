@@ -257,7 +257,7 @@ pub async fn find_content_type(
 
 pub async fn find_cached_items(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
-        "SELECT id, media_item_id AS subject_id, kind, cached_at, cached_size \
+        "SELECT id, media_item_id AS subject_id, kind, provider, cached_at, cached_size \
          FROM media_item_images WHERE cached_at IS NOT NULL",
     )
     .fetch_all(pool)
@@ -267,7 +267,7 @@ pub async fn find_cached_items(pool: &SqlitePool) -> Result<Vec<CachedImageRow>,
 
 pub async fn find_cached_shows(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
-        "SELECT id, show_id AS subject_id, kind, cached_at, cached_size \
+        "SELECT id, show_id AS subject_id, kind, provider, cached_at, cached_size \
          FROM tv_show_images WHERE cached_at IS NOT NULL",
     )
     .fetch_all(pool)
@@ -277,7 +277,7 @@ pub async fn find_cached_shows(pool: &SqlitePool) -> Result<Vec<CachedImageRow>,
 
 pub async fn find_cached_seasons(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
-        "SELECT id, season_id AS subject_id, kind, cached_at, cached_size \
+        "SELECT id, season_id AS subject_id, kind, provider, cached_at, cached_size \
          FROM tv_season_images WHERE cached_at IS NOT NULL",
     )
     .fetch_all(pool)
@@ -287,7 +287,7 @@ pub async fn find_cached_seasons(pool: &SqlitePool) -> Result<Vec<CachedImageRow
 
 pub async fn find_cached_people(pool: &SqlitePool) -> Result<Vec<CachedImageRow>, ModelError> {
     sqlx::query_as::<_, CachedImageRow>(
-        "SELECT id, person_id AS subject_id, kind, cached_at, cached_size \
+        "SELECT id, person_id AS subject_id, kind, provider, cached_at, cached_size \
          FROM people_images WHERE cached_at IS NOT NULL",
     )
     .fetch_all(pool)

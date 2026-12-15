@@ -39,6 +39,8 @@ pub struct ImageMaintenance {
     cache_dir: PathBuf,
     /// Eviction budget in MB; `0` disables size-based eviction.
     max_cache_mb: u64,
+    /// Provider-specific maximum cache age in days (0 = no age eviction).
+    provider_max_age_days: Vec<(&'static str, u32)>,
     write_actor: Option<WriteActorHandle>,
 }
 
@@ -48,8 +50,23 @@ impl ImageMaintenance {
             pool,
             cache_dir,
             max_cache_mb,
+            provider_max_age_days: Vec::new(),
             write_actor: None,
         }
+    }
+
+    /// Evict cached artwork for providers with a configured maximum age
+    /// (TMDb's cache limit). `0` leaves a provider's cache age-unbounded.
+    pub fn with_provider_max_age_days(mut self, ages: Vec<(&'static str, u32)>) -> Self {
+        self.provider_max_age_days = ages;
+        self
+    }
+
+    fn provider_expired_cutoff(&self, provider: &str, now: i64) -> Option<i64> {
+        self.provider_max_age_days.iter().find_map(|(name, days)| {
+            (*days > 0 && provider.eq_ignore_ascii_case(name))
+                .then(|| now.saturating_sub(i64::from(*days) * 86_400))
+        })
     }
 
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
@@ -205,8 +222,21 @@ impl ImageMaintenance {
                 .join(&row.subject_id)
                 .join(&row.kind)
                 .join(row.id.to_string());
-            expected.insert(path.clone());
             let size = row.cached_size.unwrap_or(0).max(0) as u64;
+            if let Some(cutoff) = self.provider_expired_cutoff(&row.provider, now)
+                && row.cached_at.is_some_and(|cached_at| cached_at <= cutoff)
+            {
+                if tokio::fs::try_exists(&path).await.unwrap_or(false)
+                    && tokio::fs::remove_file(&path).await.is_ok()
+                {
+                    report.files_deleted += 1;
+                    report.bytes_freed += size;
+                }
+                self.clear_row(table, &row, now).await;
+                report.rows_cleared += 1;
+                continue;
+            }
+            expected.insert(path.clone());
             if tokio::fs::try_exists(&path).await.unwrap_or(false) {
                 cache_bytes = cache_bytes.saturating_add(size);
                 live.push((table, row, path, size));
@@ -442,6 +472,64 @@ mod tests {
 
         assert_eq!(report.files_deleted, 0, "budget 0 = no size eviction");
         assert!(report.cache_bytes > 0);
+    }
+
+    #[tokio::test]
+    async fn evicts_provider_cached_images_past_configured_age() {
+        let db = test_db().await;
+        let cache_dir = tempfile::tempdir().expect("cache tempdir");
+        let item = seed_item(&db).await;
+        let now = 1_000_000;
+        let old = seed_cached(
+            &db,
+            cache_dir.path(),
+            &item,
+            "poster",
+            "https://a/old.jpg",
+            100,
+            &[0u8; 64],
+        )
+        .await;
+        let fresh = seed_cached(
+            &db,
+            cache_dir.path(),
+            &item,
+            "backdrop",
+            "https://a/fresh.jpg",
+            now - 3600,
+            &[0u8; 64],
+        )
+        .await;
+
+        let report = maintenance(&db.pool, cache_dir.path(), 0)
+            .with_provider_max_age_days(vec![("tmdb", 1)])
+            .with_write_actor(db.handle.clone())
+            .run_pass(now)
+            .await;
+
+        assert_eq!(report.files_deleted, 1);
+        assert_eq!(report.rows_cleared, 1);
+        assert_eq!(report.bytes_freed, old.size);
+        assert_eq!(report.cache_bytes, fresh.size);
+        assert!(!old.path.exists(), "aged provider cache file removed");
+        assert!(fresh.path.exists(), "fresh cache file survives");
+        let rows = media_image::find_by_item_id(&db.pool, item.clone())
+            .await
+            .expect("rows");
+        assert!(
+            rows.iter()
+                .find(|r| r.id == old.row_id)
+                .expect("old row")
+                .cached_at
+                .is_none()
+        );
+        assert!(
+            rows.iter()
+                .find(|r| r.id == fresh.row_id)
+                .expect("fresh row")
+                .cached_at
+                .is_some()
+        );
     }
 
     #[tokio::test]

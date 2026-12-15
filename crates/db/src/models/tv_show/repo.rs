@@ -330,6 +330,12 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), Mo
         &crate::models::provider_id::show_ref(&id),
     )
     .await?;
+    crate::models::metadata_refresh_state::delete_for_entity(
+        write_actor,
+        crate::models::metadata_refresh_state::RefreshEntityType::Show,
+        &crate::models::metadata_refresh_state::show_ref(&id),
+    )
+    .await?;
     Ok(())
 }
 

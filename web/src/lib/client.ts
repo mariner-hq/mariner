@@ -44,6 +44,12 @@ export const client = {
         get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/admin/metadata/providers", { ...init }),
       },
+      refresh: {
+        status: {
+          get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.GET("/api/v1/admin/metadata/refresh/status", { ...init }),
+        },
+      },
       search: {
         post: (item_id: string, body: components["schemas"]["ProviderSearchRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.POST("/api/v1/admin/metadata/{item_id}/search", { params: { path: { item_id } }, body, ...init }),

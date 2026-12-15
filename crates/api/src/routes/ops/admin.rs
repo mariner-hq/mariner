@@ -10,8 +10,9 @@ use crate::routes::dto::{
     HealthItemResponse, HealthReason, HealthReportResponse, LibraryMountsResponse,
     LibraryPipelineStatusResponse, MetadataCandidateResponse, MetadataHealthGroupResponse,
     MetadataHealthItemResponse, MetadataProviderDefaults, MetadataProvidersResponse,
-    MissingMetadataResponse, NeedsReviewPageResponse, ProviderApplyRequest, ProviderSearchRequest,
-    ResolveDuplicatesRequest, TrickplayGenerateResponse, UndoDuplicateResolutionRequest,
+    MetadataRefreshStatusResponse, MissingMetadataResponse, NeedsReviewPageResponse,
+    ProviderApplyRequest, ProviderSearchRequest, ResolveDuplicatesRequest,
+    TrickplayGenerateResponse, UndoDuplicateResolutionRequest,
 };
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
@@ -48,6 +49,10 @@ pub fn router() -> Router<crate::AppState> {
         .route(
             "/api/v1/admin/metadata/providers",
             get(get_metadata_providers),
+        )
+        .route(
+            "/api/v1/admin/metadata/refresh/status",
+            get(get_metadata_refresh_status),
         )
         .route(
             "/api/v1/admin/metadata/:item_id/search",
@@ -533,6 +538,35 @@ async fn get_metadata_providers(
         names,
         MetadataProviderDefaults::new(movie, tv, music),
     )))
+}
+
+/// Scheduled metadata/artwork refresh status: configured cadences, per-provider
+/// totals, and the most recently updated refresh-state rows (last refreshed and
+/// recent failures). Admin only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/metadata/refresh/status",
+    tag = "admin",
+    responses(
+        (status = 200, description = "Refresh status", body = MetadataRefreshStatusResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 503, description = "No metadata providers configured"),
+    )
+)]
+async fn get_metadata_refresh_status(
+    State(service): State<Option<EnrichmentService>>,
+    auth: AuthUser,
+) -> Result<Json<MetadataRefreshStatusResponse>, ApiError> {
+    require_admin(&auth)?;
+    let service = service.ok_or_else(|| {
+        ApiError::ServiceUnavailable("no metadata providers configured on this server".to_owned())
+    })?;
+    let status = service
+        .refresh_status()
+        .await
+        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
+    Ok(Json(MetadataRefreshStatusResponse::from_status(&status)))
 }
 
 /// Search one named provider for a media item — returns every candidate so

@@ -56,7 +56,7 @@ scan-only `scan_schedules` table with one persisted, admin-visible scheduler.
 Point 3's "`main.rs` registers the executors" is refined: a job is now a
 declarative `Job` value (metadata + handler in one place, built with
 `.interval()/.daily()/.subject()/.on()`), and every built-in lives in
-`services/ops/scheduler/builtins.rs` behind a single `builtin_jobs(JobDeps)`
+`crates/core/src/services/ops/jobs/scheduler/builtins.rs` behind a single `builtin_jobs(JobDeps)`
 catalog. `main.rs` registers the catalog:
 `ExecutorRegistry::from_jobs(builtin_jobs(JobDeps { … }))`. Adding a job is a
 factory plus one line in `builtin_jobs` — no change to `scheduler/mod.rs`,

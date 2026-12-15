@@ -278,6 +278,7 @@ impl Gateway {
                 self.cool_down(provider.name());
                 Err(GatewayError::Exhausted)
             }
+            Err(error @ ProviderError::NotFound(_)) => Err(GatewayError::Aborted(error)),
             Err(error) => Err(GatewayError::from(error)),
         }
     }

@@ -99,6 +99,11 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS",
     "MARINER_ENRICHMENT__PROBE_ENABLED",
     "MARINER_ENRICHMENT__METADATA_LANGUAGE",
+    "MARINER_METADATA_REFRESH__ENABLED",
+    "MARINER_METADATA_REFRESH__TMDB_MAX_AGE_DAYS",
+    "MARINER_METADATA_REFRESH__TVDB_MAX_AGE_DAYS",
+    "MARINER_METADATA_REFRESH__TVMAZE_MAX_AGE_DAYS",
+    "MARINER_METADATA_REFRESH__BATCH_SIZE",
     "MARINER_ACTIVITY_FEED__RETENTION_DAYS",
     "MARINER_ACTIVITY_FEED__MAX_ROWS",
     "MARINER_SCHEDULER__MAX_CONCURRENT_JOBS",
@@ -1215,6 +1220,13 @@ probe_timeout_seconds = 15
 probe_enabled = false
 metadata_language = "fr-FR"
 
+[metadata_refresh]
+enabled = true
+tmdb_max_age_days = 120
+tvdb_max_age_days = 30
+tvmaze_max_age_days = 14
+batch_size = 50
+
 [providers.tvmaze]
 enabled = true
 
@@ -1648,6 +1660,27 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(
             config.enrichment.metadata_language, "fr-FR",
             "enrichment.metadata_language should come from the [enrichment] section"
+        );
+
+        assert!(
+            config.metadata_refresh.enabled,
+            "metadata_refresh.enabled should come from the [metadata_refresh] section"
+        );
+        assert_eq!(
+            config.metadata_refresh.tmdb_max_age_days, 120,
+            "tmdb_max_age_days should come from the [metadata_refresh] section"
+        );
+        assert_eq!(
+            config.metadata_refresh.tvdb_max_age_days, 30,
+            "tvdb_max_age_days should come from the [metadata_refresh] section"
+        );
+        assert_eq!(
+            config.metadata_refresh.tvmaze_max_age_days, 14,
+            "tvmaze_max_age_days should come from the [metadata_refresh] section"
+        );
+        assert_eq!(
+            config.metadata_refresh.batch_size, 50,
+            "batch_size should come from the [metadata_refresh] section"
         );
 
         assert!(config.providers.tvmaze.enabled);
@@ -2198,5 +2231,41 @@ fn scheduler_rejects_zero_env() {
                 .contains("MARINER_SCHEDULER__MAX_CONCURRENT_JOBS"),
             "error should name the offending env var: {err}"
         );
+    });
+}
+
+#[test]
+fn metadata_refresh_defaults_and_tmdb_bound() {
+    with_clean_env(|| {
+        let config = Config::load(None).expect("defaults");
+        assert!(config.metadata_refresh.enabled);
+        assert_eq!(config.metadata_refresh.tmdb_max_age_days, 150);
+        assert_eq!(config.metadata_refresh.tvdb_max_age_days, 0);
+        assert_eq!(config.metadata_refresh.tvmaze_max_age_days, 0);
+        assert_eq!(config.metadata_refresh.batch_size, 100);
+
+        let dir = test_dir("metadata_refresh_tmdb_bound");
+        let toml = "[metadata_refresh]\ntmdb_max_age_days = 181\n";
+        let path = write_config(&dir, "bad.toml", toml);
+        assert!(
+            Config::load(Some(&path)).is_err(),
+            "TMDb refresh age must stay within the six-month bound"
+        );
+    });
+}
+
+#[test]
+fn metadata_refresh_env_overrides() {
+    with_env_var("MARINER_METADATA_REFRESH__TMDB_MAX_AGE_DAYS", "90", || {
+        let config = Config::load(None).expect("env override");
+        assert_eq!(config.metadata_refresh.tmdb_max_age_days, 90);
+    });
+    with_env_var("MARINER_METADATA_REFRESH__ENABLED", "false", || {
+        let config = Config::load(None).expect("env override");
+        assert!(!config.metadata_refresh.enabled);
+    });
+    with_env_var("MARINER_METADATA_REFRESH__BATCH_SIZE", "25", || {
+        let config = Config::load(None).expect("env override");
+        assert_eq!(config.metadata_refresh.batch_size, 25);
     });
 }

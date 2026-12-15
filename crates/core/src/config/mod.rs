@@ -226,6 +226,9 @@ pub struct Config {
     pub enrichment: EnrichmentConfig,
 
     #[serde(default)]
+    pub metadata_refresh: MetadataRefreshConfig,
+
+    #[serde(default)]
     pub activity_feed: ActivityFeedConfig,
 
     #[serde(default)]
@@ -300,6 +303,17 @@ impl Config {
         }
         #[cfg(feature = "telemetry")]
         self.telemetry.validate()?;
+        if self.metadata_refresh.tmdb_max_age_days > 180 {
+            return Err(ConfigError::InvalidConfig(
+                "metadata_refresh.tmdb_max_age_days must be at most 180 days (TMDb's six-month caching limit)"
+                    .into(),
+            ));
+        }
+        if self.metadata_refresh.batch_size == 0 || self.metadata_refresh.batch_size > 1000 {
+            return Err(ConfigError::InvalidConfig(
+                "metadata_refresh.batch_size must be between 1 and 1000".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -1653,6 +1667,45 @@ impl Config {
                 });
             }
             self.jobs.max_concurrent = (n as usize).clamp(1, 16);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_METADATA_REFRESH__ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_METADATA_REFRESH__ENABLED".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.metadata_refresh.enabled = b;
+        }
+        if let Ok(val) = std::env::var("MARINER_METADATA_REFRESH__TMDB_MAX_AGE_DAYS") {
+            let n = parse_env_u32("MARINER_METADATA_REFRESH__TMDB_MAX_AGE_DAYS", &val)?;
+            if n > 180 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_METADATA_REFRESH__TMDB_MAX_AGE_DAYS".into(),
+                    value: val,
+                    detail: "must be at most 180 days (TMDb's six-month caching limit)".into(),
+                });
+            }
+            self.metadata_refresh.tmdb_max_age_days = n;
+        }
+        if let Ok(val) = std::env::var("MARINER_METADATA_REFRESH__TVDB_MAX_AGE_DAYS") {
+            self.metadata_refresh.tvdb_max_age_days =
+                parse_env_u32("MARINER_METADATA_REFRESH__TVDB_MAX_AGE_DAYS", &val)?;
+        }
+        if let Ok(val) = std::env::var("MARINER_METADATA_REFRESH__TVMAZE_MAX_AGE_DAYS") {
+            self.metadata_refresh.tvmaze_max_age_days =
+                parse_env_u32("MARINER_METADATA_REFRESH__TVMAZE_MAX_AGE_DAYS", &val)?;
+        }
+        if let Ok(val) = std::env::var("MARINER_METADATA_REFRESH__BATCH_SIZE") {
+            let n = parse_env_u32("MARINER_METADATA_REFRESH__BATCH_SIZE", &val)? as usize;
+            if n == 0 || n > 1000 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_METADATA_REFRESH__BATCH_SIZE".into(),
+                    value: val,
+                    detail: "must be between 1 and 1000".into(),
+                });
+            }
+            self.metadata_refresh.batch_size = n;
         }
 
         Ok(())
