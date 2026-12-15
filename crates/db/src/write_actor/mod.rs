@@ -2,7 +2,8 @@
 //! through exactly one serial writer, and nothing else opens a write transaction.
 
 use crate::models::{
-    LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker, UpsertPlaybackState,
+    CompletionUpdate, LibraryType, MarkerKind, MarkerSource, ModelError, NewMarker,
+    UpsertPlaybackState,
     album::{self, NewAlbum},
     artist::{self, Artist},
     duplicate_resolution::DuplicateAction,

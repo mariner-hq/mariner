@@ -45,8 +45,15 @@ pub struct PartyChatMessage {
 }
 
 /// One seat = one user. A user holds at most one seat per party.
+#[derive(Clone)]
 pub struct Seat {
     pub user_id: UserId,
+    /// Viewer entitlement snapshot at create/join for server-side playback
+    /// status writes. Deliberately bounded staleness: reconnect and the sweep
+    /// re-validate current access and evict lapsed seats, but the snapshot is
+    /// not refreshed mid-party (it only gates the seat's own status writes).
+    pub is_admin: bool,
+    pub restriction: Option<ContentRestriction>,
     /// Snapshot at join; a mid-party rename shows stale here until the next
     /// detail fetch (display-only, accepted).
     pub display_name: String,
@@ -142,6 +149,9 @@ pub struct Party {
     /// authoritative session, and two concurrent re-mints must never mint over
     /// each other.
     pub(super) session_op: Arc<Mutex<()>>,
+    /// Last periodic party-clock status checkpoint (the 1 Hz heartbeat drives
+    /// the ~10 s cadence).
+    pub(super) last_playback_checkpoint: Option<Instant>,
     pub created_at: Instant,
     pub(super) tx: broadcast::Sender<EventEnvelope>,
 }

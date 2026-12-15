@@ -7,7 +7,9 @@ use crate::services::parental::{assert_item_viewable, item_is_viewable};
 use crate::util;
 use crate::{ItemId, UserId};
 use mariner_db::models::error::ModelError;
-use mariner_db::models::playback_state::{self, PlaybackState, UpsertPlaybackState};
+use mariner_db::models::playback_state::{
+    self, CompletionUpdate, PlaybackState, UpsertPlaybackState,
+};
 use mariner_db::models::{MediaItem, media_item, technical_info, tv_season};
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
@@ -171,7 +173,7 @@ impl PlaybackService {
                 media_item_id: media_item_id.clone(),
                 position_seconds: position,
                 duration_seconds: effective_duration,
-                completed,
+                completion: CompletionUpdate::Set(completed),
                 updated_at,
             },
         )
@@ -209,6 +211,9 @@ impl PlaybackService {
     /// Unlike [`update_position`](Self::update_position) this bypasses
     /// [`IGNORE_FLOOR`], so the player's later saves always find a row even at
     /// position 0. Repeated calls reset the position but keep `created_at`.
+    /// They also preserve `completed` and `play_count`: only a progress update
+    /// past the floor can clear a completed row, so a rewatch abandoned below
+    /// the floor stays counted as watched.
     pub async fn start_session(
         &self,
         user_id: UserId,
@@ -244,7 +249,12 @@ impl PlaybackService {
                 media_item_id.clone(),
             )
             .await?
+                && (state.position_seconds - options.position_seconds).abs()
+                    <= MINT_POSITION_EPSILON
             {
+                // Repeated stream GET at the same anchor: the row already sits
+                // there, so return it without a redundant write. A row that
+                // moved since the mint falls through to reset it.
                 return Ok(state);
             }
         }
@@ -274,7 +284,7 @@ impl PlaybackService {
                 media_item_id,
                 position_seconds: options.position_seconds,
                 duration_seconds: options.duration_seconds,
-                completed: false,
+                completion: CompletionUpdate::Preserve,
                 updated_at,
             },
         )
@@ -568,7 +578,7 @@ mod tests {
                 media_item_id: media_item_id.clone(),
                 position_seconds: position,
                 duration_seconds: DURATION,
-                completed,
+                completion: CompletionUpdate::Set(completed),
                 updated_at,
             },
         )
@@ -712,6 +722,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn start_session_resets_an_in_progress_row_to_its_anchor() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "restart_progress").await;
+        service
+            .update_position(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                400.0,
+                DURATION,
+                true,
+                None,
+            )
+            .await
+            .expect("progress");
+        let restarted = service
+            .start_session(
+                ctx.user_id.clone(),
+                item_id,
+                PlaybackSessionOptions {
+                    position_seconds: 0.0,
+                    duration_seconds: DURATION,
+                },
+                true,
+                None,
+            )
+            .await
+            .expect("restart");
+        assert_eq!(restarted.position_seconds, 0.0);
+        assert!(!restarted.completed);
+    }
+
+    #[tokio::test]
+    async fn repeated_start_session_resets_when_the_row_moved_since_the_mint() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "dedup_moved").await;
+        let anchor = PlaybackSessionOptions {
+            position_seconds: 0.0,
+            duration_seconds: DURATION,
+        };
+        service
+            .start_session(ctx.user_id.clone(), item_id.clone(), anchor, true, None)
+            .await
+            .expect("first mint");
+        service
+            .update_position(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                400.0,
+                DURATION,
+                true,
+                None,
+            )
+            .await
+            .expect("progress moves the row");
+
+        let restarted = service
+            .start_session(ctx.user_id.clone(), item_id, anchor, true, None)
+            .await
+            .expect("same-anchor re-mint must still reset a moved row");
+        assert_eq!(restarted.position_seconds, 0.0);
+    }
+
+    #[tokio::test]
     async fn rewatch_completions_increment_play_count_but_duplicates_do_not() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
@@ -781,6 +856,107 @@ mod tests {
                 .expect("rewatch completion"),
         );
         assert_eq!(rewatch.play_count, 2, "a rewatch counts as a second play");
+    }
+
+    #[tokio::test]
+    async fn start_session_preserves_completed_until_progress_crosses_the_floor() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "completed_restart").await;
+
+        // Finish the item once.
+        service
+            .update_position(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                950.0,
+                DURATION,
+                true,
+                None,
+            )
+            .await
+            .expect("first completion");
+        // Restart at 0: the row resets its position but stays completed/counted.
+        let restarted = service
+            .start_session(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                PlaybackSessionOptions {
+                    position_seconds: 0.0,
+                    duration_seconds: DURATION,
+                },
+                true,
+                None,
+            )
+            .await
+            .expect("restart session");
+        assert_eq!(restarted.position_seconds, 0.0);
+        assert!(restarted.completed, "abandoned restart stays watched");
+        assert_eq!(restarted.play_count, 1);
+
+        // A report below the floor leaves completion untouched.
+        assert_eq!(
+            service
+                .update_position(
+                    ctx.user_id.clone(),
+                    item_id.clone(),
+                    10.0,
+                    DURATION,
+                    true,
+                    None,
+                )
+                .await
+                .expect("below floor"),
+            PositionUpdate::BelowFloor
+        );
+        let state = service
+            .get_state(ctx.user_id.clone(), item_id.clone(), true, None)
+            .await
+            .expect("state")
+            .expect("row");
+        assert!(state.completed);
+        assert_eq!(state.play_count, 1);
+
+        // Passing the floor turns it into an in-progress rewatch; finishing it
+        // increments play_count once.
+        let in_progress = match service
+            .update_position(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                100.0,
+                DURATION,
+                true,
+                None,
+            )
+            .await
+            .expect("rewatch progress")
+        {
+            PositionUpdate::Saved(state) => state,
+            PositionUpdate::BelowFloor => panic!("100s is above the floor"),
+        };
+        assert!(
+            !in_progress.completed,
+            "a rewatch past the floor is in progress"
+        );
+        assert_eq!(in_progress.play_count, 1);
+
+        let rewound = match service
+            .update_position(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                950.0,
+                DURATION,
+                true,
+                None,
+            )
+            .await
+            .expect("rewatch completion")
+        {
+            PositionUpdate::Saved(state) => state,
+            PositionUpdate::BelowFloor => panic!("95% is above the floor"),
+        };
+        assert!(rewound.completed);
+        assert_eq!(rewound.play_count, 2);
     }
 
     #[tokio::test]

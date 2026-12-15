@@ -267,6 +267,25 @@ describe("player party mode", () => {
     );
   });
 
+  it("never writes playback_state from the client in party mode", async () => {
+    const api = setupApi();
+    const { resultRef, unmount } = renderPartyPlayer("party-1");
+    await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
+
+    const video = videoEl();
+    setReady(video, 4);
+    fireEvent.play(video);
+    await waitFor(() => expect(resultRef.current?.state.playing).toBe(true));
+    fireEvent.pause(video);
+    fireEvent(video, new Event("ended"));
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    unmount();
+
+    expect(api("playback.items.playback_state.put")).not.toHaveBeenCalled();
+  });
+
   it("attaches to the party's shared session and never mints a solo session", async () => {
     const api = setupApi();
     renderPartyPlayer("party-1");

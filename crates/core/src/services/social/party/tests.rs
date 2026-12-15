@@ -155,7 +155,7 @@ async fn ctx() -> Ctx {
         handle: db.handle.clone(),
         registry: PartyRegistry::default(),
         stream: StreamService::new(db.pool.clone()),
-        playback: PlaybackService::new(db.pool.clone()),
+        playback: PlaybackService::new(db.pool.clone()).with_write_actor(db.handle.clone()),
         events: EventBus::new(),
         _db: db,
     }
@@ -401,7 +401,7 @@ async fn create_and_teardown_publish_presence_events() {
     );
 
     // The last leave tears the room down and publishes the matching ended event.
-    svc.leave(&admin_actor(&alice.id), &party.id)
+    svc.leave(&admin_actor(&alice.id), &party.id, &ctx.playback)
         .await
         .expect("leave");
     let (name, data) = split(rx.recv().await.unwrap());
@@ -429,7 +429,7 @@ async fn registry_room_exists_tracks_room_lifecycle() {
         !ctx.registry.room_exists(&PartyId::new()).await,
         "unknown room does not exist"
     );
-    svc.leave(&admin_actor(&alice.id), &party.id)
+    svc.leave(&admin_actor(&alice.id), &party.id, &ctx.playback)
         .await
         .expect("leave");
     assert!(
@@ -459,18 +459,18 @@ async fn summary_seat_count_counts_connected_watchers_only() {
     assert_eq!(s.seat_count, 0, "no connected seat, no watcher");
 
     // Alice's lobby SSE opens → 1 watching; Mom's too → 2.
-    assert!(svc.note_connect(&party_id, &alice.id).await);
+    assert!(svc.note_connect(&party_id, &alice.id, &ctx.playback).await);
     let summaries = svc.list(&admin_actor(&alice.id)).await;
     let s = summaries.iter().find(|s| s.id == party_id).unwrap();
     assert_eq!(s.seat_count, 1);
-    assert!(svc.note_connect(&party_id, &mom.id).await);
+    assert!(svc.note_connect(&party_id, &mom.id, &ctx.playback).await);
     let summaries = svc.list(&admin_actor(&alice.id)).await;
     let s = summaries.iter().find(|s| s.id == party_id).unwrap();
     assert_eq!(s.seat_count, 2);
 
     // Mom closes the SSE: back to 1. The seat still exists within the grace but
     // is not watching.
-    svc.note_disconnect(&party_id, &mom.id).await;
+    svc.note_disconnect(&party_id, &mom.id, &ctx.playback).await;
     let summaries = svc.list(&admin_actor(&alice.id)).await;
     let s = summaries.iter().find(|s| s.id == party_id).unwrap();
     assert_eq!(s.seat_count, 1, "away seat is not a watcher");
@@ -1111,12 +1111,14 @@ async fn connection_accounting_handles_both_arrival_orders() {
     let party_id = party.id;
 
     // Disconnect-then-connect within grace → still a member, connected.
-    svc.note_disconnect(&party_id, &alice.id).await;
-    assert!(svc.note_connect(&party_id, &alice.id).await);
+    svc.note_disconnect(&party_id, &alice.id, &ctx.playback)
+        .await;
+    assert!(svc.note_connect(&party_id, &alice.id, &ctx.playback).await);
     // Connect-then-disconnect: a raced disconnect must not mark a still-connected
     // seat away.
-    assert!(svc.note_connect(&party_id, &alice.id).await);
-    svc.note_disconnect(&party_id, &alice.id).await;
+    assert!(svc.note_connect(&party_id, &alice.id, &ctx.playback).await);
+    svc.note_disconnect(&party_id, &alice.id, &ctx.playback)
+        .await;
     let rooms = ctx.registry.rooms.read().await;
     let room = rooms.get(&party_id).unwrap().clone();
     drop(rooms);
@@ -1131,7 +1133,10 @@ async fn connection_accounting_handles_both_arrival_orders() {
 
     // A non-seat connect is refused (SSE route 404s).
     let stranger = test_support::seed_user(&ctx.handle, "stranger", true).await;
-    assert!(!svc.note_connect(&party_id, &stranger.id).await);
+    assert!(
+        !svc.note_connect(&party_id, &stranger.id, &ctx.playback)
+            .await
+    );
 }
 
 #[tokio::test]
@@ -1463,7 +1468,7 @@ async fn last_leave_racing_start_never_orphans_the_mint() {
     let actor = admin_actor(&alice.id);
     let (start_res, _leave_res) = tokio::join!(
         svc.start(&actor, &party_id, &ctx.stream, &ctx.playback, &ctx.events,),
-        async { svc.leave(&actor, &party_id).await },
+        async { svc.leave(&actor, &party_id, &ctx.playback).await },
     );
     let _ = start_res;
     tokio::time::sleep(Duration::from_millis(60)).await;
@@ -1641,12 +1646,12 @@ async fn per_seat_sse_connections_are_capped() {
 
     for _ in 0..PARTY_MAX_CONNECTIONS_PER_SEAT {
         assert!(
-            svc.note_connect(&party_id, &alice.id).await,
+            svc.note_connect(&party_id, &alice.id, &ctx.playback).await,
             "within the cap"
         );
     }
     assert!(
-        !svc.note_connect(&party_id, &alice.id).await,
+        !svc.note_connect(&party_id, &alice.id, &ctx.playback).await,
         "past the cap the connect is refused"
     );
     let rooms = ctx.registry.rooms.read().await;
@@ -1772,7 +1777,7 @@ async fn leave_removes_the_seat_and_last_leave_tears_down() {
     let party_id = party.id;
     svc.join(&admin_actor(&mom.id), &party_id).await.unwrap();
 
-    svc.leave(&admin_actor(&alice.id), &party_id)
+    svc.leave(&admin_actor(&alice.id), &party_id, &ctx.playback)
         .await
         .expect("alice leaves");
     let rooms = ctx.registry.rooms.read().await;
@@ -1783,7 +1788,7 @@ async fn leave_removes_the_seat_and_last_leave_tears_down() {
     assert_eq!(party.seats[0].user_id, mom.id);
     drop(party);
 
-    svc.leave(&admin_actor(&mom.id), &party_id)
+    svc.leave(&admin_actor(&mom.id), &party_id, &ctx.playback)
         .await
         .expect("mom leaves");
     assert!(
@@ -2123,11 +2128,11 @@ async fn teardown_waits_for_an_inflight_remint_and_leaves_no_orphan() {
             )
             .await
     });
-    svc.leave(&admin_actor(&mom.id), &party_id)
+    svc.leave(&admin_actor(&mom.id), &party_id, &ctx.playback)
         .await
         .expect("mom leaves");
     tokio::time::sleep(Duration::from_millis(20)).await;
-    svc.leave(&admin_actor(&alice.id), &party_id)
+    svc.leave(&admin_actor(&alice.id), &party_id, &ctx.playback)
         .await
         .expect("alice leaves");
     remint.await.expect("task").expect("remint completes");
@@ -2175,7 +2180,7 @@ async fn heartbeat_broadcasts_only_while_playing() {
     let mut rx = subscribe(&ctx, &party_id).await;
 
     // Playing → every heartbeat emits an authoritative transport snapshot.
-    svc.heartbeat_tick(Instant::now()).await;
+    svc.heartbeat_tick(Instant::now(), &ctx.playback).await;
     let (name, data) = split(
         tokio::time::timeout(Duration::from_secs(1), rx.recv())
             .await
@@ -2203,7 +2208,7 @@ async fn heartbeat_broadcasts_only_while_playing() {
         .unwrap();
     let name = envelope.name;
     assert_eq!(name, "party.transport");
-    svc.heartbeat_tick(Instant::now()).await;
+    svc.heartbeat_tick(Instant::now(), &ctx.playback).await;
     assert!(
         tokio::time::timeout(Duration::from_millis(150), rx.recv())
             .await
@@ -2228,7 +2233,7 @@ async fn heartbeat_broadcasts_only_while_playing() {
         .unwrap();
     let name = envelope.name;
     assert_eq!(name, "party.transport");
-    svc.heartbeat_tick(Instant::now()).await;
+    svc.heartbeat_tick(Instant::now(), &ctx.playback).await;
     let (name, data) = split(
         tokio::time::timeout(Duration::from_secs(1), rx.recv())
             .await
@@ -2268,7 +2273,7 @@ async fn revoked_member_loses_control_and_cannot_reconnect() {
     .await
     .expect("start");
     // The kid's seat connects while still entitled.
-    assert!(svc.note_connect(&party_id, &kid.id).await);
+    assert!(svc.note_connect(&party_id, &kid.id, &ctx.playback).await);
 
     user_library::revoke(&ctx.handle, kid.id.clone(), lib.id.clone())
         .await
@@ -2292,8 +2297,8 @@ async fn revoked_member_loses_control_and_cannot_reconnect() {
     );
 
     // A fresh SSE connect is refused and evicts the lapsed seat.
-    svc.note_disconnect(&party_id, &kid.id).await;
-    assert!(!svc.note_connect(&party_id, &kid.id).await);
+    svc.note_disconnect(&party_id, &kid.id, &ctx.playback).await;
+    assert!(!svc.note_connect(&party_id, &kid.id, &ctx.playback).await);
     let rooms = ctx.registry.rooms.read().await;
     let room = rooms.get(&party_id).unwrap().clone();
     drop(rooms);
@@ -2336,8 +2341,8 @@ async fn sweep_evicts_a_connected_seat_whose_grant_was_revoked() {
     .await
     .expect("start");
     // Both seats connect while entitled, so their connect-time checks are fresh.
-    assert!(svc.note_connect(&party_id, &admin.id).await);
-    assert!(svc.note_connect(&party_id, &kid.id).await);
+    assert!(svc.note_connect(&party_id, &admin.id, &ctx.playback).await);
+    assert!(svc.note_connect(&party_id, &kid.id, &ctx.playback).await);
 
     user_library::revoke(&ctx.handle, kid.id.clone(), lib.id.clone())
         .await
@@ -2387,7 +2392,7 @@ async fn teardown_ends_the_session_and_prunes_the_party_permit() {
     .await
     .expect("start");
 
-    svc.leave(&admin_actor(&alice.id), &party_id)
+    svc.leave(&admin_actor(&alice.id), &party_id, &ctx.playback)
         .await
         .expect("leave");
     assert!(ctx.registry.rooms.read().await.is_empty());
@@ -2450,5 +2455,338 @@ async fn list_filters_rooms_by_the_actors_visibility() {
     assert!(
         svc.list(&ctx.actor(&stranger)).await.is_empty(),
         "an ungranted actor must not see any room"
+    );
+}
+
+async fn playback_row(ctx: &Ctx, user_id: &UserId, item_id: &ItemId) -> crate::PlaybackState {
+    ctx.playback
+        .get_state(user_id.clone(), item_id.clone(), true, None)
+        .await
+        .expect("get playback state")
+        .expect("playback row")
+}
+
+#[tokio::test]
+async fn party_start_begins_connected_seats_and_preserves_completion() {
+    let ctx = ctx().await;
+    let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
+    let mom = test_support::seed_user(&ctx.handle, "mom", true).await;
+    let (_lib, item) = seed_item(&ctx, "/movies/party_begin.mkv").await;
+
+    // Both finished the movie once.
+    for user in [&alice, &mom] {
+        ctx.playback
+            .update_position(user.id.clone(), item.clone(), 7_000.0, 7_200.0, true, None)
+            .await
+            .expect("seed completed row");
+    }
+
+    let svc = ctx.service(FakeOps::default());
+    let party = svc
+        .create(&admin_actor(&alice.id), item.clone())
+        .await
+        .unwrap();
+    let party_id = party.id;
+    svc.join(&admin_actor(&mom.id), &party_id).await.unwrap();
+    // Only Alice has a live connection when the room starts.
+    assert!(svc.note_connect(&party_id, &alice.id, &ctx.playback).await);
+    svc.start(
+        &admin_actor(&alice.id),
+        &party_id,
+        &ctx.stream,
+        &ctx.playback,
+        &ctx.events,
+    )
+    .await
+    .expect("start");
+
+    let alice_row = playback_row(&ctx, &alice.id, &item).await;
+    assert_eq!(
+        alice_row.position_seconds, 0.0,
+        "begin resets position to 0"
+    );
+    assert!(alice_row.completed, "begin preserves completion");
+    assert_eq!(alice_row.play_count, 1);
+
+    let mom_row = playback_row(&ctx, &mom.id, &item).await;
+    assert_eq!(
+        mom_row.position_seconds, 7_000.0,
+        "an unconnected seat is not reset"
+    );
+    assert!(mom_row.completed);
+}
+
+#[tokio::test]
+async fn party_progress_writes_on_pause_seek_and_leave_snapshot() {
+    let ctx = ctx().await;
+    let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
+    let mom = test_support::seed_user(&ctx.handle, "mom", true).await;
+    let (_lib, item) = seed_item(&ctx, "/movies/party_progress.mkv").await;
+
+    let svc = ctx.service(FakeOps::default());
+    let party = svc
+        .create(&admin_actor(&alice.id), item.clone())
+        .await
+        .unwrap();
+    let party_id = party.id;
+    svc.join(&admin_actor(&mom.id), &party_id).await.unwrap();
+    assert!(svc.note_connect(&party_id, &alice.id, &ctx.playback).await);
+    assert!(svc.note_connect(&party_id, &mom.id, &ctx.playback).await);
+    svc.start(
+        &admin_actor(&alice.id),
+        &party_id,
+        &ctx.stream,
+        &ctx.playback,
+        &ctx.events,
+    )
+    .await
+    .expect("start");
+
+    {
+        let rooms = ctx.registry.rooms.read().await;
+        let room = rooms.get(&party_id).unwrap().clone();
+        let mut p = room.lock().await;
+        let session = p.session.as_mut().unwrap();
+        session.base_seconds = 1_000.0;
+        session.base_timestamp = Instant::now();
+    }
+    svc.control(
+        &admin_actor(&alice.id),
+        &party_id,
+        PartyControl::Pause,
+        &ctx.stream,
+        &ctx.playback,
+        &ctx.events,
+    )
+    .await
+    .expect("pause");
+    for user in [&alice, &mom] {
+        let row = playback_row(&ctx, &user.id, &item).await;
+        assert!(
+            row.position_seconds >= 1_000.0 && row.position_seconds < 1_010.0,
+            "pause writes the paused clock, got {}",
+            row.position_seconds
+        );
+    }
+
+    // Far seek while paused re-mints at the target and writes both seats.
+    svc.control(
+        &admin_actor(&alice.id),
+        &party_id,
+        PartyControl::Seek { position: 2_000.0 },
+        &ctx.stream,
+        &ctx.playback,
+        &ctx.events,
+    )
+    .await
+    .expect("seek");
+    for user in [&alice, &mom] {
+        let row = playback_row(&ctx, &user.id, &item).await;
+        assert!(
+            (row.position_seconds - 2_000.0).abs() < 2.0,
+            "seek writes the target, got {}",
+            row.position_seconds
+        );
+    }
+
+    // Advance the paused clock without a transport event, then leave: the
+    // leaver's snapshot is taken before removal at the latest party time.
+    {
+        let rooms = ctx.registry.rooms.read().await;
+        let room = rooms.get(&party_id).unwrap().clone();
+        let mut p = room.lock().await;
+        p.session.as_mut().unwrap().base_seconds = 3_000.0;
+    }
+    svc.leave(&admin_actor(&mom.id), &party_id, &ctx.playback)
+        .await
+        .expect("mom leaves");
+    let mom_row = playback_row(&ctx, &mom.id, &item).await;
+    assert!(
+        (mom_row.position_seconds - 3_000.0).abs() < 2.0,
+        "leave snapshots the latest party time, got {}",
+        mom_row.position_seconds
+    );
+    let alice_row = playback_row(&ctx, &alice.id, &item).await;
+    assert!(
+        (alice_row.position_seconds - 2_000.0).abs() < 2.0,
+        "other seats are untouched by this leave"
+    );
+
+    // Last seat leaving still snapshots before teardown.
+    {
+        let rooms = ctx.registry.rooms.read().await;
+        let room = rooms.get(&party_id).unwrap().clone();
+        let mut p = room.lock().await;
+        p.session.as_mut().unwrap().base_seconds = 3_500.0;
+    }
+    svc.leave(&admin_actor(&alice.id), &party_id, &ctx.playback)
+        .await
+        .expect("alice leaves");
+    let alice_row = playback_row(&ctx, &alice.id, &item).await;
+    assert!(
+        (alice_row.position_seconds - 3_500.0).abs() < 2.0,
+        "last-seat leave snapshots before teardown, got {}",
+        alice_row.position_seconds
+    );
+    assert!(ctx.registry.rooms.read().await.is_empty());
+}
+
+#[tokio::test]
+async fn party_disconnect_snapshots_and_reconnect_begins_at_current_clock() {
+    let ctx = ctx().await;
+    let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
+    let (_lib, item) = seed_item(&ctx, "/movies/party_disc.mkv").await;
+
+    let svc = ctx.service(FakeOps::default());
+    let party = svc
+        .create(&admin_actor(&alice.id), item.clone())
+        .await
+        .unwrap();
+    let party_id = party.id;
+    assert!(svc.note_connect(&party_id, &alice.id, &ctx.playback).await);
+    svc.start(
+        &admin_actor(&alice.id),
+        &party_id,
+        &ctx.stream,
+        &ctx.playback,
+        &ctx.events,
+    )
+    .await
+    .expect("start");
+
+    {
+        let rooms = ctx.registry.rooms.read().await;
+        let room = rooms.get(&party_id).unwrap().clone();
+        let mut p = room.lock().await;
+        let session = p.session.as_mut().unwrap();
+        session.base_seconds = 1_500.0;
+        session.base_timestamp = Instant::now();
+    }
+    svc.note_disconnect(&party_id, &alice.id, &ctx.playback)
+        .await;
+    let row = playback_row(&ctx, &alice.id, &item).await;
+    assert!(
+        row.position_seconds >= 1_500.0 && row.position_seconds < 1_505.0,
+        "disconnect snapshots the current clock, got {}",
+        row.position_seconds
+    );
+
+    // Reconnect while Live begins at the current party clock.
+    {
+        let rooms = ctx.registry.rooms.read().await;
+        let room = rooms.get(&party_id).unwrap().clone();
+        let mut p = room.lock().await;
+        let session = p.session.as_mut().unwrap();
+        session.base_seconds = 3_000.0;
+        session.base_timestamp = Instant::now();
+    }
+    assert!(svc.note_connect(&party_id, &alice.id, &ctx.playback).await);
+    let row = playback_row(&ctx, &alice.id, &item).await;
+    assert!(
+        row.position_seconds >= 3_000.0 && row.position_seconds < 3_005.0,
+        "reconnect begins at the current clock, got {}",
+        row.position_seconds
+    );
+}
+
+#[tokio::test]
+async fn party_heartbeat_checkpoints_at_ten_seconds_and_marks_completion() {
+    let ctx = ctx().await;
+    let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
+    let (_lib, item) = seed_item(&ctx, "/movies/party_hb_status.mkv").await;
+
+    let svc = ctx.service(FakeOps::default());
+    let party = svc
+        .create(&admin_actor(&alice.id), item.clone())
+        .await
+        .unwrap();
+    let party_id = party.id;
+    assert!(svc.note_connect(&party_id, &alice.id, &ctx.playback).await);
+    svc.start(
+        &admin_actor(&alice.id),
+        &party_id,
+        &ctx.stream,
+        &ctx.playback,
+        &ctx.events,
+    )
+    .await
+    .expect("start");
+    {
+        let rooms = ctx.registry.rooms.read().await;
+        let room = rooms.get(&party_id).unwrap().clone();
+        let mut p = room.lock().await;
+        let session = p.session.as_mut().unwrap();
+        session.base_seconds = 7_000.0;
+        session.base_timestamp = Instant::now();
+    }
+    let t0 = Instant::now();
+
+    // Within the checkpoint interval nothing is written.
+    svc.heartbeat_tick(t0 + Duration::from_secs(5), &ctx.playback)
+        .await;
+    let row = playback_row(&ctx, &alice.id, &item).await;
+    assert_eq!(row.position_seconds, 0.0);
+    assert!(!row.completed);
+
+    // At the cadence, the authoritative clock crosses 95% and completes the row.
+    svc.heartbeat_tick(t0 + Duration::from_secs(11), &ctx.playback)
+        .await;
+    let row = playback_row(&ctx, &alice.id, &item).await;
+    assert!(row.position_seconds > 7_000.0);
+    assert!(row.completed, "checkpoint marks the item completed");
+    assert_eq!(row.play_count, 1);
+}
+
+#[tokio::test]
+async fn failed_recovery_snapshots_connected_seats_before_removing_the_room() {
+    let ctx = ctx().await;
+    let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
+    let (_lib, item) = seed_item(&ctx, "/movies/party_fail.mkv").await;
+
+    // One initial mint succeeds; every recovery attempt fails hard.
+    let ops = FakeOps {
+        starts_allowed: Arc::new(StdMutex::new(1)),
+        fail_hard: Arc::new(StdMutex::new(true)),
+        ..Default::default()
+    };
+    let svc = ctx.service(ops.clone());
+    let party = svc
+        .create(&admin_actor(&alice.id), item.clone())
+        .await
+        .unwrap();
+    let party_id = party.id;
+    assert!(svc.note_connect(&party_id, &alice.id, &ctx.playback).await);
+    svc.start(
+        &admin_actor(&alice.id),
+        &party_id,
+        &ctx.stream,
+        &ctx.playback,
+        &ctx.events,
+    )
+    .await
+    .expect("start");
+    {
+        let rooms = ctx.registry.rooms.read().await;
+        let room = rooms.get(&party_id).unwrap().clone();
+        let mut p = room.lock().await;
+        let session = p.session.as_mut().unwrap();
+        session.base_seconds = 3_000.0;
+        session.base_timestamp = Instant::now();
+    }
+    // Simulate the shared session disappearing so the sweep tries to recover.
+    ops.live.lock().unwrap().clear();
+
+    let mut sweeps = 0;
+    while ctx.registry.room_exists(&party_id).await {
+        svc.sweep_tick(Instant::now(), &ctx.stream, &ctx.playback, &ctx.events)
+            .await;
+        sweeps += 1;
+        assert!(sweeps <= 6, "recovery ceiling must end the room");
+    }
+    let row = playback_row(&ctx, &alice.id, &item).await;
+    assert!(
+        row.position_seconds >= 3_000.0,
+        "teardown snapshots connected seats, got {}",
+        row.position_seconds
     );
 }

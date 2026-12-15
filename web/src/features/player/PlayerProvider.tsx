@@ -276,21 +276,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       });
   }, [hlsSession]);
 
-  const { persistNow } = usePositionPersistence({
-    videoRef,
-    liveRef,
-    positionRef,
-    totalDurationRef,
-    wasPlayingRef,
-    unmountRef,
-    savePosition,
-    queryClient,
-    // Any open item gets the pagehide save — direct mode included (endSession no-ops).
-    itemActive: activeItemId.length > 0,
-    endSession,
-    playing,
-  });
-
   // Latest-value ref written during render so handlers need not re-subscribe to `endSession`.
   endSessionRef.current = endSession;
 
@@ -347,6 +332,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setStartSeconds,
   });
   const partyActive = party.active;
+
+  /* Party status is recorded by the server from its authoritative clock; the
+     client must not write playback_state in party mode. */
+  const { persistNow } = usePositionPersistence({
+    videoRef,
+    liveRef,
+    positionRef,
+    totalDurationRef,
+    wasPlayingRef,
+    unmountRef,
+    savePosition,
+    queryClient,
+    // Any open item gets the pagehide save — direct mode included (endSession no-ops).
+    itemActive: activeItemId.length > 0,
+    enabled: !partyActive,
+    endSession,
+    playing,
+  });
 
   /* The party detail proved this party belongs to a DIFFERENT item (stale share
      / forged ?party=): drop party state so playback proceeds solo, and reset the
@@ -576,6 +579,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     videoRef,
     activeItemId,
     persistPosition: savePosition.mutate,
+    persistPositionEnabled: !partyActive,
     dispatch,
     volumeRef,
     mutedRef,

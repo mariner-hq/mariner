@@ -19,6 +19,8 @@ interface PositionPersistenceParams {
   queryClient: QueryClient;
   /** True while an item is open — the pagehide save/end only fires then. */
   itemActive: boolean;
+  /** Party mode makes the server the single writer; no client saves fire. */
+  enabled: boolean;
   endSession: () => void;
   playing: boolean;
 }
@@ -35,12 +37,14 @@ export function usePositionPersistence({
   savePosition,
   queryClient,
   itemActive,
+  enabled,
   endSession,
   playing,
 }: PositionPersistenceParams) {
   /* ---- Save immediately on close/tab-hide so the resume point is never older
      than the last 10s tick; also invalidates continue-watching. ---- */
   const persistNow = useCallback(() => {
+    if (!enabled) return;
     const { itemId, totalDuration, startSeconds } = liveRef.current;
     const pos = (videoRef.current?.currentTime ?? positionRef.current) + startSeconds;
     if (itemId.length > 0 && pos > 0 && totalDuration > 0) {
@@ -55,23 +59,23 @@ export function usePositionPersistence({
         });
     }
     void queryClient.invalidateQueries({ queryKey: itemKeys.continueWatching });
-  }, [queryClient, liveRef, positionRef, videoRef]);
+  }, [enabled, queryClient, liveRef, positionRef, videoRef]);
 
   /* ---- Persist + end the session on pagehide. React cleanup does not run on
      tab close, so direct mode would lose its final position (`endSession` is a
      no-op there). ---- */
   useEffect(() => {
-    if (!itemActive) return;
+    if (!itemActive || !enabled) return;
     const onPageHide = () => {
       persistNow();
       endSession();
     };
     window.addEventListener("pagehide", onPageHide);
     return () => window.removeEventListener("pagehide", onPageHide);
-  }, [itemActive, endSession, persistNow]);
+  }, [itemActive, enabled, endSession, persistNow]);
 
   useEffect(() => {
-    if (!playing || totalDurationRef.current <= 0) return;
+    if (!enabled || !playing || totalDurationRef.current <= 0) return;
     const interval = setInterval(() => {
       savePosition.mutate({
         positionSeconds: positionRef.current + liveRef.current.startSeconds,
@@ -79,11 +83,12 @@ export function usePositionPersistence({
       });
     }, POSITION_SAVE_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [playing, savePosition, liveRef, positionRef, totalDurationRef]);
+  }, [enabled, playing, savePosition, liveRef, positionRef, totalDurationRef]);
 
   /* ---- Persist on pause / ended. ---- */
   useEffect(() => {
     if (
+      enabled &&
       wasPlayingRef.current &&
       !playing &&
       positionRef.current + liveRef.current.startSeconds > 0 &&
@@ -95,7 +100,7 @@ export function usePositionPersistence({
       });
     }
     wasPlayingRef.current = playing;
-  }, [playing, savePosition, liveRef, positionRef, totalDurationRef, wasPlayingRef]);
+  }, [enabled, playing, savePosition, liveRef, positionRef, totalDurationRef, wasPlayingRef]);
 
   /* ---- Persist on real unmount — fire-and-forget, cleanup can't await. ---- */
   useEffect(() => {
@@ -105,6 +110,7 @@ export function usePositionPersistence({
     const unmount = unmountRef;
     const position = positionRef;
     return () => {
+      if (!enabled) return;
       const { itemId: id, duration: dur, startSeconds: start } = unmount.current;
       const pos = (video?.currentTime ?? position.current) + start;
       if (pos > 0 && dur > 0) {
@@ -116,7 +122,7 @@ export function usePositionPersistence({
           });
       }
     };
-  }, [videoRef, positionRef, unmountRef]);
+  }, [enabled, videoRef, positionRef, unmountRef]);
 
   return { persistNow };
 }

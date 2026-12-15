@@ -1392,6 +1392,11 @@ impl HlsService {
         let start_seconds =
             resolve_requested_start(file_path, meta.duration_seconds, options.start_seconds).await;
 
+        // Party-owned sessions record every participant's status through the
+        // party's authoritative clock; they must not reset only the HLS owner's
+        // solo playback row here.
+        let party_owned = options.party_id.is_some();
+
         // Start the transcode first: a Busy failure must not leave a stream event or
         // playback row behind.
         let (info, actual_start_seconds) = self
@@ -1413,25 +1418,27 @@ impl HlsService {
             )
             .await?;
 
-        // End the session if the row write fails, so a DB hiccup cannot hold the slot for
-        // the idle timeout.
-        if let Err(e) = playback
-            .start_session(
-                user_id.clone(),
-                item_id.clone(),
-                PlaybackSessionOptions {
-                    // Report the EFFECTIVE anchor so the row and response match where the
-                    // transcode began.
-                    position_seconds: actual_start_seconds,
-                    duration_seconds: meta.duration_seconds,
-                },
-                is_admin,
-                restriction.as_ref(),
-            )
-            .await
-        {
-            let _ = self.end_session(&info.session_id, &user_id, is_admin).await;
-            return Err(e.into());
+        if !party_owned {
+            // End the session if the row write fails, so a DB hiccup cannot hold the slot for
+            // the idle timeout.
+            if let Err(e) = playback
+                .start_session(
+                    user_id.clone(),
+                    item_id.clone(),
+                    PlaybackSessionOptions {
+                        // Report the EFFECTIVE anchor so the row and response match where the
+                        // transcode began.
+                        position_seconds: actual_start_seconds,
+                        duration_seconds: meta.duration_seconds,
+                    },
+                    is_admin,
+                    restriction.as_ref(),
+                )
+                .await
+            {
+                let _ = self.end_session(&info.session_id, &user_id, is_admin).await;
+                return Err(e.into());
+            }
         }
 
         let _ = events
@@ -3748,11 +3755,11 @@ mod tests {
         // The last member leaving tears the room down (and ends the session); with no room,
         // membership no longer resolves.
         parties
-            .leave(&actor(&mom.id), &party.id)
+            .leave(&actor(&mom.id), &party.id, &playback)
             .await
             .expect("mom leaves");
         parties
-            .leave(&actor(&alice.id), &party.id)
+            .leave(&actor(&alice.id), &party.id, &playback)
             .await
             .expect("alice leaves");
         assert!(

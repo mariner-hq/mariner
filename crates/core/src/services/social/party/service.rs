@@ -313,7 +313,7 @@ impl PartyService {
 
     /// Remove a seat and broadcast the change, tearing the room down if it was
     /// the last; the connect gate shares this with `leave`.
-    async fn drop_seat(&self, party_id: &PartyId, user_id: &UserId) {
+    async fn drop_seat(&self, party_id: &PartyId, user_id: &UserId, playback: &PlaybackService) {
         let room = match self.room(party_id).await {
             Ok(room) => room,
             Err(_) => return,
@@ -332,13 +332,13 @@ impl PartyService {
             party.seats.is_empty()
         };
         if empty {
-            self.teardown(party_id).await;
+            self.teardown(party_id, playback).await;
         }
     }
 
     // -- Room plumbing ----------------------------------------------------------
 
-    async fn room(&self, party_id: &PartyId) -> Result<Arc<Mutex<Party>>, PartyError> {
+    pub(super) async fn room(&self, party_id: &PartyId) -> Result<Arc<Mutex<Party>>, PartyError> {
         let rooms = self.registry.rooms.read().await;
         rooms
             .get(party_id)
@@ -405,13 +405,13 @@ impl PartyService {
     /// End the shared session if live, then drop the room. Serialized against
     /// in-flight re-mints via the session-op lock, so it ends the session the
     /// room currently has and cannot orphan a mid-flight mint.
-    async fn teardown(&self, party_id: &PartyId) {
+    async fn teardown(&self, party_id: &PartyId, playback: &PlaybackService) {
         let Ok(room) = self.room(party_id).await else {
             return;
         };
         let op = self.session_op(&room).await;
         let _guard = op.lock().await;
-        let spec = {
+        let (spec, snapshots) = {
             let room = self.room(party_id).await.ok();
             let Some(room) = room.as_ref() else {
                 return;
@@ -420,10 +420,17 @@ impl PartyService {
             let session_id = party.session.as_ref().map(|s| s.session_id.clone());
             let owner = party.hls_owner.clone();
             let is_admin = party.hls_owner_is_admin;
-            session_id
-                .zip(owner)
-                .map(|(sid, owner)| (sid, owner, is_admin))
+            let snapshots = Self::connected_playback_snapshots(&party, Instant::now());
+            (
+                session_id
+                    .zip(owner)
+                    .map(|(sid, owner)| (sid, owner, is_admin)),
+                snapshots,
+            )
         };
+        // Snapshot connected participants before the room and session vanish
+        // (e.g. a failed re-mint ends a live room with seats still present).
+        Self::record_playback(playback, snapshots).await;
         if let Some((session_id, owner, is_admin)) = spec {
             let _ = self.ops.end_session(&session_id, &owner, is_admin).await;
             // Party rooms churn; drop the party-keyed permit entry after ending
@@ -571,6 +578,8 @@ impl PartyService {
             state: PartyState::Lobby,
             seats: vec![Seat {
                 user_id: actor.user_id.clone(),
+                is_admin: actor.is_admin,
+                restriction: actor.restriction.clone(),
                 display_name: actor.display_name.clone(),
                 avatar_key: actor.avatar_key.clone(),
                 ready: false,
@@ -590,6 +599,7 @@ impl PartyService {
             chat: VecDeque::new(),
             chat_cooldowns: HashMap::new(),
             session_op: Arc::new(Mutex::new(())),
+            last_playback_checkpoint: None,
             created_at: Instant::now(),
             tx,
         }));
@@ -772,6 +782,8 @@ impl PartyService {
         }
         party.seats.push(Seat {
             user_id: actor.user_id.clone(),
+            is_admin: actor.is_admin,
+            restriction: actor.restriction.clone(),
             display_name: actor.display_name.clone(),
             avatar_key: actor.avatar_key.clone(),
             ready: false,
@@ -810,22 +822,33 @@ impl PartyService {
 
     /// Leave the party. Removing the last seat tears the room down immediately,
     /// releasing the transcode slot instead of waiting for the sweep.
-    pub async fn leave(&self, actor: &PartyActor, party_id: &PartyId) -> Result<(), PartyError> {
+    pub async fn leave(
+        &self,
+        actor: &PartyActor,
+        party_id: &PartyId,
+        playback: &PlaybackService,
+    ) -> Result<(), PartyError> {
         let room = self.room(party_id).await?;
-        let empty = {
+        let (empty, snapshot) = {
             let mut party = room.lock().await;
             let idx = party
                 .seats
                 .iter()
                 .position(|s| s.user_id == actor.user_id)
                 .ok_or(PartyError::NotAParticipant)?;
-            party.seats.remove(idx);
             let now = Instant::now();
+            let snapshot = Self::seat_playback_snapshot(&party, &party.seats[idx], now);
+            party.seats.remove(idx);
             Self::broadcast(&party, "party.updated", Self::updated_payload(&party, now));
-            party.seats.is_empty()
+            (party.seats.is_empty(), snapshot)
         };
+        // Snapshot was captured before removal at the latest party time; write
+        // it before a last-seat teardown removes the room.
+        if let Some(snapshot) = snapshot {
+            Self::record_playback(playback, vec![snapshot]).await;
+        }
         if empty {
-            self.teardown(party_id).await;
+            self.teardown(party_id, playback).await;
         }
         Ok(())
     }
@@ -963,6 +986,7 @@ impl PartyService {
             base_timestamp: now,
             paused_by: None,
         });
+        party.last_playback_checkpoint = Some(now);
         let view = Self::view(&party, now);
         Self::broadcast(
             &party,
@@ -972,7 +996,9 @@ impl PartyService {
                 "transport": Self::transport_view(&party, now),
             }),
         );
+        let snapshots = Self::connected_playback_snapshots(&party, now);
         drop(party);
+        Self::begin_playback(playback, snapshots).await;
         Ok(view)
     }
 
@@ -1029,6 +1055,10 @@ impl PartyService {
                 }
             }
         }
+        // Progress writes follow user-intent transitions (pause/seek), never the
+        // play echo or periodic heartbeat noise.
+        let is_progress_transition =
+            matches!(control, PartyControl::Pause | PartyControl::Seek { .. });
         // Locked fast path: play/pause and in-window seeks never await the ops.
         let remint: Option<f64> = {
             let room = self.room(party_id).await?;
@@ -1155,6 +1185,9 @@ impl PartyService {
                     .await?;
             }
         }
+        if is_progress_transition {
+            self.record_connected_progress(party_id, playback).await;
+        }
         Ok(())
     }
 
@@ -1230,7 +1263,12 @@ impl PartyService {
     /// A party-SSE connection established for a seated user — the seat's reconnect
     /// signal. Returns false (the route 404s) when the user has no seat, the room
     /// is gone, or their ongoing access lapsed.
-    pub async fn note_connect(&self, party_id: &PartyId, user_id: &UserId) -> bool {
+    pub async fn note_connect(
+        &self,
+        party_id: &PartyId,
+        user_id: &UserId,
+        playback: &PlaybackService,
+    ) -> bool {
         // Snapshot seat presence and the item under the lock; never await the DB
         // with the room locked.
         let (seated, item_id) = {
@@ -1258,52 +1296,89 @@ impl PartyService {
             Err(e) => Self::entitlement_check_transient(&PartyError::from(e)),
         };
         if !entitled {
-            self.drop_seat(party_id, user_id).await;
+            self.drop_seat(party_id, user_id, playback).await;
             return false;
         }
         let Ok(room) = self.room(party_id).await else {
             return false;
         };
-        let mut party = room.lock().await;
-        let Some(seat) = party.seats.iter_mut().find(|s| &s.user_id == user_id) else {
-            return false;
+        let snapshot = {
+            let mut party = room.lock().await;
+            let now = Instant::now();
+            let was_connected = {
+                let Some(seat) = party.seats.iter_mut().find(|s| &s.user_id == user_id) else {
+                    return false;
+                };
+                if seat.connections >= PARTY_MAX_CONNECTIONS_PER_SEAT {
+                    // Per-seat connection bound: each open connection multiplies every
+                    // broadcast for everyone, and legitimate multi-tab viewing is a handful.
+                    return false;
+                }
+                let was_connected = seat.connected();
+                seat.connections = seat.connections.saturating_add(1);
+                seat.away_since = None;
+                // A connect-time check is a full re-validation, so sync the sweep's
+                // throttle clock and avoid an immediate re-probe.
+                seat.last_entitlement_check = Some(now);
+                was_connected
+            };
+            if !was_connected {
+                Self::broadcast(&party, "party.updated", Self::updated_payload(&party, now));
+                party
+                    .seats
+                    .iter()
+                    .find(|s| &s.user_id == user_id)
+                    .and_then(|seat| Self::seat_playback_snapshot(&party, seat, now))
+            } else {
+                None
+            }
         };
-        if seat.connections >= PARTY_MAX_CONNECTIONS_PER_SEAT {
-            // Per-seat connection bound: each open connection multiplies every
-            // broadcast for everyone, and legitimate multi-tab viewing is a handful.
-            return false;
-        }
-        let was_connected = seat.connected();
-        seat.connections = seat.connections.saturating_add(1);
-        let now = Instant::now();
-        seat.away_since = None;
-        // A connect-time check is a full re-validation, so sync the sweep's
-        // throttle clock and avoid an immediate re-probe.
-        seat.last_entitlement_check = Some(now);
-        if !was_connected {
-            Self::broadcast(&party, "party.updated", Self::updated_payload(&party, now));
+        // First live connection is a true begin for this participant: reset
+        // their row at the current party position (completion preserved).
+        if let Some(snapshot) = snapshot {
+            Self::begin_playback(playback, vec![snapshot]).await;
         }
         true
     }
 
     /// A party-SSE connection ended; the grace clock starts when the count hits
     /// zero. No-op when the seat or room is gone.
-    pub async fn note_disconnect(&self, party_id: &PartyId, user_id: &UserId) {
+    pub async fn note_disconnect(
+        &self,
+        party_id: &PartyId,
+        user_id: &UserId,
+        playback: &PlaybackService,
+    ) {
         let Ok(room) = self.room(party_id).await else {
             return;
         };
-        let mut party = room.lock().await;
-        let Some(seat) = party.seats.iter_mut().find(|s| &s.user_id == user_id) else {
-            return;
+        let snapshot = {
+            let mut party = room.lock().await;
+            let now = Instant::now();
+            let became_disconnected = {
+                let Some(seat) = party.seats.iter_mut().find(|s| &s.user_id == user_id) else {
+                    return;
+                };
+                let was_connected = seat.connected();
+                seat.connections = seat.connections.saturating_sub(1);
+                if seat.connections == 0 {
+                    seat.away_since = Some(now);
+                }
+                was_connected && !seat.connected()
+            };
+            if became_disconnected {
+                Self::broadcast(&party, "party.updated", Self::updated_payload(&party, now));
+                party
+                    .seats
+                    .iter()
+                    .find(|s| &s.user_id == user_id)
+                    .and_then(|seat| Self::seat_playback_snapshot(&party, seat, now))
+            } else {
+                None
+            }
         };
-        let was_connected = seat.connected();
-        seat.connections = seat.connections.saturating_sub(1);
-        let now = Instant::now();
-        if seat.connections == 0 {
-            seat.away_since = Some(now);
-        }
-        if was_connected && !seat.connected() {
-            Self::broadcast(&party, "party.updated", Self::updated_payload(&party, now));
+        if let Some(snapshot) = snapshot {
+            Self::record_playback(playback, vec![snapshot]).await;
         }
     }
 
@@ -1357,7 +1432,7 @@ impl PartyService {
                 party.seats.is_empty()
             };
             if empty {
-                self.teardown(&id).await;
+                self.teardown(&id, playback).await;
                 continue;
             }
             // Evict connected seats whose grant/rating was revoked mid-party; the
@@ -1428,7 +1503,7 @@ impl PartyService {
                         party.seats.is_empty()
                     };
                     if empty {
-                        self.teardown(&id).await;
+                        self.teardown(&id, playback).await;
                         continue;
                     }
                 }
@@ -1510,9 +1585,14 @@ impl PartyService {
                 party.mint_failures
             };
             if attempts > PARTY_MINT_RETRY_CEILING {
-                let party = room.lock().await;
-                Self::broadcast(&party, "party.ended", Self::ended_payload("stream_failed"));
+                let (snapshots, party) = {
+                    let party = room.lock().await;
+                    let snapshots = Self::connected_playback_snapshots(&party, now);
+                    Self::broadcast(&party, "party.ended", Self::ended_payload("stream_failed"));
+                    (snapshots, party)
+                };
                 drop(party);
+                Self::record_playback(playback, snapshots).await;
                 // Room-end path: release the party-keyed permit (the op lock is
                 // already held).
                 self.ops.prune_party_permit(party_id).await;
@@ -1522,22 +1602,39 @@ impl PartyService {
     }
 
     /// 1 Hz heartbeat for Live, playing parties; paused rooms are static, so they
-    /// are skipped to keep the channel quiet.
-    pub async fn heartbeat_tick(&self, now: Instant) {
+    /// are skipped to keep the channel quiet. Also checkpoints playback status
+    /// on the same tick at the ~10 s cadence, without a second timer task.
+    pub async fn heartbeat_tick(&self, now: Instant, playback: &PlaybackService) {
         for id in self.room_ids().await {
             let Ok(room) = self.room(&id).await else {
                 continue;
             };
-            let party = room.lock().await;
-            if party.state != PartyState::Live {
-                continue;
-            }
-            if party.session.as_ref().is_some_and(|s| s.playing) {
+            let snapshots = {
+                let mut party = room.lock().await;
+                if party.state != PartyState::Live {
+                    continue;
+                }
+                if !party.session.as_ref().is_some_and(|s| s.playing) {
+                    continue;
+                }
                 Self::broadcast(
                     &party,
                     "party.transport",
                     Self::transport_payload(&party, now),
                 );
+                let due = party
+                    .last_playback_checkpoint
+                    .map(|at| now.duration_since(at) >= PARTY_PLAYBACK_CHECKPOINT_INTERVAL)
+                    .unwrap_or(true);
+                if due {
+                    party.last_playback_checkpoint = Some(now);
+                    Self::connected_playback_snapshots(&party, now)
+                } else {
+                    Vec::new()
+                }
+            };
+            if !snapshots.is_empty() {
+                Self::record_playback(playback, snapshots).await;
             }
         }
     }

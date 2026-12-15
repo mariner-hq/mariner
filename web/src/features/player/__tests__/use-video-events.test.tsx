@@ -11,20 +11,25 @@ function Harness({
   nextUp,
   nextUpFetched = true,
   onFinished,
+  persistPosition = vi.fn(),
+  persistPositionEnabled = true,
+  duration = 0,
 }: {
   nextUp: ItemResponse | null;
   nextUpFetched?: boolean;
   onFinished: () => void;
+  persistPosition?: (vars: { positionSeconds: number; durationSeconds: number }) => void;
+  persistPositionEnabled?: boolean;
+  duration?: number;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const liveRef = useRef<LiveState>({ ...BASE_LIVE, nextUp, nextUpFetched });
   const refs = useRef({
-    persistPosition: vi.fn(),
     dispatch: vi.fn(),
     volumeRef: { current: 100 },
     mutedRef: { current: false },
     positionRef: { current: 0 },
-    totalDurationRef: { current: 0 },
+    totalDurationRef: { current: duration },
     modeRef: { current: "direct" as const },
     pendingSeekRef: { current: null as number | null },
     autoPlayRef: { current: false },
@@ -36,7 +41,8 @@ function Harness({
   useVideoEvents({
     videoRef,
     activeItemId: "item-1",
-    persistPosition: refs.persistPosition,
+    persistPosition,
+    persistPositionEnabled,
     dispatch: refs.dispatch,
     volumeRef: refs.volumeRef,
     mutedRef: refs.mutedRef,
@@ -91,5 +97,45 @@ describe("useVideoEvents ended handling", () => {
     });
 
     expect(onFinished).not.toHaveBeenCalled();
+  });
+
+  it("persists the end position in solo mode", () => {
+    const persistPosition = vi.fn();
+    const { getByTestId } = render(
+      <Harness
+        nextUp={null}
+        onFinished={vi.fn()}
+        persistPosition={persistPosition}
+        duration={100}
+      />,
+    );
+
+    act(() => {
+      getByTestId("video").dispatchEvent(new Event("ended"));
+    });
+
+    expect(persistPosition).toHaveBeenCalledWith({
+      positionSeconds: 100,
+      durationSeconds: 100,
+    });
+  });
+
+  it("skips the ended write in party mode (server is the single writer)", () => {
+    const persistPosition = vi.fn();
+    const { getByTestId } = render(
+      <Harness
+        nextUp={null}
+        onFinished={vi.fn()}
+        persistPosition={persistPosition}
+        persistPositionEnabled={false}
+        duration={100}
+      />,
+    );
+
+    act(() => {
+      getByTestId("video").dispatchEvent(new Event("ended"));
+    });
+
+    expect(persistPosition).not.toHaveBeenCalled();
   });
 });

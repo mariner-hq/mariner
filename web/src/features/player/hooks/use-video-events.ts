@@ -14,6 +14,8 @@ interface VideoEventsParams {
   activeItemId: string;
   /** Identity-stable (the provider's `savePosition.mutate`), so it never re-wires. */
   persistPosition: (vars: { positionSeconds: number; durationSeconds: number }) => void;
+  /** Party mode makes the server the single writer; the ended save is suppressed. */
+  persistPositionEnabled: boolean;
   dispatch: MediaDispatch;
   volumeRef: RefObject<number>;
   mutedRef: RefObject<boolean>;
@@ -42,6 +44,7 @@ export function useVideoEvents({
   videoRef,
   activeItemId,
   persistPosition,
+  persistPositionEnabled,
   dispatch,
   volumeRef,
   mutedRef,
@@ -134,7 +137,7 @@ export function useVideoEvents({
       dispatch({ type: "ended" });
       // Save the end position so the server marks the item completed.
       const total = totalDurationRef.current;
-      if (total > 0) {
+      if (persistPositionEnabled && total > 0) {
         persistPosition({
           positionSeconds: video.currentTime + liveRef.current.startSeconds || total,
           durationSeconds: total,
@@ -177,6 +180,7 @@ export function useVideoEvents({
   }, [
     activeItemId,
     persistPosition,
+    persistPositionEnabled,
     dispatch,
     videoRef,
     volumeRef,

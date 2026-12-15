@@ -355,11 +355,12 @@ pub async fn chat_party(
 )]
 pub async fn leave_party(
     State(party): State<PartyService>,
+    State(playback): State<PlaybackService>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     party
-        .leave(&actor_for(&auth), &PartyId::parse_str(&id)?)
+        .leave(&actor_for(&auth), &PartyId::parse_str(&id)?, &playback)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -380,6 +381,7 @@ pub async fn leave_party(
 )]
 pub async fn party_events(
     State(party): State<PartyService>,
+    State(playback): State<PlaybackService>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Sse<PartyEventStream>, ApiError> {
@@ -387,18 +389,18 @@ pub async fn party_events(
     let user_id = auth.id();
     // Membership gate and reconnect signal in one call: `false` means no seat
     // or no room → 404, the same no-existence-leak stance as the HLS gate.
-    if !party.note_connect(&party_id, &user_id).await {
+    if !party.note_connect(&party_id, &user_id, &playback).await {
         return Err(ApiError::NotFound("party not found".into()));
     }
     let Some(rx) = party.room_receiver(&party_id).await else {
         // The room was torn down between the connect and the subscribe.
-        party.note_disconnect(&party_id, &user_id).await;
+        party.note_disconnect(&party_id, &user_id, &playback).await;
         return Err(ApiError::NotFound("party not found".into()));
     };
-    Ok(
-        Sse::new(PartyEventStream::new(rx, party, party_id, user_id))
-            .keep_alive(KeepAlive::default()),
-    )
+    Ok(Sse::new(PartyEventStream::new(
+        rx, party, playback, party_id, user_id,
+    ))
+    .keep_alive(KeepAlive::default()))
 }
 
 /// Which end-state the room stream is in (mirror of `routes/events.rs`).
@@ -417,6 +419,7 @@ pub struct PartyEventStream {
 
 struct PartyCleanup {
     party: PartyService,
+    playback: PlaybackService,
     party_id: PartyId,
     user_id: UserId,
     /// Disarmed once the cleanup task has been spawned (Drop runs once).
@@ -427,6 +430,7 @@ impl PartyEventStream {
     fn new(
         rx: broadcast::Receiver<EventEnvelope>,
         party: PartyService,
+        playback: PlaybackService,
         party_id: PartyId,
         user_id: UserId,
     ) -> Self {
@@ -474,6 +478,7 @@ impl PartyEventStream {
             inner: Box::pin(stream),
             cleanup: Some(PartyCleanup {
                 party,
+                playback,
                 party_id,
                 user_id,
                 spawned: false,
@@ -492,7 +497,7 @@ impl Drop for PartyEventStream {
             tokio::spawn(async move {
                 cleanup
                     .party
-                    .note_disconnect(&cleanup.party_id, &cleanup.user_id)
+                    .note_disconnect(&cleanup.party_id, &cleanup.user_id, &cleanup.playback)
                     .await;
             });
         }

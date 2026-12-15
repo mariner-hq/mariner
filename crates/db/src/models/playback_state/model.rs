@@ -19,6 +19,16 @@ pub struct PlaybackState {
     pub updated_at: i64,
 }
 
+/// How an upsert treats the row's completion flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionUpdate {
+    /// Progress update: replace `completed` with the threshold verdict.
+    Set(bool),
+    /// Session start: fresh rows are not completed; an existing row keeps its
+    /// completion and play count.
+    Preserve,
+}
+
 /// Inputs for a playback-position upsert. `updated_at` is caller-supplied so
 /// callers control time; a conflict update replaces it but preserves the
 /// original `created_at`.
@@ -28,7 +38,7 @@ pub struct UpsertPlaybackState {
     pub media_item_id: ItemId,
     pub position_seconds: f64,
     pub duration_seconds: f64,
-    pub completed: bool,
+    pub completion: CompletionUpdate,
     pub updated_at: i64,
 }
 
