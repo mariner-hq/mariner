@@ -446,8 +446,7 @@ mod stats_tests {
                 media_item_id: item_ids[0].clone(),
                 position_seconds: 3600.0,
                 duration_seconds: 3600.0,
-                completed: true,
-                preserve_completed: false,
+                completion: mariner_core::CompletionUpdate::Set(true),
                 updated_at: t,
             },
         )

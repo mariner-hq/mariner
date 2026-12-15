@@ -83,8 +83,7 @@ async fn upsert_at(
             media_item_id,
             position_seconds: position,
             duration_seconds: duration,
-            completed,
-            preserve_completed: false,
+            completion: CompletionUpdate::Set(completed),
             updated_at,
         },
     )
@@ -501,8 +500,7 @@ async fn upsert_for_nonexistent_user_rejected() {
             media_item_id: item_id.clone(),
             position_seconds: 100.0,
             duration_seconds: 1000.0,
-            completed: false,
-            preserve_completed: false,
+            completion: CompletionUpdate::Set(false),
             updated_at: ctx.t,
         },
     )
@@ -528,8 +526,7 @@ async fn upsert_for_nonexistent_item_rejected() {
             media_item_id: ItemId::new(),
             position_seconds: 100.0,
             duration_seconds: 1000.0,
-            completed: false,
-            preserve_completed: false,
+            completion: CompletionUpdate::Set(false),
             updated_at: ctx.t,
         },
     )

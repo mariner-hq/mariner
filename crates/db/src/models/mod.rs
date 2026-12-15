@@ -90,8 +90,8 @@ pub use person::{
     UncreditCrewParams,
 };
 pub use playback_state::{
-    AdminUserWatchStats, LibraryWatchStat, MonthlyWatchStat, PlaybackState, TopWatchedTitle,
-    UpsertPlaybackState, UserWatchStats,
+    AdminUserWatchStats, CompletionUpdate, LibraryWatchStat, MonthlyWatchStat, PlaybackState,
+    TopWatchedTitle, UpsertPlaybackState, UserWatchStats,
 };
 pub use probe_state::{MediaProbeState, ProbeState};
 pub use profile::{NewProfile, Profile, UpdateAdminProfile, UpdateProfile};

@@ -642,8 +642,7 @@ mod tests {
                 media_item_id: item.id.clone(),
                 position_seconds: 10.0,
                 duration_seconds: 120.0,
-                completed: true,
-                preserve_completed: false,
+                completion: mariner_core::CompletionUpdate::Set(true),
                 updated_at: now_secs(),
             },
         )

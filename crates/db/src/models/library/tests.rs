@@ -483,8 +483,7 @@ async fn delete_library_removes_items_and_dependents() {
             media_item_id: item_id.clone(),
             position_seconds: 120.0,
             duration_seconds: 600.0,
-            completed: false,
-            preserve_completed: false,
+            completion: crate::models::CompletionUpdate::Set(false),
             updated_at: t,
         },
     )

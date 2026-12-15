@@ -18,8 +18,7 @@ pub async fn seed_playback_state(
             media_item_id: item_id.clone(),
             position_seconds,
             duration_seconds,
-            completed: false,
-            preserve_completed: false,
+            completion: CompletionUpdate::Set(false),
             updated_at: now,
         },
     )

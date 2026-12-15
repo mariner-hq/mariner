@@ -96,6 +96,8 @@ impl PartyService {
         snapshots: Vec<PlaybackSnapshot>,
     ) {
         for snapshot in snapshots {
+            // `update_position` rejects non-positive durations; an unprobed
+            // item's begin-created row simply stays untouched until probed.
             if snapshot.duration_seconds <= 0.0 {
                 continue;
             }

@@ -49,7 +49,9 @@ pub struct PartyChatMessage {
 pub struct Seat {
     pub user_id: UserId,
     /// Viewer entitlement snapshot at create/join for server-side playback
-    /// status writes; durable revocation still evicts the seat on re-check.
+    /// status writes. Deliberately bounded staleness: reconnect and the sweep
+    /// re-validate current access and evict lapsed seats, but the snapshot is
+    /// not refreshed mid-party (it only gates the seat's own status writes).
     pub is_admin: bool,
     pub restriction: Option<ContentRestriction>,
     /// Snapshot at join; a mid-party rename shows stale here until the next
