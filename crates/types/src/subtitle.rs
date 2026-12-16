@@ -10,9 +10,39 @@ pub enum SubtitleFormat {
     Ass,
     /// WebVTT — servable as-is.
     Vtt,
-    /// Anything else (bitmap subs like `hdmv_pgs_subtitle`) — listed but not
-    /// servable as WebVTT.
+    /// Bitmap subtitles (PGS / DVD) — not convertible to WebVTT, but burnable
+    /// into a transcoded video stream.
+    Bitmap,
+    /// Anything else — listed but neither servable as WebVTT nor burnable.
     Unsupported,
+}
+
+impl SubtitleFormat {
+    /// Whether this is a bitmap subtitle format that can be burned into video.
+    pub fn is_bitmap(self) -> bool {
+        self == SubtitleFormat::Bitmap
+    }
+}
+
+/// Return the ffprobe stream index for an embedded burnable bitmap subtitle
+/// track (PGS or DVD), or `None` for text/external/unknown tracks and for
+/// malformed bitmap rows without an index.
+pub fn burnable_bitmap_stream_index(
+    source: &str,
+    format: &str,
+    track_index: Option<i64>,
+) -> Option<i64> {
+    if source.eq_ignore_ascii_case("embedded") && format_from_string(format).is_bitmap() {
+        track_index
+    } else {
+        None
+    }
+}
+
+/// Whether a subtitle row is an embedded PGS/DVD bitmap track with an ffprobe
+/// stream index, i.e. eligible for server-side burn-in.
+pub fn is_burnable_bitmap(source: &str, format: &str, track_index: Option<i64>) -> bool {
+    burnable_bitmap_stream_index(source, format, track_index).is_some()
 }
 
 /// Map an ffprobe subtitle codec name to its normalized format.
@@ -23,6 +53,8 @@ pub fn format_from_codec(codec: &str) -> SubtitleFormat {
         "subrip" | "mov_text" => SubtitleFormat::Srt,
         "ass" | "ssa" => SubtitleFormat::Ass,
         "webvtt" => SubtitleFormat::Vtt,
+        // Bitmap codecs (ffprobe names): HDMV PGS and DVD subtitles.
+        "hdmv_pgs_subtitle" | "dvd_subtitle" => SubtitleFormat::Bitmap,
         _ => SubtitleFormat::Unsupported,
     }
 }
@@ -38,25 +70,26 @@ pub fn format_from_extension(ext: &str) -> SubtitleFormat {
 }
 
 /// Parse a `subtitles.format` value: known formats store normalized names and
-/// unsupported ones the raw codec. Anything unrecognized maps to
+/// bitmap/unsupported ones the raw codec. Anything unrecognized maps to
 /// [`SubtitleFormat::Unsupported`].
 pub fn format_from_string(s: &str) -> SubtitleFormat {
     match s.to_lowercase().as_str() {
         "srt" | "subrip" => SubtitleFormat::Srt,
         "ass" | "ssa" => SubtitleFormat::Ass,
         "vtt" | "webvtt" => SubtitleFormat::Vtt,
+        "hdmv_pgs_subtitle" | "dvd_subtitle" => SubtitleFormat::Bitmap,
         _ => SubtitleFormat::Unsupported,
     }
 }
 
-/// The label stored in `subtitles.format`: known formats use their normalized
-/// name, unsupported ones the raw codec so clients can see what it is.
+/// The label stored in `subtitles.format`: text formats use their normalized
+/// name, bitmap/unsupported ones the raw codec so clients can see what it is.
 pub fn format_label(format: SubtitleFormat, raw: Option<&str>) -> String {
     match format {
         SubtitleFormat::Srt => "srt".to_owned(),
         SubtitleFormat::Ass => "ass".to_owned(),
         SubtitleFormat::Vtt => "vtt".to_owned(),
-        SubtitleFormat::Unsupported => raw.unwrap_or("unknown").to_owned(),
+        SubtitleFormat::Bitmap | SubtitleFormat::Unsupported => raw.unwrap_or("unknown").to_owned(),
     }
 }
 
@@ -66,7 +99,7 @@ pub fn native_extension(format: SubtitleFormat) -> Option<&'static str> {
         SubtitleFormat::Srt => Some("srt"),
         SubtitleFormat::Ass => Some("ass"),
         SubtitleFormat::Vtt => Some("vtt"),
-        SubtitleFormat::Unsupported => None,
+        SubtitleFormat::Bitmap | SubtitleFormat::Unsupported => None,
     }
 }
 
@@ -208,6 +241,11 @@ mod tests {
         assert_eq!(format_from_codec("webvtt"), SubtitleFormat::Vtt);
         assert_eq!(
             format_from_codec("hdmv_pgs_subtitle"),
+            SubtitleFormat::Bitmap
+        );
+        assert_eq!(format_from_codec("dvd_subtitle"), SubtitleFormat::Bitmap);
+        assert_eq!(
+            format_from_codec("dvb_subtitle"),
             SubtitleFormat::Unsupported
         );
         assert_eq!(format_from_codec("SUBRIP"), SubtitleFormat::Srt);
@@ -219,8 +257,12 @@ mod tests {
         assert_eq!(format_label(SubtitleFormat::Ass, None), "ass");
         assert_eq!(format_label(SubtitleFormat::Vtt, None), "vtt");
         assert_eq!(
-            format_label(SubtitleFormat::Unsupported, Some("hdmv_pgs_subtitle")),
+            format_label(SubtitleFormat::Bitmap, Some("hdmv_pgs_subtitle")),
             "hdmv_pgs_subtitle"
+        );
+        assert_eq!(
+            format_label(SubtitleFormat::Unsupported, Some("dvb_subtitle")),
+            "dvb_subtitle"
         );
         assert_eq!(format_label(SubtitleFormat::Unsupported, None), "unknown");
     }
@@ -230,6 +272,7 @@ mod tests {
         assert_eq!(native_extension(SubtitleFormat::Srt), Some("srt"));
         assert_eq!(native_extension(SubtitleFormat::Ass), Some("ass"));
         assert_eq!(native_extension(SubtitleFormat::Vtt), Some("vtt"));
+        assert_eq!(native_extension(SubtitleFormat::Bitmap), None);
         assert_eq!(native_extension(SubtitleFormat::Unsupported), None);
     }
 
@@ -241,6 +284,32 @@ mod tests {
         assert_eq!(normalize_language("deu").as_deref(), Some("de"));
         assert_eq!(normalize_language("Arabic").as_deref(), Some("ar"));
         assert_eq!(normalize_language("french").as_deref(), Some("fr"));
+    }
+
+    #[test]
+    fn burnable_bitmap_requires_embedded_bitmap_with_stream_index() {
+        assert_eq!(
+            burnable_bitmap_stream_index("embedded", "hdmv_pgs_subtitle", Some(4)),
+            Some(4)
+        );
+        assert_eq!(
+            burnable_bitmap_stream_index("embedded", "dvd_subtitle", Some(2)),
+            Some(2)
+        );
+        assert_eq!(
+            burnable_bitmap_stream_index("external", "hdmv_pgs_subtitle", Some(4)),
+            None
+        );
+        assert_eq!(
+            burnable_bitmap_stream_index("embedded", "hdmv_pgs_subtitle", None),
+            None
+        );
+        assert_eq!(
+            burnable_bitmap_stream_index("embedded", "srt", Some(1)),
+            None
+        );
+        assert!(is_burnable_bitmap("embedded", "dvd_subtitle", Some(2)));
+        assert!(!is_burnable_bitmap("embedded", "dvd_subtitle", None));
     }
 
     #[test]

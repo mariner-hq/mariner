@@ -753,7 +753,13 @@ export const frStrings: LocaleBundle = {
     default: "Par défaut",
     forced: "Forcés",
     sdh: "SDH",
-    subtitleNotSupported: "Sous-titres image : pas encore pris en charge",
+    subtitleNotSupported: "Format non pris en charge",
+    subtitleBurnIn: "Incrustés dans la vidéo",
+    subtitleTextGroup: "Sous-titres au format texte",
+    subtitleImageGroup: "Sous-titres au format image",
+    subtitleImageHint:
+      "Lors du transcodage, Mariner peut incruster les sous-titres PGS ou DVD directement dans l’image.",
+    subtitleClearSharedBurn: "Désactiver les sous-titres incrustés pour tout le monde",
     streaming: (quality: string) => `Diffusion en ${quality}`,
     transcodeReason:
       "Flux adaptatif : le serveur transcode la vidéo pour qu'elle se lise sans à-coups sur n'importe quel appareil.",

@@ -25,6 +25,10 @@ pub enum PartyError {
     ParticipantLostAccess(String),
     #[error("this item cannot be watched together")]
     InvalidItemKind,
+    #[error("subtitle track not found: {0}")]
+    SubtitleTrackNotFound(String),
+    #[error("subtitle track cannot be burned into the party stream: {0}")]
+    SubtitleUnsupported(String),
     #[error("chat message is empty")]
     ChatEmpty,
     #[error("chat message is too long")]

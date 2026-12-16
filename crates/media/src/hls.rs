@@ -314,9 +314,23 @@ pub fn session_fallbacks(
     fallbacks
 }
 
+/// An optional subtitle burn-in applied to the HLS video before the ladder split.
+///
+/// Bitmap subtitles are decoded from the embedded stream and composited with
+/// ffmpeg's `overlay` filter (verified against the shipped ffmpeg 9.0.1); only
+/// CPU frames can enter this graph, so callers disable the full-GPU VAAPI ladder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HlsBurnIn {
+    /// Burn an embedded bitmap subtitle stream, identified by its absolute
+    /// ffmpeg input stream index (`0:<index>`).
+    EmbeddedBitmap { stream_index: i64 },
+}
+
 /// Spawn ffmpeg for an HLS session. `tiers` are already capped, `video_enc` is the
 /// resolved ladder encoder, `audio` is re-encode or passthrough, and `start_seconds`
 /// is the lazy transcode anchor (`0` = beginning). `audio_channels` caps the re-encode at 6.
+/// `burn_in` composites an embedded bitmap subtitle stream before splitting/scale.
+#[allow(clippy::too_many_arguments)]
 pub async fn start_hls_transcode(
     input: &Path,
     output_dir: &Path,
@@ -325,6 +339,7 @@ pub async fn start_hls_transcode(
     audio: HlsAudioMode,
     start_seconds: f64,
     audio_channels: Option<i64>,
+    burn_in: Option<HlsBurnIn>,
 ) -> Result<HlsTranscodeHandle, HlsError> {
     if tiers.is_empty() {
         return Err(HlsError::NoVideoStream);
@@ -341,22 +356,7 @@ pub async fn start_hls_transcode(
         })?;
     }
 
-    // Build filter_complex: split + scale each tier.
-    let mut filter_parts = Vec::with_capacity(tiers.len() + 1);
-    let split_labels: Vec<String> = (0..tiers.len()).map(|i| format!("v{i}")).collect();
-    filter_parts.push(format!(
-        "[0:v]split={}{}",
-        tiers.len(),
-        split_labels
-            .iter()
-            .map(|l| format!("[{l}]"))
-            .collect::<Vec<_>>()
-            .join("")
-    ));
-    for (i, tier) in tiers.iter().enumerate() {
-        filter_parts.push(tier_filter_chain(i, tier, video_enc));
-    }
-    let filter_complex = filter_parts.join(";");
+    let filter_complex = build_hls_filter_complex(tiers, video_enc, burn_in);
 
     let mut cmd: tokio::process::Command = build_hls_command(
         input,
@@ -417,6 +417,43 @@ pub async fn start_hls_transcode(
         stderr,
         reaped: false,
     })
+}
+
+/// Build the filter_complex graph: optional bitmap burn-in, then split + scale
+/// each tier. Burn-in runs on the source-resolution CPU frames before the split so
+/// every rendition gets the subtitle and the graph never touches VAAPI surfaces.
+fn build_hls_filter_complex(
+    tiers: &[RenditionTier],
+    video_enc: &crate::hardware::LadderEncoder,
+    burn_in: Option<HlsBurnIn>,
+) -> String {
+    let mut filter_parts = Vec::with_capacity(tiers.len() + 2);
+    let source = match burn_in {
+        Some(HlsBurnIn::EmbeddedBitmap { stream_index }) => {
+            // Pass the main video through after the subtitle stream ends and do
+            // not hold the last bitmap on screen; `shortest=1` would truncate
+            // the output at the last cue.
+            filter_parts.push(format!(
+                "[0:v][0:{stream_index}]overlay=eof_action=pass:repeatlast=0[vburn]"
+            ));
+            "vburn"
+        }
+        None => "0:v",
+    };
+    let split_labels: Vec<String> = (0..tiers.len()).map(|i| format!("v{i}")).collect();
+    filter_parts.push(format!(
+        "[{source}]split={}{}",
+        tiers.len(),
+        split_labels
+            .iter()
+            .map(|l| format!("[{l}]"))
+            .collect::<Vec<_>>()
+            .join("")
+    ));
+    for (i, tier) in tiers.iter().enumerate() {
+        filter_parts.push(tier_filter_chain(i, tier, video_enc));
+    }
+    filter_parts.join(";")
 }
 
 /// Build the ffmpeg command without spawning it, so tests can assert the args.
@@ -1331,6 +1368,7 @@ mod tests {
             HlsAudioMode::Reencode("aac"),
             0.0,
             None,
+            None,
         )
         .await
         .expect("HLS transcode should start");
@@ -1458,6 +1496,7 @@ mod tests {
             &crate::hardware::LadderEncoder::software(),
             HlsAudioMode::Passthrough,
             0.0,
+            None,
             None,
         )
         .await
@@ -2196,6 +2235,30 @@ mod tests {
     }
 
     #[test]
+    fn filter_complex_burns_bitmap_subtitle_before_the_ladder_split() {
+        let tiers = &RENDITION_LADDER[0..2];
+        let sw = crate::hardware::LadderEncoder::software();
+        let plain = build_hls_filter_complex(tiers, &sw, None);
+        assert!(
+            plain.starts_with("[0:v]split=2[v0][v1];"),
+            "no burn-in keeps the source split directly: {plain}"
+        );
+        let burned = build_hls_filter_complex(
+            tiers,
+            &sw,
+            Some(HlsBurnIn::EmbeddedBitmap { stream_index: 2 }),
+        );
+        assert!(
+            burned.starts_with(
+                "[0:v][0:2]overlay=eof_action=pass:repeatlast=0[vburn];[vburn]split=2[v0][v1];"
+            ),
+            "bitmap burn-in must overlay before the split: {burned}"
+        );
+        assert!(burned.contains("[v0]scale=1920:1080"), "{burned}");
+        assert!(burned.contains("[v1]scale=1280:720"), "{burned}");
+    }
+
+    #[test]
     fn build_hls_command_full_gpu_ladder_emits_vaapi_output_before_input() {
         // The GPU ladder keeps decoded frames on the GPU.
         let enc = crate::hardware::LadderEncoder {
@@ -2425,6 +2488,7 @@ mod tests {
             &broken,
             HlsAudioMode::Reencode("aac"),
             0.0,
+            None,
             None,
         )
         .await

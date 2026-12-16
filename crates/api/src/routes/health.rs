@@ -29,7 +29,8 @@ pub fn router() -> Router<crate::AppState> {
         (status = 200, description = "Service is healthy and accepting requests", body = HealthResponse),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
-    tag = "system"
+    tag = "system",
+    security(())
 )]
 pub async fn health_check() -> Json<HealthResponse> {
     Json(HealthResponse::healthy())
@@ -42,7 +43,8 @@ pub async fn health_check() -> Json<HealthResponse> {
     responses(
         (status = 200, description = "Process is alive", body = HealthResponse),
     ),
-    tag = "system"
+    tag = "system",
+    security(())
 )]
 pub async fn health_live() -> Json<HealthResponse> {
     Json(HealthResponse::healthy())
@@ -58,7 +60,8 @@ pub async fn health_live() -> Json<HealthResponse> {
         (status = 200, description = "Service is ready", body = HealthResponse),
         (status = 503, description = "A required dependency is not ready", body = ErrorBody),
     ),
-    tag = "system"
+    tag = "system",
+    security(())
 )]
 pub async fn health_ready(
     State(state): State<crate::AppState>,

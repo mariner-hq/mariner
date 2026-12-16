@@ -749,7 +749,13 @@ export const esStrings: LocaleBundle = {
     default: "Predeterminado",
     forced: "Forzados",
     sdh: "SDH",
-    subtitleNotSupported: "Subtítulos en imagen: aún no compatibles",
+    subtitleNotSupported: "Formato no compatible",
+    subtitleBurnIn: "Incrustados en el vídeo",
+    subtitleTextGroup: "Subtítulos de texto",
+    subtitleImageGroup: "Subtítulos de imagen",
+    subtitleImageHint:
+      "Al transcodificar el vídeo, Mariner puede incrustar los subtítulos PGS o DVD directamente en la imagen.",
+    subtitleClearSharedBurn: "Desactivar los subtítulos incrustados para todos",
     streaming: (quality: string) => `Transmitiendo en ${quality}`,
     transcodeReason:
       "Transmisión adaptativa: el servidor transcodifica el vídeo para que se reproduzca sin problemas en cualquier dispositivo.",

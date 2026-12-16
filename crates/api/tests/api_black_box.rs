@@ -278,6 +278,206 @@ async fn invalid_session_cookie_is_rejected_with_401() {
     assert_eq!(body["message"], "authentication required");
 }
 
+/// Assert the uniform 401 JSON contract shared by every auth failure.
+async fn assert_uniform_unauthorized(response: Response, context: &str) {
+    assert_eq!(
+        response.status(),
+        StatusCode::UNAUTHORIZED,
+        "{context}: expected 401"
+    );
+    let body = json_body(response).await;
+    assert_eq!(body["code"], "unauthorized", "{context}: wrong error code");
+    assert_eq!(
+        body["message"], "authentication required",
+        "{context}: wrong error message"
+    );
+}
+
+#[tokio::test]
+async fn bearer_token_authenticates_and_logout_revokes_it() {
+    let (app, token, _db) = admin_app().await;
+    let bearer = format!("Bearer {token}");
+
+    let ok = call(
+        &app,
+        Method::GET,
+        "/api/v1/libraries",
+        None,
+        None,
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(ok.status(), StatusCode::OK);
+
+    let logout = call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/logout",
+        None,
+        None,
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(logout.status(), StatusCode::OK);
+
+    let revoked = call(
+        &app,
+        Method::GET,
+        "/api/v1/libraries",
+        None,
+        None,
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_uniform_unauthorized(revoked, "revoked bearer token").await;
+}
+
+#[tokio::test]
+async fn missing_malformed_and_expired_bearer_tokens_are_rejected_with_401() {
+    let (app, token, db) = admin_app().await;
+
+    let missing = call(&app, Method::GET, "/api/v1/libraries", None, None, &[]).await;
+    assert_uniform_unauthorized(missing, "missing credentials").await;
+
+    for header in ["Bearer", "Bearer ", "Bearer not-a-session"] {
+        let response = call(
+            &app,
+            Method::GET,
+            "/api/v1/libraries",
+            None,
+            None,
+            &[("authorization", header)],
+        )
+        .await;
+        assert_uniform_unauthorized(response, &format!("bearer header {header:?}")).await;
+    }
+
+    let session = mariner_core::models::session::find_by_token(&db.pool, &token)
+        .await
+        .expect("look up session")
+        .expect("session exists");
+    let now = mariner_core::util::now_secs().expect("clock");
+    let expired_token = format!("expired-{}", session.user_id);
+    mariner_core::models::session::insert(
+        &db.handle,
+        &mariner_core::NewSession {
+            id: mariner_core::SessionId::new(),
+            token: expired_token.clone(),
+            user_id: session.user_id,
+            created_at: now - 7200,
+            expires_at: now - 1,
+        },
+    )
+    .await
+    .expect("insert expired session");
+
+    let expired_bearer = call(
+        &app,
+        Method::GET,
+        "/api/v1/libraries",
+        None,
+        None,
+        &[("authorization", &format!("Bearer {expired_token}"))],
+    )
+    .await;
+    assert_uniform_unauthorized(expired_bearer, "expired bearer token").await;
+
+    let expired_cookie = call(
+        &app,
+        Method::GET,
+        "/api/v1/libraries",
+        Some(&expired_token),
+        None,
+        &[],
+    )
+    .await;
+    assert_uniform_unauthorized(expired_cookie, "expired cookie session").await;
+}
+
+#[tokio::test]
+async fn bearer_header_takes_precedence_over_cookie_and_never_falls_back() {
+    let (app, token, _db) = admin_app().await;
+    let bearer = format!("Bearer {token}");
+
+    // A valid bearer wins even when the cookie carries a different (invalid) token.
+    let bearer_wins = call(
+        &app,
+        Method::GET,
+        "/api/v1/libraries",
+        Some("not-a-session"),
+        None,
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(bearer_wins.status(), StatusCode::OK);
+
+    // A malformed or non-matching bearer is the sole credential: no cookie fallback.
+    for header in ["Bearer", "Bearer ", "Bearer not-a-session"] {
+        let response = call(
+            &app,
+            Method::GET,
+            "/api/v1/libraries",
+            Some(&token),
+            None,
+            &[("authorization", header)],
+        )
+        .await;
+        assert_uniform_unauthorized(
+            response,
+            &format!("invalid bearer {header:?} with a valid cookie"),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn cookie_authenticates_when_authorization_is_absent_or_non_bearer() {
+    let (app, token, _db) = admin_app().await;
+
+    let cookie_only = call(
+        &app,
+        Method::GET,
+        "/api/v1/libraries",
+        Some(&token),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(cookie_only.status(), StatusCode::OK);
+
+    for header in ["Basic dXNlcjpwYXNz", "Digest username=admin"] {
+        let fallback = call(
+            &app,
+            Method::GET,
+            "/api/v1/libraries",
+            Some(&token),
+            None,
+            &[("authorization", header)],
+        )
+        .await;
+        assert_eq!(
+            fallback.status(),
+            StatusCode::OK,
+            "non-bearer header {header:?} must fall back to the cookie"
+        );
+
+        let no_cookie = call(
+            &app,
+            Method::GET,
+            "/api/v1/libraries",
+            None,
+            None,
+            &[("authorization", header)],
+        )
+        .await;
+        assert_uniform_unauthorized(
+            no_cookie,
+            &format!("non-bearer header {header:?} without a cookie"),
+        )
+        .await;
+    }
+}
+
 // Browse
 
 #[tokio::test]

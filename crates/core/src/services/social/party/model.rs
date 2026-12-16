@@ -12,11 +12,19 @@ pub enum PartyState {
 }
 
 /// A transport control intent from a participant (last writer wins).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PartyControl {
     Play,
     Pause,
-    Seek { position: f64 },
+    Seek {
+        position: f64,
+    },
+    /// Select (or clear) the embedded bitmap subtitle track burned into the
+    /// shared HLS stream. Any participant may set it; the change re-mints the
+    /// shared session at the current room position.
+    SetSubtitle {
+        track_id: Option<SubtitleId>,
+    },
 }
 
 /// A chat entry is a text message or a reaction emoji; a reaction also lands
@@ -86,6 +94,8 @@ pub struct PartySession {
     pub session_start_seconds: f64,
     /// Ladder tier names (the quality selector's option labels).
     pub tier_names: Vec<String>,
+    /// Embedded bitmap subtitle track burned into the shared stream, if any.
+    pub subtitle_track_id: Option<SubtitleId>,
     pub playing: bool,
     pub base_seconds: f64,
     pub base_timestamp: Instant,
@@ -127,6 +137,9 @@ pub struct Party {
     /// Join order — display order for the seat stack.
     pub seats: Vec<Seat>,
     pub session: Option<PartySession>,
+    /// Party-selected embedded bitmap subtitle track burned into the shared
+    /// stream (mirrored on the live session). Carried across re-mints.
+    pub subtitle_track_id: Option<SubtitleId>,
     /// The member whose identity mints/ends the shared session, for internal
     /// teardown only. Serving is member-scoped and the permit is party-keyed,
     /// so ownership is not transferred on departure.
@@ -181,6 +194,7 @@ pub struct PartySessionView {
     pub session_id: String,
     pub session_start_seconds: f64,
     pub tier_names: Vec<String>,
+    pub subtitle_track_id: Option<SubtitleId>,
 }
 
 #[derive(Debug, Clone, Serialize)]

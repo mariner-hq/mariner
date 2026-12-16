@@ -753,7 +753,13 @@ export const deStrings: LocaleBundle = {
     default: "Standard",
     forced: "Erzwungen",
     sdh: "SDH",
-    subtitleNotSupported: "Bilduntertitel: noch nicht unterstützt",
+    subtitleNotSupported: "Nicht unterstützt",
+    subtitleBurnIn: "Ins Video eingebrannt",
+    subtitleTextGroup: "Textbasierte Untertitel",
+    subtitleImageGroup: "Bildbasierte Untertitel",
+    subtitleImageHint:
+      "Beim Transkodieren kann Mariner PGS- oder DVD-Untertitel direkt ins Videobild einbrennen.",
+    subtitleClearSharedBurn: "Eingebrannte Untertitel für alle ausschalten",
     streaming: (quality: string) => `Wiedergabe in ${quality}`,
     transcodeReason:
       "Adaptives Streaming: der Server transcodiert das Video, damit es auf jedem Gerät flüssig läuft.",

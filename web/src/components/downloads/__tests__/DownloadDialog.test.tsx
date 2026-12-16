@@ -6,6 +6,7 @@ import { apiOk } from "@/test/api";
 import { renderWithProvider } from "@/test/render-page";
 import { DownloadDialog } from "@/components/downloads/DownloadDialog";
 import { mockItems } from "@/lib/mock";
+import { strings } from "@/lib/strings";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -59,6 +60,42 @@ describe("DownloadDialog", () => {
       video_codec: "h264",
       subtitle_track_id: null,
     });
+  });
+
+  it("offers burnable bitmap tracks and sends the selected track id", async () => {
+    startMock.mockResolvedValue(apiOk({ id: "dl-1" }));
+    tracksMock.mockResolvedValue(
+      apiOk([
+        {
+          id: "sub-pgs",
+          media_item_id: mockItems[0].id,
+          language: "en",
+          title: null,
+          format: "hdmv_pgs_subtitle",
+          source: "embedded",
+          forced: false,
+          is_default: false,
+          servable: false,
+          burnable: true,
+          hearing_impaired: false,
+          track_index: 2,
+          created_at: 0,
+          updated_at: 0,
+        },
+      ]),
+    );
+    renderWithProvider(<DownloadDialog item={mockItems[0]} onClose={() => {}} />);
+
+    const select = await screen.findByLabelText("Burn in subtitles");
+    // The option carries the honest burn-in note alongside the language.
+    expect(screen.getByRole("option", { name: new RegExp(strings.player.subtitleBurnIn) })).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "sub-pgs" } });
+    const start = screen.getByRole("button", { name: "Start download" });
+    await vi.waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
+
+    await vi.waitFor(() => expect(startMock).toHaveBeenCalledTimes(1));
+    expect(startMock.mock.calls[0][1]).toMatchObject({ subtitle_track_id: "sub-pgs" });
   });
 
   it("surfaces an error when the options cannot be loaded", async () => {

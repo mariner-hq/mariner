@@ -195,6 +195,8 @@ describe("translated bundles", () => {
       "transcodeReason", "reasonDirectSupported", "reasonRemuxContainer", "reasonHighBitDepth",
       "reasonCodecUnsupported", "reasonContainerUnsupported", "reasonProbeUnavailable",
       "reasonPartySession", "reasonPlaybackError",
+      "subtitleNotSupported", "subtitleBurnIn", "subtitleTextGroup",
+      "subtitleImageGroup", "subtitleImageHint", "subtitleClearSharedBurn",
     ] as const) {
       expect(locale.player[key].trim()).not.toBe("");
       expect(locale.player[key]).not.toBe(en.player[key]);

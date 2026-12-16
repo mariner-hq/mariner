@@ -713,8 +713,13 @@ export const enStrings = {
     forced: "Forced",
     /** SDH / CC (hearing-impaired) track badge. */
     sdh: "SDH",
-    /** Shown on a bitmap subtitle track the server can't convert to WebVTT. */
-    subtitleNotSupported: "Image-based subtitles aren’t supported yet",
+    subtitleNotSupported: "Not supported",
+    subtitleBurnIn: "Burned into the video",
+    subtitleTextGroup: "Text subtitles",
+    subtitleImageGroup: "Image subtitles",
+    subtitleImageHint:
+      "When Mariner transcodes the video, it can embed PGS or DVD subtitles directly in the picture.",
+    subtitleClearSharedBurn: "Turn off embedded subtitles for everyone",
     streaming: (quality: string) => `Streaming ${quality}`,
     // Plain-language copy, not an apology.
     transcodeReason: "Adaptive streaming: the server transcodes the video so it plays smoothly on any device.",

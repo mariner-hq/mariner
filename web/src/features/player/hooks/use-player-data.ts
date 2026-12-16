@@ -22,14 +22,17 @@ export function useHlsSession(
   mode: PlaybackMode,
   /** Party mode mints nothing: the shared session comes from the room transport. */
   partyMode = false,
+  /** Embedded bitmap subtitle track burned into this session, if any. */
+  subtitleTrackId: string | null = null,
 ) {
   return useQuery({
-    queryKey: playerKeys.hls(itemId, startSeconds),
+    queryKey: playerKeys.hls(itemId, startSeconds, subtitleTrackId),
     queryFn: async () =>
       assertOk(
         await client.streaming.items.hls.get(itemId, {
           start_seconds: startSeconds ?? 0,
           client_session_id: clientSessionId(),
+          ...(subtitleTrackId ? { subtitle_track_id: subtitleTrackId } : {}),
         }),
       ),
     // Sessions expire server-side, so reopening the player must re-mint; run only
@@ -152,10 +155,7 @@ export function usePlaybackState(itemId: string, enabled = true) {
  *  lifecycle, not the fetching. */
 export function usePlayerData(
   activeItemId: string,
-  startSeconds: number | null,
-  mode: PlaybackMode,
-  /** Party mode: the shared session drives attach, so the minted session is
-   *  shadowed and `hlsError`/`hlsLoading` stay false; up-next is disabled too
+  /** Party mode: the shared session drives attach, so up-next is disabled too
    *  (a party has no queue, so no member is offered a solo advance). */
   partyMode = false,
 ) {
@@ -169,20 +169,6 @@ export function usePlayerData(
     data: technicalInfo,
     isError: technicalInfoError,
   } = useTechnicalInfo(activeItemId, { pollWhilePending: true });
-  const {
-    data: hlsSessionData,
-    isLoading: hlsLoading,
-    isError: hlsError,
-    isFetching: hlsFetching,
-    refetch: refetchHls,
-  } = useHlsSession(activeItemId, startSeconds, mode, partyMode);
-  // Party mode mints nothing — shadow the stale solo row (its cleanup effect
-  // still ends any real solo session when the mint is dropped).
-  //
-  // A session refetch (re-entry re-mint, error retry) is a re-mint in flight:
-  // attaching to the still-cached PREVIOUS session would poll a master.m3u8 whose
-  // server-side session may already be gone, so shadow it until the new id lands.
-  const hlsSession = partyMode || hlsFetching ? undefined : hlsSessionData;
   const { data: subtitleTracks } = useSubtitleTracks(activeItemId);
   const { data: trickplay } = useTrickplayManifest(activeItemId);
   const { data: markers } = useMarkers(activeItemId);
@@ -233,10 +219,6 @@ export function usePlayerData(
     refetchItem,
     technicalInfo,
     technicalInfoError,
-    hlsSession,
-    hlsLoading,
-    hlsError,
-    refetchHls,
     subtitleTracks,
     trickplay,
     markers,

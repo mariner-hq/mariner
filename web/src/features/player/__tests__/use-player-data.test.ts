@@ -72,6 +72,27 @@ describe("useHlsSession", () => {
     );
   });
 
+  it("mints with subtitle_track_id and refetches when the burned track changes", async () => {
+    hlsGetMock.mockResolvedValue(apiOk(mockHlsSession()));
+    type Props = { subtitleTrackId: string | null };
+    const initialProps: Props = { subtitleTrackId: null };
+    const { rerender } = renderHook(
+      ({ subtitleTrackId }) =>
+        useHlsSession("item-1", 0, "hls", false, subtitleTrackId),
+      { initialProps, wrapper: wrapper() },
+    );
+
+    await waitFor(() => expect(hlsGetMock).toHaveBeenCalledTimes(1));
+    expect(hlsGetMock.mock.calls[0][1]).not.toHaveProperty("subtitle_track_id");
+
+    rerender({ subtitleTrackId: "sub-pgs" });
+    await waitFor(() => expect(hlsGetMock).toHaveBeenCalledTimes(2));
+    expect(hlsGetMock).toHaveBeenLastCalledWith(
+      "item-1",
+      expect.objectContaining({ start_seconds: 0, subtitle_track_id: "sub-pgs" }),
+    );
+  });
+
   it("does not mint before the start offset and playback mode are decided", async () => {
     type Props = { startSeconds: number | null; mode: "direct" | "hls" | null };
     const { rerender } = renderHook(

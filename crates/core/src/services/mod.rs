@@ -146,7 +146,7 @@ pub use stream::{
     ByteRange, MediaServePlan, ParseRangeResult, ServingRequest, StreamError, StreamMetadata,
     StreamService,
 };
-pub use subtitle::{ServedSubtitle, SubtitleService, SubtitleServiceError};
+pub use subtitle::{ServedSubtitle, SubtitleBurnIn, SubtitleService, SubtitleServiceError};
 pub use system::{
     CacheDir, LibraryStorage, NeedsReviewKind, NeedsReviewPage, OidcStatus, StorageDirs,
     SystemCounts, SystemService,

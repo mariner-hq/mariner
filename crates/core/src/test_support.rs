@@ -4,7 +4,10 @@
 //! fixtures, so `api` and the binary need only `mariner-core`.
 
 pub use mariner_db::test_support::*;
-pub use mariner_media::test_support::write_fake_ffprobe;
+pub use mariner_media::test_support::{
+    decode_frame_rgb24, ffmpeg_available, generate_pgs_sample_video, minimal_pgs_sup,
+    write_fake_ffprobe,
+};
 
 use crate::services::{
     ExecutorRegistry, Job, JobExecutor, JobOutcome, QueueConfig, QueuePolicy, QueueService,

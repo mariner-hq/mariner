@@ -5,7 +5,7 @@
 //! a client disconnect never orphans ffmpeg. `tokio::process` keeps the spawns
 //! off executor threads, and the executable path is injectable for tests.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use thiserror::Error;
@@ -487,6 +487,22 @@ pub struct DownloadTranscodeSpec<'a> {
     pub encoder: DownloadVideoEncoder<'a>,
 }
 
+/// A subtitle burn-in applied to one prepared copy.
+///
+/// Text tracks render through libass after scaling; embedded bitmap streams
+/// (PGS/DVD) composite directly on the source-resolution CPU frames before the
+/// scale/pad chain so the overlay aligns with the source even when the copy is
+/// downscaled. Surface-fed hardware encoders still upload the CPU frames through
+/// their normal filter suffix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadBurnIn {
+    /// A standalone text subtitle file rendered with ffmpeg's `subtitles=`.
+    Text(PathBuf),
+    /// An embedded bitmap subtitle stream, identified by its absolute ffmpeg
+    /// input stream index (`0:<index>`).
+    EmbeddedBitmap { stream_index: i64 },
+}
+
 /// One progress tick parsed from `-progress pipe:1`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TranscodeProgress {
@@ -538,7 +554,7 @@ fn download_ffmpeg_args(
     spec: &DownloadTranscodeSpec<'_>,
     input: &Path,
     output: &Path,
-    burn_in: Option<&Path>,
+    burn_in: Option<&DownloadBurnIn>,
     threads: u32,
 ) -> Result<Vec<String>, TranscodeError> {
     fn push(args: &mut Vec<String>, value: &str) {
@@ -550,16 +566,34 @@ fn download_ffmpeg_args(
         TranscodeError::SpawnError(format!("no container for {}", spec.container))
     })?;
 
-    let mut filter = format!(
-        "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2",
+    let base_filter = format!(
+        "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
         spec.width, spec.height, spec.width, spec.height
     );
-    if let Some(subtitle) = burn_in {
-        filter.push_str(&format!(",subtitles={}", escape_filter_path(subtitle)));
+    let mut filter = base_filter.clone();
+    let mut filter_complex: Option<String> = None;
+    match burn_in {
+        Some(DownloadBurnIn::EmbeddedBitmap { stream_index }) => {
+            // Overlay on source-resolution CPU frames before scaling/padding,
+            // then feed the resolved encoder (which may upload to hardware).
+            let graph = format!(
+                "[0:v][0:{stream_index}]overlay=eof_action=pass:repeatlast=0,{base_filter}{}",
+                spec.encoder.filter_suffix
+            );
+            filter_complex = Some(format!("{graph}[vout]"));
+        }
+        Some(DownloadBurnIn::Text(subtitle)) => {
+            filter.push_str(&format!(",subtitles={}", escape_filter_path(subtitle)));
+            // Surface-fed encoders (VAAPI) upload the frames into the device
+            // after the CPU-side scale/pad/burn-in chain.
+            filter.push_str(spec.encoder.filter_suffix);
+        }
+        None => {
+            // Surface-fed encoders (VAAPI) upload the frames into the device
+            // after the CPU-side scale/pad chain.
+            filter.push_str(spec.encoder.filter_suffix);
+        }
     }
-    // Surface-fed encoders (VAAPI) upload the frames into the device after the
-    // CPU-side scale/pad/burn-in chain.
-    filter.push_str(spec.encoder.filter_suffix);
 
     let mut args: Vec<String> = Vec::new();
     push(&mut args, "-hide_banner");
@@ -572,6 +606,17 @@ fn download_ffmpeg_args(
     args.extend(spec.encoder.input_flags.iter().cloned());
     push(&mut args, "-i");
     push(&mut args, &anchored_input(input));
+    let uses_complex = filter_complex.is_some();
+    if let Some(graph) = filter_complex {
+        push(&mut args, "-filter_complex");
+        push(&mut args, &graph);
+        push(&mut args, "-map");
+        push(&mut args, "[vout]");
+        // Keep the source audio when present; optional map lets a silent source
+        // through without failing the copy.
+        push(&mut args, "-map");
+        push(&mut args, "0:a:0?");
+    }
     push(&mut args, "-c:v");
     push(&mut args, spec.encoder.name);
     if spec.encoder.name == "libaom-av1" {
@@ -596,8 +641,10 @@ fn download_ffmpeg_args(
     push(&mut args, audio_enc);
     push(&mut args, "-b:a");
     push(&mut args, DOWNLOAD_AUDIO_BITRATE);
-    push(&mut args, "-vf");
-    push(&mut args, &filter);
+    if !uses_complex {
+        push(&mut args, "-vf");
+        push(&mut args, &filter);
+    }
     // Apple players only recognize HEVC in MP4 with the hvc1 tag.
     if spec.container.eq_ignore_ascii_case("mp4") && spec.video_codec.eq_ignore_ascii_case("hevc") {
         push(&mut args, "-tag:v");
@@ -623,7 +670,7 @@ pub async fn transcode_download_rendition<F>(
     input: &Path,
     output: &Path,
     spec: &DownloadTranscodeSpec<'_>,
-    burn_in: Option<&Path>,
+    burn_in: Option<&DownloadBurnIn>,
     threads: u32,
     cancel: &tokio_util::sync::CancellationToken,
     mut on_progress: F,
@@ -948,6 +995,277 @@ mod tests {
         assert!(args.windows(2).any(|pair| pair == ["-c:v", "h264_vaapi"]));
         assert!(!args.iter().any(|arg| arg == "-threads"));
         assert!(args.iter().any(|arg| arg.contains("format=nv12,hwupload")));
+    }
+
+    #[test]
+    fn bitmap_download_args_overlay_before_scale_and_keep_hardware_upload() {
+        let encoder = crate::hardware::ladder_encoder_for_mechanism(
+            crate::hardware::Mechanism::Vaapi,
+            0,
+            crate::hardware::OutputCodec::H264,
+        )
+        .expect("h264_vaapi");
+        let burn_in = DownloadBurnIn::EmbeddedBitmap { stream_index: 2 };
+        let args = download_ffmpeg_args(
+            &spec(DownloadVideoEncoder {
+                name: encoder.name,
+                input_flags: &encoder.input_flags,
+                flags: &encoder.flags,
+                filter_suffix: encoder.filter_suffix(),
+                hardware: true,
+            }),
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/out.mp4"),
+            Some(&burn_in),
+            4,
+        )
+        .expect("args");
+        let graph = args
+            .windows(2)
+            .find(|pair| pair[0] == "-filter_complex")
+            .map(|pair| pair[1].as_str())
+            .expect("-filter_complex");
+        assert!(
+            graph.starts_with(
+                "[0:v][0:2]overlay=eof_action=pass:repeatlast=0,scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p,format=nv12,hwupload[vout]"
+            ),
+            "bitmap overlay must run before scale/pad then upload to the hardware encoder: {graph}"
+        );
+        assert!(args.windows(2).any(|pair| pair == ["-map", "[vout]"]));
+        assert!(args.windows(2).any(|pair| pair == ["-map", "0:a:0?"]));
+        assert!(!args.iter().any(|arg| arg == "-vf"));
+        assert!(args.windows(2).any(|pair| pair == ["-c:v", "h264_vaapi"]));
+        assert!(!args.iter().any(|arg| arg == "-threads"));
+        let device = args
+            .iter()
+            .position(|arg| arg == "-vaapi_device")
+            .expect("-vaapi_device");
+        let input = args.iter().position(|arg| arg == "-i").expect("-i");
+        assert!(device < input, "device init must precede the input");
+    }
+
+    #[test]
+    fn text_download_args_keep_subtitles_after_scale() {
+        let burn_in = DownloadBurnIn::Text(PathBuf::from("/media/subs/a:b.srt"));
+        let args = download_ffmpeg_args(
+            &spec(DownloadVideoEncoder {
+                name: "libx264",
+                input_flags: &[],
+                flags: &[],
+                filter_suffix: "",
+                hardware: false,
+            }),
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/out.mp4"),
+            Some(&burn_in),
+            2,
+        )
+        .expect("args");
+        let filter = args
+            .windows(2)
+            .find(|pair| pair[0] == "-vf")
+            .map(|pair| pair[1].as_str())
+            .expect("-vf");
+        assert!(
+            filter.contains(
+                "pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p,subtitles=/media/subs/a\\:b.srt"
+            ),
+            "text burn-in keeps the libass filter after scale/pad: {filter}"
+        );
+        assert!(!args.iter().any(|arg| arg == "-filter_complex"));
+    }
+
+    #[test]
+    fn bitmap_download_args_strip_alpha_for_libx265() {
+        let args = download_ffmpeg_args(
+            &spec(DownloadVideoEncoder {
+                name: "libx265",
+                input_flags: &[],
+                flags: &[],
+                filter_suffix: "",
+                hardware: false,
+            }),
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/out.mp4"),
+            Some(&DownloadBurnIn::EmbeddedBitmap { stream_index: 2 }),
+            2,
+        )
+        .expect("args");
+        let graph = args
+            .windows(2)
+            .find(|pair| pair[0] == "-filter_complex")
+            .map(|pair| pair[1].as_str())
+            .expect("-filter_complex");
+        assert!(
+            graph.starts_with("[0:v][0:2]overlay=eof_action=pass:repeatlast=0,"),
+            "overlay must pass video through after the last cue: {graph}"
+        );
+        assert!(
+            graph.ends_with(",format=yuv420p[vout]"),
+            "libx265 must receive non-alpha yuv420p frames: {graph}"
+        );
+    }
+
+    #[tokio::test]
+    async fn download_transcode_burns_generated_pgs_bitmap_into_frames() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let Some(input) = crate::test_support::generate_pgs_sample_video(dir.path()).await else {
+            return;
+        };
+        let output = dir.path().join("burned.mp4");
+        let spec = DownloadTranscodeSpec {
+            width: 320,
+            height: 240,
+            video_bitrate_kbps: 400,
+            container: "mp4",
+            video_codec: "h264",
+            audio_codec: "aac",
+            encoder: DownloadVideoEncoder {
+                name: "libx264",
+                input_flags: &[],
+                flags: &[],
+                filter_suffix: "",
+                hardware: false,
+            },
+        };
+        let burn_in = DownloadBurnIn::EmbeddedBitmap { stream_index: 2 };
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let size = transcode_download_rendition(
+            &input,
+            &output,
+            &spec,
+            Some(&burn_in),
+            2,
+            &cancel,
+            |_| {},
+        )
+        .await
+        .expect("bitmap-burned download transcode");
+        assert!(size > 0);
+
+        let frame = crate::test_support::decode_frame_rgb24(&output, 1.0)
+            .await
+            .expect("decode burned frame");
+        // 320x240 RGB24; sample PGS box spans x=80..240, y=180..220.
+        let pixel = |x: usize, y: usize| {
+            let offset = (y * 320 + x) * 3;
+            [frame[offset], frame[offset + 1], frame[offset + 2]]
+        };
+        let burned = pixel(160, 200);
+        assert!(
+            burned.iter().all(|channel| *channel > 180),
+            "the white PGS box must be burned into the center of the frame, got {burned:?}"
+        );
+        let background = pixel(10, 10);
+        assert!(
+            background.iter().all(|channel| *channel < 60),
+            "outside the subtitle box the black source must stay black, got {background:?}"
+        );
+
+        // Video must continue after the final cue (ends at 2.0 s) through the
+        // 5 s fixture; `shortest=1` used to truncate the download at the cue.
+        let after = crate::test_support::decode_frame_rgb24(&output, 3.5)
+            .await
+            .expect("decode frame after the last subtitle cue");
+        assert_eq!(after.len(), 320 * 240 * 3);
+        let after_box = &after[(200 * 320 + 160) * 3..(200 * 320 + 160) * 3 + 3];
+        assert!(
+            after_box.iter().all(|channel| *channel < 60),
+            "subtitle must not remain burned after its last cue: {after_box:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn download_transcode_burns_generated_dvd_bitmap_into_frames() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let Some(input) = crate::test_support::generate_dvd_sample_video(dir.path()).await else {
+            return;
+        };
+        let output = dir.path().join("burned-dvd.mp4");
+        let spec = DownloadTranscodeSpec {
+            width: 320,
+            height: 240,
+            video_bitrate_kbps: 400,
+            container: "mp4",
+            video_codec: "h264",
+            audio_codec: "aac",
+            encoder: DownloadVideoEncoder {
+                name: "libx264",
+                input_flags: &[],
+                flags: &[],
+                filter_suffix: "",
+                hardware: false,
+            },
+        };
+        let burn_in = DownloadBurnIn::EmbeddedBitmap { stream_index: 2 };
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let size = transcode_download_rendition(
+            &input,
+            &output,
+            &spec,
+            Some(&burn_in),
+            2,
+            &cancel,
+            |_| {},
+        )
+        .await
+        .expect("DVD bitmap-burned download transcode");
+        assert!(size > 0);
+
+        let frame = crate::test_support::decode_frame_rgb24(&output, 1.0)
+            .await
+            .expect("decode DVD-burned frame");
+        let pixel = |x: usize, y: usize| {
+            let offset = (y * 320 + x) * 3;
+            [frame[offset], frame[offset + 1], frame[offset + 2]]
+        };
+        let burned = pixel(160, 200);
+        assert!(
+            burned.iter().all(|channel| *channel > 180),
+            "the DVD subtitle bitmap must be burned into the frame, got {burned:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn download_transcode_burns_pgs_for_libx265_without_alpha_rejection() {
+        if !encoder_available("hevc").await {
+            eprintln!("skipping libx265 test: HEVC encoder unavailable");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let Some(input) = crate::test_support::generate_pgs_sample_video(dir.path()).await else {
+            return;
+        };
+        let output = dir.path().join("burned-hevc.mp4");
+        let spec = DownloadTranscodeSpec {
+            width: 320,
+            height: 240,
+            video_bitrate_kbps: 250,
+            container: "mp4",
+            video_codec: "hevc",
+            audio_codec: "aac",
+            encoder: DownloadVideoEncoder {
+                name: "libx265",
+                input_flags: &[],
+                flags: &[],
+                filter_suffix: "",
+                hardware: false,
+            },
+        };
+        let burn_in = DownloadBurnIn::EmbeddedBitmap { stream_index: 2 };
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let size = transcode_download_rendition(
+            &input,
+            &output,
+            &spec,
+            Some(&burn_in),
+            2,
+            &cancel,
+            |_| {},
+        )
+        .await
+        .expect("libx265 bitmap-burned download transcode");
+        assert!(size > 0);
     }
 
     #[test]

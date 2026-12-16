@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "api",
-    "description": "",
+    "description": "## Authentication\n\nMost endpoints require a Mariner session. Obtain one with `POST /api/v1/auth/login` (or `POST /api/v1/auth/register` during first-run setup, or the OIDC login flow). Login and registration return the opaque session token in the JSON body (`AuthResponse.token`) and set the same token in the `HttpOnly`, `Secure`, `SameSite=Lax` `mariner_session` cookie; the OIDC callback establishes the cookie only.\n\nClients authenticate with either credential:\n\n- `Authorization: Bearer <token>` — preferred for native clients and API consumers.\n  A `Bearer` header is authoritative when present and never falls back to the cookie.\n- `mariner_session=<token>` cookie — used by the web app.\n\nBoth credentials resolve the same server-side session and are subject to the same expiry and revocation rules. Sessions expire after 72 hours by default, configurable with `[auth] session_expiry_hours`. `POST /api/v1/auth/logout` destroys the current session; revoking a session (`DELETE /api/v1/me/sessions/{id}`, `DELETE /api/v1/sessions/{id}`, `DELETE /api/v1/sessions`, or device revocation) and changing the password invalidate the affected tokens on the next request. There is no refresh token: after expiry or revocation, sign in again. On routes that require authentication, missing, malformed, expired, and revoked tokens all return `401` with `{\"code\":\"unauthorized\",\"message\":\"authentication required\"}`.",
     "license": {
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
@@ -2345,7 +2345,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/auth/logout": {
@@ -2435,7 +2438,10 @@
           "503": {
             "description": "OIDC not configured"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/auth/oidc/login": {
@@ -2455,7 +2461,10 @@
           "503": {
             "description": "OIDC not configured"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/auth/pin-override": {
@@ -2561,7 +2570,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/backups": {
@@ -4103,7 +4115,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/health/live": {
@@ -4124,7 +4139,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/health/ready": {
@@ -4155,7 +4173,10 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/hls/{session_id}": {
@@ -4708,6 +4729,15 @@
             "name": "client_session_id",
             "in": "query",
             "description": "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subtitle_track_id",
+            "in": "query",
+            "description": "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead.",
             "required": false,
             "schema": {
               "type": "string"
@@ -7201,7 +7231,16 @@
               "application/javascript": {}
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/me/devices": {
@@ -8034,7 +8073,7 @@
             }
           },
           "404": {
-            "description": "Party not found",
+            "description": "Party or subtitle track not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -8045,6 +8084,16 @@
           },
           "409": {
             "description": "Conflict — party ended, or the caller lost access to the item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Subtitle track is not a burnable embedded bitmap track",
             "content": {
               "application/json": {
                 "schema": {
@@ -9461,7 +9510,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/hls/{session_id}": {
@@ -9513,7 +9565,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/hls/{session_id}/{path}": {
@@ -9565,7 +9620,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/items": {
@@ -9650,7 +9708,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/items/{id}": {
@@ -9703,7 +9764,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/items/{id}/hls": {
@@ -9750,6 +9814,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "subtitle_track_id",
+            "in": "query",
+            "description": "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -9781,7 +9854,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/items/{id}/images/{kind}": {
@@ -9836,7 +9912,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/items/{id}/stream": {
@@ -9920,7 +9999,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/items/{id}/subtitles": {
@@ -9976,7 +10058,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/items/{id}/subtitles/{track_id}": {
@@ -10037,7 +10122,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/items/{id}/technical-info": {
@@ -10090,7 +10178,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/seasons/{id}/images/{kind}": {
@@ -10145,7 +10236,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/seasons/{id}/items": {
@@ -10218,7 +10312,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/shows/{id}": {
@@ -10271,7 +10368,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/share/{token}/shows/{id}/images/{kind}": {
@@ -10326,7 +10426,10 @@
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {}
+        ]
       }
     },
     "/api/v1/shows": {
@@ -11150,7 +11253,16 @@
           "500": {
             "description": "Active theme could not be resolved"
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ]
       }
     },
     "/api/v1/themes": {
@@ -12598,7 +12710,8 @@
         ],
         "properties": {
           "token": {
-            "type": "string"
+            "type": "string",
+            "description": "Opaque session token. Send it as `Authorization: Bearer <token>` on API\nrequests or rely on the `mariner_session` cookie set by the same response."
           },
           "user": {
             "$ref": "#/components/schemas/UserResponse"
@@ -12996,6 +13109,27 @@
               "position": {
                 "type": "number",
                 "format": "double"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Select (or clear, with null) the embedded bitmap subtitle track burned\ninto the shared HLS stream.",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "set_subtitle"
+                ]
+              },
+              "track_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           }
@@ -13954,6 +14088,7 @@
         "required": [
           "show_id",
           "season_id",
+          "show_title",
           "episode_count",
           "attempt_count"
         ],
@@ -13992,11 +14127,8 @@
           "show_id": {
             "type": "string"
           },
-          "show_name": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "show_title": {
+            "type": "string"
           }
         }
       },
@@ -16390,6 +16522,13 @@
             "format": "double",
             "description": "Media-time window anchor: media time 0 == this content position."
           },
+          "subtitle_track_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Party-selected embedded bitmap subtitle track burned into the shared\nstream, or null when no track is burned in."
+          },
           "tier_names": {
             "type": "array",
             "items": {
@@ -18310,6 +18449,7 @@
           "format",
           "source",
           "servable",
+          "burnable",
           "forced",
           "is_default",
           "hearing_impaired",
@@ -18317,6 +18457,10 @@
           "updated_at"
         ],
         "properties": {
+          "burnable": {
+            "type": "boolean",
+            "description": "True when an embedded bitmap subtitle track (PGS/DVD) can be burned into\nan HLS transcode or prepared download copy instead of served as WebVTT."
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
@@ -19379,8 +19523,29 @@
           }
         }
       }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Opaque session token from `POST /api/v1/auth/login` or `POST /api/v1/auth/register`, sent as `Authorization: Bearer <token>`."
+      },
+      "cookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "mariner_session",
+        "description": "Opaque session token set as the `mariner_session` HttpOnly cookie by login, registration, or the OIDC callback."
+      }
     }
   },
+  "security": [
+    {
+      "bearerAuth": []
+    },
+    {
+      "cookieAuth": []
+    }
+  ],
   "tags": [
     {
       "name": "system",

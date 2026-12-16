@@ -3,7 +3,7 @@
 //! under, [`ReaderTable`] tracks attendance and the last-reader grace clock, and
 //! [`SourceIdentity`] fails a session whose source changed.
 
-use crate::{ItemId, PartyId};
+use crate::{ItemId, PartyId, SubtitleId};
 use mariner_media::hardware::OutputCodec;
 use mariner_media::hls::{HlsAudioMode, RenditionTier};
 use std::collections::HashMap;
@@ -133,9 +133,14 @@ pub(crate) struct SessionShareKey {
     pub(crate) ladder: LadderKey,
     pub(crate) audio: AudioKey,
     pub(crate) output_codec: CodecKey,
+    /// The embedded bitmap subtitle track burned into the video, if any. A
+    /// burned session must never attach to an unburned producer (or another
+    /// track's producer).
+    pub(crate) subtitle_track: Option<SubtitleId>,
 }
 
 impl SessionShareKey {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         scope: ShareScope,
         item_id: ItemId,
@@ -144,6 +149,7 @@ impl SessionShareKey {
         tiers: &[RenditionTier],
         audio: HlsAudioMode,
         output_codec: OutputCodec,
+        subtitle_track: Option<SubtitleId>,
     ) -> Self {
         Self {
             scope,
@@ -153,6 +159,7 @@ impl SessionShareKey {
             ladder: LadderKey::from_tiers(tiers),
             audio: AudioKey::from(audio),
             output_codec: CodecKey::from(output_codec),
+            subtitle_track,
         }
     }
 }
@@ -356,6 +363,7 @@ mod tests {
             &[tier("720p", 1280, 720, 2_800)],
             HlsAudioMode::Reencode("aac"),
             OutputCodec::H264,
+            None,
         )
     }
 
@@ -390,6 +398,17 @@ mod tests {
     }
 
     #[test]
+    fn share_key_isolates_burned_subtitle_tracks() {
+        let plain = key(10.0);
+        let mut burned_a = plain.clone();
+        burned_a.subtitle_track = Some(SubtitleId::new());
+        let mut burned_b = plain.clone();
+        burned_b.subtitle_track = Some(SubtitleId::new());
+        assert_ne!(plain, burned_a, "burned and unburned never share");
+        assert_ne!(burned_a, burned_b, "different burned tracks never share");
+    }
+
+    #[test]
     fn share_key_scopes_never_cross() {
         let item = ItemId::new();
         let source = SourceIdentity {
@@ -406,6 +425,7 @@ mod tests {
                 &tiers,
                 HlsAudioMode::Reencode("aac"),
                 OutputCodec::H264,
+                None,
             )
         };
         assert_ne!(make(ShareScope::Solo), make(ShareScope::Guest("t".into())));

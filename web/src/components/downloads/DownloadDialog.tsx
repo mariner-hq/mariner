@@ -85,13 +85,19 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
   const subtitleOptions = [
     { value: "", label: strings.downloads.subtitlesNone },
     ...(tracks.data ?? [])
-      .filter((track) => track.servable)
-      .map((track) => ({
-        value: track.id,
-        label: track.language
+      .filter((track) => track.servable || track.burnable)
+      .map((track) => {
+        const label = track.language
           ? (displayLanguage(track.language) ?? track.language)
-          : (track.title ?? track.format),
-      })),
+          : (track.title ?? track.format);
+        return {
+          value: track.id,
+          label:
+            track.burnable && !track.servable
+              ? `${label} · ${strings.player.subtitleBurnIn}`
+              : label,
+        };
+      }),
   ];
 
   const closeOnSuccess = () => {
@@ -136,7 +142,7 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
             type="button"
             onClick={() => setMode("original")}
             aria-pressed={mode === "original"}
-            className={`rounded-xl border p-3 text-left transition-colors ${
+            className={`rounded-xl border p-3 text-start transition-colors ${
               mode === "original"
                 ? "border-accent-sea-glass bg-accent-sea-glass/10"
                 : "border-outline-variant/40 hover:bg-surface-container"
@@ -146,7 +152,7 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
               <FileVideo className="h-4 w-4" aria-hidden="true" />
               {strings.downloads.downloadOriginal}
               {originalRecommended && (
-                <span className="ml-auto text-label-sm text-accent-sea-glass">
+                <span className="ms-auto text-label-sm text-accent-sea-glass">
                   {strings.downloads.recommended}
                 </span>
               )}
@@ -165,7 +171,7 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
             type="button"
             onClick={() => setMode("copy")}
             aria-pressed={mode === "copy"}
-            className={`rounded-xl border p-3 text-left transition-colors ${
+            className={`rounded-xl border p-3 text-start transition-colors ${
               mode === "copy"
                 ? "border-accent-sea-glass bg-accent-sea-glass/10"
                 : "border-outline-variant/40 hover:bg-surface-container"
@@ -175,7 +181,7 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
               <Download className="h-4 w-4" aria-hidden="true" />
               {strings.downloads.downloadCopy}
               {!originalRecommended && (
-                <span className="ml-auto text-label-sm text-accent-sea-glass">
+                <span className="ms-auto text-label-sm text-accent-sea-glass">
                   {strings.downloads.recommended}
                 </span>
               )}

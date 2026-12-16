@@ -780,7 +780,13 @@ export const arStrings: LocaleBundle = {
     default: "افتراضي",
     forced: "إجباري",
     sdh: "SDH",
-    subtitleNotSupported: "الترجمة المدمجة على هيئة صور غير مدعومة حاليًا",
+    subtitleNotSupported: "غير مدعوم",
+    subtitleBurnIn: "مدمجة في صورة الفيديو",
+    subtitleTextGroup: "ترجمات نصية",
+    subtitleImageGroup: "ترجمات مصوّرة",
+    subtitleImageHint:
+      "عند تحويل ترميز الفيديو، يمكن لـ Mariner دمج الترجمة المصوّرة بصيغة PGS أو DVD في الصورة مباشرةً.",
+    subtitleClearSharedBurn: "إيقاف الترجمة المدمجة للجميع",
     streaming: (quality: string) => `يُبَث بجودة ${quality}`,
     transcodeReason:
       "بث تكيّفي: يحوّل الخادم ترميز الفيديو ليُشغَّل بسلاسة على أي جهاز.",

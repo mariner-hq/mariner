@@ -757,6 +757,110 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn markers_status_returns_failed_rows_and_is_200_for_every_library() {
+        // Regression for the 500 caused by selecting `tv_shows.name`: a TV
+        // library with a failed analysis must return the failed row, and a
+        // non-TV library must return an empty list, both with 200.
+        use mariner_core::services::MarkerAnalysisService;
+        use mariner_core::{tv_season, tv_show};
+
+        let (mut state, token, db) = authenticated_test_state().await;
+        let tv = seed_library(&db.handle, "TV", LibraryType::Tv, "/media/tv").await;
+        let movies = seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
+        db.handle
+            .scaffold_tv_hierarchy(
+                tv.id.clone(),
+                vec![("Failing Show".to_string(), 1, "Failing Show".to_string())],
+            )
+            .await
+            .expect("scaffold show + season");
+        let show = tv_show::find_by_library_id(&db.pool, tv.id.clone())
+            .await
+            .expect("find shows")
+            .into_iter()
+            .next()
+            .expect("one show");
+        let season = tv_season::find_by_show_id(&db.pool, show.id.clone())
+            .await
+            .expect("find seasons")
+            .into_iter()
+            .next()
+            .expect("one season");
+        mariner_core::models::marker_analysis::mark_failed(
+            &db.handle,
+            &show.id,
+            season.id,
+            "hash".into(),
+            1,
+            3,
+            "ffmpeg failed".into(),
+        )
+        .await
+        .expect("mark failed");
+
+        let svc = MarkerAnalysisService::new(
+            db.pool.clone(),
+            db.handle.clone(),
+            1,
+            mariner_core::services::AnalysisSettings {
+                intro_window_seconds: 300,
+                credits_window_seconds: 300,
+                intro_window_fraction: 0.5,
+                credits_window_fraction: 0.5,
+                min_episodes_for_detection: 3,
+                consensus_ratio: 0.6,
+                fingerprint_tolerance: 8,
+                min_season_coverage: 0.5,
+                max_analysis_attempts: 5,
+                analysis_backoff_base_seconds: 3600,
+            },
+            mariner_core::services::StructuralConfig::default(),
+        );
+        state = state.with_marker_analysis(svc);
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/libraries/{}/markers-status", tv.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let failed = body["failed_seasons"]
+            .as_array()
+            .expect("failed_seasons array");
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0]["show_title"], "Failing Show");
+        assert_eq!(failed[0]["season_number"], 1);
+        assert_eq!(failed[0]["last_error"], "ffmpeg failed");
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/libraries/{}/markers-status", movies.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert!(
+            body["failed_seasons"]
+                .as_array()
+                .expect("failed_seasons array")
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
     async fn analyze_markers_requires_admin() {
         let (state, _admin_token, db) = authenticated_test_state().await;
         let standard = mariner_core::test_support::seed_user(&db.handle, "standard", false).await;

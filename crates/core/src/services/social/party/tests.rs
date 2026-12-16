@@ -15,6 +15,7 @@ enum OpsCall {
         client_id: Option<String>,
         party_id: Option<PartyId>,
         permit_key: Option<String>,
+        subtitle_track_id: Option<SubtitleId>,
     },
     End {
         session_id: String,
@@ -88,6 +89,7 @@ impl PartySessionOps for FakeOps {
                 client_id: options.client_id.clone(),
                 party_id: options.party_id.clone(),
                 permit_key: options.per_user_permit_key.clone(),
+                subtitle_track_id: options.subtitle_track_id.clone(),
             });
             self.live.lock().unwrap().insert(session_id.clone());
             Ok(StartedHlsSession {
@@ -234,6 +236,7 @@ fn position_advances_only_while_playing() {
         session_id: "s".into(),
         session_start_seconds: 0.0,
         tier_names: vec![],
+        subtitle_track_id: None,
         playing: true,
         base_seconds: 10.0,
         base_timestamp: t0,
@@ -1049,6 +1052,237 @@ async fn seek_within_window_does_not_remint_outside_does() {
         )),
         "new session at target"
     );
+}
+
+/// A participant selecting (or clearing) a burnable bitmap track re-mints the
+/// shared session with that track at the room's current position; the choice
+/// survives later re-mints, and unburnable/missing tracks are rejected without
+/// touching the live session.
+#[tokio::test]
+async fn set_subtitle_remints_with_the_selected_track_and_rejects_unburnable() {
+    use crate::{NewSubtitle, SubtitleSource};
+    use mariner_db::models::subtitle;
+
+    let ctx = ctx().await;
+    let alice = test_support::seed_user(&ctx.handle, "alice", true).await;
+    let (_lib, item) = seed_item(&ctx, "/movies/pgs.mkv").await;
+    let now = test_support::now_secs();
+    let base = NewSubtitle {
+        media_item_id: item.clone(),
+        language: Some("eng".to_owned()),
+        title: None,
+        format: "hdmv_pgs_subtitle".to_owned(),
+        source: SubtitleSource::Embedded,
+        forced: false,
+        is_default: false,
+        hearing_impaired: false,
+        track_index: Some(2),
+        file_path: None,
+        converted_path: None,
+        provider: None,
+        provider_file_id: None,
+        created_at: now,
+        updated_at: now,
+    };
+    subtitle::insert_or_ignore(&ctx.handle, &base)
+        .await
+        .expect("pgs row");
+    subtitle::insert_or_ignore(
+        &ctx.handle,
+        &NewSubtitle {
+            format: "srt".to_owned(),
+            track_index: Some(1),
+            ..base
+        },
+    )
+    .await
+    .expect("text row");
+    let rows = subtitle::find_by_media_item_id(&ctx._db.pool, item.clone())
+        .await
+        .expect("rows");
+    let pgs_id = rows
+        .iter()
+        .find(|r| r.format == "hdmv_pgs_subtitle")
+        .expect("pgs")
+        .id
+        .clone();
+    let text_id = rows
+        .iter()
+        .find(|r| r.format == "srt")
+        .expect("srt")
+        .id
+        .clone();
+
+    let ops = FakeOps::default();
+    let svc = ctx.service(ops.clone());
+    let party = svc.create(&admin_actor(&alice.id), item).await.unwrap();
+    let party_id = party.id;
+    svc.start(
+        &admin_actor(&alice.id),
+        &party_id,
+        &ctx.stream,
+        &ctx.playback,
+        &ctx.events,
+    )
+    .await
+    .expect("start");
+    {
+        let rooms = ctx.registry.rooms.read().await;
+        let mut party = rooms.get(&party_id).unwrap().lock().await;
+        let session = party.session.as_mut().unwrap();
+        session.base_seconds = 120.0;
+        session.base_timestamp = Instant::now();
+    }
+    let mut rx = subscribe(&ctx, &party_id).await;
+
+    // Selecting the PGS track re-mints at the current position with burn-in.
+    svc.control(
+        &admin_actor(&alice.id),
+        &party_id,
+        PartyControl::SetSubtitle {
+            track_id: Some(pgs_id.clone()),
+        },
+        &ctx.stream,
+        &ctx.playback,
+        &ctx.events,
+    )
+    .await
+    .expect("set subtitle");
+    let (name, data) = split(rx.recv().await.unwrap());
+    assert_eq!(name, "party.transport");
+    let json: Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(
+        json["transport"]["session"]["subtitle_track_id"],
+        pgs_id.to_string()
+    );
+    {
+        let calls = ops.calls.lock().unwrap();
+        assert!(
+            calls.iter().any(|c| matches!(c, OpsCall::End { .. })),
+            "old session ended: {calls:?}"
+        );
+        let (start_seconds, subtitle_track_id) = calls
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                OpsCall::Start {
+                    start_seconds,
+                    subtitle_track_id,
+                    ..
+                } => Some((*start_seconds, subtitle_track_id.clone())),
+                _ => None,
+            })
+            .expect("new mint");
+        assert!(
+            (start_seconds - 120.0).abs() < 2.0,
+            "re-mint anchored at the room position, got {start_seconds}"
+        );
+        assert_eq!(subtitle_track_id, Some(pgs_id.clone()));
+    }
+
+    // Selecting the same track is a no-op (no extra mint).
+    let calls_before = ops.calls.lock().unwrap().len();
+    svc.control(
+        &admin_actor(&alice.id),
+        &party_id,
+        PartyControl::SetSubtitle {
+            track_id: Some(pgs_id.clone()),
+        },
+        &ctx.stream,
+        &ctx.playback,
+        &ctx.events,
+    )
+    .await
+    .expect("same subtitle");
+    assert_eq!(ops.calls.lock().unwrap().len(), calls_before);
+
+    // A later far seek keeps the party-selected track in the new session.
+    svc.control(
+        &admin_actor(&alice.id),
+        &party_id,
+        PartyControl::Seek { position: 900.0 },
+        &ctx.stream,
+        &ctx.playback,
+        &ctx.events,
+    )
+    .await
+    .expect("far seek");
+    let calls = ops.calls.lock().unwrap().clone();
+    let last_start = calls
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            OpsCall::Start {
+                start_seconds,
+                subtitle_track_id,
+                ..
+            } => Some((*start_seconds, subtitle_track_id.clone())),
+            _ => None,
+        })
+        .expect("seek mint");
+    assert_eq!(last_start, (900.0, Some(pgs_id.clone())));
+
+    // Unburnable text and missing tracks reject before ending the live session.
+    let calls_before = ops.calls.lock().unwrap().len();
+    let err = svc
+        .control(
+            &admin_actor(&alice.id),
+            &party_id,
+            PartyControl::SetSubtitle {
+                track_id: Some(text_id),
+            },
+            &ctx.stream,
+            &ctx.playback,
+            &ctx.events,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, PartyError::SubtitleUnsupported(_)),
+        "got {err:?}"
+    );
+    let err = svc
+        .control(
+            &admin_actor(&alice.id),
+            &party_id,
+            PartyControl::SetSubtitle {
+                track_id: Some(SubtitleId::new()),
+            },
+            &ctx.stream,
+            &ctx.playback,
+            &ctx.events,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, PartyError::SubtitleTrackNotFound(_)),
+        "got {err:?}"
+    );
+    assert_eq!(ops.calls.lock().unwrap().len(), calls_before);
+
+    // Clearing (Off/text selection) re-mints without burn-in.
+    svc.control(
+        &admin_actor(&alice.id),
+        &party_id,
+        PartyControl::SetSubtitle { track_id: None },
+        &ctx.stream,
+        &ctx.playback,
+        &ctx.events,
+    )
+    .await
+    .expect("clear subtitle");
+    let calls = ops.calls.lock().unwrap().clone();
+    let last_subtitle = calls
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            OpsCall::Start {
+                subtitle_track_id, ..
+            } => Some(subtitle_track_id.clone()),
+            _ => None,
+        })
+        .expect("clear mint");
+    assert_eq!(last_subtitle, None);
 }
 
 #[tokio::test]

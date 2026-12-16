@@ -51,7 +51,7 @@ where
 pub struct FailedMarkerAnalysisDto {
     pub show_id: String,
     pub season_id: String,
-    pub show_name: Option<String>,
+    pub show_title: String,
     pub season_number: Option<i64>,
     pub episode_count: i64,
     pub attempt_count: i64,
@@ -64,7 +64,7 @@ impl FailedMarkerAnalysisDto {
         Self {
             show_id: r.show_id.to_string(),
             season_id: r.season_id.to_string(),
-            show_name: r.show_name.clone(),
+            show_title: r.show_title.clone(),
             season_number: r.season_number,
             episode_count: r.episode_count,
             attempt_count: r.attempt_count,

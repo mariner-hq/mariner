@@ -1,0 +1,2 @@
+migrations/*.sql text eol=lf
+migrations/shipped.sha256 text eol=lf

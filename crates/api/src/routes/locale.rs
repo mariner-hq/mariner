@@ -35,7 +35,8 @@ struct LocaleBootPayload {
     tag = "locale",
     responses(
         (status = 200, description = "JavaScript that exposes the locale boot payload", content_type = "application/javascript"),
-    )
+    ),
+    security((), ("bearerAuth" = []), ("cookieAuth" = []))
 )]
 pub async fn locale_boot_script(
     State(state): State<crate::AppState>,
@@ -80,7 +81,7 @@ pub async fn locale_boot_script(
             "application/javascript; charset=utf-8",
         )
         .header(header::CACHE_CONTROL, "no-store")
-        .header(header::VARY, "Cookie, Accept-Language")
+        .header(header::VARY, "Cookie, Authorization, Accept-Language")
         .body(axum::body::Body::from(script.into_bytes()))
         .map_err(|err| ApiError::Internal(format!("build locale boot response: {err}")))
 }
@@ -106,6 +107,7 @@ mod tests {
     async fn get_script(
         app: &axum::Router,
         token: Option<&str>,
+        bearer: Option<&str>,
         accept: &str,
     ) -> serde_json::Value {
         let mut request = Request::builder()
@@ -114,12 +116,19 @@ mod tests {
         if let Some(token) = token {
             request = request.header("cookie", format!("mariner_session={token}"));
         }
+        if let Some(bearer) = bearer {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {bearer}"));
+        }
         let res = app
             .clone()
             .oneshot(request.body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()[header::VARY],
+            "Cookie, Authorization, Accept-Language"
+        );
         assert_eq!(
             res.headers()
                 .get(header::CONTENT_TYPE)
@@ -141,7 +150,7 @@ mod tests {
         let (state, _token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
-        let payload = get_script(&app, None, "fr-CA,fr;q=0.9,en;q=0.8").await;
+        let payload = get_script(&app, None, None, "fr-CA,fr;q=0.9,en;q=0.8").await;
         assert_eq!(payload["serverDefault"], "en");
         assert_eq!(payload["acceptLanguage"], "fr-CA,fr;q=0.9,en;q=0.8");
         assert_eq!(payload["profileLanguage"], "");
@@ -169,9 +178,17 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
 
-        let payload = get_script(&app, Some(&token), "de-DE,de;q=0.9").await;
+        let payload = get_script(&app, Some(&token), None, "de-DE,de;q=0.9").await;
         assert_eq!(payload["profileLanguage"], "fr");
         assert_eq!(payload["acceptLanguage"], "de-DE,de;q=0.9");
+
+        let bearer = get_script(&app, Some("invalid"), Some(&token), "de").await;
+        assert_eq!(bearer["profileLanguage"], "fr");
+
+        // An invalid bearer must not expose the cookie holder's preferences.
+        let anonymous = get_script(&app, Some(&token), Some("invalid"), "de").await;
+        assert_eq!(anonymous["profileLanguage"], "");
+        assert_eq!(anonymous["acceptLanguage"], "de");
     }
 
     #[tokio::test]
@@ -184,7 +201,7 @@ mod tests {
             .expect("set server default language");
         let app = router().with_state(state);
 
-        let payload = get_script(&app, None, "").await;
+        let payload = get_script(&app, None, None, "").await;
         assert_eq!(payload["serverDefault"], "de");
     }
 }

@@ -181,12 +181,19 @@ async fn run_migrations(pool: &SqlitePool) -> Result<(), DbError> {
     match MIGRATOR.run(pool).await {
         Ok(()) => Ok(()),
         Err(e) => {
-            // A checksum mismatch means the schema was rewritten in place; with no
-            // deployed databases the fix is to delete and recreate.
+            // A checksum mismatch means an already-applied migration was edited
+            // in place, or the database predates the consolidated baseline. Do not
+            // advise deleting user data: shipped migrations are immutable so real
+            // installations upgrade forward; only pre-baseline dev databases are
+            // recreated.
             if let sqlx::migrate::MigrateError::VersionMismatch(_) = &e {
                 warn!(
-                    "migration checksum mismatch — the schema was rewritten in place. \
-                     Delete the database file and restart to recreate."
+                    "migration checksum mismatch — the database was created from a \
+                     different migration history (an applied migration was edited, or \
+                     this is a pre-baseline development database). Existing data was \
+                     not modified; deploy a build whose migration matches the applied \
+                     history or restore a compatible backup; only recreate a \
+                     pre-baseline development database."
                 );
             }
             Err(DbError::MigrationError(e.into()))
@@ -264,6 +271,178 @@ mod tests {
             .await
             .expect("count libraries");
         assert_eq!(count, 0, "second run should not corrupt state");
+    }
+
+    fn shipped_migrations_dir() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../migrations")
+    }
+
+    fn copy_previous_migrations(destination: &Path) -> (i64, Vec<(i64, std::path::PathBuf)>) {
+        std::fs::create_dir_all(destination).expect("create previous migrations dir");
+        let mut entries: Vec<(i64, std::path::PathBuf)> =
+            std::fs::read_dir(shipped_migrations_dir())
+                .expect("read shipped migrations")
+                .map(|entry| entry.expect("migration entry").path())
+                .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("sql"))
+                .map(|path| {
+                    let name = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .expect("utf-8 migration filename");
+                    let version: i64 = name
+                        .split('_')
+                        .next()
+                        .expect("migration version prefix")
+                        .parse()
+                        .expect("numeric migration version");
+                    (version, path)
+                })
+                .collect();
+        entries.sort_by_key(|(version, _)| *version);
+        let (latest_version, _) = entries.pop().expect("at least one shipped migration");
+        for (_, path) in &entries {
+            let name = path.file_name().expect("migration filename");
+            std::fs::copy(path, destination.join(name)).expect("copy previous migration");
+        }
+        (latest_version, entries)
+    }
+
+    #[tokio::test]
+    async fn existing_database_upgrades_forward_and_preserves_data() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let previous_dir = dir.path().join("previous-migrations");
+        let (latest_version, previous) = copy_previous_migrations(&previous_dir);
+        assert!(
+            !previous.is_empty(),
+            "expected shipped migrations before the newest one"
+        );
+
+        let db_path = dir.path().join("upgrade.db");
+        let pool = SqlitePoolOptions::new()
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&db_path)
+                    .create_if_missing(true),
+            )
+            .await
+            .expect("open upgrade database");
+
+        let prior_migrator = sqlx::migrate::Migrator::new(previous_dir.as_path())
+            .await
+            .expect("load previous migration set");
+        prior_migrator
+            .run(&pool)
+            .await
+            .expect("apply previous release migrations");
+
+        // Seed through the write actor, exactly as a previous release would.
+        let (actor, handle) = crate::write_actor::WriteActor::new(&db_path)
+            .await
+            .expect("spawn write actor on pre-upgrade database");
+        let actor_task = actor.spawn();
+        let seeded =
+            crate::test_support::seed_library(&handle, "Upgrade", crate::LibraryType::Movie, "")
+                .await;
+        handle.shutdown();
+        let _ = actor_task.await;
+
+        MIGRATOR
+            .run(&pool)
+            .await
+            .expect("upgrade to current migrations");
+
+        let applied_latest: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations WHERE version = ?")
+                .bind(latest_version)
+                .fetch_one(&pool)
+                .await
+                .expect("count applied latest migration");
+        assert_eq!(applied_latest, 1, "newest migration must be applied");
+
+        let preserved = models::library::find_by_id(&pool, seeded.id.clone())
+            .await
+            .expect("read pre-upgrade library after upgrade");
+        assert_eq!(
+            preserved.name, "Upgrade",
+            "existing data must survive the upgrade"
+        );
+
+        let library_count = models::library::count(&pool)
+            .await
+            .expect("count libraries after upgrade");
+        assert_eq!(library_count, 1, "pre-upgrade library row must survive");
+
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn editing_an_applied_migration_fails_with_version_mismatch() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let edited_dir = dir.path().join("edited-migrations");
+        copy_previous_migrations(&edited_dir);
+
+        // Build the complete migration set in the temp directory, then edit one
+        // applied file so its checksum no longer matches the shipped set.
+        let newest = std::fs::read_dir(shipped_migrations_dir())
+            .expect("read shipped migrations")
+            .map(|entry| entry.expect("migration entry").path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("sql"))
+            .max_by_key(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.split('_').next())
+                    .and_then(|version| version.parse::<i64>().ok())
+                    .unwrap_or(0)
+            })
+            .expect("newest shipped migration");
+        std::fs::copy(
+            &newest,
+            edited_dir.join(newest.file_name().expect("filename")),
+        )
+        .expect("copy newest migration");
+
+        let edited_file = std::fs::read_dir(&edited_dir)
+            .expect("read edited migrations")
+            .map(|entry| entry.expect("migration entry").path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("sql"))
+            .min_by_key(|path| path.file_name().map(std::ffi::OsString::from))
+            .expect("at least one edited migration");
+        let original_sql = std::fs::read_to_string(&edited_file).expect("read edited migration");
+        std::fs::write(&edited_file, format!("{original_sql}\n-- local edit\n"))
+            .expect("edit applied migration");
+
+        let db_path = dir.path().join("edited.db");
+        let pool = SqlitePoolOptions::new()
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&db_path)
+                    .create_if_missing(true),
+            )
+            .await
+            .expect("open edited database");
+
+        let edited_migrator = sqlx::migrate::Migrator::new(edited_dir.as_path())
+            .await
+            .expect("load edited migration set");
+        edited_migrator
+            .run(&pool)
+            .await
+            .expect("apply edited migrations to create mismatched database");
+        pool.close().await;
+
+        let err = init_pool(&db_path)
+            .await
+            .expect_err("edited migration must fail startup");
+        let DbError::MigrationError(source) = err else {
+            panic!("expected MigrationError, got {err:?}");
+        };
+        let migrate_err = source
+            .downcast_ref::<sqlx::migrate::MigrateError>()
+            .expect("source should be a MigrateError");
+        assert!(
+            matches!(migrate_err, sqlx::migrate::MigrateError::VersionMismatch(_)),
+            "expected VersionMismatch, got {migrate_err:?}"
+        );
     }
 
     #[tokio::test]

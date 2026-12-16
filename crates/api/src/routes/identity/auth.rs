@@ -1,8 +1,9 @@
 //! Authentication endpoints — login, logout, first-run registration, and OIDC.
 //!
 //! Session tokens are set as `HttpOnly` cookies (`mariner_session`) and also
-//! returned in the body for API clients that prefer explicit auth. OIDC login
-//! redirects to the provider and back through `/api/v1/auth/oidc/callback`.
+//! returned in the body for API clients that send them as
+//! `Authorization: Bearer <token>`. OIDC login redirects to the provider and
+//! back through `/api/v1/auth/oidc/callback`.
 
 use crate::error::ApiError;
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -67,6 +68,8 @@ pub(crate) struct PinOverrideRequest {
 #[derive(Debug, serde::Serialize, ToSchema)]
 pub(crate) struct AuthResponse {
     user: dto::UserResponse,
+    /// Opaque session token. Send it as `Authorization: Bearer <token>` on API
+    /// requests or rely on the `mariner_session` cookie set by the same response.
     token: String,
 }
 
@@ -90,7 +93,8 @@ impl AuthResponse {
         (status = 429, description = "Too many attempts — retry later"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "auth"
+    tag = "auth",
+    security(())
 )]
 async fn login(
     State(state): State<crate::AppState>,
@@ -250,7 +254,8 @@ async fn logout(
         (status = 429, description = "Too many attempts — retry later"),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
-    tag = "auth"
+    tag = "auth",
+    security(())
 )]
 async fn register(
     State(state): State<crate::AppState>,
@@ -397,7 +402,8 @@ const OIDC_NONCE_COOKIE: &str = "mariner_oidc_nonce";
         (status = 503, description = "OIDC not configured"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "auth"
+    tag = "auth",
+    security(())
 )]
 async fn oidc_login(
     State(state): State<crate::AppState>,
@@ -437,7 +443,8 @@ async fn oidc_login(
         (status = 503, description = "OIDC not configured"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "auth"
+    tag = "auth",
+    security(())
 )]
 async fn oidc_callback(
     State(state): State<crate::AppState>,
@@ -754,5 +761,156 @@ mod tests {
             .unwrap();
 
         assert_eq!(res.status(), axum::http::StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn me_accepts_bearer_token() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/auth/me")
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), axum::http::StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["username"], "admin");
+    }
+
+    #[tokio::test]
+    async fn me_with_expired_bearer_token_returns_401() {
+        let (state, token, db) = crate::test_helpers::authenticated_test_state().await;
+        let session = mariner_core::models::session::find_by_token(&db.pool, &token)
+            .await
+            .expect("look up session")
+            .expect("session exists");
+        let now = mariner_core::util::now_secs().expect("clock");
+        let expired_token = format!("expired-{}", session.user_id);
+        mariner_core::models::session::insert(
+            &db.handle,
+            &mariner_core::NewSession {
+                id: mariner_core::SessionId::new(),
+                token: expired_token.clone(),
+                user_id: session.user_id,
+                created_at: now - 7200,
+                expires_at: now - 1,
+            },
+        )
+        .await
+        .expect("insert expired session");
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/auth/me")
+                    .header("authorization", format!("Bearer {expired_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), axum::http::StatusCode::UNAUTHORIZED);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["code"], "unauthorized");
+    }
+
+    #[tokio::test]
+    async fn me_with_revoked_bearer_token_returns_401() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = test_app(state);
+
+        let logout = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/auth/logout")
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(logout.status(), axum::http::StatusCode::OK);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/auth/me")
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), axum::http::StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn me_rejects_malformed_bearer_without_falling_back_to_cookie() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = test_app(state);
+
+        for header in ["Bearer", "Bearer ", "Bearer not-a-session"] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("GET")
+                        .uri("/api/v1/auth/me")
+                        .header("authorization", header)
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(
+                res.status(),
+                axum::http::StatusCode::UNAUTHORIZED,
+                "malformed Bearer header '{header}' must not fall back to the cookie"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn me_allows_cookie_when_authorization_is_non_bearer() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/auth/me")
+                    .header("authorization", "Basic dXNlcjpwYXNz")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            res.status(),
+            axum::http::StatusCode::OK,
+            "a non-Bearer Authorization scheme must fall back to the cookie"
+        );
     }
 }
