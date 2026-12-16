@@ -390,6 +390,42 @@ port = 8080
 }
 
 #[test]
+fn test_server_default_language_env_var() {
+    with_env_var("MARINER_SERVER__DEFAULT_LANGUAGE", "fr", || {
+        let config = Config::load(None).expect("valid language env should load");
+        assert_eq!(config.server.default_language, "fr");
+    });
+    with_env_var("MARINER_SERVER__DEFAULT_LANGUAGE", "eng", || {
+        let config = Config::load(None).expect("three-letter ISO 639-3 code should load");
+        assert_eq!(config.server.default_language, "eng");
+    });
+    with_env_var("MARINER_SERVER__DEFAULT_LANGUAGE", "EN", || {
+        let err = Config::load(None).unwrap_err();
+        match err {
+            ConfigError::InvalidEnvVar { key, value, .. } => {
+                assert_eq!(key, "MARINER_SERVER__DEFAULT_LANGUAGE");
+                assert_eq!(value, "EN");
+            }
+            other => panic!("expected InvalidEnvVar, got {other:?}"),
+        }
+    });
+}
+
+#[test]
+fn test_config_validate_rejects_invalid_default_language() {
+    let mut config = Config::default();
+    for invalid in ["english", "EN", "e", "12"] {
+        config.server.default_language = invalid.into();
+        assert!(
+            matches!(config.validate(), Err(ConfigError::InvalidConfig(_))),
+            "{invalid:?} must be rejected by Config::validate"
+        );
+    }
+    config.server.default_language = "fr".into();
+    assert!(config.validate().is_ok());
+}
+
+#[test]
 fn test_malformed_toml_returns_error() {
     with_clean_env(|| {
         let dir = test_dir("malformed_toml_returns_error");

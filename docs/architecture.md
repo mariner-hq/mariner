@@ -1114,8 +1114,9 @@ catalog against the complete English shape, including interpolation functions.
 `<html lang dir>` (Arabic is RTL). `GET /api/v1/locale/boot.js`
 is a public, `no-store`, render-blocking same-origin script loaded before the SPA
 module in `web/index.html`; it exposes `serverDefault` (from the hot runtime
-setting `server.default_language`, default `"en"`, env
-`MARINER_SERVER__DEFAULT_LANGUAGE`), the request's `Accept-Language`, and the
+setting `server.default_language`, a lowercase 2-3 letter ISO 639 code,
+default `"en"`, env `MARINER_SERVER__DEFAULT_LANGUAGE`), the request's
+`Accept-Language`, and the
 signed-in profile's `interface.language` override. Like theme boot, it accepts
 optional authentication. A bearer token takes precedence over the session cookie;
 an invalid bearer resolves as anonymous. Resolution precedence is

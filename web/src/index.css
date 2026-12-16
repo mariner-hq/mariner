@@ -208,14 +208,14 @@
 }
 
 /* Player stage end-edge transition (settings drawer "push"). */
-@utility transition-right {
+@utility transition-inline-end {
   transition-property: inset-inline-end;
 }
 
 /* Rail-dock chrome animation: the header offset (`left`) and the content
    column (`padding`) follow the rail width, so collapsing the dock keeps the
    three surfaces in sync. */
-@utility transition-left {
+@utility transition-inline-start {
   transition-property: inset-inline-start;
 }
 

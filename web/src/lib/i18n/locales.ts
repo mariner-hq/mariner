@@ -48,7 +48,11 @@ export function isLocaleCode(value: string): value is LocaleCode {
 
 export function localeMeta(code: LocaleCode): LocaleMeta {
   const meta = SUPPORTED_LOCALES.find((entry) => entry.code === code);
-  return meta ?? SUPPORTED_LOCALES[0];
+  return (
+    meta ??
+    SUPPORTED_LOCALES.find((entry) => entry.code === DEFAULT_LOCALE) ??
+    SUPPORTED_LOCALES[0]
+  );
 }
 
 export function directionFor(code: LocaleCode): LocaleDirection {
@@ -82,7 +86,8 @@ export function matchAcceptLanguage(header: string): LocaleCode | null {
     for (const param of parts.slice(1)) {
       if (!param.toLowerCase().startsWith("q=")) continue;
       const parsed = Number(param.slice(2));
-      if (Number.isFinite(parsed)) quality = parsed;
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) return;
+      quality = parsed;
     }
     if (quality <= 0) return;
     candidates.push({ locale, quality, order });

@@ -107,7 +107,7 @@ export const ShellTopBar = memo(function ShellTopBar({
   return (
     <header
       className={
-        "shell-topbar fixed end-0 top-0 z-50 flex items-center px-gutter-mobile backdrop-blur-xl transition-left duration-300 ease-out md:px-gutter-desktop"
+        "shell-topbar fixed end-0 top-0 z-50 flex items-center px-gutter-mobile backdrop-blur-xl transition-inline-start duration-300 ease-out md:px-gutter-desktop"
       }
     >
       <Link

@@ -550,7 +550,7 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
             }
             if def.key == "server.default_language" && !super::is_language_code(s) {
                 return Err(err(
-                    "must be a lowercase 2-3 letter ISO 639-1 code, e.g. \"en\"",
+                    "must be a lowercase 2-3 letter ISO 639-1/639-3 code, e.g. \"en\"",
                 ));
             }
             Ok(())

@@ -97,7 +97,7 @@ port = 7797
 name = "Mariner"
 
 # Default interface language for viewers whose profile and device language do
-# not resolve to a supported locale. Lowercase ISO 639-1 code.
+# not resolve to a supported locale. Lowercase 2-3 letter ISO 639-1/639-3 code.
 # Runtime-editable (hot) via the settings API; applies on the next page load.
 # Default: en
 # Environment variable: MARINER_SERVER__DEFAULT_LANGUAGE

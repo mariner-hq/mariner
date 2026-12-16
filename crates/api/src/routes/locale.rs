@@ -70,6 +70,8 @@ pub async fn locale_boot_script(
         profile_language,
     })
     .map_err(|err| ApiError::Internal(format!("serialize locale boot payload: {err}")))?
+    // U+2028/U+2029 are JavaScript line terminators; escape them so an
+    // Accept-Language value cannot break this inline script.
     .replace('\u{2028}', "\\u2028")
     .replace('\u{2029}', "\\u2029");
     let script = format!("window.__MARINER_LOCALE__={payload};");

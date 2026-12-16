@@ -117,7 +117,7 @@ pub struct ServerConfig {
     pub name: String,
 
     /// Default interface language for viewers whose profile and device language
-    /// do not resolve to a supported locale. Lowercase ISO 639-1 code.
+    /// do not resolve to a supported locale. Lowercase ISO 639-1/639-3 code (2-3 letters).
     /// Default: `en`; runtime-editable.
     #[serde(default = "default_server_language")]
     pub default_language: String,
@@ -164,7 +164,7 @@ fn default_server_name() -> String {
     "Mariner".to_owned()
 }
 
-fn default_server_language() -> String {
+pub(super) fn default_server_language() -> String {
     "en".to_owned()
 }
 

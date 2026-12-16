@@ -282,6 +282,7 @@ export const esStrings: LocaleBundle = {
     },
     preferences: {
       reset: "Restablecer",
+      apply: "Aplicar",
       sourceDefault: "Predeterminado",
       sourceProfile: "Tu elección",
       loadError: "No se pudieron cargar tus preferencias.",

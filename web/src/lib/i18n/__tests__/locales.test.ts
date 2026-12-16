@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import {
   applyDocumentLocale,
   baseLanguageTag,
@@ -113,6 +113,13 @@ describe("locale resolution", () => {
     ).toEqual({ locale: "de", dir: "ltr", source: "device" });
   });
 
+  it("ignores malformed and out-of-range Accept-Language quality values", () => {
+    expect(matchAcceptLanguage("fr;q=abc,de;q=0.8")).toBe("de");
+    expect(matchAcceptLanguage("fr;q=2,de;q=0.8")).toBe("de");
+    expect(matchAcceptLanguage("fr;q=-1,de;q=0.8")).toBe("de");
+    expect(matchAcceptLanguage("fr;q=abc")).toBeNull();
+  });
+
   it("falls back to the server default, then English for unsupported values", () => {
     expect(
       resolveLocale({ profileLanguage: "ja", acceptLanguage: "ja-JP", serverDefault: "pt" }),
@@ -206,6 +213,36 @@ describe("translated bundles", () => {
   it("executes every interpolation function in every shipped locale", () => {
     for (const locale of SUPPORTED_LOCALES) {
       expect(exerciseStringFunctions(stringsForLocale(locale.code))).toBeGreaterThan(0);
+    }
+  });
+
+  it("resolves the boot payload and document language when the strings module loads", async () => {
+    const previousPayload = window.__MARINER_LOCALE__;
+    const root = document.documentElement;
+    const previousLang = root.lang;
+    const previousDir = root.dir;
+    const previousLocale = root.dataset.locale;
+    try {
+      window.__MARINER_LOCALE__ = {
+        profileLanguage: "ar",
+        acceptLanguage: "fr",
+        serverDefault: "de",
+      };
+      vi.resetModules();
+      const loaded = await import("@/lib/strings");
+      expect(loaded.activeLocale).toBe("ar");
+      expect(loaded.activeDirection).toBe("rtl");
+      expect(root.lang).toBe("ar");
+      expect(root.dir).toBe("rtl");
+      expect(root.dataset.locale).toBe("ar");
+    } finally {
+      root.lang = previousLang;
+      root.dir = previousDir;
+      if (previousLocale === undefined) delete root.dataset.locale;
+      else root.dataset.locale = previousLocale;
+      if (previousPayload === undefined) delete window.__MARINER_LOCALE__;
+      else window.__MARINER_LOCALE__ = previousPayload;
+      vi.resetModules();
     }
   });
 });

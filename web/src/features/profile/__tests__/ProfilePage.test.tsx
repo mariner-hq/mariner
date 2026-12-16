@@ -255,11 +255,20 @@ describe("ProfilePage", () => {
         expect(within(select).getByRole("option", { name })).toBeInTheDocument();
       }
 
+      // Stepping through options with arrow keys (change events) must not save
+      // or reload mid-selection; only Apply commits the chosen language.
+      fireEvent.change(select, { target: { value: "de" } });
       fireEvent.change(select, { target: { value: "fr" } });
+      expect(select).toHaveValue("fr");
+      expect(prefPut).not.toHaveBeenCalled();
+      expect(reloadMock).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: strings.profile.preferences.apply }));
       await waitFor(() =>
         expect(prefPut).toHaveBeenCalledWith("interface.language", { value: "fr" }),
       );
       await waitFor(() => expect(reloadMock).toHaveBeenCalled());
+      expect(prefPut).toHaveBeenCalledTimes(1);
     } finally {
       Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
     }
@@ -296,6 +305,9 @@ describe("ProfilePage", () => {
       });
       expect(select).toHaveValue("fr");
       fireEvent.change(select, { target: { value: "" } });
+      expect(prefDelete).not.toHaveBeenCalled();
+      expect(reloadMock).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: strings.profile.preferences.apply }));
       await waitFor(() =>
         expect(prefDelete).toHaveBeenCalledWith("interface.language"),
       );

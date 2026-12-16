@@ -321,7 +321,7 @@ impl Config {
         }
         if !is_language_code(&self.server.default_language) {
             return Err(ConfigError::InvalidConfig(
-                "server.default_language must be a lowercase 2-3 letter ISO 639-1 code (e.g. \"en\")"
+                "server.default_language must be a lowercase 2-3 letter ISO 639-1/639-3 code (e.g. \"en\")"
                     .into(),
             ));
         }
@@ -455,7 +455,10 @@ impl Config {
                 self.server.name = value.as_str().unwrap_or("").to_owned();
             }
             "server.default_language" => {
-                self.server.default_language = value.as_str().unwrap_or("en").to_owned();
+                self.server.default_language = value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(sections::default_server_language);
             }
             "auth.session_expiry_hours" => {
                 self.auth.session_expiry_hours = value.as_u64().unwrap_or(1);
@@ -756,7 +759,8 @@ impl Config {
                 return Err(ConfigError::InvalidEnvVar {
                     key: "MARINER_SERVER__DEFAULT_LANGUAGE".into(),
                     value: val,
-                    detail: "must be a lowercase 2-3 letter ISO 639-1 code, e.g. \"en\"".into(),
+                    detail: "must be a lowercase 2-3 letter ISO 639-1/639-3 code, e.g. \"en\""
+                        .into(),
                 });
             }
             self.server.default_language = val;

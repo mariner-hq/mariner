@@ -282,6 +282,7 @@ export const deStrings: LocaleBundle = {
     },
     preferences: {
       reset: "Auf Standard zurücksetzen",
+      apply: "Anwenden",
       sourceDefault: "Standard",
       sourceProfile: "Deine Auswahl",
       loadError: "Deine Einstellungen konnten nicht geladen werden.",

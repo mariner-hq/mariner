@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Select } from "@/components/ui/Select";
 import { Slider } from "@/components/ui/Slider";
 import { Switch } from "@/components/ui/Switch";
+import { strings } from "@/lib/strings";
 import {
   controlForKind,
   INTERFACE_LANGUAGE_KEY,
@@ -102,6 +103,45 @@ function DebouncedSlider({
   );
 }
 
+/** Interface language is draft-until-Apply: arrow-key stepping through a native
+ *  select must not persist intermediate values or reload the page mid-choice. */
+function InterfaceLanguageSelect({
+  label,
+  value,
+  options,
+  disabled,
+  onCommit,
+}: {
+  label: string;
+  value: string;
+  options: Parameters<typeof Select>[0]["options"];
+  disabled?: boolean;
+  onCommit: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const dirty = draft !== value;
+  return (
+    <div className="flex items-center gap-2">
+      <Select
+        aria-label={label}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        options={options}
+        disabled={disabled}
+        className="min-w-48"
+      />
+      <button
+        type="button"
+        onClick={() => onCommit(draft)}
+        disabled={disabled || !dirty}
+        className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-40"
+      >
+        {strings.profile.preferences.apply}
+      </button>
+    </div>
+  );
+}
+
 /** Renders the control a preference's kind calls for; an unknown kind falls back to
  *  a read-only value so a new backend preference is never silently lost. */
 export function PreferenceField({ preference, onChange, disabled }: PreferenceFieldProps) {
@@ -148,6 +188,17 @@ export function PreferenceField({ preference, onChange, disabled }: PreferenceFi
     case "language": {
       const options =
         preference.key === INTERFACE_LANGUAGE_KEY ? INTERFACE_LANGUAGE_OPTIONS : LANGUAGE_OPTIONS;
+      if (preference.key === INTERFACE_LANGUAGE_KEY) {
+        return (
+          <InterfaceLanguageSelect
+            label={label}
+            value={asString(preference.value)}
+            options={options}
+            disabled={disabled}
+            onCommit={(next) => onChange(preference.key, next)}
+          />
+        );
+      }
       return (
         <Select
           aria-label={label}

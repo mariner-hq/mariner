@@ -1224,7 +1224,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             role="presentation"
             data-testid="player-stage"
             className={cn(
-              "fixed bg-black transition-right duration-300",
+              "fixed bg-black transition-inline-end duration-300",
               musicQueue
                 ? "music-transport-stage z-50 overflow-hidden rounded-xl"
                 : isMini
