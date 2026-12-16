@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/Switch";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { useCurrentUser } from "@/hooks/use-auth";
+import { reloadDocument } from "@/lib/navigation";
 import { useSetMyTheme, useUpdateProfile } from "@/features/profile/hooks/use-profile";
 import { useThemes } from "@/features/theming/hooks/use-themes";
 import { useThemeEngineEnabled } from "@/features/theming/hooks/use-theme";
@@ -18,6 +19,7 @@ import {
 import { useEasyReading } from "@/features/profile/hooks/use-easy-reading";
 import { profileKindLabel } from "@/features/profile/lib/kind-label";
 import {
+  INTERFACE_LANGUAGE_KEY,
   sectionLabel,
   type Preference,
 } from "@/features/profile/lib/preference-model";
@@ -64,6 +66,29 @@ export function ProfilePage() {
 
   const groups = groupBySection(preferences ?? []);
   const updateProfileMutate = updateProfile.mutate;
+
+  /* Changing the interface language reloads the document so module-level string
+     tables and `<html lang dir>` re-resolve from the boot payload. "Match my
+     device" resets the override instead of storing a value. */
+  function changePreference(key: string, value: unknown) {
+    if (key !== INTERFACE_LANGUAGE_KEY) {
+      setPreference.mutate({ key, value });
+      return;
+    }
+    if (value === "") {
+      resetPreference.mutate(key, { onSuccess: reloadDocument });
+    } else {
+      setPreference.mutate({ key, value }, { onSuccess: reloadDocument });
+    }
+  }
+
+  function resetPreferenceToDefault(key: string) {
+    if (key === INTERFACE_LANGUAGE_KEY) {
+      resetPreference.mutate(key, { onSuccess: reloadDocument });
+    } else {
+      resetPreference.mutate(key);
+    }
+  }
 
   /* The wait-before-next-episode control is meaningless while autoplay is off —
      disable it without touching its stored value. */
@@ -219,8 +244,8 @@ export function ProfilePage() {
                   <PreferenceRow
                     key={`${preference.key}:${String(preference.value)}`}
                     preference={preference}
-                    onChange={(key, value) => setPreference.mutate({ key, value })}
-                    onReset={(key) => resetPreference.mutate(key)}
+                    onChange={changePreference}
+                    onReset={resetPreferenceToDefault}
                     disabled={
                       saving ||
                       resetting ||

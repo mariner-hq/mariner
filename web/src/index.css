@@ -207,9 +207,9 @@
   max-width: 80%;
 }
 
-/* Player stage right-edge transition (settings drawer "push"). */
+/* Player stage end-edge transition (settings drawer "push"). */
 @utility transition-right {
-  transition-property: right;
+  transition-property: inset-inline-end;
 }
 
 /* Rail-dock chrome animation: the header offset (`left`) and the content

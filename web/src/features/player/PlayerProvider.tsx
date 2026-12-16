@@ -1043,9 +1043,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               musicQueue
                 ? "music-transport-stage z-50 overflow-hidden rounded-xl"
                 : isMini
-                ? "bottom-4 right-4 z-50 aspect-video w-mini-player max-w-mini-player overflow-hidden rounded-xl border border-outline-variant shadow-2xl"
+                ? "bottom-4 end-4 z-50 aspect-video w-mini-player max-w-mini-player overflow-hidden rounded-xl border border-outline-variant shadow-2xl"
                 : settingsOpen || chatOpen
-                  ? "inset-y-0 left-0 right-80 z-40"
+                  ? "inset-y-0 start-0 end-80 z-40"
                   : "inset-0 z-40",
             )}
             onMouseMove={poke}

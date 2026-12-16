@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import type { SelectOption } from "@/components/ui/Select";
 import { isApiError } from "@/lib/api";
+import { SUPPORTED_LOCALES } from "@/lib/i18n/locales";
 import { strings } from "@/lib/strings";
 import { useResetSetting, useUpdateSetting } from "@/hooks/use-settings";
 import { useProviderKeyValidation } from "@/features/providers/hooks/use-provider-key-validation";
@@ -32,6 +33,12 @@ const HLS_OUTPUT_CODEC_OPTIONS: readonly SelectOption[] = [
   { value: "hevc", label: "hevc" },
   { value: "av1", label: "av1" },
 ];
+
+/** Interface-language server default: only the locales the UI ships. */
+const DEFAULT_LANGUAGE_OPTIONS: readonly SelectOption[] = SUPPORTED_LOCALES.map((meta) => ({
+  value: meta.code,
+  label: meta.nativeName,
+}));
 
 /** Dependent fields hidden until their parent toggle is on. */
 const REVEAL_TOGGLE: Record<string, string | undefined> = {
@@ -189,7 +196,9 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
       ? hardwareDriverOptions(hardwareDevices ?? [], valueString(current))
       : key === "hls.output_video_codec"
         ? HLS_OUTPUT_CODEC_OPTIONS
-        : undefined;
+        : key === "server.default_language"
+          ? DEFAULT_LANGUAGE_OPTIONS
+          : undefined;
     const provider = keyedProviderForSettingKey(key);
     const providerTest =
       provider === null

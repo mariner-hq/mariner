@@ -10,6 +10,7 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_SERVER__BIND_ADDRESS",
     "MARINER_SERVER__PORT",
     "MARINER_SERVER__NAME",
+    "MARINER_SERVER__DEFAULT_LANGUAGE",
     "MARINER_SERVER__TLS_CERT_PATH",
     "MARINER_SERVER__TLS_KEY_PATH",
     "MARINER_SERVER__TRUSTED_PROXIES",
@@ -1069,6 +1070,7 @@ log_level = "info"
 bind_address = "0.0.0.0"
 port = 7797
 name = "Home Server"
+default_language = "fr"
 tls_cert_path = "/etc/ssl/certs/mariner.pem"
 tls_key_path = "/etc/ssl/private/mariner.key"
 trusted_proxies = ["10.0.0.1", "172.16.0.1"]
@@ -1266,6 +1268,10 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(
             config.server.name, "Home Server",
             "server.name should come from the [server] section"
+        );
+        assert_eq!(
+            config.server.default_language, "fr",
+            "server.default_language should come from the [server] section"
         );
 
         assert_eq!(
@@ -1840,6 +1846,7 @@ fn every_editable_setting_round_trips_get_and_set() {
         let samples: &[(&str, serde_json::Value)] = &[
             ("providers.tvmaze.enabled", serde_json::json!(true)),
             ("server.name", serde_json::json!("Rerun Box")),
+            ("server.default_language", serde_json::json!("fr")),
             ("auth.session_expiry_hours", serde_json::json!(24)),
             ("log_level", serde_json::json!("debug")),
             ("logging.format", serde_json::json!("json")),
@@ -1947,6 +1954,8 @@ fn apply_db_overrides_skips_stale_keys_without_failing() {
 fn registry_validates_ranges_and_types() {
     let bad: &[(&str, serde_json::Value)] = &[
         ("server.name", serde_json::json!("")),
+        ("server.default_language", serde_json::json!("EN")),
+        ("server.default_language", serde_json::json!("english")),
         ("auth.session_expiry_hours", serde_json::json!(0)),
         ("activity_feed.retention_days", serde_json::json!(0)),
         ("activity_feed.max_rows", serde_json::json!(10)),

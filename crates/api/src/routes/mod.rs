@@ -27,6 +27,7 @@ pub use social::{party, share};
 
 pub mod dto;
 pub mod health;
+pub mod locale;
 pub mod openapi;
 pub mod pagination;
 
@@ -78,6 +79,7 @@ fn non_streaming_router() -> Router<crate::AppState> {
         .merge(health::router())
         .merge(openapi::router())
         .merge(theme::router())
+        .merge(locale::router())
         .merge(home::router())
         .merge(browse::router())
         .merge(libraries::router())

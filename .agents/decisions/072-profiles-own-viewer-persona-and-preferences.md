@@ -79,6 +79,10 @@ override (ADR-089). It is presentation only, resolved before the persona preset
 and the server default; persona policy still applies. The owner may set it via
 `PUT /api/v1/me/theme`.
 
+**Amendment (2026-12-16):** `interface.language` joins the registry (kind
+`language`, default `""`, section `interface`) as the optional interface
+language override; empty/reset matches device and server default, presentation only.
+
 ## Enforcement
 
 - `crates/db/src/models/profile/tests.rs` — the tests that prove this decision.

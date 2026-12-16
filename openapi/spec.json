@@ -7187,6 +7187,23 @@
         }
       }
     },
+    "/api/v1/locale/boot.js": {
+      "get": {
+        "tags": [
+          "locale"
+        ],
+        "summary": "Render-blocking boot script for interface language selection. Public because\nthe login and guest pages also need the server default and device language.",
+        "operationId": "locale_boot_script",
+        "responses": {
+          "200": {
+            "description": "JavaScript that exposes the locale boot payload",
+            "content": {
+              "application/javascript": {}
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/devices": {
       "get": {
         "tags": [
@@ -16723,7 +16740,7 @@
           },
           "section": {
             "type": "string",
-            "description": "\"playback\" | \"subtitles\" | \"accessibility\" | \"onboarding\"."
+            "description": "\"interface\" | \"playback\" | \"subtitles\" | \"accessibility\" | \"discovery\" | \"onboarding\"."
           },
           "source": {
             "type": "string",
@@ -19392,6 +19409,10 @@
     {
       "name": "theme",
       "description": "Appearance themes — catalog, per-user selection, and the render-blocking boot payload"
+    },
+    {
+      "name": "locale",
+      "description": "Interface locale — render-blocking language boot payload"
     },
     {
       "name": "users",

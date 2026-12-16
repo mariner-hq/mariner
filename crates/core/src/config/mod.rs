@@ -108,6 +108,11 @@ fn default_oidc_redirect_uri() -> String {
     "http://localhost:7797/api/v1/auth/oidc/callback".to_owned()
 }
 
+/// Lowercase ISO 639-1/639-3 UI language code shape (2-3 ASCII lowercase letters).
+pub fn is_language_code(value: &str) -> bool {
+    (2..=3).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_lowercase())
+}
+
 /// Parses `1/true/yes/on` and `0/false/no/off`, case-insensitively.
 fn parse_env_bool(key: &str, val: &str) -> Result<bool, ConfigError> {
     match val.to_ascii_lowercase().as_str() {
@@ -314,6 +319,12 @@ impl Config {
                 "metadata_refresh.batch_size must be between 1 and 1000".into(),
             ));
         }
+        if !is_language_code(&self.server.default_language) {
+            return Err(ConfigError::InvalidConfig(
+                "server.default_language must be a lowercase 2-3 letter ISO 639-1 code (e.g. \"en\")"
+                    .into(),
+            ));
+        }
         Ok(())
     }
 
@@ -321,6 +332,7 @@ impl Config {
     pub fn get_setting(&self, def: &SettingDef) -> serde_json::Value {
         match def.key {
             "server.name" => serde_json::json!(self.server.name),
+            "server.default_language" => serde_json::json!(self.server.default_language),
             "auth.session_expiry_hours" => serde_json::json!(self.auth.session_expiry_hours),
             "log_level" => serde_json::json!(self.log_level.as_str()),
             "logging.format" => serde_json::json!(self.logging.format.as_str()),
@@ -441,6 +453,9 @@ impl Config {
         match def.key {
             "server.name" => {
                 self.server.name = value.as_str().unwrap_or("").to_owned();
+            }
+            "server.default_language" => {
+                self.server.default_language = value.as_str().unwrap_or("en").to_owned();
             }
             "auth.session_expiry_hours" => {
                 self.auth.session_expiry_hours = value.as_u64().unwrap_or(1);
@@ -734,6 +749,17 @@ impl Config {
                 });
             }
             self.server.name = val;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_SERVER__DEFAULT_LANGUAGE") {
+            if !is_language_code(&val) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_SERVER__DEFAULT_LANGUAGE".into(),
+                    value: val,
+                    detail: "must be a lowercase 2-3 letter ISO 639-1 code, e.g. \"en\"".into(),
+                });
+            }
+            self.server.default_language = val;
         }
 
         if let Ok(val) = std::env::var("MARINER_SERVER__PORT") {

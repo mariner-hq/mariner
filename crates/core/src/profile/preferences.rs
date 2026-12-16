@@ -50,6 +50,7 @@ impl PreferenceKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreferenceSection {
+    Interface,
     Playback,
     Subtitles,
     Accessibility,
@@ -61,6 +62,7 @@ pub enum PreferenceSection {
 impl PreferenceSection {
     pub fn as_str(self) -> &'static str {
         match self {
+            PreferenceSection::Interface => "interface",
             PreferenceSection::Playback => "playback",
             PreferenceSection::Subtitles => "subtitles",
             PreferenceSection::Accessibility => "accessibility",
@@ -90,12 +92,22 @@ pub enum PreferenceSource {
 /// Key for the home discovery ordering; consumers read it by this constant so it has one owner.
 pub const HOME_ORDERING_KEY: &str = "home.ordering";
 
+/// Per-profile interface language override; `""` means match the device/default.
+pub const UI_LANGUAGE_KEY: &str = "interface.language";
+
 /// Hidden account-scoped marker written when the first-run setup wizard exits.
 /// Once set, the wizard route must never open again for that admin.
 pub const SETUP_COMPLETION_KEY: &str = "onboarding.setup_completed";
 
 /// Every preference a profile may store. Order drives UI rendering.
 pub static PROFILE_PREFERENCES: &[PreferenceDef] = &[
+    PreferenceDef {
+        key: UI_LANGUAGE_KEY,
+        kind: PreferenceKind::Language,
+        default_json: "\"\"",
+        section: PreferenceSection::Interface,
+        hidden: false,
+    },
     PreferenceDef {
         key: "playback.autoplay_next",
         kind: PreferenceKind::Bool,
@@ -325,6 +337,14 @@ mod tests {
         assert!(validate_preference(language, &json!("fre")).is_ok());
         assert!(validate_preference(language, &json!("EN")).is_err());
         assert!(validate_preference(language, &json!("english")).is_err());
+
+        let ui_language = find_preference_def(UI_LANGUAGE_KEY).unwrap();
+        assert_eq!(ui_language.kind, PreferenceKind::Language);
+        assert_eq!(ui_language.section, PreferenceSection::Interface);
+        assert_eq!(ui_language.default_json, "\"\"");
+        assert!(validate_preference(ui_language, &json!("")).is_ok());
+        assert!(validate_preference(ui_language, &json!("ar")).is_ok());
+        assert!(validate_preference(ui_language, &json!("AR")).is_err());
 
         let one_of = find_preference_def("playback.resume_behaviour").unwrap();
         assert!(validate_preference(one_of, &json!("ask")).is_ok());

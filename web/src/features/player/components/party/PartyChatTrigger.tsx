@@ -51,7 +51,7 @@ export function PartyChatTrigger({ partyId, open, onOpen }: PartyChatTriggerProp
       {unread > 0 && (
         <span
           aria-hidden="true"
-          className="absolute right-1 top-1 flex h-2 w-2 rounded-full bg-accent-sea-glass"
+          className="absolute end-1 top-1 flex h-2 w-2 rounded-full bg-accent-sea-glass"
         />
       )}
     </button>

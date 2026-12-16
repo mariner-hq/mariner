@@ -96,6 +96,13 @@ port = 7797
 # Environment variable: MARINER_SERVER__NAME
 name = "Mariner"
 
+# Default interface language for viewers whose profile and device language do
+# not resolve to a supported locale. Lowercase ISO 639-1 code.
+# Runtime-editable (hot) via the settings API; applies on the next page load.
+# Default: en
+# Environment variable: MARINER_SERVER__DEFAULT_LANGUAGE
+default_language = "en"
+
 # ── Remote access ────────────────────────────────────────────────
 # The fields below are optional, omit them for plain HTTP on loopback.
 

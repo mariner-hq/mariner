@@ -26,7 +26,7 @@ type ReadOnlySettingResponse = components["schemas"]["ReadOnlySettingResponse"];
 const NO_EDITABLE: SettingValueResponse[] = [];
 const NO_READ_ONLY: ReadOnlySettingResponse[] = [];
 
-const SERVER_CARD_KEYS = ["server.name"];
+const SERVER_CARD_KEYS = ["server.name", "server.default_language"];
 const SIGNIN_CARD_KEYS = ["oidc.auto_provision"];
 const SESSION_CARD_KEYS = ["auth.session_expiry_hours"];
 const LOGGING_CARD_KEYS = ["log_level", "logging.format"];

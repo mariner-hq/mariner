@@ -124,7 +124,7 @@ export function LibraryGrid({
         }
         return (
           <div key={entryId(entry)} className="relative">
-            <div className="absolute -right-2 -top-2 z-20">{overlayAction(entry)}</div>
+            <div className="absolute -end-2 -top-2 z-20">{overlayAction(entry)}</div>
             {card}
           </div>
         );

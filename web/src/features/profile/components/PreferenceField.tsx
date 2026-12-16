@@ -4,6 +4,8 @@ import { Slider } from "@/components/ui/Slider";
 import { Switch } from "@/components/ui/Switch";
 import {
   controlForKind,
+  INTERFACE_LANGUAGE_KEY,
+  INTERFACE_LANGUAGE_OPTIONS,
   LANGUAGE_OPTIONS,
   oneOfOptions,
   preferenceLabel,
@@ -143,17 +145,20 @@ export function PreferenceField({ preference, onChange, disabled }: PreferenceFi
         />
       );
     }
-    case "language":
+    case "language": {
+      const options =
+        preference.key === INTERFACE_LANGUAGE_KEY ? INTERFACE_LANGUAGE_OPTIONS : LANGUAGE_OPTIONS;
       return (
         <Select
           aria-label={label}
           value={asString(preference.value)}
           onChange={(event) => onChange(preference.key, event.target.value)}
-          options={LANGUAGE_OPTIONS}
+          options={options}
           disabled={disabled}
           className="min-w-48"
         />
       );
+    }
     case "select": {
       const value = asString(preference.value);
       // The registry ships the allowed tokens; an unknown key falls back to its

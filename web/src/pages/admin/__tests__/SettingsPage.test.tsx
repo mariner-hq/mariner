@@ -49,6 +49,7 @@ const CARD_EVENTS = strings.settings.settings.events;
 const SETTINGS: SettingsResponse = {
   editable: [
     { key: "server.name", value: "Mariner", source: "db", restart_required: false, kind: "string", is_set: true, section: "general" },
+    { key: "server.default_language", value: "en", source: "default", restart_required: false, kind: "string", is_set: true, section: "general" },
     { key: "oidc.auto_provision", value: true, source: "default", restart_required: true, kind: "bool", is_set: true, section: "signin" },
     { key: "auth.session_expiry_hours", value: 168, source: "file", restart_required: false, kind: "u64", is_set: true, section: "session" },
     { key: "log_level", value: "info", source: "default", restart_required: false, kind: "loglevel", is_set: true, section: "logging" },
@@ -145,6 +146,31 @@ describe("SettingsPage", () => {
     ]) {
       expect(screen.getByRole("region", { name: card })).toBeInTheDocument();
     }
+  });
+
+  it("edits the runtime default interface language from the Server card", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    updatePutMock.mockResolvedValue(
+      apiOk({
+        key: "server.default_language",
+        value: "fr",
+        source: "db",
+        restart_required: false,
+        applied: true,
+      }),
+    );
+    renderSettings();
+
+    const select = await screen.findByLabelText(strings.settings.settings.defaultLanguage);
+    expect(select).toHaveValue("en");
+    expect(within(select).getByRole("option", { name: "Français" })).toBeInTheDocument();
+    expect(within(select).getByRole("option", { name: "العربية" })).toBeInTheDocument();
+
+    fireEvent.change(select, { target: { value: "fr" } });
+    fireEvent.click(within(serverCard()).getByRole("button", { name: strings.settings.save }));
+    await waitFor(() =>
+      expect(updatePutMock).toHaveBeenCalledWith("server.default_language", { value: "fr" }),
+    );
   });
 
   it("renders the Skip Intro / Credits card with its four settings", async () => {

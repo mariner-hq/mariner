@@ -72,6 +72,13 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::General,
     },
     SettingDef {
+        key: "server.default_language",
+        kind: SettingKind::String,
+        env_var: Some("MARINER_SERVER__DEFAULT_LANGUAGE"),
+        hot: true, // read by the locale boot script on the next page load
+        section: SettingSection::General,
+    },
+    SettingDef {
         key: "auth.session_expiry_hours",
         kind: SettingKind::U64,
         env_var: Some("MARINER_AUTH__SESSION_EXPIRY_HOURS"),
@@ -540,6 +547,11 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 && mariner_media::hardware::OutputCodec::parse(s).is_none()
             {
                 return Err(err("must be one of: h264, hevc, av1"));
+            }
+            if def.key == "server.default_language" && !super::is_language_code(s) {
+                return Err(err(
+                    "must be a lowercase 2-3 letter ISO 639-1 code, e.g. \"en\"",
+                ));
             }
             Ok(())
         }
