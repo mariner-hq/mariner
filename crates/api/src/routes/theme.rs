@@ -68,7 +68,8 @@ async fn list_themes(
     responses(
         (status = 200, description = "JavaScript that applies the active theme", content_type = "application/javascript"),
         (status = 500, description = "Active theme could not be resolved"),
-    )
+    ),
+    security((), ("bearerAuth" = []), ("cookieAuth" = []))
 )]
 async fn theme_boot_script(
     State(service): State<ThemeService>,
@@ -101,7 +102,7 @@ async fn theme_boot_script(
             "application/javascript; charset=utf-8",
         )
         .header(header::CACHE_CONTROL, "no-store")
-        .header(header::VARY, "Cookie")
+        .header(header::VARY, "Cookie, Authorization")
         .body(axum::body::Body::from(script.as_bytes().to_vec()))
         .map_err(|err| ApiError::Internal(format!("build theme boot response: {err}")))
 }
@@ -418,6 +419,70 @@ mod tests {
         assert!(script.contains("\"nav\":\"top\""));
         assert!(script.contains("\"navSet\":\"kid\""));
         assert!(script.contains("\"showRatingText\":false"));
+    }
+
+    #[tokio::test]
+    async fn boot_script_accepts_bearer_for_optional_auth_and_does_not_fall_back() {
+        let (state, admin_token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let (kid, _profile) = state
+            .user_service
+            .create_user_with_profile(mariner_core::services::CreateUserParams {
+                username: "kid".to_owned(),
+                password: "password".to_owned(),
+                display_name: None,
+                is_admin: false,
+                kind: mariner_core::ProfileKind::Kid,
+                avatar_key: None,
+            })
+            .await
+            .expect("create kid");
+        let kid_token = state
+            .auth_service
+            .create_session(kid.id)
+            .await
+            .expect("kid session");
+        let app = router().with_state(state);
+
+        // Valid bearer wins over a different session's cookie.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/theme/boot.js")
+                    .header("authorization", format!("Bearer {kid_token}"))
+                    .header("cookie", cookie(&admin_token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let script = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(
+            script.contains("\"id\":\"kid\""),
+            "valid bearer should resolve the kid persona: {script}"
+        );
+
+        // A malformed bearer is authoritative and resolves as anonymous, not the cookie.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/theme/boot.js")
+                    .header("authorization", "Bearer ")
+                    .header("cookie", cookie(&kid_token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let script = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(
+            !script.contains("\"id\":\"kid\""),
+            "malformed bearer must not fall back to the kid cookie: {script}"
+        );
     }
 
     #[tokio::test]

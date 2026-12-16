@@ -4020,6 +4020,10 @@ export interface components {
             track_index: number;
         };
         AuthResponse: {
+            /**
+             * @description Opaque session token. Send it as `Authorization: Bearer <token>` on API
+             *     requests or rely on the `mariner_session` cookie set by the same response.
+             */
             token: string;
             user: components["schemas"]["UserResponse"];
         };
