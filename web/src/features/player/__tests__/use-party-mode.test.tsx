@@ -548,6 +548,65 @@ describe("player party mode", () => {
     );
   });
 
+  it("keeps personal text subtitle picks and Off local in party mode", async () => {
+    const api = setupApi();
+    api("subtitles.items.subtitles.get").mockResolvedValue(
+      apiOk([
+        {
+          id: "sub-en",
+          media_item_id: "item-1",
+          language: "en",
+          title: null,
+          format: "vtt",
+          source: "embedded",
+          forced: false,
+          is_default: false,
+          servable: true,
+          burnable: false,
+          hearing_impaired: false,
+          track_index: 2,
+          created_at: 0,
+          updated_at: 0,
+        },
+        {
+          id: "sub-fr",
+          media_item_id: "item-1",
+          language: "fr",
+          title: null,
+          format: "vtt",
+          source: "embedded",
+          forced: false,
+          is_default: false,
+          servable: true,
+          burnable: false,
+          hearing_impaired: false,
+          track_index: 3,
+          created_at: 0,
+          updated_at: 0,
+        },
+      ]),
+    );
+    const { resultRef } = renderPartyPlayer("party-1");
+    await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
+    await waitFor(() => expect(resultRef.current?.subtitleTracks.length).toBe(2));
+
+    act(() => {
+      resultRef.current?.actions.setSubtitle("sub-en");
+    });
+    await vi.waitFor(() => expect(resultRef.current?.state.subtitle).toBe("sub-en"));
+    act(() => {
+      resultRef.current?.actions.setSubtitle("sub-fr");
+    });
+    await vi.waitFor(() => expect(resultRef.current?.state.subtitle).toBe("sub-fr"));
+    act(() => {
+      resultRef.current?.actions.setSubtitle(null);
+    });
+    await vi.waitFor(() => expect(resultRef.current?.state.subtitle).toBeNull());
+
+    expect(api("party.parties.control.post")).not.toHaveBeenCalled();
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+  });
+
   it("mirrors the room-selected burn track into local subtitle state and clears it when the room clears", async () => {
     const api = setupApi();
     api("subtitles.items.subtitles.get").mockResolvedValue(

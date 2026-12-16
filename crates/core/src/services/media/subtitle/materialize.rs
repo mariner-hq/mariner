@@ -122,32 +122,10 @@ impl SubtitleService {
         }
     }
 
-    /// Resolve an embedded bitmap track's absolute ffmpeg stream index for
-    /// HLS burn-in (`[0:v][0:<index>]overlay`). Only embedded PGS/DVD tracks
-    /// are accepted; text tracks keep the WebVTT overlay path and unknown
-    /// formats are rejected.
-    pub(crate) async fn resolve_bitmap_burn_stream(
-        &self,
-        item_id: ItemId,
-        track_id: SubtitleId,
-    ) -> Result<i64, SubtitleServiceError> {
-        let track = subtitle::find_by_id_and_item(&self.pool, track_id.clone(), item_id.clone())
-            .await?
-            .ok_or_else(|| SubtitleServiceError::TrackNotFound(track_id.to_string()))?;
-        let format = format_from_string(&track.format);
-        if !format.is_bitmap() || track.source != SubtitleSource::Embedded {
-            return Err(SubtitleServiceError::UnsupportedFormat(track.format));
-        }
-        track.track_index.ok_or_else(|| {
-            SubtitleServiceError::Internal(format!(
-                "embedded bitmap subtitle track {track_id} has no track index"
-            ))
-        })
-    }
-
     /// Resolve either burn-in source for a track: embedded PGS/DVD tracks become
     /// an overlay stream index, text tracks materialize to a native file. Other
-    /// formats are rejected.
+    /// formats, external bitmap rows, and malformed embedded bitmap rows without
+    /// a stream index are rejected as unsupported (422).
     pub(crate) async fn resolve_burn_in(
         &self,
         item_id: ItemId,
@@ -158,14 +136,12 @@ impl SubtitleService {
             .ok_or_else(|| SubtitleServiceError::TrackNotFound(track_id.to_string()))?;
         let format = format_from_string(&track.format);
         if format.is_bitmap() {
-            if track.source != SubtitleSource::Embedded {
-                return Err(SubtitleServiceError::UnsupportedFormat(track.format));
-            }
-            let stream_index = track.track_index.ok_or_else(|| {
-                SubtitleServiceError::Internal(format!(
-                    "embedded bitmap subtitle track {track_id} has no track index"
-                ))
-            })?;
+            let stream_index = mariner_types::subtitle::burnable_bitmap_stream_index(
+                track.source.as_str(),
+                &track.format,
+                track.track_index,
+            )
+            .ok_or(SubtitleServiceError::UnsupportedFormat(track.format))?;
             return Ok(SubtitleBurnIn::EmbeddedBitmap { stream_index });
         }
         let path = self.materialize_for_burn(item_id, track_id).await?;

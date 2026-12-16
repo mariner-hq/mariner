@@ -18359,7 +18359,7 @@
         "properties": {
           "burnable": {
             "type": "boolean",
-            "description": "True when an embedded bitmap subtitle track (PGS/DVD) can be burned into\nan HLS transcode instead of served as WebVTT."
+            "description": "True when an embedded bitmap subtitle track (PGS/DVD) can be burned into\nan HLS transcode or prepared download copy instead of served as WebVTT."
           },
           "created_at": {
             "type": "integer",

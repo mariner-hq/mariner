@@ -567,7 +567,7 @@ fn download_ffmpeg_args(
     })?;
 
     let base_filter = format!(
-        "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2",
+        "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
         spec.width, spec.height, spec.width, spec.height
     );
     let mut filter = base_filter.clone();
@@ -577,7 +577,7 @@ fn download_ffmpeg_args(
             // Overlay on source-resolution CPU frames before scaling/padding,
             // then feed the resolved encoder (which may upload to hardware).
             let graph = format!(
-                "[0:v][0:{stream_index}]overlay=shortest=1,{base_filter}{}",
+                "[0:v][0:{stream_index}]overlay=eof_action=pass:repeatlast=0,{base_filter}{}",
                 spec.encoder.filter_suffix
             );
             filter_complex = Some(format!("{graph}[vout]"));
@@ -1027,7 +1027,7 @@ mod tests {
             .expect("-filter_complex");
         assert!(
             graph.starts_with(
-                "[0:v][0:2]overlay=shortest=1,scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=nv12,hwupload[vout]"
+                "[0:v][0:2]overlay=eof_action=pass:repeatlast=0,scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p,format=nv12,hwupload[vout]"
             ),
             "bitmap overlay must run before scale/pad then upload to the hardware encoder: {graph}"
         );
@@ -1067,10 +1067,43 @@ mod tests {
             .map(|pair| pair[1].as_str())
             .expect("-vf");
         assert!(
-            filter.contains("pad=1280:720:(ow-iw)/2:(oh-ih)/2,subtitles=/media/subs/a\\:b.srt"),
+            filter.contains(
+                "pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p,subtitles=/media/subs/a\\:b.srt"
+            ),
             "text burn-in keeps the libass filter after scale/pad: {filter}"
         );
         assert!(!args.iter().any(|arg| arg == "-filter_complex"));
+    }
+
+    #[test]
+    fn bitmap_download_args_strip_alpha_for_libx265() {
+        let args = download_ffmpeg_args(
+            &spec(DownloadVideoEncoder {
+                name: "libx265",
+                input_flags: &[],
+                flags: &[],
+                filter_suffix: "",
+                hardware: false,
+            }),
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/out.mp4"),
+            Some(&DownloadBurnIn::EmbeddedBitmap { stream_index: 2 }),
+            2,
+        )
+        .expect("args");
+        let graph = args
+            .windows(2)
+            .find(|pair| pair[0] == "-filter_complex")
+            .map(|pair| pair[1].as_str())
+            .expect("-filter_complex");
+        assert!(
+            graph.starts_with("[0:v][0:2]overlay=eof_action=pass:repeatlast=0,"),
+            "overlay must pass video through after the last cue: {graph}"
+        );
+        assert!(
+            graph.ends_with(",format=yuv420p[vout]"),
+            "libx265 must receive non-alpha yuv420p frames: {graph}"
+        );
     }
 
     #[tokio::test]
@@ -1128,6 +1161,111 @@ mod tests {
             background.iter().all(|channel| *channel < 60),
             "outside the subtitle box the black source must stay black, got {background:?}"
         );
+
+        // Video must continue after the final cue (ends at 2.0 s) through the
+        // 5 s fixture; `shortest=1` used to truncate the download at the cue.
+        let after = crate::test_support::decode_frame_rgb24(&output, 3.5)
+            .await
+            .expect("decode frame after the last subtitle cue");
+        assert_eq!(after.len(), 320 * 240 * 3);
+        let after_box = &after[(200 * 320 + 160) * 3..(200 * 320 + 160) * 3 + 3];
+        assert!(
+            after_box.iter().all(|channel| *channel < 60),
+            "subtitle must not remain burned after its last cue: {after_box:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn download_transcode_burns_generated_dvd_bitmap_into_frames() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let Some(input) = crate::test_support::generate_dvd_sample_video(dir.path()).await else {
+            return;
+        };
+        let output = dir.path().join("burned-dvd.mp4");
+        let spec = DownloadTranscodeSpec {
+            width: 320,
+            height: 240,
+            video_bitrate_kbps: 400,
+            container: "mp4",
+            video_codec: "h264",
+            audio_codec: "aac",
+            encoder: DownloadVideoEncoder {
+                name: "libx264",
+                input_flags: &[],
+                flags: &[],
+                filter_suffix: "",
+                hardware: false,
+            },
+        };
+        let burn_in = DownloadBurnIn::EmbeddedBitmap { stream_index: 2 };
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let size = transcode_download_rendition(
+            &input,
+            &output,
+            &spec,
+            Some(&burn_in),
+            2,
+            &cancel,
+            |_| {},
+        )
+        .await
+        .expect("DVD bitmap-burned download transcode");
+        assert!(size > 0);
+
+        let frame = crate::test_support::decode_frame_rgb24(&output, 1.0)
+            .await
+            .expect("decode DVD-burned frame");
+        let pixel = |x: usize, y: usize| {
+            let offset = (y * 320 + x) * 3;
+            [frame[offset], frame[offset + 1], frame[offset + 2]]
+        };
+        let burned = pixel(160, 200);
+        assert!(
+            burned.iter().all(|channel| *channel > 180),
+            "the DVD subtitle bitmap must be burned into the frame, got {burned:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn download_transcode_burns_pgs_for_libx265_without_alpha_rejection() {
+        if !encoder_available("hevc").await {
+            eprintln!("skipping libx265 test: HEVC encoder unavailable");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let Some(input) = crate::test_support::generate_pgs_sample_video(dir.path()).await else {
+            return;
+        };
+        let output = dir.path().join("burned-hevc.mp4");
+        let spec = DownloadTranscodeSpec {
+            width: 320,
+            height: 240,
+            video_bitrate_kbps: 250,
+            container: "mp4",
+            video_codec: "hevc",
+            audio_codec: "aac",
+            encoder: DownloadVideoEncoder {
+                name: "libx265",
+                input_flags: &[],
+                flags: &[],
+                filter_suffix: "",
+                hardware: false,
+            },
+        };
+        let burn_in = DownloadBurnIn::EmbeddedBitmap { stream_index: 2 };
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let size = transcode_download_rendition(
+            &input,
+            &output,
+            &spec,
+            Some(&burn_in),
+            2,
+            &cancel,
+            |_| {},
+        )
+        .await
+        .expect("libx265 bitmap-burned download transcode");
+        assert!(size > 0);
     }
 
     #[test]

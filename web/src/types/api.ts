@@ -6303,7 +6303,7 @@ export interface components {
         SubtitleResponse: {
             /**
              * @description True when an embedded bitmap subtitle track (PGS/DVD) can be burned into
-             *     an HLS transcode instead of served as WebVTT.
+             *     an HLS transcode or prepared download copy instead of served as WebVTT.
              */
             burnable: boolean;
             /** Format: int64 */

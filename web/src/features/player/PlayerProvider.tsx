@@ -368,7 +368,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
    *  the room-state sync does not fight an in-flight subtitle change. */
   const partySendRef = useRef(party.send);
   partySendRef.current = party.send;
-  const pendingPartyBurnRef = useRef<string | null | undefined>(undefined);
+  const pendingPartyBurnRef = useRef<{ trackId: string | null } | null>(null);
   const partyBurnTrackRef = useRef<string | null>(null);
   const partyBurnTrackId = party.session?.subtitle_track_id ?? null;
   const partyHasSession = party.session != null;
@@ -384,18 +384,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         : undefined;
       const nextTrack = id ? subtitleTracks?.find((track) => track.id === id) : undefined;
       const nextBurn = nextTrack?.burnable ? nextTrack.id : null;
+      const previousBurn = previousTrack?.burnable ? previousTrack.id : null;
       const canBurn = mode === "hls";
       if (partyActive && canBurn) {
-        const currentBurn =
-          pendingPartyBurnRef.current !== undefined
-            ? pendingPartyBurnRef.current
+        // A personal text/Off choice between two non-burnable tracks is local
+        // and must not clear or re-mint the room's shared burn-in session.
+        if (previousTrack?.burnable || nextTrack?.burnable) {
+          const currentBurn = pendingPartyBurnRef.current
+            ? pendingPartyBurnRef.current.trackId
             : partyBurnTrackId;
-        if (nextBurn !== currentBurn) {
-          pendingPartyBurnRef.current = nextBurn;
-          partySendRef.current({ action: "set_subtitle", track_id: nextBurn });
+          if (nextBurn !== currentBurn) {
+            pendingPartyBurnRef.current = { trackId: nextBurn };
+            partySendRef.current({ action: "set_subtitle", track_id: nextBurn });
+          }
         }
       } else if (!partyActive && canBurn) {
-        const previousBurn = previousTrack?.burnable ? previousTrack.id : null;
         if (previousBurn !== nextBurn) {
           const video = videoRef.current;
           const { startSeconds: start, totalDuration: total } = liveRef.current;
@@ -435,15 +438,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
      selection (or clear a previously burned bitmap when the room clears it). */
   useEffect(() => {
     if (!partyActive) {
-      pendingPartyBurnRef.current = undefined;
+      pendingPartyBurnRef.current = null;
       partyBurnTrackRef.current = null;
       return;
     }
     if (!partyHasSession) return;
     const pending = pendingPartyBurnRef.current;
-    if (pending !== undefined) {
-      if (pending !== partyBurnTrackId) return;
-      pendingPartyBurnRef.current = undefined;
+    if (pending) {
+      if (pending.trackId !== partyBurnTrackId) return;
+      pendingPartyBurnRef.current = null;
     }
     const previous = partyBurnTrackRef.current;
     partyBurnTrackRef.current = partyBurnTrackId;

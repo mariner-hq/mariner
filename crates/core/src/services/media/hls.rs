@@ -9,7 +9,7 @@ use crate::services::parental::assert_item_viewable;
 use crate::services::party::PartyRegistry;
 use crate::services::{
     PlaybackService, PlaybackSessionOptions, ServiceError, StreamError, StreamMetadata,
-    StreamService, SubtitleService,
+    StreamService, SubtitleBurnIn, SubtitleService,
 };
 use crate::{ItemId, LibraryId, SubtitleId, UserId};
 use mariner_db::models::error::ModelError;
@@ -801,14 +801,21 @@ impl HlsService {
                     .subtitle_service
                     .as_ref()
                     .ok_or(HlsServiceError::SubtitleBurnInUnavailable)?;
-                let stream_index = subtitles
-                    .resolve_bitmap_burn_stream(item_id.clone(), track_id.clone())
+                let resolved = subtitles
+                    .resolve_burn_in(item_id.clone(), track_id.clone())
                     .await
                     .map_err(map_subtitle_burn_error)?;
-                Some((
-                    track_id.clone(),
-                    hls::HlsBurnIn::EmbeddedBitmap { stream_index },
-                ))
+                match resolved {
+                    SubtitleBurnIn::EmbeddedBitmap { stream_index } => Some((
+                        track_id.clone(),
+                        hls::HlsBurnIn::EmbeddedBitmap { stream_index },
+                    )),
+                    SubtitleBurnIn::Text(_) => {
+                        return Err(HlsServiceError::SubtitleUnsupported(
+                            "text subtitles are served as WebVTT, not burned into HLS".to_owned(),
+                        ));
+                    }
+                }
             }
             None => None,
         };

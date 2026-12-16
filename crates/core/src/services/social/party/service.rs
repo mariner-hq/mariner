@@ -1032,11 +1032,11 @@ impl PartyService {
         )
         .await?
         .ok_or_else(|| PartyError::SubtitleTrackNotFound(track_id.to_string()))?;
-        let format = mariner_media::subtitles::format_from_string(&track.format);
-        if !format.is_bitmap()
-            || track.source != mariner_db::models::subtitle::SubtitleSource::Embedded
-            || track.track_index.is_none()
-        {
+        if !mariner_types::subtitle::is_burnable_bitmap(
+            track.source.as_str(),
+            &track.format,
+            track.track_index,
+        ) {
             return Err(PartyError::SubtitleUnsupported(track.format));
         }
         Ok(())

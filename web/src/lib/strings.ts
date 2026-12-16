@@ -609,11 +609,17 @@ export const strings = {
     /** SDH / CC (hearing-impaired) track badge. */
     sdh: "SDH",
     /** Shown on a bitmap subtitle track the server can't convert to WebVTT. */
-    subtitleNotSupported: "Image subtitles — not supported yet",
-    /** Shown on a burnable bitmap track while HLS transcoding can burn it in. */
-    subtitleBurnIn: "Image subtitles — burned into the video during transcode",
-    /** Shown on a burnable bitmap track outside HLS transcode mode. */
-    subtitleBurnInUnavailable: "Image subtitles — available during transcoding",
+    subtitleNotSupported: "Not supported",
+    /** Download option note for a bitmap subtitle burned into the copy. */
+    subtitleBurnIn: "Burned into the video",
+    /** Tooltip/label wording when transcoding is not currently active. */
+    subtitleBurnInUnavailable: "Available when transcoding is active",
+    /** Collapsible group headers in the player subtitles tab. */
+    subtitleTextGroup: "Text subtitles",
+    subtitleImageGroup: "Image subtitles",
+    /** Info tooltip shown next to the image subtitles group header. */
+    subtitleImageHint:
+      "Image subtitles (PGS/DVD) are burned into the video when transcoding. They are available while transcoding is active.",
     streaming: (quality: string) => `Streaming ${quality}`,
     // Plain-language copy, not an apology.
     transcodeReason: "Adaptive streaming — the server transcodes the video so it plays smoothly on any device.",

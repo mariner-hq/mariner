@@ -317,8 +317,8 @@ pub fn session_fallbacks(
 /// An optional subtitle burn-in applied to the HLS video before the ladder split.
 ///
 /// Bitmap subtitles are decoded from the embedded stream and composited with
-/// ffmpeg's `overlay` filter (verified against ffmpeg 8.0.1); only CPU frames
-/// can enter this graph, so callers disable the full-GPU VAAPI ladder.
+/// ffmpeg's `overlay` filter (verified against the shipped ffmpeg 9.0.1); only
+/// CPU frames can enter this graph, so callers disable the full-GPU VAAPI ladder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HlsBurnIn {
     /// Burn an embedded bitmap subtitle stream, identified by its absolute
@@ -430,10 +430,12 @@ fn build_hls_filter_complex(
     let mut filter_parts = Vec::with_capacity(tiers.len() + 2);
     let source = match burn_in {
         Some(HlsBurnIn::EmbeddedBitmap { stream_index }) => {
-            // `shortest=1` is load-bearing: the decoded bitmap stream has no end
-            // timestamp of its own, and the default frame sync otherwise extends
-            // or stalls the output past the video EOF.
-            filter_parts.push(format!("[0:v][0:{stream_index}]overlay=shortest=1[vburn]"));
+            // Pass the main video through after the subtitle stream ends and do
+            // not hold the last bitmap on screen; `shortest=1` would truncate
+            // the output at the last cue.
+            filter_parts.push(format!(
+                "[0:v][0:{stream_index}]overlay=eof_action=pass:repeatlast=0[vburn]"
+            ));
             "vburn"
         }
         None => "0:v",
@@ -2247,7 +2249,9 @@ mod tests {
             Some(HlsBurnIn::EmbeddedBitmap { stream_index: 2 }),
         );
         assert!(
-            burned.starts_with("[0:v][0:2]overlay=shortest=1[vburn];[vburn]split=2[v0][v1];"),
+            burned.starts_with(
+                "[0:v][0:2]overlay=eof_action=pass:repeatlast=0[vburn];[vburn]split=2[v0][v1];"
+            ),
             "bitmap burn-in must overlay before the split: {burned}"
         );
         assert!(burned.contains("[v0]scale=1920:1080"), "{burned}");

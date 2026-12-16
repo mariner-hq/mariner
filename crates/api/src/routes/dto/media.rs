@@ -191,7 +191,7 @@ pub struct SubtitleResponse {
     /// listed but `false`.
     pub servable: bool,
     /// True when an embedded bitmap subtitle track (PGS/DVD) can be burned into
-    /// an HLS transcode instead of served as WebVTT.
+    /// an HLS transcode or prepared download copy instead of served as WebVTT.
     pub burnable: bool,
     /// Forced tracks are shown even when subtitles are off.
     pub forced: bool,
@@ -218,9 +218,11 @@ impl SubtitleResponse {
             // `format` stores normalized names for servable formats and the raw
             // codec otherwise.
             servable: matches!(track.format.as_str(), "srt" | "ass" | "vtt"),
-            burnable: track.source.as_str() == "embedded"
-                && track.track_index.is_some()
-                && matches!(track.format.as_str(), "hdmv_pgs_subtitle" | "dvd_subtitle"),
+            burnable: mariner_core::is_burnable_bitmap(
+                track.source.as_str(),
+                &track.format,
+                track.track_index,
+            ),
             forced: track.forced,
             is_default: track.is_default,
             hearing_impaired: track.hearing_impaired,

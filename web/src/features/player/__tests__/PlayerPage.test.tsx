@@ -534,10 +534,12 @@ describe("PlayerPage", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.player.settings }));
     fireEvent.click(await screen.findByRole("tab", { name: strings.player.subtitles }));
     expect(screen.getByText("German")).toBeInTheDocument();
-    // The HLS-only bitmap track is selectable and labelled as burned in.
+    // The HLS-only bitmap track lives in the Image subtitles group and stays
+    // selectable once that group is expanded.
+    fireEvent.click(screen.getByRole("button", { name: strings.player.subtitleImageGroup }));
     const bitmap = screen.getByRole("button", { name: /English/ });
     expect(bitmap).toBeEnabled();
-    expect(screen.getByText(strings.player.subtitleBurnIn)).toBeInTheDocument();
+    expect(screen.queryByText(strings.player.subtitleBurnIn)).not.toBeInTheDocument();
   });
 
   it("re-mints the HLS session with burn-in at the current position and swaps to the new session", async () => {

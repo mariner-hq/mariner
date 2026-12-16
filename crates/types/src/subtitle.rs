@@ -24,6 +24,27 @@ impl SubtitleFormat {
     }
 }
 
+/// Return the ffprobe stream index for an embedded burnable bitmap subtitle
+/// track (PGS or DVD), or `None` for text/external/unknown tracks and for
+/// malformed bitmap rows without an index.
+pub fn burnable_bitmap_stream_index(
+    source: &str,
+    format: &str,
+    track_index: Option<i64>,
+) -> Option<i64> {
+    if source.eq_ignore_ascii_case("embedded") && format_from_string(format).is_bitmap() {
+        track_index
+    } else {
+        None
+    }
+}
+
+/// Whether a subtitle row is an embedded PGS/DVD bitmap track with an ffprobe
+/// stream index, i.e. eligible for server-side burn-in.
+pub fn is_burnable_bitmap(source: &str, format: &str, track_index: Option<i64>) -> bool {
+    burnable_bitmap_stream_index(source, format, track_index).is_some()
+}
+
 /// Map an ffprobe subtitle codec name to its normalized format.
 pub fn format_from_codec(codec: &str) -> SubtitleFormat {
     match codec.to_lowercase().as_str() {
@@ -263,6 +284,32 @@ mod tests {
         assert_eq!(normalize_language("deu").as_deref(), Some("de"));
         assert_eq!(normalize_language("Arabic").as_deref(), Some("ar"));
         assert_eq!(normalize_language("french").as_deref(), Some("fr"));
+    }
+
+    #[test]
+    fn burnable_bitmap_requires_embedded_bitmap_with_stream_index() {
+        assert_eq!(
+            burnable_bitmap_stream_index("embedded", "hdmv_pgs_subtitle", Some(4)),
+            Some(4)
+        );
+        assert_eq!(
+            burnable_bitmap_stream_index("embedded", "dvd_subtitle", Some(2)),
+            Some(2)
+        );
+        assert_eq!(
+            burnable_bitmap_stream_index("external", "hdmv_pgs_subtitle", Some(4)),
+            None
+        );
+        assert_eq!(
+            burnable_bitmap_stream_index("embedded", "hdmv_pgs_subtitle", None),
+            None
+        );
+        assert_eq!(
+            burnable_bitmap_stream_index("embedded", "srt", Some(1)),
+            None
+        );
+        assert!(is_burnable_bitmap("embedded", "dvd_subtitle", Some(2)));
+        assert!(!is_burnable_bitmap("embedded", "dvd_subtitle", None));
     }
 
     #[test]

@@ -970,6 +970,18 @@ mod tests {
             "outside the subtitle box the black source stays black"
         );
 
+        // The HLS output must keep going after the final cue (ends at 2.0 s)
+        // through the 5 s fixture; `shortest=1` used to truncate it there.
+        let after = test_support::decode_frame_rgb24(&segment, 3.5)
+            .await
+            .expect("decode HLS frame after the last subtitle cue");
+        assert_eq!(after.len(), 320 * 240 * 3);
+        let after_box = &after[(200 * 320 + 160) * 3..(200 * 320 + 160) * 3 + 3];
+        assert!(
+            after_box.iter().all(|channel| *channel < 60),
+            "the HLS output must continue unburned after the last cue: {after_box:?}"
+        );
+
         // Release the session and its slot before the tempdir is dropped.
         let res = env
             .app
@@ -978,6 +990,72 @@ mod tests {
                 Request::builder()
                     .method("DELETE")
                     .uri(format!("/api/v1/hls/{session_id}"))
+                    .header("cookie", env.cookie())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        // A session anchored past the last cue still produces playable video.
+        let res = env
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/items/{}/hls?subtitle_track_id={}&start_seconds=2.5",
+                        env.item_id, track_id
+                    ))
+                    .header("cookie", env.cookie())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "anchored HLS session starts");
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let anchored_id = body["session_id"]
+            .as_str()
+            .expect("anchored session id")
+            .to_string();
+        env.wait_for_master(&env.token.clone(), &anchored_id).await;
+        let anchored_segment = env
+            .cache_dir
+            .join(&anchored_id)
+            .join("source")
+            .join("segment_000.ts");
+        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(15);
+        while !anchored_segment.exists()
+            || std::fs::metadata(&anchored_segment)
+                .map(|m| m.len())
+                .unwrap_or(0)
+                == 0
+        {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "anchored segment never appeared"
+            );
+            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+        }
+        let frame = test_support::decode_frame_rgb24(&anchored_segment, 0.5)
+            .await
+            .expect("decode anchored segment frame");
+        assert_eq!(frame.len(), 320 * 240 * 3);
+        let frame_box = &frame[(200 * 320 + 160) * 3..(200 * 320 + 160) * 3 + 3];
+        assert!(
+            frame_box.iter().all(|channel| *channel < 60),
+            "a session anchored past the last cue must not contain the burned box: {frame_box:?}"
+        );
+        let res = env
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/hls/{anchored_id}"))
                     .header("cookie", env.cookie())
                     .body(Body::empty())
                     .unwrap(),

@@ -116,6 +116,7 @@ pub use mariner_media::trickplay::{
 
 pub use config_store::TrickplayConfigOverrides;
 pub use mariner_types::TypeError;
+pub use mariner_types::subtitle::{burnable_bitmap_stream_index, is_burnable_bitmap};
 pub use mariner_types::{
     ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, CompanyId,
     DetectionMethod, DeviceId, DomainEventName, DownloadId, GenreId, ImageId, ItemId, JobId,

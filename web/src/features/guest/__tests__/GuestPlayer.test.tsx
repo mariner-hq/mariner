@@ -179,7 +179,8 @@ describe("GuestPlayer", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.player.settings }));
     fireEvent.click(await screen.findByRole("tab", { name: strings.player.subtitles }));
     expect(screen.getByRole("button", { name: /English/ })).toBeDisabled();
-    expect(screen.getByText(strings.player.subtitleBurnInUnavailable)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.player.subtitleImageGroup })).toBeInTheDocument();
+    expect(screen.queryByText(strings.player.subtitleBurnInUnavailable)).not.toBeInTheDocument();
   });
 
   it("enables burnable bitmap tracks during HLS and re-mints the guest session with burn-in", async () => {
@@ -237,7 +238,7 @@ describe("GuestPlayer", () => {
     fireEvent.click(await screen.findByRole("tab", { name: strings.player.subtitles }));
     const row = screen.getByRole("button", { name: /English/ });
     expect(row).toBeEnabled();
-    expect(screen.getByText(strings.player.subtitleBurnIn)).toBeInTheDocument();
+    expect(screen.queryByText(strings.player.subtitleBurnIn)).not.toBeInTheDocument();
     fireEvent.click(row);
 
     await waitFor(() =>

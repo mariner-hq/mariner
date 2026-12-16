@@ -143,11 +143,11 @@ pub async fn generate_pgs_sample_video(dir: &Path) -> Option<PathBuf> {
             "-f",
             "lavfi",
             "-i",
-            "color=c=black:s=320x240:r=25:d=3",
+            "color=c=black:s=320x240:r=25:d=5",
             "-f",
             "lavfi",
             "-i",
-            "sine=frequency=440:duration=3",
+            "sine=frequency=440:duration=5",
             "-i",
         ])
         .arg(&sup)
@@ -169,7 +169,7 @@ pub async fn generate_pgs_sample_video(dir: &Path) -> Option<PathBuf> {
             "-c:s",
             "copy",
             "-t",
-            "3",
+            "5",
         ])
         .arg(&output)
         .status()
@@ -177,6 +177,30 @@ pub async fn generate_pgs_sample_video(dir: &Path) -> Option<PathBuf> {
         .ok()?;
     if !status.success() {
         eprintln!("skipping PGS fixture test: ffmpeg fixture generation failed");
+        return None;
+    }
+    Some(output)
+}
+
+/// Generate the same 5 s H.264 + AAC sample with the PGS subtitle stream
+/// transcoded to an embedded `dvd_subtitle` stream (absolute stream index 2).
+/// Exercises ffmpeg's dvdsub decoder through the bitmap overlay path.
+pub async fn generate_dvd_sample_video(dir: &Path) -> Option<PathBuf> {
+    let pgs = generate_pgs_sample_video(dir).await?;
+    let output = dir.join("dvd_sample.mkv");
+    let status = tokio::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&pgs)
+        .args([
+            "-map", "0:v:0", "-map", "0:a:0?", "-map", "0:s:0", "-c:v", "copy", "-c:a", "copy",
+            "-c:s", "dvdsub",
+        ])
+        .arg(&output)
+        .status()
+        .await
+        .ok()?;
+    if !status.success() {
+        eprintln!("skipping DVD subtitle fixture test: dvdsub encoding failed");
         return None;
     }
     Some(output)
