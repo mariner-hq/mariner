@@ -1,16 +1,16 @@
 use super::model::{AttemptCountOp, MarkerAnalysis};
-use crate::SeasonId;
 use crate::models::error::ModelError;
 use crate::write_actor::WriteActorHandle;
+use crate::{SeasonId, ShowId};
 use sqlx::SqlitePool;
 
-/// One (show, season) row for the status route: failed analyses with the names
+/// One (show, season) row for the status route: failed analyses with the titles
 /// that make the failure actionable for an admin.
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone)]
 pub struct FailedAnalysisRow {
     pub show_id: crate::ShowId,
     pub season_id: SeasonId,
-    pub show_name: Option<String>,
+    pub show_title: String,
     pub season_number: Option<i64>,
     pub episode_count: i64,
     pub attempt_count: i64,
@@ -23,19 +23,24 @@ pub async fn find_failed_by_library_id(
     pool: &SqlitePool,
     library_id: crate::LibraryId,
 ) -> Result<Vec<FailedAnalysisRow>, ModelError> {
-    sqlx::query_as::<_, FailedAnalysisRow>(
-        "SELECT ma.show_id, ma.season_id, \
-                ts.name AS show_name, \
-                tse.season_number, \
-                ma.episode_count, ma.attempt_count, ma.last_error, ma.analyzed_at \
-             FROM marker_analysis ma \
-             JOIN tv_seasons tse ON tse.id = ma.season_id \
-             JOIN tv_shows ts ON ts.id = ma.show_id \
-             WHERE ma.status = 'failed' \
-               AND ts.library_id = ?1 \
-             ORDER BY ma.updated_at DESC",
+    sqlx::query_as!(
+        FailedAnalysisRow,
+        "SELECT ma.show_id AS \"show_id!: ShowId\", \
+                ma.season_id AS \"season_id!: SeasonId\", \
+                ts.title AS \"show_title!: String\", \
+                tse.season_number AS \"season_number?: i64\", \
+                ma.episode_count AS \"episode_count!: i64\", \
+                ma.attempt_count AS \"attempt_count!: i64\", \
+                ma.last_error AS \"last_error?: String\", \
+                ma.analyzed_at AS \"analyzed_at?: i64\" \
+         FROM marker_analysis ma \
+         JOIN tv_seasons tse ON tse.id = ma.season_id \
+         JOIN tv_shows ts ON ts.id = ma.show_id \
+         WHERE ma.status = 'failed' \
+           AND ts.library_id = ?1 \
+         ORDER BY ma.updated_at DESC, ma.show_id ASC, ma.season_id ASC",
+        library_id
     )
-    .bind(library_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

@@ -13937,6 +13937,7 @@
         "required": [
           "show_id",
           "season_id",
+          "show_title",
           "episode_count",
           "attempt_count"
         ],
@@ -13975,11 +13976,8 @@
           "show_id": {
             "type": "string"
           },
-          "show_name": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "show_title": {
+            "type": "string"
           }
         }
       },
