@@ -866,12 +866,7 @@ mod tests {
         let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
         let app = test_app(state);
 
-        for header in [
-            "Bearer",
-            "Bearer ",
-            "Bearer not-a-session",
-            "Basic dXNlcjpwYXNz",
-        ] {
+        for header in ["Bearer", "Bearer ", "Bearer not-a-session"] {
             let res = app
                 .clone()
                 .oneshot(
@@ -886,16 +881,36 @@ mod tests {
                 .await
                 .unwrap();
 
-            let expected = if header.starts_with("Basic") {
-                axum::http::StatusCode::OK
-            } else {
-                axum::http::StatusCode::UNAUTHORIZED
-            };
             assert_eq!(
                 res.status(),
-                expected,
-                "Authorization header '{header}' precedence mismatch"
+                axum::http::StatusCode::UNAUTHORIZED,
+                "malformed Bearer header '{header}' must not fall back to the cookie"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn me_allows_cookie_when_authorization_is_non_bearer() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/auth/me")
+                    .header("authorization", "Basic dXNlcjpwYXNz")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            res.status(),
+            axum::http::StatusCode::OK,
+            "a non-Bearer Authorization scheme must fall back to the cookie"
+        );
     }
 }

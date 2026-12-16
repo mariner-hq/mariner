@@ -197,8 +197,8 @@ with `[auth] session_expiry_hours`. `POST /api/v1/auth/logout` destroys the curr
 session; revoking a session (`DELETE /api/v1/me/sessions/{id}`, \
 `DELETE /api/v1/sessions/{id}`, `DELETE /api/v1/sessions`, or device revocation) and \
 changing the password invalidate the affected tokens on the next request. There is no \
-refresh token: after expiry or revocation, sign in again. Missing, malformed, expired, \
-and revoked tokens all return `401` with \
+refresh token: after expiry or revocation, sign in again. On routes that require \
+authentication, missing, malformed, expired, and revoked tokens all return `401` with \
 `{\"code\":\"unauthorized\",\"message\":\"authentication required\"}`.";
 
 /// Adds the two session security schemes (`bearerAuth` and `cookieAuth`) to the

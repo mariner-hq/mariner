@@ -159,11 +159,17 @@ fn extract_session_token(headers: &HeaderMap) -> Option<String> {
 
 /// Extract a Bearer token from the `Authorization` header.
 ///
-/// `None` means no Bearer credential was attempted (header absent, non-UTF-8,
-/// or another auth scheme); `Some("")` means a Bearer header was present but
-/// carried no token. The scheme is matched case-insensitively per RFC 9110.
+/// `None` means no Bearer credential was attempted (header absent or another
+/// auth scheme); `Some("")` means a Bearer header was present but carried no
+/// valid token (empty, malformed, or non-UTF-8 bytes). The scheme is matched
+/// case-insensitively per RFC 9110.
 fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
-    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let value = headers.get(header::AUTHORIZATION)?;
+    let Ok(value) = value.to_str() else {
+        // A non-UTF-8 Authorization header is a malformed credential attempt,
+        // not an absent header: never fall back to the session cookie.
+        return Some(String::new());
+    };
     let trimmed = value.trim();
     let (scheme, token) = trimmed
         .split_once(|c: char| c.is_ascii_whitespace())
@@ -343,5 +349,24 @@ mod tests {
         assert_eq!(extract_session_token(&HeaderMap::new()), None);
         let other = headers_with(&[("cookie", "other=val")]);
         assert_eq!(extract_session_token(&other), None);
+    }
+
+    #[test]
+    fn extract_does_not_fall_back_from_non_utf8_authorization_to_cookie() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            axum::http::HeaderValue::from_bytes(b"Bearer \xff")
+                .expect("opaque header bytes are accepted"),
+        );
+        headers.insert(
+            header::COOKIE,
+            axum::http::HeaderValue::from_static("mariner_session=cookie-token"),
+        );
+        assert_eq!(
+            extract_session_token(&headers),
+            None,
+            "a non-UTF-8 Authorization header must not fall back to the cookie"
+        );
     }
 }
