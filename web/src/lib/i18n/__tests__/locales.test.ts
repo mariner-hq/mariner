@@ -15,6 +15,44 @@ import { stringsForLocale } from "@/lib/strings";
 
 const CORE_KEYS = ["fr", "de", "ar", "es", "pt"] as const;
 
+/** Invoke every interpolation function leaf with representative arguments and
+ *  assert it returns a string. */
+function exerciseStringFunctions(value: unknown): number {
+  if (typeof value === "function") {
+    const argumentSets = [
+      Array.from({ length: value.length }, () => 1),
+      Array.from({ length: value.length }, () => "Sample"),
+      Array.from({ length: value.length }, () => ["Sample"]),
+    ];
+    let lastError: unknown = new Error("no argument pattern produced a string");
+    let succeeded = false;
+    for (const args of argumentSets) {
+      try {
+        const result: unknown = Reflect.apply(value, undefined, args);
+        if (typeof result === "string") {
+          succeeded = true;
+          break;
+        }
+        lastError = new Error(`expected a string, received ${typeof result}`);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!succeeded) throw lastError;
+    return 1;
+  }
+  if (Array.isArray(value)) {
+    return value.reduce<number>((count, entry) => count + exerciseStringFunctions(entry), 0);
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.values(value).reduce<number>(
+      (count, entry) => count + exerciseStringFunctions(entry),
+      0,
+    );
+  }
+  return 0;
+}
+
 beforeEach(() => {
   delete window.__MARINER_LOCALE__;
 });
@@ -147,5 +185,11 @@ describe("translated bundles", () => {
     const english = stringsForLocale("en");
     expect(arabic.common.cancel).toBe("إلغاء");
     expect(arabic.admin.users.newUserTitle).toBe(english.admin.users.newUserTitle);
+  });
+
+  it("executes every interpolation function in every shipped locale", () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      expect(exerciseStringFunctions(stringsForLocale(locale.code))).toBeGreaterThan(0);
+    }
   });
 });
