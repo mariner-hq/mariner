@@ -4522,7 +4522,7 @@ export interface components {
             /** Format: int64 */
             season_number?: number | null;
             show_id: string;
-            show_name?: string | null;
+            show_title: string;
         };
         /** @description Body for the manual trickplay generation trigger (admin action). */
         GenerateTrickplayRequest: {

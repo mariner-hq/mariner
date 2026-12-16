@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT ma.show_id AS \"show_id!: ShowId\", ma.season_id AS \"season_id!: SeasonId\", ts.title AS \"show_title!: String\", tse.season_number AS \"season_number?: i64\", ma.episode_count AS \"episode_count!: i64\", ma.attempt_count AS \"attempt_count!: i64\", ma.last_error AS \"last_error?: String\", ma.analyzed_at AS \"analyzed_at?: i64\" FROM marker_analysis ma JOIN tv_seasons tse ON tse.id = ma.season_id JOIN tv_shows ts ON ts.id = ma.show_id WHERE ma.status = 'failed' AND ts.library_id = ?1 ORDER BY ma.updated_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "show_id!: ShowId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "show_id"
+          }
+        }
+      },
+      {
+        "name": "season_id!: SeasonId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "name": "show_title!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "season_number?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_seasons",
+            "name": "season_number"
+          }
+        }
+      },
+      {
+        "name": "episode_count!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "episode_count"
+          }
+        }
+      },
+      {
+        "name": "attempt_count!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "attempt_count"
+          }
+        }
+      },
+      {
+        "name": "last_error?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "last_error"
+          }
+        }
+      },
+      {
+        "name": "analyzed_at?: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "marker_analysis",
+            "name": "analyzed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "468c3de9223a39e6fd49eaf570e792f5e80337b5be448db1c97ba7ea9b481e50"
+}
