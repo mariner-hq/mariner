@@ -16,6 +16,10 @@ export interface SettingsSubtitlesSectionProps {
   onSubtitleOffsetChange: (seconds: number) => void;
   subtitleStyle: SubtitleStyle;
   onSubtitleStyleChange: (style: SubtitleStyle) => void;
+  /** Party-only: the room's shared burned-in bitmap track, when active. */
+  sharedBurnTrackId?: string | null;
+  /** Party-only: explicit control to clear the shared burn-in track. */
+  onClearSharedBurn?: () => void;
 }
 
 function StyleGroup({
@@ -168,6 +172,8 @@ export function SettingsSubtitlesSection({
   onSubtitleOffsetChange,
   subtitleStyle,
   onSubtitleStyleChange,
+  sharedBurnTrackId = null,
+  onClearSharedBurn,
 }: SettingsSubtitlesSectionProps) {
   const textTracks = subtitleTracks.filter((track) => track.servable);
   const imageTracks = subtitleTracks.filter((track) => !track.servable);
@@ -232,6 +238,15 @@ export function SettingsSubtitlesSection({
               activeSubtitle={activeSubtitle}
               onSubtitleChange={onSubtitleChange}
             />
+          )}
+          {sharedBurnTrackId && onClearSharedBurn && (
+            <button
+              type="button"
+              onClick={onClearSharedBurn}
+              className="mt-1 w-full rounded-lg border border-outline-variant/40 px-3 py-2 text-xs font-medium text-on-surface-variant transition-colors hover:bg-surface-container"
+            >
+              {strings.player.subtitleClearSharedBurn}
+            </button>
           )}
         </div>
       )}

@@ -39,6 +39,9 @@ export interface SettingsPanelProps {
   onSubtitleOffsetChange: (seconds: number) => void;
   subtitleStyle: SubtitleStyle;
   onSubtitleStyleChange: (style: SubtitleStyle) => void;
+  /** Party-only shared burn-in track and explicit clear control. */
+  sharedBurnTrackId?: string | null;
+  onClearSharedBurn?: () => void;
   /** Embedded chapters — the Chapters tab renders only when non-empty. */
   chapters: Chapter[];
   onChapterSelect: (startSeconds: number) => void;
@@ -64,6 +67,8 @@ export const SettingsPanel = memo(function SettingsPanel({
   onSubtitleOffsetChange,
   subtitleStyle,
   onSubtitleStyleChange,
+  sharedBurnTrackId,
+  onClearSharedBurn,
   chapters,
   onChapterSelect,
 }: SettingsPanelProps) {
@@ -140,6 +145,8 @@ export const SettingsPanel = memo(function SettingsPanel({
             onSubtitleOffsetChange={onSubtitleOffsetChange}
             subtitleStyle={subtitleStyle}
             onSubtitleStyleChange={onSubtitleStyleChange}
+            sharedBurnTrackId={sharedBurnTrackId}
+            onClearSharedBurn={onClearSharedBurn}
           />
         )}
 

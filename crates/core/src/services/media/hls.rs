@@ -230,6 +230,10 @@ pub enum HlsServiceError {
     #[error("subtitle track cannot be burned into HLS: {0}")]
     SubtitleUnsupported(String),
 
+    /// The item's source file is marked missing before a burn-in session starts.
+    #[error("subtitle source file is missing: {0}")]
+    SubtitleFileMissing(String),
+
     /// A burn-in track was requested but the service was built without a
     /// subtitle service (tests/embedded callers).
     #[error("subtitle burn-in is not configured")]
@@ -439,9 +443,8 @@ fn map_subtitle_burn_error(e: crate::services::SubtitleServiceError) -> HlsServi
         SubtitleServiceError::UnsupportedFormat(format) => {
             HlsServiceError::SubtitleUnsupported(format)
         }
-        SubtitleServiceError::ItemNotFound(id) | SubtitleServiceError::FileMissing(id) => {
-            HlsServiceError::ItemNotFound(id)
-        }
+        SubtitleServiceError::ItemNotFound(id) => HlsServiceError::ItemNotFound(id),
+        SubtitleServiceError::FileMissing(id) => HlsServiceError::SubtitleFileMissing(id),
         other => HlsServiceError::SubtitleInternal(other.to_string()),
     }
 }
@@ -3927,6 +3930,21 @@ mod tests {
                 .await,
             "admins still serve"
         );
+    }
+
+    #[test]
+    fn map_subtitle_burn_error_preserves_file_missing() {
+        let err = map_subtitle_burn_error(crate::services::SubtitleServiceError::FileMissing(
+            "item-1".into(),
+        ));
+        assert!(
+            matches!(err, HlsServiceError::SubtitleFileMissing(id) if id == "item-1"),
+            "FileMissing must stay distinct from ItemNotFound"
+        );
+        let item_err = map_subtitle_burn_error(
+            crate::services::SubtitleServiceError::ItemNotFound("item-2".into()),
+        );
+        assert!(matches!(item_err, HlsServiceError::ItemNotFound(id) if id == "item-2"));
     }
 
     #[tokio::test]

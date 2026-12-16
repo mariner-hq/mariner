@@ -112,7 +112,6 @@ describe("SettingsSubtitlesSection", () => {
     const row = screen.getByRole("button", { name: /English/ });
     expect(row).toBeEnabled();
     expect(screen.queryByText(strings.player.subtitleBurnIn)).not.toBeInTheDocument();
-    expect(screen.queryByText(strings.player.subtitleBurnInUnavailable)).not.toBeInTheDocument();
     fireEvent.focus(
       screen.getByRole("button", {
         name: `${strings.common.moreInfo}: ${strings.player.subtitleImageGroup}`,
@@ -135,7 +134,6 @@ describe("SettingsSubtitlesSection", () => {
     ]);
 
     expect(screen.getByRole("button", { name: /English/ })).toBeDisabled();
-    expect(screen.queryByText(strings.player.subtitleBurnInUnavailable)).not.toBeInTheDocument();
     fireEvent.focus(
       screen.getByRole("button", {
         name: `${strings.common.moreInfo}: ${strings.player.subtitleImageGroup}`,
@@ -164,5 +162,42 @@ describe("SettingsSubtitlesSection", () => {
       "aria-pressed",
       "true",
     );
+  });
+
+  it("shows an explicit clear control only when a shared party burn-in is active", () => {
+    const onClear = vi.fn();
+    const tracks = [option({ id: "sub-pgs", label: "English", servable: false, burnable: true })];
+    const { rerender } = render(
+      <SettingsSubtitlesSection
+        subtitleTracks={tracks}
+        activeSubtitle={null}
+        onSubtitleChange={vi.fn()}
+        subtitleOffset={0}
+        onSubtitleOffsetChange={vi.fn()}
+        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
+        onSubtitleStyleChange={vi.fn()}
+        sharedBurnTrackId="sub-pgs"
+        onClearSharedBurn={onClear}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: strings.player.subtitleClearSharedBurn }));
+    expect(onClear).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SettingsSubtitlesSection
+        subtitleTracks={tracks}
+        activeSubtitle={null}
+        onSubtitleChange={vi.fn()}
+        subtitleOffset={0}
+        onSubtitleOffsetChange={vi.fn()}
+        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
+        onSubtitleStyleChange={vi.fn()}
+        sharedBurnTrackId={null}
+        onClearSharedBurn={onClear}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: strings.player.subtitleClearSharedBurn }),
+    ).not.toBeInTheDocument();
   });
 });

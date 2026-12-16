@@ -74,6 +74,7 @@ export const PlayerShell = memo(function PlayerShell() {
     openChat,
     closeChat,
     setSubtitle,
+    clearPartyBurn,
     setSubtitleOffset,
     setSubtitleStyle,
     setQuality,
@@ -384,6 +385,8 @@ export const PlayerShell = memo(function PlayerShell() {
         onSubtitleOffsetChange={setSubtitleOffset}
         subtitleStyle={state.subtitleStyle}
         onSubtitleStyleChange={setSubtitleStyle}
+        sharedBurnTrackId={party?.burnedSubtitleTrackId ?? null}
+        onClearSharedBurn={party?.active && party.live ? clearPartyBurn : undefined}
         chapters={chapters}
         onChapterSelect={handleChapterSelect}
       />

@@ -362,6 +362,9 @@ impl From<HlsServiceError> for ApiError {
             HlsServiceError::SubtitleUnsupported(format) => ApiError::UnprocessableEntity(format!(
                 "subtitle track cannot be burned into the video: {format}"
             )),
+            HlsServiceError::SubtitleFileMissing(id) => {
+                ApiError::NotFound(format!("subtitle source file is missing: {id}"))
+            }
             HlsServiceError::SubtitleBurnInUnavailable | HlsServiceError::SubtitleInternal(_) => {
                 ApiError::Internal(e.to_string())
             }

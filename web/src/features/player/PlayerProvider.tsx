@@ -58,6 +58,8 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { strings } from "@/lib/strings";
 import { usePartyExit } from "@/features/party/hooks/use-party-actions";
 
+const PARTY_BURN_PENDING_TIMEOUT_MS = 5_000;
+
 /**
  * Mounted at the auth-guard level (not the player route) so the `<video>`
  * element and HLS session survive navigation into the mini-player. In HLS mode
@@ -369,9 +371,33 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const partySendRef = useRef(party.send);
   partySendRef.current = party.send;
   const pendingPartyBurnRef = useRef<{ trackId: string | null } | null>(null);
-  const partyBurnTrackRef = useRef<string | null>(null);
+  const pendingPartyBurnTimeoutRef = useRef<number | null>(null);
+  const partyBurnTrackRef = useRef<{ seen: boolean; trackId: string | null }>({
+    seen: false,
+    trackId: null,
+  });
   const partyBurnTrackId = party.session?.subtitle_track_id ?? null;
   const partyHasSession = party.session != null;
+
+  const clearPendingPartyBurn = useCallback(() => {
+    pendingPartyBurnRef.current = null;
+    if (pendingPartyBurnTimeoutRef.current !== null) {
+      window.clearTimeout(pendingPartyBurnTimeoutRef.current);
+      pendingPartyBurnTimeoutRef.current = null;
+    }
+  }, []);
+
+  const queuePartyBurnControl = useCallback((trackId: string | null) => {
+    pendingPartyBurnRef.current = { trackId };
+    if (pendingPartyBurnTimeoutRef.current !== null) {
+      window.clearTimeout(pendingPartyBurnTimeoutRef.current);
+    }
+    pendingPartyBurnTimeoutRef.current = window.setTimeout(() => {
+      pendingPartyBurnRef.current = null;
+      pendingPartyBurnTimeoutRef.current = null;
+    }, PARTY_BURN_PENDING_TIMEOUT_MS);
+    partySendRef.current({ action: "set_subtitle", track_id: trackId });
+  }, []);
 
   /* Changing which bitmap track is burned in needs a fresh HLS session anchored
      at the current content position; Off/text changes keep the session in solo
@@ -387,15 +413,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const previousBurn = previousTrack?.burnable ? previousTrack.id : null;
       const canBurn = mode === "hls";
       if (partyActive && canBurn) {
-        // A personal text/Off choice between two non-burnable tracks is local
-        // and must not clear or re-mint the room's shared burn-in session.
-        if (previousTrack?.burnable || nextTrack?.burnable) {
+        // Only selecting a burnable bitmap changes the shared room session;
+        // personal text/Off picks stay local and never clear the room burn.
+        if (nextTrack?.burnable) {
           const currentBurn = pendingPartyBurnRef.current
             ? pendingPartyBurnRef.current.trackId
             : partyBurnTrackId;
           if (nextBurn !== currentBurn) {
-            pendingPartyBurnRef.current = { trackId: nextBurn };
-            partySendRef.current({ action: "set_subtitle", track_id: nextBurn });
+            queuePartyBurnControl(nextBurn);
           }
         }
       } else if (!partyActive && canBurn) {
@@ -422,6 +447,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       mode,
       partyActive,
       partyBurnTrackId,
+      queuePartyBurnControl,
       videoRef,
       liveRef,
       autoPlayRef,
@@ -434,31 +460,54 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const clearPartyBurn = useCallback(() => {
+    if (!partyActive) return;
+    const currentBurn = pendingPartyBurnRef.current
+      ? pendingPartyBurnRef.current.trackId
+      : partyBurnTrackId;
+    if (currentBurn === null) return;
+    queuePartyBurnControl(null);
+  }, [partyActive, partyBurnTrackId, queuePartyBurnControl]);
+
+  useEffect(
+    () => () => {
+      if (pendingPartyBurnTimeoutRef.current !== null) {
+        window.clearTimeout(pendingPartyBurnTimeoutRef.current);
+        pendingPartyBurnTimeoutRef.current = null;
+      }
+    },
+    [],
+  );
+
   /* Server-selected party burn-in is shared: mirror it into the local subtitle
-     selection (or clear a previously burned bitmap when the room clears it). */
+     selection when the room's burn track changes (or clear a previously burned
+     bitmap when the room clears it). A local personal pick while the room burn
+     stays unchanged must not be overwritten by this sync. */
   useEffect(() => {
     if (!partyActive) {
-      pendingPartyBurnRef.current = null;
-      partyBurnTrackRef.current = null;
+      clearPendingPartyBurn();
+      partyBurnTrackRef.current = { seen: false, trackId: null };
       return;
     }
     if (!partyHasSession) return;
     const pending = pendingPartyBurnRef.current;
     if (pending) {
       if (pending.trackId !== partyBurnTrackId) return;
-      pendingPartyBurnRef.current = null;
+      clearPendingPartyBurn();
     }
-    const previous = partyBurnTrackRef.current;
-    partyBurnTrackRef.current = partyBurnTrackId;
+    const sync = partyBurnTrackRef.current;
+    const changed = !sync.seen || sync.trackId !== partyBurnTrackId;
+    if (!changed) return;
+    partyBurnTrackRef.current = { seen: true, trackId: partyBurnTrackId };
     if (partyBurnTrackId) {
       if (subtitle !== partyBurnTrackId) setSubtitleState(partyBurnTrackId);
       return;
     }
-    if (previous && subtitle === previous) {
-      setSubtitleState(null);
+    if (!sync.seen) {
+      if (selectedSubtitleTrack?.burnable) setSubtitleState(null);
       return;
     }
-    if (previous === null && selectedSubtitleTrack?.burnable) {
+    if (sync.trackId && subtitle === sync.trackId) {
       setSubtitleState(null);
     }
   }, [
@@ -468,6 +517,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     subtitle,
     selectedSubtitleTrack?.burnable,
     setSubtitleState,
+    clearPendingPartyBurn,
   ]);
 
   /* Party status is recorded by the server from its authoritative clock; the
@@ -1075,6 +1125,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             failureMessage: partyFailureMessage,
             itemTitle: partyItemTitle,
             controlPending: partyControlPending,
+            burnedSubtitleTrackId: partyBurnTrackId,
           }
         : null,
       actions: {
@@ -1096,6 +1147,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         openChat,
         closeChat,
         setSubtitle,
+        clearPartyBurn,
         setSubtitleOffset,
         setSubtitleStyle,
         setQuality,
@@ -1147,6 +1199,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       partyId,
       partyActive, partyState, partySeats, partyPausedBy, partyPlaying,
       partyFailureMessage, partyItemTitle, partyControlPending,
+      partyBurnTrackId, clearPartyBurn,
     ],
   );
 

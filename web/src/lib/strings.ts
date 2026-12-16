@@ -612,14 +612,14 @@ export const strings = {
     subtitleNotSupported: "Not supported",
     /** Download option note for a bitmap subtitle burned into the copy. */
     subtitleBurnIn: "Burned into the video",
-    /** Tooltip/label wording when transcoding is not currently active. */
-    subtitleBurnInUnavailable: "Available when transcoding is active",
     /** Collapsible group headers in the player subtitles tab. */
     subtitleTextGroup: "Text subtitles",
     subtitleImageGroup: "Image subtitles",
     /** Info tooltip shown next to the image subtitles group header. */
     subtitleImageHint:
-      "Image subtitles (PGS/DVD) are burned into the video when transcoding. They are available while transcoding is active.",
+      "Image subtitles (PGS/DVD) are burned into the video when Mariner transcodes this title.",
+    /** Explicit party control that clears the room's shared burn-in track. */
+    subtitleClearSharedBurn: "Clear shared burn-in",
     streaming: (quality: string) => `Streaming ${quality}`,
     // Plain-language copy, not an apology.
     transcodeReason: "Adaptive streaming — the server transcodes the video so it plays smoothly on any device.",
