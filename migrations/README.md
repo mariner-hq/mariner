@@ -20,8 +20,68 @@ The version prefix (`20260725000001` …) starts at the version of the original
 first migration and increments by one. A development database created before
 the consolidation therefore fails with a SQLx **checksum/version mismatch**
 naming the first migration, instead of silently layering the new files on top of
-an already-built schema. That failure is the intended signal: recreate the dev
-database (below).
+an already-built schema. That failure is the intended signal for a pre-baseline
+dev database: recreate it (below). A deployed installation never reaches this
+path through a normal upgrade — the shipped files are immutable (see *Shipped
+migrations are immutable* below).
+
+## Shipped migrations are immutable (append-only)
+
+Every migration that has shipped in a release is immutable. SQLx stores each
+applied migration's checksum in `_sqlx_migrations`; editing, deleting, renaming,
+reordering, or reformatting a shipped `.sql` file makes an existing installation
+fail startup with `VersionMismatch`. The ledger
+`migrations/shipped.sha256` records the sha256 of every shipped migration, in
+strictly increasing version order (ADR-109).
+
+The guard runs in CI and locally:
+
+```sh
+bash scripts/check-migrations-append-only.sh
+```
+
+It fails on a modified, deleted, or renamed shipped migration, an unrecorded
+`.sql` file, a malformed filename, or a version that is not strictly
+increasing. New migrations after the 0.1.0 baseline are appended with a
+timestamped filename in version order:
+
+| File | Purpose |
+|------|---------|
+| `20261208000001_media_probe_state.sql` | per-item probe verdicts |
+| `20261215000001_metadata_refresh_state.sql` | scheduled metadata refresh state |
+
+When you add a new migration, append its manifest entry — never rewrite an
+existing one:
+
+```sh
+bash scripts/check-migrations-append-only.sh --record-new
+```
+
+`--record-new` only appends files whose version is strictly greater than the
+highest recorded version. It refuses to run while any existing entry is
+modified, deleted, or missing, so it cannot be used to bless an in-place edit.
+If it refuses because an existing entry changed, revert the edit and put the
+schema change in a new migration.
+
+## Changing the schema
+
+- **Always:** add a new timestamped migration after the highest shipped version
+  (`YYYYMMDDHHMMSS_description.sql`; ADR-030/074 rules apply). The change must
+  be additive and upgrade-safe under the founding premise: existing databases
+  migrate forward without data loss. Never rewrite a shipped file, including
+  the 0.1.0 per-entity baseline. The old pre-0.1.0 practice of folding changes
+  into an existing entity file is retired.
+- Record the new file with
+  `bash scripts/check-migrations-append-only.sh --record-new`.
+- Run `bash scripts/check-migration-schema.sh` to see the schema diff, and
+  update the snapshot with `--update` only once you are certain the change is
+  intended. Commit the new migration, the manifest, and the regenerated
+  snapshot together.
+
+The snapshot (`scripts/schema/applied.schema`) is an oracle, not a target: never
+run `--update` to make a mismatch disappear before you are certain the mismatch
+is the intended change, and never use it to accept an edit to a shipped
+migration. A new migration must pass the append-only guard as well.
 
 ## Order and entity map
 
@@ -97,7 +157,14 @@ inserting rows into `_sqlx_migrations`; delete the file.
 The reproducible check applies every `migrations/*.sql` file, in filename
 (version) order, to a fresh in-memory SQLite database and compares a normalized
 `sqlite_master` dump against the checked-in snapshot
-`scripts/schema/applied.schema`:
+`scripts/schema/applied.schema`. The CI gate runs both the append-only manifest
+check and the schema check:
+
+```sh
+bash scripts/verify/migration-schema.sh
+```
+
+Or run the schema comparison alone:
 
 ```sh
 bash scripts/check-migration-schema.sh
@@ -118,22 +185,6 @@ cat $CAT > /tmp/mariner-schema.sql
 sqlite3 /tmp/mariner-schema.db < /tmp/mariner-schema.sql
 sqlite3 /tmp/mariner-schema.db .schema
 ```
-
-## Changing the schema
-
-- **Before 0.1.0 ships:** fold the change into the **entity file that owns the
-  object** (never add a new incremental file for an entity that already has
-  one), then run `bash scripts/check-migration-schema.sh --update` and commit
-  both the entity file and the regenerated snapshot.
-- **After 0.1.0 ships:** add a new timestamped migration after the last entity
-  file (`YYYYMMDDHHMMSS_description.sql`, ADR-030/074 rules apply). Never rewrite
-  a shipped file. Update the snapshot only for intentional schema changes.
-
-The snapshot (`scripts/schema/applied.schema`) is an oracle, not a target: never
-run `--update` to make a mismatch disappear before you are certain the mismatch
-is the intended change. A new entity gets the next version in sequence and the
-next row in the table above; an entity that gains an object keeps its existing
-version.
 
 ## Rollback: there is no down migration
 
