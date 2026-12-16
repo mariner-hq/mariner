@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT ma.show_id AS \"show_id!: ShowId\", ma.season_id AS \"season_id!: SeasonId\", ts.title AS \"show_title!: String\", tse.season_number AS \"season_number?: i64\", ma.episode_count AS \"episode_count!: i64\", ma.attempt_count AS \"attempt_count!: i64\", ma.last_error AS \"last_error?: String\", ma.analyzed_at AS \"analyzed_at?: i64\" FROM marker_analysis ma JOIN tv_seasons tse ON tse.id = ma.season_id JOIN tv_shows ts ON ts.id = ma.show_id WHERE ma.status = 'failed' AND ts.library_id = ?1 ORDER BY ma.updated_at DESC",
+  "query": "SELECT ma.show_id AS \"show_id!: ShowId\", ma.season_id AS \"season_id!: SeasonId\", ts.title AS \"show_title!: String\", tse.season_number AS \"season_number?: i64\", ma.episode_count AS \"episode_count!: i64\", ma.attempt_count AS \"attempt_count!: i64\", ma.last_error AS \"last_error?: String\", ma.analyzed_at AS \"analyzed_at?: i64\" FROM marker_analysis ma JOIN tv_seasons tse ON tse.id = ma.season_id JOIN tv_shows ts ON ts.id = ma.show_id WHERE ma.status = 'failed' AND ts.library_id = ?1 ORDER BY ma.updated_at DESC, ma.show_id ASC, ma.season_id ASC",
   "describe": {
     "columns": [
       {
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "468c3de9223a39e6fd49eaf570e792f5e80337b5be448db1c97ba7ea9b481e50"
+  "hash": "c6c3ac746d4d25f73500ba1a111381b3a8d3dd86037e7e8c8fc1e4844a1223b6"
 }

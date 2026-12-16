@@ -6,7 +6,7 @@ use sqlx::SqlitePool;
 
 /// One (show, season) row for the status route: failed analyses with the titles
 /// that make the failure actionable for an admin.
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone)]
 pub struct FailedAnalysisRow {
     pub show_id: crate::ShowId,
     pub season_id: SeasonId,
@@ -38,7 +38,7 @@ pub async fn find_failed_by_library_id(
          JOIN tv_shows ts ON ts.id = ma.show_id \
          WHERE ma.status = 'failed' \
            AND ts.library_id = ?1 \
-         ORDER BY ma.updated_at DESC",
+         ORDER BY ma.updated_at DESC, ma.show_id ASC, ma.season_id ASC",
         library_id
     )
     .fetch_all(pool)
