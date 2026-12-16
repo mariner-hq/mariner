@@ -39,7 +39,7 @@ export default tseslint.config(
         "error",
         {
           // Punctuation and symbols are not user-facing copy.
-          allowedStrings: [":", "·", "%", "−", "-", "/", "•", "|", "—", "–", "…", "×", "→", "©", "&", "?", "!", "(", ")", "+", "=", " "],
+          allowedStrings: [":", "·", "%", "−", "-", "/", "•", "|", "–", "…", "×", "→", "©", "&", "?", "!", "(", ")", "+", "=", " "],
         },
       ],
       "react-refresh/only-export-components": [
@@ -70,6 +70,19 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": [
         "error",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
+      ],
+    },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/**/__tests__/**", "src/test/**"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "Literal[value=/\u2014/], TemplateElement[value.cooked=/\u2014/], JSXText[value=/\u2014/]",
+          message: "Use contextual punctuation instead of an em dash in UI copy.",
+        },
       ],
     },
   },

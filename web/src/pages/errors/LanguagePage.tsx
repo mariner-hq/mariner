@@ -2,11 +2,12 @@ import { useState } from "react";
 import { Check, Languages } from "lucide-react";
 import { ErrorBrand, ErrorLayout } from "@/components/errors/ErrorLayout";
 import { cn } from "@/lib/utils";
-import { strings } from "@/lib/strings";
+import { localeMeta } from "@/lib/i18n/locales";
+import { activeLocale, strings } from "@/lib/strings";
 
 /** Interface-language showcase: the strings module is the i18n swap point. */
 export function LanguagePage() {
-  const [language, setLanguage] = useState("English");
+  const [language, setLanguage] = useState(localeMeta(activeLocale).nativeName);
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden">
@@ -20,7 +21,7 @@ export function LanguagePage() {
           title={strings.errorPages.language}
           body={strings.errorPages.patterns.title}
         >
-          <div className="mt-2 w-full max-w-xs space-y-1.5 text-left">
+          <div className="mt-2 w-full max-w-xs space-y-1.5 text-start">
             {strings.errorPages.languages.map((option) => {
               const active = option === language;
               return (

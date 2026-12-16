@@ -10,7 +10,7 @@ import {
   type ScanProgressState,
 } from "@/hooks/scan-state";
 import { useGenerateTrickplay } from "@/hooks/use-trickplay-generate";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -72,7 +72,7 @@ export function ScanRow({ library }: { library: LibraryResponse }) {
                 setReport(null);
                 generateTrickplay.mutate(undefined, {
                   onError: (err) =>
-                    setError(isApiError(err) ? err.message : strings.common.unknownError),
+                    setError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError),
                   onSuccess: (r) => setReport(r),
                 });
               }}
@@ -93,7 +93,7 @@ export function ScanRow({ library }: { library: LibraryResponse }) {
             onClick={() => {
               setError(null);
               startScan.mutate(library.id, {
-                onError: (err) => setError(isApiError(err) ? err.message : strings.common.unknownError),
+                onError: (err) => setError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError),
               });
             }}
           >

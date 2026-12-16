@@ -2,6 +2,7 @@
  *  the reducer and aggregation are unit-testable; the hooks that drive them live in `use-scan.ts`. */
 
 import type { SsePayload } from "@/hooks/use-event-source";
+import { strings } from "@/lib/strings";
 
 /** The scan's lifecycle: walk is the only blocking phase. */
 export type ScanPhase = "idle" | "walk" | "complete";
@@ -56,8 +57,9 @@ export function phaseElapsedSeconds(startedAt: number | undefined): number {
 
 /** Compact "1m 5s"-style label for a seconds value (no zero-padding). */
 export function formatElapsed(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  const { minute, second } = strings.units;
+  if (seconds < 60) return `${seconds}${second}`;
+  return `${Math.floor(seconds / 60)}${minute} ${seconds % 60}${second}`;
 }
 
 /** Per-phase elapsed labels, `undefined` until the phase has actually begun so a fresh "0s"

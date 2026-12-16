@@ -27,7 +27,7 @@ import { WatchTogetherButton } from "@/features/party/components/WatchTogetherBu
 import { SubtitlePickerDialog } from "@/features/subtitles/components/SubtitlePickerDialog";
 import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle, FavoriteButton } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
-import { extractYear } from "@/lib/format";
+import { crewRole, extractYear } from "@/lib/format";
 import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { useMusicPlayback } from "@/features/player/hooks/use-music-playback";
 import { strings } from "@/lib/strings";
@@ -295,7 +295,7 @@ export function ItemDetailPage() {
               <h2 className="text-headline-md font-headline-md text-on-surface">{strings.detail.crew}</h2>
               <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3">
                 {visibleCrew.map((person) => (
-                  <CreditRow key={person.id} person={person} role={person.job} />
+                  <CreditRow key={person.id} person={person} role={crewRole(person.job)} />
                 ))}
               </ul>
               <ExpandToggle

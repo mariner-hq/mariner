@@ -92,6 +92,8 @@ describe("AdminStoragePage", () => {
     expect(screen.getByText("Movies")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.storageReal.cache)).toBeInTheDocument();
     expect(screen.getByText(strings.admin.storageReal.dataDir)).toBeInTheDocument();
+    expect(screen.getByText("/var/lib/mariner")).toHaveAttribute("dir", "ltr");
+    expect(screen.getByText("/var/lib/mariner/downloads")).toHaveAttribute("dir", "ltr");
     expect(screen.getByText(strings.admin.storageReal.downloads)).toBeInTheDocument();
     expect(screen.getByText("Example Title")).toBeInTheDocument();
     expect(screen.getByText("ahmed")).toBeInTheDocument();

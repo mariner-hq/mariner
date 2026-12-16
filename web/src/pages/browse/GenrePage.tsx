@@ -7,7 +7,7 @@ import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { useGenre } from "@/hooks/use-genres";
 import { entryPosterCard, entryRoute, type LibraryItemResponse } from "@/lib/library-item";
-import { titleCase } from "@/lib/format";
+import { genreLabel } from "@/lib/format";
 import type { ViewMode } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { BrowseToolbar } from "@/components/browse/BrowseToolbar";
@@ -72,7 +72,7 @@ export function GenrePage() {
         heading={
           <div>
             <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">
-              {titleCase(genre.name)}
+              {genreLabel(genre.name)}
             </h1>
             <p className="mt-2 text-numeral-data text-on-surface-variant">
               {strings.genre.items(total > 0 ? total : items.length)}

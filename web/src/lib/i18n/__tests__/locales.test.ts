@@ -180,11 +180,25 @@ describe("translated bundles", () => {
     expect(arabic.profile.preferences.sections.interface).toBe("الواجهة");
   });
 
-  it("keeps missing specialist leaves on the English fallback", () => {
-    const arabic = stringsForLocale("ar");
-    const english = stringsForLocale("en");
-    expect(arabic.common.cancel).toBe("إلغاء");
-    expect(arabic.admin.users.newUserTitle).toBe(english.admin.users.newUserTitle);
+  it("uses the Arabic media catalog terminology throughout navigation and details", () => {
+    const ar = stringsForLocale("ar");
+    expect(ar.shell.nav.genres).toBe("التصنيفات");
+    expect(ar.detail.genres).toBe("التصنيفات");
+    expect(ar.genresList.title).toBe("التصنيفات");
+  });
+
+  it.each(CORE_KEYS)("localizes playback explanations and specialist controls in %s", (code) => {
+    const locale = stringsForLocale(code);
+    const en = stringsForLocale("en");
+    expect(locale.admin.users.newUserTitle).not.toBe(en.admin.users.newUserTitle);
+    for (const key of [
+      "transcodeReason", "reasonDirectSupported", "reasonRemuxContainer", "reasonHighBitDepth",
+      "reasonCodecUnsupported", "reasonContainerUnsupported", "reasonProbeUnavailable",
+      "reasonPartySession", "reasonPlaybackError",
+    ] as const) {
+      expect(locale.player[key].trim()).not.toBe("");
+      expect(locale.player[key]).not.toBe(en.player[key]);
+    }
   });
 
   it("executes every interpolation function in every shipped locale", () => {

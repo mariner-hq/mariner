@@ -19,6 +19,7 @@ import {
 } from "@/hooks/use-smart-playlists";
 import { entryPosterCard, entryRoute, type LibraryItemResponse } from "@/lib/library-item";
 import type { ViewMode } from "@/lib/constants";
+import { genreLabel } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { LibraryGrid } from "@/pages/browse/components/LibraryGrid";
 import { useGenres } from "@/hooks/use-genres";
@@ -105,7 +106,10 @@ export function SmartPlaylistDetailPage() {
           </h1>
           <p className="mt-2 text-body-md text-on-surface-variant">
             {summarizeFilterNode(playlist.rules, {
-              genreName: (genreId) => genres.find((genre) => genre.id === genreId)?.name,
+              genreName: (genreId) => {
+                const match = genres.find((genre) => genre.id === genreId);
+                return match && genreLabel(match.name);
+              },
               libraryName: (libraryId) => libraries.find((library) => library.id === libraryId)?.name,
               personName: (personId) => personNames.get(personId),
             })}

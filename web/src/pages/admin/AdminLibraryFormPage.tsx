@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { useCreateLibrary, useDetectedFolders, useLibrary, useUpdateLibrary } from "@/hooks/use-libraries";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
 import { LIBRARY_TYPES, LIBRARY_TYPE_LABELS, asLibraryType, type LibraryType } from "@/lib/constants";
 import { formatBytes } from "@/lib/format";
@@ -71,7 +71,7 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
       }
       close();
     } catch (caught) {
-      setError(isApiError(caught) ? caught.message : strings.common.unknownError);
+      setError(isApiError(caught) ? apiErrorMessage(caught) : strings.common.unknownError);
       setSaving(false);
     }
   }
@@ -143,6 +143,7 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
               />
               <input
                 id="lib-path"
+                dir="ltr"
                 value={path}
                 onChange={(event) => setPath(event.target.value)}
                 placeholder={strings.admin.libraries.pathPlaceholder}
@@ -190,7 +191,7 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
                           className="flex w-full items-center gap-2 rounded-lg border border-outline-variant/30 bg-surface-container px-3 py-2 text-start text-sm text-on-surface transition-colors hover:border-outline-variant"
                         >
                           <HardDrive className="h-4 w-4 shrink-0 text-on-surface-variant" aria-hidden="true" />
-                          <span className="min-w-0 flex-1 truncate">{detected.path}</span>
+                          <span dir="ltr" className="min-w-0 flex-1 truncate">{detected.path}</span>
                           <span className="text-xs text-on-surface-variant">{formatBytes(detected.size_bytes)}</span>
                         </button>
                       </li>

@@ -35,7 +35,7 @@ export function FolderDraftList({
               <div className="flex items-center gap-3">
                 <HardDrive className="h-5 w-5 shrink-0 text-on-surface-variant" aria-hidden="true" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-on-surface">{draft.path}</span>
+                  <span dir="ltr" className="block truncate text-sm font-medium text-on-surface">{draft.path}</span>
                   <span className="block text-xs text-on-surface-variant">
                     {draft.sizeBytes !== undefined
                       ? strings.setup.folderMeta(

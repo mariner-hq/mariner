@@ -46,9 +46,9 @@ export function MissingFilesSection({
             >
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium text-on-surface">
-                  {item.title ?? item.path}
+                  {item.title ?? <bdi dir="ltr">{item.path}</bdi>}
                 </p>
-                <p className="truncate text-xs text-on-surface-variant">{item.path}</p>
+                <p dir="ltr" className="truncate text-xs text-on-surface-variant">{item.path}</p>
               </div>
               <Button
                 variant="outline"

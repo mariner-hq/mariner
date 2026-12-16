@@ -19,7 +19,6 @@ export function SkipMarkerPill() {
     <button
       type="button"
       onClick={onSkip}
-      aria-label={kind === "intro" ? "Skip intro" : "Skip credits"}
       className="pointer-events-auto absolute bottom-32 end-8 z-20 flex items-center gap-2 rounded-full bg-surface-container-high/70 px-5 py-2.5 text-base font-medium text-on-surface shadow-lg backdrop-blur transition-colors hover:bg-surface-container-high hover:text-accent-sea-glass"
     >
       <SkipForward className="h-5 w-5" aria-hidden />

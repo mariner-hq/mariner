@@ -1,8 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { useDeleteTheme, useThemes } from "@/features/theming/hooks/use-themes";
+import { arStrings } from "@/lib/i18n/ar";
+
+vi.hoisted(() => {
+  vi.stubGlobal("__MARINER_LOCALE__", { profileLanguage: "ar" });
+});
+afterAll(() => vi.unstubAllGlobals());
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -31,11 +37,15 @@ beforeEach(() => {
 });
 
 describe("use-themes", () => {
-  it("loads the catalog", async () => {
-    listGet.mockResolvedValue(apiOk([THEME]));
+  it("localizes built-ins and preserves unknown packages from newer servers", async () => {
+    const unknown = { ...THEME, id: "future", name: "Future", active: false };
+    listGet.mockResolvedValue(apiOk([THEME, unknown]));
     const { result } = renderHookWithProvider(() => useThemes());
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toEqual([THEME]);
+    expect(result.current.data).toEqual([
+      { ...THEME, ...arStrings.builtinThemes["mariner-light"] },
+      unknown,
+    ]);
   });
 
   it("deletes an uploaded package by id", async () => {

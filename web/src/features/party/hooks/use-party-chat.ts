@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, isApiError } from "@/lib/api";
+import { strings } from "@/lib/strings";
 import { partyKeys } from "@/lib/query-keys";
 import { usePartyChatSend } from "@/features/party/hooks/use-party-actions";
 import {
@@ -141,7 +142,7 @@ export function usePartyChat(partyId: string) {
     if (partyKeyRef.current === partyId) return;
     partyKeyRef.current = partyId;
     lastSentRef.current = null;
-    flush(new ApiError("cancelled", "Party room changed"));
+    flush(new ApiError("cancelled", strings.apiErrors.cancelled));
   }, [partyId, flush]);
 
   useEffect(() => clearTimer, [clearTimer]);

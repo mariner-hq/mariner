@@ -120,7 +120,7 @@ describe("AdminQueuePage", () => {
     expect(
       await screen.findByRole("heading", { name: strings.admin.queue.title }),
     ).toBeInTheDocument();
-    expect(screen.getAllByText("Download transcode").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Download preparation").length).toBeGreaterThan(0);
     expect(screen.getByText("Example Title")).toBeInTheDocument();
     expect(screen.getByText("nour")).toBeInTheDocument();
     expect(screen.getAllByText(strings.admin.queue.summaryCompleted).length).toBeGreaterThan(0);
@@ -167,6 +167,7 @@ describe("AdminQueuePage", () => {
     );
 
     expect(await screen.findByText(strings.admin.queue.historyTitle)).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveTextContent(strings.jobKinds.download_transcode);
     expect(await screen.findByText(/done/)).toBeInTheDocument();
   });
 

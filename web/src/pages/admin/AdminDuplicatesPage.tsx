@@ -13,7 +13,7 @@ import {
   useResolvedDuplicates,
   useUndoDuplicateResolution,
 } from "@/hooks/use-duplicates";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { formatBytes, formatTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -100,7 +100,7 @@ export function AdminDuplicatesPage() {
           setResolveTarget(null);
         },
         onError: (err) =>
-          setError(isApiError(err) ? err.message : strings.common.unknownError),
+          setError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError),
       },
     );
   };
@@ -161,10 +161,10 @@ export function AdminDuplicatesPage() {
                         />
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium text-on-surface">
-                            {item.title ?? item.path}
+                            {item.title ?? <bdi dir="ltr">{item.path}</bdi>}
                           </p>
                           <p className="truncate text-xs text-on-surface-variant">
-                            {item.library_name} · {item.path}
+                            {item.library_name} · <bdi dir="ltr">{item.path}</bdi>
                           </p>
                         </div>
                       </div>

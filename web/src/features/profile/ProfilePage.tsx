@@ -4,7 +4,7 @@ import { Banner } from "@/components/ui/Banner";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Switch } from "@/components/ui/Switch";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { reloadDocument } from "@/lib/navigation";
@@ -127,7 +127,7 @@ export function ProfilePage() {
     updateProfile.mutate({ display_name: displayName, avatar_key: key });
   }
 
-  const nameSaveError = isApiError(updateProfile.error) ? updateProfile.error.message : null;
+  const nameSaveError = isApiError(updateProfile.error) ? apiErrorMessage(updateProfile.error) : null;
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -212,7 +212,7 @@ export function ProfilePage() {
         {setMyTheme.isError && (
           <p role="alert" className="text-sm text-error">
             {isApiError(setMyTheme.error)
-              ? setMyTheme.error.message
+              ? apiErrorMessage(setMyTheme.error)
               : strings.profile.appearance.saveError}
           </p>
         )}

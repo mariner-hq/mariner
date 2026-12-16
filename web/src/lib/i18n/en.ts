@@ -1,10 +1,111 @@
-/** English source bundle and the canonical string shape every locale override
+/** English source bundle and the canonical string shape every locale
  *  is typed against. */
 
 const formatItemsCount = (n: number) => `${n} items`;
 const formatHours = (n: number) => `${n}h`;
 
 export const enStrings = {
+  builtinThemes: {
+    "mariner-dark": { name: "Mariner Dark", description: "The default dark-first Mariner appearance." },
+    "mariner-light": { name: "Mariner Light", description: "The Mariner palette on a calm light canvas." },
+    "midnight-cinema": { name: "Midnight Cinema", description: "Deep navy and warm gold." },
+    "forest": { name: "Forest", description: "Deep evergreen with an emerald accent." },
+    "high-contrast": { name: "High Contrast", description: "Bright text and sea glass on black." },
+    "paper": { name: "Paper", description: "Warm ink on cream paper." },
+    "turtle": { name: "Turtle", description: "Warm, low-blue-light sepia." },
+    "vaporwave": { name: "Vaporwave", description: "Neon pink and cyan on deep violet." },
+    "kid": { name: "Kid", description: "Warm cream, orange and teal." },
+  },
+  themeValidation: {
+    emptyToken: (value: string) => `token ${value} must be a non-empty string`,
+    characters: (value: string) => `token ${value} contains unsupported characters`,
+    reference: (value: string) => `token ${value} contains a forbidden reference`,
+    object: "theme package must be an object",
+    field: (value: string) => `unknown package field: ${value}`,
+    integer: "schema must be an integer",
+    version: (value: number, expected: number) => `unsupported schema ${value} (expected ${expected})`,
+    id: (value: number) => `id must match ^[a-z0-9][a-z0-9-]*$ and be at most ${value} bytes`,
+    name: "name must be 1–120 characters",
+    description: "description must be a string of at most 280 characters",
+    extendsId: "extends must be a theme id",
+    self: "a theme cannot extend itself",
+    tokens: "tokens must be an object",
+    tokenCount: (value: number) => `a theme may declare at most ${value} tokens`,
+    invalidName: (value: string) => `invalid token name: ${value}`,
+    palette: (value: string) => `token ${value} is not a palette token`,
+    scheme: "invalid color scheme",
+    identity: "id and name must be strings",
+    size: (value: number) => `theme package must be at most ${value} bytes`,
+    json: (value: string) => `theme is not valid JSON: ${value}`,
+    cycle: (value: string) => `theme ${value} is part of an extends cycle`,
+    missing: (value: string, expected: string) => `theme ${value} extends unknown theme ${expected}`,
+  },
+  units: {
+    day: "d", hour: "h", minute: "m", second: "s",
+    mbps: (value: string) => `${value} Mbps`,
+  },
+  apiErrors: {
+    no_data: "The server returned no data.",
+    cancelled: "The watch party changed.",
+    not_found: "The requested resource could not be found.",
+    unprocessable_entity: "Check the values you entered and try again.",
+    unauthorized: "Sign in to continue.",
+    forbidden: "You don’t have permission to do that.",
+    conflict: "This action conflicts with the current server state.",
+    too_many_requests: "Too many requests. Wait a moment and try again.",
+    internal_server_error: "The server encountered an error.",
+    bad_gateway: "The external service could not complete the request.",
+    bad_request: "The server could not process this request.",
+    service_unavailable: "The service is temporarily unavailable.",
+    invalid_credentials: "Check your credentials and try again.",
+    payload_too_large: "The upload is too large.",
+    insufficient_storage: "There isn’t enough storage space.",
+  },
+  jobKinds: {
+    enrich: "Metadata enrichment",
+    metadata_refresh: "Metadata refresh",
+    scan: "Library scan",
+    image_maintenance: "Artwork cache maintenance",
+    activity_prune: "Activity feed cleanup",
+    session_cleanup: "Expired session cleanup",
+    db_maintenance: "Database maintenance",
+    download_transcode: "Download preparation",
+    cleanup_downloads: "Download cache cleanup",
+    cleanup_hls: "HLS session cleanup",
+    cleanup_remux: "Remux cache cleanup",
+    trickplay: "Seek preview generation",
+    marker_analysis: "Intro and credits detection",
+    probe: "Technical media analysis",
+    warm_subtitles: "Subtitle pre-extraction",
+  },
+  genreNames: {
+    action: "Action", adventure: "Adventure", animation: "Animation", comedy: "Comedy",
+    crime: "Crime", documentary: "Documentary", drama: "Drama", family: "Family",
+    fantasy: "Fantasy", history: "History", horror: "Horror", music: "Music",
+    mystery: "Mystery", romance: "Romance", "science fiction": "Science Fiction",
+    "tv movie": "TV Movie", thriller: "Thriller", war: "War", western: "Western",
+    "action & adventure": "Action & Adventure", kids: "Kids", news: "News",
+    reality: "Reality", "sci-fi & fantasy": "Sci-Fi & Fantasy", soap: "Soap Opera",
+    talk: "Talk Shows", "war & politics": "War & Politics",
+  },
+  crewRoles: {
+    director: "Director", writer: "Writer", producer: "Producer",
+    "executive producer": "Executive Producer", screenplay: "Screenplay",
+    creator: "Creator", editor: "Editor", "director of photography": "Director of Photography",
+    "original music composer": "Original Music Composer",
+  },
+  releaseNotes: {
+    latest: "What's new",
+    party: "Watch together in party mode",
+    sharing: "Guest sharing with share links",
+    scheduling: "Per-library scan scheduling",
+    search: "Faster library browsing and search",
+    foundations: "Foundations",
+    downloads: "Offline downloads",
+    parental: "Parental controls & PIN",
+    enrichment: "Metadata enrichment with TMDb",
+    audio: "Fixed HLS audio dropping on some scenes",
+  },
   brand: {
     name: "Mariner",
     wordmark: "Mariner",
@@ -27,10 +128,10 @@ export const enStrings = {
     scrollLeft: "Scroll left",
     scrollRight: "Scroll right",
     activeNow: "Active now",
-    none: "—",
+    none: "–",
     notifications: "Notifications",
   },
-  /** Library-type chip labels — shared by the setup wizard and admin. */
+  /** Library-type chip labels: shared by the setup wizard and admin. */
   libraryTypes: {
     movie: "Movies",
     tv: "TV",
@@ -54,7 +155,7 @@ export const enStrings = {
     pinSubtitle: "This content is restricted on this account",
     pinSubmit: "Unlock",
     pinError: "That PIN didn't match. Try again.",
-    sessionExpired: "Your session expired — sign in again to continue.",
+    sessionExpired: "Your session expired. Sign in again to continue.",
     invalidCredentials: "Incorrect username or password.",
     registrationClosed: "This server already has an admin.",
     loading: "Loading…",
@@ -143,7 +244,7 @@ export const enStrings = {
     },
     activity: {
       title: "Your activity",
-      empty: "Nothing watched yet — your viewing summary will appear here.",
+      empty: "Nothing watched yet. Your viewing summary will appear here.",
       watched: "watched",
       completed: (count: number) => `${count} titles finished`,
       lastSixMonths: "Last six months",
@@ -316,7 +417,7 @@ export const enStrings = {
     emptyBody: "Point us at your media folders and we'll scan them in.",
     emptyAction: "Add your first library",
     emptyAskOwner: "When the server owner adds a library, your media will show up here.",
-    emptyNoItems: "Libraries are set up — run a scan to see your media here.",
+    emptyNoItems: "Libraries are set up. Run a scan to see your media here.",
     emptyNoItemsTitle: "Nothing here yet",
     emptyGoToLibraries: "Manage libraries",
     // Libraries hold items, but every home rail is empty because nothing clears
@@ -361,7 +462,7 @@ export const enStrings = {
     sortUpdated: "Recently updated",
     sortReleaseDate: "Release date",
     sortRating: "Rating",
-    sortRatingHint: "The matched source's rating (0–10) — a single provider's user score. Use Mariner score to compare across sources.",
+    sortRatingHint: "User rating from the matched provider (0–10). Use Mariner score to compare across sources.",
     sortPopularity: "Popularity",
     sortPopularityHint: "A 0–100 attention score for how widely known a title is, normalized across sources. It is not a rating.",
     sortMarinerScore: "Mariner score",
@@ -479,7 +580,7 @@ export const enStrings = {
     originalLanguage: "Original language",
     originalCountry: "Country of origin",
     studios: "Studios",
-    voteCount: (n: number) => `${n.toLocaleString()} votes`,
+    voteCount: (n: number) => `${n.toLocaleString("en")} ${n === 1 ? "vote" : "votes"}`,
     trailer: "Trailer",
     network: "Network",
     language: "Language",
@@ -506,7 +607,7 @@ export const enStrings = {
     backToShow: (title: string) => `Back to ${title}`,
     seasonsCount: (n: number) => `${n} Seasons`,
     episodesCount: (n: number) => `${n} Episodes`,
-    /** Display label for an episode with no provider name — localized here, never in the DB. */
+    /** Display label for an episode with no provider name: localized here, never in the DB. */
     episodeTitle: (episodeNumber: number) => `Episode ${episodeNumber}`,
   },
   season: {
@@ -548,7 +649,7 @@ export const enStrings = {
     roleDirector: "Directors",
     roleWriter: "Writers",
     emptyTitle: "No people yet",
-    emptyBody: "Cast and crew you've enriched — browse movies and TV shows by the people in them.",
+    emptyBody: "Browse movies and TV shows by cast and crew.",
     noMatchesTitle: "No people match",
     noMatchesBody: "Try removing a role filter.",
   },
@@ -560,15 +661,15 @@ export const enStrings = {
     results: (q: string) => `Results for “${q}”`,
     resultCount: (n: number) => (n === 1 ? "1 result" : `${n} results`),
     noResults: "No results found",
-    noResultsBody: "Try a different title — search matches metadata titles, not filenames.",
+    noResultsBody: "Try a different title. Search matches metadata titles, not filenames.",
     didYouMean: "Did you mean",
     noResultsTab: (label: string) => `No ${label} found`,
-    noResultsTabBody: "This tab has no matches — try another tab or a different search.",
+    noResultsTabBody: "This tab has no matches. Try another tab or a different search.",
     noResultsTabYet: (label: string) => `No ${label} found yet`,
-    noResultsTabYetBody: "More results are loading — keep browsing or switch tabs.",
+    noResultsTabYetBody: "More results are loading. Keep browsing or switch tabs.",
     noMediaFound: "No media found",
     noMediaFoundBody: (count: number) =>
-      `${count} ${count === 1 ? "person" : "people"} matched — check the People tab.`,
+      `${count} ${count === 1 ? "person" : "people"} matched. Check the People tab.`,
     viewPeople: "View people",
     showAllResults: "Show all results",
     filterAll: "All",
@@ -576,10 +677,10 @@ export const enStrings = {
     filterTv: "TV Shows",
     filterMusic: "Music",
     filterPeople: "People",
-    errorBody: "Search failed — try again.",
+    errorBody: "Search failed. Try again.",
   },
   error: {
-    offlineBanner: "You're offline — showing cached content.",
+    offlineBanner: "You're offline: showing cached content.",
     generic: "Something went wrong.",
     retry: "Try again",
   },
@@ -613,22 +714,22 @@ export const enStrings = {
     /** SDH / CC (hearing-impaired) track badge. */
     sdh: "SDH",
     /** Shown on a bitmap subtitle track the server can't convert to WebVTT. */
-    subtitleNotSupported: "Image subtitles — not supported yet",
+    subtitleNotSupported: "Image-based subtitles aren’t supported yet",
     streaming: (quality: string) => `Streaming ${quality}`,
     // Plain-language copy, not an apology.
-    transcodeReason: "Adaptive streaming — the server transcodes the video so it plays smoothly on any device.",
+    transcodeReason: "Adaptive streaming: the server transcodes the video so it plays smoothly on any device.",
     // Honest without exposing the mechanics (the user never chooses direct vs HLS).
-    directPlayNote: "Playing in original quality — no conversion needed.",
-    // Direct Stream repackages without re-encoding — same quality, new container.
-    remuxNote: "Playing in original quality — repackaged without re-encoding.",
+    directPlayNote: "Playing at the original quality without conversion.",
+    // Direct Stream repackages without re-encoding: same quality, new container.
+    remuxNote: "The file is repackaged without re-encoding, preserving the original quality.",
     // Playback transparency: the mode badge and its item-specific "Why?" reason.
     playbackDirect: "Direct play",
     playbackRemux: "Direct stream",
     playbackTranscode: "Transcode",
     why: "Why?",
-    reasonDirectSupported: "Your device can play this file directly — no conversion needed.",
+    reasonDirectSupported: "Your device can play this file without conversion.",
     reasonRemuxContainer:
-      "Your device can play the video and audio, but not the file's container — it's repackaged without re-encoding.",
+      "Your device supports the video and audio but not the file container. The server changes the container without re-encoding.",
     reasonHighBitDepth:
       "This title uses 10-bit video, which your device can't play reliably, so it's converted for smooth playback.",
     reasonCodecUnsupported:
@@ -642,8 +743,8 @@ export const enStrings = {
     reasonPlaybackError:
       "Direct playback failed on your device, so the server switched to a safe conversion.",
     // Seeking is disabled while a first-play remux grows; don't promise an exact time.
-    remuxPreparing: "Full quality ready in about a minute — seeking will be enabled.",
-    // Safari plays HLS natively — the browser (not the UI) picks the rendition.
+    remuxPreparing: "Full quality and seeking will be available in about a minute.",
+    // Safari plays HLS natively: the browser (not the UI) picks the rendition.
     qualityAutoManaged: "Quality is adjusted automatically by your browser.",
     subtitleSync: "Subtitle sync",
     subtitleSyncHint: (offset: string) => `Cues shifted ${offset} (use if subtitles drift)`,
@@ -676,7 +777,7 @@ export const enStrings = {
     resumeBody: "Welcome back",
     resumeFrom: (time: string) => `Resume from ${time}`,
     restart: "Restart from beginning",
-    // The pill stays for the marker's whole window — static, never auto-dismisses.
+    // The pill stays for the marker's whole window: static, never auto-dismisses.
     skipIntro: "Skip Intro",
     skipCredits: "Skip Credits",
     upNext: "Up Next",
@@ -721,10 +822,10 @@ export const enStrings = {
     addTo: "Add",
     remove: "Remove",
     deleteCollectionTitle: "Delete collection?",
-    deleteCollectionBody: "This removes the collection and its memberships — your media files are never touched.",
+    deleteCollectionBody: "This removes the collection and its memberships. Your media files are never touched.",
     deleteCollection: "Delete collection",
     deletePlaylistTitle: "Delete smart playlist?",
-    deletePlaylistBody: "The saved rules are deleted — nothing in your library changes.",
+    deletePlaylistBody: "The saved rules are deleted. Nothing in your library changes.",
     deletePlaylist: "Delete playlist",
     deleting: "Deleting…",
     noItemsTitle: "This collection is empty",
@@ -808,9 +909,9 @@ export const enStrings = {
     ruleSummary: (parts: string[]) => parts.join(" · "),
     ruleFieldSummary: (field: string, operator: string | null, value: string) =>
       operator ? `${field} ${operator} ${value}` : `${field} ${value}`,
-    ruleWatched: (watched: boolean) => (watched ? "Watched" : "Not watched"),
+    ruleWatched: (watched: boolean): string => (watched ? "Watched" : "Not watched"),
     ruleAdded: (days: number) => `Added within ${days} days`,
-    ruleConjunction: (conjunction: "and" | "or") => (conjunction === "and" ? "and" : "or"),
+    ruleConjunction: (conjunction: "and" | "or"): string => (conjunction === "and" ? "and" : "or"),
   },
   favorites: {
     title: "Favorites",
@@ -869,7 +970,7 @@ export const enStrings = {
     backToHome: "Back to home",
     itemsCount: formatItemsCount,
     overview: {
-      body: "Server overview — system status, storage, and recent activity.",
+      body: "Server overview: system status, storage, and recent activity.",
       users: "Users",
       usersBody: "Accounts, roles, parental controls",
       libraries: "Libraries",
@@ -893,7 +994,7 @@ export const enStrings = {
       editLabel: (username: string) => `Edit ${username}`,
       deleteLabel: (username: string) => `Delete ${username}`,
       deleteUserTitle: "Delete this user?",
-      deleteUserBody: "The account and its data are removed immediately — media files are never touched.",
+      deleteUserBody: "The account and its data are removed immediately. Media files are never touched.",
       deleting: "Deleting…",
       username: "Username",
       role: "Role",
@@ -919,15 +1020,15 @@ export const enStrings = {
       maxRating: "Maximum content rating",
       noLimit: "No limit",
       pin: "Parental PIN",
-      pinHint: "4–8 digits — used to lift a restriction for one session",
+      pinHint: "Use 4–8 digits to lift a restriction for one session.",
       pinPlaceholder: "••••",
       save: "Save changes",
       saving: "Saving…",
       saved: "Saved",
-      errorSaving: "Couldn't save — check the fields and try again.",
+      errorSaving: "Couldn't save. Check the fields and try again.",
       accessTitle: "Libraries this user can see",
-      /** Admins bypass library grants — shown in place of the toggle list. */
-      adminSeesAllLibraries: "Admin accounts always see every library — library access only restricts standard accounts.",
+      /** Admins bypass library grants: shown in place of the toggle list. */
+      adminSeesAllLibraries: "Admin accounts always see every library. Library access only restricts standard accounts.",
       lastActive: "Last active",
       neverActive: "Never",
       created: "Created",
@@ -961,13 +1062,13 @@ export const enStrings = {
       emptyBody: "Add a media folder to get started.",
       cardMenu: (name: string) => `Actions for ${name}`,
       deleteTitle: "Delete library?",
-      deleteBody: "This removes the library entry and its metadata only — media files are never deleted.",
+      deleteBody: "This removes the library entry and its metadata only. Media files are never deleted.",
       delete: "Delete library",
       deleting: "Deleting…",
       neverScanned: "Never scanned",
       lastScan: (relative: string) => `Last scan ${relative}`,
       scanning: "Scanning…",
-      pathNote: "Mariner scans this folder and its subfolders — files are never moved or modified.",
+      pathNote: "Mariner scans this folder and its subfolders. Files are never moved or modified.",
       detectFolders: "Detect folders",
       detectedFolders: "Suggested locations",
       detectedFoldersIn: (path: string) => `Folders under ${path}`,
@@ -986,10 +1087,10 @@ export const enStrings = {
       thumbnailsQueued: (enqueued: number, dropped: number, totalPending: number) => {
         const noun = enqueued === 1 ? "thumbnail" : "thumbnails";
         if (dropped > 0) {
-          return `Queued ${enqueued} of ${totalPending} ${noun} — ${dropped} deferred (pool busy); run again later`;
+          return `Queued ${enqueued} of ${totalPending} ${noun}. ${dropped} deferred (pool busy); run again later`;
         }
         if (enqueued < totalPending) {
-          return `Queued ${enqueued} of ${totalPending} ${noun} — run again for the rest`;
+          return `Queued ${enqueued} of ${totalPending} ${noun}. Run again for the rest`;
         }
         return `Queued ${enqueued} ${noun}`;
       },
@@ -1033,17 +1134,17 @@ export const enStrings = {
       scanToJoin: "Scan to join",
       invite: "Share my server",
       inviteHint: "Creates a 7-day link to your whole server.",
-      inviteError: "Couldn't create the invite — try again.",
+      inviteError: "Couldn't create the invite. Try again.",
       active: "Active",
       expired: "Expired",
       revoked: "Revoked",
       revoke: "Revoke",
       revokeTitle: "Revoke this share link?",
-      revokeBody: "The link stops working immediately — guests using it are signed out. The entry stays listed so you can see it was revoked.",
+      revokeBody: "The link stops working immediately. Guests using it are signed out. The entry stays listed so you can see it was revoked.",
       revokeLabel: (target: string) => `Revoke ${target}`,
       delete: "Delete",
       deleteTitle: "Delete this share link?",
-      deleteBody: "The link is removed entirely — it stops working and disappears from this list.",
+      deleteBody: "The link is removed entirely. It stops working and disappears from this list.",
       deleteLabel: (target: string) => `Delete ${target}`,
       empty: "No share links",
       emptyBody: "Create a link to share a library, a single item, or the whole server with guests.",
@@ -1163,14 +1264,14 @@ export const enStrings = {
         images: "Artwork",
         remux: "Direct Stream",
       },
-      /** Plain-language explanations per cache — tooltips for non-technical admins. */
+      /** Plain-language explanations per cache: tooltips for non-technical admins. */
       cacheHints: {
         downloads: "Files queued for offline playback (transcoded copies of requested items).",
         subtitles: "Extracted and converted subtitle tracks, cached so ffmpeg only runs once per item.",
-        hls: "Adaptive-bitrate HLS session segments — temporary files cleared when sessions expire.",
+        hls: "Adaptive-bitrate HLS session segments: temporary files cleared when sessions expire.",
         trickplay: "Seek-bar thumbnail sprite sheets generated for supported items.",
         images: "Posters, backdrops, and episode stills served locally so the UI works offline.",
-        remux: "mkv/avi files repackaged into mp4 (Direct Stream) so browsers play them without a transcode — cached per item and evicted by TTL.",
+        remux: "mkv/avi files repackaged into mp4 (Direct Stream) so browsers play them without a transcode, cached per item and evicted by TTL.",
       },
       cacheHintFallback: (name: string) => `Cached files for ${name}.`,
       dataDir: "Data directory",
@@ -1237,7 +1338,7 @@ export const enStrings = {
       thisDevice: "This device",
       revoke: "Revoke",
       revokeTitle: "Revoke this device?",
-      revokeBody: "Every session on this device is killed immediately — the next request using one is rejected.",
+      revokeBody: "Every session on this device is killed immediately. The next request using one is rejected.",
       empty: "No signed-in devices",
       signedIn: "Signed in",
       lastActive: "Last active",
@@ -1245,7 +1346,7 @@ export const enStrings = {
     },
     queue: {
       title: "Job queue",
-      body: "One-off background work — download transcodes and anything else that runs once. Queued work pauses while a live transcode is playing.",
+      body: "One-off background work: download transcodes and anything else that runs once. Queued work pauses while a live transcode is playing.",
       kind: "Job",
       owner: "Owner",
       system: "Server",
@@ -1274,7 +1375,7 @@ export const enStrings = {
         failed: "Failed",
         cancelled: "Cancelled",
         interrupted: "Interrupted",
-      } as Record<string, string>,
+      },
       waiting: "Waiting for playback",
       filterStatus: "Status",
       allStatuses: "All statuses",
@@ -1315,11 +1416,11 @@ export const enStrings = {
         succeeded: "Succeeded",
         failed: "Failed",
         cancelled: "Cancelled",
-      } as Record<string, string>,
+      },
     },
     tasks: {
       title: "Scheduled tasks",
-      body: "Background jobs the server runs on a schedule — scans, cache cleanup, and maintenance.",
+      body: "Background jobs the server runs on a schedule: scans, cache cleanup, and maintenance.",
       empty: "No scheduled tasks.",
       kind: "Task",
       scope: "Scope",
@@ -1377,14 +1478,14 @@ export const enStrings = {
       ok: "All good",
       attention: "Needs attention",
       missing: "Missing files",
-      missingBody: "Items whose file disappeared from disk — rescan after restoring them, or remove the entry.",
+      missingBody: "Items whose file disappeared from disk. Rescan after restoring them, or remove the entry.",
       needsReview: "Needs review",
-      needsReviewBody: "Items and shows that need a metadata match — review them, auto-match the queue, or apply a chosen match.",
+      needsReviewBody: "Items and shows that need a metadata match. Review them, auto-match the queue, or apply a chosen match.",
       moviesColumn: "Movies",
       tvShowsColumn: "TV shows",
       bucketNeedsReview: "Flagged for review",
       bucketFallback: "Awaiting match",
-      unmatchedCount: (count: number) => `Unmatched without artwork (${count.toLocaleString()})`,
+      unmatchedCount: (count: number) => `Unmatched without artwork (${count.toLocaleString("en")})`,
       bucketMissing: "No metadata",
       /** Extras badge on a TV-show row: standalone files not parseable into episodes. */
       extrasBadge: (n: number) => `${n} unassigned extra file${n === 1 ? "" : "s"}`,
@@ -1396,24 +1497,24 @@ export const enStrings = {
       retry: "Retry",
       fixMetadata: "Fix metadata",
       provider: "Provider",
-      providerEmpty: "No metadata providers configured — add one to server config to resolve entries manually.",
+      providerEmpty: "No metadata providers configured. Add one to server config to resolve entries manually.",
       query: "Search query",
       queryPlaceholder: "e.g. Example Title 2010",
       search: "Search provider",
       searching: "Searching…",
       searchResults: "Results",
-      noResults: "No results — try a different query or enter a provider id directly.",
+      noResults: "No results. Try a different query or enter a provider id directly.",
       providerId: "Provider ID",
       providerIdPlaceholder: "e.g. 27205 (or pick a result above)",
       apply: "Apply metadata",
       applying: "Applying…",
-      applied: "Metadata applied — the item leaves this list after refresh.",
+      applied: "Metadata applied. The item leaves this list after refresh.",
       /** Remaining-gaps report after a successful show apply. */
       remainingGaps: "Still missing after apply",
       remainingGapsCount: (count: number) =>
         `${count} episode${count === 1 ? "" : "s"} still without metadata`,
       remainingGapsPoster: "The show still has no poster.",
-      /** Provider search/apply failures — user-facing, no internals leaked. */
+      /** Provider search/apply failures: user-facing, no internals leaked. */
       searchFailed: "Couldn't reach the metadata provider",
       searchFailedBody: "The provider couldn't be contacted right now. Try again in a moment, or pick a different provider.",
       applyFailed: "Couldn't apply metadata",
@@ -1459,7 +1560,7 @@ export const enStrings = {
         failed: "Couldn't queue the enrichment job. Try again.",
       },
       queue: {
-        started: "Enrichment started — track it in Queue.",
+        started: "Enrichment started. Track it in Queue.",
         open: "Open queue",
         dismiss: "Dismiss",
       },
@@ -1514,7 +1615,7 @@ export const enStrings = {
     logLevel: "Log level",
     save: "Save changes",
     allSaved: "All changes are saved",
-    changesToApply: (n: number) => (n === 1 ? "1 change — Save to apply" : `${n} changes — Save to apply`),
+    changesToApply: (n: number) => (n === 1 ? "1 change. Save to apply" : `${n} changes. Save to apply`),
     providerGatewayPending: "Applying provider configuration...",
     searchPlaceholder: "Find a setting…",
     searchNoResults: (query: string) => `No settings match “${query}”.`,
@@ -1548,7 +1649,7 @@ export const enStrings = {
       hardwareAvailable: "Available",
       hardwareUnavailable: "Unavailable",
       sessionExpiry: "Session expiry (hours)",
-      sessionExpiryHint: "New sessions only — existing sessions keep their expiry.",
+      sessionExpiryHint: "Only new sessions are affected. Existing sessions keep their expiry.",
       logFormat: "Log format",
       logLevelHint: "Applies instantly.",
       logFormatHint: "Applies after a restart (the subscriber is rebuilt at boot).",
@@ -1596,11 +1697,11 @@ export const enStrings = {
       hlsTtl: "HLS cache lifetime (seconds)",
       hlsTtlHint: "Idle HLS session directories are cleaned up after this long. Applies after a restart.",
       hlsMaxConcurrentSessions: "Max concurrent HLS sessions",
-      hlsMaxConcurrentSessionsHint: "Transcodes that may run at once — each is a full ffmpeg ladder. One per browser tab; extra tabs queue (503) until a slot frees. Applies after a restart.",
+      hlsMaxConcurrentSessionsHint: "Maximum simultaneous transcodes. Each runs a full ffmpeg ladder. One per browser tab; extra tabs queue (503) until a slot frees. Applies after a restart.",
       hlsAudioPassthrough: "HLS audio passthrough codecs",
       hlsAudioPassthroughHint: "Source audio codecs whose bitstream the ladder copies instead of re-encoding to 128k AAC (preserves 5.1 ac3/eac3). Comma-separated. dts/truehd always stay AAC. Applies after a restart.",
       hlsOutputCodec: "HLS output video codec",
-      hlsOutputCodecHint: "h264 (the always-available default), hevc, or av1. HEVC/AV1 are hardware-only and are verified with a per-codec probe at startup — a mechanism that can't encode the selected codec falls back to the H.264 ladder. Applies after a restart.",
+      hlsOutputCodecHint: "h264 (the always-available default), hevc, or av1. HEVC/AV1 are hardware-only and are verified with a per-codec probe at startup. A mechanism that can't encode the selected codec falls back to the H.264 ladder. Applies after a restart.",
       hlsPauseGrace: "HLS pause grace (seconds)",
       hlsPauseGraceHint: "How long a paused player may stop requesting video before the conversion is paused in the background (playlists don't count). Applies after a restart.",
       hlsTeardownGrace: "HLS teardown grace (seconds)",
@@ -1646,7 +1747,7 @@ export const enStrings = {
       subtitlesSubdlApiKey: "SubDL API key",
       subtitlesSubdlApiKeyHint: "API key for SubDL. Stored on the server and never shown again. Applies after a restart.",
       subtitlesPodnapisi: "Podnapisi",
-      subtitlesPodnapisiHint: "Podnapisi is keyless. Unverified against the live service — confirm before enabling. Applies after a restart.",
+      subtitlesPodnapisiHint: "Podnapisi is keyless. Unverified against the live service. Confirm before enabling. Applies after a restart.",
       subtitlesDownloadEnabled: "Enable subtitle downloads",
       subtitlesDownloadEnabledHint: "Allow searching and downloading subtitles from the configured provider. Applies after a restart.",
       subtitlesProvider: "Provider",
@@ -1678,7 +1779,7 @@ export const enStrings = {
       oidcCard: "Single sign-on (OIDC)",
       oidcConfigured: "Configured",
       oidcNotConfigured: "Not configured",
-      oidcRestartNote: "OIDC credentials live in server config — restart to change the provider or client.",
+      oidcRestartNote: "OIDC credentials live in server config. Restart to change the provider or client.",
       oidcIssuer: "Identity provider",
       providersConfigured: "Providers with keys",
       cacheDirs: "Cache directories",
@@ -1698,7 +1799,7 @@ export const enStrings = {
       cacheRemux: "Direct Stream cache",
       bindAddressHint: "The network interface the server listens on.",
       portHint: "The TCP port the server accepts connections on.",
-      tlsHint: "Active when a certificate and key pair are configured — connections are encrypted.",
+      tlsHint: "Active when a certificate and key pair are configured. Connections are encrypted.",
       publicUrlHint: "The externally-visible base URL used to build absolute links.",
       databasePathHint: "Where the main SQLite database file lives.",
       backupsDirHint: "Where database backups are written (admin Backups page).",
@@ -1708,7 +1809,7 @@ export const enStrings = {
     // The non-technical settings view's curated copy; advanced labels live in `settings.settings`.
     simple: {
       mode: "Simple mode",
-      body: "A few everyday settings — advanced options are one toggle away.",
+      body: "A few everyday settings. Advanced options are one toggle away.",
       server: "Server",
       movies: "Movies & shows",
       playback: "Playback & hardware",
@@ -1720,7 +1821,7 @@ export const enStrings = {
       probe: "Automatically read video details from files",
       probeDesc: "Reads resolution, quality, and sound details from your files to show in the app.",
       maxSessions: "Videos that can play at the same time",
-      maxSessionsDesc: "How many videos can play on different devices at the same time — one per browser tab.",
+      maxSessionsDesc: "How many videos can play on different devices at the same time, one per browser tab.",
       hardwareEncode: "Use my graphics card for video conversion",
       hardwareEncodeDesc: "Speeds up HLS streaming and transcoding when your graphics card supports it. Applies after a restart.",
       hardwareDecode: "Use my graphics card for progress bar pictures",
@@ -1734,7 +1835,7 @@ export const enStrings = {
       downloadTtl: "Keep downloaded movies for (days)",
       downloadTtlDesc: "Downloaded copies are removed after this long. 0 keeps them forever.",
       sessionExpiry: "Keep me signed in for (days)",
-      sessionExpiryDesc: "Applies to new sign-ins only — existing sessions keep their current time.",
+      sessionExpiryDesc: "Applies to new sign-ins only. Existing sessions keep their current time.",
       activityRetention: "Keep activity history for (days)",
       activityRetentionDesc: "Older activity is removed automatically to keep the feed tidy.",
     },
@@ -1779,7 +1880,7 @@ export const enStrings = {
     sendRequest: "Send request",
     inbox: "Inbox",
     landingTitle: "You've been invited",
-    landingBody: "This server shared its library with you — no account needed.",
+    landingBody: "You can browse this shared library without an account.",
     browse: "Browse the library",
     expired: "This share link has expired",
     revoked: "This share link was revoked",
@@ -1803,12 +1904,12 @@ export const enStrings = {
   },
   downloads: {
     title: "Downloads",
-    body: "Prepared copies and original files. Queued copies prepare in the background — you can close this page.",
+    body: "Prepared copies and original files. Queued copies prepare in the background. You can close this page.",
     dialogTitle: "Download this title",
     dialogBody: "Save the file exactly as it is, or prepare a copy that plays anywhere.",
     downloadOriginal: "Original file",
     downloadCopy: "Playable copy",
-    originalNote: "Exactly as stored on the server — no conversion.",
+    originalNote: "The original file, with no conversion.",
     originalUnknown: "Source file",
     saveOriginal: "Save original file",
     copyNote: "Prepared in the background, then saved to this device.",
@@ -1818,10 +1919,10 @@ export const enStrings = {
     viewDownloads: "View downloads",
     moreOptions: "More options",
     codec: "Video format",
-    codecH264: "H.264 — plays everywhere",
-    codecOther: (label: string) => `${label} — smaller, needs a compatible player`,
+    codecH264: "H.264: plays everywhere",
+    codecOther: (label: string) => `${label}: smaller, needs a compatible player`,
     codecWarning: "This device may not play this format.",
-    hardwareNote: "GPU encoding — faster and lighter on the CPU.",
+    hardwareNote: "GPU encoding: faster and lighter on the CPU.",
     tierOption: (name: string, width: number, height: number, kbps: number) =>
       `${name} · ${width}×${height} · ${kbps} kbps`,
     subtitleTrack: "Burn in subtitles",
@@ -1846,7 +1947,7 @@ export const enStrings = {
       ready: "Ready",
       failed: "Failed",
       cancelled: "Cancelled",
-    } as Record<string, string>,
+    },
     // Leading separator: the row is a meta segment chain.
     expiresOn: (date: string) => ` · Expires ${date}`,
     noExpiry: " · No expiry",
@@ -1881,6 +1982,7 @@ export const enStrings = {
       "This stored key could not be verified. It is active provisionally and will be checked again on the next restart or key change.",
   },
   setup: {
+    phaseCompleteCount: (n: number) => `Scan complete · ${n} ${n === 1 ? "item" : "items"} found`,
     brand: "Mariner Core",
     getStarted: "Get started",
     step: (current: number, total: number) => `Step ${current} of ${total}`,
@@ -1942,10 +2044,10 @@ export const enStrings = {
     cancelScan: "Cancel scan",
     cancellingScan: "Cancelling…",
     issuesSummary: (count: number) => `${count} files couldn't be read`,
-    enrichFailuresSummary: (count: number) => `${count} items couldn't fetch posters and details — review in admin scan panel.`,
+    enrichFailuresSummary: (count: number) => `${count} items couldn't fetch posters and details. Review in admin scan panel.`,
     scanStartFailed: (message: string) => `Couldn't start the scan: ${message}`,
   },
-  /** Live scan progress labels — used by the setup wizard and admin pages. */
+  /** Live scan progress labels: used by the setup wizard and admin pages. */
   scan: {
     bgMetadata: (done: number, total: number, failed?: number, elapsed?: string) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
@@ -1972,7 +2074,7 @@ export const enStrings = {
       const failed = showsFailed && showsFailed > 0 ? ` · ${showsFailed} shows failed` : "";
       return `Metadata · ${done} episodes written${failed}${tail}`;
     },
-    /** Completed line for a show-first (TV) run — the persisted
+    /** Completed line for a show-first (TV) run: the persisted
      *  `enrichment_episodes_written` counter; the elapsed tail matches the others. */
     bgEpisodesComplete: (done: number, elapsed?: string, showsFailed?: number) => {
       const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
@@ -1982,11 +2084,11 @@ export const enStrings = {
     /** Generic "enrichment is running" line for show-only runs, where the item
      *  counters read 0 and would be misleading. */
     enriching: "Enriching metadata…",
-    /** Generic "probe is running" line until the first live codec-info tick —
+    /** Generic "probe is running" line until the first live codec-info tick:
      *  the persisted snapshot is done=0, so "0 processed" would mislead. */
     probing: "Reading codec info…",
     backgroundTooltip: "Metadata and codec info will keep loading in the background.",
-    /** Shown when a re-scan processes fewer items than the library holds —
+    /** Shown when a re-scan processes fewer items than the library holds:
      *  the rest are already enriched. */
     bgMetadataPartial: "Items that previously failed or are awaiting review are re-processed. Successfully enriched items are skipped.",
   },
@@ -2012,7 +2114,7 @@ export const enStrings = {
       improved: "Improved",
       fixed: "Fixed",
     },
-    empty: "No releases yet — check back after the first update.",
+    empty: "No releases yet. Check back after the first update.",
     loadError: "Couldn't load the roadmap.",
     retry: "Retry",
   },
@@ -2090,7 +2192,7 @@ export const enStrings = {
     back: "Back",
     done: "Got it",
     skip: "Skip tour",
-    saveError: "Couldn't save your progress — try again.",
+    saveError: "Couldn't save your progress. Try again.",
     stepOf: (current: number, total: number) => `${current} of ${total}`,
     steps: {
       welcome: {
@@ -2129,9 +2231,9 @@ export const enStrings = {
     offlineBody: "Reconnect to browse and stream. Cached content stays readable.",
     patterns: {
       title: "Error Patterns",
-      streaming: "This title can't play on this device — try a lower quality",
-      metadata: "Metadata couldn't be refreshed — will retry automatically",
-      limits: "You've hit the server's rate limit — give it a minute",
+      streaming: "This title can't play on this device. Try a lower quality",
+      metadata: "Metadata couldn't be refreshed: will retry automatically",
+      limits: "You've hit the server's rate limit. Give it a minute",
     },
     easyReading: "Easy Reading",
     language: "Interface Language",
@@ -2142,7 +2244,7 @@ export const enStrings = {
     start: "Start session",
     join: "Join",
     alreadyStartedTitle: "Already started",
-    alreadyStartedBody: "This party is playing — join at the current position?",
+    alreadyStartedBody: "This party is playing. Join at the current position?",
     cancel: "Not now",
     joinLive: "Join live",
     ready: "Ready",
@@ -2153,7 +2255,7 @@ export const enStrings = {
     watching: (n: number) => `${n} watching`,
     startedBy: (name: string) => `Started by ${name}`,
     seatsReady: (ready: number, total: number) => `${ready} of ${total} ready`,
-    everyoneReady: "Everyone's ready — press start",
+    everyoneReady: "Everyone's ready. Press start",
     waitingForReady: "Waiting for everyone to be ready",
     synced: "Synced",
     online: "Online",
@@ -2166,21 +2268,21 @@ export const enStrings = {
     backToWatching: "Back to watching",
     leave: "Leave",
     leaveConfirmTitle: "Leave the party?",
-    leaveConfirmBody: "You'll stop watching with the others — the party continues without you.",
+    leaveConfirmBody: "You'll stop watching with the others. The party continues without you.",
     leaving: "Leaving…",
     leaveParty: "Leave the watch-together session",
     leftParty: "You left the party",
     notAMember: "You're no longer in this party",
     partyEnded: "This watch-together session ended",
-    endedNote: "The watch-together session ended — start a new one from the title page.",
-    actionFailed: "Something went wrong — try again",
+    endedNote: "The watch-together session ended. Start a new one from the title page.",
+    actionFailed: "Something went wrong. Try again",
     waitingForOthers: "Waiting for someone to join",
     back: "Back",
     streamFailed: "The stream failed and the party ended",
     backToItem: "Back to the title",
     startParty: "Watch together",
     startPartyHint: "Invite the household to watch this together",
-    joinParty: (n: number) => `Join — ${n} watching`,
+    joinParty: (n: number) => `Join (${n} watching)`,
     noActiveParties: "No watch-together sessions right now",
     partyActiveLabel: "Watch together",
     lobby: "Lobby",
@@ -2193,14 +2295,14 @@ export const enStrings = {
       title: "Party chat",
       placeholder: "Say something…",
       send: "Send",
-      /** The chat-line form of a reaction — the accessible, persistent record. */
+      /** The chat-line form of a reaction: the accessible, persistent record. */
       reactedLine: (name: string, emoji: string) => `${name} reacted ${emoji}`,
-      /** Action label for the reaction strip — an affordance, not a statement. */
+      /** Action label for the reaction strip: an affordance, not a statement. */
       reactWith: (emoji: string) => `React with ${emoji}`,
       /** Incoming-message pill: sender + body (mixed direction is the caller's `dir`). */
       preview: (name: string, body: string) => `${name}: ${body}`,
-      sendFailed: "Couldn't send — try again",
-      emptyRoom: "No messages yet — react or say hi!",
+      sendFailed: "Couldn't send. Try again",
+      emptyRoom: "No messages yet. React or say hi!",
     },
   },
   subtitles: {
@@ -2219,11 +2321,11 @@ export const enStrings = {
     downloading: "Downloading…",
     preview: "Preview",
     previewing: "Loading preview…",
-    previewFailed: "Preview failed — try again.",
-    downloadFailed: "Download failed — try again.",
+    previewFailed: "Preview failed. Try again.",
+    downloadFailed: "Download failed. Try again.",
     remove: "Remove",
     removeTrack: (label: string) => `Remove ${label}`,
-    removeFailed: "Couldn't remove the subtitle — try again.",
+    removeFailed: "Couldn't remove the subtitle. Try again.",
     notSupported: "Not supported",
     sdH: "SDH",
     forced: "Forced",

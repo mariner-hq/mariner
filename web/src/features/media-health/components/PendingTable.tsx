@@ -114,8 +114,8 @@ export function PendingTable({
                     </span>
                   </TableCell>
                   <TableCell>
-                    <span className="block max-w-[26rem] truncate text-xs text-on-surface-variant" title={row.path ?? ""}>
-                      {row.path ?? "—"}
+                    <span className="block max-w-[26rem] truncate text-xs text-on-surface-variant" dir="ltr" title={row.path ?? ""}>
+                      {row.path ?? strings.common.none}
                     </span>
                   </TableCell>
                   <TableCell className="text-sm">{row.library_name}</TableCell>

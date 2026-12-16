@@ -7,7 +7,7 @@ import { Select } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
 import { AvatarPicker } from "@/features/profile/components/AvatarPicker";
 import { useCreateUser } from "@/hooks/use-admin-users";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 
 const KIND_OPTIONS = [
@@ -100,7 +100,7 @@ export function AddUserDialog({
         </div>
         {createUser.isError && (
           <p role="alert" className="text-sm text-error">
-            {isApiError(createUser.error) ? createUser.error.message : strings.admin.users.errorSaving}
+            {isApiError(createUser.error) ? apiErrorMessage(createUser.error) : strings.admin.users.errorSaving}
           </p>
         )}
         <Button

@@ -14,9 +14,9 @@ import { Info } from "lucide-react";
 import { useState } from "react";
 import { useAdminDownloads, useDeleteAdminDownload } from "@/hooks/use-admin-downloads";
 import { useSystemStorage } from "@/hooks/use-system-storage";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
-import { strings } from "@/lib/strings";
+import { localizedLabel, strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
 type AdminDownloadResponse = components["schemas"]["AdminDownloadResponse"];
@@ -91,7 +91,7 @@ export function AdminStoragePage() {
           {dataDir && (
             <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">
               <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.storageReal.dataDir}</h2>
-              <p className="mt-1 text-xs text-on-surface-variant">{dataDir.path}</p>
+              <p dir="ltr" className="mt-1 text-xs text-on-surface-variant">{dataDir.path}</p>
               <div className="mt-3 flex items-baseline justify-between">
                 <span className="text-headline-lg font-headline-lg text-on-surface">{formatBytes(dataDir.used_bytes)}</span>
                 <span className="text-label-md text-on-surface-variant">
@@ -112,13 +112,13 @@ export function AdminStoragePage() {
                     <Tooltip content={cacheHint(cache.name)} side="top">
                       <button
                         type="button"
-                        aria-label={`${cacheLabel(cache.name)} — ${cacheHint(cache.name)}`}
+                        aria-label={`${cacheLabel(cache.name)}: ${cacheHint(cache.name)}`}
                         className="shrink-0 rounded-full p-0.5 text-on-surface-variant transition-colors hover:text-accent-sea-glass"
                       >
                         <Info className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </Tooltip>
-                    <span className="block truncate text-xs text-on-surface-variant">{cache.path}</span>
+                    <span dir="ltr" className="block truncate text-xs text-on-surface-variant">{cache.path}</span>
                   </span>
                   <span className="text-numeral-data text-on-surface-variant">{formatBytes(cache.bytes)}</span>
                 </li>
@@ -191,7 +191,7 @@ export function AdminStoragePage() {
           setDeleteError(null);
           deleteDownload.mutate(deleteTarget.id, {
             onError: (err) =>
-              setDeleteError(isApiError(err) ? err.message : strings.common.unknownError),
+              setDeleteError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError),
             onSettled: () => setDeleteTarget(null),
           });
         }}
@@ -213,7 +213,7 @@ function DownloadRow({ download, onDelete, deleting }: { download: AdminDownload
       </TableCell>
       <TableCell>
         <Badge variant={DOWNLOAD_STATUS_TONE[download.status] ?? "muted"} dot>
-          {strings.downloads.statusLabels[download.status] ?? download.status}
+          {localizedLabel(strings.downloads.statusLabels, download.status)}
         </Badge>
       </TableCell>
       <TableCell>{download.username}</TableCell>

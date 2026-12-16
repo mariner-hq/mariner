@@ -38,3 +38,5 @@ an i18n architecture.
   `web/src/lib/i18n/` and are merged behind the same `strings` module boundary
   with English fallback; no external i18n framework or scattered literals were
   introduced.
+- 2026-12-16 — every shipped locale must implement the full English catalog.
+  English fallback applies to locale selection only, never to missing keys.

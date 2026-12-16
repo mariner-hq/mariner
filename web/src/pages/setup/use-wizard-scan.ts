@@ -6,7 +6,7 @@ import {
   type AggregateScanProgress,
   type ScanProgressState,
 } from "@/hooks/scan-state";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -55,7 +55,7 @@ export function useWizardScan(libraries: LibraryResponse[]): UseWizardScanResult
           onError: (error) => {
             setScanStartErrors((currentErrors) => ({
               ...currentErrors,
-              [id]: isApiError(error) ? error.message : strings.common.unknownError,
+              [id]: isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError,
             }));
           },
         });

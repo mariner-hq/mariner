@@ -53,6 +53,7 @@ export function FoldersStep({
       <div className="space-y-2">
         <div className="flex gap-2">
           <input
+            dir="ltr"
             value={folder}
             onChange={(event) => setFolder(event.target.value)}
             placeholder={strings.setup.folderPlaceholder}

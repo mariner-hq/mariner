@@ -9,7 +9,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useBackups, useCreateBackup, useDeleteBackup, useRestoreBackup } from "@/hooks/use-backups";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { formatBytes, formatDate } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -35,7 +35,7 @@ export function AdminBackupPage() {
         setRestoreTarget(null);
         setRestoreAccepted(accepted);
       },
-      onError: (err) => setMutationError(isApiError(err) ? err.message : strings.common.unknownError),
+      onError: (err) => setMutationError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError),
     });
   }
 
@@ -44,7 +44,7 @@ export function AdminBackupPage() {
     setMutationError(null);
     deleteBackup.mutate(deleteTarget.id, {
       onSuccess: () => setDeleteTarget(null),
-      onError: (err) => setMutationError(isApiError(err) ? err.message : strings.common.unknownError),
+      onError: (err) => setMutationError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError),
     });
   }
 
@@ -60,7 +60,7 @@ export function AdminBackupPage() {
           className="gap-2"
           onClick={() =>
             createBackup.mutate(undefined, {
-              onError: (err) => setMutationError(isApiError(err) ? err.message : strings.common.unknownError),
+              onError: (err) => setMutationError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError),
             })
           }
           disabled={createBackup.isPending}
@@ -119,9 +119,9 @@ export function AdminBackupPage() {
             {backups.map((backup) => (
               <TableRow key={backup.id}>
                 <TableCell className="max-w-72">
-                  <span className="block truncate font-mono text-xs text-on-surface">{backup.file_name}</span>
+                  <span dir="ltr" className="block truncate font-mono text-xs text-on-surface">{backup.file_name}</span>
                 </TableCell>
-                <TableCell>{backup.created_by ?? "—"}</TableCell>
+                <TableCell>{backup.created_by ?? strings.common.none}</TableCell>
                 <TableCell className="text-on-surface-variant">{formatDate(backup.created_at)}</TableCell>
                 <TableCell className="text-on-surface-variant">{formatBytes(backup.size_bytes)}</TableCell>
                 <TableCell className="text-end">

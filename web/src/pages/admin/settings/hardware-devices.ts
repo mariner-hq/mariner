@@ -74,7 +74,7 @@ export function hardwareDriverOptions(devices: HardwareDevice[], current: string
       : strings.settings.settings.hardwareUnavailable;
     options.push({
       value: device.id,
-      label: `${device.name} (${mechanismLabel(device.mechanism)}) — ${status}`,
+      label: `${device.name} (${mechanismLabel(device.mechanism)}) · ${status}`,
     });
   }
   if (current !== "none" && !options.some((option) => option.value === current)) {

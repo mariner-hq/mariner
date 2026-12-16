@@ -792,6 +792,18 @@ html[data-chrome="flat"] :is(.empty-harbor, .collection-sleeve, .search-palette,
   line-height: 1.5;
 }
 
+/* Arabic settings need room for connected letters and diacritics. Relative
+   sizes also follow Easy Reading's root size instead of the 12px label token. */
+.settings-card:lang(ar) :is(.text-label-md, .text-sm, .text-xs) {
+  font-size: calc(1rem * var(--theme-type-scale-factor));
+  line-height: 1.75;
+  letter-spacing: normal;
+}
+.settings-card:lang(ar) label.text-label-md {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
 .home-together[data-art] .home-together-content {
   background: linear-gradient(var(--theme-overlay-scrim), transparent 30%, var(--theme-overlay-scrim) 74%);
 }

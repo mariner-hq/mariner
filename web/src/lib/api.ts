@@ -1,4 +1,5 @@
 import createClient from "openapi-fetch";
+import { activeLocale, localizedLabel, strings } from "@/lib/strings";
 import type { paths } from "@/types/api";
 
 // Typed client generated from openapi/spec.json. Spec paths are absolute (/api/v1/...), so baseUrl
@@ -49,6 +50,18 @@ export interface ApiErrorBody {
   message: string;
 }
 
+/** Present stable error codes in the UI language. Keep the server's diagnostic
+ * intact on the error object for callers that inspect it. */
+export function apiErrorMessage(error: ApiErrorBody): string {
+  if (activeLocale === "en" && error.message) return error.message;
+  switch (error.code) {
+    case "share_token_invalid": return strings.guest.invalidLink;
+    case "share_token_expired": return strings.guest.expired;
+    case "share_token_revoked": return strings.guest.revoked;
+    default: return localizedLabel(strings.apiErrors, error.code, strings.common.unknownError);
+  }
+}
+
 /** Error with a stable machine-readable code and a real stack trace, thrown where no server error
  *  object exists; `isApiError` accepts it so every catch stays uniform. */
 export class ApiError extends Error {
@@ -83,7 +96,7 @@ export function assertOk<T>(
   if (result.data === undefined) {
     // 204 is success with intentionally no body (every DELETE) — not a client-side error.
     if (result.response?.status === 204) return undefined as T;
-    throw new ApiError("no_data", "No data in response");
+    throw new ApiError("no_data", strings.apiErrors.no_data);
   }
   return result.data;
 }

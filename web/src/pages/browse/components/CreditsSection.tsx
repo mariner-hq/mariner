@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { crewRole } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 import { CAST_COLLAPSED, CREW_COLLAPSED, CreditRow, ExpandToggle } from "./ItemDetailShared";
@@ -41,7 +42,7 @@ export function CreditsSection({ cast, crew }: { cast: CastSummary[]; crew: Crew
           <h2 className="text-headline-md font-headline-md text-on-surface">{strings.detail.crew}</h2>
           <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3">
             {visibleCrew.map((person) => (
-              <CreditRow key={`${person.person_id}-${person.job}`} person={person} role={person.job} />
+              <CreditRow key={`${person.person_id}-${person.job}`} person={person} role={crewRole(person.job)} />
             ))}
           </ul>
           <ExpandToggle

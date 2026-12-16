@@ -2,6 +2,7 @@ import { useGenres } from "@/hooks/use-genres";
 import { useLibraries } from "@/hooks/use-libraries";
 import { usePersonNames } from "@/hooks/use-people";
 import { FilterChip } from "@/components/browse/FilterPopover";
+import { genreLabel } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import {
   clauseLabel,
@@ -30,7 +31,10 @@ export function FilterChips({
   if (clauses.length === 0) return null;
 
   const lookups = {
-    genreName: (id: string) => genres.find((genre) => genre.id === id)?.name,
+    genreName: (id: string) => {
+      const match = genres.find((genre) => genre.id === id);
+      return match && genreLabel(match.name);
+    },
     libraryName: (id: string) => libraries.find((library) => library.id === id)?.name,
     personName: (id: string) => personNames.get(id),
   };

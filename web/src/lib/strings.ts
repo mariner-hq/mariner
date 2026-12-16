@@ -1,7 +1,4 @@
-/** Resolved localized strings: the rest of the app imports this singleton and
- *  never branches on the active locale. Each shipped locale overlays its
- *  translated bundle on the English source so a missing leaf falls back to
- *  English instead of rendering a blank label. */
+/** All shipped catalogs are complete; fallback happens only during locale selection. */
 
 import { enStrings, type Strings } from "@/lib/i18n/en";
 import type { LocaleBundle } from "@/lib/i18n/bundle";
@@ -28,39 +25,13 @@ const bundles: Record<LocaleCode, LocaleBundle> = {
   pt: ptStrings,
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function cloneValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(cloneValue);
-  if (isRecord(value)) {
-    const copy: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) copy[key] = cloneValue(entry);
-    return copy;
-  }
-  return value;
-}
-
-function mergeInto(base: Record<string, unknown>, override: object): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(base)) result[key] = cloneValue(value);
-  for (const [key, value] of Object.entries(override)) {
-    const current = result[key];
-    if (isRecord(current) && isRecord(value)) {
-      result[key] = mergeInto(current, value);
-    } else if (value !== undefined) {
-      result[key] = value;
-    }
-  }
-  return result;
-}
-
-/** Build the complete string table for a locale without touching module state;
- *  used by the active app and by locale tests. */
 export function stringsForLocale(locale: LocaleCode): Strings {
-  if (locale === "en") return enStrings;
-  return mergeInto(enStrings, bundles[locale]) as unknown as Strings;
+  return bundles[locale];
+}
+
+/** Server vocabularies may grow independently of the bundled UI. */
+export function localizedLabel(labels: Readonly<Record<string, string>>, key: string, fallback = key): string {
+  return Object.hasOwn(labels, key) ? labels[key] : fallback;
 }
 
 export const activeLocaleResolution: LocaleResolution = resolveBootLocale();

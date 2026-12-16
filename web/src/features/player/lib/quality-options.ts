@@ -1,7 +1,15 @@
 import type { Level } from "hls.js";
 
 import { AUTO_QUALITY_ID, type QualityOption } from "@/features/player/hooks/use-player";
-import { strings } from "@/lib/strings";
+import { activeLocale, strings } from "@/lib/strings";
+
+const bitrateFormat = new Intl.NumberFormat(activeLocale, {
+  minimumFractionDigits: 1, maximumFractionDigits: 1,
+});
+
+function mbps(value: number): string {
+  return strings.units.mbps(bitrateFormat.format(value));
+}
 
 function autoQualityOption(): QualityOption {
   return {
@@ -22,7 +30,7 @@ export function qualityOptions(levels: Level[]): QualityOption[] {
     // The id IS the hls.js level index (used to switch `currentLevel`), so it
     // must stay the original array index even when a rendition is skipped.
     if (level.height <= 0) return;
-    const bitrate = level.bitrate > 0 ? `${(level.bitrate / 1_000_000).toFixed(1)} Mbps` : "";
+    const bitrate = level.bitrate > 0 ? mbps(level.bitrate / 1_000_000) : "";
     options.push({ id: String(i), label: `${level.height}p`, bitrate });
   });
   return options;
@@ -31,9 +39,9 @@ export function qualityOptions(levels: Level[]): QualityOption[] {
 /** Bitrate labels for the fixed 1080p/720p/480p ladder. Only used before hls.js
  *  parses the master playlist — LEVELS_UPDATED replaces it with measured values. */
 const TIER_BITRATES: Record<string, string> = {
-  "1080p": "5.0 Mbps",
-  "720p": "2.8 Mbps",
-  "480p": "1.4 Mbps",
+  "1080p": mbps(5),
+  "720p": mbps(2.8),
+  "480p": mbps(1.4),
 };
 
 /** Quality options straight from the session's active tiers, so the tab has a real

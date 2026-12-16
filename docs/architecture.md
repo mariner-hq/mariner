@@ -1106,10 +1106,10 @@ Disabling the engine pins every viewer to that default. The shared
 and custom CSS. Kid navigation and rating text are profile policy.
 
 **Interface language boot & bundles:** the UI ships six locales — `en`,
-`fr`, `de`, `ar`, `es`, `pt` — under `web/src/lib/i18n/`. Each non-English bundle
-overlays translated copy on the English source; `web/src/lib/strings.ts` resolves
-the active locale once at module load, sets `<html lang dir>` (Arabic is RTL),
-and untouched specialist leaves fall back to English. `GET /api/v1/locale/boot.js`
+`fr`, `de`, `ar`, `es`, `pt` — under `web/src/lib/i18n/`. TypeScript checks each
+catalog against the complete English shape, including interpolation functions.
+`web/src/lib/strings.ts` selects the catalog once at module load and sets
+`<html lang dir>` (Arabic is RTL). `GET /api/v1/locale/boot.js`
 is a public, `no-store`, render-blocking same-origin script loaded before the SPA
 module in `web/index.html`; it exposes `serverDefault` (from the hot runtime
 setting `server.default_language`, default `"en"`, env

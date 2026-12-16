@@ -3,7 +3,7 @@ import { LogOut } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { useRevokeAllSessions } from "@/hooks/use-sessions";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 
 /** The Session card's danger zone — force-logout every other signed-in
@@ -44,7 +44,7 @@ export function EndSessionsButton() {
               setError(null);
               revokeAll.mutate(undefined, {
                 onSuccess: () => setOpen(false),
-                onError: (err) => setError(isApiError(err) ? err.message : strings.common.unknownError),
+                onError: (err) => setError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError),
               });
             }}
           >

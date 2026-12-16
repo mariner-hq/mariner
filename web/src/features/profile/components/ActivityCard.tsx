@@ -1,18 +1,18 @@
 import { WatchBarChart } from "@/components/charts/WatchBarChart";
-import { strings } from "@/lib/strings";
+import { activeLocale, strings } from "@/lib/strings";
 import { useMyStats } from "@/features/profile/hooks/use-profile";
 
-const HOURS_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+const HOURS_FORMAT = new Intl.NumberFormat(activeLocale, { maximumFractionDigits: 1 });
 
 function formatHours(seconds: number): string {
   const hours = seconds / 3600;
-  if (hours < 1) return `${Math.round(seconds / 60)}m`;
-  return `${HOURS_FORMAT.format(hours)}h`;
+  if (hours < 1) return `${Math.round(seconds / 60)}${strings.units.minute}`;
+  return `${HOURS_FORMAT.format(hours)}${strings.units.hour}`;
 }
 
 function monthLabel(month: string): string {
   const [year, index] = month.split("-").map(Number);
-  return new Date(year, index - 1, 1).toLocaleDateString(undefined, { month: "short" });
+  return new Date(year, index - 1, 1).toLocaleDateString(activeLocale, { month: "short" });
 }
 
 export function ActivityCard() {

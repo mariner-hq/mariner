@@ -40,7 +40,7 @@ import {
   type JobRun,
 } from "@/hooks/use-jobs";
 import { formatBytes, formatDuration, formatRelativeTime } from "@/lib/format";
-import { strings } from "@/lib/strings";
+import { localizedLabel, strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 25;
@@ -62,7 +62,7 @@ function statusLabel(job: JobRow): string {
   if (job.waiting_reason != null) {
     return strings.admin.queue.waiting;
   }
-  return strings.admin.queue.statusLabels[job.status] ?? strings.admin.queue.unknownStatus;
+  return localizedLabel(strings.admin.queue.statusLabels, job.status, strings.admin.queue.unknownStatus);
 }
 
 function statusVariant(
@@ -103,7 +103,7 @@ function progressPercent(job: JobRow): number | null {
 
 function ProgressCell({ job }: { job: JobRow }) {
   if (job.status !== "running") {
-    return <span className="text-label-md text-on-surface-variant">—</span>;
+    return <span className="text-label-md text-on-surface-variant">{strings.common.none}</span>;
   }
   const percent = progressPercent(job);
   const progress = job.progress;
@@ -276,7 +276,7 @@ function JobCell({ job }: { job: JobRow }) {
         <Icon className="h-4 w-4" aria-hidden="true" />
       </span>
       <div className="min-w-0">
-        <p className="truncate font-medium text-on-surface">{job.label}</p>
+        <p className="truncate font-medium text-on-surface">{localizedLabel(strings.jobKinds, job.kind, job.label)}</p>
         {subject != null ? (
           job.subject_title != null ? (
             <Link
@@ -337,7 +337,7 @@ function RunRow({ run }: { run: JobRun }) {
           }
           dot
         >
-          {strings.admin.queue.runStatusLabels[run.status] ?? run.status}
+          {localizedLabel(strings.admin.queue.runStatusLabels, run.status)}
         </Badge>
       </TableCell>
       <TableCell className="text-on-surface-variant">
@@ -447,7 +447,7 @@ export function AdminQueuePage() {
                 { value: "all", label: strings.admin.queue.allKinds },
                 ...(summary.data?.kinds ?? []).map((option) => ({
                   value: option.kind,
-                  label: option.label,
+                  label: localizedLabel(strings.jobKinds, option.kind, option.label),
                 })),
               ]}
               className="w-full"
@@ -644,7 +644,7 @@ export function AdminQueuePage() {
           if (!open) setHistoryJob(null);
         }}
         title={strings.admin.queue.historyTitle}
-        description={historyJob?.label}
+        description={historyJob ? localizedLabel(strings.jobKinds, historyJob.kind, historyJob.label) : undefined}
         className="max-w-2xl"
       >
         {runs.isLoading ? (

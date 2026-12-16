@@ -420,7 +420,7 @@ describe("ItemDetailPage", () => {
     renderItemDetailPage();
 
     expect(await screen.findByText("Science Fiction")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: strings.detail.openGenre("science fiction") })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.detail.openGenre("Science Fiction") })).toBeInTheDocument();
   });
 
   it("renders a technical details block when probe data exists", async () => {

@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/Input";
 import { Switch } from "@/components/ui/Switch";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useUpdateSetting } from "@/hooks/use-settings";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import {
   simpleDisplayValue,
@@ -19,7 +19,7 @@ import type { components } from "@/types/api";
 type SettingValueResponse = components["schemas"]["SettingValueResponse"];
 
 function errorMessage(error: unknown): string {
-  return isApiError(error) ? error.message : strings.common.unknownError;
+  return isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError;
 }
 
 export interface SimpleSettingsSectionProps {
@@ -105,7 +105,7 @@ export function SimpleSettingsSection({ title, defs, settings }: SimpleSettingsS
   }
 
   return (
-    <section aria-label={title} className="flex flex-col rounded-xl border border-outline-variant/30 bg-surface-container">
+    <section aria-label={title} className="settings-card flex flex-col rounded-xl border border-outline-variant/30 bg-surface-container">
       <header className="border-b border-outline-variant/30 px-5 py-4">
         <h2 className="text-headline-md font-headline-md text-on-surface">{title}</h2>
       </header>

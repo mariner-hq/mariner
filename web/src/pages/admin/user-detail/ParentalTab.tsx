@@ -3,7 +3,7 @@ import { Check } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { FIELD_INPUT_CLASSES as adminInputClasses, CONTENT_RATINGS } from "@/lib/constants";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { useUpdateUser } from "@/hooks/use-admin-users";
@@ -57,7 +57,7 @@ export function ParentalTab({ userId, user }: ParentalTabProps) {
       });
       setSaved(true);
     } catch (err) {
-      setSaveError(isApiError(err) ? err.message : strings.admin.users.errorSaving);
+      setSaveError(isApiError(err) ? apiErrorMessage(err) : strings.admin.users.errorSaving);
     }
   }
 

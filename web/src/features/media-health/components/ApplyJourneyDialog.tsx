@@ -195,7 +195,7 @@ export function ApplyJourneyDialog({
           <div className="rounded-lg border border-outline-variant/30 bg-surface-container p-3">
             <p className="truncate text-sm font-medium text-on-surface">{displayTitle(current)}</p>
             <p className="mt-0.5 truncate text-xs text-on-surface-variant">
-              {current.path ?? "—"} · {current.library_name}
+              <bdi dir="ltr">{current.path ?? strings.common.none}</bdi> · {current.library_name}
             </p>
           </div>
 

@@ -29,7 +29,7 @@ export function OidcPanel({ readOnly }: { readOnly: ReadOnlySettingResponse[] })
           {oidcEnabled ? strings.settings.settings.oidcConfigured : strings.settings.settings.oidcNotConfigured}
         </p>
         {oidcEnabled && issuerUrl !== "" && (
-          <p className="mt-0.5 truncate font-mono text-xs text-on-surface-variant" title={issuerUrl}>
+          <p dir="ltr" className="mt-0.5 truncate font-mono text-xs text-on-surface-variant" title={issuerUrl}>
             {strings.settings.settings.oidcIssuer}: {issuerUrl}
           </p>
         )}

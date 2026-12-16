@@ -20,7 +20,7 @@ describe("SkipMarkerPill", () => {
     useSkipMarkerMock.mockReturnValue({ visible: true, kind: "intro", onSkip });
     render(<SkipMarkerPill />);
 
-    const pill = screen.getByRole("button", { name: "Skip intro" });
+    const pill = screen.getByRole("button", { name: strings.player.skipIntro });
     expect(pill).toHaveTextContent(strings.player.skipIntro);
     expect(pill).not.toHaveTextContent("·"); // no countdown suffix — the pill persists
     fireEvent.click(pill);
@@ -30,7 +30,7 @@ describe("SkipMarkerPill", () => {
   it("renders the static credits label for the credits marker", () => {
     useSkipMarkerMock.mockReturnValue({ visible: true, kind: "credits", onSkip: vi.fn() });
     render(<SkipMarkerPill />);
-    expect(screen.getByRole("button", { name: "Skip credits" })).toHaveTextContent(
+    expect(screen.getByRole("button", { name: strings.player.skipCredits })).toHaveTextContent(
       strings.player.skipCredits,
     );
   });

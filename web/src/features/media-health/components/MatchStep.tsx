@@ -173,7 +173,7 @@ export function MatchStep({
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-medium">{candidate.title}</span>
                           <span className="block text-xs text-on-surface-variant">
-                            {candidate.year ?? "—"} · {candidateTypeLabel(candidate.media_type)}
+                            {candidate.year ?? strings.common.none} · {candidateTypeLabel(candidate.media_type)}
                           </span>
                         </span>
                         <span className="shrink-0 font-mono text-xs text-on-surface-variant">
