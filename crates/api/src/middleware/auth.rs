@@ -1,19 +1,21 @@
-//! Session-cookie authentication middleware: handlers extract [`AuthUser`], and a
-//! missing or invalid session is rejected with 401. Tokens live in the `mariner_session`
-//! cookie and are backed by revocable server-side sessions.
+//! Session authentication middleware: handlers extract [`AuthUser`], and a
+//! missing or invalid session is rejected with 401. A session token may be
+//! presented either as `Authorization: Bearer <token>` (native clients and API
+//! consumers) or in the `mariner_session` cookie (web UI); both resolve the
+//! same revocable server-side session.
 
 use async_trait::async_trait;
 use axum::extract::FromRequestParts;
-use axum::http::StatusCode;
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use mariner_core::ContentRestriction;
 use mariner_core::services::{LibraryService, ServiceError, Viewer};
 use mariner_core::{Profile, User};
 use std::convert::Infallible;
 
-/// An authenticated user, extracted from the session cookie. Handlers use
-/// this to know *who* is making the request.
+/// An authenticated user, extracted from a Bearer token or the session cookie.
+/// Handlers use this to know *who* is making the request.
 #[derive(Debug, Clone)]
 pub struct AuthUser {
     /// The authenticated user account.
@@ -87,13 +89,7 @@ impl FromRequestParts<crate::AppState> for AuthUser {
         parts: &mut Parts,
         state: &crate::AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = parts
-            .headers
-            .get("cookie")
-            .and_then(|v| v.to_str().ok())
-            .and_then(extract_session_cookie);
-
-        let Some(token) = token else {
+        let Some(token) = extract_session_token(&parts.headers) else {
             return Err(AuthRejection);
         };
 
@@ -145,6 +141,45 @@ fn record_activity(state: &crate::AppState, session: &mariner_core::services::Va
     });
 }
 
+/// Extract the session credential from the request headers.
+///
+/// A `Bearer <token>` `Authorization` header is authoritative when present: it
+/// is the sole credential for the request, so an empty or invalid bearer token
+/// never falls back to a valid cookie. With no `Authorization` header (or a
+/// non-Bearer scheme) the `mariner_session` cookie is used.
+fn extract_session_token(headers: &HeaderMap) -> Option<String> {
+    if let Some(token) = extract_bearer_token(headers) {
+        return (!token.is_empty()).then_some(token);
+    }
+    headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(extract_session_cookie)
+}
+
+/// Extract a Bearer token from the `Authorization` header.
+///
+/// `None` means no Bearer credential was attempted (header absent or another
+/// auth scheme); `Some("")` means a Bearer header was present but carried no
+/// valid token (empty, malformed, or non-UTF-8 bytes). The scheme is matched
+/// case-insensitively per RFC 9110.
+fn extract_bearer_token(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(header::AUTHORIZATION)?;
+    let Ok(value) = value.to_str() else {
+        // A non-UTF-8 Authorization header is a malformed credential attempt,
+        // not an absent header: never fall back to the session cookie.
+        return Some(String::new());
+    };
+    let trimmed = value.trim();
+    let (scheme, token) = trimmed
+        .split_once(|c: char| c.is_ascii_whitespace())
+        .unwrap_or((trimmed, ""));
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    Some(token.trim().to_owned())
+}
+
 /// Extract the value of the `mariner_session` cookie from a `Cookie` header.
 ///
 /// RFC 6265 allows quoted values (`mariner_session="<token>"`); both the
@@ -189,13 +224,7 @@ impl FromRequestParts<crate::AppState> for OptionalAuthUser {
         parts: &mut Parts,
         state: &crate::AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = parts
-            .headers
-            .get("cookie")
-            .and_then(|v| v.to_str().ok())
-            .and_then(extract_session_cookie);
-
-        let Some(token) = token else {
+        let Some(token) = extract_session_token(&parts.headers) else {
             return Ok(OptionalAuthUser {
                 user: None,
                 profile: None,
@@ -250,6 +279,94 @@ mod tests {
         assert_eq!(
             extract_session_cookie("mariner_session=\"quoted-token\"; other=val"),
             Some("quoted-token".to_owned())
+        );
+    }
+
+    fn headers_with(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.insert(
+                axum::http::HeaderName::from_bytes(name.as_bytes()).expect("valid header name"),
+                axum::http::HeaderValue::from_str(value).expect("valid header value"),
+            );
+        }
+        headers
+    }
+
+    #[test]
+    fn extract_bearer_token_accepts_case_insensitive_scheme_and_trims() {
+        let headers = headers_with(&[("authorization", "  bEaReR   abc123  ")]);
+        assert_eq!(extract_session_token(&headers), Some("abc123".to_owned()));
+    }
+
+    #[test]
+    fn extract_prefers_bearer_over_session_cookie() {
+        let headers = headers_with(&[
+            ("authorization", "Bearer bearer-token"),
+            ("cookie", "mariner_session=cookie-token"),
+        ]);
+        assert_eq!(
+            extract_session_token(&headers),
+            Some("bearer-token".to_owned())
+        );
+    }
+
+    #[test]
+    fn extract_uses_cookie_when_authorization_is_absent_or_not_bearer() {
+        let absent = headers_with(&[("cookie", "mariner_session=cookie-token")]);
+        assert_eq!(
+            extract_session_token(&absent),
+            Some("cookie-token".to_owned())
+        );
+
+        let basic = headers_with(&[
+            ("authorization", "Basic dXNlcjpwYXNz"),
+            ("cookie", "mariner_session=cookie-token"),
+        ]);
+        assert_eq!(
+            extract_session_token(&basic),
+            Some("cookie-token".to_owned())
+        );
+    }
+
+    #[test]
+    fn extract_does_not_fall_back_from_malformed_bearer_to_cookie() {
+        for value in ["Bearer", "Bearer ", "Bearer\t"] {
+            let headers = headers_with(&[
+                ("authorization", value),
+                ("cookie", "mariner_session=cookie-token"),
+            ]);
+            assert_eq!(
+                extract_session_token(&headers),
+                None,
+                "malformed '{value}' must not fall back to the cookie"
+            );
+        }
+    }
+
+    #[test]
+    fn extract_returns_none_when_no_credential_is_present() {
+        assert_eq!(extract_session_token(&HeaderMap::new()), None);
+        let other = headers_with(&[("cookie", "other=val")]);
+        assert_eq!(extract_session_token(&other), None);
+    }
+
+    #[test]
+    fn extract_does_not_fall_back_from_non_utf8_authorization_to_cookie() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            axum::http::HeaderValue::from_bytes(b"Bearer \xff")
+                .expect("opaque header bytes are accepted"),
+        );
+        headers.insert(
+            header::COOKIE,
+            axum::http::HeaderValue::from_static("mariner_session=cookie-token"),
+        );
+        assert_eq!(
+            extract_session_token(&headers),
+            None,
+            "a non-UTF-8 Authorization header must not fall back to the cookie"
         );
     }
 }

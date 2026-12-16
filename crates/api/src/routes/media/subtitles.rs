@@ -131,7 +131,7 @@ pub async fn serve_subtitle(
         // Stable per (item, track), so a day-long cache avoids re-fetching on
         // every player load. `private`: the response is auth- and restriction-gated.
         .header(header::CACHE_CONTROL, "private, max-age=86400")
-        .header(header::VARY, "Cookie")
+        .header(header::VARY, "Cookie, Authorization")
         .body(Body::from(bytes))
         .map_err(|e| ApiError::Internal(format!("failed to build subtitle response: {e}")))
 }

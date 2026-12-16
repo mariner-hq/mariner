@@ -73,7 +73,8 @@ pub struct GuestItemsQuery {
         (status = 404, description = "The shared library/item no longer exists"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn get_share_scope(
     State(state): State<crate::AppState>,
@@ -142,7 +143,8 @@ pub(crate) async fn get_share_scope(
         (status = 422, description = "Missing library_id for a server token"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn get_share_library_items(
     State(state): State<crate::AppState>,
@@ -237,7 +239,8 @@ pub(crate) async fn get_share_library_items(
         (status = 404, description = "Item not found"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn get_share_item(
     State(state): State<crate::AppState>,
@@ -282,7 +285,8 @@ pub(crate) async fn get_share_item(
         (status = 404, description = "Item not found"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 // Axum extractor parameters — a params struct would need manual
 // `FromRequestParts` plumbing for no caller benefit (acknowledges the
@@ -354,7 +358,8 @@ pub(crate) async fn guest_stream(
         (status = 404, description = "Item not found"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn get_guest_technical_info(
     State(state): State<crate::AppState>,
@@ -395,7 +400,8 @@ pub(crate) async fn get_guest_technical_info(
         (status = 429, description = "Per-token rate limit exceeded"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn guest_hls_session(
     State(state): State<crate::AppState>,
@@ -501,7 +507,8 @@ pub(crate) async fn guest_hls_session(
         (status = 404, description = "Session not found or not owned by the token"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn guest_end_hls_session(
     State(state): State<crate::AppState>,
@@ -541,7 +548,8 @@ pub(crate) async fn guest_end_hls_session(
         (status = 404, description = "File not found (session may have expired)"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn guest_serve_hls_file(
     State(state): State<crate::AppState>,
@@ -576,7 +584,8 @@ pub(crate) async fn guest_serve_hls_file(
         (status = 404, description = "Show not found"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn get_guest_show(
     State(state): State<crate::AppState>,
@@ -608,7 +617,8 @@ pub(crate) async fn get_guest_show(
         (status = 404, description = "Season not found"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn get_guest_season_items(
     State(state): State<crate::AppState>,
@@ -649,7 +659,8 @@ pub(crate) async fn get_guest_season_items(
         (status = 404, description = "No artwork"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn get_guest_item_image(
     State(state): State<crate::AppState>,
@@ -687,7 +698,8 @@ pub(crate) async fn get_guest_item_image(
         (status = 404, description = "No artwork"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn get_guest_show_image(
     State(state): State<crate::AppState>,
@@ -727,7 +739,8 @@ pub(crate) async fn get_guest_show_image(
         (status = 404, description = "No artwork"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn get_guest_season_image(
     State(state): State<crate::AppState>,
@@ -767,7 +780,8 @@ pub(crate) async fn get_guest_season_image(
         (status = 404, description = "Item not found"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn get_guest_subtitles(
     State(state): State<crate::AppState>,
@@ -807,7 +821,8 @@ pub(crate) async fn get_guest_subtitles(
         (status = 422, description = "Track format is not convertible to WebVTT"),
         (status = 500, description = "Internal server error"),
     ),
-    tag = "share"
+    tag = "share",
+    security(())
 )]
 pub(crate) async fn get_guest_subtitle_track(
     State(state): State<crate::AppState>,

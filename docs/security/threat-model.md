@@ -33,7 +33,7 @@ untrusted input).
 
 | Boundary | Untrusted side | Controls |
 |---|---|---|
-| Browser ↔ API | Web SPA, cookies, headers, bodies | Session cookie (`HttpOnly`, `Secure`, `SameSite=Lax`), CSRF posture, CSP, auth rate limits, bounded bodies, output encoding. |
+| Browser/API client ↔ API | Web SPA, native clients, cookies, Bearer tokens, headers, bodies | Session cookie (`HttpOnly`, `Secure`, `SameSite=Lax`) or `Authorization: Bearer` session token (same server-side expiry/revocation rules), CSRF posture, CSP, auth rate limits, bounded bodies, output encoding. |
 | LAN client ↔ API | Direct-play/HLS clients, Jellyfin-compat clients (future) | Same authn/authz; grants + parental ceiling on every content route; range/streaming bounds. |
 | Guest token ↔ API | Anyone holding a share URL | Scoped, expiring, revocable token; token-bound HLS; no account/playback mutation; revocation checked at serve time. |
 | API ↔ metadata/subtitle providers | Provider responses, redirects, images, archives | One SSRF boundary (`net_safety`), untrusted HTTP client (no proxy, no redirects), size caps, content-type checks, timeouts. |
@@ -62,7 +62,9 @@ untrusted input).
 
 ## Controls (current and planned)
 
-- **AuthN/AuthZ:** server-side session validation; grants + parental ceiling on every content
+- **AuthN/AuthZ:** server-side session validation for cookie and `Authorization: Bearer`
+  credentials (Bearer wins when both are present and never falls back to the cookie);
+  grants + parental ceiling on every content
   route; missing/foreign/over-ceiling collapse to 404 (ADR-061/071/074/085). Guest scopes and
   revocation. Admin gate on admin mutations.
 - **SSRF:** one validated boundary for outbound fetches; no proxy, no redirects, private/CGNAT/
