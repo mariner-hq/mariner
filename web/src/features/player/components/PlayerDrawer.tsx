@@ -33,7 +33,7 @@ export const PlayerDrawer = memo(function PlayerDrawer({
       role="dialog"
       aria-label={title}
       tabIndex={-1}
-      className="pointer-events-auto fixed inset-y-0 right-0 z-40 flex w-80 max-w-full flex-col border-l border-outline-variant bg-surface-container-high shadow-2xl focus:outline-none"
+      className="pointer-events-auto fixed inset-y-0 end-0 z-40 flex w-80 max-w-full flex-col border-s border-outline-variant bg-surface-container-high shadow-2xl focus:outline-none"
     >
       <div className="flex items-center justify-between border-b border-outline-variant/40 px-4 py-3">
         <h2 className="text-headline-md font-headline-md text-on-surface">{title}</h2>

@@ -248,8 +248,8 @@ export function GuestPlayer() {
           inert={!showChrome}
           className={
             showChrome
-              ? "absolute bottom-0 left-0 z-20 w-full p-gutter-desktop opacity-100 transition-opacity duration-300"
-              : "pointer-events-none absolute bottom-0 left-0 z-20 w-full p-gutter-desktop opacity-0 transition-opacity duration-300"
+              ? "absolute inset-x-0 bottom-0 z-20 w-full p-gutter-desktop opacity-100 transition-opacity duration-300"
+              : "pointer-events-none absolute inset-x-0 bottom-0 z-20 w-full p-gutter-desktop opacity-0 transition-opacity duration-300"
           }
           onPointerMove={chrome.poke}
         >

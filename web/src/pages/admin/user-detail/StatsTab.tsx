@@ -4,7 +4,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { WatchBarChart } from "@/components/charts/WatchBarChart";
 import { useUserStats } from "@/hooks/use-user-stats";
-import { strings } from "@/lib/strings";
+import { activeLocale, strings } from "@/lib/strings";
 
 export interface StatsTabProps {
   userId: string;
@@ -12,10 +12,10 @@ export interface StatsTabProps {
 
 /** Short month label from a "YYYY-MM" key ("2026-07" → "Jul"); unparsable
  *  server values fall back to the raw key. */
-function monthLabel(month: string, locale = "en"): string {
+function monthLabel(month: string): string {
   const [year, monthIndex] = month.split("-").map(Number);
   if (!year || !monthIndex || monthIndex < 1 || monthIndex > 12) return month;
-  return new Intl.DateTimeFormat(locale, { month: "short" }).format(new Date(year, monthIndex - 1, 1));
+  return new Intl.DateTimeFormat(activeLocale, { month: "short" }).format(new Date(year, monthIndex - 1, 1));
 }
 
 export function StatsTab({ userId }: StatsTabProps) {

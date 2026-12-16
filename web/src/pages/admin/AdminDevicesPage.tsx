@@ -9,7 +9,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useAdminDevices, useAdminRevokeDevice } from "@/features/profile/hooks/use-devices";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { formatRelativeTime, isActiveNow } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -133,7 +133,7 @@ export function AdminDevicesPage() {
               revokeDevice.mutate(revokeTarget.id, {
                 onSuccess: () => setRevokeTarget(null),
                 onError: (err) =>
-                  setRevokeError(isApiError(err) ? err.message : strings.common.unknownError),
+                  setRevokeError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError),
               });
             }}
           >

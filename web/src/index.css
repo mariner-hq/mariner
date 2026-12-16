@@ -207,15 +207,15 @@
   max-width: 80%;
 }
 
-/* Player stage right-edge transition (settings drawer "push"). */
-@utility transition-right {
-  transition-property: right;
+/* Player stage end-edge transition (settings drawer "push"). */
+@utility transition-inline-end {
+  transition-property: inset-inline-end;
 }
 
 /* Rail-dock chrome animation: the header offset (`left`) and the content
    column (`padding`) follow the rail width, so collapsing the dock keeps the
    three surfaces in sync. */
-@utility transition-left {
+@utility transition-inline-start {
   transition-property: inset-inline-start;
 }
 
@@ -790,6 +790,18 @@ html[data-chrome="flat"] :is(.empty-harbor, .collection-sleeve, .search-palette,
 :lang(ar) :is(h1, h2, h3, button, a, label, th) {
   letter-spacing: normal;
   line-height: 1.5;
+}
+
+/* Arabic settings need room for connected letters and diacritics. Relative
+   sizes also follow Easy Reading's root size instead of the 12px label token. */
+.settings-card:lang(ar) :is(.text-label-md, .text-sm, .text-xs) {
+  font-size: calc(1rem * var(--theme-type-scale-factor));
+  line-height: 1.75;
+  letter-spacing: normal;
+}
+.settings-card:lang(ar) label.text-label-md {
+  color: var(--color-on-surface);
+  font-weight: 600;
 }
 
 .home-together[data-art] .home-together-content {

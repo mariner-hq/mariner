@@ -4,6 +4,7 @@ import { strings } from "@/lib/strings";
  *  crates/core/config.rs); unknown keys fall back to the dotted key itself. */
 export const SETTING_LABELS: Record<string, string> = {
   "server.name": strings.settings.serverName,
+  "server.default_language": strings.settings.settings.defaultLanguage,
   "oidc.auto_provision": strings.settings.settings.autoProvision,
   "auth.session_expiry_hours": strings.settings.settings.sessionExpiry,
   "log_level": strings.settings.logLevel,
@@ -76,6 +77,7 @@ export function settingLabel(key: string): string {
 
 /** Per-key hint copy — only registry keys with one appear here. */
 export const SETTING_HINTS: Record<string, string> = {
+  "server.default_language": strings.settings.settings.defaultLanguageHint,
   "oidc.auto_provision": strings.settings.settings.autoProvisionHint,
   "auth.session_expiry_hours": strings.settings.settings.sessionExpiryHint,
   "log_level": strings.settings.settings.logLevelHint,

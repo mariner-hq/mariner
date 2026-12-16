@@ -35,7 +35,7 @@ const enginePutMock = mocks("theme.admin.themes.engine.put");
 
 const BUILTIN: ThemeSummaryResponse = {
   id: "mariner-dark",
-  name: "Mariner Dark",
+  name: "Server-provided dark theme name",
   description: "The default dark-first appearance.",
   source: "builtin",
   active: true,
@@ -124,9 +124,11 @@ describe("AdminAppearancePage", () => {
       await screen.findByRole("heading", { name: strings.admin.appearance.title }),
     ).toBeInTheDocument();
     expect(
-      (await screen.findAllByText("Mariner Dark")).length,
-    ).toBeGreaterThan(0);
+      (await screen.findAllByText(strings.builtinThemes["mariner-dark"].name)).length,
+    ).toBeGreaterThan(1);
+    expect(screen.getByText(strings.builtinThemes["mariner-dark"].description)).toBeInTheDocument();
     expect(screen.getByText("Custom")).toBeInTheDocument();
+    expect(screen.getByText("A custom package.")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.appearance.builtin)).toBeInTheDocument();
     expect(screen.getByText(strings.admin.appearance.upload)).toBeInTheDocument();
     expect(screen.getByText(strings.admin.appearance.active)).toBeInTheDocument();

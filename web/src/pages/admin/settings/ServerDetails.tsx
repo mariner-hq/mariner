@@ -87,7 +87,7 @@ function ReadOnlyRow({ label, hint, value }: { label: string; hint?: string; val
           </Tooltip>
         )}
       </span>
-      <span className="min-w-0 truncate font-mono text-xs text-on-surface-variant">{value}</span>
+      <span dir="ltr" className="min-w-0 truncate font-mono text-xs text-on-surface-variant">{value}</span>
     </div>
   );
 }

@@ -49,7 +49,7 @@ export function GuestLibraryGrid({
     <div className="flex flex-col gap-6">
       <div className="relative max-w-sm">
         <Search
-          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-on-surface-variant"
+          className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-on-surface-variant"
           aria-hidden="true"
         />
         <Input
@@ -58,7 +58,7 @@ export function GuestLibraryGrid({
           onChange={(event) => setQuery(event.target.value)}
           placeholder={strings.guest.searchPlaceholder}
           aria-label={strings.guest.searchPlaceholder}
-          className="pl-9"
+          className="ps-9"
         />
       </div>
 

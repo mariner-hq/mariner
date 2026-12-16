@@ -79,7 +79,7 @@ function SubtitleTrackRow({
         disabled={!track.selectable}
         aria-pressed={selected}
         className={cn(
-          "flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition-colors",
+          "flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-start text-sm transition-colors",
           selected ? "bg-secondary-container text-on-secondary-container" : "text-on-surface hover:bg-surface-container",
           !track.selectable && "cursor-not-allowed opacity-50 hover:bg-transparent",
         )}
@@ -128,10 +128,10 @@ function SubtitleGroup({
           aria-expanded={open}
           aria-controls={listId}
           onClick={onToggle}
-          className="flex flex-1 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-on-surface-variant transition-colors hover:bg-surface-container"
+          className="flex flex-1 items-center gap-2 rounded-lg px-3 py-2 text-start text-xs font-semibold uppercase tracking-wider text-on-surface-variant transition-colors hover:bg-surface-container"
         >
           <ChevronDown
-            className={cn("h-4 w-4 shrink-0 transition-transform", !open && "-rotate-90")}
+            className={cn("h-4 w-4 shrink-0 transition-transform", !open && "-rotate-90 rtl:rotate-90")}
             aria-hidden="true"
           />
           <span>{title}</span>
@@ -211,7 +211,7 @@ export function SettingsSubtitlesSection({
             onClick={() => onSubtitleChange(null)}
             aria-pressed={activeSubtitle === null}
             className={cn(
-              "flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm transition-colors",
+              "flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-start text-sm transition-colors",
               activeSubtitle === null ? "bg-secondary-container text-on-secondary-container" : "text-on-surface hover:bg-surface-container",
             )}
           >
@@ -285,7 +285,7 @@ export function SettingsSubtitlesSection({
                 aria-label={strings.player.subtitleSyncReset}
                 onClick={() => onSubtitleOffsetChange(0)}
                 disabled={subtitleOffset === 0}
-                className="ml-1 rounded-lg px-2 py-1 text-xs text-on-surface-variant transition-colors hover:bg-surface-variant/50 disabled:opacity-40"
+                className="ms-1 rounded-lg px-2 py-1 text-xs text-on-surface-variant transition-colors hover:bg-surface-variant/50 disabled:opacity-40"
               >
                 {strings.player.subtitleSyncReset}
               </button>

@@ -3,7 +3,8 @@ import type { LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import type { SelectOption } from "@/components/ui/Select";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
+import { SUPPORTED_LOCALES } from "@/lib/i18n/locales";
 import { strings } from "@/lib/strings";
 import { useResetSetting, useUpdateSetting } from "@/hooks/use-settings";
 import { useProviderKeyValidation } from "@/features/providers/hooks/use-provider-key-validation";
@@ -33,6 +34,12 @@ const HLS_OUTPUT_CODEC_OPTIONS: readonly SelectOption[] = [
   { value: "av1", label: "av1" },
 ];
 
+/** Interface-language server default: only the locales the UI ships. */
+const DEFAULT_LANGUAGE_OPTIONS: readonly SelectOption[] = SUPPORTED_LOCALES.map((meta) => ({
+  value: meta.code,
+  label: meta.nativeName,
+}));
+
 /** Dependent fields hidden until their parent toggle is on. */
 const REVEAL_TOGGLE: Record<string, string | undefined> = {
   "providers.tmdb.key": "providers.tmdb.enabled",
@@ -50,7 +57,7 @@ const PARENT_TO_CHILD: Record<string, string | undefined> = Object.entries(REVEA
 );
 
 function errorMessage(error: unknown): string {
-  return isApiError(error) ? error.message : strings.common.unknownError;
+  return isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError;
 }
 
 export interface SettingsCardProps {
@@ -189,7 +196,9 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
       ? hardwareDriverOptions(hardwareDevices ?? [], valueString(current))
       : key === "hls.output_video_codec"
         ? HLS_OUTPUT_CODEC_OPTIONS
-        : undefined;
+        : key === "server.default_language"
+          ? DEFAULT_LANGUAGE_OPTIONS
+          : undefined;
     const provider = keyedProviderForSettingKey(key);
     const providerTest =
       provider === null
@@ -220,7 +229,7 @@ export function SettingsCard({ title, icon: Icon, settings, hardwareDevices, sta
   }
 
   return (
-    <section aria-label={title} className="flex flex-col rounded-xl border border-outline-variant/30 bg-surface-container">
+    <section aria-label={title} className="settings-card flex flex-col rounded-xl border border-outline-variant/30 bg-surface-container">
       <header className="flex items-center gap-3 border-b chrome-border px-6 py-5">
         <Icon className="size-10 shrink-0 rounded-xl bg-accent-sea-glass/10 p-2.5 text-accent-sea-glass" aria-hidden="true" />
         <h2 className="text-headline-md font-headline-md text-on-surface">{title}</h2>

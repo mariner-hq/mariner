@@ -1,6 +1,7 @@
 /** Typed dummy data; shapes come from the generated OpenAPI types so a later API swap stays mechanical. */
 import type { components } from "@/types/api";
 import { ART_BASE_URL } from "@/lib/constants";
+import { strings } from "@/lib/strings";
 import type { RoadmapRelease } from "@/lib/roadmap";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
@@ -72,7 +73,7 @@ export const mockItems: ItemResponse[] = [
     runtime: 104,
     content_rating: "PG",
     overview:
-      "A mathematician obsessed with perfect shapes discovers a glowing geometry beneath the harbor — and it is growing.",
+      "A mathematician obsessed with perfect shapes discovers a glowing geometry beneath the harbor, and it is growing.",
     poster_url: poster("submerged"),
     genres: [{ id: "g-sci-fi", name: "Science Fiction" }, { id: "g-mystery", name: "Mystery" }],
     cast: [
@@ -154,7 +155,7 @@ export const mockItems: ItemResponse[] = [
     runtime: 122,
     content_rating: "PG",
     overview:
-      "After her father's disappearance, a keeper's daughter must keep the light — and the secret it guards — burning through one long winter.",
+      "After her father's disappearance, a keeper's daughter must keep the light, and the secret it guards, burning through one long winter.",
     poster_url: poster("lighthouse"),
     genres: [{ id: "g-drama", name: "Drama" }, { id: "g-mystery", name: "Mystery" }],
     cast: [{ id: "c10", person_id: "p17", name: "Céleste Moreau", character_name: "Marguerite", billing_order: 0 }],
@@ -178,7 +179,7 @@ export const mockItems: ItemResponse[] = [
   }),
   item({
     id: "item-example_title-s3e1",
-    title: "Example Title — Season 3, Episode 1",
+    title: "Example Title: Season 3, Episode 1",
     library_id: "lib-tv",
     season_id: "s3",
     episode_number: 1,
@@ -194,7 +195,7 @@ export const mockItems: ItemResponse[] = [
   }),
   item({
     id: "item-example_title-s3e2",
-    title: "Example Title — Season 3, Episode 2",
+    title: "Example Title: Season 3, Episode 2",
     library_id: "lib-tv",
     season_id: "s3",
     episode_number: 2,
@@ -210,7 +211,7 @@ export const mockItems: ItemResponse[] = [
   }),
   item({
     id: "item-example_title-s1e1",
-    title: "Example Title — Episode 1",
+    title: "Example Title: Episode 1",
     library_id: "lib-tv",
     season_id: "s1",
     episode_number: 1,
@@ -226,14 +227,14 @@ export const mockItems: ItemResponse[] = [
   }),
   item({
     id: "item-example_title-s1e2",
-    title: "Example Title — Episode 2",
+    title: "Example Title: Episode 2",
     library_id: "lib-tv",
     season_id: "s1",
     episode_number: 2,
     year: 2024,
     runtime: 47,
     content_rating: "TV-MA",
-    overview: "The tide brings in the first body — and the first witness who won't talk.",
+    overview: "The tide brings in the first body and the first witness who won't talk.",
     poster_url: poster("example_title-s1e2"),
     genres: [{ id: "g-noir", name: "Neo-noir" }],
     cast: [],
@@ -313,24 +314,24 @@ export const mockDetectedFolders: DetectedFolder[] = [
 export const mockRoadmapReleases: RoadmapRelease[] = [
   {
     version: "0.9",
-    title: "What's new",
+    title: strings.releaseNotes.latest,
     releasedAt: 1788220800,
     changes: [
-      { id: "0.9-party-mode", text: "Watch together — party mode", kind: "added" },
-      { id: "0.9-guest-sharing", text: "Guest sharing with share links", kind: "added" },
-      { id: "0.9-scan-scheduling", text: "Per-library scan scheduling", kind: "added" },
-      { id: "0.9-browse-search", text: "Faster library browsing and search", kind: "improved" },
+      { id: "0.9-party-mode", text: strings.releaseNotes.party, kind: "added" },
+      { id: "0.9-guest-sharing", text: strings.releaseNotes.sharing, kind: "added" },
+      { id: "0.9-scan-scheduling", text: strings.releaseNotes.scheduling, kind: "added" },
+      { id: "0.9-browse-search", text: strings.releaseNotes.search, kind: "improved" },
     ],
   },
   {
     version: "0.8",
-    title: "Foundations",
+    title: strings.releaseNotes.foundations,
     releasedAt: 1784073600,
     changes: [
-      { id: "0.8-offline-downloads", text: "Offline downloads", kind: "added" },
-      { id: "0.8-parental-controls", text: "Parental controls & PIN", kind: "added" },
-      { id: "0.8-tmdb-enrichment", text: "Metadata enrichment with TMDb", kind: "added" },
-      { id: "0.8-hls-audio-fix", text: "Fixed HLS audio dropping on some scenes", kind: "fixed" },
+      { id: "0.8-offline-downloads", text: strings.releaseNotes.downloads, kind: "added" },
+      { id: "0.8-parental-controls", text: strings.releaseNotes.parental, kind: "added" },
+      { id: "0.8-tmdb-enrichment", text: strings.releaseNotes.enrichment, kind: "added" },
+      { id: "0.8-hls-audio-fix", text: strings.releaseNotes.audio, kind: "fixed" },
     ],
   },
 ];

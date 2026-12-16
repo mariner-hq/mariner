@@ -7,7 +7,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Button } from "@/components/ui/Button";
 import { useGenres } from "@/hooks/use-genres";
-import { titleCase } from "@/lib/format";
+import { genreLabel } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
 /** All genres the library knows, each with its item count and a representative
@@ -61,7 +61,7 @@ export function GenresListPage() {
           <button
             key={genre.id}
             type="button"
-            aria-label={titleCase(genre.name)}
+            aria-label={genreLabel(genre.name)}
             onClick={() => void navigate({ to: "/genre/$id", params: { id: genre.id }, search: DEFAULT_BROWSE_SEARCH })}
             className="group relative aspect-video overflow-hidden rounded-xl border border-outline-variant/20 bg-surface-container text-start transition-all motion-allowed:hover:-translate-y-0.5 hover:border-outline-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
@@ -77,7 +77,7 @@ export function GenresListPage() {
             />
             <span className="relative flex h-full flex-col justify-end p-4 md:p-6">
               <span className="text-xl font-bold leading-tight tracking-tight text-on-media transition-colors group-hover:text-on-media-accent md:text-2xl">
-                {titleCase(genre.name)}
+                {genreLabel(genre.name)}
               </span>
               <span className="mt-1 text-label-md text-on-media/70">
                 {strings.genresList.itemCount(genre.item_count)}

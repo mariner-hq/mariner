@@ -22,7 +22,7 @@ import {
   ThemeError,
   type ThemePackage,
 } from "@/features/theming/lib/schema";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { reloadDocument } from "@/lib/navigation";
 import { strings } from "@/lib/strings";
 import contract from "@/features/theming/lib/theme-contract";
@@ -112,7 +112,7 @@ export function AdminAppearancePage() {
         },
         onError: (error) => {
           setImportError(
-            isApiError(error) ? error.message : strings.common.unknownError,
+            isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError,
           );
         },
       },
@@ -125,7 +125,7 @@ export function AdminAppearancePage() {
       onSuccess: () => reloadDocument(),
       onError: (error) => {
         setMutationError(
-          isApiError(error) ? error.message : strings.common.unknownError,
+          isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError,
         );
       },
     });
@@ -138,7 +138,7 @@ export function AdminAppearancePage() {
       onSuccess: () => setDeleteTarget(null),
       onError: (error) => {
         setMutationError(
-          isApiError(error) ? error.message : strings.common.unknownError,
+          isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError,
         );
       },
     });

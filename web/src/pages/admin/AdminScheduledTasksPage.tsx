@@ -11,9 +11,9 @@ import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Select } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
-import { strings } from "@/lib/strings";
+import { localizedLabel, strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 import { useLibraries } from "@/hooks/use-libraries";
 import {
@@ -44,7 +44,7 @@ function describeSchedule(spec: ScheduleSpec): string {
       return strings.admin.tasks.dailyAt(`${pad(spec.hour)}:${pad(spec.minute)}`);
     case "weekly":
       return strings.admin.tasks.weeklyAt(
-        strings.admin.tasks.weekdays[spec.weekday] ?? "—",
+        strings.admin.tasks.weekdays[spec.weekday] ?? strings.common.none,
         `${pad(spec.hour)}:${pad(spec.minute)}`,
       );
   }
@@ -318,7 +318,7 @@ export function AdminScheduledTasksPage() {
           </div>
           {(actionError || kindsError) && (
             <p role="alert" className="text-sm text-error">
-              {isApiError(actionError) ? actionError.message : strings.admin.tasks.error}
+              {isApiError(actionError) ? apiErrorMessage(actionError) : strings.admin.tasks.error}
             </p>
           )}
           {tasks.length === 0 ? (
@@ -340,7 +340,7 @@ export function AdminScheduledTasksPage() {
                 {tasks.map((task) => (
                   <TableRow key={task.id}>
                     <TableCell className="font-medium">
-                      {kinds.find((kind) => kind.kind === task.kind)?.label ?? task.kind}
+                      {localizedLabel(strings.jobKinds, task.kind, kinds.find((kind) => kind.kind === task.kind)?.label ?? task.kind)}
                     </TableCell>
                     <TableCell className="text-on-surface-variant">
                       {task.subject
@@ -372,14 +372,14 @@ export function AdminScheduledTasksPage() {
                                 : "muted"
                           }
                         >
-                          {task.last_status}
+                          {localizedLabel(strings.admin.queue.runStatusLabels, task.last_status)}
                         </Badge>
                       ) : (
-                        <span className="text-on-surface-variant">—</span>
+                        <span className="text-on-surface-variant">{strings.common.none}</span>
                       )}
                     </TableCell>
                     <TableCell className="text-on-surface-variant">
-                      {task.next_run_at ? formatRelativeTime(task.next_run_at) : "—"}
+                      {task.next_run_at ? formatRelativeTime(task.next_run_at) : strings.common.none}
                     </TableCell>
                     <TableCell>
                       <Switch
@@ -445,7 +445,7 @@ export function AdminScheduledTasksPage() {
                 );
                 setCreateSchedule(kind?.default_spec ?? { kind: "interval", seconds: 3600 });
               }}
-              options={availableKinds.map((kind) => ({ value: kind.kind, label: kind.label }))}
+              options={availableKinds.map((kind) => ({ value: kind.kind, label: localizedLabel(strings.jobKinds, kind.kind, kind.label) }))}
               className="w-full"
             />
           </Field>
@@ -477,7 +477,7 @@ export function AdminScheduledTasksPage() {
           </div>
           {create.error && (
             <p role="alert" className="text-sm text-error">
-              {isApiError(create.error) ? create.error.message : strings.admin.tasks.error}
+              {isApiError(create.error) ? apiErrorMessage(create.error) : strings.admin.tasks.error}
             </p>
           )}
           <div className="flex justify-end gap-2">
@@ -588,7 +588,7 @@ function RunHistory({ taskId }: { taskId: string | null }) {
                             : "muted"
                       }
                     >
-                      {entry.status}
+                      {localizedLabel(strings.admin.queue.runStatusLabels, entry.status)}
                     </Badge>
             <span className="text-xs text-on-surface-variant">
               {formatRelativeTime(entry.started_at)}

@@ -41,7 +41,7 @@ export function ScanStep({
   const itemsFound = state.itemsAdded ?? state.filesFound ?? 0;
 
   const phaseLine = complete
-    ? `${strings.setup.phaseComplete} · ${itemsFound} items found`
+    ? strings.setup.phaseCompleteCount(itemsFound)
     : walking
       ? strings.setup.phaseFinding(state.filesFound ?? 0)
       : strings.setup.phasePreparing;

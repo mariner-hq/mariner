@@ -5,7 +5,7 @@ import type {
   KeyedProvider,
   ProviderValidationState,
 } from "@/features/providers/lib/provider-validation";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 
 export interface UseWizardProvidersResult {
@@ -25,7 +25,7 @@ export interface UseWizardProvidersResult {
 }
 
 function errorMessage(error: unknown): string {
-  return isApiError(error) ? error.message : strings.common.unknownError;
+  return isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError;
 }
 
 /** Providers step state: draft keys, live checks, the TVmaze opt-in toggle,

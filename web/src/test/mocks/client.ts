@@ -326,6 +326,9 @@ export function createClientMockShape() {
       deleteById: { delete: apiFn() },
       test: { post: apiFn() },
     },
+    locale: {
+      "boot.js": { get: apiFn() },
+    },
     theme: {
       themes: { get: apiFn() },
       "boot.js": { get: apiFn() },

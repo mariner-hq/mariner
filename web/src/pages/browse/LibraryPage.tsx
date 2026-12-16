@@ -24,7 +24,7 @@ import {
   isTvEntry,
   type LibraryItemResponse,
 } from "@/lib/library-item";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { surfaces } from "@/lib/surfaces";
 import { BrowseToolbar } from "@/components/browse/BrowseToolbar";
@@ -89,7 +89,7 @@ export function LibraryPage() {
   function runScan() {
     setScanError(null);
     startScan.mutate(libraryId, {
-      onError: (error) => setScanError(isApiError(error) ? error.message : strings.common.unknownError),
+      onError: (error) => setScanError(isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError),
     });
   }
 

@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" dir="ltr">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
-    <meta name="description" content="Mariner — your self-hosted media server. Movies, TV, and music from your own hardware." />
+    <meta name="description" content="Mariner is your self-hosted media server. Movies, TV, and music from your own hardware." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Mariner</title>
     <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
@@ -14,6 +14,7 @@
          and layout roles before first paint. It must execute before the SPA
          module, but lives in the body so the module/preload links in <head>
          are discovered in parallel. -->
+    <script src="/api/v1/locale/boot.js"></script>
     <script src="/api/v1/theme/boot.js"></script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

@@ -1,3 +1,4 @@
+import { strings } from "@/lib/strings";
 /** Theme package schema: data-only CSS token values plus a closed layout vocabulary.
  *  The server owns the source of truth (`themes/*.json`); this validates the boot
  *  payload and uploads before they reach the DOM.
@@ -138,44 +139,44 @@ export function isSafeTokenValue(value: unknown): value is string {
 
 function validateTokenValue(key: string, value: unknown, issues: string[]): void {
   if (typeof value !== "string" || value.length === 0 || value.length > MAX_TOKEN_VALUE_LENGTH) {
-    issues.push(`token ${key} must be a non-empty string`);
+    issues.push(strings.themeValidation.emptyToken(key));
     return;
   }
   if (!TOKEN_VALUE_PATTERN.test(value)) {
-    issues.push(`token ${key} contains unsupported characters`);
+    issues.push(strings.themeValidation.characters(key));
     return;
   }
   const lower = value.toLowerCase();
   if (FORBIDDEN_VALUE_PARTS.some((part) => lower.includes(part))) {
-    issues.push(`token ${key} contains a forbidden reference`);
+    issues.push(strings.themeValidation.reference(key));
   }
 }
 
 export function validateThemePackage(raw: unknown): ThemePackage {
   if (!isRecord(raw)) {
-    throw new ThemeError(["theme package must be an object"]);
+    throw new ThemeError([strings.themeValidation.object]);
   }
 
   const issues: string[] = [];
   for (const key of Object.keys(raw)) {
-    if (!TOP_LEVEL_KEYS.has(key)) issues.push(`unknown package field: ${key}`);
+    if (!TOP_LEVEL_KEYS.has(key)) issues.push(strings.themeValidation.field(key));
   }
 
   const schema = raw.schema;
   if (typeof schema !== "number" || !Number.isInteger(schema)) {
-    issues.push("schema must be an integer");
+    issues.push(strings.themeValidation.integer);
   } else if (schema !== THEME_SCHEMA_VERSION) {
-    issues.push(`unsupported schema ${schema} (expected ${THEME_SCHEMA_VERSION})`);
+    issues.push(strings.themeValidation.version(schema, THEME_SCHEMA_VERSION));
   }
 
   const id = raw.id;
   if (typeof id !== "string" || !ID_PATTERN.test(id) || id.length > MAX_ID_LENGTH) {
-    issues.push(`id must match ^[a-z0-9][a-z0-9-]*$ and be at most ${MAX_ID_LENGTH} bytes`);
+    issues.push(strings.themeValidation.id(MAX_ID_LENGTH));
   }
 
   const name = raw.name;
   if (typeof name !== "string" || name.trim().length === 0 || name.length > 120) {
-    issues.push("name must be 1–120 characters");
+    issues.push(strings.themeValidation.name);
   }
 
   const description = raw.description;
@@ -184,7 +185,7 @@ export function validateThemePackage(raw: unknown): ThemePackage {
     description !== null &&
     (typeof description !== "string" || description.length > 280)
   ) {
-    issues.push("description must be a string of at most 280 characters");
+    issues.push(strings.themeValidation.description);
   }
 
   const extendsId = raw.extends;
@@ -194,29 +195,29 @@ export function validateThemePackage(raw: unknown): ThemePackage {
       !ID_PATTERN.test(extendsId) ||
       extendsId.length > MAX_ID_LENGTH
     ) {
-      issues.push("extends must be a theme id");
+      issues.push(strings.themeValidation.extendsId);
     } else if (extendsId === id) {
-      issues.push("a theme cannot extend itself");
+      issues.push(strings.themeValidation.self);
     }
   }
 
   const tokens: Record<string, string> = {};
   if (raw.tokens !== undefined) {
     if (!isRecord(raw.tokens)) {
-      issues.push("tokens must be an object");
+      issues.push(strings.themeValidation.tokens);
     } else if (Object.keys(raw.tokens).length > MAX_TOKEN_COUNT) {
-      issues.push(`a theme may declare at most ${MAX_TOKEN_COUNT} tokens`);
+      issues.push(strings.themeValidation.tokenCount(MAX_TOKEN_COUNT));
     } else {
       for (const [key, value] of Object.entries(raw.tokens)) {
         if (!TOKEN_KEY_PATTERN.test(key) || key.length > MAX_TOKEN_KEY_LENGTH) {
-          issues.push(`invalid token name: ${key}`);
+          issues.push(strings.themeValidation.invalidName(key));
           continue;
         }
         if (!PALETTE_TOKENS.has(key)) {
-          issues.push(`token ${key} is not a palette token`);
+          issues.push(strings.themeValidation.palette(key));
           continue;
         }
-        if (key === "color-scheme" && value !== "dark" && value !== "light") issues.push("invalid color scheme");
+        if (key === "color-scheme" && value !== "dark" && value !== "light") issues.push(strings.themeValidation.scheme);
         validateTokenValue(key, value, issues);
         if (typeof value === "string") tokens[key] = value;
       }
@@ -225,7 +226,7 @@ export function validateThemePackage(raw: unknown): ThemePackage {
 
   if (issues.length > 0) throw new ThemeError(issues);
   if (typeof id !== "string" || typeof name !== "string") {
-    throw new ThemeError(["id and name must be strings"]);
+    throw new ThemeError([strings.themeValidation.identity]);
   }
 
   return {
@@ -241,14 +242,14 @@ export function validateThemePackage(raw: unknown): ThemePackage {
 export function parseThemePackage(json: string): ThemePackage {
   const bytes = new TextEncoder().encode(json).length;
   if (bytes > MAX_MANIFEST_BYTES) {
-    throw new ThemeError([`theme package must be at most ${MAX_MANIFEST_BYTES} bytes`]);
+    throw new ThemeError([strings.themeValidation.size(MAX_MANIFEST_BYTES)]);
   }
   let raw: unknown;
   try {
     raw = JSON.parse(json);
   } catch (error) {
     throw new ThemeError([
-      `theme is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+      strings.themeValidation.json(error instanceof Error ? error.message : String(error)),
     ]);
   }
   return validateThemePackage(raw);

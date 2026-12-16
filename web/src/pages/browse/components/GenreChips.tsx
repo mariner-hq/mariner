@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Badge } from "@/components/ui/Badge";
 import { DEFAULT_BROWSE_SEARCH } from "@/lib/browse-search";
-import { titleCase } from "@/lib/format";
+import { genreLabel } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
 /** Genre chips under the hero title, shared by the movie/episode/show/season heroes. Rendered bare
@@ -15,12 +15,12 @@ export function GenreChips({ genres }: { genres: Array<{ id: string; name: strin
         <button
           key={genre.id}
           type="button"
-          aria-label={strings.detail.openGenre(genre.name)}
+          aria-label={strings.detail.openGenre(genreLabel(genre.name))}
           onClick={() => void navigate({ to: "/genre/$id", params: { id: genre.id }, search: DEFAULT_BROWSE_SEARCH })}
           className="inline-flex transition-opacity hover:opacity-80"
         >
           <Badge variant="muted" className="pointer-events-none">
-            {titleCase(genre.name)}
+            {genreLabel(genre.name)}
           </Badge>
         </button>
       ))}

@@ -6,7 +6,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { Switch } from "@/components/ui/Switch";
 import { useLibraries } from "@/hooks/use-libraries";
 import { useSetUserLibraries, useUserLibraries } from "@/hooks/use-admin-users";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -49,7 +49,7 @@ export function AccessTab({ userId, user }: AccessTabProps) {
       setDirty(false);
       setSaved(true);
     } catch (err) {
-      setSaveError(isApiError(err) ? err.message : strings.admin.users.errorSaving);
+      setSaveError(isApiError(err) ? apiErrorMessage(err) : strings.admin.users.errorSaving);
     }
   }
 

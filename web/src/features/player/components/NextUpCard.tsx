@@ -77,7 +77,7 @@ export const NextUpCard = memo(function NextUpCard({
             type="button"
             aria-label={strings.player.close}
             onClick={onClose}
-            className="absolute right-3 top-3 rounded-full bg-black/50 p-1.5 text-on-media transition-colors hover:text-accent-sea-glass"
+            className="absolute end-3 top-3 rounded-full bg-black/50 p-1.5 text-on-media transition-colors hover:text-accent-sea-glass"
           >
             <X className="h-4 w-4" />
           </button>

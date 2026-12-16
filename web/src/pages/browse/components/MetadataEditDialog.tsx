@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Textarea } from "@/components/ui/Textarea";
 import { useApplyOverride, useClearOverride, useItemMetadata } from "@/hooks/use-item-metadata";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 
 export interface MetadataEditDialogProps {
@@ -130,7 +130,7 @@ export function MetadataEditDialog({ itemId, open, onClose, itemTitle }: Metadat
   };
 
   const toMessage = (err: unknown) =>
-    isApiError(err) ? err.message : strings.common.unknownError;
+    isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError;
 
   const busy = applyOverride.isPending || clearOverride.isPending;
 

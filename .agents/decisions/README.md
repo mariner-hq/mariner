@@ -38,7 +38,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-028](028-api-documentation-integrity.md) | API documentation integrity | docs | accepted | `openapi-drift.sh`, `adr-028.sh` |
 | [ADR-029](029-release-packaging-two-deliberate-distribution-paths.md) | Release & packaging -- two deliberate distribution paths | release | amended | `adr-029.sh` |
 | [ADR-030](030-uuid-identifiers-everywhere.md) | UUID identifiers everywhere | backend | amended | `adr-030.sh` |
-| [ADR-031](031-web-ui-react-spa-with-generated-api-types.md) | Web UI --- React SPA with generated API types | frontend | accepted | `openapi-drift.sh`, `adr-031.sh` |
+| [ADR-031](031-web-ui-react-spa-with-generated-api-types.md) | Web UI --- React SPA with generated API types | frontend | amended | `openapi-drift.sh`, `adr-031.sh` |
 | [ADR-032](032-monorepo-verification-is-change-scoped.md) | Monorepo verification is change-scoped | process | amended | `adr-032.sh` |
 | [ADR-033](033-components-have-clear-responsibilities.md) | Components have clear responsibilities | frontend | accepted | `adr-033.sh` |
 | [ADR-034](034-pages-coordinate-components-present.md) | Pages coordinate; components present | frontend | accepted | `adr-034.sh` |
@@ -58,7 +58,7 @@ The table below is generated from the ADRs' front-matter by `python3 scripts/adr
 | [ADR-048](048-forms-have-explicit-ownership-and-validation.md) | Forms have explicit ownership and validation | frontend | policy | policy (not machine-enforced) |
 | [ADR-049](049-accessibility-is-part-of-completion.md) | Accessibility is part of completion | frontend | accepted | `adr-049.sh` |
 | [ADR-050](050-styling-follows-the-design-system.md) | Styling follows the design system | frontend | accepted | `adr-050.sh` |
-| [ADR-051](051-user-facing-strings-have-a-single-boundary.md) | User-facing strings have a single boundary | frontend | accepted | `adr-051.sh` |
+| [ADR-051](051-user-facing-strings-have-a-single-boundary.md) | User-facing strings have a single boundary | frontend | amended | `adr-051.sh` |
 | [ADR-052](052-performance-is-evidence-driven.md) | Performance is evidence-driven | frontend | policy | policy (not machine-enforced) |
 | [ADR-053](053-stable-identity-for-list-keys.md) | Stable identity for list keys | frontend | accepted | `adr-053.sh` |
 | [ADR-054](054-async-operations-must-be-lifecycle-safe.md) | Async operations must be lifecycle-safe | frontend | policy | policy (not machine-enforced) |

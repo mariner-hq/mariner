@@ -5,7 +5,7 @@ import { Banner } from "@/components/ui/Banner";
 import { Button } from "@/components/ui/Button";
 import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { useRegister } from "@/hooks/use-auth";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { assignDocument } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
@@ -49,7 +49,7 @@ export function RegisterPage() {
 
   const errorMessage = register.error
     ? isApiError(register.error)
-      ? register.error.message
+      ? apiErrorMessage(register.error)
       : strings.auth.registrationClosed
     : null;
 

@@ -1,4 +1,4 @@
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 
 export const KEYED_PROVIDERS = ["tmdb", "tvdb"] as const;
@@ -31,7 +31,7 @@ export function validationStateFromResult(status: string): ProviderValidationSta
 }
 
 export function validationStateFromError(error: unknown): ProviderValidationState {
-  const message = isApiError(error) ? error.message : strings.common.unknownError;
+  const message = isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError;
   if (isApiError(error) && error.code === "invalid_credentials") {
     return { status: "invalid", message };
   }

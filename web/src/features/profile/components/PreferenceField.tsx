@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState } from "react";
+import { Check, ChevronDown } from "lucide-react";
+import { DropdownMenu, DropdownMenuItem } from "@/components/ui/DropdownMenu";
 import { Select } from "@/components/ui/Select";
 import { Slider } from "@/components/ui/Slider";
 import { Switch } from "@/components/ui/Switch";
+import { cn } from "@/lib/utils";
 import {
   controlForKind,
+  INTERFACE_LANGUAGE_KEY,
+  INTERFACE_LANGUAGE_OPTIONS,
   LANGUAGE_OPTIONS,
   oneOfOptions,
   preferenceLabel,
   preferenceSuffix,
   type Preference,
+  type PreferenceOption,
 } from "@/features/profile/lib/preference-model";
 
 export interface PreferenceFieldProps {
@@ -100,6 +106,59 @@ function DebouncedSlider({
   );
 }
 
+/** Interface-language menu: moving through options with arrow keys only moves
+ *  focus; choosing an option commits once (and the page reloads), matching the
+ *  theme picker's click-to-commit pattern. */
+function InterfaceLanguageMenu({
+  label,
+  value,
+  options,
+  disabled,
+  onSelect,
+}: {
+  label: string;
+  value: string;
+  options: readonly PreferenceOption[];
+  disabled?: boolean;
+  onSelect: (value: string) => void;
+}) {
+  const selected = options.find((option) => option.value === value);
+  return (
+    <DropdownMenu
+      label={label}
+      align="right"
+      disabled={disabled}
+      className={cn(disabled && "opacity-50")}
+      trigger={
+        <span className="flex min-h-11 min-w-48 items-center justify-between gap-3 rounded-xl border border-outline-variant/50 bg-surface-container px-3 py-2 text-sm text-on-surface transition-colors hover:border-outline-variant">
+          <span className="truncate">{selected?.label ?? value}</span>
+          <ChevronDown className="size-4 shrink-0 text-on-surface-variant" aria-hidden="true" />
+        </span>
+      }
+    >
+      {options.map((option) => {
+        const active = option.value === value;
+        return (
+          <DropdownMenuItem
+            key={option.value || "device"}
+            checked={active}
+            onSelect={() => {
+              if (!active) onSelect(option.value);
+            }}
+          >
+            {active ? (
+              <Check className="text-accent-sea-glass" aria-hidden="true" />
+            ) : (
+              <span className="size-4.5 shrink-0" aria-hidden="true" />
+            )}
+            {option.label}
+          </DropdownMenuItem>
+        );
+      })}
+    </DropdownMenu>
+  );
+}
+
 /** Renders the control a preference's kind calls for; an unknown kind falls back to
  *  a read-only value so a new backend preference is never silently lost. */
 export function PreferenceField({ preference, onChange, disabled }: PreferenceFieldProps) {
@@ -143,17 +202,31 @@ export function PreferenceField({ preference, onChange, disabled }: PreferenceFi
         />
       );
     }
-    case "language":
+    case "language": {
+      const options =
+        preference.key === INTERFACE_LANGUAGE_KEY ? INTERFACE_LANGUAGE_OPTIONS : LANGUAGE_OPTIONS;
+      if (preference.key === INTERFACE_LANGUAGE_KEY) {
+        return (
+          <InterfaceLanguageMenu
+            label={label}
+            value={asString(preference.value)}
+            options={INTERFACE_LANGUAGE_OPTIONS}
+            disabled={disabled}
+            onSelect={(next) => onChange(preference.key, next)}
+          />
+        );
+      }
       return (
         <Select
           aria-label={label}
           value={asString(preference.value)}
           onChange={(event) => onChange(preference.key, event.target.value)}
-          options={LANGUAGE_OPTIONS}
+          options={options}
           disabled={disabled}
           className="min-w-48"
         />
       );
+    }
     case "select": {
       const value = asString(preference.value);
       // The registry ships the allowed tokens; an unknown key falls back to its

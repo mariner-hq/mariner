@@ -24,9 +24,12 @@ const statsGet = mocks("me.stats.get");
 const devicesGet = mocks("me.devices.get");
 const themesGet = mocks("theme.themes.get");
 const themePut = mocks("me.theme.put");
+const prefPut = mocks("me.preferences.update.put");
+const prefDelete = mocks("me.preferences.deleteById.delete");
 
 const PREFS = {
   preferences: [
+    { key: "interface.language", value: "", source: "default", kind: "language", section: "interface" },
     { key: "playback.autoplay_next", value: true, source: "default", kind: "bool", section: "playback" },
     { key: "playback.next_up_wait", value: 10, source: "default", kind: "int", section: "playback", min: 0, max: 30 },
     { key: "playback.resume_behaviour", value: "ask", source: "default", kind: "oneof", section: "playback", options: ["ask", "resume", "restart"] },
@@ -45,6 +48,8 @@ beforeEach(() => {
   devicesGet.mockReset();
   themesGet.mockReset();
   themePut.mockReset();
+  prefPut.mockReset();
+  prefDelete.mockReset();
   themesGet.mockResolvedValue(
     apiOk([
       {
@@ -224,6 +229,97 @@ describe("ProfilePage", () => {
     expect(await screen.findByRole("heading", { name: "Alice" })).toBeInTheDocument();
     expect(screen.getByText(strings.profile.kinds.kid)).toBeInTheDocument();
     expect(screen.getByText(strings.profile.managed.kindNote)).toBeInTheDocument();
+  });
+
+  it("offers Match my device and the shipped locale names for interface language", async () => {
+    const originalLocation = window.location;
+    const reloadMock = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { reload: reloadMock },
+    });
+    prefPut.mockResolvedValue(
+      apiOk({ key: "interface.language", value: "fr", source: "profile", applied: true }),
+    );
+    try {
+      renderWithProvider(<ProfilePage />);
+
+      const trigger = await screen.findByRole("button", {
+        name: strings.profile.preferences.labels["interface.language"],
+      });
+      expect(trigger).toHaveTextContent(strings.profile.preferences.matchDevice);
+      fireEvent.click(trigger);
+
+      const menu = screen.getByRole("menu");
+      expect(
+        screen.getByRole("menuitemcheckbox", { name: strings.profile.preferences.matchDevice }),
+      ).toHaveAttribute("aria-checked", "true");
+      for (const name of ["English", "Français", "Deutsch", "العربية", "Español", "Português"]) {
+        expect(screen.getByRole("menuitemcheckbox", { name })).toBeInTheDocument();
+      }
+
+      // Arrow keys move focus through the menu without committing or reloading.
+      fireEvent.keyDown(menu, { key: "ArrowDown" });
+      expect(document.activeElement).toHaveTextContent("English");
+      fireEvent.keyDown(menu, { key: "ArrowDown" });
+      expect(document.activeElement).toHaveTextContent("Français");
+      expect(prefPut).not.toHaveBeenCalled();
+      expect(reloadMock).not.toHaveBeenCalled();
+
+      // Activating the focused item (Enter/Space on a native button) commits once.
+      fireEvent.click(document.activeElement as HTMLElement);
+      await waitFor(() =>
+        expect(prefPut).toHaveBeenCalledWith("interface.language", { value: "fr" }),
+      );
+      await waitFor(() => expect(reloadMock).toHaveBeenCalled());
+      expect(prefPut).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    }
+  });
+
+  it("removes the interface-language override when Match my device is chosen", async () => {
+    prefsGet.mockResolvedValue(
+      apiOk({
+        preferences: [
+          {
+            key: "interface.language",
+            value: "fr",
+            source: "profile",
+            kind: "language",
+            section: "interface",
+          },
+        ],
+      }),
+    );
+    prefDelete.mockResolvedValue(
+      apiOk({ key: "interface.language", value: "", source: "default", applied: true }),
+    );
+    const originalLocation = window.location;
+    const reloadMock = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { reload: reloadMock },
+    });
+    try {
+      renderWithProvider(<ProfilePage />);
+
+      const trigger = await screen.findByRole("button", {
+        name: strings.profile.preferences.labels["interface.language"],
+      });
+      expect(trigger).toHaveTextContent("Français");
+      fireEvent.click(trigger);
+      fireEvent.click(
+        screen.getByRole("menuitemcheckbox", { name: strings.profile.preferences.matchDevice }),
+      );
+      await waitFor(() =>
+        expect(prefDelete).toHaveBeenCalledWith("interface.language"),
+      );
+      await waitFor(() => expect(reloadMock).toHaveBeenCalled());
+      expect(prefPut).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    }
   });
 
   it("exposes the security section", async () => {

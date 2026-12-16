@@ -94,7 +94,7 @@ export function SubtitlePickerDialog({
       description={itemFps != null ? `${itemTitle} · ${itemFps} ${strings.subtitles.fps}` : itemTitle}
       className="max-w-2xl"
     >
-      <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
+      <div className="max-h-[70vh] space-y-4 overflow-y-auto pe-1">
         <div className="flex items-center justify-between gap-3">
           <h3 className="text-label-md uppercase tracking-wider text-on-surface-variant">
             {strings.subtitles.available}
@@ -119,7 +119,7 @@ export function SubtitlePickerDialog({
         </p>
 
         {tracks.data && tracks.data.length > 0 ? (
-          <ul className="max-h-72 space-y-1 overflow-y-auto pr-1">
+          <ul className="max-h-72 space-y-1 overflow-y-auto pe-1">
             {tracks.data.map((track) => (
               <li
                 key={track.id}
@@ -155,7 +155,7 @@ export function SubtitlePickerDialog({
                     title={strings.subtitles.remove}
                     onClick={() => remove.mutate(track.id)}
                     disabled={remove.isPending}
-                    className="ml-auto rounded-md p-1.5 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-error disabled:opacity-50"
+                    className="ms-auto rounded-md p-1.5 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-error disabled:opacity-50"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -228,7 +228,7 @@ export function SubtitlePickerDialog({
         )}
 
         {visibleCandidates.length > 0 && (
-          <ul className="max-h-72 space-y-1 overflow-y-auto pr-1">
+          <ul className="max-h-72 space-y-1 overflow-y-auto pe-1">
             {visibleCandidates.map((candidate) => {
               const key = `${candidate.provider}:${candidate.provider_file_id}`;
               const busy =

@@ -79,7 +79,7 @@ function DownloadRowItem({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Badge variant={DOWNLOAD_STATUS_TONE[row.status] ?? "muted"}>
-            {strings.downloads.statusLabels[row.status] ?? row.status}
+            {strings.downloads.statusLabels[row.status]}
           </Badge>
           {row.status === "ready" && (
             <Button asChild variant="outline" size="sm">

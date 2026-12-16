@@ -6,7 +6,7 @@ import { Banner } from "@/components/ui/Banner";
 import { Button } from "@/components/ui/Button";
 import { MarinerMark } from "@/components/mariner-logo/MarinerMark";
 import { useCurrentUser, useLogin, useRegistrationOpen } from "@/hooks/use-auth";
-import { isApiError, isSafeRedirectPath } from "@/lib/api";
+import { apiErrorMessage, isApiError, isSafeRedirectPath } from "@/lib/api";
 import { assignDocument } from "@/lib/navigation";
 import { strings } from "@/lib/strings";
 
@@ -51,7 +51,7 @@ export function LoginPage() {
 
   const errorMessage = login.error
     ? isApiError(login.error)
-      ? login.error.message
+      ? apiErrorMessage(login.error)
       : strings.auth.invalidCredentials
     : null;
 

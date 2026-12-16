@@ -91,7 +91,7 @@ export function PartyChatToast({ partyId, open, onOpen }: PartyChatToastProps) {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="pointer-events-none absolute bottom-44 right-16 z-20 flex flex-col items-end gap-2">
+    <div className="pointer-events-none absolute bottom-44 end-16 z-20 flex flex-col items-end gap-2">
       {toasts.map((toast) => (
         <button
           key={toast.id}
@@ -104,7 +104,7 @@ export function PartyChatToast({ partyId, open, onOpen }: PartyChatToastProps) {
             onOpen();
           }}
           aria-label={strings.party.chat.preview(toast.name, toast.body)}
-          className="pointer-events-auto flex max-w-xs items-center gap-2 rounded-full bg-surface-container-high/70 py-2 pl-3 pr-4 text-base font-medium text-on-surface shadow-lg backdrop-blur transition-colors hover:bg-surface-container-high hover:text-accent-sea-glass"
+          className="pointer-events-auto flex max-w-xs items-center gap-2 rounded-full bg-surface-container-high/70 py-2 ps-3 pe-4 text-base font-medium text-on-surface shadow-lg backdrop-blur transition-colors hover:bg-surface-container-high hover:text-accent-sea-glass"
         >
           <MessageCircle className="h-5 w-5 shrink-0 text-accent-sea-glass" aria-hidden="true" />
           <span dir="auto" className="truncate">

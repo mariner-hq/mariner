@@ -312,7 +312,7 @@ export const PlayerShell = memo(function PlayerShell() {
       <div
         inert={!derived.showChrome}
         className={cn(
-          "absolute bottom-0 left-0 z-20 w-full p-gutter-desktop transition-opacity duration-300",
+          "absolute inset-x-0 bottom-0 z-20 w-full p-gutter-desktop transition-opacity duration-300",
           derived.showChrome ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
         )}
       >

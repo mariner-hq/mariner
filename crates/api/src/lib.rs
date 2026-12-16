@@ -462,6 +462,7 @@ impl utoipa::Modify for SessionSecurityAddon {
         routes::webhooks::delete_webhook,
         routes::theme::list_themes,
         routes::theme::theme_boot_script,
+        routes::locale::locale_boot_script,
         routes::theme::import_theme,
         routes::theme::get_engine,
         routes::theme::set_engine,
@@ -655,6 +656,7 @@ impl utoipa::Modify for SessionSecurityAddon {
         (name = "devices", description = "Client devices — admin device list and revocation"),
         (name = "settings", description = "Runtime settings — read, apply, and reset editable config"),
         (name = "theme", description = "Appearance themes — catalog, per-user selection, and the render-blocking boot payload"),
+        (name = "locale", description = "Interface locale — render-blocking language boot payload"),
         (name = "users", description = "User management — admin-invite flow, profile, library grants, parental controls"),
         (name = "libraries", description = "Library browsing — list, detail, and paginated items"),
         (name = "browse", description = "Compound browsing — one query with multi-key sort and compound filters across every listing surface"),
@@ -2100,6 +2102,7 @@ mod tests {
             ("/api/v1/auth/oidc/callback", "get"),
             ("/api/v1/share/{token}", "get"),
             ("/api/v1/theme/boot.js", "get"),
+            ("/api/v1/locale/boot.js", "get"),
         ] {
             assert!(
                 allows_anonymous(&paths[path][method]),

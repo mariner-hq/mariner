@@ -2229,6 +2229,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/locale/boot.js": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Render-blocking boot script for interface language selection. Public because
+         *     the login and guest pages also need the server default and device language.
+         */
+        get: operations["locale_boot_script"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/devices": {
         parameters: {
             query?: never;
@@ -5713,7 +5733,7 @@ export interface components {
              *     from the registry so the client never hardcodes the option list.
              */
             options: string[];
-            /** @description "playback" | "subtitles" | "accessibility" | "onboarding". */
+            /** @description "interface" | "playback" | "subtitles" | "accessibility" | "discovery" | "onboarding". */
             section: string;
             /** @description "default" | "profile". */
             source: string;
@@ -13110,6 +13130,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    locale_boot_script: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JavaScript that exposes the locale boot payload */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/javascript": unknown;
                 };
             };
         };

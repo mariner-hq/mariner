@@ -161,7 +161,7 @@ export function ResolveMetadataDialog({
                     </p>
                     <ul className="max-h-28 space-y-0.5 overflow-y-auto text-xs text-on-surface-variant">
                       {applyResult.remaining.episodes.map((path) => (
-                        <li key={path} className="truncate" title={path}>
+                        <li key={path} className="truncate" dir="ltr" title={path}>
                           {path}
                         </li>
                       ))}
@@ -249,7 +249,7 @@ export function ResolveMetadataDialog({
                             <span className="min-w-0">
                               <span className="block truncate font-medium">{candidate.title}</span>
                               <span className="block text-xs text-on-surface-variant">
-                                {candidate.year ?? "—"} · {candidate.media_type}
+                                {candidate.year ?? strings.common.none} · {candidate.media_type}
                               </span>
                             </span>
                             <span className="shrink-0 font-mono text-xs text-on-surface-variant">{candidate.provider_id}</span>

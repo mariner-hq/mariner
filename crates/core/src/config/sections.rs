@@ -116,6 +116,12 @@ pub struct ServerConfig {
     #[serde(default = "default_server_name")]
     pub name: String,
 
+    /// Default interface language for viewers whose profile and device language
+    /// do not resolve to a supported locale. Lowercase ISO 639-1/639-3 code (2-3 letters).
+    /// Default: `en`; runtime-editable.
+    #[serde(default = "default_server_language")]
+    pub default_language: String,
+
     // ── Remote access ─────────────────────────────────────────
     /// Path to a PEM-encoded TLS certificate. Setting only one of
     /// `tls_cert_path`/`tls_key_path` is a configuration error; both unset
@@ -145,6 +151,7 @@ impl Default for ServerConfig {
             bind_address: default_bind_address(),
             port: default_port(),
             name: default_server_name(),
+            default_language: default_server_language(),
             tls_cert_path: None,
             tls_key_path: None,
             trusted_proxies: Vec::new(),
@@ -155,6 +162,10 @@ impl Default for ServerConfig {
 
 fn default_server_name() -> String {
     "Mariner".to_owned()
+}
+
+pub(super) fn default_server_language() -> String {
+    "en".to_owned()
 }
 
 fn default_bind_address() -> IpAddr {

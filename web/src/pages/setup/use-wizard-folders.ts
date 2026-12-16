@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useCreateLibrary } from "@/hooks/use-libraries";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import {
   asLibraryType,
@@ -98,7 +98,7 @@ export function useWizardFolders(detectedFolders: DetectedFolder[]): UseWizardFo
             });
             return { path: draft.path, ok: true, library };
           } catch (error) {
-            return { path: draft.path, ok: false, message: isApiError(error) ? error.message : strings.common.unknownError };
+            return { path: draft.path, ok: false, message: isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError };
           }
         },
       ),

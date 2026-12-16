@@ -10,7 +10,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 
 import { useDeleteLibrary, useLibraries } from "@/hooks/use-libraries";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -43,7 +43,7 @@ export function AdminLibrariesPage() {
       await deleteLibrary.mutateAsync(deleteTarget.id);
       setDeleteTarget(null);
     } catch (err) {
-      setDeleteError(isApiError(err) ? err.message : strings.common.unknownError);
+      setDeleteError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError);
     } finally {
       setDeleting(false);
     }

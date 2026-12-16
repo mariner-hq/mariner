@@ -1,3 +1,5 @@
+import { activeLocale, localizedLabel, strings } from "@/lib/strings";
+
 /** `mm:ss` (or `h:mm:ss` past an hour). */
 export function formatTime(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -15,30 +17,42 @@ export function formatDuration(totalSeconds: number): string {
   const days = Math.floor(s / 86_400);
   const hours = Math.floor((s % 86_400) / 3600);
   const minutes = Math.floor((s % 3600) / 60);
-  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
-  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
-  return `${minutes}m`;
+  const { day, hour } = strings.units;
+  if (days > 0) return hours > 0 ? `${days}${day} ${hours}${hour}` : `${days}${day}`;
+  return formatHoursMinutes(hours, minutes);
+}
+
+function formatHoursMinutes(hours: number, minutes: number): string {
+  const { hour, minute } = strings.units;
+  if (!hours) return `${minutes}${minute}`;
+  return minutes ? `${hours}${hour} ${minutes}${minute}` : `${hours}${hour}`;
 }
 
 /** Human-readable byte size ("1.2 GB"). */
 export function formatBytes(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
+  const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
   let value = bytes;
   let unit = 0;
   while (value >= 1024 && unit < units.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`;
+  const digits = value >= 10 || unit === 0 ? 0 : 1;
+  // Keep the existing compact English symbols (Intl spells out "bytes").
+  if (activeLocale === "en") return `${value.toFixed(digits)} ${["B", "KB", "MB", "GB", "TB"][unit]}`;
+  return new Intl.NumberFormat(activeLocale, {
+    style: "unit", unit: units[unit], unitDisplay: "short",
+    maximumFractionDigits: digits, minimumFractionDigits: digits,
+  }).format(value);
 }
 
 /** Locale-aware date via Intl — never hand-rolled. */
-export function formatDate(unixSeconds: number, locale = "en"): string {
+export function formatDate(unixSeconds: number, locale: string = activeLocale): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(unixSeconds * 1000));
 }
 
 /** Absolute date and time via Intl — the honest choice for a status that does not tick. */
-export function formatDateTime(unixSeconds: number, locale = "en"): string {
+export function formatDateTime(unixSeconds: number, locale: string = activeLocale): string {
   return new Intl.DateTimeFormat(locale, {
     dateStyle: "medium",
     timeStyle: "short",
@@ -48,7 +62,7 @@ export function formatDateTime(unixSeconds: number, locale = "en"): string {
 /** Relative time like "3h ago" or "in 2 days". `now` is injectable for tests.
  *  The sign matters: clamping future instants to "now" made unexpired
  *  downloads look expired immediately. */
-export function formatRelativeTime(unixSeconds: number, locale = "en", now = Date.now()): string {
+export function formatRelativeTime(unixSeconds: number, locale: string = activeLocale, now = Date.now()): string {
   const delta = unixSeconds - now / 1000; // positive = future
   const magnitude = Math.abs(delta);
   const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
@@ -70,8 +84,17 @@ export function formatRemaining(runtimeMinutes: number, progress: number): strin
   const total = Math.max(0, Math.round(runtimeMinutes * (1 - progress)));
   const hours = Math.floor(total / 60);
   const minutes = total % 60;
-  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
-  return `${minutes}m`;
+  return formatHoursMinutes(hours, minutes);
+}
+
+export function genreLabel(name: string): string {
+  const key = name.trim().toLowerCase();
+  if (key === "sci-fi") return activeLocale === "en" ? name : strings.genreNames["science fiction"];
+  return localizedLabel(strings.genreNames, key, name === key ? titleCase(name) : name);
+}
+
+export function crewRole(job: string): string {
+  return localizedLabel(strings.crewRoles, job.trim().toLowerCase(), job);
 }
 
 /** Genres are stored lowercase server-side (for dedup + smart-playlist
@@ -139,7 +162,7 @@ export function formatProvider(provider: string | null | undefined): string | nu
 export function displayLanguage(code: string | null | undefined): string | null {
   if (!code) return null;
   try {
-    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
+    return new Intl.DisplayNames([activeLocale], { type: "language" }).of(code) ?? code;
   } catch {
     return code;
   }
@@ -149,7 +172,7 @@ export function displayRegion(code: string | null | undefined): string | null {
   if (!code) return null;
   const normalized = code.toUpperCase();
   try {
-    return new Intl.DisplayNames(["en"], { type: "region" }).of(normalized) ?? normalized;
+    return new Intl.DisplayNames([activeLocale], { type: "region" }).of(normalized) ?? normalized;
   } catch {
     return normalized;
   }
@@ -179,8 +202,11 @@ export function languageFlag(code: string | null | undefined): string | null {
 
 export function formatCurrency(value: number | null | undefined): string | null {
   if (value == null) return null;
-  if (Math.abs(value) >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
-  return `$${value.toLocaleString()}`;
+  const compact = Math.abs(value) >= 1_000_000;
+  return new Intl.NumberFormat(activeLocale, {
+    style: "currency", currency: "USD", notation: compact ? "compact" : "standard",
+    minimumFractionDigits: compact ? 1 : 0, maximumFractionDigits: compact ? 1 : 2,
+  }).format(value);
 }
 
 /** Uppercased, or null when the path has no extension. */

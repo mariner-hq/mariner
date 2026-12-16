@@ -82,7 +82,7 @@ pub struct PreferenceValueResponse {
     pub source: String,
     /// "bool" | "percent" | "int" | "language" | "oneof".
     pub kind: String,
-    /// "playback" | "subtitles" | "accessibility" | "onboarding".
+    /// "interface" | "playback" | "subtitles" | "accessibility" | "discovery" | "onboarding".
     pub section: String,
     /// Allowed tokens for a `oneof` preference (empty otherwise) — sourced
     /// from the registry so the client never hardcodes the option list.

@@ -2,10 +2,13 @@
  *  key to its label/hint/options. Unknown keys still render (raw fallback). */
 
 import { strings } from "@/lib/strings";
+import { SUPPORTED_LOCALES } from "@/lib/i18n/locales";
 import type { components } from "@/types/api";
 
 export type PreferenceValueResponse = components["schemas"]["PreferenceValueResponse"];
 export type Preference = PreferenceValueResponse;
+
+export const INTERFACE_LANGUAGE_KEY = "interface.language";
 
 export type PreferenceControl = "switch" | "slider" | "range" | "select" | "language";
 
@@ -49,6 +52,12 @@ const LANGUAGE_CODES = [
 export const LANGUAGE_OPTIONS: PreferenceOption[] = [
   { value: "", label: strings.profile.languages.none },
   ...LANGUAGE_CODES.map((code) => ({ value: code, label: strings.profile.languages[code] })),
+];
+
+/** Interface-language choices: "Match my device" plus the shipped locales. */
+export const INTERFACE_LANGUAGE_OPTIONS: PreferenceOption[] = [
+  { value: "", label: strings.profile.preferences.matchDevice },
+  ...SUPPORTED_LOCALES.map((meta) => ({ value: meta.code, label: meta.nativeName })),
 ];
 
 const LABELS: Record<string, string> = {

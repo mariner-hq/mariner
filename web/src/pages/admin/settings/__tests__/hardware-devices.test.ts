@@ -49,11 +49,11 @@ describe("hardwareDriverOptions", () => {
     expect(options[0]).toEqual(AUTO_DETECT_OPTION);
     expect(options).toContainEqual({
       value: "nvenc:0",
-      label: `NVIDIA GeForce RTX 3060 (NVENC) — ${strings.settings.settings.hardwareAvailable}`,
+      label: `NVIDIA GeForce RTX 3060 (NVENC) · ${strings.settings.settings.hardwareAvailable}`,
     });
     expect(options).toContainEqual({
       value: "nvenc:1",
-      label: `NVIDIA GeForce GTX 1050 (NVENC) — ${strings.settings.settings.hardwareUnavailable}`,
+      label: `NVIDIA GeForce GTX 1050 (NVENC) · ${strings.settings.settings.hardwareUnavailable}`,
     });
   });
 

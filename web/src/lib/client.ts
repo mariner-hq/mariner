@@ -426,6 +426,12 @@ export const client = {
         api.PUT("/api/v1/libraries/{id}", { params: { path: { id } }, body, ...init }),
     },
   },
+  locale: {
+    "boot.js": {
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+        api.GET("/api/v1/locale/boot.js", { ...init }),
+    },
+  },
   me: {
     devices: {
       get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>

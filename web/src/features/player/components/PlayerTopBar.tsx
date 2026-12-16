@@ -41,7 +41,7 @@ export const PlayerTopBar = memo(function PlayerTopBar({
       // opacity alone would leave invisible buttons clickable and tab-focusable.
       inert={!chromeVisible}
       className={cn(
-        "absolute left-0 top-0 z-10 flex w-full items-start justify-between p-gutter-desktop transition-opacity duration-300",
+        "absolute inset-x-0 top-0 z-10 flex w-full items-start justify-between p-gutter-desktop transition-opacity duration-300",
         chromeVisible ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
       )}
     >

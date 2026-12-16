@@ -4,6 +4,7 @@ import { ProviderScoreControl } from "@/components/browse/ProviderScoreControl";
 import { useGenres } from "@/hooks/use-genres";
 import { useLibraries } from "@/hooks/use-libraries";
 import { CONTENT_RATINGS, LIBRARY_TYPE_LABELS, LIBRARY_TYPES } from "@/lib/constants";
+import { genreLabel } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { surfaces } from "@/lib/surfaces";
 import {
@@ -200,7 +201,7 @@ export function FilterSheet({ filters, section, onChange }: FilterSheetProps) {
                 active={genreIds.includes(genre.id)}
                 onClick={() => toggleGenre(genre.id)}
               >
-                {genre.name}
+                {genreLabel(genre.name)}
               </ToggleChip>
             ))
           )}

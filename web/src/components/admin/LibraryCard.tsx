@@ -14,7 +14,7 @@ import {
   type ScanProgressState,
   phasesElapsed,
 } from "@/hooks/scan-state";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { LIBRARY_TYPE_LABELS, asLibraryType } from "@/lib/constants";
 import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
@@ -69,7 +69,7 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
               setScanError(null);
               startScan.mutate(library.id, {
                 onError: (error) => {
-                  setScanError(isApiError(error) ? error.message : strings.common.unknownError);
+                  setScanError(isApiError(error) ? apiErrorMessage(error) : strings.common.unknownError);
                 },
               });
             }}
@@ -93,7 +93,7 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
         </DropdownMenu>
       </div>
 
-      <p className="mt-5 truncate font-mono text-sm text-on-surface-variant" title={library.path}>{library.path}</p>
+      <p className="mt-5 truncate font-mono text-sm text-on-surface-variant" dir="ltr" title={library.path}>{library.path}</p>
       <p className="mt-2 text-body-lg font-medium text-on-surface">{strings.admin.itemsCount(library.item_count)}</p>
 
       <div className="mt-auto pt-4">

@@ -17,7 +17,7 @@ import {
   useWebhookTest,
   useWebhooks,
 } from "@/hooks/use-webhooks";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { eventLabel } from "@/lib/events";
 import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
@@ -65,7 +65,7 @@ export function AdminWebhooksPage() {
       { url: trimmed, event_types: selectedEvents },
       {
         onSuccess: () => setOpen(false),
-        onError: (err) => setMutationError(isApiError(err) ? err.message : strings.common.unknownError),
+        onError: (err) => setMutationError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError),
       },
     );
   }
@@ -90,7 +90,7 @@ export function AdminWebhooksPage() {
     setMutationError(null);
     deleteWebhook.mutate(deleteTarget.id, {
       onSuccess: () => setDeleteTarget(null),
-      onError: (err) => setMutationError(isApiError(err) ? err.message : strings.common.unknownError),
+      onError: (err) => setMutationError(isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError),
     });
   }
 
@@ -136,7 +136,7 @@ export function AdminWebhooksPage() {
               return (
                 <TableRow key={webhook.id}>
                   <TableCell className="max-w-60">
-                    <span className="block truncate font-medium">{webhook.url}</span>
+                    <span dir="ltr" className="block truncate font-medium">{webhook.url}</span>
                     <span className="block text-xs text-on-surface-variant">{formatRelativeTime(webhook.created_at)}</span>
                   </TableCell>
                   <TableCell>
@@ -197,6 +197,7 @@ export function AdminWebhooksPage() {
             <Input
               id="webhook-url"
               type="url"
+              dir="ltr"
               value={url}
               onChange={(event) => setUrl(event.target.value)}
               placeholder={strings.settings.webhookUrlPlaceholder}

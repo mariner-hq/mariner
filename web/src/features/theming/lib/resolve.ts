@@ -1,3 +1,4 @@
+import { strings } from "@/lib/strings";
 /** Resolve a theme package's `extends` chain into a concrete appearance. */
 
 import {
@@ -23,7 +24,7 @@ function resolveInternal(
   seen: Set<string>,
 ): ResolvedTheme {
   if (seen.has(theme.id)) {
-    throw new ThemeError([`theme ${theme.id} is part of an extends cycle`]);
+    throw new ThemeError([strings.themeValidation.cycle(theme.id)]);
   }
   seen.add(theme.id);
 
@@ -31,7 +32,7 @@ function resolveInternal(
   if (theme.extends) {
     const parentPackage = registry[theme.extends];
     if (!parentPackage) {
-      throw new ThemeError([`theme ${theme.id} extends unknown theme ${theme.extends}`]);
+      throw new ThemeError([strings.themeValidation.missing(theme.id, theme.extends)]);
     }
     parent = resolveInternal(parentPackage, registry, seen);
   }

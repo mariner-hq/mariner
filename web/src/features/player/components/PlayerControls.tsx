@@ -191,7 +191,7 @@ export const PlayerControls = memo(function PlayerControls({
             type="button"
             aria-label={isFullscreen ? strings.player.exitFullscreen : strings.player.fullscreen}
             onClick={onToggleFullscreen}
-            className="ml-1 rounded-full p-2 text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent"
+            className="ms-1 rounded-full p-2 text-on-media transition-colors hover:bg-on-media/10 hover:text-on-media-accent"
           >
             {isFullscreen ? <Minimize className="h-6 w-6" /> : <Maximize className="h-6 w-6" />}
           </button>

@@ -8,7 +8,7 @@ import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useGenerateTrickplay } from "@/hooks/use-trickplay-generate";
 import { useLibraries } from "@/hooks/use-libraries";
-import { isApiError } from "@/lib/api";
+import { apiErrorMessage, isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { ScanRow } from "@/pages/admin/scan/ScanRow";
 import type { components } from "@/types/api";
@@ -68,7 +68,7 @@ export function AdminScanPage() {
                   generateTrickplay.mutate(undefined, {
                     onError: (err) =>
                       setTrickplayError(
-                        isApiError(err) ? err.message : strings.common.unknownError,
+                        isApiError(err) ? apiErrorMessage(err) : strings.common.unknownError,
                       ),
                     onSuccess: (report) => setTrickplayReport(report),
                   });
