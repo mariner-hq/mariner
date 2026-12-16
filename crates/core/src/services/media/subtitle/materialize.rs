@@ -22,7 +22,10 @@ impl SubtitleService {
             .ok_or_else(|| SubtitleServiceError::TrackNotFound(track_id.to_string()))?;
 
         let format = format_from_string(&track.format);
-        if format == SubtitleFormat::Unsupported {
+        if !matches!(
+            format,
+            SubtitleFormat::Srt | SubtitleFormat::Ass | SubtitleFormat::Vtt
+        ) {
             return Err(SubtitleServiceError::UnsupportedFormat(track.format));
         }
 
@@ -119,11 +122,37 @@ impl SubtitleService {
         }
     }
 
-    /// Materialize a track as a native file for ffmpeg's `subtitles=` burn-in
-    /// filter, cached under the subtitle cache dir. Text tracks that already have
-    /// a standalone file are returned directly (libavformat decodes `.vtt` too);
-    /// embedded text is extracted once. Bitmap formats are rejected — there is
-    /// nothing to burn.
+    /// Resolve either burn-in source for a track: embedded PGS/DVD tracks become
+    /// an overlay stream index, text tracks materialize to a native file. Other
+    /// formats, external bitmap rows, and malformed embedded bitmap rows without
+    /// a stream index are rejected as unsupported (422).
+    pub(crate) async fn resolve_burn_in(
+        &self,
+        item_id: ItemId,
+        track_id: SubtitleId,
+    ) -> Result<SubtitleBurnIn, SubtitleServiceError> {
+        let track = subtitle::find_by_id_and_item(&self.pool, track_id.clone(), item_id.clone())
+            .await?
+            .ok_or_else(|| SubtitleServiceError::TrackNotFound(track_id.to_string()))?;
+        let format = format_from_string(&track.format);
+        if format.is_bitmap() {
+            let stream_index = mariner_types::subtitle::burnable_bitmap_stream_index(
+                track.source.as_str(),
+                &track.format,
+                track.track_index,
+            )
+            .ok_or(SubtitleServiceError::UnsupportedFormat(track.format))?;
+            return Ok(SubtitleBurnIn::EmbeddedBitmap { stream_index });
+        }
+        let path = self.materialize_for_burn(item_id, track_id).await?;
+        Ok(SubtitleBurnIn::Text(path))
+    }
+
+    /// Materialize a text track as a native file for ffmpeg's `subtitles=`
+    /// burn-in filter, cached under the subtitle cache dir. Text tracks that
+    /// already have a standalone file are returned directly (libavformat decodes
+    /// `.vtt` too); embedded text is extracted once. Bitmap and unknown formats
+    /// are rejected — HLS burns bitmap streams directly instead.
     pub(crate) async fn materialize_for_burn(
         &self,
         item_id: ItemId,
@@ -133,7 +162,10 @@ impl SubtitleService {
             .await?
             .ok_or_else(|| SubtitleServiceError::TrackNotFound(track_id.to_string()))?;
         let format = format_from_string(&track.format);
-        if format == SubtitleFormat::Unsupported {
+        if !matches!(
+            format,
+            SubtitleFormat::Srt | SubtitleFormat::Ass | SubtitleFormat::Vtt
+        ) {
             return Err(SubtitleServiceError::UnsupportedFormat(track.format));
         }
         // A sidecar / downloaded track is already a standalone file.
@@ -204,7 +236,10 @@ impl SubtitleService {
                 t.source == SubtitleSource::Embedded
                     && t.converted_path.is_none()
                     && t.track_index.is_some()
-                    && format_from_string(&t.format) != SubtitleFormat::Unsupported
+                    && matches!(
+                        format_from_string(&t.format),
+                        SubtitleFormat::Srt | SubtitleFormat::Ass | SubtitleFormat::Vtt
+                    )
             })
             .map(|t| {
                 let path = self.convert_path(item_id.clone(), t.id.clone());

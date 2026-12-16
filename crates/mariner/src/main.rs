@@ -734,7 +734,8 @@ async fn run() {
         state = state.with_subtitles(subtitle_service);
     }
 
-    // The subtitle service lets a requested track be burned into the rendition.
+    // The subtitle service lets a requested track be burned into a download or
+    // an HLS transcode.
     let subtitle_service = state.subtitle_service.clone();
     state = state.with_downloads(
         wire_download_service(
@@ -745,12 +746,14 @@ async fn run() {
             download_encoders,
             &events,
         )
-        .with_subtitle_service(subtitle_service),
+        .with_subtitle_service(subtitle_service.clone()),
     );
 
     // Replace the software-only AppState default with the configured encoder.
     state = state.with_hls(
-        wire_hls_service(&config, hls_encoder, av1_hw_decode).with_shutdown(media_shutdown.clone()),
+        wire_hls_service(&config, hls_encoder, av1_hw_decode)
+            .with_shutdown(media_shutdown.clone())
+            .with_subtitle_service(subtitle_service),
     );
 
     // Replace the stock AppState default with the configured remux limits.

@@ -169,14 +169,17 @@ export function useGuestHls(
   token: string,
   id: string,
   startSeconds: number | null,
+  /** Embedded bitmap subtitle track burned into this session, if any. */
+  subtitleTrackId: string | null = null,
 ): UseQueryResult<HlsSessionResponse, unknown> {
   return useQuery({
-    queryKey: guestKeys.hls(token, id, startSeconds ?? 0),
+    queryKey: guestKeys.hls(token, id, startSeconds ?? 0, subtitleTrackId),
     queryFn: async () =>
       assertOk(
         await client.share.items.hls.get(token, id, {
           start_seconds: startSeconds ?? 0,
           client_session_id: clientSessionId(),
+          ...(subtitleTrackId ? { subtitle_track_id: subtitleTrackId } : {}),
         }),
       ),
     ...GUEST_QUERY_OPTIONS,

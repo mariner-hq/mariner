@@ -43,12 +43,24 @@ export function GuestPlayer() {
   const tech = useGuestTechnicalInfo(token, id);
   const subtitles = useGuestSubtitles(token, id);
   const ready = item.status === "success";
-  const playback = useGuestPlayback({ token, itemId: id, ready, summary: tech.data?.summary ?? null });
   const chrome = useChromeState();
 
   const [subtitleId, setSubtitleId] = useState<string | null>(null);
   const [subtitleOffset, setSubtitleOffset] = useState(0);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(DEFAULT_SUBTITLE_STYLE);
+  const selectedSubtitleTrack = subtitleId
+    ? subtitles.data?.find((track) => track.id === subtitleId)
+    : undefined;
+  const burnSubtitleId =
+    selectedSubtitleTrack?.burnable === true ? selectedSubtitleTrack.id : null;
+  const playback = useGuestPlayback({
+    token,
+    itemId: id,
+    ready,
+    summary: tech.data?.summary ?? null,
+    burnSubtitleId,
+  });
+  const canBurnIn = playback.mode === "hls";
 
   // The token-scoped VTT source — stable so the subtitle effect doesn't refetch.
   const fetchGuestTrack = useCallback(
@@ -86,11 +98,15 @@ export function GuestPlayer() {
           detail: track.title ?? null,
           forced: track.forced,
           servable: track.servable,
+          burnable: track.burnable,
+          selectable: track.servable || (track.burnable && canBurnIn),
           hearingImpaired: track.hearing_impaired,
         };
       }),
-    [subtitles.data],
+    [subtitles.data, canBurnIn],
   );
+
+  const webvttSubtitleId = selectedSubtitleTrack?.servable ? selectedSubtitleTrack.id : null;
 
   const goBack = useCallback(() => {
     const seasonId = item.data?.season_id;
@@ -198,7 +214,7 @@ export function GuestPlayer() {
 
         <SubtitleLayer
           itemId={id}
-          trackId={subtitleId}
+          trackId={webvttSubtitleId}
           offset={subtitleOffset}
           fetchTrack={fetchGuestTrack}
           style={subtitleStyle}

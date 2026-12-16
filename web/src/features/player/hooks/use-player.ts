@@ -129,6 +129,8 @@ export interface PlayerContextValue {
     openChat: () => void;
     closeChat: () => void;
     setSubtitle: (id: string | null) => void;
+    /** Explicit party-only clear of the room's shared burned-in bitmap track. */
+    clearPartyBurn: () => void;
     setSubtitleOffset: (seconds: number) => void;
     setSubtitleStyle: (style: SubtitleStyle) => void;
     setQuality: (id: string) => void;
@@ -180,6 +182,8 @@ export interface PlayerPartyState {
   /** A transport POST is in flight; the pause card's resume CTA disables to
    *  prevent double intents. */
   controlPending: boolean;
+  /** The room session's shared burned-in bitmap track, when one is active. */
+  burnedSubtitleTrackId: string | null;
 }
 
 /** High-frequency telemetry split out of `PlayerContextValue` so ~4 Hz ticks

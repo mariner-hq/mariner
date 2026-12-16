@@ -131,7 +131,7 @@ impl SubtitleRunner for FfmpegSubtitleRunner {
             SubtitleFormat::Srt => "srt",
             SubtitleFormat::Ass => "ass",
             SubtitleFormat::Vtt => "webvtt",
-            SubtitleFormat::Unsupported => {
+            SubtitleFormat::Bitmap | SubtitleFormat::Unsupported => {
                 return Err(SubtitleError::UnsupportedFormat(format!("{format:?}")));
             }
         };
@@ -558,7 +558,7 @@ impl SubtitleRunner for RecordingSubtitleRunner {
             SubtitleFormat::Srt => "1\n00:00:01,000 --> 00:00:03,000\nHello world\n\n",
             SubtitleFormat::Ass => "[Script Info]\nScriptType: v4.00+\n",
             SubtitleFormat::Vtt => "WEBVTT\n\n00:01.000 --> 00:03.000\nHello world\n",
-            SubtitleFormat::Unsupported => "unsupported",
+            SubtitleFormat::Bitmap | SubtitleFormat::Unsupported => "unsupported",
         };
         std::fs::write(output, contents).map_err(|e| SubtitleError::SpawnError(e.to_string()))
     }
@@ -660,8 +660,9 @@ mod tests {
         assert_eq!(format_from_codec("webvtt"), SubtitleFormat::Vtt);
         assert_eq!(
             format_from_codec("hdmv_pgs_subtitle"),
-            SubtitleFormat::Unsupported
+            SubtitleFormat::Bitmap
         );
+        assert_eq!(format_from_codec("dvd_subtitle"), SubtitleFormat::Bitmap);
         // Case-insensitive.
         assert_eq!(format_from_codec("SUBRIP"), SubtitleFormat::Srt);
     }
@@ -680,7 +681,7 @@ mod tests {
         assert_eq!(format_label(SubtitleFormat::Ass, None), "ass");
         assert_eq!(format_label(SubtitleFormat::Vtt, None), "vtt");
         assert_eq!(
-            format_label(SubtitleFormat::Unsupported, Some("hdmv_pgs_subtitle")),
+            format_label(SubtitleFormat::Bitmap, Some("hdmv_pgs_subtitle")),
             "hdmv_pgs_subtitle"
         );
         assert_eq!(format_label(SubtitleFormat::Unsupported, None), "unknown");
@@ -693,8 +694,9 @@ mod tests {
         assert_eq!(format_from_string("vtt"), SubtitleFormat::Vtt);
         assert_eq!(
             format_from_string("hdmv_pgs_subtitle"),
-            SubtitleFormat::Unsupported
+            SubtitleFormat::Bitmap
         );
+        assert_eq!(format_from_string("dvd_subtitle"), SubtitleFormat::Bitmap);
     }
 
     #[test]
@@ -702,6 +704,7 @@ mod tests {
         assert_eq!(native_extension(SubtitleFormat::Srt), Some("srt"));
         assert_eq!(native_extension(SubtitleFormat::Ass), Some("ass"));
         assert_eq!(native_extension(SubtitleFormat::Vtt), Some("vtt"));
+        assert_eq!(native_extension(SubtitleFormat::Bitmap), None);
         assert_eq!(native_extension(SubtitleFormat::Unsupported), None);
     }
 

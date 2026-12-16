@@ -9,9 +9,9 @@ use crate::services::parental::assert_item_viewable;
 use crate::services::party::PartyRegistry;
 use crate::services::{
     PlaybackService, PlaybackSessionOptions, ServiceError, StreamError, StreamMetadata,
-    StreamService,
+    StreamService, SubtitleBurnIn, SubtitleService,
 };
-use crate::{ItemId, LibraryId, UserId};
+use crate::{ItemId, LibraryId, SubtitleId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::{media_item, technical_info};
 use mariner_media::hardware::LadderEncoder;
@@ -221,6 +221,27 @@ pub enum HlsServiceError {
     /// Recording the playback row failed; the session is ended before this surfaces.
     #[error(transparent)]
     Playback(#[from] ServiceError),
+
+    /// The requested burn-in subtitle track does not belong to the item.
+    #[error("subtitle track not found: {0}")]
+    SubtitleTrackNotFound(String),
+
+    /// The requested track is not an embedded PGS/DVD bitmap subtitle.
+    #[error("subtitle track cannot be burned into HLS: {0}")]
+    SubtitleUnsupported(String),
+
+    /// The item's source file is marked missing before a burn-in session starts.
+    #[error("subtitle source file is missing: {0}")]
+    SubtitleFileMissing(String),
+
+    /// A burn-in track was requested but the service was built without a
+    /// subtitle service (tests/embedded callers).
+    #[error("subtitle burn-in is not configured")]
+    SubtitleBurnInUnavailable,
+
+    /// Resolving/materializing the burn-in track failed.
+    #[error("subtitle burn-in failed: {0}")]
+    SubtitleInternal(String),
 }
 
 /// Default transcode-slot count (config `hls.max_concurrent_sessions`). One session
@@ -402,6 +423,32 @@ impl SessionEntry {
     }
 }
 
+/// Burn-in overlays bitmap subtitle frames on CPU frames, so a session with
+/// burn-in keeps the resolved hardware encoder on its CPU-chain/upload path
+/// rather than the full-GPU VAAPI ladder. Non-burn-in sessions keep whichever
+/// ladder shape the service resolved.
+fn encoder_for_burn_in(encoder: LadderEncoder, burn_in: Option<hls::HlsBurnIn>) -> LadderEncoder {
+    if burn_in.is_some() {
+        encoder.without_gpu_ladder()
+    } else {
+        encoder
+    }
+}
+
+/// Map a subtitle-service failure on the HLS burn-in path to the HLS error surface.
+fn map_subtitle_burn_error(e: crate::services::SubtitleServiceError) -> HlsServiceError {
+    use crate::services::SubtitleServiceError;
+    match e {
+        SubtitleServiceError::TrackNotFound(id) => HlsServiceError::SubtitleTrackNotFound(id),
+        SubtitleServiceError::UnsupportedFormat(format) => {
+            HlsServiceError::SubtitleUnsupported(format)
+        }
+        SubtitleServiceError::ItemNotFound(id) => HlsServiceError::ItemNotFound(id),
+        SubtitleServiceError::FileMissing(id) => HlsServiceError::SubtitleFileMissing(id),
+        other => HlsServiceError::SubtitleInternal(other.to_string()),
+    }
+}
+
 /// Per-session start options (a parameter object instead of a growing argument list).
 #[derive(Debug, Clone, Default)]
 pub struct HlsSessionOptions {
@@ -417,6 +464,8 @@ pub struct HlsSessionOptions {
     /// Key for the per-user permit; `None` = the owner's id. Parties pass a party-scoped
     /// key so the room's stream is not the starter's.
     pub per_user_permit_key: Option<String>,
+    /// Optional embedded bitmap subtitle track to burn into the transcoded video.
+    pub subtitle_track_id: Option<SubtitleId>,
 }
 
 /// HLS adaptive-bitrate streaming: owns the cache dir, TTL policy, and encoder.
@@ -463,6 +512,9 @@ pub struct HlsService {
     /// Root shutdown signal + task registry, so session tasks stop their producer and
     /// are awaited by the binary. `None` for embedded callers and tests.
     shutdown: Option<crate::shutdown::ShutdownCoordinator>,
+    /// Resolves burn-in subtitle tracks. `None` for callers that never pass
+    /// `subtitle_track_id` (tests/embedded); requesting one then fails cleanly.
+    subtitle_service: Option<SubtitleService>,
 }
 
 impl HlsService {
@@ -519,6 +571,7 @@ impl HlsService {
             audio_passthrough_codecs: default_hls_audio_passthrough_codecs(),
             av1_gpu_ladder: true,
             shutdown: None,
+            subtitle_service: None,
         }
     }
 
@@ -526,6 +579,13 @@ impl HlsService {
     /// bounded grace and are awaited before the write actor stops.
     pub fn with_shutdown(mut self, coordinator: crate::shutdown::ShutdownCoordinator) -> Self {
         self.shutdown = Some(coordinator);
+        self
+    }
+
+    /// Attach the subtitle service so sessions can burn an embedded bitmap
+    /// subtitle track into the video.
+    pub fn with_subtitle_service(mut self, service: SubtitleService) -> Self {
+        self.subtitle_service = Some(service);
         self
     }
 
@@ -736,6 +796,38 @@ impl HlsService {
         let codec = tech_info.as_ref().and_then(|t| t.video_codec.as_deref());
         encoder = hls::resolve_session_encoder(encoder, codec, self.av1_gpu_ladder);
 
+        // Resolve an optional bitmap subtitle burn-in before the session key so
+        // burned and unburned producers (and different tracks) never share.
+        let burn_in = match &options.subtitle_track_id {
+            Some(track_id) => {
+                let subtitles = self
+                    .subtitle_service
+                    .as_ref()
+                    .ok_or(HlsServiceError::SubtitleBurnInUnavailable)?;
+                let resolved = subtitles
+                    .resolve_burn_in(item_id.clone(), track_id.clone())
+                    .await
+                    .map_err(map_subtitle_burn_error)?;
+                match resolved {
+                    SubtitleBurnIn::EmbeddedBitmap { stream_index } => Some((
+                        track_id.clone(),
+                        hls::HlsBurnIn::EmbeddedBitmap { stream_index },
+                    )),
+                    SubtitleBurnIn::Text(_) => {
+                        return Err(HlsServiceError::SubtitleUnsupported(
+                            "text subtitles are served as WebVTT, not burned into HLS".to_owned(),
+                        ));
+                    }
+                }
+            }
+            None => None,
+        };
+        let burn_in_stream = burn_in.as_ref().map(|(_, burn)| *burn);
+        // Bitmap overlay runs on CPU frames; the full-GPU VAAPI ladder
+        // (scale_vaapi on VAAPI surfaces) cannot host it. Keep the encoder
+        // mechanism and its CPU-chain/upload path instead.
+        encoder = encoder_for_burn_in(encoder, burn_in_stream);
+
         // AAC by default; copy the source bitstream when its codec is in the whitelist
         // (empty by default — Chrome cannot play ac3/eac3 in TS MSE).
         let audio_enc = audio_encoder_for("aac")
@@ -772,6 +864,7 @@ impl HlsService {
             &tiers,
             audio_mode,
             encoder.codec,
+            options.subtitle_track_id.clone(),
         );
         let owner_key = owner.owner_key();
         let reader = reader_key(&owner_key, options.client_id.as_deref());
@@ -850,6 +943,7 @@ impl HlsService {
                 audio_mode,
                 effective_start,
                 audio_channels,
+                burn_in_stream,
             )
             .await?;
 
@@ -916,6 +1010,7 @@ impl HlsService {
                     audio_mode,
                     effective_start,
                     audio_channels,
+                    burn_in_stream,
                 )
                 .await?;
                 active_encoder = next;
@@ -1414,6 +1509,7 @@ impl HlsService {
                     client_id: options.client_id,
                     party_id: options.party_id,
                     per_user_permit_key: options.per_user_permit_key,
+                    subtitle_track_id: options.subtitle_track_id,
                 },
             )
             .await?;
@@ -1492,6 +1588,7 @@ impl HlsService {
                     client_id: options.client_id,
                     party_id: None,
                     per_user_permit_key: options.per_user_permit_key,
+                    subtitle_track_id: options.subtitle_track_id,
                 },
             )
             .await?;
@@ -1769,6 +1866,7 @@ impl HlsService {
                     &[],
                     mariner_media::hls::HlsAudioMode::Reencode("aac"),
                     mariner_media::hardware::OutputCodec::H264,
+                    None,
                 )
             }),
             tiers: Vec::new(),
@@ -2573,6 +2671,34 @@ mod tests {
         assert_eq!(service.encoder.name, "libx264");
     }
 
+    #[test]
+    fn burn_in_keeps_hardware_encoder_on_cpu_chain_while_unburned_keeps_gpu_ladder() {
+        let vaapi = mariner_media::hardware::ladder_encoder_for_mechanism(
+            mariner_media::hardware::Mechanism::Vaapi,
+            0,
+            mariner_media::hardware::OutputCodec::H264,
+        )
+        .expect("h264_vaapi")
+        .with_gpu_ladder(true);
+        assert!(vaapi.uses_gpu_ladder());
+
+        let burned = encoder_for_burn_in(
+            vaapi.clone(),
+            Some(hls::HlsBurnIn::EmbeddedBitmap { stream_index: 2 }),
+        );
+        assert!(!burned.uses_gpu_ladder(), "burn-in must use the CPU chain");
+        assert_eq!(burned.name, "h264_vaapi", "hardware encoder survives");
+        assert!(burned.is_hardware());
+        assert_eq!(burned.filter_suffix(), ",format=nv12,hwupload");
+
+        let unburned = encoder_for_burn_in(vaapi.clone(), None);
+        assert!(
+            unburned.uses_gpu_ladder(),
+            "non-burn sessions keep full GPU"
+        );
+        assert_eq!(unburned.name, vaapi.name);
+    }
+
     #[tokio::test]
     async fn cleanup_returns_zero_for_empty_cache() {
         let (_tmp, cache) = test_cache_dir();
@@ -3138,6 +3264,7 @@ mod tests {
             &[],
             mariner_media::hls::HlsAudioMode::Reencode("aac"),
             mariner_media::hardware::OutputCodec::H264,
+            None,
         )
     }
 
@@ -3803,6 +3930,21 @@ mod tests {
                 .await,
             "admins still serve"
         );
+    }
+
+    #[test]
+    fn map_subtitle_burn_error_preserves_file_missing() {
+        let err = map_subtitle_burn_error(crate::services::SubtitleServiceError::FileMissing(
+            "item-1".into(),
+        ));
+        assert!(
+            matches!(err, HlsServiceError::SubtitleFileMissing(id) if id == "item-1"),
+            "FileMissing must stay distinct from ItemNotFound"
+        );
+        let item_err = map_subtitle_burn_error(
+            crate::services::SubtitleServiceError::ItemNotFound("item-2".into()),
+        );
+        assert!(matches!(item_err, HlsServiceError::ItemNotFound(id) if id == "item-2"));
     }
 
     #[tokio::test]

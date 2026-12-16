@@ -171,6 +171,7 @@ function makePlayerValue(overrides: Partial<PlayerContextValue> = {}): PlayerCon
       openChat: vi.fn(),
       closeChat: vi.fn(),
       setSubtitle: vi.fn(),
+      clearPartyBurn: vi.fn(),
       setSubtitleOffset: vi.fn(),
       setSubtitleStyle: vi.fn(),
       setQuality: vi.fn(),

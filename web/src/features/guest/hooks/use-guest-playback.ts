@@ -17,7 +17,7 @@ import {
 } from "@/features/player/lib/direct-play";
 import { resolveHlsLevelIndex } from "@/features/player/lib/hls-level-resolve";
 import { INITIAL_MEDIA, mediaReducer } from "@/features/player/lib/media-reducer";
-import { MAX_FATAL_RECOVERIES } from "@/features/player/lib/player-constants";
+import { HLS_END_RUNWAY_S, MAX_FATAL_RECOVERIES } from "@/features/player/lib/player-constants";
 import { attemptPlay } from "@/features/player/lib/player-utils";
 import { qualityOptions } from "@/features/player/lib/quality-options";
 import { useGuestHls } from "@/features/guest/hooks/use-guest";
@@ -52,13 +52,21 @@ export interface GuestPlaybackOptions {
   /** The item detail has resolved — the <video> element is mounted. */
   ready: boolean;
   summary: TechnicalSummary | null;
+  /** Selected embedded bitmap subtitle track to burn into an HLS transcode. */
+  burnSubtitleId?: string | null;
 }
 
 /**
  * Guest playback: source selection, attach, transport, quality and revocation
  * detection, without the account-owned machinery (resume, next-up, markers).
  */
-export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybackOptions) {
+export function useGuestPlayback({
+  token,
+  itemId,
+  ready,
+  summary,
+  burnSubtitleId = null,
+}: GuestPlaybackOptions) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const hlsRef = useRef<HlsType | null>(null);
@@ -77,6 +85,9 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
   const [explanation, setExplanation] = useState<PlaybackExplanation | null>(null);
   /** Requested anchor for the current HLS/remux source (0 = start). */
   const [startSeconds, setStartSeconds] = useState(0);
+  // The burn track applied to the current HLS query; updated together with the
+  // anchor so a track change mints exactly one session at the current position.
+  const [appliedBurn, setAppliedBurn] = useState<string | null>(burnSubtitleId);
   const [reloadKey, setReloadKey] = useState(0);
   const [authError, setAuthError] = useState<GuestInvalidReason | null>(null);
   const [ended, setEnded] = useState(false);
@@ -89,7 +100,12 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
   mutedRef.current = media.muted;
   videoErrorRef.current = media.videoError;
 
-  const hls = useGuestHls(token, itemId, mode === "hls" ? startSeconds : null);
+  const hls = useGuestHls(
+    token,
+    itemId,
+    mode === "hls" ? startSeconds : null,
+    mode === "hls" ? appliedBurn : null,
+  );
   const sessionStart = mode === "hls" ? (hls.data?.start_seconds ?? startSeconds) : startSeconds;
   sessionStartRef.current = sessionStart;
 
@@ -114,6 +130,30 @@ export function useGuestPlayback({ token, itemId, ready, summary }: GuestPlaybac
     setMode(decided.mode);
     setExplanation(decided);
   }, [ready, summary, reloadKey]);
+
+  // Changing which bitmap track is burned in needs a fresh HLS session anchored
+  // at the current content position. Direct/remux never burns, so only track the
+  // selection there and apply it if HLS playback begins.
+  useEffect(() => {
+    const next = burnSubtitleId ?? null;
+    if (mode !== "hls") {
+      if (appliedBurn !== next) setAppliedBurn(next);
+      return;
+    }
+    if (appliedBurn === next) return;
+    const video = videoRef.current;
+    const current = (video?.currentTime ?? 0) + sessionStartRef.current;
+    const total = hls.data?.duration_seconds ?? 0;
+    const capped =
+      total > 0
+        ? Math.min(Math.max(0, current), Math.max(0, total - HLS_END_RUNWAY_S))
+        : Math.max(0, current);
+    autoPlayRef.current = video ? !video.paused : true;
+    dispatch({ type: "position", position: capped });
+    dispatch({ type: "preparing", preparing: true });
+    setAppliedBurn(next);
+    setStartSeconds(capped);
+  }, [burnSubtitleId, mode, appliedBurn, hls.data?.duration_seconds]);
 
   useEffect(() => {
     if (mode !== "hls") return;

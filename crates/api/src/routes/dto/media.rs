@@ -190,6 +190,9 @@ pub struct SubtitleResponse {
     /// True when the format can be served as WebVTT. Bitmap subtitles are
     /// listed but `false`.
     pub servable: bool,
+    /// True when an embedded bitmap subtitle track (PGS/DVD) can be burned into
+    /// an HLS transcode or prepared download copy instead of served as WebVTT.
+    pub burnable: bool,
     /// Forced tracks are shown even when subtitles are off.
     pub forced: bool,
     /// The player should enable this track by default.
@@ -215,6 +218,11 @@ impl SubtitleResponse {
             // `format` stores normalized names for servable formats and the raw
             // codec otherwise.
             servable: matches!(track.format.as_str(), "srt" | "ass" | "vtt"),
+            burnable: mariner_core::is_burnable_bitmap(
+                track.source.as_str(),
+                &track.format,
+                track.track_index,
+            ),
             forced: track.forced,
             is_default: track.is_default,
             hearing_impaired: track.hearing_impaired,
@@ -821,6 +829,51 @@ mod tests {
             guest.master_playlist_url,
             "/api/v1/share/tok-1/hls/11111111-2222-4333-8444-555555555555/master.m3u8"
         );
+    }
+
+    #[test]
+    fn subtitle_response_keeps_servable_and_marks_embedded_bitmap_burnable() {
+        use mariner_core::{ItemId, SubtitleId, SubtitleSource};
+        let base = Subtitle {
+            id: SubtitleId::new(),
+            media_item_id: ItemId::new(),
+            language: Some("eng".to_owned()),
+            title: None,
+            format: "hdmv_pgs_subtitle".to_owned(),
+            source: SubtitleSource::Embedded,
+            forced: false,
+            is_default: false,
+            hearing_impaired: false,
+            track_index: Some(2),
+            file_path: None,
+            converted_path: None,
+            provider: None,
+            provider_file_id: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let pgs = SubtitleResponse::from_subtitle(&base);
+        assert!(!pgs.servable, "bitmap tracks stay not servable as WebVTT");
+        assert!(pgs.burnable, "embedded PGS is burnable");
+
+        let dvd = SubtitleResponse::from_subtitle(&Subtitle {
+            format: "dvd_subtitle".to_owned(),
+            ..base.clone()
+        });
+        assert!(dvd.burnable);
+
+        let sidecar_bitmap = SubtitleResponse::from_subtitle(&Subtitle {
+            source: SubtitleSource::External,
+            ..base.clone()
+        });
+        assert!(!sidecar_bitmap.burnable, "only embedded bitmap tracks burn");
+
+        let text = SubtitleResponse::from_subtitle(&Subtitle {
+            format: "srt".to_owned(),
+            ..base
+        });
+        assert!(text.servable);
+        assert!(!text.burnable);
     }
 
     #[test]

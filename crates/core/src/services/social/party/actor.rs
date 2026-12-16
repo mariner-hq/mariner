@@ -28,6 +28,8 @@ pub(super) struct MintSpec {
     /// Last-known content duration (0 before the first mint), used to cap
     /// re-mint anchors so a session leaves at least the end runway of content.
     pub(super) duration_seconds: f64,
+    /// Party-selected bitmap subtitle track burned into the shared session.
+    pub(super) subtitle_track_id: Option<SubtitleId>,
 }
 
 impl MintSpec {
@@ -43,6 +45,7 @@ impl MintSpec {
             client_id: Some(self.client_key()),
             party_id: Some(self.party_id.clone()),
             per_user_permit_key: Some(self.client_key()),
+            subtitle_track_id: self.subtitle_track_id.clone(),
         }
     }
 }

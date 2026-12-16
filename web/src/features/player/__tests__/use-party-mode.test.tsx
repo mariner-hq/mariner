@@ -497,6 +497,219 @@ describe("player party mode", () => {
     expect(hlsMockRef.current?.destroy).not.toHaveBeenCalled();
   });
 
+  it("routes a party burnable subtitle selection through the shared set_subtitle control", async () => {
+    const api = setupApi();
+    api("subtitles.items.subtitles.get").mockResolvedValue(
+      apiOk([
+        {
+          id: "sub-pgs",
+          media_item_id: "item-1",
+          language: "en",
+          title: null,
+          format: "hdmv_pgs_subtitle",
+          source: "embedded",
+          forced: false,
+          is_default: false,
+          servable: false,
+          burnable: true,
+          hearing_impaired: false,
+          track_index: 2,
+          created_at: 0,
+          updated_at: 0,
+        },
+      ]),
+    );
+    const { resultRef } = renderPartyPlayer("party-1");
+    await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
+    await waitFor(() => expect(resultRef.current?.subtitleTracks[0]?.id).toBe("sub-pgs"));
+
+    act(() => {
+      resultRef.current?.actions.setSubtitle("sub-pgs");
+    });
+    await vi.waitFor(() =>
+      expect(api("party.parties.control.post")).toHaveBeenCalledWith("party-1", {
+        action: "set_subtitle",
+        track_id: "sub-pgs",
+      }),
+    );
+    // No solo session is minted; the server re-mints the shared room session.
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+    expect(api("subtitles.items.subtitles.getById.get")).not.toHaveBeenCalled();
+
+    // Personal Off is local only; the explicit room control clears the shared burn.
+    act(() => {
+      resultRef.current?.actions.setSubtitle(null);
+    });
+    await vi.waitFor(() => expect(resultRef.current?.state.subtitle).toBeNull());
+    expect(api("party.parties.control.post")).toHaveBeenCalledTimes(1);
+    act(() => {
+      resultRef.current?.actions.clearPartyBurn();
+    });
+    await vi.waitFor(() =>
+      expect(api("party.parties.control.post")).toHaveBeenLastCalledWith("party-1", {
+        action: "set_subtitle",
+        track_id: null,
+      }),
+    );
+  });
+
+  it("keeps personal text and Off local while the room is burning a bitmap track", async () => {
+    const api = setupApi();
+    api("subtitles.items.subtitles.get").mockResolvedValue(
+      apiOk([
+        {
+          id: "sub-pgs",
+          media_item_id: "item-1",
+          language: "en",
+          title: null,
+          format: "hdmv_pgs_subtitle",
+          source: "embedded",
+          forced: false,
+          is_default: false,
+          servable: false,
+          burnable: true,
+          hearing_impaired: false,
+          track_index: 2,
+          created_at: 0,
+          updated_at: 0,
+        },
+        {
+          id: "sub-en",
+          media_item_id: "item-1",
+          language: "en",
+          title: null,
+          format: "vtt",
+          source: "embedded",
+          forced: false,
+          is_default: false,
+          servable: true,
+          burnable: false,
+          hearing_impaired: false,
+          track_index: 3,
+          created_at: 0,
+          updated_at: 0,
+        },
+        {
+          id: "sub-fr",
+          media_item_id: "item-1",
+          language: "fr",
+          title: null,
+          format: "vtt",
+          source: "embedded",
+          forced: false,
+          is_default: false,
+          servable: true,
+          burnable: false,
+          hearing_impaired: false,
+          track_index: 4,
+          created_at: 0,
+          updated_at: 0,
+        },
+      ]),
+    );
+    const { resultRef } = renderPartyPlayer("party-1");
+    await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
+    await waitFor(() => expect(resultRef.current?.subtitleTracks.length).toBe(3));
+
+    // The room is already burning a shared PGS track.
+    emit("party.transport", {
+      transport: transport({
+        position_seconds: 120,
+        session: {
+          session_id: "party-sess-2",
+          session_start_seconds: 120,
+          tier_names: ["1080p"],
+          subtitle_track_id: "sub-pgs",
+        },
+      }),
+    });
+    await vi.waitFor(() => expect(resultRef.current?.state.subtitle).toBe("sub-pgs"));
+    const hlsCallsBefore = (api("streaming.items.hls.get").mock.calls ?? []).length;
+
+    act(() => {
+      resultRef.current?.actions.setSubtitle("sub-en");
+    });
+    await vi.waitFor(() => expect(resultRef.current?.state.subtitle).toBe("sub-en"));
+    act(() => {
+      resultRef.current?.actions.setSubtitle(null);
+    });
+    await vi.waitFor(() => expect(resultRef.current?.state.subtitle).toBeNull());
+
+    expect(api("party.parties.control.post")).not.toHaveBeenCalled();
+    expect((api("streaming.items.hls.get").mock.calls ?? []).length).toBe(hlsCallsBefore);
+    expect(resultRef.current?.party?.burnedSubtitleTrackId).toBe("sub-pgs");
+
+    // Only the explicit party clear control clears the shared room burn.
+    act(() => {
+      resultRef.current?.actions.clearPartyBurn();
+    });
+    await vi.waitFor(() =>
+      expect(api("party.parties.control.post")).toHaveBeenCalledWith("party-1", {
+        action: "set_subtitle",
+        track_id: null,
+      }),
+    );
+  });
+
+  it("mirrors the room-selected burn track into local subtitle state and clears it when the room clears", async () => {
+    const api = setupApi();
+    api("subtitles.items.subtitles.get").mockResolvedValue(
+      apiOk([
+        {
+          id: "sub-pgs",
+          media_item_id: "item-1",
+          language: "en",
+          title: null,
+          format: "hdmv_pgs_subtitle",
+          source: "embedded",
+          forced: false,
+          is_default: false,
+          servable: false,
+          burnable: true,
+          hearing_impaired: false,
+          track_index: 2,
+          created_at: 0,
+          updated_at: 0,
+        },
+      ]),
+    );
+    const { resultRef } = renderPartyPlayer("party-1");
+    await waitFor(() => expect(hlsMockRef.current?.loadSource).toHaveBeenCalled());
+    await waitFor(() => expect(resultRef.current?.subtitleTracks[0]?.id).toBe("sub-pgs"));
+
+    emit("party.transport", {
+      transport: transport({
+        position_seconds: 120,
+        session: {
+          session_id: "party-sess-2",
+          session_start_seconds: 120,
+          tier_names: ["1080p"],
+          subtitle_track_id: "sub-pgs",
+        },
+      }),
+    });
+    await vi.waitFor(() => expect(resultRef.current?.state.subtitle).toBe("sub-pgs"));
+    // A burned bitmap track is already in the video — no WebVTT fetch.
+    expect(api("subtitles.items.subtitles.getById.get")).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(hlsMockRef.current?.loadSource).toHaveBeenCalledWith("/api/v1/hls/party-sess-2/master.m3u8"),
+    );
+
+    // Another member clears the room burn track; the local bitmap selection clears.
+    emit("party.transport", {
+      transport: transport({
+        position_seconds: 120,
+        session: {
+          session_id: "party-sess-3",
+          session_start_seconds: 120,
+          tier_names: ["1080p"],
+          subtitle_track_id: null,
+        },
+      }),
+    });
+    await vi.waitFor(() => expect(resultRef.current?.state.subtitle).toBeNull());
+  });
+
   it("exits party mode cleanly on item completion (no failure overlay)", async () => {
     setupApi();
     const { resultRef } = renderPartyPlayer("party-1");

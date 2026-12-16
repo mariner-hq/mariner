@@ -609,7 +609,17 @@ export const strings = {
     /** SDH / CC (hearing-impaired) track badge. */
     sdh: "SDH",
     /** Shown on a bitmap subtitle track the server can't convert to WebVTT. */
-    subtitleNotSupported: "Image subtitles — not supported yet",
+    subtitleNotSupported: "Not supported",
+    /** Download option note for a bitmap subtitle burned into the copy. */
+    subtitleBurnIn: "Burned into the video",
+    /** Collapsible group headers in the player subtitles tab. */
+    subtitleTextGroup: "Text subtitles",
+    subtitleImageGroup: "Image subtitles",
+    /** Info tooltip shown next to the image subtitles group header. */
+    subtitleImageHint:
+      "Image subtitles (PGS/DVD) are burned into the video when Mariner transcodes this title.",
+    /** Explicit party control that clears the room's shared burn-in track. */
+    subtitleClearSharedBurn: "Clear shared burn-in",
     streaming: (quality: string) => `Streaming ${quality}`,
     // Plain-language copy, not an apology.
     transcodeReason: "Adaptive streaming — the server transcodes the video so it plays smoothly on any device.",

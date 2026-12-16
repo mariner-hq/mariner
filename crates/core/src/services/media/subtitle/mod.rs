@@ -48,6 +48,16 @@ pub struct ServedSubtitle {
     pub path: PathBuf,
 }
 
+/// A resolved subtitle burn-in source for a transcode (HLS or prepared copy).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubtitleBurnIn {
+    /// A standalone text file rendered with ffmpeg's `subtitles=` filter.
+    Text(PathBuf),
+    /// An embedded bitmap stream (PGS/DVD), overlaid on CPU frames before the
+    /// video is scaled/encoded.
+    EmbeddedBitmap { stream_index: i64 },
+}
+
 /// Sniff a downloaded subtitle's format from its bytes.
 fn sniff_format(bytes: &[u8]) -> SubtitleFormat {
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]);

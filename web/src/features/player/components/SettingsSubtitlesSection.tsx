@@ -1,5 +1,7 @@
-import { Check } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { Check, ChevronDown, Info } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { SubtitleStyle } from "@/features/player/hooks/use-player";
@@ -14,6 +16,10 @@ export interface SettingsSubtitlesSectionProps {
   onSubtitleOffsetChange: (seconds: number) => void;
   subtitleStyle: SubtitleStyle;
   onSubtitleStyleChange: (style: SubtitleStyle) => void;
+  /** Party-only: the room's shared burned-in bitmap track, when active. */
+  sharedBurnTrackId?: string | null;
+  /** Party-only: explicit control to clear the shared burn-in track. */
+  onClearSharedBurn?: () => void;
 }
 
 function StyleGroup({
@@ -51,8 +57,113 @@ function StyleGroup({
   );
 }
 
-/** Subtitles tab: track list (Off + forced/SDH badges), sync offset, and style pickers.
- *  Sync and style hide for tracks-less items since there is nothing to display. */
+function SubtitleTrackRow({
+  track,
+  selected,
+  onSelect,
+}: {
+  track: SubtitleTrackOption;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const secondary =
+    track.servable || track.burnable
+      ? (track.detail ??
+        (track.language && track.label !== track.language ? track.language : null))
+      : strings.player.subtitleNotSupported;
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onSelect}
+        disabled={!track.selectable}
+        aria-pressed={selected}
+        className={cn(
+          "flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition-colors",
+          selected ? "bg-secondary-container text-on-secondary-container" : "text-on-surface hover:bg-surface-container",
+          !track.selectable && "cursor-not-allowed opacity-50 hover:bg-transparent",
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 flex-col">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate">{track.label}</span>
+              {track.forced && <Badge variant="muted">{strings.player.forced}</Badge>}
+              {track.hearingImpaired && <Badge variant="muted">{strings.player.sdh}</Badge>}
+            </span>
+            {secondary && (
+              <span className="truncate text-xs text-on-surface-variant">{secondary}</span>
+            )}
+          </span>
+        </span>
+        {selected && <Check className="h-4 w-4 shrink-0 text-accent-sea-glass" aria-hidden="true" />}
+      </button>
+    </li>
+  );
+}
+
+function SubtitleGroup({
+  title,
+  open,
+  onToggle,
+  tooltip,
+  tracks,
+  activeSubtitle,
+  onSubtitleChange,
+}: {
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  tooltip?: string;
+  tracks: SubtitleTrackOption[];
+  activeSubtitle: string | null;
+  onSubtitleChange: (id: string | null) => void;
+}) {
+  const listId = useId();
+  return (
+    <div>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={listId}
+          onClick={onToggle}
+          className="flex flex-1 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-on-surface-variant transition-colors hover:bg-surface-container"
+        >
+          <ChevronDown
+            className={cn("h-4 w-4 shrink-0 transition-transform", !open && "-rotate-90")}
+            aria-hidden="true"
+          />
+          <span>{title}</span>
+        </button>
+        {tooltip && (
+          <Tooltip content={tooltip}>
+            <button
+              type="button"
+              aria-label={`${strings.common.moreInfo}: ${title}`}
+              className="rounded-lg p-1.5 text-on-surface-variant transition-colors hover:bg-surface-container"
+            >
+              <Info className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </Tooltip>
+        )}
+      </div>
+      <ul id={listId} hidden={!open} className={cn("mt-1 space-y-1", !open && "hidden")}>
+        {tracks.map((track) => (
+          <SubtitleTrackRow
+            key={track.id}
+            track={track}
+            selected={track.id === activeSubtitle}
+            onSelect={() => onSubtitleChange(track.id)}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Subtitles tab: Off, collapsible text/image track lists, sync offset, and style
+ *  pickers. Sync and style hide for tracks-less items since there is nothing to display. */
 export function SettingsSubtitlesSection({
   subtitleTracks,
   activeSubtitle,
@@ -61,68 +172,83 @@ export function SettingsSubtitlesSection({
   onSubtitleOffsetChange,
   subtitleStyle,
   onSubtitleStyleChange,
+  sharedBurnTrackId = null,
+  onClearSharedBurn,
 }: SettingsSubtitlesSectionProps) {
+  const textTracks = subtitleTracks.filter((track) => track.servable);
+  const imageTracks = subtitleTracks.filter((track) => !track.servable);
+  const [openGroups, setOpenGroups] = useState<{ text: boolean; image: boolean }>(() => {
+    const activeTrack = subtitleTracks.find((track) => track.id === activeSubtitle);
+    const activeGroup = activeTrack ? (activeTrack.servable ? "text" : "image") : null;
+    return {
+      text: activeGroup === "text" || (activeGroup === null && textTracks.length > 0),
+      image:
+        activeGroup === "image" ||
+        (activeGroup === null && textTracks.length === 0 && imageTracks.length > 0),
+    };
+  });
+
+  useEffect(() => {
+    const activeTrack = subtitleTracks.find((track) => track.id === activeSubtitle);
+    if (!activeTrack) return;
+    const group = activeTrack.servable ? "text" : "image";
+    setOpenGroups((previous) =>
+      previous[group] ? previous : { ...previous, [group]: true },
+    );
+  }, [activeSubtitle, subtitleTracks]);
+
+  const toggleGroup = (group: "text" | "image") =>
+    setOpenGroups((previous) => ({ ...previous, [group]: !previous[group] }));
+
   return (
     <section aria-label={strings.player.subtitles}>
       {subtitleTracks.length === 0 ? (
         <p className="text-sm text-on-surface-variant">{strings.player.noSubtitles}</p>
       ) : (
-        <ul className="space-y-1">
-          <li>
+        <div className="space-y-1">
+          <button
+            type="button"
+            onClick={() => onSubtitleChange(null)}
+            aria-pressed={activeSubtitle === null}
+            className={cn(
+              "flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm transition-colors",
+              activeSubtitle === null ? "bg-secondary-container text-on-secondary-container" : "text-on-surface hover:bg-surface-container",
+            )}
+          >
+            <span>{strings.player.off}</span>
+            {activeSubtitle === null && <Check className="h-4 w-4 text-accent-sea-glass" aria-hidden="true" />}
+          </button>
+          {textTracks.length > 0 && (
+            <SubtitleGroup
+              title={strings.player.subtitleTextGroup}
+              open={openGroups.text}
+              onToggle={() => toggleGroup("text")}
+              tracks={textTracks}
+              activeSubtitle={activeSubtitle}
+              onSubtitleChange={onSubtitleChange}
+            />
+          )}
+          {imageTracks.length > 0 && (
+            <SubtitleGroup
+              title={strings.player.subtitleImageGroup}
+              open={openGroups.image}
+              onToggle={() => toggleGroup("image")}
+              tooltip={strings.player.subtitleImageHint}
+              tracks={imageTracks}
+              activeSubtitle={activeSubtitle}
+              onSubtitleChange={onSubtitleChange}
+            />
+          )}
+          {sharedBurnTrackId && onClearSharedBurn && (
             <button
               type="button"
-              onClick={() => onSubtitleChange(null)}
-              className={cn(
-                "flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm transition-colors",
-                activeSubtitle === null ? "bg-secondary-container text-on-secondary-container" : "text-on-surface hover:bg-surface-container",
-              )}
+              onClick={onClearSharedBurn}
+              className="mt-1 w-full rounded-lg border border-outline-variant/40 px-3 py-2 text-xs font-medium text-on-surface-variant transition-colors hover:bg-surface-container"
             >
-              <span>{strings.player.off}</span>
-              {activeSubtitle === null && <Check className="h-4 w-4 text-accent-sea-glass" aria-hidden="true" />}
+              {strings.player.subtitleClearSharedBurn}
             </button>
-          </li>
-          {subtitleTracks.map((track) => {
-            const selected = track.id === activeSubtitle;
-            // Unservable bitmap tracks stay listed but inert with an honest
-            // note; the raw ISO code is the secondary line for a named language.
-            const secondary = !track.servable
-              ? strings.player.subtitleNotSupported
-              : (track.detail ??
-                (track.language && track.label !== track.language ? track.language : null));
-            return (
-              <li key={track.id}>
-                <button
-                  type="button"
-                  onClick={() => onSubtitleChange(track.id)}
-                  disabled={!track.servable}
-                  className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition-colors",
-                    selected ? "bg-secondary-container text-on-secondary-container" : "text-on-surface hover:bg-surface-container",
-                    !track.servable && "cursor-not-allowed opacity-50 hover:bg-transparent",
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="flex min-w-0 flex-col">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span className="truncate">{track.label}</span>
-                        {track.forced && (
-                          <Badge variant="muted">{strings.player.forced}</Badge>
-                        )}
-                        {track.hearingImpaired && (
-                          <Badge variant="muted">{strings.player.sdh}</Badge>
-                        )}
-                      </span>
-                      {secondary && (
-                        <span className="truncate text-xs text-on-surface-variant">{secondary}</span>
-                      )}
-                    </span>
-                  </span>
-                  {selected && <Check className="h-4 w-4 shrink-0 text-accent-sea-glass" aria-hidden="true" />}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+          )}
+        </div>
       )}
 
       {subtitleTracks.length > 0 && (

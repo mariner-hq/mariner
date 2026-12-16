@@ -14,6 +14,7 @@ function track(overrides: Partial<SubtitleResponse> = {}): SubtitleResponse {
     forced: false,
     is_default: false,
     servable: true,
+    burnable: false,
     hearing_impaired: false,
     created_at: 0,
     updated_at: 0,
