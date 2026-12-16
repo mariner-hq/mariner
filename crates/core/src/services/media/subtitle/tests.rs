@@ -938,6 +938,109 @@ async fn materialize_for_burn_sidecar_embedded_and_bitmap() {
     assert!(matches!(err, SubtitleServiceError::UnsupportedFormat(_)));
 }
 
+/// `resolve_burn_in` returns embedded bitmap stream indices for PGS/database
+/// tracks and materialized text files for text tracks, rejecting external
+/// bitmap rows the same way the API's `burnable` flag does.
+#[tokio::test]
+async fn resolve_burn_in_selects_text_files_and_embedded_bitmap_streams() {
+    let ctx = setup().await;
+    let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
+    let media_dir = tempfile::tempdir().expect("tempdir");
+    let item_id = insert_movie_with_dir(&ctx, media_dir.path(), "ResolveBurn.mkv").await;
+    let sidecar = media_dir.path().join("ResolveBurn.en.srt");
+    std::fs::write(&sidecar, b"1\n00:00:01,000 --> 00:00:03,000\nhi\n\n").expect("write sidecar");
+    let base = NewSubtitle {
+        media_item_id: item_id.clone(),
+        language: Some("eng".to_owned()),
+        title: None,
+        format: "srt".to_owned(),
+        source: SubtitleSource::External,
+        forced: false,
+        is_default: false,
+        hearing_impaired: false,
+        track_index: None,
+        file_path: Some(sidecar.to_string_lossy().into_owned()),
+        converted_path: None,
+        provider: None,
+        provider_file_id: None,
+        created_at: ctx.t,
+        updated_at: ctx.t,
+    };
+    subtitle::insert_or_ignore(&ctx.handle, &base)
+        .await
+        .expect("sidecar row");
+    subtitle::insert_or_ignore(
+        &ctx.handle,
+        &NewSubtitle {
+            format: "hdmv_pgs_subtitle".to_owned(),
+            source: SubtitleSource::Embedded,
+            track_index: Some(2),
+            file_path: None,
+            ..base.clone()
+        },
+    )
+    .await
+    .expect("embedded pgs row");
+    subtitle::insert_or_ignore(
+        &ctx.handle,
+        &NewSubtitle {
+            format: "dvd_subtitle".to_owned(),
+            source: SubtitleSource::External,
+            track_index: None,
+            file_path: Some(
+                media_dir
+                    .path()
+                    .join("movie.sub")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            ..base.clone()
+        },
+    )
+    .await
+    .expect("external bitmap row");
+
+    let rows = subtitle::find_by_media_item_id(&ctx.pool, item_id.clone())
+        .await
+        .expect("rows");
+    let sidecar_id = rows
+        .iter()
+        .find(|r| r.source == SubtitleSource::External && r.format == "srt")
+        .expect("sidecar")
+        .id
+        .clone();
+    let bitmap_id = rows
+        .iter()
+        .find(|r| r.format == "hdmv_pgs_subtitle")
+        .expect("pgs")
+        .id
+        .clone();
+    let external_bitmap_id = rows
+        .iter()
+        .find(|r| r.format == "dvd_subtitle")
+        .expect("dvd")
+        .id
+        .clone();
+
+    let resolved = service
+        .resolve_burn_in(item_id.clone(), sidecar_id)
+        .await
+        .expect("text burn");
+    assert_eq!(resolved, SubtitleBurnIn::Text(sidecar));
+
+    let resolved = service
+        .resolve_burn_in(item_id.clone(), bitmap_id)
+        .await
+        .expect("bitmap burn");
+    assert_eq!(resolved, SubtitleBurnIn::EmbeddedBitmap { stream_index: 2 });
+
+    let err = service
+        .resolve_burn_in(item_id, external_bitmap_id)
+        .await
+        .expect_err("external bitmap is not burnable");
+    assert!(matches!(err, SubtitleServiceError::UnsupportedFormat(_)));
+}
+
 /// Same 404 surface as a missing item.
 #[tokio::test]
 async fn list_rejects_ungranted_standard_user() {

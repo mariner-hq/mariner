@@ -17,6 +17,14 @@ pub struct PartyService {
     pub(super) chat_reaction_cooldown: Duration,
 }
 
+/// What a transport control requested that needs the session-op lock: a far
+/// seek re-mints at the target, a subtitle change re-mints at the current room
+/// position with the selected burn-in track.
+enum ControlRemint {
+    Seek(f64),
+    Subtitle { track_id: Option<SubtitleId> },
+}
+
 impl PartyService {
     /// Create a party service; the default ops wrap a default `HlsService`, and
     /// the binary/tests override via `with_session_ops`.
@@ -80,6 +88,7 @@ impl PartyService {
                 session_id: session.session_id.clone(),
                 session_start_seconds: session.session_start_seconds,
                 tier_names: session.tier_names.clone(),
+                subtitle_track_id: session.subtitle_track_id.clone(),
             }),
         })
     }
@@ -453,6 +462,7 @@ impl PartyService {
             owner_is_admin: party.hls_owner_is_admin,
             owner_restriction: party.hls_owner_restriction.clone(),
             duration_seconds: party.duration_seconds,
+            subtitle_track_id: party.subtitle_track_id.clone(),
         })
     }
 
@@ -519,6 +529,7 @@ impl PartyService {
         let now = Instant::now();
         party.duration_seconds = started.duration_seconds;
         party.mint_failures = 0;
+        party.subtitle_track_id = spec.subtitle_track_id.clone();
         party.session = Some(PartySession {
             session_id: started.info.session_id.clone(),
             session_start_seconds: started.start_seconds,
@@ -528,6 +539,7 @@ impl PartyService {
                 .iter()
                 .map(|t| t.name.to_string())
                 .collect(),
+            subtitle_track_id: spec.subtitle_track_id.clone(),
             playing,
             base_seconds: started.start_seconds,
             base_timestamp: now,
@@ -591,6 +603,7 @@ impl PartyService {
                 last_entitlement_check: None,
             }],
             session: None,
+            subtitle_track_id: None,
             hls_owner: None,
             hls_owner_is_admin: actor.is_admin,
             hls_owner_restriction: actor.restriction.clone(),
@@ -937,6 +950,7 @@ impl PartyService {
             // Start always mints at 0; no duration is known, so the runway cap
             // is a no-op.
             duration_seconds: 0.0,
+            subtitle_track_id: None,
         };
         let started = self
             .ops
@@ -972,6 +986,7 @@ impl PartyService {
         party.hls_owner_is_admin = spec.owner_is_admin;
         party.hls_owner_restriction = spec.owner_restriction.clone();
         party.mint_failures = 0;
+        party.subtitle_track_id = spec.subtitle_track_id.clone();
         party.session = Some(PartySession {
             session_id: started.info.session_id.clone(),
             session_start_seconds: started.start_seconds,
@@ -981,6 +996,7 @@ impl PartyService {
                 .iter()
                 .map(|t| t.name.to_string())
                 .collect(),
+            subtitle_track_id: spec.subtitle_track_id.clone(),
             playing: true,
             base_seconds: 0.0,
             base_timestamp: now,
@@ -1002,6 +1018,30 @@ impl PartyService {
         Ok(view)
     }
 
+    /// A party burn-in selection must be an embedded PGS/DVD track of the
+    /// room's item; reject anything else before touching the live session.
+    async fn validate_burn_track(
+        &self,
+        item_id: &ItemId,
+        track_id: &SubtitleId,
+    ) -> Result<(), PartyError> {
+        let track = mariner_db::models::subtitle::find_by_id_and_item(
+            &self.pool,
+            track_id.clone(),
+            item_id.clone(),
+        )
+        .await?
+        .ok_or_else(|| PartyError::SubtitleTrackNotFound(track_id.to_string()))?;
+        let format = mariner_media::subtitles::format_from_string(&track.format);
+        if !format.is_bitmap()
+            || track.source != mariner_db::models::subtitle::SubtitleSource::Embedded
+            || track.track_index.is_none()
+        {
+            return Err(PartyError::SubtitleUnsupported(track.format));
+        }
+        Ok(())
+    }
+
     /// Transport control, last writer wins: apply to the server timeline and
     /// broadcast; every client, the actor included, applies the echo. A seek
     /// outside the session window re-mints at the target.
@@ -1018,7 +1058,7 @@ impl PartyService {
         // revoked grant does not leave room powers behind. A clean denial rejects
         // the control; a transient DB problem fails open so a blip cannot freeze
         // a live room.
-        {
+        let item_id = {
             let room = self.room(party_id).await?;
             let (live, seated, item_id) = {
                 let party = room.lock().await;
@@ -1029,7 +1069,7 @@ impl PartyService {
                 )
             };
             if live && seated {
-                let verdict = match media_item::find_by_id(&self.pool, item_id).await {
+                let verdict = match media_item::find_by_id(&self.pool, item_id.clone()).await {
                     Ok(item) => self.seat_still_entitled(&item, &actor.user_id).await,
                     // The item row is gone = a clean denial; a DB blip at the
                     // read itself is transient — same fail-open leg as the
@@ -1054,13 +1094,20 @@ impl PartyService {
                     Err(_) => {}
                 }
             }
+            item_id
+        };
+        if let PartyControl::SetSubtitle {
+            track_id: Some(track_id),
+        } = &control
+        {
+            self.validate_burn_track(&item_id, track_id).await?;
         }
         // Progress writes follow user-intent transitions (pause/seek), never the
         // play echo or periodic heartbeat noise.
         let is_progress_transition =
-            matches!(control, PartyControl::Pause | PartyControl::Seek { .. });
+            matches!(&control, PartyControl::Pause | PartyControl::Seek { .. });
         // Locked fast path: play/pause and in-window seeks never await the ops.
-        let remint: Option<f64> = {
+        let remint: Option<ControlRemint> = {
             let room = self.room(party_id).await?;
             let mut party = room.lock().await;
             if party.state != PartyState::Live {
@@ -1128,61 +1175,122 @@ impl PartyService {
                         );
                         None
                     } else {
-                        Some(target)
+                        Some(ControlRemint::Seek(target))
+                    }
+                }
+                PartyControl::SetSubtitle { track_id } => {
+                    let session = party.session.as_ref().ok_or(PartyError::PartyEnded)?;
+                    if session.subtitle_track_id == track_id {
+                        None
+                    } else {
+                        Some(ControlRemint::Subtitle { track_id })
                     }
                 }
             }
         };
-        if let Some(target) = remint {
-            // Serialize replacement: another far seek may have re-anchored the
-            // window while this one waited, so re-evaluate against the current
-            // session.
+        if let Some(remint) = remint {
+            // Serialize replacement: another control may have re-anchored the
+            // window or changed the subtitle while this one waited, so re-evaluate
+            // under the session-op lock.
             let op = {
                 let room = self.room(party_id).await?;
                 self.session_op(&room).await
             };
             let _guard = op.lock().await;
-            let decision = {
-                let room = self.room(party_id).await?;
-                let mut party = room.lock().await;
-                if party.state != PartyState::Live {
-                    return Err(PartyError::PartyEnded);
+            match remint {
+                ControlRemint::Seek(target) => {
+                    let decision = {
+                        let room = self.room(party_id).await?;
+                        let mut party = room.lock().await;
+                        if party.state != PartyState::Live {
+                            return Err(PartyError::PartyEnded);
+                        }
+                        if !party.seats.iter().any(|s| s.user_id == actor.user_id) {
+                            return Err(PartyError::NotAParticipant);
+                        }
+                        let now = Instant::now();
+                        let Some(session) = party.session.as_mut() else {
+                            return Err(PartyError::PartyEnded);
+                        };
+                        let position_now = session.position_at(now);
+                        let in_window = target >= session.session_start_seconds - 1.0
+                            && target <= position_now + PARTY_SEEK_LEAD_SECONDS;
+                        if in_window {
+                            // The window moved under us — this is now a plain timeline update.
+                            session.recompute_base(now);
+                            // Clamp up to the window start, same as the fast path.
+                            session.base_seconds = target.max(session.session_start_seconds);
+                            Self::broadcast(
+                                &party,
+                                "party.transport",
+                                Self::transport_payload(&party, now),
+                            );
+                            None
+                        } else {
+                            Some(session.session_id.clone())
+                        }
+                    };
+                    if let Some(old_session) = decision {
+                        // End the old session first or its slot deadlocks the new mint;
+                        // already-gone is fine.
+                        let spec = self.mint_spec(party_id).await?;
+                        let _ = self
+                            .ops
+                            .end_session(&old_session, &spec.owner, spec.owner_is_admin)
+                            .await;
+                        self.apply_mint(party_id, target, stream, playback, events)
+                            .await?;
+                    }
                 }
-                if !party.seats.iter().any(|s| s.user_id == actor.user_id) {
-                    return Err(PartyError::NotAParticipant);
-                }
-                let now = Instant::now();
-                let Some(session) = party.session.as_mut() else {
-                    return Err(PartyError::PartyEnded);
-                };
-                let position_now = session.position_at(now);
-                let in_window = target >= session.session_start_seconds - 1.0
-                    && target <= position_now + PARTY_SEEK_LEAD_SECONDS;
-                if in_window {
-                    // The window moved under us — this is now a plain timeline update.
-                    session.recompute_base(now);
-                    // Clamp up to the window start, same as the fast path.
-                    session.base_seconds = target.max(session.session_start_seconds);
-                    Self::broadcast(
-                        &party,
-                        "party.transport",
-                        Self::transport_payload(&party, now),
-                    );
-                    None
-                } else {
-                    Some(session.session_id.clone())
-                }
-            };
-            if let Some(old_session) = decision {
-                // End the old session first or its slot deadlocks the new mint;
-                // already-gone is fine.
-                let spec = self.mint_spec(party_id).await?;
-                let _ = self
-                    .ops
-                    .end_session(&old_session, &spec.owner, spec.owner_is_admin)
+                ControlRemint::Subtitle { track_id } => {
+                    let (old_session, target, previous_selected) = {
+                        let room = self.room(party_id).await?;
+                        let mut party = room.lock().await;
+                        if party.state != PartyState::Live {
+                            return Err(PartyError::PartyEnded);
+                        }
+                        if !party.seats.iter().any(|s| s.user_id == actor.user_id) {
+                            return Err(PartyError::NotAParticipant);
+                        }
+                        let now = Instant::now();
+                        let session = party.session.as_ref().ok_or(PartyError::PartyEnded)?;
+                        if session.subtitle_track_id == track_id {
+                            return Ok(());
+                        }
+                        let position_now = session.position_at(now);
+                        let target = if party.duration_seconds > 0.0 {
+                            position_now.clamp(
+                                0.0,
+                                (party.duration_seconds - PARTY_MINT_END_RUNWAY_S).max(0.0),
+                            )
+                        } else {
+                            position_now.max(0.0)
+                        };
+                        let old_session = session.session_id.clone();
+                        let previous = party.subtitle_track_id.clone();
+                        party.subtitle_track_id = track_id;
+                        (old_session, target, previous)
+                    };
+                    let applied: Result<(), PartyError> = async {
+                        let spec = self.mint_spec(party_id).await?;
+                        let _ = self
+                            .ops
+                            .end_session(&old_session, &spec.owner, spec.owner_is_admin)
+                            .await;
+                        self.apply_mint(party_id, target, stream, playback, events)
+                            .await
+                    }
                     .await;
-                self.apply_mint(party_id, target, stream, playback, events)
-                    .await?;
+                    if let Err(error) = applied {
+                        // Restore the previous selection so crash recovery re-mints
+                        // the track the room was actually using.
+                        if let Ok(room) = self.room(party_id).await {
+                            let mut party = room.lock().await;
+                            party.subtitle_track_id = previous_selected;
+                        }
+                        return Err(error);
+                    }
+                }
             }
         }
         if is_progress_transition {

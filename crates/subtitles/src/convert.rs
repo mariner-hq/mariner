@@ -19,7 +19,9 @@ pub fn to_webvtt(format: SubtitleFormat, input: &str) -> Result<String, ConvertE
         SubtitleFormat::Srt => Ok(srt_to_vtt(input)),
         SubtitleFormat::Ass => Ok(ass_to_vtt(input)),
         SubtitleFormat::Vtt => Ok(ensure_vtt_header(input)),
-        SubtitleFormat::Unsupported => Err(ConvertError::Unsupported(format)),
+        SubtitleFormat::Bitmap | SubtitleFormat::Unsupported => {
+            Err(ConvertError::Unsupported(format))
+        }
     }
 }
 

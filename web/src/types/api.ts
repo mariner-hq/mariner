@@ -4176,6 +4176,10 @@ export interface components {
             action: "seek";
             /** Format: double */
             position: number;
+        } | {
+            /** @enum {string} */
+            action: "set_subtitle";
+            track_id?: string | null;
         };
         /** @description Create a library (admin only). */
         CreateLibraryRequest: {
@@ -5575,6 +5579,11 @@ export interface components {
              * @description Media-time window anchor: media time 0 == this content position.
              */
             session_start_seconds: number;
+            /**
+             * @description Party-selected embedded bitmap subtitle track burned into the shared
+             *     stream, or null when no track is burned in.
+             */
+            subtitle_track_id?: string | null;
             tier_names: string[];
         };
         /** @description One row of the party list (nav dropdown / item-page "join" affordance). */
@@ -6292,6 +6301,11 @@ export interface components {
          *     tracks, then fetch a track's WebVTT via `GET /items/{id}/subtitles/{id}`.
          */
         SubtitleResponse: {
+            /**
+             * @description True when an embedded bitmap subtitle track (PGS/DVD) can be burned into
+             *     an HLS transcode instead of served as WebVTT.
+             */
+            burnable: boolean;
             /** Format: int64 */
             created_at: number;
             /** @description Forced tracks are shown even when subtitles are off. */
@@ -11048,6 +11062,8 @@ export interface operations {
                 start_seconds?: number;
                 /** @description The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running. */
                 client_session_id?: string;
+                /** @description Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead. */
+                subtitle_track_id?: string;
             };
             header?: never;
             path: {
@@ -13853,7 +13869,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Party not found */
+            /** @description Party or subtitle track not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -13864,6 +13880,15 @@ export interface operations {
             };
             /** @description Conflict — party ended, or the caller lost access to the item */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Subtitle track is not a burnable embedded bitmap track */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15311,6 +15336,8 @@ export interface operations {
                 start_seconds?: number;
                 /** @description The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running. */
                 client_session_id?: string;
+                /** @description Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead. */
+                subtitle_track_id?: string;
             };
             header?: never;
             path: {

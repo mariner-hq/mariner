@@ -846,3 +846,197 @@ async fn a_missing_source_is_reported_without_the_server_path() {
     assert!(!message.contains("vanished.mkv"), "{message}");
     assert!(!message.contains("tmp"), "{message}");
 }
+
+/// End-to-end prepared-copy job with an embedded generated PGS track: the
+/// handler resolves the bitmap stream and burns it into the output frames, and
+/// text subtitle resolution still returns its materialized file path.
+#[tokio::test]
+async fn prepared_copy_burns_generated_pgs_bitmap_and_text_burn_still_resolves() {
+    use crate::{NewSubtitle, SubtitleSource};
+    use mariner_db::models::job::{self as job_store, NewJob};
+    use mariner_db::models::subtitle as subtitle_repo;
+
+    let db = test_db().await;
+    let fixture = tempfile::tempdir().expect("fixture dir");
+    let Some(input) = crate::test_support::generate_pgs_sample_video(fixture.path()).await else {
+        return;
+    };
+    let lib = seed_library(&db.handle, "dl_pgs", LibraryType::Movie, "").await;
+    let item = seed_media_item(&db.handle, &lib.id, &input.to_string_lossy()).await;
+    let now = now_secs();
+    technical_info::store_probe_result(
+        &db.pool,
+        &db.handle,
+        item.id.clone(),
+        &ProbedTechnicalInfo {
+            container: Some("matroska".to_owned()),
+            video_codec: Some("h264".to_owned()),
+            audio_codec: Some("aac".to_owned()),
+            resolution_width: Some(320),
+            resolution_height: Some(240),
+            duration_seconds: Some(3.0),
+            ..ProbedTechnicalInfo::default()
+        },
+    )
+    .await
+    .expect("store probe");
+
+    let base = NewSubtitle {
+        media_item_id: item.id.clone(),
+        language: Some("eng".to_owned()),
+        title: None,
+        format: "hdmv_pgs_subtitle".to_owned(),
+        source: SubtitleSource::Embedded,
+        forced: false,
+        is_default: false,
+        hearing_impaired: false,
+        track_index: Some(2),
+        file_path: None,
+        converted_path: None,
+        provider: None,
+        provider_file_id: None,
+        created_at: now,
+        updated_at: now,
+    };
+    subtitle_repo::insert_or_ignore(&db.handle, &base)
+        .await
+        .expect("pgs row");
+    let srt_path = fixture.path().join("pgs_sample.srt");
+    std::fs::write(&srt_path, b"1\n00:00:01,000 --> 00:00:02,000\nHello\n\n").expect("write srt");
+    subtitle_repo::insert_or_ignore(
+        &db.handle,
+        &NewSubtitle {
+            format: "srt".to_owned(),
+            source: SubtitleSource::External,
+            track_index: None,
+            file_path: Some(srt_path.to_string_lossy().into_owned()),
+            ..base
+        },
+    )
+    .await
+    .expect("srt row");
+    let rows = subtitle_repo::find_by_media_item_id(&db.pool, item.id.clone())
+        .await
+        .expect("rows");
+    let pgs_id = rows
+        .iter()
+        .find(|r| r.format == "hdmv_pgs_subtitle")
+        .expect("pgs track")
+        .id
+        .clone();
+    let srt_id = rows
+        .iter()
+        .find(|r| r.format == "srt")
+        .expect("srt track")
+        .id
+        .clone();
+
+    let user = seed_user(&db.handle, "pgs-downloader", false).await;
+    let cache = tempfile::tempdir().expect("cache dir");
+    let subtitle_service = SubtitleService::with_runner_and_cache_dir(
+        db.pool.clone(),
+        std::sync::Arc::new(crate::RecordingSubtitleRunner::default()),
+        cache.path().join("subs"),
+    )
+    .with_write_actor(db.handle.clone())
+    .with_pre_extract(false);
+    let service = DownloadService::new(db.pool.clone(), cache.path().to_path_buf(), 3_600)
+        .with_write_actor(db.handle.clone())
+        .with_subtitle_service(subtitle_service)
+        .with_limits(DownloadLimits {
+            min_free_bytes: 0,
+            max_cache_bytes: 0,
+            max_bytes_per_user: 0,
+            ..DownloadLimits::default()
+        });
+
+    let job_id = JobId::new();
+    let download_id = DownloadId::new();
+    job_store::insert(
+        &db.handle,
+        &NewJob {
+            id: job_id.clone(),
+            kind: JOB_KIND.to_owned(),
+            subject: Some(item.id.to_string()),
+            config: serde_json::json!({ "download_id": download_id.to_string() }).to_string(),
+            priority: 0,
+            available_at: now,
+            max_attempts: 1,
+            max_interruptions: 2,
+            dedupe_key: None,
+            owner_user_id: Some(user.id.clone()),
+            created_at: now,
+        },
+    )
+    .await
+    .expect("job row");
+    download::insert(
+        &db.handle,
+        &NewDownload {
+            id: download_id.clone(),
+            user_id: user.id.clone(),
+            media_item_id: item.id.clone(),
+            job_id: Some(job_id.clone()),
+            device_id: None,
+            device_label: None,
+            requested_session_id: None,
+            tier_name: "source".to_owned(),
+            width: 320,
+            height: 240,
+            video_bitrate_kbps: 400,
+            container: "mp4".to_owned(),
+            video_codec: "h264".to_owned(),
+            audio_codec: "aac".to_owned(),
+            subtitle_track_id: Some(pgs_id.clone()),
+            rendition_hash: "pgs-burn".to_owned(),
+            estimated_bytes: 1_024,
+            created_at: now,
+            expires_at: now + 86_400,
+        },
+    )
+    .await
+    .expect("download row");
+
+    service
+        .run_job(JobContext {
+            origin: JobOrigin::Queued(job_id),
+            subject: Some(item.id.to_string()),
+            config: serde_json::json!({}),
+            now,
+            progress: ProgressReporter::noop(),
+            cancel: CancelToken::new(),
+        })
+        .await
+        .expect("prepared copy with PGS burn-in");
+
+    let row = download::find_by_id(&db.pool, download_id)
+        .await
+        .expect("load row");
+    let output = std::path::PathBuf::from(row.file_path.expect("ready path"));
+    let frame = crate::test_support::decode_frame_rgb24(&output, 1.0)
+        .await
+        .expect("decode output frame");
+    let pixel = |x: usize, y: usize| {
+        let offset = (y * 320 + x) * 3;
+        [frame[offset], frame[offset + 1], frame[offset + 2]]
+    };
+    let burned = pixel(160, 200);
+    assert!(
+        burned.iter().all(|channel| *channel > 180),
+        "PGS box must be burned into the prepared copy, got {burned:?}"
+    );
+    assert!(
+        pixel(10, 10).iter().all(|channel| *channel < 60),
+        "source background stays black"
+    );
+
+    // Text burn-in resolution remains intact alongside the bitmap path.
+    let resolved = service
+        .resolve_burn_in(item.id.clone(), srt_id)
+        .await
+        .expect("text burn-in resolves");
+    assert_eq!(
+        resolved,
+        mariner_media::transcode::DownloadBurnIn::Text(srt_path)
+    );
+}

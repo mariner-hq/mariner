@@ -29,6 +29,9 @@ pub struct PartySessionDto {
     /// Media-time window anchor: media time 0 == this content position.
     pub(crate) session_start_seconds: f64,
     pub(crate) tier_names: Vec<String>,
+    /// Party-selected embedded bitmap subtitle track burned into the shared
+    /// stream, or null when no track is burned in.
+    pub(crate) subtitle_track_id: Option<String>,
 }
 
 /// The authoritative transport snapshot — the server clock clients sync to.
@@ -54,6 +57,7 @@ impl PartyTransportDto {
                 session_id: s.session_id.clone(),
                 session_start_seconds: s.session_start_seconds,
                 tier_names: s.tier_names.clone(),
+                subtitle_track_id: s.subtitle_track_id.as_ref().map(ToString::to_string),
             }),
         }
     }

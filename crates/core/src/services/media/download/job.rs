@@ -150,9 +150,9 @@ impl DownloadService {
 
         let burn_in = match &row.subtitle_track_id {
             Some(track_id) => Some(
-                self.materialize_burn(row.media_item_id.clone(), track_id.clone())
+                self.resolve_burn_in(row.media_item_id.clone(), track_id.clone())
                     .await
-                    .map_err(|e| internal_error("materialize subtitle burn-in", e))?,
+                    .map_err(|e| internal_error("resolve subtitle burn-in", e))?,
             ),
             None => None,
         };
@@ -196,7 +196,7 @@ impl DownloadService {
                 &source,
                 &temp,
                 &spec,
-                burn_in.as_deref(),
+                burn_in.as_ref(),
                 total_us,
                 &cancel,
             )
@@ -235,7 +235,7 @@ impl DownloadService {
                             &source,
                             &temp,
                             &software_spec,
-                            burn_in.as_deref(),
+                            burn_in.as_ref(),
                             total_us,
                             &cancel,
                         )
@@ -322,7 +322,7 @@ impl DownloadService {
         source: &std::path::Path,
         temp: &std::path::Path,
         spec: &DownloadTranscodeSpec<'_>,
-        burn_in: Option<&std::path::Path>,
+        burn_in: Option<&mariner_media::transcode::DownloadBurnIn>,
         total_us: Option<i64>,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<i64, TranscodeError> {

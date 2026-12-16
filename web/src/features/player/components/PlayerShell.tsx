@@ -218,8 +218,9 @@ export const PlayerShell = memo(function PlayerShell() {
   })();
 
   // Stable array identity so the memoized SettingsPanel can bail out of the
-  // 4 Hz ticks. Unservable bitmap tracks are listed but disabled rather than
-  // silently dropped; the resolver still only auto-selects servable formats.
+  // 4 Hz ticks. Bitmap tracks are listed with an honest note; they are
+  // selectable only while HLS transcoding can burn them into the video.
+  const canBurnIn = state.playback?.mode === "hls";
   const subtitleOptions = useMemo(
     () =>
       subtitleTracks.map((track) => {
@@ -232,10 +233,12 @@ export const PlayerShell = memo(function PlayerShell() {
           detail: track.title ?? null,
           forced: track.forced,
           servable: track.servable,
+          burnable: track.burnable,
+          selectable: track.servable || (track.burnable && canBurnIn),
           hearingImpaired: track.hearing_impaired,
         };
       }),
-    [subtitleTracks],
+    [subtitleTracks, canBurnIn],
   );
 
   // Shared by the plain play button and the party pause card — exactly one renders.

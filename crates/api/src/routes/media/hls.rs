@@ -8,12 +8,12 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::Response;
-use mariner_core::ItemId;
 use mariner_core::events::EventBus;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
     HlsService, HlsSessionOptions, PlaybackRequest, PlaybackService, StreamService,
 };
+use mariner_core::{ItemId, SubtitleId};
 use serde::Deserialize;
 use std::path::PathBuf;
 use tokio::io::AsyncReadExt;
@@ -56,6 +56,10 @@ pub(crate) struct HlsStartQuery {
     /// devices are left running (they hold their own transcode slots).
     #[serde(default)]
     pub(crate) client_session_id: Option<String>,
+    /// An embedded bitmap subtitle track (PGS/DVD) to burn into the transcoded
+    /// video. Omitted / none = no burn-in.
+    #[serde(default)]
+    pub(crate) subtitle_track_id: Option<String>,
 }
 
 /// Query parameters for ending an HLS session. `client_session_id` lets the
@@ -79,7 +83,8 @@ pub(crate) struct HlsEndQuery {
     params(
         ("id" = String, Path, description = "Media item ID"),
         ("start_seconds" = Option<f64>, Query, description = "Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start."),
-        ("client_session_id" = Option<String>, Query, description = "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running.")
+        ("client_session_id" = Option<String>, Query, description = "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running."),
+        ("subtitle_track_id" = Option<String>, Query, description = "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead.")
     ),
     responses(
         (status = 200, description = "HLS session created", body = HlsSessionResponse),
@@ -125,6 +130,12 @@ async fn start_hls_session(
         ));
     }
 
+    let subtitle_track_id = query
+        .subtitle_track_id
+        .as_deref()
+        .map(SubtitleId::parse_str)
+        .transpose()?;
+
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.profile.max_content_rating.as_deref(),
@@ -147,6 +158,7 @@ async fn start_hls_session(
                 client_id: query.client_session_id,
                 party_id: None,
                 per_user_permit_key: None,
+                subtitle_track_id,
             },
         )
         .await?;
@@ -865,6 +877,348 @@ mod tests {
             cache_dir: cache,
             _tmp: tmp,
             db,
+        })
+    }
+
+    /// End-to-end generated-PGS proof: list the embedded bitmap track (burnable
+    /// true, servable false), start a real HLS route session with
+    /// `subtitle_track_id`, and decode a produced segment to assert the white
+    /// PGS box is burned into the frame.
+    #[tokio::test]
+    async fn hls_burns_generated_pgs_bitmap_into_the_transcoded_segment() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use http_body_util::BodyExt;
+        use mariner_core::test_support;
+        use tower::util::ServiceExt;
+
+        let Some(env) = hls_pgs_test_env().await else {
+            return;
+        };
+        let track_id = env.subtitle_track_id.clone();
+
+        // DTO surface: the track is listed, not servable as WebVTT, but burnable.
+        let list = env
+            .get(
+                &env.token,
+                &format!("/api/v1/items/{}/subtitles", env.item_id),
+            )
+            .await;
+        assert_eq!(list.status(), StatusCode::OK);
+        let bytes = list.into_body().collect().await.unwrap().to_bytes();
+        let tracks: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let pgs = tracks
+            .as_array()
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row["id"].as_str() == Some(track_id.as_str()))
+            })
+            .expect("listed PGS track");
+        assert_eq!(pgs["format"], "hdmv_pgs_subtitle");
+        assert_eq!(pgs["servable"], false);
+        assert_eq!(pgs["burnable"], true);
+
+        let res = env
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/items/{}/hls?subtitle_track_id={}",
+                        env.item_id, track_id
+                    ))
+                    .header("cookie", env.cookie())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "burned HLS session starts");
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let session_id = body["session_id"].as_str().expect("session id").to_string();
+        env.wait_for_master(&env.token.clone(), &session_id).await;
+
+        let segment = env
+            .cache_dir
+            .join(&session_id)
+            .join("source")
+            .join("segment_000.ts");
+        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(15);
+        while !segment.exists() || std::fs::metadata(&segment).map(|m| m.len()).unwrap_or(0) == 0 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "segment never appeared"
+            );
+            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+        }
+        let frame = test_support::decode_frame_rgb24(&segment, 1.0)
+            .await
+            .expect("decode segment frame");
+        // 320x240 RGB24 output; the sample PGS box spans x=80..240, y=180..220.
+        let pixel = |x: usize, y: usize| {
+            let offset = (y * 320 + x) * 3;
+            [frame[offset], frame[offset + 1], frame[offset + 2]]
+        };
+        let burned = pixel(160, 200);
+        assert!(
+            burned.iter().all(|channel| *channel > 180),
+            "the white PGS box must be burned into the HLS segment, got {burned:?}"
+        );
+        assert!(
+            pixel(10, 10).iter().all(|channel| *channel < 60),
+            "outside the subtitle box the black source stays black"
+        );
+
+        // Release the session and its slot before the tempdir is dropped.
+        let res = env
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/hls/{session_id}"))
+                    .header("cookie", env.cookie())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    }
+
+    /// Guest HLS uses the same burn-in parameter and produces the burned
+    /// bitmap pixels through the token-scoped route.
+    #[tokio::test]
+    async fn guest_hls_burns_generated_pgs_bitmap_through_the_share_route() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use http_body_util::BodyExt;
+        use mariner_core::test_support;
+        use tower::util::ServiceExt;
+
+        let Some(env) = hls_pgs_test_env().await else {
+            return;
+        };
+        let res = env
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/share-tokens")
+                    .header("cookie", env.cookie())
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "scope_type": "library",
+                            "scope_id": env.library_id.to_string()
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let share: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let token = share["token"].as_str().expect("share token").to_string();
+
+        let res = env
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/share/{token}/items/{}/hls?subtitle_track_id={}",
+                        env.item_id, env.subtitle_track_id
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "guest burned session starts");
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let session_id = body["session_id"].as_str().expect("session id").to_string();
+        let master = body["master_playlist_url"]
+            .as_str()
+            .expect("master playlist url")
+            .to_string();
+
+        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(20);
+        loop {
+            let res = env
+                .app
+                .clone()
+                .oneshot(Request::builder().uri(&master).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            if res.status() == StatusCode::OK {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "guest master never appeared"
+            );
+            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+        }
+
+        let segment = env
+            .cache_dir
+            .join(&session_id)
+            .join("source")
+            .join("segment_000.ts");
+        let frame = test_support::decode_frame_rgb24(&segment, 1.0)
+            .await
+            .expect("decode guest segment frame");
+        let offset = (200 * 320 + 160) * 3;
+        let burned = [frame[offset], frame[offset + 1], frame[offset + 2]];
+        assert!(
+            burned.iter().all(|channel| *channel > 180),
+            "guest HLS must burn the PGS box, got {burned:?}"
+        );
+
+        let res = env
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/share/{token}/hls/{session_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    }
+
+    struct HlsPgsTestEnv {
+        env: HlsTestEnv,
+        subtitle_track_id: String,
+    }
+
+    impl std::ops::Deref for HlsPgsTestEnv {
+        type Target = HlsTestEnv;
+        fn deref(&self) -> &Self::Target {
+            &self.env
+        }
+    }
+
+    async fn hls_pgs_test_env() -> Option<HlsPgsTestEnv> {
+        use mariner_core::LibraryType;
+        use mariner_core::ProbedTechnicalInfo;
+        use mariner_core::models::technical_info::store_probe_result;
+        use mariner_core::services::{HlsService, SubtitleService};
+        use mariner_core::test_support;
+        use mariner_core::{NewSubtitle, SubtitleSource};
+
+        let db = test_support::test_db().await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let input = test_support::generate_pgs_sample_video(tmp.path()).await?;
+
+        let lib =
+            test_support::seed_library(&db.handle, "hls-pgs-lib", LibraryType::Movie, "").await;
+        let item = test_support::seed_media_item_with(
+            &db.handle,
+            &lib.id,
+            &input.to_string_lossy(),
+            test_support::SeedMediaItemOptions {
+                size: 1,
+                mtime: 1,
+                created_at: 1,
+                updated_at: 1,
+                ..Default::default()
+            },
+        )
+        .await;
+        store_probe_result(
+            &db.pool,
+            &db.handle,
+            item.id.clone(),
+            &ProbedTechnicalInfo {
+                container: Some("matroska,webm".into()),
+                video_codec: Some("h264".into()),
+                audio_codec: Some("aac".into()),
+                resolution_width: Some(320),
+                resolution_height: Some(240),
+                duration_seconds: Some(3.0),
+                ..ProbedTechnicalInfo::default()
+            },
+        )
+        .await
+        .expect("store probe");
+        let now = test_support::now_secs();
+        mariner_core::models::subtitle::insert_or_ignore(
+            &db.handle,
+            &NewSubtitle {
+                media_item_id: item.id.clone(),
+                language: Some("eng".into()),
+                title: None,
+                format: "hdmv_pgs_subtitle".into(),
+                source: SubtitleSource::Embedded,
+                forced: false,
+                is_default: false,
+                hearing_impaired: false,
+                track_index: Some(2),
+                file_path: None,
+                converted_path: None,
+                provider: None,
+                provider_file_id: None,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await
+        .expect("insert PGS track");
+        let rows = mariner_core::models::subtitle::find_by_media_item_id(&db.pool, item.id.clone())
+            .await
+            .expect("subtitle rows");
+        let subtitle_track_id = rows
+            .iter()
+            .find(|row| row.format == "hdmv_pgs_subtitle")
+            .expect("PGS row")
+            .id
+            .to_string();
+
+        let cache = tmp.path().join("hls-cache");
+        let subtitle_service =
+            SubtitleService::with_cache_dir(db.pool.clone(), tmp.path().join("subs"))
+                .with_write_actor(db.handle.clone())
+                .with_pre_extract(false);
+        let hls_service = HlsService::new(cache.clone(), 3600, 1, 1)
+            .with_subtitle_service(subtitle_service.clone());
+        let state = crate::AppState::new(db.pool.clone(), None)
+            .with_hls(hls_service)
+            .with_subtitles(subtitle_service)
+            .with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = crate::create_router(state.clone(), Vec::new());
+        Some(HlsPgsTestEnv {
+            env: HlsTestEnv {
+                state,
+                app,
+                token,
+                item_id: item.id.to_string(),
+                library_id: lib.id,
+                input,
+                cache_dir: cache,
+                _tmp: tmp,
+                db,
+            },
+            subtitle_track_id,
         })
     }
 

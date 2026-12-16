@@ -490,8 +490,8 @@ describe("PlayerPage", () => {
     const api = setupMocks();
     api("subtitles.items.subtitles.get").mockResolvedValue({
       data: [
-        { id: "sub-1", media_item_id: "item-1", language: "en", format: "vtt", source: "embedded", forced: false, is_default: true, servable: true, hearing_impaired: false, created_at: 0, updated_at: 0 },
-        { id: "sub-2", media_item_id: "item-1", language: "fr", format: "vtt", source: "external", forced: true, is_default: false, servable: true, hearing_impaired: false, created_at: 0, updated_at: 0 },
+        { id: "sub-1", media_item_id: "item-1", language: "en", format: "vtt", source: "embedded", forced: false, is_default: true, servable: true, burnable: false, hearing_impaired: false, created_at: 0, updated_at: 0 },
+        { id: "sub-2", media_item_id: "item-1", language: "fr", format: "vtt", source: "external", forced: true, is_default: false, servable: true, burnable: false, hearing_impaired: false, created_at: 0, updated_at: 0 },
       ],
       error: undefined,
     });
@@ -509,15 +509,15 @@ describe("PlayerPage", () => {
     expect(screen.getByText(strings.player.forced)).toBeInTheDocument();
   });
 
-  it("auto-selects a servable subtitle track and lists unsupported bitmap tracks as disabled", async () => {
+  it("auto-selects a servable subtitle track and enables burnable bitmap tracks during HLS", async () => {
     const api = setupMocks();
     // A bitmap default would 422 on fetch, so the player must skip it and
     // auto-select the first servable default. Both are `is_default`, so order
     // alone would pick the bitmap without the servable-format filter.
     api("subtitles.items.subtitles.get").mockResolvedValue({
       data: [
-        { id: "sub-bitmap", media_item_id: "item-1", language: "en", format: "hdmv_pgs_subtitle", source: "embedded", forced: false, is_default: true, servable: false, hearing_impaired: false, created_at: 0, updated_at: 0 },
-        { id: "sub-srt", media_item_id: "item-1", language: "de", format: "srt", source: "external", forced: false, is_default: true, servable: true, hearing_impaired: false, created_at: 0, updated_at: 0 },
+        { id: "sub-bitmap", media_item_id: "item-1", language: "en", format: "hdmv_pgs_subtitle", source: "embedded", forced: false, is_default: true, servable: false, burnable: true, hearing_impaired: false, created_at: 0, updated_at: 0 },
+        { id: "sub-srt", media_item_id: "item-1", language: "de", format: "srt", source: "external", forced: false, is_default: true, servable: true, burnable: false, hearing_impaired: false, created_at: 0, updated_at: 0 },
       ],
       error: undefined,
     });
@@ -534,9 +534,51 @@ describe("PlayerPage", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.player.settings }));
     fireEvent.click(await screen.findByRole("tab", { name: strings.player.subtitles }));
     expect(screen.getByText("German")).toBeInTheDocument();
-    // The bitmap track stays as a disabled row with a note, not hidden.
-    expect(screen.getByRole("button", { name: /English/ })).toBeDisabled();
-    expect(screen.getByText(strings.player.subtitleNotSupported)).toBeInTheDocument();
+    // The HLS-only bitmap track is selectable and labelled as burned in.
+    const bitmap = screen.getByRole("button", { name: /English/ });
+    expect(bitmap).toBeEnabled();
+    expect(screen.getByText(strings.player.subtitleBurnIn)).toBeInTheDocument();
+  });
+
+  it("re-mints the HLS session with burn-in at the current position and swaps to the new session", async () => {
+    const api = setupMocks();
+    api("subtitles.items.subtitles.get").mockResolvedValue({
+      data: [
+        { id: "sub-bitmap", media_item_id: "item-1", language: "en", format: "hdmv_pgs_subtitle", source: "embedded", forced: false, is_default: false, servable: false, burnable: true, hearing_impaired: false, created_at: 0, updated_at: 0 },
+      ],
+      error: undefined,
+    });
+    api("streaming.items.hls.get")
+      .mockResolvedValueOnce({ data: mockHlsSession(), error: undefined })
+      .mockResolvedValueOnce({
+        data: mockHlsSession({ session_id: "sess-burn", master_playlist_url: "/api/v1/hls/sess-burn/master.m3u8" }),
+        error: undefined,
+      });
+
+    renderPlayerPage();
+    await waitFor(() => expect(hlsMockRef.current).not.toBeNull());
+    const video = videoEl();
+    Object.defineProperty(video, "duration", { value: 2_590, configurable: true });
+    video.currentTime = 42;
+
+    fireEvent.click(screen.getByRole("button", { name: strings.player.settings }));
+    fireEvent.click(await screen.findByRole("tab", { name: strings.player.subtitles }));
+    fireEvent.click(screen.getByRole("button", { name: /English/ }));
+
+    await waitFor(() =>
+      expect(api("streaming.items.hls.get")).toHaveBeenLastCalledWith(
+        "item-1",
+        expect.objectContaining({ start_seconds: 42, subtitle_track_id: "sub-bitmap" }),
+      ),
+    );
+    expect(api("streaming.hls.deleteById.delete")).toHaveBeenCalledWith(
+      "sess-1",
+      expect.objectContaining({ client_session_id: expect.any(String) }),
+      expect.objectContaining({ keepalive: true }),
+    );
+    await waitFor(() =>
+      expect(hlsMockRef.current?.loadSource).toHaveBeenCalledWith("/api/v1/hls/sess-burn/master.m3u8"),
+    );
   });
 
   it("toggles playback with the spacebar and fullscreens on double-click", async () => {

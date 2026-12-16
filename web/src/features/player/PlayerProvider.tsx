@@ -34,7 +34,7 @@ import {
   type PlayerContextValue,
   type QualityOption,
 } from "@/features/player/hooks/use-player";
-import { usePlayerData } from "@/features/player/hooks/use-player-data";
+import { useHlsSession, usePlayerData } from "@/features/player/hooks/use-player-data";
 import { usePlayerQuality } from "@/features/player/hooks/use-player-quality";
 import { usePlayerSession } from "@/features/player/hooks/use-player-session";
 import { usePlayerShortcuts } from "@/features/player/hooks/use-player-shortcuts";
@@ -88,10 +88,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     refetchItem,
     technicalInfo,
     technicalInfoError,
-    hlsSession,
-    hlsLoading,
-    hlsError,
-    refetchHls,
     subtitleTracks,
     trickplay,
     markers,
@@ -104,7 +100,49 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     season,
     nextUpSeason,
     savePosition,
-  } = usePlayerData(activeItemId, startSeconds, mode, partyId.length > 0);
+  } = usePlayerData(activeItemId, partyId.length > 0);
+
+  /* Profile-backed preferences; defaults mirror the registry before the query resolves. */
+  const playerPrefs = usePlayerPreferences();
+  const {
+    subtitle,
+    subtitleOffset,
+    subtitleStyle,
+    setSubtitle: setSubtitleState,
+    setSubtitleOffset,
+    setSubtitleStyle,
+  } = useSubtitleState(activeItemId, subtitleTracks, {
+    mode: playerPrefs.subtitleMode,
+    preferredLanguage: playerPrefs.preferredLanguage,
+    preferForced: playerPrefs.preferForced,
+    // The primary audio track's language drives `foreign_audio` mode.
+    audioLanguage: technicalInfo?.audio_tracks[0]?.language?.toLowerCase() ?? null,
+  });
+
+  const selectedSubtitleTrack = subtitle
+    ? subtitleTracks?.find((track) => track.id === subtitle)
+    : undefined;
+  const burnSubtitleId =
+    mode === "hls" &&
+    partyId.length === 0 &&
+    selectedSubtitleTrack?.burnable === true
+      ? selectedSubtitleTrack.id
+      : null;
+  const {
+    data: hlsSessionData,
+    isLoading: hlsLoading,
+    isError: hlsError,
+    isFetching: hlsFetching,
+    refetch: refetchHls,
+  } = useHlsSession(activeItemId, startSeconds, mode, partyId.length > 0, burnSubtitleId);
+  // Party mode mints nothing — shadow the stale solo row (its cleanup effect
+  // still ends any real solo session when the mint is dropped).
+  //
+  // A session refetch (re-entry re-mint, error retry, burn-in change) is a
+  // re-mint in flight: attaching to the still-cached PREVIOUS session would
+  // poll a master.m3u8 whose server-side session may already be gone, so shadow
+  // it until the new id lands.
+  const hlsSession = partyId.length > 0 || hlsFetching ? undefined : hlsSessionData;
 
   /** Content-time anchor of the playing window: 0 for direct, requested start
    *  for remux, the minted session's effective start for solo HLS. */
@@ -130,8 +168,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const recoveriesRef = useRef(0);
   const volumeRef = useRef(70);
   const mutedRef = useRef(false);
-  /* Profile-backed preferences; defaults mirror the registry before the query resolves. */
-  const playerPrefs = usePlayerPreferences();
   /** True once the user moved the volume — the server default no longer overrides it, and changes are written back. */
   const volumeTouchedRef = useRef(false);
   const appliedPrefVolumeRef = useRef<number | null>(null);
@@ -255,15 +291,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     autoplayNext: playerPrefs.autoplayNext,
     onAutoplayNextChange: playerPrefs.setAutoplayNext,
   });
-  const { subtitle, subtitleOffset, subtitleStyle, setSubtitle, setSubtitleOffset, setSubtitleStyle } =
-    useSubtitleState(activeItemId, subtitleTracks, {
-      mode: playerPrefs.subtitleMode,
-      preferredLanguage: playerPrefs.preferredLanguage,
-      preferForced: playerPrefs.preferForced,
-      // The primary audio track's language drives `foreign_audio` mode.
-      audioLanguage: technicalInfo?.audio_tracks[0]?.language?.toLowerCase() ?? null,
-    });
-
   /* End the server-side session on close or replacement: the server keeps
      transcoding (and holding a slot) until the session ends, blocking others. */
   const endSession = useCallback(() => {
@@ -337,6 +364,108 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setStartSeconds,
   });
   const partyActive = party.active;
+  /** Party controls are sent to the server; the sent intent is remembered so
+   *  the room-state sync does not fight an in-flight subtitle change. */
+  const partySendRef = useRef(party.send);
+  partySendRef.current = party.send;
+  const pendingPartyBurnRef = useRef<string | null | undefined>(undefined);
+  const partyBurnTrackRef = useRef<string | null>(null);
+  const partyBurnTrackId = party.session?.subtitle_track_id ?? null;
+  const partyHasSession = party.session != null;
+
+  /* Changing which bitmap track is burned in needs a fresh HLS session anchored
+     at the current content position; Off/text changes keep the session in solo
+     mode. In a party the shared room session is re-minted by the server from a
+     control, so only that control is sent. */
+  const setSubtitle = useCallback(
+    (id: string | null) => {
+      const previousTrack = subtitle
+        ? subtitleTracks?.find((track) => track.id === subtitle)
+        : undefined;
+      const nextTrack = id ? subtitleTracks?.find((track) => track.id === id) : undefined;
+      const nextBurn = nextTrack?.burnable ? nextTrack.id : null;
+      const canBurn = mode === "hls";
+      if (partyActive && canBurn) {
+        const currentBurn =
+          pendingPartyBurnRef.current !== undefined
+            ? pendingPartyBurnRef.current
+            : partyBurnTrackId;
+        if (nextBurn !== currentBurn) {
+          pendingPartyBurnRef.current = nextBurn;
+          partySendRef.current({ action: "set_subtitle", track_id: nextBurn });
+        }
+      } else if (!partyActive && canBurn) {
+        const previousBurn = previousTrack?.burnable ? previousTrack.id : null;
+        if (previousBurn !== nextBurn) {
+          const video = videoRef.current;
+          const { startSeconds: start, totalDuration: total } = liveRef.current;
+          const current = (video?.currentTime ?? 0) + start;
+          const capped =
+            total > 0
+              ? Math.min(Math.max(0, current), Math.max(0, total - HLS_END_RUNWAY_S))
+              : Math.max(0, current);
+          autoPlayRef.current = playingRef.current;
+          endSessionRef.current();
+          dispatch({ type: "position", position: capped });
+          pendingSeekRef.current = 0;
+          setStartSeconds(capped);
+        }
+      }
+      setSubtitleState(id);
+    },
+    [
+      subtitle,
+      subtitleTracks,
+      mode,
+      partyActive,
+      partyBurnTrackId,
+      videoRef,
+      liveRef,
+      autoPlayRef,
+      playingRef,
+      endSessionRef,
+      dispatch,
+      pendingSeekRef,
+      setStartSeconds,
+      setSubtitleState,
+    ],
+  );
+
+  /* Server-selected party burn-in is shared: mirror it into the local subtitle
+     selection (or clear a previously burned bitmap when the room clears it). */
+  useEffect(() => {
+    if (!partyActive) {
+      pendingPartyBurnRef.current = undefined;
+      partyBurnTrackRef.current = null;
+      return;
+    }
+    if (!partyHasSession) return;
+    const pending = pendingPartyBurnRef.current;
+    if (pending !== undefined) {
+      if (pending !== partyBurnTrackId) return;
+      pendingPartyBurnRef.current = undefined;
+    }
+    const previous = partyBurnTrackRef.current;
+    partyBurnTrackRef.current = partyBurnTrackId;
+    if (partyBurnTrackId) {
+      if (subtitle !== partyBurnTrackId) setSubtitleState(partyBurnTrackId);
+      return;
+    }
+    if (previous && subtitle === previous) {
+      setSubtitleState(null);
+      return;
+    }
+    if (previous === null && selectedSubtitleTrack?.burnable) {
+      setSubtitleState(null);
+    }
+  }, [
+    partyActive,
+    partyHasSession,
+    partyBurnTrackId,
+    subtitle,
+    selectedSubtitleTrack?.burnable,
+    setSubtitleState,
+  ]);
 
   /* Party status is recorded by the server from its authoritative clock; the
      client must not write playback_state in party mode. */
@@ -705,9 +834,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* In party mode transport actions are control intents sent to the server, whose
      broadcast drives the element; wrapping here covers controls, skip pills and
      shortcuts at once. Send/play state are refs so the callbacks stay stable. */
-  const partySendRef = useRef(party.send);
   const partyPlayingRef = useRef(party.transport?.playing ?? false);
-  partySendRef.current = party.send;
   partyPlayingRef.current = party.transport?.playing ?? false;
   // This block only arms the hold refs declared above (useVideoEvents reads them).
   const partyTogglePlay = useCallback(() => {
@@ -1020,11 +1147,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  /* The selection, or a forced track while subtitles are off (forced tracks display regardless). */
-  const effectiveSubtitleId =
-    subtitle ??
-    subtitleTracks?.find((track) => track.forced && track.servable)?.id ??
-    null;
+  /* The WebVTT layer only fetches text tracks: a burned-in bitmap track is
+     already in the video, and a forced text track still displays while off. */
+  const effectiveSubtitleId = selectedSubtitleTrack?.servable
+    ? selectedSubtitleTrack.id
+    : subtitle == null
+      ? (subtitleTracks?.find((track) => track.forced && track.servable)?.id ?? null)
+      : null;
 
   /* Stage: video + chrome (page mode) or the mini card, rendered at the auth-guard
      level so it survives navigation. `poke` lives here because the chrome root is

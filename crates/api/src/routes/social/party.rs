@@ -20,7 +20,7 @@ use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
     PartyActor, PartyChatKind, PartyControl, PartyService, PlaybackService, StreamService,
 };
-use mariner_core::{ItemId, PartyId, UserId};
+use mariner_core::{ItemId, PartyId, SubtitleId, UserId};
 use serde::Deserialize;
 use tokio::sync::broadcast;
 use utoipa::ToSchema;
@@ -79,16 +79,26 @@ pub struct ReadyRequest {
 pub enum ControlAction {
     Play,
     Pause,
-    Seek { position: f64 },
+    Seek {
+        position: f64,
+    },
+    /// Select (or clear, with null) the embedded bitmap subtitle track burned
+    /// into the shared HLS stream.
+    SetSubtitle {
+        track_id: Option<String>,
+    },
 }
 
-impl From<ControlAction> for PartyControl {
-    fn from(action: ControlAction) -> Self {
-        match action {
+impl ControlAction {
+    fn into_party_control(self) -> Result<PartyControl, mariner_core::TypeError> {
+        Ok(match self {
             ControlAction::Play => PartyControl::Play,
             ControlAction::Pause => PartyControl::Pause,
             ControlAction::Seek { position } => PartyControl::Seek { position },
-        }
+            ControlAction::SetSubtitle { track_id } => PartyControl::SetSubtitle {
+                track_id: track_id.as_deref().map(SubtitleId::parse_str).transpose()?,
+            },
+        })
     }
 }
 
@@ -279,8 +289,9 @@ pub async fn start_party(
         (status = 204, description = "Control applied and broadcast"),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "Not a participant", body = ErrorBody),
-        (status = 404, description = "Party not found", body = ErrorBody),
+        (status = 404, description = "Party or subtitle track not found", body = ErrorBody),
         (status = 409, description = "Conflict — party ended, or the caller lost access to the item", body = ErrorBody),
+        (status = 422, description = "Subtitle track is not a burnable embedded bitmap track", body = ErrorBody),
     ),
     tag = "party"
 )]
@@ -298,7 +309,7 @@ pub async fn control_party(
         .control(
             &actor_for(&auth),
             &party_id,
-            action.into(),
+            action.into_party_control()?,
             &stream,
             &playback,
             &events,
@@ -993,6 +1004,152 @@ mod tests {
         )
         .await;
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn control_set_subtitle_burns_a_bitmap_track_and_rejects_unburnable() {
+        use mariner_core::models::subtitle;
+        use mariner_core::{NewSubtitle, SubtitleSource};
+
+        let ctx = ctx().await;
+        let item = seed_party_item(&ctx).await;
+        let (_alice, alice_tok) = seed_user_token(&ctx, "alice", true).await;
+        let now = mariner_core::test_support::now_secs();
+        subtitle::insert_or_ignore(
+            &ctx.handle,
+            &NewSubtitle {
+                media_item_id: item.clone(),
+                language: Some("eng".into()),
+                title: None,
+                format: "hdmv_pgs_subtitle".into(),
+                source: SubtitleSource::Embedded,
+                forced: false,
+                is_default: false,
+                hearing_impaired: false,
+                track_index: Some(2),
+                file_path: None,
+                converted_path: None,
+                provider: None,
+                provider_file_id: None,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await
+        .expect("pgs row");
+        subtitle::insert_or_ignore(
+            &ctx.handle,
+            &NewSubtitle {
+                media_item_id: item.clone(),
+                language: Some("eng".into()),
+                title: None,
+                format: "srt".into(),
+                source: SubtitleSource::Embedded,
+                forced: false,
+                is_default: false,
+                hearing_impaired: false,
+                track_index: Some(1),
+                file_path: None,
+                converted_path: None,
+                provider: None,
+                provider_file_id: None,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await
+        .expect("srt row");
+        let rows = subtitle::find_by_media_item_id(&ctx._db.pool, item.clone())
+            .await
+            .expect("rows");
+        let pgs_id = rows
+            .iter()
+            .find(|r| r.format == "hdmv_pgs_subtitle")
+            .expect("pgs")
+            .id
+            .to_string();
+        let text_id = rows
+            .iter()
+            .find(|r| r.format == "srt")
+            .expect("srt")
+            .id
+            .to_string();
+
+        let res = post(
+            &ctx.state,
+            "/api/v1/parties",
+            &alice_tok,
+            serde_json::json!({ "item_id": item }),
+        )
+        .await;
+        let party_id = body_json(res).await["id"].as_str().unwrap().to_string();
+        let res = post(
+            &ctx.state,
+            &format!("/api/v1/parties/{party_id}/start"),
+            &alice_tok,
+            serde_json::json!({}),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = post(
+            &ctx.state,
+            &format!("/api/v1/parties/{party_id}/control"),
+            &alice_tok,
+            serde_json::json!({ "action": "set_subtitle", "track_id": pgs_id }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        let detail = get(
+            &ctx.state,
+            &format!("/api/v1/parties/{party_id}"),
+            &alice_tok,
+        )
+        .await;
+        assert_eq!(detail.status(), StatusCode::OK);
+        let body = body_json(detail).await;
+        assert_eq!(
+            body["transport"]["session"]["subtitle_track_id"], pgs_id,
+            "room transport carries the selected burn track"
+        );
+
+        let res = post(
+            &ctx.state,
+            &format!("/api/v1/parties/{party_id}/control"),
+            &alice_tok,
+            serde_json::json!({ "action": "set_subtitle", "track_id": text_id }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let res = post(
+            &ctx.state,
+            &format!("/api/v1/parties/{party_id}/control"),
+            &alice_tok,
+            serde_json::json!({
+                "action": "set_subtitle",
+                "track_id": mariner_core::SubtitleId::new().to_string()
+            }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+        let res = post(
+            &ctx.state,
+            &format!("/api/v1/parties/{party_id}/control"),
+            &alice_tok,
+            serde_json::json!({ "action": "set_subtitle", "track_id": null }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        let detail = get(
+            &ctx.state,
+            &format!("/api/v1/parties/{party_id}"),
+            &alice_tok,
+        )
+        .await;
+        let body = body_json(detail).await;
+        assert!(body["transport"]["session"]["subtitle_track_id"].is_null());
     }
 
     #[tokio::test]

@@ -25,7 +25,7 @@ use crate::services::hls::{
 };
 use crate::services::parental::assert_item_viewable;
 use crate::services::{PlaybackService, StreamService};
-use crate::{ItemId, LibraryId, PartyId, UserId};
+use crate::{ItemId, LibraryId, PartyId, SubtitleId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::media_item::{self, MediaItem};
 use mariner_db::models::{media_metadata, tv_season, tv_show, user};

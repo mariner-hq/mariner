@@ -22,7 +22,7 @@ use crate::events::{DownloadProgress, DownloadUpdated, EventBus};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
-use crate::services::{QueueService, SubtitleService, SubtitleServiceError};
+use crate::services::{QueueService, SubtitleBurnIn, SubtitleService, SubtitleServiceError};
 use crate::{DownloadId, ItemId, JobId, SubtitleId, UserId, WaitingReason};
 use mariner_db::models::download::{self, Download, DownloadWithUser, NewDownload};
 use mariner_db::models::error::ModelError;
@@ -1025,28 +1025,36 @@ impl DownloadService {
         }
     }
 
-    /// The subtitle service's error classes, mapped onto download errors.
-    pub(super) async fn materialize_burn(
+    /// Resolve a requested burn-in track (text file or embedded bitmap stream),
+    /// mapping the subtitle service's error classes onto download errors.
+    pub(super) async fn resolve_burn_in(
         &self,
         item_id: ItemId,
         track_id: SubtitleId,
-    ) -> Result<PathBuf, DownloadServiceError> {
+    ) -> Result<mariner_media::transcode::DownloadBurnIn, DownloadServiceError> {
         let service = self.subtitle_service.as_ref().ok_or_else(|| {
             DownloadServiceError::Internal("subtitle burn-in is not configured".to_owned())
         })?;
-        service
-            .materialize_for_burn(item_id, track_id)
-            .await
-            .map_err(|e| match e {
-                SubtitleServiceError::TrackNotFound(id) => {
-                    DownloadServiceError::SubtitleTrackNotFound(id)
+        let resolved =
+            match service
+                .resolve_burn_in(item_id, track_id)
+                .await
+                .map_err(|e| match e {
+                    SubtitleServiceError::TrackNotFound(id) => {
+                        DownloadServiceError::SubtitleTrackNotFound(id)
+                    }
+                    SubtitleServiceError::UnsupportedFormat(format) => {
+                        DownloadServiceError::SubtitleUnsupported(format)
+                    }
+                    SubtitleServiceError::FileMissing(id) => DownloadServiceError::FileMissing(id),
+                    other => DownloadServiceError::Internal(other.to_string()),
+                })? {
+                SubtitleBurnIn::Text(path) => mariner_media::transcode::DownloadBurnIn::Text(path),
+                SubtitleBurnIn::EmbeddedBitmap { stream_index } => {
+                    mariner_media::transcode::DownloadBurnIn::EmbeddedBitmap { stream_index }
                 }
-                SubtitleServiceError::UnsupportedFormat(format) => {
-                    DownloadServiceError::SubtitleUnsupported(format)
-                }
-                SubtitleServiceError::FileMissing(id) => DownloadServiceError::FileMissing(id),
-                other => DownloadServiceError::Internal(other.to_string()),
-            })
+            };
+        Ok(resolved)
     }
 }
 

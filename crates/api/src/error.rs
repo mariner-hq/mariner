@@ -356,6 +356,15 @@ impl From<HlsServiceError> for ApiError {
             HlsServiceError::Stream(inner) => ApiError::from(inner),
             // The playback-row write failed; the session is ended before this surfaces.
             HlsServiceError::Playback(inner) => ApiError::from(inner),
+            HlsServiceError::SubtitleTrackNotFound(id) => {
+                ApiError::Model(ModelError::SubtitleNotFound(id))
+            }
+            HlsServiceError::SubtitleUnsupported(format) => ApiError::UnprocessableEntity(format!(
+                "subtitle track cannot be burned into the video: {format}"
+            )),
+            HlsServiceError::SubtitleBurnInUnavailable | HlsServiceError::SubtitleInternal(_) => {
+                ApiError::Internal(e.to_string())
+            }
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -493,7 +502,12 @@ impl From<PartyError> for ApiError {
             | PartyError::AlreadyStarted
             | PartyError::TooManyActiveParties
             | PartyError::ParticipantLostAccess(_) => ApiError::Conflict(e.to_string()),
-            PartyError::InvalidItemKind => ApiError::UnprocessableEntity(e.to_string()),
+            PartyError::InvalidItemKind | PartyError::SubtitleUnsupported(_) => {
+                ApiError::UnprocessableEntity(e.to_string())
+            }
+            PartyError::SubtitleTrackNotFound(id) => {
+                ApiError::Model(ModelError::SubtitleNotFound(id))
+            }
             // Chat validation is 422; exceeding the per-member cooldown is 429.
             PartyError::ChatEmpty | PartyError::ChatTooLong | PartyError::InvalidReaction => {
                 ApiError::UnprocessableEntity(e.to_string())

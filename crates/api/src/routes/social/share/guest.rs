@@ -384,7 +384,8 @@ pub(crate) async fn get_guest_technical_info(
         ("token" = String, Path, description = "The share token from the share link"),
         ("id" = String, Path, description = "Media item id"),
         ("start_seconds" = Option<f64>, Query, description = "Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start."),
-        ("client_session_id" = Option<String>, Query, description = "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running.")
+        ("client_session_id" = Option<String>, Query, description = "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running."),
+        ("subtitle_track_id" = Option<String>, Query, description = "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead.")
     ),
     responses(
         (status = 200, description = "Guest HLS session created", body = HlsSessionResponse),
@@ -445,6 +446,12 @@ pub(crate) async fn guest_hls_session(
         ));
     }
 
+    let subtitle_track_id = query
+        .subtitle_track_id
+        .as_deref()
+        .map(mariner_core::SubtitleId::parse_str)
+        .transpose()?;
+
     let started = hls
         .start_guest_session(
             &stream,
@@ -455,6 +462,7 @@ pub(crate) async fn guest_hls_session(
                 client_id: query.client_session_id,
                 party_id: None,
                 per_user_permit_key: None,
+                subtitle_track_id,
             },
         )
         .await?;

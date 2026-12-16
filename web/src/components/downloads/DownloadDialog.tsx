@@ -85,13 +85,19 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
   const subtitleOptions = [
     { value: "", label: strings.downloads.subtitlesNone },
     ...(tracks.data ?? [])
-      .filter((track) => track.servable)
-      .map((track) => ({
-        value: track.id,
-        label: track.language
+      .filter((track) => track.servable || track.burnable)
+      .map((track) => {
+        const label = track.language
           ? (displayLanguage(track.language) ?? track.language)
-          : (track.title ?? track.format),
-      })),
+          : (track.title ?? track.format);
+        return {
+          value: track.id,
+          label:
+            track.burnable && !track.servable
+              ? `${label} · ${strings.player.subtitleBurnIn}`
+              : label,
+        };
+      }),
   ];
 
   const closeOnSuccess = () => {

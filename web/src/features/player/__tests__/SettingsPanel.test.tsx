@@ -18,6 +18,8 @@ const subtitles: SubtitleTrackOption[] = [
     language: "en",
     forced: false,
     servable: true,
+    burnable: false,
+    selectable: true,
     hearingImpaired: false,
   },
   {
@@ -27,6 +29,8 @@ const subtitles: SubtitleTrackOption[] = [
     language: "fr",
     forced: true,
     servable: true,
+    burnable: false,
+    selectable: true,
     hearingImpaired: false,
   },
 ];

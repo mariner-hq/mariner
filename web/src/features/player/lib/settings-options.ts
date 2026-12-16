@@ -8,9 +8,13 @@ export interface SubtitleTrackOption {
   language: string;
   detail?: string | null;
   forced: boolean;
-  /** False for bitmap formats the server can't convert to WebVTT — the row is
-   *  rendered disabled. */
+  /** False for bitmap formats the server can't convert to WebVTT. */
   servable: boolean;
+  /** True for embedded PGS/DVD tracks the server can burn into an HLS transcode. */
+  burnable: boolean;
+  /** True when the row can be selected in the current playback mode (WebVTT
+   *  always; bitmap only while transcoding). */
+  selectable: boolean;
   hearingImpaired: boolean;
 }
 

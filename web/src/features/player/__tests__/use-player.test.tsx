@@ -153,6 +153,7 @@ function mockSubtitle(overrides: Partial<SubtitleResponse> = {}): SubtitleRespon
     forced: false,
     is_default: true,
     servable: true,
+    burnable: false,
     hearing_impaired: false,
     created_at: 1_700_000_000,
     updated_at: 1_700_000_000,

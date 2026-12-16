@@ -147,7 +147,7 @@ impl SubtitleService {
             SubtitleFormat::Srt => "srt",
             SubtitleFormat::Ass => "ass",
             SubtitleFormat::Vtt => "vtt",
-            SubtitleFormat::Unsupported => {
+            SubtitleFormat::Bitmap | SubtitleFormat::Unsupported => {
                 return Err(SubtitleServiceError::DownloadFailed(
                     "unrecognized subtitle format".into(),
                 ));
@@ -235,9 +235,9 @@ impl SubtitleService {
                 .map_err(|e| SubtitleServiceError::Internal(e.to_string()))?
                 .map_err(|e| SubtitleServiceError::DownloadFailed(e.to_string()))
             }
-            SubtitleFormat::Unsupported => Err(SubtitleServiceError::DownloadFailed(
-                "unrecognized subtitle format".into(),
-            )),
+            SubtitleFormat::Bitmap | SubtitleFormat::Unsupported => Err(
+                SubtitleServiceError::DownloadFailed("unrecognized subtitle format".into()),
+            ),
         }
     }
 

@@ -83,22 +83,26 @@ export function SettingsSubtitlesSection({
           </li>
           {subtitleTracks.map((track) => {
             const selected = track.id === activeSubtitle;
-            // Unservable bitmap tracks stay listed but inert with an honest
-            // note; the raw ISO code is the secondary line for a named language.
-            const secondary = !track.servable
-              ? strings.player.subtitleNotSupported
-              : (track.detail ??
-                (track.language && track.label !== track.language ? track.language : null));
+            // Bitmap tracks stay listed with an honest note: burnable ones are
+            // selectable only while HLS transcoding is active, the rest inert.
+            const secondary = track.servable
+              ? (track.detail ??
+                (track.language && track.label !== track.language ? track.language : null))
+              : track.burnable
+                ? track.selectable
+                  ? strings.player.subtitleBurnIn
+                  : strings.player.subtitleBurnInUnavailable
+                : strings.player.subtitleNotSupported;
             return (
               <li key={track.id}>
                 <button
                   type="button"
                   onClick={() => onSubtitleChange(track.id)}
-                  disabled={!track.servable}
+                  disabled={!track.selectable}
                   className={cn(
                     "flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition-colors",
                     selected ? "bg-secondary-container text-on-secondary-container" : "text-on-surface hover:bg-surface-container",
-                    !track.servable && "cursor-not-allowed opacity-50 hover:bg-transparent",
+                    !track.selectable && "cursor-not-allowed opacity-50 hover:bg-transparent",
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-2">

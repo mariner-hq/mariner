@@ -4712,6 +4712,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "subtitle_track_id",
+            "in": "query",
+            "description": "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8017,7 +8026,7 @@
             }
           },
           "404": {
-            "description": "Party not found",
+            "description": "Party or subtitle track not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -8028,6 +8037,16 @@
           },
           "409": {
             "description": "Conflict — party ended, or the caller lost access to the item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Subtitle track is not a burnable embedded bitmap track",
             "content": {
               "application/json": {
                 "schema": {
@@ -9729,6 +9748,15 @@
             "name": "client_session_id",
             "in": "query",
             "description": "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subtitle_track_id",
+            "in": "query",
+            "description": "Embedded bitmap subtitle track id (PGS/DVD) to burn into the transcoded video. Omitted = none; text tracks use the WebVTT endpoint instead.",
             "required": false,
             "schema": {
               "type": "string"
@@ -12979,6 +13007,27 @@
               "position": {
                 "type": "number",
                 "format": "double"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Select (or clear, with null) the embedded bitmap subtitle track burned\ninto the shared HLS stream.",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "set_subtitle"
+                ]
+              },
+              "track_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           }
@@ -16373,6 +16422,13 @@
             "format": "double",
             "description": "Media-time window anchor: media time 0 == this content position."
           },
+          "subtitle_track_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Party-selected embedded bitmap subtitle track burned into the shared\nstream, or null when no track is burned in."
+          },
           "tier_names": {
             "type": "array",
             "items": {
@@ -18293,6 +18349,7 @@
           "format",
           "source",
           "servable",
+          "burnable",
           "forced",
           "is_default",
           "hearing_impaired",
@@ -18300,6 +18357,10 @@
           "updated_at"
         ],
         "properties": {
+          "burnable": {
+            "type": "boolean",
+            "description": "True when an embedded bitmap subtitle track (PGS/DVD) can be burned into\nan HLS transcode instead of served as WebVTT."
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
