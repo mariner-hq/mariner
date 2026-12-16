@@ -40,9 +40,11 @@ The guard runs in CI and locally:
 bash scripts/check-migrations-append-only.sh
 ```
 
-It fails on a modified, deleted, or renamed shipped migration, an unrecorded
-`.sql` file, a malformed filename, or a version that is not strictly
-increasing. New migrations after the 0.1.0 baseline are appended with a
+It fails when a ledger entry's migration is modified, missing, or renamed, or
+on an unrecorded `.sql` file, a malformed filename, or a version that is not
+strictly increasing. A migration deleted together with its ledger line is
+caught by the schema snapshot check (`scripts/check-migration-schema.sh`), not
+by the guard alone. New migrations after the 0.1.0 baseline are appended with a
 timestamped filename in version order:
 
 | File | Purpose |

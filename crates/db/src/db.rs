@@ -191,7 +191,8 @@ async fn run_migrations(pool: &SqlitePool) -> Result<(), DbError> {
                     "migration checksum mismatch — the database was created from a \
                      different migration history (an applied migration was edited, or \
                      this is a pre-baseline development database). Existing data was \
-                     not modified; restore a compatible backup, or recreate a \
+                     not modified; deploy a build whose migration matches the applied \
+                     history or restore a compatible backup; only recreate a \
                      pre-baseline development database."
                 );
             }

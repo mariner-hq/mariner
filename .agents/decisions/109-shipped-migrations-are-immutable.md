@@ -27,9 +27,13 @@ enforced_by:
    `bash scripts/check-migrations-append-only.sh --record-new`, which only
    appends entries and refuses to rewrite existing ones. The ledger is never
    regenerated in bulk.
-4. CI runs the guard. It fails on a modified, deleted, or renamed shipped
-   migration, an unrecorded `.sql` file, a malformed filename, or a version
-   that is not strictly increasing.
+4. CI runs the guard. For entries recorded in the manifest, it fails when a
+   shipped migration is modified, missing, or renamed; it also fails on an
+   unrecorded `.sql` file, a malformed filename, or a version that is not
+   strictly increasing. Deleting a migration together with its manifest line
+   is caught by the schema snapshot check in
+   `scripts/verify/migration-schema.sh` and by compile-time SQL references,
+   not by the guard alone.
 5. `scripts/schema/applied.schema` may be refreshed with `--update` only after
    an intentional schema change carried by a new migration. It is never a way
    to accept an edit to a shipped migration.

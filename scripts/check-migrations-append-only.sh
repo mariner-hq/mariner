@@ -143,7 +143,10 @@ if os.environ["MODE"] == "record":
     text = MANIFEST.read_text()
     if not text.endswith("\n"):
         text += "\n"
-    MANIFEST.write_text(text + "\n".join(additions) + "\n")
+    updated = text + "\n".join(additions) + "\n"
+    temp_manifest = MANIFEST.with_name(MANIFEST.name + ".tmp")
+    temp_manifest.write_text(updated)
+    os.replace(temp_manifest, MANIFEST)
     for line in additions:
         print(f"recorded {line}")
     print(f"OK - recorded {len(additions)} new migration(s) in {rel(MANIFEST)}")
