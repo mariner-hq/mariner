@@ -280,7 +280,6 @@ export const frStrings: LocaleBundle = {
     },
     preferences: {
       reset: "Rétablir par défaut",
-      apply: "Appliquer",
       sourceDefault: "Défaut",
       sourceProfile: "Votre choix",
       loadError: "Impossible de charger vos préférences.",

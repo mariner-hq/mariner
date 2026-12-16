@@ -25,6 +25,19 @@ describe("DropdownMenuItem", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  it("disables the trigger and keeps the menu closed when disabled", () => {
+    render(
+      <DropdownMenu label="Test menu" trigger={<span>Open</span>} disabled>
+        <DropdownMenuItem>Enabled action</DropdownMenuItem>
+      </DropdownMenu>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Test menu" });
+    expect(trigger).toBeDisabled();
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
   it("renders an enabled item that fires onSelect on click", () => {
     const onSelect = vi.fn();
     render(

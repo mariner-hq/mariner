@@ -19,6 +19,7 @@ export interface DropdownMenuProps {
   align?: "left" | "right";
   side?: "top" | "bottom";
   className?: string;
+  disabled?: boolean;
 }
 
 /** Lets items close the menu on select without prop-drilling. */
@@ -28,7 +29,7 @@ const MENU_ITEM_SELECTOR = "[role='menuitem'], [role='menuitemcheckbox']";
 
 /** WAI-ARIA menu-button pattern: focus moves into the menu on open,
  *  Arrow/Home/End navigate, Escape returns focus to the trigger, Tab moves on. */
-export function DropdownMenu({ trigger, children, label, align = "right", side = "bottom", className }: DropdownMenuProps) {
+export function DropdownMenu({ trigger, children, label, align = "right", side = "bottom", className, disabled = false }: DropdownMenuProps) {
   const { open, setOpen, toggle, close, rootRef, triggerRef } = usePopover();
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerId = useId();
@@ -88,7 +89,9 @@ export function DropdownMenu({ trigger, children, label, align = "right", side =
           aria-label={label}
           aria-haspopup="menu"
           aria-expanded={open}
+          disabled={disabled}
           onClick={toggle}
+          className="disabled:cursor-not-allowed"
         >
           {trigger}
         </button>

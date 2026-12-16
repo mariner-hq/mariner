@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
@@ -244,26 +244,30 @@ describe("ProfilePage", () => {
     try {
       renderWithProvider(<ProfilePage />);
 
-      const select = await screen.findByRole("combobox", {
+      const trigger = await screen.findByRole("button", {
         name: strings.profile.preferences.labels["interface.language"],
       });
-      expect(select).toHaveValue("");
+      expect(trigger).toHaveTextContent(strings.profile.preferences.matchDevice);
+      fireEvent.click(trigger);
+
+      const menu = screen.getByRole("menu");
       expect(
-        within(select).getByRole("option", { name: strings.profile.preferences.matchDevice }),
-      ).toBeInTheDocument();
+        screen.getByRole("menuitemcheckbox", { name: strings.profile.preferences.matchDevice }),
+      ).toHaveAttribute("aria-checked", "true");
       for (const name of ["English", "Français", "Deutsch", "العربية", "Español", "Português"]) {
-        expect(within(select).getByRole("option", { name })).toBeInTheDocument();
+        expect(screen.getByRole("menuitemcheckbox", { name })).toBeInTheDocument();
       }
 
-      // Stepping through options with arrow keys (change events) must not save
-      // or reload mid-selection; only Apply commits the chosen language.
-      fireEvent.change(select, { target: { value: "de" } });
-      fireEvent.change(select, { target: { value: "fr" } });
-      expect(select).toHaveValue("fr");
+      // Arrow keys move focus through the menu without committing or reloading.
+      fireEvent.keyDown(menu, { key: "ArrowDown" });
+      expect(document.activeElement).toHaveTextContent("English");
+      fireEvent.keyDown(menu, { key: "ArrowDown" });
+      expect(document.activeElement).toHaveTextContent("Français");
       expect(prefPut).not.toHaveBeenCalled();
       expect(reloadMock).not.toHaveBeenCalled();
 
-      fireEvent.click(screen.getByRole("button", { name: strings.profile.preferences.apply }));
+      // Activating the focused item (Enter/Space on a native button) commits once.
+      fireEvent.click(document.activeElement as HTMLElement);
       await waitFor(() =>
         expect(prefPut).toHaveBeenCalledWith("interface.language", { value: "fr" }),
       );
@@ -300,14 +304,14 @@ describe("ProfilePage", () => {
     try {
       renderWithProvider(<ProfilePage />);
 
-      const select = await screen.findByRole("combobox", {
+      const trigger = await screen.findByRole("button", {
         name: strings.profile.preferences.labels["interface.language"],
       });
-      expect(select).toHaveValue("fr");
-      fireEvent.change(select, { target: { value: "" } });
-      expect(prefDelete).not.toHaveBeenCalled();
-      expect(reloadMock).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: strings.profile.preferences.apply }));
+      expect(trigger).toHaveTextContent("Français");
+      fireEvent.click(trigger);
+      fireEvent.click(
+        screen.getByRole("menuitemcheckbox", { name: strings.profile.preferences.matchDevice }),
+      );
       await waitFor(() =>
         expect(prefDelete).toHaveBeenCalledWith("interface.language"),
       );

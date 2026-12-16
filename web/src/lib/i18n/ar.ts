@@ -301,7 +301,6 @@ export const arStrings: LocaleBundle = {
     },
     preferences: {
       reset: "إرجاع إلى الافتراضي",
-      apply: "تطبيق",
       sourceDefault: "الافتراضي",
       sourceProfile: "اختيارك",
       loadError: "تعذّر تحميل تفضيلاتك.",

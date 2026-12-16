@@ -252,7 +252,6 @@ export const enStrings = {
     },
     preferences: {
       reset: "Reset to default",
-      apply: "Apply",
       sourceDefault: "Default",
       sourceProfile: "Your choice",
       loadError: "Couldn't load your preferences.",

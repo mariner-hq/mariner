@@ -252,7 +252,6 @@ export const ptStrings: LocaleBundle = {
     },
     preferences: {
       reset: "Restaurar padrão",
-      apply: "Aplicar",
       sourceDefault: "Padrão",
       sourceProfile: "Sua escolha",
       loadError: "Não foi possível carregar suas preferências.",

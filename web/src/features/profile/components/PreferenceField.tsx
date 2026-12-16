@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { Check, ChevronDown } from "lucide-react";
+import { DropdownMenu, DropdownMenuItem } from "@/components/ui/DropdownMenu";
 import { Select } from "@/components/ui/Select";
 import { Slider } from "@/components/ui/Slider";
 import { Switch } from "@/components/ui/Switch";
-import { strings } from "@/lib/strings";
+import { cn } from "@/lib/utils";
 import {
   controlForKind,
   INTERFACE_LANGUAGE_KEY,
@@ -12,6 +14,7 @@ import {
   preferenceLabel,
   preferenceSuffix,
   type Preference,
+  type PreferenceOption,
 } from "@/features/profile/lib/preference-model";
 
 export interface PreferenceFieldProps {
@@ -103,42 +106,56 @@ function DebouncedSlider({
   );
 }
 
-/** Interface language is draft-until-Apply: arrow-key stepping through a native
- *  select must not persist intermediate values or reload the page mid-choice. */
-function InterfaceLanguageSelect({
+/** Interface-language menu: moving through options with arrow keys only moves
+ *  focus; choosing an option commits once (and the page reloads), matching the
+ *  theme picker's click-to-commit pattern. */
+function InterfaceLanguageMenu({
   label,
   value,
   options,
   disabled,
-  onCommit,
+  onSelect,
 }: {
   label: string;
   value: string;
-  options: Parameters<typeof Select>[0]["options"];
+  options: readonly PreferenceOption[];
   disabled?: boolean;
-  onCommit: (value: string) => void;
+  onSelect: (value: string) => void;
 }) {
-  const [draft, setDraft] = useState(value);
-  const dirty = draft !== value;
+  const selected = options.find((option) => option.value === value);
   return (
-    <div className="flex items-center gap-2">
-      <Select
-        aria-label={label}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        options={options}
-        disabled={disabled}
-        className="min-w-48"
-      />
-      <button
-        type="button"
-        onClick={() => onCommit(draft)}
-        disabled={disabled || !dirty}
-        className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-40"
-      >
-        {strings.profile.preferences.apply}
-      </button>
-    </div>
+    <DropdownMenu
+      label={label}
+      align="right"
+      disabled={disabled}
+      className={cn(disabled && "opacity-50")}
+      trigger={
+        <span className="flex min-h-11 min-w-48 items-center justify-between gap-3 rounded-xl border border-outline-variant/50 bg-surface-container px-3 py-2 text-sm text-on-surface transition-colors hover:border-outline-variant">
+          <span className="truncate">{selected?.label ?? value}</span>
+          <ChevronDown className="size-4 shrink-0 text-on-surface-variant" aria-hidden="true" />
+        </span>
+      }
+    >
+      {options.map((option) => {
+        const active = option.value === value;
+        return (
+          <DropdownMenuItem
+            key={option.value || "device"}
+            checked={active}
+            onSelect={() => {
+              if (!active) onSelect(option.value);
+            }}
+          >
+            {active ? (
+              <Check className="text-accent-sea-glass" aria-hidden="true" />
+            ) : (
+              <span className="size-4.5 shrink-0" aria-hidden="true" />
+            )}
+            {option.label}
+          </DropdownMenuItem>
+        );
+      })}
+    </DropdownMenu>
   );
 }
 
@@ -190,12 +207,12 @@ export function PreferenceField({ preference, onChange, disabled }: PreferenceFi
         preference.key === INTERFACE_LANGUAGE_KEY ? INTERFACE_LANGUAGE_OPTIONS : LANGUAGE_OPTIONS;
       if (preference.key === INTERFACE_LANGUAGE_KEY) {
         return (
-          <InterfaceLanguageSelect
+          <InterfaceLanguageMenu
             label={label}
             value={asString(preference.value)}
-            options={options}
+            options={INTERFACE_LANGUAGE_OPTIONS}
             disabled={disabled}
-            onCommit={(next) => onChange(preference.key, next)}
+            onSelect={(next) => onChange(preference.key, next)}
           />
         );
       }
