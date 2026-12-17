@@ -200,6 +200,8 @@ pub struct ProviderCastMember {
     /// Cross-provider ids for this person (the IMDb bridge), used to reconcile
     /// the same human across providers.
     pub remote_ids: Vec<ProviderRemoteId>,
+    /// Display-only localized person-name translations.
+    pub translations: Vec<ProviderTranslation>,
 }
 
 /// A crew member credit returned by a provider.
@@ -211,6 +213,8 @@ pub struct ProviderCrewMember {
     pub image_url: Option<String>,
     /// Cross-provider ids for this person; see [`ProviderCastMember::remote_ids`].
     pub remote_ids: Vec<ProviderRemoteId>,
+    /// Display-only localized person-name translations.
+    pub translations: Vec<ProviderTranslation>,
 }
 
 /// A TV season returned by a provider's series details.
@@ -426,6 +430,8 @@ mod tests {
             order: Some(0),
             image_url: None,
             remote_ids: vec![],
+
+            translations: vec![],
         };
         let b = a.clone();
         assert_eq!(a, b);
@@ -439,6 +445,8 @@ mod tests {
             job: "Director".into(),
             image_url: None,
             remote_ids: vec![],
+
+            translations: vec![],
         };
         let b = a.clone();
         assert_eq!(a, b);

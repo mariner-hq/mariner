@@ -692,6 +692,7 @@ pub enum TableName {
     DuplicateResolutions,
     MetadataTranslations,
     AlternateTitles,
+    PersonTranslations,
     Themes,
     ThemeState,
 }
@@ -751,6 +752,7 @@ impl TableName {
             TableName::DuplicateResolutions => "duplicate_resolutions",
             TableName::MetadataTranslations => "metadata_translations",
             TableName::AlternateTitles => "alternate_titles",
+            TableName::PersonTranslations => "person_translations",
             TableName::Themes => "themes",
             TableName::ThemeState => "theme_state",
         }

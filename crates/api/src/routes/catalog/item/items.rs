@@ -111,9 +111,9 @@ mod tests {
     use mariner_core::NewMediaMetadata;
     use mariner_core::services::ItemService;
     use mariner_core::test_support::{
-        SeedMediaItemOptions, now_secs, seed_collection, seed_library, seed_media_item,
-        seed_media_item_with, seed_media_metadata, seed_metadata_override, seed_playback_state,
-        test_db,
+        SeedMediaItemOptions, credit_as_cast, now_secs, seed_collection, seed_library,
+        seed_media_item, seed_media_item_with, seed_media_metadata, seed_metadata_override,
+        seed_person, seed_playback_state, test_db,
     };
     use mariner_core::{NewShareToken, ShareScope};
     use tower::util::ServiceExt;
@@ -669,5 +669,70 @@ mod tests {
             body["title"], "Manual Title",
             "manual title override must not be shadowed by a translation"
         );
+    }
+
+    #[tokio::test]
+    async fn cast_names_follow_viewer_language_from_person_translations() {
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/movies/actor.mkv").await;
+        seed_media_metadata(&db.handle, &item.id, "Actor Film").await;
+        let person = seed_person(&db.handle, "Salloum Haddad").await;
+        credit_as_cast(
+            &db.handle,
+            &mariner_core::NewMediaItemCast {
+                media_item_id: item.id.clone(),
+                person_id: person.id.clone(),
+                character_name: Some("Lead".into()),
+                billing_order: Some(0),
+                created_at: now_secs(),
+            },
+        )
+        .await
+        .expect("cast");
+        let t = now_secs();
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+        db.handle
+            .insert(
+                WritePriority::Low,
+                TableName::PersonTranslations,
+                vec![
+                    "person_id",
+                    "language",
+                    "field",
+                    "value",
+                    "normalized_value",
+                    "source",
+                    "created_at",
+                    "updated_at",
+                ],
+                vec![
+                    SqlValue::text(person.id.to_string()),
+                    SqlValue::text("ar"),
+                    SqlValue::text("name"),
+                    SqlValue::text("سلوم حداد"),
+                    SqlValue::text(mariner_core::normalize_name("سلوم حداد")),
+                    SqlValue::text("tmdb"),
+                    SqlValue::integer(t),
+                    SqlValue::integer(t),
+                ],
+            )
+            .await
+            .expect("person translation");
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{}", item.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("accept-language", "ar")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["cast"][0]["name"], "سلوم حداد");
     }
 }

@@ -175,6 +175,8 @@ impl MatchProvider for TvmazeProvider {
                 order: Some(order as i64),
                 image_url: credit.person.image.and_then(Image::url),
                 remote_ids: vec![],
+
+                translations: vec![],
             })
             .collect();
         let mut artwork = self.extras::<Artwork>(id, "images").await?;

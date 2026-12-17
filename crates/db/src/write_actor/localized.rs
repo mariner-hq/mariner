@@ -196,4 +196,61 @@ impl WriteActor {
         }
         Ok(())
     }
+    /// Replace one person's display-only localized names for this provider.
+    /// Empty/invalid lists are a no-op, preserving other providers' rows.
+    pub(super) async fn replace_person_translations(
+        &mut self,
+        person_id: &str,
+        provider: &str,
+        translations: &[ProviderTranslation],
+    ) -> Result<(), WriteError> {
+        let valid: Vec<(String, String)> = translations
+            .iter()
+            .filter_map(|t| {
+                let language = mariner_types::normalize_language(&t.language)?;
+                if !mariner_types::is_supported_metadata_language(&language) || t.field != "name" {
+                    return None;
+                }
+                let value = t.value.trim();
+                if value.is_empty() {
+                    return None;
+                }
+                Some((language, value.to_owned()))
+            })
+            .collect();
+        if valid.is_empty() {
+            return Ok(());
+        }
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        sqlx::query(
+            "DELETE FROM person_translations \
+             WHERE person_id = ?1 AND source = ?2",
+        )
+        .bind(person_id)
+        .bind(provider)
+        .execute(&mut self.conn)
+        .await?;
+        for (language, value) in valid {
+            let normalized = mariner_types::normalize_name(&value);
+            sqlx::query(
+                "INSERT INTO person_translations \
+                     (person_id, language, field, value, normalized_value, source, created_at, updated_at) \
+                 VALUES (?1, ?2, 'name', ?3, ?4, ?5, ?6, ?7) \
+                 ON CONFLICT(person_id, language, field) DO UPDATE SET \
+                     value = excluded.value, normalized_value = excluded.normalized_value, \
+                     source = excluded.source, updated_at = excluded.updated_at",
+            )
+            .bind(person_id)
+            .bind(&language)
+            .bind(&value)
+            .bind(normalized)
+            .bind(provider)
+            .bind(now)
+            .bind(now)
+            .execute(&mut self.conn)
+            .await?;
+        }
+        Ok(())
+    }
 }

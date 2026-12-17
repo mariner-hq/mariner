@@ -125,6 +125,8 @@ impl StubProvider {
                         order: Some(0),
                         image_url: None,
                         remote_ids: vec![],
+
+                        translations: vec![],
                     }],
                     crew: vec![crate::ProviderCrewMember {
                         provider_id: Some("201".into()),
@@ -132,6 +134,8 @@ impl StubProvider {
                         job: "Director".into(),
                         image_url: None,
                         remote_ids: vec![],
+
+                        translations: vec![],
                     }],
                     seasons: vec![],
                     artist_credits: vec![],

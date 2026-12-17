@@ -29,6 +29,36 @@ impl CastSummary {
         }
     }
 
+    /// Build from a cast row with a localized display name.
+    pub fn from_cast_with_person_localized(
+        c: &CastWithPerson,
+        translations: Option<&mariner_core::TranslationMap>,
+        locale: &str,
+    ) -> Self {
+        let mut summary = Self::from_cast_with_person(c);
+        if let Some(name) =
+            translations.and_then(|tr| mariner_core::localized_value(tr, "name", locale))
+        {
+            summary.name = name.to_owned();
+        }
+        summary
+    }
+
+    /// Build from an episode-aggregated cast row with a localized display name.
+    pub fn from_aggregated_localized(
+        c: &AggregatedCast,
+        translations: Option<&mariner_core::TranslationMap>,
+        locale: &str,
+    ) -> Self {
+        let mut summary = Self::from_aggregated(c);
+        if let Some(name) =
+            translations.and_then(|tr| mariner_core::localized_value(tr, "name", locale))
+        {
+            summary.name = name.to_owned();
+        }
+        summary
+    }
+
     /// Build from an episode-aggregated cast row (show/season rollup). There is
     /// no join-row id — the person id stands in, and `character_name` carries
     /// the comma-joined distinct characters.
@@ -70,6 +100,36 @@ impl CrewSummary {
                 .clone()
                 .map(|_| person_headshot_route(&c.person_id)),
         }
+    }
+
+    /// Build from a crew row with a localized display name.
+    pub fn from_crew_with_person_localized(
+        c: &CrewWithPerson,
+        translations: Option<&mariner_core::TranslationMap>,
+        locale: &str,
+    ) -> Self {
+        let mut summary = Self::from_crew_with_person(c);
+        if let Some(name) =
+            translations.and_then(|tr| mariner_core::localized_value(tr, "name", locale))
+        {
+            summary.name = name.to_owned();
+        }
+        summary
+    }
+
+    /// Build from an episode-aggregated crew row with a localized display name.
+    pub fn from_aggregated_localized(
+        c: &AggregatedCrew,
+        translations: Option<&mariner_core::TranslationMap>,
+        locale: &str,
+    ) -> Self {
+        let mut summary = Self::from_aggregated(c);
+        if let Some(name) =
+            translations.and_then(|tr| mariner_core::localized_value(tr, "name", locale))
+        {
+            summary.name = name.to_owned();
+        }
+        summary
     }
 
     /// Build from an episode-aggregated crew row (show/season rollup). The

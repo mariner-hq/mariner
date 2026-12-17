@@ -1111,6 +1111,8 @@ impl MatchProvider for TvdbProvider {
                             order: c.sort,
                             image_url: Self::absolutize_image_url(c.image),
                             remote_ids: person_ids,
+
+                            translations: vec![],
                         }
                     })
                     .collect();
@@ -1216,6 +1218,8 @@ impl MatchProvider for TvdbProvider {
                             order: c.sort,
                             image_url: Self::absolutize_image_url(c.image),
                             remote_ids: person_ids,
+
+                            translations: vec![],
                         }
                     })
                     .collect();

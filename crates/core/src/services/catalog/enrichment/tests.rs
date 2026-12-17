@@ -322,6 +322,8 @@ async fn enrich_item_full_persists_movie_no_waste_fields() {
             order: Some(0),
             image_url: None,
             remote_ids: vec![],
+
+            translations: vec![],
         }],
         crew: vec![],
         companies: vec![mariner_providers::ProviderCompany {
@@ -499,6 +501,8 @@ async fn cast_and_crew_persist_headshot_and_billing_order() {
                     order: Some(3),
                     image_url: Some("https://img.example/actor.jpg".into()),
                     remote_ids: vec![],
+
+                    translations: vec![],
                 }],
                 crew: vec![ProviderCrewMember {
                     provider_id: Some("director-1".into()),
@@ -506,6 +510,8 @@ async fn cast_and_crew_persist_headshot_and_billing_order() {
                     job: "Director".into(),
                     image_url: Some("https://img.example/director.jpg".into()),
                     remote_ids: vec![],
+
+                    translations: vec![],
                 }],
                 seasons: vec![],
                 artist_credits: vec![],
@@ -683,6 +689,8 @@ impl MatchProvider for ScriptedProvider {
                 order: Some(0),
                 image_url: None,
                 remote_ids: self.person_remotes.clone(),
+
+                translations: vec![],
             }],
             genres: vec![mariner_providers::ProviderGenre {
                 provider_id: Some("g".into()),
@@ -5225,4 +5233,66 @@ async fn classic_music_enrichment_skips_translation_persistence_without_check_ab
     rx.await
         .expect("recv")
         .expect("music enrich must not pass an invalid translation entity type");
+}
+
+#[tokio::test]
+async fn enrich_persists_display_only_person_name_translations() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let dir = TempDir::new().expect("temp dir");
+    let item = setup_library_with_item(&db.handle, LibraryType::Movie, &dir, "Actor Film.mkv")
+        .await
+        .1;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    db.handle
+        .send_low(WriteCommand::EnrichItemFull {
+            item_id: item.id.clone(),
+            library_id: lib.id.clone(),
+            metadata: ProviderMetadata {
+                provider_id: "p1".into(),
+                title: "Actor Film".into(),
+                provider: "tmdb".into(),
+                media_type: ProviderMediaType::Movie,
+                cast: vec![ProviderCastMember {
+                    provider_id: Some("42".into()),
+                    name: "Salloum Haddad".into(),
+                    character: Some("Lead".into()),
+                    order: Some(0),
+                    image_url: None,
+                    remote_ids: vec![],
+                    translations: vec![mariner_providers::ProviderTranslation {
+                        language: "ar".into(),
+                        field: "name".into(),
+                        value: "سلوم حداد".into(),
+                    }],
+                }],
+                ..Default::default()
+            },
+            library_type: LibraryType::Movie,
+            needs_review: false,
+            refresh: false,
+            reply: tx,
+        })
+        .await
+        .expect("send");
+    rx.await.expect("recv").expect("enrich");
+
+    let person = mariner_db::models::person::find_by_name(&db.pool, "Salloum Haddad")
+        .await
+        .expect("find person")
+        .expect("person exists");
+    let translations = mariner_db::models::person_translation::find_for_persons(
+        &db.pool,
+        &[person.id.to_string()],
+    )
+    .await
+    .expect("person translations");
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(
+            &translations[&person.id.to_string()],
+            "name",
+            "ar",
+        ),
+        Some("سلوم حداد")
+    );
 }

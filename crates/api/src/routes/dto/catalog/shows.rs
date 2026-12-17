@@ -332,12 +332,24 @@ impl ShowDetailResponse {
             cast: detail
                 .cast
                 .iter()
-                .map(CastSummary::from_aggregated)
+                .map(|c| {
+                    CastSummary::from_aggregated_localized(
+                        c,
+                        detail.person_translations.get(&c.person_id.to_string()),
+                        locale,
+                    )
+                })
                 .collect(),
             crew: detail
                 .crew
                 .iter()
-                .map(CrewSummary::from_aggregated)
+                .map(|c| {
+                    CrewSummary::from_aggregated_localized(
+                        c,
+                        detail.person_translations.get(&c.person_id.to_string()),
+                        locale,
+                    )
+                })
                 .collect(),
             trailers: detail
                 .trailers
@@ -378,12 +390,24 @@ impl SeasonDetailResponse {
             cast: detail
                 .cast
                 .iter()
-                .map(CastSummary::from_aggregated)
+                .map(|c| {
+                    CastSummary::from_aggregated_localized(
+                        c,
+                        detail.person_translations.get(&c.person_id.to_string()),
+                        locale,
+                    )
+                })
                 .collect(),
             crew: detail
                 .crew
                 .iter()
-                .map(CrewSummary::from_aggregated)
+                .map(|c| {
+                    CrewSummary::from_aggregated_localized(
+                        c,
+                        detail.person_translations.get(&c.person_id.to_string()),
+                        locale,
+                    )
+                })
                 .collect(),
             trailers: detail
                 .trailers

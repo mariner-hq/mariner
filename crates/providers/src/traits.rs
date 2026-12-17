@@ -43,6 +43,20 @@ pub trait MatchProvider: Send + Sync {
         self.search(query, library_type).await
     }
 
+    /// Search using an explicit per-call language and parsed-year context.
+    /// Providers that support a separate year filter use it to avoid matching a
+    /// different title from another year; default delegates to language-only.
+    async fn search_with_filters(
+        &self,
+        query: &str,
+        library_type: &LibraryType,
+        language: &str,
+        _year: Option<i64>,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        self.search_with_language(query, library_type, language)
+            .await
+    }
+
     /// Fetch details with an explicit per-call language context. Providers that
     /// harvest all supported translations still use this for request defaults.
     async fn fetch_details_with_language(

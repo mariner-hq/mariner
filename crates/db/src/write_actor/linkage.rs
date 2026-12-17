@@ -351,6 +351,17 @@ impl WriteActor {
         );
         qb.build().execute(&mut self.conn).await?;
 
+        for (member, person_id) in cast.iter().zip(&person_ids) {
+            if !member.translations.is_empty() {
+                self.replace_person_translations(
+                    person_id.as_str(),
+                    provider,
+                    &member.translations,
+                )
+                .await?;
+            }
+        }
+
         Ok(())
     }
     /// Same reconciliation as cast; see [`Self::reconcile_people`].
@@ -402,6 +413,17 @@ impl WriteActor {
             },
         );
         qb.build().execute(&mut self.conn).await?;
+
+        for (member, person_id) in crew.iter().zip(&person_ids) {
+            if !member.translations.is_empty() {
+                self.replace_person_translations(
+                    person_id.as_str(),
+                    provider,
+                    &member.translations,
+                )
+                .await?;
+            }
+        }
 
         Ok(())
     }

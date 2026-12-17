@@ -40,6 +40,9 @@ pub struct ShowDetail {
         SeasonId,
         mariner_db::models::metadata_translation::TranslationMap,
     >,
+    /// Display-only localized person names keyed by person id.
+    pub person_translations:
+        std::collections::HashMap<String, mariner_db::models::metadata_translation::TranslationMap>,
 }
 
 #[derive(Debug, Clone)]
@@ -54,6 +57,9 @@ pub struct SeasonDetail {
     pub needs_review: bool,
     /// Localized season display fields.
     pub translations: mariner_db::models::metadata_translation::TranslationMap,
+    /// Display-only localized person names keyed by person id.
+    pub person_translations:
+        std::collections::HashMap<String, mariner_db::models::metadata_translation::TranslationMap>,
 }
 
 #[derive(Clone)]
@@ -188,6 +194,16 @@ impl ShowService {
         .into_iter()
         .filter_map(|(id, tr)| SeasonId::parse_str(&id).ok().map(|id| (id, tr)))
         .collect();
+        let mut person_ids: Vec<String> = cast
+            .iter()
+            .map(|c| c.person_id.to_string())
+            .chain(crew.iter().map(|c| c.person_id.to_string()))
+            .collect();
+        person_ids.sort();
+        person_ids.dedup();
+        let person_translations =
+            mariner_db::models::person_translation::find_for_persons(&self.pool, &person_ids)
+                .await?;
         Ok(ShowDetail {
             show,
             seasons,
@@ -199,6 +215,7 @@ impl ShowService {
             needs_review,
             translations,
             season_translations,
+            person_translations,
         })
     }
 
@@ -228,6 +245,16 @@ impl ShowService {
             id.as_str(),
         )
         .await?;
+        let mut person_ids: Vec<String> = cast
+            .iter()
+            .map(|c| c.person_id.to_string())
+            .chain(crew.iter().map(|c| c.person_id.to_string()))
+            .collect();
+        person_ids.sort();
+        person_ids.dedup();
+        let person_translations =
+            mariner_db::models::person_translation::find_for_persons(&self.pool, &person_ids)
+                .await?;
         Ok(SeasonDetail {
             season,
             show,
@@ -237,6 +264,7 @@ impl ShowService {
             genres,
             needs_review,
             translations,
+            person_translations,
         })
     }
 

@@ -467,7 +467,9 @@ impl Gateway {
                 "metadata provider search"
             );
 
-            let results = mp.search_with_language(query, library_type, language).await;
+            let results = mp
+                .search_with_filters(query, library_type, language, parsed.year)
+                .await;
 
             match results {
                 Ok(results) if !results.is_empty() => {

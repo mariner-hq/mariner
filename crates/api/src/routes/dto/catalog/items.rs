@@ -265,14 +265,26 @@ impl ItemResponse {
                 enriched
                     .cast
                     .iter()
-                    .map(CastSummary::from_cast_with_person)
+                    .map(|c| {
+                        CastSummary::from_cast_with_person_localized(
+                            c,
+                            enriched.person_translations.get(&c.person_id.to_string()),
+                            locale,
+                        )
+                    })
                     .collect(),
             )
             .with_crew(
                 enriched
                     .crew
                     .iter()
-                    .map(CrewSummary::from_crew_with_person)
+                    .map(|c| {
+                        CrewSummary::from_crew_with_person_localized(
+                            c,
+                            enriched.person_translations.get(&c.person_id.to_string()),
+                            locale,
+                        )
+                    })
                     .collect(),
             )
             .with_favorited(enriched.favorited);

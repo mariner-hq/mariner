@@ -101,7 +101,14 @@ pub async fn list_people(
 
     let people = people
         .iter()
-        .map(|p| PersonResponse::from_person(&p.person, p.credit_count))
+        .map(|p| {
+            PersonResponse::from_person_localized(
+                &p.person,
+                p.credit_count,
+                &p.translations,
+                &auth.ui_language,
+            )
+        })
         .collect();
 
     Ok(Json(PaginatedPeopleResponse::from_result(
@@ -136,7 +143,12 @@ pub async fn get_person(
         .get_by_id(PersonId::parse_str(&id)?, &viewer)
         .await?;
 
-    Ok(Json(PersonResponse::from_person(&p.person, p.credit_count)))
+    Ok(Json(PersonResponse::from_person_localized(
+        &p.person,
+        p.credit_count,
+        &p.translations,
+        &auth.ui_language,
+    )))
 }
 
 /// Get paginated media items and shows a person is credited in (cast or crew).

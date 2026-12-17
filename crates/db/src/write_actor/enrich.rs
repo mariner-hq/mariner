@@ -551,13 +551,16 @@ impl WriteActor {
                 .await?;
 
                 // Join tables live at the media_item_id level, so a show's
-                // genres/companies are duplicated onto every episode — that is how
-                // genre browse derives show membership. Show-level cast/crew joins
-                // don't exist yet, so that harvest is re-derivable from the
-                // episode tags rather than persisted.
+                // genres/companies/cast/crew are duplicated onto every episode —
+                // that is how genre browse and show-detail cast/crew rollups
+                // derive show membership.
                 self.write_genres(item_id.clone(), &metadata.provider, &metadata.genres)
                     .await?;
                 self.write_companies(item_id.clone(), &metadata.provider, &metadata.companies)
+                    .await?;
+                self.write_cast(item_id.clone(), &metadata.provider, &metadata.cast)
+                    .await?;
+                self.write_crew(item_id.clone(), &metadata.provider, &metadata.crew)
                     .await?;
 
                 // Stills are artwork variants too — one idempotent row per

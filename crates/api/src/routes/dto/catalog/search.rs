@@ -38,7 +38,14 @@ impl SearchResponse {
             people: result
                 .people
                 .iter()
-                .map(|p| PersonResponse::from_person(&p.person, p.credit_count))
+                .map(|p| {
+                    PersonResponse::from_person_localized(
+                        &p.person,
+                        p.credit_count,
+                        &p.translations,
+                        locale,
+                    )
+                })
                 .collect(),
             total: result.entries.total,
             offset: result.entries.offset,

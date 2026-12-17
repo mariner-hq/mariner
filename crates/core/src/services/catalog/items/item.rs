@@ -32,6 +32,9 @@ pub struct EnrichedItem {
     pub crew: Vec<person::CrewWithPerson>,
     /// `None` viewers (guest share tokens, which have no account) always see `false`.
     pub favorited: bool,
+    /// Display-only localized person names keyed by person id.
+    pub person_translations:
+        HashMap<String, mariner_db::models::metadata_translation::TranslationMap>,
 }
 
 impl EnrichedItem {
@@ -376,6 +379,17 @@ pub(crate) async fn enrich_items(
         Some(viewer) => favorite::find_favorited_item_ids(pool, viewer, &item_ids).await?,
         None => HashSet::new(),
     };
+    let mut person_ids: Vec<String> = Vec::new();
+    for rows in cast_map.values() {
+        person_ids.extend(rows.iter().map(|c| c.person_id.to_string()));
+    }
+    for rows in crew_map.values() {
+        person_ids.extend(rows.iter().map(|c| c.person_id.to_string()));
+    }
+    person_ids.sort();
+    person_ids.dedup();
+    let mut person_translations =
+        mariner_db::models::person_translation::find_for_persons(pool, &person_ids).await?;
 
     Ok(items
         .into_iter()
@@ -385,6 +399,7 @@ pub(crate) async fn enrich_items(
             cast: cast_map.remove(&item.id).unwrap_or_default(),
             crew: crew_map.remove(&item.id).unwrap_or_default(),
             favorited: favorited.contains(&item.id),
+            person_translations: std::mem::take(&mut person_translations),
             item,
         })
         .collect())

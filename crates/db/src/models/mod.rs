@@ -30,6 +30,7 @@ pub mod metadata_refresh_state;
 pub mod metadata_translation;
 pub mod pending_metadata;
 pub mod person;
+pub mod person_translation;
 pub mod playback_state;
 pub mod probe_state;
 pub mod profile;
