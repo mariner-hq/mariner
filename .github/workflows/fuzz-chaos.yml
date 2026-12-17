@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: fuzz-chaos-${{ github.ref }}
+  group: fuzz-chaos-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -45,6 +45,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache cargo registry and build output
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: fuzz
+
       - name: Install pinned nightly
         run: |
           set -euo pipefail
@@ -52,10 +57,6 @@ jobs:
 
       - name: Install cargo-fuzz (pinned)
         run: cargo install cargo-fuzz --version "${CARGO_FUZZ_VERSION}" --locked
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: fuzz-${{ matrix.target }}
 
       - name: Run fuzz target
         env:
@@ -67,7 +68,7 @@ jobs:
             2>&1 | tee "fuzz-${TARGET}.log"
 
       - name: Upload failure artifacts
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: fuzz-failure-${{ matrix.target }}
@@ -102,7 +103,7 @@ jobs:
           bash scripts/chaos.sh 2>&1 | tee chaos.log
 
       - name: Upload failure artifact
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: chaos-failure-log
