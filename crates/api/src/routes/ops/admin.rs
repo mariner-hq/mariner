@@ -1493,6 +1493,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn health_flags_matched_movie_missing_poster() {
+        use mariner_core::LibraryType;
+        let db = mariner_core::test_support::test_db().await;
+        let lib = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Movies",
+            LibraryType::Movie,
+            "/media/movies",
+        )
+        .await;
+        let item = mariner_core::test_support::seed_media_item(
+            &db.handle,
+            &lib.id,
+            "/media/movies/The Deal.mp4",
+        )
+        .await;
+        mariner_core::test_support::seed_media_metadata_with(
+            &db.handle,
+            &item.id,
+            "The Deal",
+            mariner_core::test_support::SeedMediaMetadata {
+                provider: Some("tmdb".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/health")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["missing_metadata"]["items"]["count"], 1);
+        assert_eq!(
+            body["missing_metadata"]["items"]["items"][0]["title"],
+            "The Deal"
+        );
+        assert_eq!(body["summary"], "attention");
+    }
+
+    #[tokio::test]
     async fn health_unmatched_bucket_reports_true_total_and_attention() {
         use mariner_core::LibraryType;
         let db = mariner_core::test_support::test_db().await;
@@ -1937,6 +1993,21 @@ mod tests {
         )
         .await;
         mariner_core::test_support::seed_media_metadata(&handle, &healthy.id, "Healthy").await;
+        // A matched movie needs artwork too — a poster-less match is a health gap.
+        handle
+            .update(
+                WritePriority::Low,
+                TableName::MediaMetadata,
+                vec!["provider", "poster_url"],
+                vec![
+                    SqlValue::text("tmdb"),
+                    SqlValue::text("https://example.com/healthy.jpg"),
+                ],
+                vec!["media_item_id"],
+                vec![SqlValue::text(healthy.id.to_string())],
+            )
+            .await
+            .expect("poster healthy movie");
 
         // TV: one flagged show, one healthy show, and two standalone extras — one
         // under the show's folder, one under a folder matching no show (orphan).

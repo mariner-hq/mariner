@@ -182,6 +182,7 @@ async fn ensure_library(
                 r#type: target.lib_type,
                 path: target.root.to_string_lossy().into_owned(),
                 trickplay_enabled: true,
+                language: None,
                 created_at: now,
                 updated_at: now,
             };

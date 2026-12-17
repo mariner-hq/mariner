@@ -2,6 +2,7 @@ import { Check, HardDrive, Loader2, X } from "lucide-react";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
+import { SUPPORTED_LOCALES } from "@/lib/i18n/locales";
 import {
   LIBRARY_TYPES,
   LIBRARY_TYPE_LABELS,
@@ -17,12 +18,14 @@ export function FolderDraftList({
   creating,
   onRemove,
   onTypeChange,
+  onLanguageChange,
 }: {
   folders: FolderDraft[];
   states: Partial<Record<string, FolderCreateState>>;
   creating: boolean;
   onRemove: (path: string) => void;
   onTypeChange: (path: string, type: LibraryType) => void;
+  onLanguageChange?: (path: string, language: string) => void;
 }) {
   return (
     <div>
@@ -80,6 +83,29 @@ export function FolderDraftList({
                   </button>
                 ))}
               </div>
+
+              {onLanguageChange !== undefined && (
+                <div className="mt-2 flex items-center gap-2">
+                  <label htmlFor={`folder-language-${draft.path}`} className="text-xs text-on-surface-variant">
+                    {strings.admin.libraries.language}
+                  </label>
+                  <select
+                    id={`folder-language-${draft.path}`}
+                    aria-label={`${strings.admin.libraries.language}: ${draft.path}`}
+                    value={draft.language ?? ""}
+                    disabled={creating || state.status === "created"}
+                    onChange={(event) => onLanguageChange(draft.path, event.target.value)}
+                    className="rounded border border-outline-variant/30 bg-surface-container px-2 py-1 text-xs text-on-surface"
+                  >
+                    <option value="">{strings.admin.libraries.languageDefault}</option>
+                    {SUPPORTED_LOCALES.map((locale) => (
+                      <option key={locale.code} value={locale.code}>
+                        {locale.nativeName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {state.status === "error" && (
                 <p role="alert" className="mt-2 flex items-center gap-1.5 text-xs text-error">

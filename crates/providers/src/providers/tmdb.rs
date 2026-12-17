@@ -20,9 +20,10 @@ use crate::http_client::{HttpClient, build_http_client};
 use crate::pacing::{ProviderPacerRegistry, RateLimiter};
 use crate::traits::{MatchProvider, RateLimit};
 use crate::types::{
-    ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderCrewMember,
-    ProviderEpisode, ProviderGenre, ProviderImage, ProviderMediaType, ProviderMetadata,
-    ProviderRemoteId, ProviderSearchResult, ProviderSeason, ProviderTrailer,
+    ProviderAlternateTitle, ProviderCastMember, ProviderCompany, ProviderContentRating,
+    ProviderCrewMember, ProviderEpisode, ProviderGenre, ProviderImage, ProviderMediaType,
+    ProviderMetadata, ProviderRemoteId, ProviderSearchResult, ProviderSeason, ProviderTrailer,
+    ProviderTranslation,
 };
 use mariner_types::LibraryType;
 
@@ -73,6 +74,8 @@ struct TmdbSearchResult {
 struct TmdbMovieDetail {
     #[serde(default)]
     title: Option<String>,
+    #[serde(rename = "original_title", default)]
+    original_title: Option<String>,
     #[serde(default)]
     release_date: Option<String>,
     #[serde(default)]
@@ -114,6 +117,12 @@ struct TmdbMovieDetail {
     videos: Option<TmdbVideos>,
     #[serde(rename = "content_ratings", default)]
     content_ratings: Option<TmdbContentRatingsResponse>,
+    /// `append_to_response=translations` (all languages).
+    #[serde(default)]
+    translations: Option<TmdbTranslationsResponse>,
+    /// `append_to_response=alternative_titles`.
+    #[serde(rename = "alternative_titles", default)]
+    alternative_titles: Option<TmdbAlternativeTitles>,
 }
 
 /// Response for `/3/tv/{series_id}`; the id is known from the URL path.
@@ -121,6 +130,8 @@ struct TmdbMovieDetail {
 struct TmdbTvDetail {
     #[serde(default)]
     name: Option<String>,
+    #[serde(rename = "original_name", default)]
+    original_name: Option<String>,
     #[serde(default)]
     first_air_date: Option<String>,
     #[serde(default)]
@@ -131,6 +142,8 @@ struct TmdbTvDetail {
     backdrop_path: Option<String>,
     #[serde(default)]
     overview: Option<String>,
+    #[serde(default)]
+    tagline: Option<String>,
     /// Array of episode runtimes in minutes — use the first if present.
     #[serde(default)]
     episode_run_time: Vec<i32>,
@@ -163,6 +176,12 @@ struct TmdbTvDetail {
     videos: Option<TmdbVideos>,
     #[serde(rename = "content_ratings", default)]
     content_ratings: Option<TmdbContentRatingsResponse>,
+    /// `append_to_response=translations` (all languages).
+    #[serde(default)]
+    translations: Option<TmdbTranslationsResponse>,
+    /// `append_to_response=alternative_titles`.
+    #[serde(rename = "alternative_titles", default)]
+    alternative_titles: Option<TmdbAlternativeTitles>,
 }
 
 /// `external_ids` block from movie/tv details (via `append_to_response`).
@@ -359,10 +378,260 @@ struct TmdbEpisode {
 #[derive(Debug, Deserialize)]
 struct TmdbSeasonDetail {
     #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    overview: Option<String>,
+    #[serde(default)]
     episodes: Vec<TmdbEpisode>,
     /// `append_to_response=videos` — season-level trailers/clips.
     #[serde(default)]
     videos: Option<TmdbVideos>,
+    #[serde(default)]
+    translations: Option<TmdbTranslationsResponse>,
+}
+
+/// `translations` block (movie/tv/season). Source:
+/// <https://developer.themoviedb.org/reference/movie-translations> and
+/// <https://developer.themoviedb.org/reference/tv-series-translations>.
+#[derive(Debug, Deserialize, Default)]
+struct TmdbTranslationsResponse {
+    #[serde(default)]
+    translations: Vec<TmdbTranslation>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbTranslation {
+    #[serde(rename = "iso_639_1", default)]
+    iso_639_1: Option<String>,
+    #[serde(default)]
+    data: Option<TmdbTranslationData>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbTranslationData {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    overview: Option<String>,
+    #[serde(default)]
+    tagline: Option<String>,
+}
+
+/// `alternative_titles` block: movies carry `titles`, TV carries `results`.
+/// Source: <https://developer.themoviedb.org/reference/movie-alternative-titles>.
+#[derive(Debug, Deserialize, Default)]
+struct TmdbAlternativeTitles {
+    #[serde(default)]
+    titles: Vec<TmdbAlternativeTitle>,
+    #[serde(default)]
+    results: Vec<TmdbAlternativeTitle>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbAlternativeTitle {
+    #[serde(rename = "iso_3166_1", default)]
+    iso_3166_1: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+fn translations_from_tmdb(response: Option<&TmdbTranslationsResponse>) -> Vec<ProviderTranslation> {
+    let Some(response) = response else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for tr in &response.translations {
+        let Some(language) = tr
+            .iso_639_1
+            .as_deref()
+            .and_then(mariner_types::normalize_language)
+            .filter(|l| mariner_types::is_supported_metadata_language(l))
+        else {
+            continue;
+        };
+        let Some(data) = &tr.data else { continue };
+        let title = data.title.as_deref().or(data.name.as_deref());
+        if let Some(title) = title.filter(|v| !v.trim().is_empty()) {
+            out.push(ProviderTranslation {
+                language: language.clone(),
+                field: "title".to_owned(),
+                value: title.to_owned(),
+            });
+        }
+        if let Some(overview) = data.overview.as_deref().filter(|v| !v.trim().is_empty()) {
+            out.push(ProviderTranslation {
+                language: language.clone(),
+                field: "overview".to_owned(),
+                value: overview.to_owned(),
+            });
+        }
+        if let Some(tagline) = data.tagline.as_deref().filter(|v| !v.trim().is_empty()) {
+            out.push(ProviderTranslation {
+                language,
+                field: "tagline".to_owned(),
+                value: tagline.to_owned(),
+            });
+        }
+    }
+    out
+}
+
+/// Base-language detail fields used to complete missing translations.
+#[derive(Clone, Copy)]
+struct TmdbBaseText<'a> {
+    language: &'a str,
+    title: Option<&'a str>,
+    overview: Option<&'a str>,
+    tagline: Option<&'a str>,
+    original_title: Option<&'a str>,
+    original_language: Option<&'a str>,
+}
+
+fn set_translation(
+    out: &mut Vec<ProviderTranslation>,
+    language: &str,
+    field: &str,
+    value: Option<&str>,
+) {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return;
+    };
+    // A localized detail response is authoritative over a translations-payload
+    // entry (TMDb sometimes leaves an English fallback in the latter).
+    out.retain(|t| !(t.language == language && t.field == field));
+    out.push(ProviderTranslation {
+        language: language.to_owned(),
+        field: field.to_owned(),
+        value: value.to_owned(),
+    });
+}
+
+/// Drop untranslated fallbacks from a translations payload once the base
+/// fields are known: a non-base language entry identical to the base title or
+/// overview (or the original title it couldn't translate) must not be stored
+/// as that language's translation.
+fn sanitize_translations(out: &mut Vec<ProviderTranslation>, base: TmdbBaseText<'_>) {
+    let base_language = base.language;
+    let original_language = base
+        .original_language
+        .and_then(mariner_types::normalize_language);
+    out.retain(|t| {
+        let language = t.language.as_str();
+        if language == base_language {
+            return true;
+        }
+        let value = t.value.trim();
+        match t.field.as_str() {
+            "title" | "name" => {
+                !is_base_fallback(value, base.title, language, base_language)
+                    && !is_untranslated_fallback(
+                        value,
+                        base.original_title,
+                        language,
+                        original_language.as_deref(),
+                    )
+            }
+            "overview" => !is_base_fallback(value, base.overview, language, base_language),
+            "tagline" => !is_base_fallback(value, base.tagline, language, base_language),
+            _ => true,
+        }
+    });
+}
+
+fn is_untranslated_fallback(
+    value: &str,
+    original_title: Option<&str>,
+    language: &str,
+    original_language: Option<&str>,
+) -> bool {
+    if original_language == Some(language) {
+        return false;
+    }
+    original_title.is_some_and(|original| {
+        mariner_types::normalize_name(original) == mariner_types::normalize_name(value)
+    })
+}
+
+fn is_base_fallback(
+    value: &str,
+    base_value: Option<&str>,
+    language: &str,
+    base_language: &str,
+) -> bool {
+    if language == base_language {
+        return false;
+    }
+    base_value.is_some_and(|base| {
+        mariner_types::normalize_name(base) == mariner_types::normalize_name(value)
+    })
+}
+
+fn apply_person_name_translations(
+    cast: &mut [ProviderCastMember],
+    crew: &mut [ProviderCrewMember],
+    localized: &std::collections::HashMap<String, std::collections::HashMap<i64, String>>,
+) {
+    for (language, names) in localized {
+        for member in cast.iter_mut() {
+            if let Some(id) = member
+                .provider_id
+                .as_deref()
+                .and_then(|id| id.parse::<i64>().ok())
+                && let Some(name) = names.get(&id)
+                && name != &member.name
+            {
+                member.translations.push(ProviderTranslation {
+                    language: language.clone(),
+                    field: "name".to_owned(),
+                    value: name.clone(),
+                });
+            }
+        }
+        for member in crew.iter_mut() {
+            if let Some(id) = member
+                .provider_id
+                .as_deref()
+                .and_then(|id| id.parse::<i64>().ok())
+                && let Some(name) = names.get(&id)
+                && name != &member.name
+            {
+                member.translations.push(ProviderTranslation {
+                    language: language.clone(),
+                    field: "name".to_owned(),
+                    value: name.clone(),
+                });
+            }
+        }
+    }
+}
+
+fn alternate_titles_from_tmdb(
+    response: Option<&TmdbAlternativeTitles>,
+) -> Vec<ProviderAlternateTitle> {
+    let Some(response) = response else {
+        return Vec::new();
+    };
+    response
+        .titles
+        .iter()
+        .chain(response.results.iter())
+        .filter_map(|alt| {
+            let title = alt.title.as_deref()?.trim();
+            if title.is_empty() {
+                return None;
+            }
+            let language = alt
+                .iso_3166_1
+                .as_deref()
+                .and_then(mariner_types::country_supported_language)?;
+            Some(ProviderAlternateTitle {
+                language: Some(language.to_owned()),
+                title: title.to_owned(),
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -442,6 +711,28 @@ fn video_url(site: Option<&str>, key: &str) -> String {
     match site {
         Some("Vimeo") => format!("https://vimeo.com/{key}"),
         _ => format!("https://www.youtube.com/watch?v={key}"),
+    }
+}
+
+/// Adapt the shared ISO 639-1 base language to TMDb's BCP 47 tag shape.
+struct TmdbSearchEndpoint<'a> {
+    endpoint: &'a str,
+    prefix: &'a str,
+    provider_media_type: ProviderMediaType,
+    year_param: &'a str,
+}
+
+fn tmdb_language_tag(language: &str) -> String {
+    let base = mariner_types::normalize_language(language)
+        .unwrap_or_else(|| language.trim().to_ascii_lowercase());
+    match base.as_str() {
+        "en" => "en-US".to_owned(),
+        "ar" => "ar-SA".to_owned(),
+        "de" => "de-DE".to_owned(),
+        "es" => "es-ES".to_owned(),
+        "fr" => "fr-FR".to_owned(),
+        "pt" => "pt-PT".to_owned(),
+        other => other.to_owned(),
     }
 }
 
@@ -557,6 +848,225 @@ impl TmdbProvider {
         } else {
             Some(format!("{TMDB_IMAGE_BASE}{p}"))
         }
+    }
+
+    /// One TMDb search in one language, trying the server-side year filter
+    /// first and retrying without it when the filtered search is empty.
+    async fn search_in_language(
+        &self,
+        spec: &TmdbSearchEndpoint<'_>,
+        query: &str,
+        tag: &str,
+        year: Option<i64>,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        let mut effective_year = year;
+        loop {
+            let year_str = effective_year.map(|y| y.to_string());
+            let mut params: Vec<(&str, &str)> = vec![("query", query), ("language", tag)];
+            if let Some(year_str) = year_str.as_deref() {
+                params.push((spec.year_param, year_str));
+            }
+            let body: TmdbSearchResponse = self.get_json(spec.endpoint, &params).await?;
+            let results: Vec<ProviderSearchResult> = body
+                .results
+                .into_iter()
+                .map(|r| {
+                    let title = r.title.or(r.name).unwrap_or_default();
+                    let year = r
+                        .release_date
+                        .or(r.first_air_date)
+                        .as_ref()
+                        .and_then(|d| d.split('-').next())
+                        .and_then(|y| y.parse::<i64>().ok());
+                    ProviderSearchResult {
+                        provider_id: format!("{}{}", spec.prefix, r.id),
+                        title,
+                        year,
+                        media_type: spec.provider_media_type.clone(),
+                        poster_url: r.poster_path.map(|path| format!("{TMDB_THUMB_BASE}{path}")),
+                    }
+                })
+                .collect();
+            if results.is_empty() && effective_year.is_some() {
+                effective_year = None;
+                continue;
+            }
+            if results.is_empty() {
+                return Err(ProviderError::NotFound(query.to_string()));
+            }
+            return Ok(results);
+        }
+    }
+
+    /// Base language requested for detail payloads (normalized ISO 639-1).
+    fn base_language(&self) -> String {
+        mariner_types::normalize_language(&self.language).unwrap_or_else(|| "en".to_owned())
+    }
+
+    /// Fill supported-language titles/overviews and harvest localized cast/crew
+    /// names. TMDb's translations payload sometimes leaves `title`/`name` empty
+    /// (especially Arabic) even though the localized details endpoint returns
+    /// it, so each non-base supported language is fetched once with credits.
+    async fn fill_movie_translations_and_people(
+        &self,
+        tmdb_id: &str,
+        out: &mut Vec<ProviderTranslation>,
+        base: TmdbBaseText<'_>,
+    ) -> std::collections::HashMap<String, std::collections::HashMap<i64, String>> {
+        let base_language = base.language.to_owned();
+        sanitize_translations(
+            out,
+            TmdbBaseText {
+                language: &base_language,
+                ..base
+            },
+        );
+        if mariner_types::is_supported_metadata_language(&base_language) {
+            set_translation(out, &base_language, "title", base.title);
+            set_translation(out, &base_language, "overview", base.overview);
+            set_translation(out, &base_language, "tagline", base.tagline);
+        }
+        let mut people_names = std::collections::HashMap::new();
+        let path = format!("movie/{tmdb_id}");
+        for language in mariner_types::SUPPORTED_METADATA_LANGUAGES
+            .iter()
+            .copied()
+            .filter(|language| *language != base_language)
+        {
+            let tag = tmdb_language_tag(language);
+            self.pacer.acquire().await;
+            let detail = self
+                .get_json::<TmdbMovieDetail>(
+                    &path,
+                    &[
+                        ("language", tag.as_str()),
+                        ("append_to_response", "credits"),
+                    ],
+                )
+                .await
+                .ok();
+            let Some(detail) = detail else { continue };
+            let original_language = base
+                .original_language
+                .and_then(mariner_types::normalize_language);
+            let title = detail.title.as_deref().filter(|title| {
+                !is_untranslated_fallback(
+                    title,
+                    base.original_title,
+                    language,
+                    original_language.as_deref(),
+                )
+            });
+            set_translation(out, language, "title", title);
+            let overview = detail
+                .overview
+                .as_deref()
+                .filter(|value| !is_base_fallback(value, base.overview, language, &base_language));
+            set_translation(out, language, "overview", overview);
+            let tagline = detail
+                .tagline
+                .as_deref()
+                .filter(|value| !is_base_fallback(value, base.tagline, language, &base_language));
+            set_translation(out, language, "tagline", tagline);
+            if let Some(credits) = detail.credits {
+                let mut names = std::collections::HashMap::new();
+                for c in credits.cast {
+                    if !c.name.trim().is_empty() {
+                        names.insert(c.id, c.name);
+                    }
+                }
+                for c in credits.crew {
+                    if !c.name.trim().is_empty() {
+                        names.insert(c.id, c.name);
+                    }
+                }
+                if !names.is_empty() {
+                    people_names.insert(language.to_owned(), names);
+                }
+            }
+        }
+        people_names
+    }
+
+    async fn fill_tv_translations_and_people(
+        &self,
+        tmdb_id: &str,
+        out: &mut Vec<ProviderTranslation>,
+        base: TmdbBaseText<'_>,
+    ) -> std::collections::HashMap<String, std::collections::HashMap<i64, String>> {
+        let base_language = base.language.to_owned();
+        sanitize_translations(
+            out,
+            TmdbBaseText {
+                language: &base_language,
+                ..base
+            },
+        );
+        if mariner_types::is_supported_metadata_language(&base_language) {
+            set_translation(out, &base_language, "title", base.title);
+            set_translation(out, &base_language, "overview", base.overview);
+            set_translation(out, &base_language, "tagline", base.tagline);
+        }
+        let mut people_names = std::collections::HashMap::new();
+        let path = format!("tv/{tmdb_id}");
+        for language in mariner_types::SUPPORTED_METADATA_LANGUAGES
+            .iter()
+            .copied()
+            .filter(|language| *language != base_language)
+        {
+            let tag = tmdb_language_tag(language);
+            self.pacer.acquire().await;
+            let detail = self
+                .get_json::<TmdbTvDetail>(
+                    &path,
+                    &[
+                        ("language", tag.as_str()),
+                        ("append_to_response", "credits"),
+                    ],
+                )
+                .await
+                .ok();
+            let Some(detail) = detail else { continue };
+            let original_language = base
+                .original_language
+                .and_then(mariner_types::normalize_language);
+            let title = detail.name.as_deref().filter(|title| {
+                !is_untranslated_fallback(
+                    title,
+                    base.original_title,
+                    language,
+                    original_language.as_deref(),
+                )
+            });
+            set_translation(out, language, "title", title);
+            let overview = detail
+                .overview
+                .as_deref()
+                .filter(|value| !is_base_fallback(value, base.overview, language, &base_language));
+            set_translation(out, language, "overview", overview);
+            let tagline = detail
+                .tagline
+                .as_deref()
+                .filter(|value| !is_base_fallback(value, base.tagline, language, &base_language));
+            set_translation(out, language, "tagline", tagline);
+            if let Some(credits) = detail.credits {
+                let mut names = std::collections::HashMap::new();
+                for c in credits.cast {
+                    if !c.name.trim().is_empty() {
+                        names.insert(c.id, c.name);
+                    }
+                }
+                for c in credits.crew {
+                    if !c.name.trim().is_empty() {
+                        names.insert(c.id, c.name);
+                    }
+                }
+                if !names.is_empty() {
+                    people_names.insert(language.to_owned(), names);
+                }
+            }
+        }
+        people_names
     }
 
     /// Pick the best content rating: the US certification, else the first
@@ -780,71 +1290,14 @@ impl TmdbProvider {
         }
         ids_by_person
     }
-}
-
-#[async_trait]
-impl MatchProvider for TmdbProvider {
-    fn name(&self) -> &'static str {
-        "tmdb"
-    }
-
-    fn rate_limit(&self) -> Option<RateLimit> {
-        Some(Self::rate_limit_config())
-    }
-
-    async fn search(
+    /// Fetch details with a specific request language tag. The detail request,
+    /// base-language translation set, and per-language fallback fan-out all use
+    /// this language context.
+    async fn fetch_details_for_language(
         &self,
-        query: &str,
-        media_type: &LibraryType,
-    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
-        let (endpoint, provider_media_type, prefix) = match media_type {
-            LibraryType::Movie => (
-                "search/movie",
-                ProviderMediaType::Movie,
-                PROVIDER_ID_MOVIE_PREFIX,
-            ),
-            LibraryType::Tv => ("search/tv", ProviderMediaType::Tv, PROVIDER_ID_TV_PREFIX),
-            other => {
-                return Err(ProviderError::ProviderFailure(format!(
-                    "TMDb search does not support media type: {other:?}"
-                )));
-            }
-        };
-
-        let body: TmdbSearchResponse = self.get_json(endpoint, &[("query", query)]).await?;
-
-        let results: Vec<ProviderSearchResult> = body
-            .results
-            .into_iter()
-            .map(|r| {
-                let title = r.title.or(r.name).unwrap_or_default();
-                let year = r
-                    .release_date
-                    .or(r.first_air_date)
-                    .as_ref()
-                    .and_then(|d| d.split('-').next())
-                    .and_then(|y| y.parse::<i64>().ok());
-
-                ProviderSearchResult {
-                    provider_id: format!("{prefix}{}", r.id),
-                    title,
-                    year,
-                    media_type: provider_media_type.clone(),
-                    poster_url: r.poster_path.map(|path| format!("{TMDB_THUMB_BASE}{path}")),
-                }
-            })
-            .collect();
-
-        if results.is_empty() {
-            // Match the stub provider's contract: zero results = NotFound, so
-            // callers need not know which concrete provider they use.
-            return Err(ProviderError::NotFound(query.to_string()));
-        }
-
-        Ok(results)
-    }
-
-    async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        provider_id: &str,
+        request_language: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
         let (tmdb_id, media_type) =
             if let Some(id_str) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
                 (id_str, ProviderMediaType::Movie)
@@ -854,6 +1307,9 @@ impl MatchProvider for TmdbProvider {
                 return Err(ProviderError::NotFound(provider_id.to_string()));
             };
 
+        let base_language =
+            mariner_types::normalize_language(request_language).unwrap_or_else(|| "en".to_owned());
+
         match media_type {
             ProviderMediaType::Movie => {
                 // The rating call only needs the TMDb id, so it runs alongside
@@ -861,12 +1317,12 @@ impl MatchProvider for TmdbProvider {
                 // crew in the details response at no extra cost.
                 let details_path = format!("movie/{tmdb_id}");
                 let rating_path = format!("movie/{tmdb_id}/release_dates");
-                let lang = self.language.as_str();
+                let lang = request_language;
                 let movie_params = &[
                     ("language", lang),
                     (
                         "append_to_response",
-                        "credits,external_ids,videos,content_ratings",
+                        "credits,external_ids,videos,content_ratings,translations,alternative_titles",
                     ),
                 ];
                 let (detail, content_rating): (
@@ -898,7 +1354,7 @@ impl MatchProvider for TmdbProvider {
                     })
                     .collect();
 
-                let (cast, crew) = if let Some(credits) = detail.credits {
+                let (mut cast, mut crew) = if let Some(credits) = detail.credits {
                     // One harvest per distinct person, not per credit row.
                     let person_ids: std::collections::HashSet<i64> = credits
                         .cast
@@ -918,6 +1374,8 @@ impl MatchProvider for TmdbProvider {
                             order: c.order,
                             image_url: c.profile_path.map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
                             remote_ids: people_remote_ids.get(&c.id).cloned().unwrap_or_default(),
+
+                            translations: vec![],
                         })
                         .collect();
                     let crew: Vec<ProviderCrewMember> = credits
@@ -929,6 +1387,8 @@ impl MatchProvider for TmdbProvider {
                             job: c.job,
                             image_url: c.profile_path.map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
                             remote_ids: people_remote_ids.get(&c.id).cloned().unwrap_or_default(),
+
+                            translations: vec![],
                         })
                         .collect();
                     (cast, crew)
@@ -981,6 +1441,24 @@ impl MatchProvider for TmdbProvider {
                     .map(|v| v.results.iter().filter_map(trailer_from_video).collect())
                     .unwrap_or_default();
 
+                let mut translations = translations_from_tmdb(detail.translations.as_ref());
+                if detail.translations.is_some() {
+                    let localized_people = self
+                        .fill_movie_translations_and_people(
+                            tmdb_id,
+                            &mut translations,
+                            TmdbBaseText {
+                                language: &base_language,
+                                title: detail.title.as_deref(),
+                                overview: detail.overview.as_deref(),
+                                tagline: detail.tagline.as_deref(),
+                                original_title: detail.original_title.as_deref(),
+                                original_language: detail.original_language.as_deref(),
+                            },
+                        )
+                        .await;
+                    apply_person_name_translations(&mut cast, &mut crew, &localized_people);
+                }
                 let poster_url = Self::poster_url(detail.poster_path.as_deref());
                 let backdrop_url = Self::poster_url(detail.backdrop_path.as_deref());
                 let images = artwork_images(poster_url.as_deref(), backdrop_url.as_deref());
@@ -1015,6 +1493,12 @@ impl MatchProvider for TmdbProvider {
                     revenue: detail.revenue,
                     trailers,
                     images,
+                    translations,
+                    alternate_titles: alternate_titles_from_tmdb(
+                        detail.alternative_titles.as_ref(),
+                    ),
+                    title_language: Some(base_language.clone()),
+                    original_title: detail.original_title,
                     ..Default::default()
                 })
             }
@@ -1024,12 +1508,12 @@ impl MatchProvider for TmdbProvider {
                 // response, so they cost no extra request.
                 let details_path = format!("tv/{tmdb_id}");
                 let rating_path = format!("tv/{tmdb_id}/content_ratings");
-                let lang = self.language.as_str();
+                let lang = request_language;
                 let tv_params = &[
                     ("language", lang),
                     (
                         "append_to_response",
-                        "credits,external_ids,videos,content_ratings",
+                        "credits,external_ids,videos,content_ratings,translations,alternative_titles",
                     ),
                 ];
                 let (detail, content_rating): (
@@ -1089,7 +1573,10 @@ impl MatchProvider for TmdbProvider {
                             match self
                                 .get_json::<TmdbSeasonDetail>(
                                     &path,
-                                    &[("language", lang), ("append_to_response", "videos")],
+                                    &[
+                                        ("language", lang),
+                                        ("append_to_response", "videos,translations"),
+                                    ],
                                 )
                                 .await
                             {
@@ -1129,6 +1616,163 @@ impl MatchProvider for TmdbProvider {
                                                 .collect()
                                         })
                                         .unwrap_or_default();
+                                    provider_season.translations =
+                                        translations_from_tmdb(season_detail.translations.as_ref())
+                                            .into_iter()
+                                            .map(|mut t| {
+                                                if t.field == "title" {
+                                                    t.field = "name".to_owned();
+                                                }
+                                                t
+                                            })
+                                            .collect();
+                                    sanitize_translations(
+                                        &mut provider_season.translations,
+                                        TmdbBaseText {
+                                            language: &base_language,
+                                            title: provider_season.name.as_deref(),
+                                            overview: provider_season.overview.as_deref(),
+                                            tagline: None,
+                                            original_title: None,
+                                            original_language: None,
+                                        },
+                                    );
+                                    if mariner_types::is_supported_metadata_language(&base_language)
+                                    {
+                                        set_translation(
+                                            &mut provider_season.translations,
+                                            &base_language,
+                                            "name",
+                                            provider_season.name.as_deref(),
+                                        );
+                                        set_translation(
+                                            &mut provider_season.translations,
+                                            &base_language,
+                                            "overview",
+                                            provider_season.overview.as_deref(),
+                                        );
+                                    }
+                                    let base_episodes: std::collections::HashMap<
+                                        i64,
+                                        (Option<String>, Option<String>),
+                                    > = provider_season
+                                        .episodes
+                                        .iter()
+                                        .map(|ep| {
+                                            (
+                                                ep.episode_number,
+                                                (ep.name.clone(), ep.overview.clone()),
+                                            )
+                                        })
+                                        .collect();
+                                    for ep in &mut provider_season.episodes {
+                                        if mariner_types::is_supported_metadata_language(
+                                            &base_language,
+                                        ) {
+                                            set_translation(
+                                                &mut ep.translations,
+                                                &base_language,
+                                                "title",
+                                                ep.name.as_deref(),
+                                            );
+                                            set_translation(
+                                                &mut ep.translations,
+                                                &base_language,
+                                                "overview",
+                                                ep.overview.as_deref(),
+                                            );
+                                        }
+                                    }
+                                    let base_season_name = provider_season.name.clone();
+                                    let base_season_overview = provider_season.overview.clone();
+                                    for language in mariner_types::SUPPORTED_METADATA_LANGUAGES
+                                        .iter()
+                                        .copied()
+                                        .filter(|language| *language != base_language)
+                                    {
+                                        let tag = tmdb_language_tag(language);
+                                        self.pacer.acquire().await;
+                                        let Ok(lang_detail) = self
+                                            .get_json::<TmdbSeasonDetail>(
+                                                &path,
+                                                &[("language", tag.as_str())],
+                                            )
+                                            .await
+                                        else {
+                                            continue;
+                                        };
+                                        let name = lang_detail.name.as_deref().filter(|value| {
+                                            !is_base_fallback(
+                                                value,
+                                                base_season_name.as_deref(),
+                                                language,
+                                                &base_language,
+                                            )
+                                        });
+                                        set_translation(
+                                            &mut provider_season.translations,
+                                            language,
+                                            "name",
+                                            name,
+                                        );
+                                        let overview =
+                                            lang_detail.overview.as_deref().filter(|value| {
+                                                !is_base_fallback(
+                                                    value,
+                                                    base_season_overview.as_deref(),
+                                                    language,
+                                                    &base_language,
+                                                )
+                                            });
+                                        set_translation(
+                                            &mut provider_season.translations,
+                                            language,
+                                            "overview",
+                                            overview,
+                                        );
+                                        for lang_ep in lang_detail.episodes {
+                                            let Some(ep) =
+                                                provider_season.episodes.iter_mut().find(|ep| {
+                                                    ep.episode_number == lang_ep.episode_number
+                                                })
+                                            else {
+                                                continue;
+                                            };
+                                            let (base_name, base_overview) = base_episodes
+                                                .get(&lang_ep.episode_number)
+                                                .cloned()
+                                                .unwrap_or((None, None));
+                                            let title = lang_ep.name.as_deref().filter(|value| {
+                                                !is_base_fallback(
+                                                    value,
+                                                    base_name.as_deref(),
+                                                    language,
+                                                    &base_language,
+                                                )
+                                            });
+                                            set_translation(
+                                                &mut ep.translations,
+                                                language,
+                                                "title",
+                                                title,
+                                            );
+                                            let ep_overview =
+                                                lang_ep.overview.as_deref().filter(|value| {
+                                                    !is_base_fallback(
+                                                        value,
+                                                        base_overview.as_deref(),
+                                                        language,
+                                                        &base_language,
+                                                    )
+                                                });
+                                            set_translation(
+                                                &mut ep.translations,
+                                                language,
+                                                "overview",
+                                                ep_overview,
+                                            );
+                                        }
+                                    }
                                 }
                                 Err(e) => {
                                     tracing::warn!(
@@ -1144,7 +1788,7 @@ impl MatchProvider for TmdbProvider {
                     seasons
                 };
 
-                let (cast, crew) = if let Some(credits) = detail.credits {
+                let (mut cast, mut crew) = if let Some(credits) = detail.credits {
                     // One harvest per distinct person, not per credit row.
                     let person_ids: std::collections::HashSet<i64> = credits
                         .cast
@@ -1164,6 +1808,8 @@ impl MatchProvider for TmdbProvider {
                             order: c.order,
                             image_url: c.profile_path.map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
                             remote_ids: people_remote_ids.get(&c.id).cloned().unwrap_or_default(),
+
+                            translations: vec![],
                         })
                         .collect();
                     let crew: Vec<ProviderCrewMember> = credits
@@ -1175,6 +1821,8 @@ impl MatchProvider for TmdbProvider {
                             job: c.job,
                             image_url: c.profile_path.map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
                             remote_ids: people_remote_ids.get(&c.id).cloned().unwrap_or_default(),
+
+                            translations: vec![],
                         })
                         .collect();
                     (cast, crew)
@@ -1239,6 +1887,24 @@ impl MatchProvider for TmdbProvider {
                     .map(|v| v.results.iter().filter_map(trailer_from_video).collect())
                     .unwrap_or_default();
 
+                let mut translations = translations_from_tmdb(detail.translations.as_ref());
+                if detail.translations.is_some() {
+                    let localized_people = self
+                        .fill_tv_translations_and_people(
+                            tmdb_id,
+                            &mut translations,
+                            TmdbBaseText {
+                                language: &base_language,
+                                title: detail.name.as_deref(),
+                                overview: detail.overview.as_deref(),
+                                tagline: detail.tagline.as_deref(),
+                                original_title: detail.original_name.as_deref(),
+                                original_language: detail.original_language.as_deref(),
+                            },
+                        )
+                        .await;
+                    apply_person_name_translations(&mut cast, &mut crew, &localized_people);
+                }
                 let poster_url = Self::poster_url(detail.poster_path.as_deref());
                 let backdrop_url = Self::poster_url(detail.backdrop_path.as_deref());
                 let images = artwork_images(poster_url.as_deref(), backdrop_url.as_deref());
@@ -1269,11 +1935,18 @@ impl MatchProvider for TmdbProvider {
                     status: detail.status,
                     original_language: detail.original_language,
                     original_country: detail.origin_country.first().cloned(),
+                    tagline: detail.tagline,
                     first_aired: detail.first_air_date,
                     last_aired: detail.last_air_date,
                     average_runtime: detail.episode_run_time.first().copied().map(|r| r as i64),
                     trailers,
                     images,
+                    translations,
+                    alternate_titles: alternate_titles_from_tmdb(
+                        detail.alternative_titles.as_ref(),
+                    ),
+                    title_language: Some(base_language.clone()),
+                    original_title: detail.original_name,
                     ..Default::default()
                 })
             }
@@ -1283,6 +1956,205 @@ impl MatchProvider for TmdbProvider {
                 "unsupported media type for TMDb details".into(),
             )),
         }
+    }
+}
+
+#[async_trait]
+impl MatchProvider for TmdbProvider {
+    fn name(&self) -> &'static str {
+        "tmdb"
+    }
+
+    fn rate_limit(&self) -> Option<RateLimit> {
+        Some(Self::rate_limit_config())
+    }
+
+    async fn search(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        self.search_with_filters(query, media_type, "en", None)
+            .await
+    }
+
+    async fn search_with_language(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+        language: &str,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        self.search_with_filters(query, media_type, language, None)
+            .await
+    }
+
+    async fn search_with_filters(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+        language: &str,
+        year: Option<i64>,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        // TMDb accepts a language query parameter on search; adapt the shared
+        // ISO 639-1 base code to a BCP 47 tag. A parsed year is sent as TMDb's
+        // dedicated year filter (not appended to the title query) so remakes
+        // and date-less entries cannot outrank the right year.
+        let spec = match media_type {
+            LibraryType::Movie => TmdbSearchEndpoint {
+                endpoint: "search/movie",
+                prefix: PROVIDER_ID_MOVIE_PREFIX,
+                provider_media_type: ProviderMediaType::Movie,
+                year_param: "year",
+            },
+            LibraryType::Tv => TmdbSearchEndpoint {
+                endpoint: "search/tv",
+                prefix: PROVIDER_ID_TV_PREFIX,
+                provider_media_type: ProviderMediaType::Tv,
+                year_param: "first_air_date_year",
+            },
+            other => {
+                return Err(ProviderError::ProviderFailure(format!(
+                    "TMDb search does not support media type: {other:?}"
+                )));
+            }
+        };
+        let requested_tag = tmdb_language_tag(language);
+        let requested_base = mariner_types::normalize_language(language)
+            .unwrap_or_else(|| language.to_ascii_lowercase());
+        let base_language = self.base_language();
+        let mut primary_not_found = None;
+        let primary = match self
+            .search_in_language(&spec, query, &requested_tag, year)
+            .await
+        {
+            Ok(results) => results,
+            Err(ProviderError::NotFound(message)) => {
+                primary_not_found = Some(message);
+                Vec::new()
+            }
+            Err(ProviderError::RateLimited(error)) => {
+                return Err(ProviderError::RateLimited(error));
+            }
+            Err(error) => return Err(error),
+        };
+
+        // A localized search can hide the English title of a foreign film (e.g.
+        // an Arabic library searching an Egyptian movie by its English title),
+        // leaving an untranslated obscure entry as the only exact-title match.
+        // Merge the provider-base-language search as well, and let the candidate
+        // title that matches the query drive selection so both entries compete
+        // and ambiguity is flagged for review instead of auto-picking a wrong id.
+        let secondary = if requested_base != base_language {
+            let base_tag = tmdb_language_tag(&base_language);
+            self.pacer.acquire().await;
+            match self.search_in_language(&spec, query, &base_tag, year).await {
+                Ok(results) => results,
+                Err(ProviderError::RateLimited(error)) => {
+                    return Err(ProviderError::RateLimited(error));
+                }
+                Err(_) => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+
+        if primary.is_empty() && secondary.is_empty() {
+            return Err(ProviderError::NotFound(
+                primary_not_found.unwrap_or_else(|| query.to_string()),
+            ));
+        }
+        let mut merged: Vec<(ProviderSearchResult, Vec<String>)> = Vec::new();
+        for result in primary.into_iter().chain(secondary) {
+            if let Some((existing, titles)) = merged
+                .iter_mut()
+                .find(|(existing, _)| existing.provider_id == result.provider_id)
+            {
+                if !result.title.trim().is_empty() && !titles.contains(&result.title) {
+                    titles.push(result.title);
+                }
+                if existing.poster_url.is_none() {
+                    existing.poster_url = result.poster_url;
+                }
+                if existing.year.is_none() {
+                    existing.year = result.year;
+                }
+            } else {
+                let title = result.title.clone();
+                merged.push((result, vec![title]));
+            }
+        }
+        let query_norm = crate::gateway::normalize_title(query);
+        Ok(merged
+            .into_iter()
+            .map(|(mut result, titles)| {
+                if let Some(title) = titles
+                    .iter()
+                    .find(|title| crate::gateway::normalize_title(title) == query_norm)
+                {
+                    result.title.clone_from(title);
+                }
+                result
+            })
+            .collect())
+    }
+
+    async fn fetch_alternate_titles(
+        &self,
+        provider_id: &str,
+        _library_type: &LibraryType,
+        _language: &str,
+    ) -> Result<Vec<ProviderAlternateTitle>, ProviderError> {
+        let (tmdb_id, endpoint) =
+            if let Some(id) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
+                (id, "movie")
+            } else if let Some(id) = provider_id.strip_prefix(PROVIDER_ID_TV_PREFIX) {
+                (id, "tv")
+            } else {
+                return Ok(Vec::new());
+            };
+        let path = format!("{endpoint}/{tmdb_id}/alternative_titles");
+        let mut out = match self.get_json::<TmdbAlternativeTitles>(&path, &[]).await {
+            Ok(response) => alternate_titles_from_tmdb(Some(&response)),
+            Err(ProviderError::NotFound(_)) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        // Localized translation titles are also valid alternate titles for
+        // matching (some TMDb titles only carry the English name in translations).
+        let translations_path = format!("{endpoint}/{tmdb_id}/translations");
+        match self
+            .get_json::<TmdbTranslationsResponse>(&translations_path, &[])
+            .await
+        {
+            Ok(response) => {
+                for t in translations_from_tmdb(Some(&response)) {
+                    if t.field == "title" && !t.value.trim().is_empty() {
+                        out.push(ProviderAlternateTitle {
+                            language: Some(t.language),
+                            title: t.value,
+                        });
+                    }
+                }
+            }
+            Err(ProviderError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+        Ok(out)
+    }
+
+    async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        self.fetch_details_for_language(provider_id, &self.language)
+            .await
+    }
+
+    async fn fetch_details_with_language(
+        &self,
+        provider_id: &str,
+        language: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
+        let tag = mariner_types::normalize_language(language)
+            .map(|base| tmdb_language_tag(&base))
+            .unwrap_or_else(|| self.language.clone());
+        self.fetch_details_for_language(provider_id, &tag).await
     }
 
     fn canonical_provider_id(&self, id: &str, library_type: &LibraryType) -> String {
@@ -1301,7 +2173,7 @@ impl MatchProvider for TmdbProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::matchers::{header, method, path, query_param};
+    use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn example_movie_search_body() -> serde_json::Value {
@@ -1938,6 +2810,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tmdb_fetch_details_with_language_uses_per_call_language() {
+        let (server, provider) = mock_setup().await;
+        Mock::given(method("GET"))
+            .and(path("/3/movie/27205"))
+            .and(query_param("language", "ar-SA"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "title": "فيلم عربي",
+                "release_date": "2010-01-01"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/movie/27205/release_dates"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": []
+            })))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details_with_language("tmdb-movie-27205", "ar")
+            .await
+            .expect("fetch details with language");
+        assert_eq!(meta.title, "فيلم عربي");
+        assert_eq!(meta.title_language.as_deref(), Some("ar"));
+    }
+
+    #[tokio::test]
     async fn tmdb_fetch_details_tv_returns_full_metadata() {
         let (server, provider) = mock_setup().await;
 
@@ -2406,5 +3306,364 @@ mod tests {
 
         assert_eq!(meta.title, "Example Title");
         assert_eq!(meta.year, Some(2010));
+    }
+    #[test]
+    fn parses_tmdb_translations_and_alternative_titles_for_supported_languages() {
+        let tr: TmdbTranslationsResponse = serde_json::from_value(serde_json::json!({
+            "translations": [
+                {"iso_639_1": "ar", "data": {"name": "صراع العروش", "overview": "نظرة عامة"}},
+                {"iso_639_1": "ja", "data": {"name": "ゲーム・オブ・スローンズ"}}
+            ]
+        }))
+        .expect("translations");
+        let out = translations_from_tmdb(Some(&tr));
+        assert!(
+            out.iter()
+                .any(|t| t.language == "ar" && t.field == "title" && t.value == "صراع العروش")
+        );
+        assert!(
+            !out.iter().any(|t| t.language == "ja"),
+            "unsupported languages are not stored"
+        );
+
+        let alts: TmdbAlternativeTitles = serde_json::from_value(serde_json::json!({
+            "results": [
+                {"iso_3166_1": "SA", "title": "صراع العروش"},
+                {"iso_3166_1": "XX", "title": "Unknown"}
+            ]
+        }))
+        .expect("alts");
+        let out = alternate_titles_from_tmdb(Some(&alts));
+        assert!(
+            out.iter()
+                .any(|a| a.title == "صراع العروش" && a.language.as_deref() == Some("ar"))
+        );
+        assert!(!out.iter().any(|a| a.title == "Unknown"));
+    }
+    #[tokio::test]
+    async fn tmdb_fetches_missing_localized_title_from_details_when_translation_title_is_empty() {
+        let (server, provider) = mock_setup().await;
+        Mock::given(method("GET"))
+            .and(path("/3/movie/171127"))
+            .and(query_param("language", "en-US"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": 171127,
+                "title": "Over My Dead Body",
+                "original_title": "على جثتي",
+                "original_language": "ar",
+                "overview": "English overview",
+                "translations": {
+                    "translations": [{
+                        "iso_639_1": "ar",
+                        "data": {
+                            "title": "",
+                            "overview": "Arabic overview"
+                        }
+                    }]
+                }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/movie/171127"))
+            .and(query_param("language", "ar-SA"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": 171127,
+                "title": "على جثتي",
+                "overview": "Arabic overview"
+            })))
+            .mount(&server)
+            .await;
+        // A language without a real translation falls back to the original
+        // title on TMDb; it must not be stored under that language tag.
+        Mock::given(method("GET"))
+            .and(path("/3/movie/171127"))
+            .and(query_param("language", "fr-FR"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": 171127,
+                "title": "على جثتي",
+                "overview": "English overview"
+            })))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details("tmdb-movie-171127")
+            .await
+            .expect("fetch details");
+        assert!(
+            meta.translations
+                .iter()
+                .any(|t| t.language == "ar" && t.field == "title" && t.value == "على جثتي"),
+            "Arabic title missing from translations payload is filled via localized details"
+        );
+        assert!(
+            !meta
+                .translations
+                .iter()
+                .any(|t| t.language == "fr" && t.field == "title"),
+            "original-title fallback must not be stored as a French translation"
+        );
+    }
+    #[tokio::test]
+    async fn tmdb_search_with_year_falls_back_to_unfiltered_when_empty() {
+        let (server, provider) = mock_setup().await;
+        Mock::given(method("GET"))
+            .and(path("/3/search/movie"))
+            .and(query_param("query", "Example Title"))
+            .and(query_param("year", "2020"))
+            .and(query_param("language", "en-US"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": []
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/search/movie"))
+            .and(query_param("query", "Example Title"))
+            .and(query_param_is_missing("year"))
+            .and(query_param("language", "en-US"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [{
+                    "id": 42,
+                    "title": "Example Title",
+                    "release_date": "2021-01-01"
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let results = provider
+            .search_with_filters("Example Title", &LibraryType::Movie, "en", Some(2020))
+            .await
+            .expect("search");
+        assert_eq!(results[0].year, Some(2021));
+    }
+
+    #[tokio::test]
+    async fn tmdb_localized_search_merges_english_base_titles_to_avoid_false_match() {
+        let (server, provider) = mock_setup().await;
+        // An Arabic-language search hides the English title of the Egyptian
+        // film (المصلحة -> "The Deal") while the obscure German short keeps its
+        // English title. The base-language merge exposes both "The Deal" titles
+        // so the gateway treats them as ambiguous instead of picking the short.
+        Mock::given(method("GET"))
+            .and(path("/3/search/movie"))
+            .and(query_param("query", "The Deal"))
+            .and(query_param("year", "2012"))
+            .and(query_param("language", "ar-SA"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [
+                    {
+                        "id": 1340741,
+                        "title": "The Deal",
+                        "release_date": "2012-09-15",
+                        "poster_path": null
+                    },
+                    {
+                        "id": 117416,
+                        "title": "المصلحة",
+                        "release_date": "2012-05-14",
+                        "poster_path": "/ar.jpg"
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/search/movie"))
+            .and(query_param("query", "The Deal"))
+            .and(query_param("year", "2012"))
+            .and(query_param("language", "en-US"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [
+                    {
+                        "id": 117416,
+                        "title": "The Deal",
+                        "release_date": "2012-05-14",
+                        "poster_path": "/en.jpg"
+                    },
+                    {
+                        "id": 1340741,
+                        "title": "The Deal",
+                        "release_date": "2012-09-15",
+                        "poster_path": null
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let results = provider
+            .search_with_filters("The Deal", &LibraryType::Movie, "ar", Some(2012))
+            .await
+            .expect("search");
+        assert_eq!(results.len(), 2);
+        assert!(
+            results.iter().all(|r| r.title == "The Deal"),
+            "both candidates should expose the query-matching title: {results:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tmdb_search_forwards_year_filter_and_tv_translations_fill_episodes_and_cast() {
+        let (server, provider) = mock_setup().await;
+        Mock::given(method("GET"))
+            .and(path("/3/search/movie"))
+            .and(query_param("query", "For Rent"))
+            .and(query_param("year", "2021"))
+            .and(query_param("language", "ar-SA"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [{
+                    "id": 835627,
+                    "title": "للإيجار",
+                    "release_date": "2021-05-26"
+                }]
+            })))
+            .mount(&server)
+            .await;
+        let results = provider
+            .search_with_filters("For Rent", &LibraryType::Movie, "ar", Some(2021))
+            .await
+            .expect("search");
+        assert_eq!(results[0].provider_id, "tmdb-movie-835627");
+
+        // Minimal TV payload with translations + credits; the localized
+        // non-base detail and season calls fill Arabic titles, episode names,
+        // and cast names.
+        Mock::given(method("GET"))
+            .and(path("/3/tv/700"))
+            .and(query_param("language", "en-US"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": 700,
+                "name": "Show",
+                "original_name": "عرض",
+                "original_language": "ar",
+                "overview": "English overview",
+                "translations": {
+                    "translations": [{
+                        "iso_639_1": "ar",
+                        "data": {"name": "عرض", "overview": "نظرة"}
+                    }]
+                },
+                "seasons": [{
+                    "id": 11,
+                    "season_number": 1,
+                    "name": "Season 1",
+                    "overview": "English season"
+                }],
+                "credits": {
+                    "cast": [{
+                        "id": 42,
+                        "name": "Salloum Haddad",
+                        "character": "Lead",
+                        "order": 0
+                    }],
+                    "crew": []
+                }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/tv/700"))
+            .and(query_param("language", "ar-SA"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": 700,
+                "name": "عرض",
+                "overview": "نظرة",
+                "credits": {
+                    "cast": [{
+                        "id": 42,
+                        "name": "سلوم حداد",
+                        "character": "Lead",
+                        "order": 0
+                    }],
+                    "crew": []
+                }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/tv/700/season/1"))
+            .and(query_param("language", "en-US"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "name": "Season 1",
+                "overview": "English season",
+                "translations": {
+                    "translations": [
+                        {"iso_639_1": "ar", "data": {"name": "Season 1", "overview": "English season"}},
+                        {"iso_639_1": "fr", "data": {"name": "Season 1"}}
+                    ]
+                },
+                "episodes": [{
+                    "id": 10,
+                    "episode_number": 1,
+                    "season_number": 1,
+                    "name": "Episode 1",
+                    "overview": "English episode"
+                }]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/tv/700/season/1"))
+            .and(query_param("language", "ar-SA"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "name": "الموسم الأول",
+                "overview": "الموسم الأول نظرة",
+                "episodes": [{
+                    "id": 10,
+                    "episode_number": 1,
+                    "season_number": 1,
+                    "name": "الحلقة الأولى",
+                    "overview": "نظرة الحلقة"
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details("tmdb-tv-700")
+            .await
+            .expect("fetch tv details");
+        assert!(
+            meta.translations
+                .iter()
+                .any(|t| t.language == "ar" && t.field == "title" && t.value == "عرض")
+        );
+        assert!(
+            meta.cast[0]
+                .translations
+                .iter()
+                .any(|t| t.language == "ar" && t.value == "سلوم حداد")
+        );
+        let season = &meta.seasons[0];
+        assert!(
+            season
+                .translations
+                .iter()
+                .any(|t| t.language == "ar" && t.field == "name" && t.value == "الموسم الأول"),
+            "localized season detail must override the payload's English fallback"
+        );
+        assert!(
+            !season
+                .translations
+                .iter()
+                .any(|t| t.language == "fr" && t.field == "name"),
+            "an untranslated season name must not be stored as a French translation"
+        );
+        let episode = &season.episodes[0];
+        assert!(
+            episode
+                .translations
+                .iter()
+                .any(|t| t.language == "ar" && t.field == "title" && t.value == "الحلقة الأولى")
+        );
+        assert!(
+            episode
+                .translations
+                .iter()
+                .any(|t| t.language == "ar" && t.field == "overview" && t.value == "نظرة الحلقة")
+        );
     }
 }

@@ -161,6 +161,30 @@ impl ProfileService {
         .await?)
     }
 
+    /// Read one validated persisted preference value using a single indexed
+    /// lookup — for hot paths (e.g. display-language resolution on requests)
+    /// that must not load the whole preference registry every time.
+    pub async fn preference_value(
+        &self,
+        profile_id: ProfileId,
+        key: &str,
+    ) -> Result<Option<Value>, ServiceError> {
+        let Some(def) = find_preference_def(key) else {
+            return Ok(None);
+        };
+        let Some(stored) = profile_preference::find_by_key(&self.pool, profile_id, key).await?
+        else {
+            return Ok(None);
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&stored.value) else {
+            return Ok(None);
+        };
+        if validate_preference(def, &value).is_err() {
+            return Ok(None);
+        }
+        Ok(Some(value))
+    }
+
     pub async fn preferences(
         &self,
         profile_id: ProfileId,

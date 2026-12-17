@@ -94,6 +94,24 @@ impl FromStr for ProviderMediaType {
     }
 }
 
+/// One localized metadata field value (display-only). `field` is a canonical
+/// column key: `title`, `name`, `overview`, or `tagline`. `language` is a
+/// normalized ISO 639-1 base code (en/ar/de/es/fr/pt).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderTranslation {
+    pub language: String,
+    pub field: String,
+    pub value: String,
+}
+
+/// One alternate/translated/romanized title returned by a provider. `language`
+/// is a normalized supported code when the provider reports one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderAlternateTitle {
+    pub language: Option<String>,
+    pub title: String,
+}
+
 /// Full metadata for a specific media item, independent of which provider produced it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProviderMetadata {
@@ -142,6 +160,20 @@ pub struct ProviderMetadata {
     pub revenue: Option<i64>,
     pub trailers: Vec<ProviderTrailer>,
     pub images: Vec<ProviderImage>,
+    /// Localized display fields harvested from the provider (all supported
+    /// languages).
+    pub translations: Vec<ProviderTranslation>,
+    /// Alternate/translated titles for matching and local search.
+    pub alternate_titles: Vec<ProviderAlternateTitle>,
+    /// Language of `title` (the requested provider language), normalized ISO
+    /// 639-1 when known. Keeps primary-title alias rows correctly tagged.
+    pub title_language: Option<String>,
+    /// The provider's original-language title when exposed separately (kept
+    /// even for languages outside the six supported display languages).
+    pub original_title: Option<String>,
+    /// True when the match is accepted but still needs human review (e.g. an
+    /// exact title match with a ±1–2 year discrepancy).
+    pub needs_review: bool,
 }
 
 /// A genre tag returned by a provider (e.g. "Action", "Science Fiction").
@@ -168,6 +200,8 @@ pub struct ProviderCastMember {
     /// Cross-provider ids for this person (the IMDb bridge), used to reconcile
     /// the same human across providers.
     pub remote_ids: Vec<ProviderRemoteId>,
+    /// Display-only localized person-name translations.
+    pub translations: Vec<ProviderTranslation>,
 }
 
 /// A crew member credit returned by a provider.
@@ -179,6 +213,8 @@ pub struct ProviderCrewMember {
     pub image_url: Option<String>,
     /// Cross-provider ids for this person; see [`ProviderCastMember::remote_ids`].
     pub remote_ids: Vec<ProviderRemoteId>,
+    /// Display-only localized person-name translations.
+    pub translations: Vec<ProviderTranslation>,
 }
 
 /// A TV season returned by a provider's series details.
@@ -198,6 +234,8 @@ pub struct ProviderSeason {
     /// Season-level trailers/videos: seasons are first-class and get the same
     /// capture as shows and episodes.
     pub trailers: Vec<ProviderTrailer>,
+    /// Localized season name/overview values.
+    pub translations: Vec<ProviderTranslation>,
 }
 
 /// A remote / cross-provider id (TVDb `remoteIds`, TMDb `external_ids`). The same
@@ -238,6 +276,8 @@ pub struct ProviderEpisode {
     pub is_movie: Option<bool>,
     pub production_code: Option<String>,
     pub image_type: Option<i64>,
+    /// Localized episode title/overview values.
+    pub translations: Vec<ProviderTranslation>,
 }
 
 /// A country / region-scoped content rating (TVDb `contentRatings`, TMDb `content_ratings.results`).
@@ -390,6 +430,8 @@ mod tests {
             order: Some(0),
             image_url: None,
             remote_ids: vec![],
+
+            translations: vec![],
         };
         let b = a.clone();
         assert_eq!(a, b);
@@ -403,6 +445,8 @@ mod tests {
             job: "Director".into(),
             image_url: None,
             remote_ids: vec![],
+
+            translations: vec![],
         };
         let b = a.clone();
         assert_eq!(a, b);

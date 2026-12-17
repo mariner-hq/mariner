@@ -23,13 +23,14 @@ impl WriteActor {
                 })?;
                 let id = ShowId::new();
                 sqlx::query(
-                    "INSERT INTO tv_shows (id, library_id, title, provider_id, provider, \
+                    "INSERT INTO tv_shows (id, library_id, title, title_key, provider_id, provider, \
                          poster_url, overview, year, content_rating, created_at, updated_at) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, NULL, ?6, ?7)",
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, NULL, NULL, ?7, ?8)",
                 )
                 .bind(&id)
                 .bind(&library_id)
                 .bind(&parsed.title)
+                .bind(&show_name)
                 .bind(None::<&str>)
                 .bind(None::<&str>)
                 .bind(now)
@@ -148,19 +149,18 @@ impl WriteActor {
             return Ok(());
         };
 
-        let artist =
-            match artist::find_by_name_case_insensitive(&mut self.conn, &artist_name).await? {
-                Some(a) => a,
-                None => {
-                    let now = crate::util::now_secs().map_err(|e| {
-                        WriteError::Repository(ModelError::DatabaseError(e.to_string()))
-                    })?;
-                    let provider_id = metadata
-                        .artist_credits
-                        .first()
-                        .and_then(|a| a.provider_id.clone());
-                    let id = ArtistId::new();
-                    sqlx::query(
+        let artist = match artist::find_by_normalized_name(&mut self.conn, &artist_name).await? {
+            Some(a) => a,
+            None => {
+                let now = crate::util::now_secs().map_err(|e| {
+                    WriteError::Repository(ModelError::DatabaseError(e.to_string()))
+                })?;
+                let provider_id = metadata
+                    .artist_credits
+                    .first()
+                    .and_then(|a| a.provider_id.clone());
+                let id = ArtistId::new();
+                sqlx::query(
                     "INSERT INTO artists (id, name, provider_id, provider, created_at, updated_at) \
                              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 )
@@ -172,16 +172,16 @@ impl WriteActor {
                 .bind(now)
                 .execute(&mut self.conn)
                 .await?;
-                    Artist {
-                        id,
-                        name: artist_name,
-                        provider_id,
-                        provider: Some(metadata.provider.clone()),
-                        created_at: now,
-                        updated_at: now,
-                    }
+                Artist {
+                    id,
+                    name: artist_name,
+                    provider_id,
+                    provider: Some(metadata.provider.clone()),
+                    created_at: now,
+                    updated_at: now,
                 }
-            };
+            }
+        };
 
         let album_title = match &parsed.album_hint {
             Some(hint) => mariner_types::normalize_name(hint),
@@ -351,6 +351,17 @@ impl WriteActor {
         );
         qb.build().execute(&mut self.conn).await?;
 
+        for (member, person_id) in cast.iter().zip(&person_ids) {
+            if !member.translations.is_empty() {
+                self.replace_person_translations(
+                    person_id.as_str(),
+                    provider,
+                    &member.translations,
+                )
+                .await?;
+            }
+        }
+
         Ok(())
     }
     /// Same reconciliation as cast; see [`Self::reconcile_people`].
@@ -402,6 +413,17 @@ impl WriteActor {
             },
         );
         qb.build().execute(&mut self.conn).await?;
+
+        for (member, person_id) in crew.iter().zip(&person_ids) {
+            if !member.translations.is_empty() {
+                self.replace_person_translations(
+                    person_id.as_str(),
+                    provider,
+                    &member.translations,
+                )
+                .await?;
+            }
+        }
 
         Ok(())
     }

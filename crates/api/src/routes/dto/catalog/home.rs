@@ -41,13 +41,17 @@ impl HomeResponse {
     /// three rails share the `Vec<ItemResponse>` type, so a per-rail parameter
     /// list can silently swap two of them.
     pub fn from_feed(feed: &HomeFeed) -> Self {
+        Self::from_feed_localized(feed, "en")
+    }
+
+    pub fn from_feed_localized(feed: &HomeFeed, locale: &str) -> Self {
         let artwork = &feed.artwork;
         let continue_watching: Vec<ItemResponse> = feed
             .continue_watching
             .iter()
             .filter_map(|item| {
                 let state = feed.continue_states.get(&item.item.id)?;
-                let mut response = ItemResponse::from_enriched(item)
+                let mut response = ItemResponse::from_enriched_localized(item, locale)
                     .with_playback_position(state.position_seconds, state.duration_seconds)
                     .with_resolved_episode_art(artwork.continue_watching.get(&item.item.id));
                 if let Some((show_title, season_number)) = feed.continue_context.get(&item.item.id)
@@ -61,7 +65,7 @@ impl HomeResponse {
             .up_next
             .iter()
             .map(|entry| {
-                ItemResponse::from_enriched(&entry.item)
+                ItemResponse::from_enriched_localized(&entry.item, locale)
                     .with_resolved_episode_art(artwork.up_next.get(&entry.item.item.id))
                     .with_show_context(&entry.show_title, entry.season_number)
             })
@@ -70,7 +74,7 @@ impl HomeResponse {
             .favorites
             .iter()
             .map(|item| {
-                ItemResponse::from_enriched(item)
+                ItemResponse::from_enriched_localized(item, locale)
                     .with_resolved_episode_art(artwork.favorites.get(&item.item.id))
             })
             .collect();
@@ -84,7 +88,7 @@ impl HomeResponse {
         let featured: Vec<LibraryItemResponse> = feed
             .featured
             .iter()
-            .map(LibraryItemResponse::from_entry)
+            .map(|entry| LibraryItemResponse::from_entry_localized(entry, locale))
             .collect();
         let recently_added: Vec<HomeLibraryRowResponse> = feed
             .rows
@@ -94,7 +98,7 @@ impl HomeResponse {
                     LibraryResponse::from_library(&row.library.library, row.library.item_count),
                     row.recently_added
                         .iter()
-                        .map(LibraryItemResponse::from_entry)
+                        .map(|entry| LibraryItemResponse::from_entry_localized(entry, locale))
                         .collect(),
                 )
             })

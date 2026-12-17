@@ -23,6 +23,33 @@ impl PaginatedShowsResponse {
             limit,
         }
     }
+
+    pub fn from_show_list_localized(
+        shows: &[mariner_core::TvShow],
+        translations: &std::collections::HashMap<
+            mariner_core::ShowId,
+            mariner_core::TranslationMap,
+        >,
+        locale: &str,
+        total: i64,
+        offset: i64,
+        limit: i64,
+    ) -> Self {
+        PaginatedShowsResponse {
+            shows: shows
+                .iter()
+                .map(|show| {
+                    ShowResponse::from_show(show).localized(
+                        translations.get(&show.id).unwrap_or(&Default::default()),
+                        locale,
+                    )
+                })
+                .collect(),
+            total,
+            offset,
+            limit,
+        }
+    }
 }
 
 /// One season inside a TV library entry, with its episodes.
@@ -37,12 +64,17 @@ pub struct TvSeasonEntryResponse {
 impl TvSeasonEntryResponse {
     /// Build from a service-level season entry.
     pub fn from_entry(entry: &TvSeasonEntry) -> Self {
+        Self::from_entry_localized(entry, "en")
+    }
+
+    pub fn from_entry_localized(entry: &TvSeasonEntry, locale: &str) -> Self {
         TvSeasonEntryResponse {
-            season: SeasonResponse::from_season(&entry.season),
+            season: SeasonResponse::from_season(&entry.season)
+                .localized(&entry.translations, locale),
             episodes: entry
                 .episodes
                 .iter()
-                .map(ItemResponse::from_enriched)
+                .map(|episode| ItemResponse::from_enriched_localized(episode, locale))
                 .collect(),
         }
     }
@@ -203,6 +235,18 @@ impl ShowResponse {
         }
     }
 
+    /// Apply localized display fields for the viewer's UI language.
+    pub fn localized(mut self, translations: &mariner_core::TranslationMap, locale: &str) -> Self {
+        use mariner_core::localized_value;
+        if let Some(value) = localized_value(translations, "title", locale) {
+            self.title = value.to_owned();
+        }
+        if let Some(value) = localized_value(translations, "overview", locale) {
+            self.overview = Some(value.to_owned());
+        }
+        self
+    }
+
     /// Set the show's best-effort-review flag.
     pub fn with_needs_review(mut self, needs_review: bool) -> Self {
         self.needs_review = needs_review;
@@ -242,28 +286,70 @@ impl SeasonResponse {
         self.needs_review = needs_review;
         self
     }
+
+    /// Apply localized season name/overview for the viewer's UI language.
+    pub fn localized(mut self, translations: &mariner_core::TranslationMap, locale: &str) -> Self {
+        use mariner_core::localized_value;
+        if let Some(value) = localized_value(translations, "name", locale) {
+            self.name = Some(value.to_owned());
+        }
+        if let Some(value) = localized_value(translations, "overview", locale) {
+            self.overview = Some(value.to_owned());
+        }
+        self
+    }
 }
 
 impl ShowDetailResponse {
     /// Build a `ShowDetailResponse` from a service-level show detail (show +
     /// seasons + the aggregated cast/crew rollup + trailers + companies).
     pub fn from_detail(detail: &mariner_core::services::ShowDetail) -> Self {
+        Self::from_detail_localized(detail, "en")
+    }
+
+    /// Build a show-detail response with localized show/season display fields.
+    pub fn from_detail_localized(
+        detail: &mariner_core::services::ShowDetail,
+        locale: &str,
+    ) -> Self {
         ShowDetailResponse {
-            show: ShowResponse::from_show(&detail.show).with_needs_review(detail.needs_review),
+            show: ShowResponse::from_show(&detail.show)
+                .with_needs_review(detail.needs_review)
+                .localized(&detail.translations, locale),
             seasons: detail
                 .seasons
                 .iter()
-                .map(SeasonResponse::from_season)
+                .map(|season| {
+                    SeasonResponse::from_season(season).localized(
+                        detail
+                            .season_translations
+                            .get(&season.id)
+                            .unwrap_or(&Default::default()),
+                        locale,
+                    )
+                })
                 .collect(),
             cast: detail
                 .cast
                 .iter()
-                .map(CastSummary::from_aggregated)
+                .map(|c| {
+                    CastSummary::from_aggregated_localized(
+                        c,
+                        detail.person_translations.get(&c.person_id.to_string()),
+                        locale,
+                    )
+                })
                 .collect(),
             crew: detail
                 .crew
                 .iter()
-                .map(CrewSummary::from_aggregated)
+                .map(|c| {
+                    CrewSummary::from_aggregated_localized(
+                        c,
+                        detail.person_translations.get(&c.person_id.to_string()),
+                        locale,
+                    )
+                })
                 .collect(),
             trailers: detail
                 .trailers
@@ -285,22 +371,45 @@ impl SeasonDetailResponse {
     /// (season + parent show + the season's aggregated cast/crew rollup +
     /// trailers + genres).
     pub fn from_season_detail(detail: &mariner_core::services::SeasonDetail) -> Self {
+        Self::from_season_detail_localized(detail, "en")
+    }
+
+    /// Build a season-detail response with localized season display fields.
+    pub fn from_season_detail_localized(
+        detail: &mariner_core::services::SeasonDetail,
+        locale: &str,
+    ) -> Self {
         SeasonDetailResponse {
             season: SeasonResponse::from_season(&detail.season)
-                .with_needs_review(detail.needs_review),
+                .with_needs_review(detail.needs_review)
+                .localized(&detail.translations, locale),
             show: ShowSummary {
                 id: detail.show.id.to_string(),
-                title: detail.show.title.clone(),
+                title: mariner_core::localized_value(&detail.show_translations, "title", locale)
+                    .unwrap_or(detail.show.title.as_str())
+                    .to_owned(),
             },
             cast: detail
                 .cast
                 .iter()
-                .map(CastSummary::from_aggregated)
+                .map(|c| {
+                    CastSummary::from_aggregated_localized(
+                        c,
+                        detail.person_translations.get(&c.person_id.to_string()),
+                        locale,
+                    )
+                })
                 .collect(),
             crew: detail
                 .crew
                 .iter()
-                .map(CrewSummary::from_aggregated)
+                .map(|c| {
+                    CrewSummary::from_aggregated_localized(
+                        c,
+                        detail.person_translations.get(&c.person_id.to_string()),
+                        locale,
+                    )
+                })
                 .collect(),
             trailers: detail
                 .trailers

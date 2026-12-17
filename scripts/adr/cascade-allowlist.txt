@@ -24,6 +24,7 @@ media_markers.derived_from_chapter_id
 media_markers.media_item_id
 media_probe_state.media_item_id
 media_technical_info.media_item_id
+person_translations.person_id
 playback_state.media_item_id
 playback_state.user_id
 profile_preferences.profile_id

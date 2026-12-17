@@ -623,6 +623,7 @@ impl ScanOrchestratorService {
                         r#type,
                         path: path_str,
                         trickplay_enabled: true,
+                        language: None,
                         created_at: now,
                         updated_at: now,
                     };

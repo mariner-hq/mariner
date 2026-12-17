@@ -152,7 +152,7 @@ pub async fn get_continue_watching(
         .filter_map(|item| {
             let state = state_by_id.get(&item.item.id)?;
             Some(
-                ItemResponse::from_enriched(item)
+                ItemResponse::from_enriched_localized(item, &auth.ui_language)
                     .with_playback_position(state.position_seconds, state.duration_seconds),
             )
         })
@@ -201,7 +201,11 @@ pub async fn get_next_up(
                     auth.is_admin(),
                 )
                 .await?;
-            Ok(Json(ItemResponse::from_enriched(&enriched)).into_response())
+            Ok(Json(ItemResponse::from_enriched_localized(
+                &enriched,
+                &auth.ui_language,
+            ))
+            .into_response())
         }
         None => Ok(StatusCode::NO_CONTENT.into_response()),
     }

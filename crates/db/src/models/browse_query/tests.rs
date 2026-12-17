@@ -770,8 +770,10 @@ async fn filename_titled_providerless_show_is_visible_in_the_show_branch() {
 async fn empty_title_show_is_hidden() {
     let db = test_support::test_db().await;
     let lib = test_support::seed_library(&db.handle, "Shows", LibraryType::Tv, "").await;
+    let lib_blank =
+        test_support::seed_library(&db.handle, "Shows Blank", LibraryType::Tv, "").await;
     let _empty = test_support::seed_tv_show(&db.handle, &lib.id, "", None).await;
-    let _blank = test_support::seed_tv_show(&db.handle, &lib.id, "   ", None).await;
+    let _blank = test_support::seed_tv_show(&db.handle, &lib_blank.id, "   ", None).await;
 
     let query = BrowseQuery::new(BrowseScope::Library(lib.id.clone()), 0, 20);
     let params = BrowseParams {

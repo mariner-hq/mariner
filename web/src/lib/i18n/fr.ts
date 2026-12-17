@@ -1124,6 +1124,10 @@ export const frStrings: LocaleBundle = {
       refreshFolders: "Actualiser les dossiers",
       pathLockedNote:
         "Cette bibliothèque contient déjà des éléments, son chemin est donc verrouillé. Supprimez-la et recréez-la pour pointer ailleurs.",
+      language: "Langue du contenu",
+      languageDefault: "Utiliser la valeur du serveur",
+      languageHint:
+        "Langue des noms de fichiers et du contenu de cette bibliothèque: utilisée pour faire correspondre les titres alternatifs/traduits et les métadonnées.",
     },
     scan: {
       title: "Analyse",

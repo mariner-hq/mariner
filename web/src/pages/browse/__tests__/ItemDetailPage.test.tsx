@@ -29,7 +29,7 @@ import {
 import { ItemDetailPage } from "../ItemDetailPage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
-import { makeItem, makeMovieEntry, makeMusicEntry, makeTvEntry, makeUser } from "@/test/factories";
+import { makeItem, makeLibrary, makeMovieEntry, makeMusicEntry, makeTvEntry, makeUser } from "@/test/factories";
 import { makeImageVariant } from "@/test/factories/image-variant";
 import { itemKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
@@ -43,6 +43,8 @@ const genreItemsMock = resolve("genres.items.get");
 const imagesGetMock = resolve("items.images.get");
 const metadataGetMock = resolve("metadata.items.metadata.get");
 const authMeMock = resolve("auth.me.get");
+const libraryGetMock = resolve("libraries.getById.get");
+const providersGetMock = resolve("admin.metadata.providers.get");
 
 /** Silences the harness's "no notFoundComponent" warning when a test
  *  navigates to a route that isn't in the mini route tree. */
@@ -57,6 +59,12 @@ beforeEach(() => {
   imagesGetMock.mockReset();
   metadataGetMock.mockReset();
   authMeMock.mockReset();
+  libraryGetMock.mockReset();
+  providersGetMock.mockReset();
+  libraryGetMock.mockResolvedValue(apiOk(makeLibrary({ id: "lib-1", type: "movie" })));
+  providersGetMock.mockResolvedValue(
+    apiOk({ names: ["TMDb"], defaults: { movie: "TMDb", tv: null } }),
+  );
   // Defaults: an admin session (art curation is admin-only) and an unprobed
   // item (no technical block) with no related items.
   authMeMock.mockResolvedValue(apiOk(makeUser({ is_admin: true })));
@@ -173,6 +181,34 @@ describe("ItemDetailPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("opens the admin metadata fix dialog from the hero actions row", async () => {
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Example Title", season_id: null })));
+
+    renderItemDetailPage();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.admin.healthReal.fixMetadata }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: strings.admin.healthReal.fixMetadata }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the metadata fix action for episodes", async () => {
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "An Episode", season_id: "season-1" })));
+
+    renderItemDetailPage();
+
+    // The fix button is movie-only. Wait for a library-dependent action first
+    // so this proves the guard, not merely that the library query is pending.
+    expect(
+      await screen.findByRole("button", { name: strings.subtitles.heading }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: strings.admin.healthReal.fixMetadata }),
+    ).not.toBeInTheDocument();
+  });
+
   it("hides the metadata editor for non-admins", async () => {
     authMeMock.mockResolvedValue(apiOk(makeUser({ is_admin: false })));
     itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Example Title", season_id: null })));
@@ -182,6 +218,9 @@ describe("ItemDetailPage", () => {
     await screen.findByText("Example Title");
     expect(
       screen.queryByRole("button", { name: strings.detail.editMetadata }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: strings.admin.healthReal.fixMetadata }),
     ).not.toBeInTheDocument();
   });
 

@@ -1057,6 +1057,10 @@ export const ptStrings: LocaleBundle = {
       detectedFoldersIn: (path: string) => `Pastas em ${path}`,
       refreshFolders: "Atualizar pastas",
       pathLockedNote: "Esta biblioteca já tem conteúdo, então o caminho está bloqueado. Exclua e recrie para apontar para outro local.",
+      language: "Idioma do conteúdo",
+      languageDefault: "Usar padrão do servidor",
+      languageHint:
+        "Idioma dos nomes de arquivo/conteúdo desta biblioteca: usado para corresponder títulos alternativos/traduzidos e metadados.",
     },
     scan: {
       title: "Varredura",

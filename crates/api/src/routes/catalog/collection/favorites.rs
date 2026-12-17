@@ -50,7 +50,10 @@ pub async fn list_favorites(
     let (offset, limit) = clamp_pagination(params);
     let viewer = auth.viewer(&state.library_service).await?;
     let result = state.favorite_service.list(&viewer, offset, limit).await?;
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 /// Add a media item to the watchlist. Idempotent — a duplicate add succeeds.

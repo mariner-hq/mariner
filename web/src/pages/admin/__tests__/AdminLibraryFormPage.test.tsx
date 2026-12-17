@@ -115,6 +115,29 @@ describe("AdminLibraryFormPage", () => {
     );
   });
 
+  it("submits the selected content language", async () => {
+    detectMock.mockResolvedValue(apiOk([]));
+    createMock.mockResolvedValue(apiOk(LIBRARY));
+
+    renderAdminLibraryForm("/admin/libraries/new");
+
+    fireEvent.change(await screen.findByLabelText(strings.admin.libraries.name), { target: { value: "Arabic" } });
+    fireEvent.change(screen.getByLabelText(strings.admin.libraries.path), { target: { value: "/media/arabic" } });
+    const languageSelect = screen.getByLabelText(strings.admin.libraries.language);
+    expect(languageSelect).toHaveAttribute("aria-describedby", "lib-language-hint");
+    fireEvent.change(languageSelect, { target: { value: "ar" } });
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.save }));
+
+    await waitFor(() =>
+      expect(createMock).toHaveBeenCalledWith({
+        name: "Arabic",
+        type: "movie",
+        path: "/media/arabic",
+        language: "ar",
+      }),
+    );
+  });
+
   it("seeds the edit form from the loaded row and locks the path once it has content", async () => {
     getByIdMock.mockResolvedValue(apiOk(LIBRARY));
     updateMock.mockResolvedValue(apiOk(LIBRARY));

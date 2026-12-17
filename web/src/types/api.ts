@@ -4207,6 +4207,11 @@ export interface components {
         };
         /** @description Create a library (admin only). */
         CreateLibraryRequest: {
+            /**
+             * @description Optional content/matching language (e.g. `ar`, `ar-SA`, `Arabic`);
+             *     omitted uses the server-wide metadata-language fallback.
+             */
+            language?: string | null;
             /** @description Human-facing name (unique). */
             name: string;
             /** @description Root folder on the server filesystem — must exist and be a directory. */
@@ -5109,6 +5114,11 @@ export interface components {
             /** Format: int64 */
             item_count: number;
             /**
+             * @description Content/matching language (normalized ISO 639-1 code, e.g. `ar`);
+             *     `null` inherits the server-wide metadata-language fallback.
+             */
+            language?: string | null;
+            /**
              * Format: int64
              * @description Unix seconds of the last completed scan; `null` = never scanned.
              */
@@ -5652,8 +5662,8 @@ export interface components {
             media_type: string;
             path?: string | null;
             /**
-             * @description Human-readable detail for shows (missing poster, episode gaps); `null`
-             *     for items, whose `bucket` is the whole reason.
+             * @description Human-readable detail — e.g. "missing poster" for a matched movie with
+             *     no artwork, or a show's poster/episode gaps; `null` when none applies.
              */
             reason?: string | null;
             title: string;
@@ -6665,6 +6675,11 @@ export interface components {
         };
         /** @description Update a library (admin only). Omitted fields keep their values. */
         UpdateLibraryRequest: {
+            /**
+             * @description Optional content/matching language; `null`/empty clears to inherit the
+             *     server fallback, omitted keeps the current value.
+             */
+            language?: string | null;
             name?: string | null;
             /**
              * @description Changing a path is rejected (409) once the library has items and a

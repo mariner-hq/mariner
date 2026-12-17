@@ -191,7 +191,10 @@ pub async fn get_artist_items(
             allowed.as_deref(),
         )
         .await?;
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 /// Get an album with its artist.
@@ -279,7 +282,10 @@ pub async fn get_album_items(
             allowed.as_deref(),
         )
         .await?;
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 #[cfg(test)]

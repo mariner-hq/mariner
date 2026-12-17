@@ -32,6 +32,10 @@ pub struct AuthUser {
     /// True while the session-scoped PIN override is active — the
     /// user's content restriction is lifted for this session.
     pub pin_override_active: bool,
+    /// Resolved interface/display language for this request (profile override
+    /// → Accept-Language → server default → `en`), normalized to a supported
+    /// base code. Used server-side for localized metadata selection.
+    pub ui_language: String,
 }
 
 impl AuthUser {
@@ -96,6 +100,19 @@ impl FromRequestParts<crate::AppState> for AuthUser {
         match state.auth_service.validate_session(&token).await {
             Ok(session) => {
                 record_activity(state, &session);
+                let profile_pref = profile_language(state, &session.profile).await;
+                let accept = parts
+                    .headers
+                    .get(header::ACCEPT_LANGUAGE)
+                    .and_then(|v| v.to_str().ok());
+                let server_default = state
+                    .config_store
+                    .effective()
+                    .server
+                    .default_language
+                    .clone();
+                let ui_language =
+                    resolve_ui_language(profile_pref.as_deref(), accept, &server_default);
                 Ok(AuthUser {
                     user: session.user,
                     profile: session.profile,
@@ -103,6 +120,7 @@ impl FromRequestParts<crate::AppState> for AuthUser {
                     session_id: session.session_id,
                     device_id: session.device_id,
                     pin_override_active: session.pin_override_active,
+                    ui_language,
                 })
             }
             Err(_) => Err(AuthRejection),
@@ -214,6 +232,8 @@ pub struct OptionalAuthUser {
     /// The caller's viewer profile when signed in — used by public surfaces
     /// that still personalize (e.g. the theme boot payload).
     pub profile: Option<Profile>,
+    /// Resolved interface/display language (same precedence as [`AuthUser`]).
+    pub ui_language: String,
 }
 
 #[async_trait]
@@ -224,24 +244,105 @@ impl FromRequestParts<crate::AppState> for OptionalAuthUser {
         parts: &mut Parts,
         state: &crate::AppState,
     ) -> Result<Self, Self::Rejection> {
+        let accept = parts
+            .headers
+            .get(header::ACCEPT_LANGUAGE)
+            .and_then(|v| v.to_str().ok());
+        let server_default = state
+            .config_store
+            .effective()
+            .server
+            .default_language
+            .clone();
         let Some(token) = extract_session_token(&parts.headers) else {
             return Ok(OptionalAuthUser {
                 user: None,
                 profile: None,
+                ui_language: resolve_ui_language(None, accept, &server_default),
             });
         };
 
         match state.auth_service.validate_session(&token).await {
-            Ok(session) => Ok(OptionalAuthUser {
-                user: Some(session.user),
-                profile: Some(session.profile),
-            }),
+            Ok(session) => {
+                let profile_pref = profile_language(state, &session.profile).await;
+                let ui_language =
+                    resolve_ui_language(profile_pref.as_deref(), accept, &server_default);
+                Ok(OptionalAuthUser {
+                    user: Some(session.user),
+                    profile: Some(session.profile),
+                    ui_language,
+                })
+            }
             Err(_) => Ok(OptionalAuthUser {
                 user: None,
                 profile: None,
+                ui_language: resolve_ui_language(None, accept, &server_default),
             }),
         }
     }
+}
+
+async fn profile_language(state: &crate::AppState, profile: &Profile) -> Option<String> {
+    state
+        .profile_service
+        .preference_value(
+            profile.id.clone(),
+            mariner_core::preferences::UI_LANGUAGE_KEY,
+        )
+        .await
+        .ok()
+        .flatten()
+        .and_then(|value| value.as_str().map(str::to_owned))
+}
+
+/// Resolve the viewer's display language server-side: profile override →
+/// Accept-Language → server default → `en`, normalized to a supported base
+/// code.
+pub(crate) fn resolve_ui_language(
+    profile_pref: Option<&str>,
+    accept_language: Option<&str>,
+    server_default: &str,
+) -> String {
+    let supported = |raw: &str| {
+        mariner_core::normalize_language(raw)
+            .filter(|code| mariner_core::is_supported_metadata_language(code))
+    };
+    if let Some(code) = profile_pref.and_then(supported) {
+        return code;
+    }
+    if let Some(header) = accept_language {
+        let mut candidates: Vec<(f32, usize, String)> = Vec::new();
+        for (order, segment) in header.split(',').enumerate() {
+            let mut parts = segment.split(';').map(str::trim);
+            let Some(tag) = parts.next() else { continue };
+            if tag.is_empty() || tag == "*" {
+                continue;
+            }
+            let mut q = 1.0_f32;
+            for param in parts {
+                if let Some(value) = param.to_ascii_lowercase().strip_prefix("q=")
+                    && let Ok(parsed) = value.parse::<f32>()
+                {
+                    q = parsed;
+                }
+            }
+            if q <= 0.0 {
+                continue;
+            }
+            if let Some(code) = supported(tag) {
+                candidates.push((q, order, code));
+            }
+        }
+        candidates.sort_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        if let Some((_, _, code)) = candidates.into_iter().next() {
+            return code;
+        }
+    }
+    supported(server_default).unwrap_or_else(|| "en".to_owned())
 }
 
 #[cfg(test)]
@@ -368,5 +469,15 @@ mod tests {
             None,
             "a non-UTF-8 Authorization header must not fall back to the cookie"
         );
+    }
+    #[test]
+    fn resolve_ui_language_precedence_and_fallback() {
+        assert_eq!(resolve_ui_language(Some("ar"), Some("fr-FR"), "de"), "ar");
+        assert_eq!(
+            resolve_ui_language(None, Some("fr-FR,ar;q=0.5"), "de"),
+            "fr"
+        );
+        assert_eq!(resolve_ui_language(None, None, "de"), "de");
+        assert_eq!(resolve_ui_language(None, Some("ja"), "xx"), "en");
     }
 }

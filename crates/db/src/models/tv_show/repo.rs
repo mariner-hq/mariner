@@ -70,18 +70,22 @@ pub async fn find_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find a TV show by title (case-insensitive) and library, returning `None` if no match.
+/// Find a TV show by title and library, returning `None` if no match.
+///
+/// Both write and lookup normalize with the shared Rust `normalize_name` and
+/// compare `title_key`, so non-ASCII casing matches identically everywhere.
 pub async fn find_by_title_and_library(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     title: &str,
     library_id: LibraryId,
 ) -> Result<Option<TvShow>, ModelError> {
+    let title_key = mariner_types::normalize_name(title);
     sqlx::query_as::<_, TvShow>(
         "SELECT id, library_id, title, provider_id, provider, \
              poster_url, backdrop_url, overview, year, content_rating, status, original_language, original_country, original_network, first_aired, last_aired, next_aired, average_runtime, score, mariner_score, mariner_popularity, created_at, updated_at \
-             FROM tv_shows WHERE LOWER(title) = LOWER(?1) AND library_id = ?2",
+             FROM tv_shows WHERE title_key = ?1 AND library_id = ?2",
     )
-    .bind(title)
+    .bind(title_key)
     .bind(library_id)
     .fetch_optional(executor)
     .await
@@ -179,6 +183,7 @@ pub async fn count_search_shows(
     let Some(match_query) = crate::models::media_item::fts_query(query) else {
         return Ok(0);
     };
+    let normalized_query = mariner_types::normalize_name(query);
     let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         "SELECT COUNT(*) FROM tv_shows ts WHERE ((ts.id IN \
              (SELECT entity_id FROM search_index WHERE entity_type = 'show' AND search_index MATCH ",
@@ -207,7 +212,19 @@ pub async fn count_search_shows(
               WHERE tvs.show_id = ts.id AND p.name LIKE '%' || ",
     );
     builder.push_bind(query);
-    builder.push(" || '%'))");
+    builder.push(
+        " || '%') OR EXISTS (SELECT 1 FROM alternate_titles at \
+              WHERE at.entity_type = 'show' AND at.entity_id = ts.id \
+                AND instr(at.normalized_title, ",
+    );
+    builder.push_bind(normalized_query.clone());
+    builder.push(
+        ") > 0) OR EXISTS (SELECT 1 FROM metadata_translations mt \
+              WHERE mt.entity_type = 'show' AND mt.entity_id = ts.id \
+                AND mt.field IN ('title', 'overview') AND instr(mt.normalized_value, ",
+    );
+    builder.push_bind(normalized_query.clone());
+    builder.push(") > 0))");
     push_show_library_filter(&mut builder, allowed);
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
     push_metadata_present_show(&mut builder);

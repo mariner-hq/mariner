@@ -5,6 +5,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Select } from "@/components/ui/Select";
+import { ArtImage } from "@/components/ui/ArtImage";
 import { EmptyState } from "@/components/ui/EmptyState";
 import {
   useApplyProviderMetadata,
@@ -13,6 +14,7 @@ import {
   useSearchProvider,
   useSearchShowProvider,
 } from "@/hooks/use-health";
+import { candidateTypeLabel } from "@/features/media-health/lib/media-health";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -36,9 +38,12 @@ export interface ResolveTarget {
 export function ResolveMetadataDialog({
   item,
   onClose,
+  onApplied,
 }: {
   item: ResolveTarget;
   onClose: () => void;
+  /** Optional hook for callers outside the admin health page to refresh detail queries. */
+  onApplied?: () => void;
 }) {
   const { data: providers, isPending: providersPending } = useMetadataProviders();
   const searchProvider = useSearchProvider();
@@ -108,6 +113,7 @@ export function ResolveMetadataDialog({
     const onSuccess = (data?: ApplyShowMetadataResponse) => {
       setApplied(true);
       setApplyResult(data ?? null);
+      onApplied?.();
     };
     // Apply failure is distinct from a failed search — its own copy.
     const onError = () => setError(strings.admin.healthReal.applyFailedBody);
@@ -123,6 +129,7 @@ export function ResolveMetadataDialog({
           onSuccess: () => {
             setApplied(true);
             setApplyResult(null);
+            onApplied?.();
           },
           onError,
         },
@@ -240,16 +247,21 @@ export function ResolveMetadataDialog({
                             onClick={() => setProviderId(candidate.provider_id)}
                             aria-pressed={selected}
                             className={cn(
-                              "flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-start text-sm transition-colors",
+                              "flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-start text-sm transition-colors",
                               selected
                                 ? "border-accent-sea-glass bg-accent-sea-glass/15 text-accent-sea-glass"
                                 : "border-outline-variant/30 bg-surface-container text-on-surface hover:border-outline-variant",
                             )}
                           >
-                            <span className="min-w-0">
+                            <ArtImage
+                              src={candidate.poster_url}
+                              alt={candidate.title}
+                              className="h-14 w-10 shrink-0 rounded object-cover"
+                            />
+                            <span className="min-w-0 flex-1">
                               <span className="block truncate font-medium">{candidate.title}</span>
                               <span className="block text-xs text-on-surface-variant">
-                                {candidate.year ?? strings.common.none} · {candidate.media_type}
+                                {candidate.year ?? strings.common.none} · {candidateTypeLabel(candidate.media_type)}
                               </span>
                             </span>
                             <span className="shrink-0 font-mono text-xs text-on-surface-variant">{candidate.provider_id}</span>

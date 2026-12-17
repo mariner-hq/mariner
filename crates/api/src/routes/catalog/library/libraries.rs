@@ -60,6 +60,10 @@ pub struct CreateLibraryRequest {
     r#type: String,
     /// Root folder on the server filesystem — must exist and be a directory.
     path: String,
+    /// Optional content/matching language (e.g. `ar`, `ar-SA`, `Arabic`);
+    /// omitted uses the server-wide metadata-language fallback.
+    #[serde(default)]
+    language: Option<String>,
 }
 
 /// Update a library (admin only). Omitted fields keep their values.
@@ -73,6 +77,20 @@ pub struct UpdateLibraryRequest {
     /// Per-library trickplay toggle (enables thumbnails without a rescan).
     #[serde(default)]
     trickplay_enabled: Option<bool>,
+    /// Optional content/matching language; `null`/empty clears to inherit the
+    /// server fallback, omitted keeps the current value.
+    #[serde(default, deserialize_with = "deserialize_nullable_language")]
+    #[schema(value_type = Option<String>)]
+    language: Option<Option<String>>,
+}
+
+fn deserialize_nullable_language<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 /// Query parameters for `GET /libraries/{id}/items` — pagination plus the
@@ -206,7 +224,10 @@ pub async fn get_library_items(
         )
         .await?;
 
-    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
+    Ok(Json(PaginatedLibraryItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 /// Map the documented `?sort=` vocabulary onto the engine's sort keys.
@@ -239,13 +260,16 @@ fn library_sorts(sort: Option<&str>) -> Vec<SortKey> {
     )
 )]
 pub async fn create_library(
-    State(service): State<LibraryService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Json(req): Json<CreateLibraryRequest>,
 ) -> Result<(StatusCode, Json<LibraryResponse>), ApiError> {
     require_admin(&auth)?;
     let r#type = LibraryType::from_str(&req.r#type)?;
-    let lib = service.create(req.name, r#type, req.path).await?;
+    let lib = state
+        .library_service
+        .create_with_language(req.name, r#type, req.path, req.language)
+        .await?;
     Ok((
         StatusCode::CREATED,
         Json(LibraryResponse::from_library(&lib.library, lib.item_count)),
@@ -269,7 +293,7 @@ pub async fn create_library(
     )
 )]
 pub async fn update_library(
-    State(service): State<LibraryService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(id): Path<String>,
     Json(req): Json<UpdateLibraryRequest>,
@@ -280,13 +304,18 @@ pub async fn update_library(
         .as_deref()
         .map(LibraryType::from_str)
         .transpose()?;
-    let lib = service
+    let language = req
+        .language
+        .map(|value| value.filter(|raw| !raw.trim().is_empty()));
+    let lib = state
+        .library_service
         .update(mariner_core::services::UpdateLibraryParams {
             id: LibraryId::parse_str(&id)?,
             name: req.name,
             r#type,
             path: req.path,
             trickplay_enabled: req.trickplay_enabled,
+            language,
         })
         .await?;
     Ok(Json(LibraryResponse::from_library(
@@ -749,6 +778,117 @@ mod tests {
             );
             assert!(item["genres"].is_array(), "item should have a genres array");
         }
+    }
+
+    #[tokio::test]
+    async fn library_items_localize_cast_names_on_every_item_in_the_page() {
+        let db = test_db().await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+        let t = now_secs();
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+
+        for (index, (actor, translated)) in [
+            ("Salloum Haddad", "سلوم حداد"),
+            ("Bassem Yakhour", "باسم ياخور"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let item = seed_item(
+                &db.handle,
+                lib.id.clone(),
+                &format!("/movies/cast_{index}.mkv"),
+                1_000_000 + index as i64,
+            )
+            .await;
+            seed_metadata(
+                &db.handle,
+                item.id.clone(),
+                &format!("Cast Movie {index}"),
+                Some(2020 + index as i64),
+            )
+            .await;
+            let person = mariner_core::test_support::seed_person(&db.handle, actor).await;
+            mariner_core::test_support::credit_as_cast(
+                &db.handle,
+                &mariner_core::NewMediaItemCast {
+                    media_item_id: item.id.clone(),
+                    person_id: person.id.clone(),
+                    character_name: Some("Lead".to_owned()),
+                    billing_order: Some(0),
+                    created_at: t,
+                },
+            )
+            .await
+            .expect("credit cast");
+            db.handle
+                .insert(
+                    WritePriority::Low,
+                    TableName::PersonTranslations,
+                    vec![
+                        "person_id",
+                        "language",
+                        "field",
+                        "value",
+                        "normalized_value",
+                        "source",
+                        "created_at",
+                        "updated_at",
+                    ],
+                    vec![
+                        SqlValue::text(person.id.to_string()),
+                        SqlValue::text("ar"),
+                        SqlValue::text("name"),
+                        SqlValue::text(translated),
+                        SqlValue::text(mariner_core::normalize_name(translated)),
+                        SqlValue::text("tmdb"),
+                        SqlValue::integer(t),
+                        SqlValue::integer(t),
+                    ],
+                )
+                .await
+                .expect("person translation");
+        }
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/libraries/{}/items?offset=0&limit=10",
+                        lib.id
+                    ))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("accept-language", "ar")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let names: Vec<&str> = items
+            .iter()
+            .map(|entry| entry["item"]["cast"][0]["name"].as_str().unwrap())
+            .collect();
+        assert!(
+            names.contains(&"سلوم حداد") && names.contains(&"باسم ياخور"),
+            "every item in the page must carry its localized cast names: {names:?}"
+        );
     }
 
     #[tokio::test]
@@ -2074,5 +2214,105 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["total"], 2);
+    }
+    #[tokio::test]
+    async fn create_library_accepts_language_and_update_can_clear_it() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let app = router().with_state(state);
+
+        let body = serde_json::json!({
+            "name": "Arabic TV",
+            "type": "tv",
+            "path": dir.path().to_string_lossy(),
+            "language": "ar-SA"
+        });
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/libraries")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let created = body_json(res).await;
+        assert_eq!(created["language"], "ar");
+        let id = created["id"].as_str().expect("library id").to_owned();
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/libraries/{id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"language":null}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let updated = body_json(res).await;
+        assert!(
+            updated["language"].is_null(),
+            "null clears to inherit server default"
+        );
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/libraries")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "name": "Inherited Language",
+                            "type": "tv",
+                            "path": dir.path().to_string_lossy(),
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let inherited = body_json(res).await;
+        assert!(
+            inherited["language"].is_null(),
+            "omitted create language inherits the server fallback"
+        );
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/libraries")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "name": "Bad Language",
+                            "type": "tv",
+                            "path": dir.path().to_string_lossy(),
+                            "language": "klingon"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

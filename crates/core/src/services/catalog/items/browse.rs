@@ -51,12 +51,16 @@ pub enum LibraryItem {
 pub struct TvShowEntry {
     pub show: TvShow,
     pub seasons: Vec<TvSeasonEntry>,
+    pub translations: mariner_db::models::metadata_translation::TranslationMap,
+    pub season_translations:
+        HashMap<SeasonId, mariner_db::models::metadata_translation::TranslationMap>,
 }
 
 #[derive(Debug, Clone)]
 pub struct TvSeasonEntry {
     pub season: TvSeason,
     pub episodes: Vec<EnrichedItem>,
+    pub translations: mariner_db::models::metadata_translation::TranslationMap,
 }
 
 #[derive(Debug, Clone)]
@@ -384,6 +388,26 @@ pub(crate) async fn hydrate_shows(
     )?;
 
     let enriched_episodes = enrich_items(pool, episodes, viewer).await?;
+    let show_id_strings: Vec<String> = show_ids.iter().map(|id| id.to_string()).collect();
+    let mut show_translations: HashMap<
+        String,
+        mariner_db::models::metadata_translation::TranslationMap,
+    > = mariner_db::models::metadata_translation::find_for_entities(pool, "show", &show_id_strings)
+        .await?;
+    let season_id_strings: Vec<String> = seasons_by_show
+        .values()
+        .flatten()
+        .map(|season| season.id.to_string())
+        .collect();
+    let mut season_translations: HashMap<
+        String,
+        mariner_db::models::metadata_translation::TranslationMap,
+    > = mariner_db::models::metadata_translation::find_for_entities(
+        pool,
+        "season",
+        &season_id_strings,
+    )
+    .await?;
     let mut episodes_by_season: HashMap<SeasonId, Vec<EnrichedItem>> = HashMap::new();
     for ep in enriched_episodes {
         if let Some(season_id) = &ep.item.season_id {
@@ -396,18 +420,36 @@ pub(crate) async fn hydrate_shows(
 
     Ok(shows
         .into_iter()
-        .map(|show| TvShowEntry {
-            seasons: seasons_by_show
+        .map(|show| {
+            let translations = show_translations
+                .remove(&show.id.to_string())
+                .unwrap_or_default();
+            let seasons: Vec<TvSeasonEntry> = seasons_by_show
                 .get(&show.id)
                 .cloned()
                 .unwrap_or_default()
                 .into_iter()
-                .map(|season| TvSeasonEntry {
-                    episodes: episodes_by_season.remove(&season.id).unwrap_or_default(),
-                    season,
+                .map(|season| {
+                    let translations = season_translations
+                        .remove(&season.id.to_string())
+                        .unwrap_or_default();
+                    TvSeasonEntry {
+                        episodes: episodes_by_season.remove(&season.id).unwrap_or_default(),
+                        season,
+                        translations,
+                    }
                 })
-                .collect(),
-            show,
+                .collect();
+            let mut season_translations = HashMap::new();
+            for entry in &seasons {
+                season_translations.insert(entry.season.id.clone(), entry.translations.clone());
+            }
+            TvShowEntry {
+                seasons,
+                show,
+                translations,
+                season_translations,
+            }
         })
         .collect())
 }

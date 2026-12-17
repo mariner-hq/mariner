@@ -83,6 +83,8 @@ pub struct EffectiveMetadata {
     pub mariner_popularity: Option<f64>,
     /// Whether any manual overrides were applied (false = pure provider data).
     pub has_overrides: bool,
+    /// Display-only localized field values (`field -> language -> value`).
+    pub translations: crate::models::metadata_translation::TranslationMap,
 }
 
 impl EffectiveMetadata {
@@ -120,6 +122,7 @@ pub struct EffectiveMetadataBuilder {
     mariner_score: Option<f64>,
     mariner_popularity: Option<f64>,
     has_overrides: bool,
+    translations: crate::models::metadata_translation::TranslationMap,
 }
 
 impl EffectiveMetadataBuilder {
@@ -215,6 +218,13 @@ impl EffectiveMetadataBuilder {
         self.has_overrides = value;
         self
     }
+    pub fn translations(
+        mut self,
+        value: crate::models::metadata_translation::TranslationMap,
+    ) -> Self {
+        self.translations = value;
+        self
+    }
 
     /// Build the effective metadata. A missing `media_item_id` or `title` is an
     /// error; an empty title is the legal "unnamed" marker.
@@ -256,6 +266,7 @@ impl EffectiveMetadataBuilder {
             mariner_score: self.mariner_score,
             mariner_popularity: self.mariner_popularity,
             has_overrides: self.has_overrides,
+            translations: self.translations,
         })
     }
 }

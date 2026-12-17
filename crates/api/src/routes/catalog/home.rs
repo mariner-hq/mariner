@@ -38,7 +38,10 @@ pub async fn get_home(
     let viewer = auth.viewer(&state.library_service).await?;
     let feed = state.home_service.compose(&viewer).await?;
 
-    Ok(Json(HomeResponse::from_feed(&feed)))
+    Ok(Json(HomeResponse::from_feed_localized(
+        &feed,
+        &auth.ui_language,
+    )))
 }
 
 #[cfg(test)]

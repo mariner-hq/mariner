@@ -33,6 +33,7 @@ export const browseKeys = {
 export const itemKeys = {
   detail: (id: string) => ["items", id] as const,
   search: (query: string) => ["search", query] as const,
+  searchAll: ["search"] as const,
   continueWatching: ["playback", "continue-watching"] as const,
   technicalInfo: (id: string) => ["items", id, "technical-info"] as const,
   images: (id: string) => ["items", id, "images"] as const,
@@ -46,6 +47,7 @@ export const subtitleKeys = {
 export const showKeys = {
   detail: (id: string) => ["shows", id] as const,
   seasonDetail: (id: string) => ["seasons", id] as const,
+  seasonsAll: ["seasons"] as const,
   seasonItems: (seasonId: string) => ["seasons", seasonId, "items"] as const,
   related: (libraryId: string) => ["shows", "related", libraryId] as const,
 };
