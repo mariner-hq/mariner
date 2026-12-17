@@ -350,6 +350,57 @@ async fn delete_person_succeeds() {
 }
 
 #[tokio::test]
+async fn deleting_person_cascades_localized_name_rows() {
+    use crate::write_actor::{SqlValue, TableName, WritePriority};
+
+    let db = test_support::test_db().await;
+    let person = test_support::seed_person(&db.handle, "Localized Actor").await;
+    let t = now();
+    db.handle
+        .insert(
+            WritePriority::Low,
+            TableName::PersonTranslations,
+            vec![
+                "person_id",
+                "language",
+                "field",
+                "value",
+                "normalized_value",
+                "source",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(person.id.to_string()),
+                SqlValue::text("ar"),
+                SqlValue::text("name"),
+                SqlValue::text("ممثل"),
+                SqlValue::text(mariner_types::normalize_name("ممثل")),
+                SqlValue::text("tmdb"),
+                SqlValue::integer(t),
+                SqlValue::integer(t),
+            ],
+        )
+        .await
+        .expect("insert translation");
+
+    delete(&db.handle, person.id.clone())
+        .await
+        .expect("delete person");
+
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM person_translations WHERE person_id = ?1")
+            .bind(person.id.to_string())
+            .fetch_one(&db.pool)
+            .await
+            .expect("count translations");
+    assert_eq!(
+        remaining, 0,
+        "deleting a person cascades their translation rows"
+    );
+}
+
+#[tokio::test]
 async fn delete_nonexistent_person_is_noop() {
     let db = test_support::test_db().await;
     delete(&db.handle, PersonId::new())

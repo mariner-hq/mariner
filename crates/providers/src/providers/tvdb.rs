@@ -317,6 +317,26 @@ fn tvdb_alternate_titles(translations: Option<&TvdbTranslations>) -> Vec<Provide
     out
 }
 
+/// TVDb's extended record `name` is the original-language title; tag it with
+/// `originalLanguage` (falling back to a translation entry matching the base
+/// name, then none) instead of assuming English.
+fn tvdb_title_language(
+    base_name: Option<&str>,
+    translations: Option<&TvdbTranslations>,
+    original_language: Option<&str>,
+) -> Option<String> {
+    if let Some(language) = original_language.and_then(mariner_types::normalize_language) {
+        return Some(language);
+    }
+    let name = base_name.map(str::trim)?;
+    translations?
+        .name_translations
+        .iter()
+        .find(|tr| tr.name.as_deref().map(str::trim) == Some(name))
+        .and_then(|tr| tr.language.as_deref())
+        .and_then(mariner_types::normalize_language)
+}
+
 fn tvdb_original_title(
     translations: Option<&TvdbTranslations>,
     original_language: Option<&str>,
@@ -1388,10 +1408,11 @@ impl MatchProvider for TvdbProvider {
                 // Landscape artwork: one lenient call; the detail `image` poster
                 // survives even if it fails.
                 let images = self.fetch_artworks(&format!("movies/{tvdb_id}")).await;
+                let title = detail.name.clone().unwrap_or_default();
 
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
-                    title: detail.name.unwrap_or_default(),
+                    title,
                     year,
                     media_type: ProviderMediaType::Movie,
                     runtime: detail.runtime.map(|r| r as i64),
@@ -1412,7 +1433,11 @@ impl MatchProvider for TvdbProvider {
                     images,
                     translations: tvdb_translations(detail.translations.as_ref(), "title"),
                     alternate_titles: tvdb_alternate_titles(detail.translations.as_ref()),
-                    title_language: Some("en".to_owned()),
+                    title_language: tvdb_title_language(
+                        detail.name.as_deref(),
+                        detail.translations.as_ref(),
+                        detail.original_language.as_deref(),
+                    ),
                     original_language: detail.original_language.clone(),
                     original_title: tvdb_original_title(
                         detail.translations.as_ref(),
@@ -1650,10 +1675,11 @@ impl MatchProvider for TvdbProvider {
                 // Landscape artwork: one lenient call; the detail `image` poster
                 // survives even if it fails.
                 let images = self.fetch_artworks(&format!("series/{tvdb_id}")).await;
+                let title = detail.name.clone().unwrap_or_default();
 
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
-                    title: detail.name.unwrap_or_default(),
+                    title,
                     year,
                     media_type: ProviderMediaType::Tv,
                     runtime: detail.average_runtime.map(|r| r as i64),
@@ -1699,7 +1725,11 @@ impl MatchProvider for TvdbProvider {
                     images,
                     translations: tvdb_translations(detail.translations.as_ref(), "title"),
                     alternate_titles: tvdb_alternate_titles(detail.translations.as_ref()),
-                    title_language: Some("en".to_owned()),
+                    title_language: tvdb_title_language(
+                        detail.name.as_deref(),
+                        detail.translations.as_ref(),
+                        detail.original_language.as_deref(),
+                    ),
                     original_title: tvdb_original_title(
                         detail.translations.as_ref(),
                         detail.original_language.as_deref(),
@@ -2947,5 +2977,52 @@ mod tests {
         );
         // German returned the English fallback; it must not be stored as a translation.
         assert!(!ep.translations.iter().any(|t| t.language == "de"));
+    }
+    #[tokio::test]
+    async fn tvdb_uses_original_language_for_title_language() {
+        let (server, provider) = mock_setup().await;
+        Mock::given(method("GET"))
+            .and(path("/v4/movies/296671/extended"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {
+                    "name": "حلق حوش",
+                    "originalLanguage": "ara",
+                    "year": "1997",
+                    "translations": {
+                        "nameTranslations": [
+                            {"language": "ara", "name": "حلق حوش"},
+                            {"language": "eng", "name": "HalaQ Housh"}
+                        ]
+                    }
+                },
+                "status": "success"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v4/movies/296671/artworks"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [],
+                "status": "success"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v4/artwork/types"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [],
+                "status": "success"
+            })))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details("tvdb-movie-296671")
+            .await
+            .expect("fetch details");
+        assert_eq!(meta.title, "حلق حوش");
+        assert_eq!(meta.title_language.as_deref(), Some("ar"));
+        assert_eq!(meta.original_language.as_deref(), Some("ara"));
+        assert_eq!(meta.original_title.as_deref(), Some("حلق حوش"));
     }
 }

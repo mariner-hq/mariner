@@ -6,8 +6,10 @@ impl WriteActor {
     ///
     /// An empty/invalid incoming list is a no-op: a failed or translation-less
     /// provider refresh must never erase translations another source stored.
-    /// Non-empty lists replace only this provider's rows, leaving other
-    /// providers' rows intact.
+    /// Non-empty lists delete only rows this provider currently owns and then
+    /// write one canonical value per `(entity, language, field)` cell; when two
+    /// providers supply the same cell, the latest writer wins and `source`
+    /// records that contributor (the cell is not duplicated per provider).
     pub(super) async fn replace_translations(
         &mut self,
         entity_type: &str,
