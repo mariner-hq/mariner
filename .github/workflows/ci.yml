@@ -533,7 +533,7 @@ jobs:
           if [ "$status" -eq 0 ]; then
             exit 0
           fi
-          if [ "${ALLOW_BREAKING}" = "true" ]; then
+          if [ "$status" -eq 1 ] && [ "${ALLOW_BREAKING}" = "true" ]; then
             echo "::warning::OpenAPI breaking change approved by the api-breaking-change PR label."
             exit 0
           fi

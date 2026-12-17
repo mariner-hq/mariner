@@ -21,8 +21,14 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+OASDIFF_VERSION="1.46.0"
 if ! command -v oasdiff >/dev/null 2>&1; then
-  echo "ERROR: oasdiff not found on PATH; install oasdiff v1.46.0 (see CONTRIBUTING.md)" >&2
+  echo "ERROR: oasdiff not found on PATH; install oasdiff v${OASDIFF_VERSION} (see CONTRIBUTING.md)" >&2
+  exit 2
+fi
+actual_version="$(oasdiff --version 2>/dev/null | awk '{print $NF}')"
+if [ "$actual_version" != "$OASDIFF_VERSION" ]; then
+  echo "ERROR: oasdiff v${OASDIFF_VERSION} required (found ${actual_version:-unknown}); see CONTRIBUTING.md" >&2
   exit 2
 fi
 

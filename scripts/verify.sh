@@ -53,6 +53,8 @@ if ! git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1; then
   echo "ERROR: --base ref '$BASE' is not a commit" >&2
   exit 2
 fi
+# Gate scripts run without arguments; expose the scoped base to openapi-breaking.
+export OPENAPI_BASE_REF="$BASE"
 
 ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test rust-nextest sqlx-offline migration-schema crate-graph \
            deny audit openapi-drift openapi-breaking rust-coverage otel-feature-matrix \
@@ -201,8 +203,9 @@ run_gate() {
 }
 
 # Cargo gates share one target-directory lock, so they run in a fixed order;
-# everything that does not need cargo runs in parallel with that chain.
-CARGO_GATES="rust-check rust-fmt rust-clippy rust-test rust-nextest sqlx-offline openapi-drift rust-coverage"
+# openapi-breaking joins that chain because openapi-drift regenerates the spec
+# it reads. Everything that does not need that ordering runs in parallel.
+CARGO_GATES="rust-check rust-fmt rust-clippy rust-test rust-nextest sqlx-offline openapi-drift openapi-breaking rust-coverage"
 is_cargo_gate() {
   case " $CARGO_GATES " in *" $1 "*) return 0 ;; *) return 1 ;; esac
 }
