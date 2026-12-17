@@ -3,7 +3,7 @@
 -- what the API renders for the viewer's language.
 
 CREATE TABLE person_translations (
-    person_id        TEXT NOT NULL,
+    person_id        TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
     language         TEXT NOT NULL CHECK (language IN ('en', 'ar', 'de', 'es', 'fr', 'pt')),
     field            TEXT NOT NULL CHECK (field IN ('name')),
     value            TEXT NOT NULL,
