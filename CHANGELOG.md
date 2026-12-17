@@ -21,6 +21,14 @@ the section is still expected to exist before the tag is cut (see the
   stay amd64-only; arm64 carries VAAPI, V4L2-M2M, NVENC/NVDEC, and the
   software codecs.
 
+### Fixed
+
+- Single-binary builds compile on macOS: `drop_file_page_cache` uses the
+  Linux-only `posix_fadvise` under `cfg(target_os = "linux")` and is a no-op
+  elsewhere.
+- Container runtime dependency layer explicitly upgrades `passwd` so Debian's
+  fixed shadow-utils/login.defs CVE ships in the image.
+
 ## [0.3.0]: 2026-12-15
 
 Release: fresh-install metadata without keys, scheduled metadata and artwork refresh, probe verdicts, provider attribution, and security hardening.

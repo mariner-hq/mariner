@@ -245,14 +245,31 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # The image was built and pushed by a DIFFERENT runner (buildx
-      # `push-by-digest`), so it is not in this job's Docker daemon. Pull the
-      # architecture-specific manifest from the merged index and tag it so
-      # Trivy scans the local platform image deterministically.
+      # `push-by-digest`), so it is not in this job's Docker daemon. Resolve
+      # the platform manifest digest from the merged index and pull/tag that
+      # single-platform manifest: pulling/tagging the index digest itself
+      # makes `docker save` (used by Trivy) fail on the absent sibling arch.
+      - name: Resolve platform manifest digest (${{ matrix.arch }})
+        id: platform
+        env:
+          INDEX_DIGEST: ${{ needs.build-and-push.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          rows="$(docker buildx imagetools inspect "$IMAGE@$INDEX_DIGEST" \
+            --format '{{range .Manifest.Manifests}}{{.Platform.OS}}/{{.Platform.Architecture}}={{.Digest}} {{end}}')"
+          digest="$(printf '%s\n' "$rows" | tr ' ' '\n' | awk -F= -v p="$PLATFORM" '$1 == p {print $2; exit}')"
+          if [ -z "$digest" ]; then
+            echo "no manifest found for $PLATFORM in $INDEX_DIGEST" >&2
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
       - name: Pull pushed image (${{ matrix.arch }})
         run: |
           set -euo pipefail
-          docker pull --platform "${{ matrix.platform }}" "$IMAGE@${{ needs.build-and-push.outputs.digest }}"
-          docker tag "$IMAGE@${{ needs.build-and-push.outputs.digest }}" "$IMAGE:scan-${{ matrix.arch }}"
+          docker pull --platform "${{ matrix.platform }}" "$IMAGE@${{ steps.platform.outputs.digest }}"
+          docker tag "$IMAGE@${{ steps.platform.outputs.digest }}" "$IMAGE:scan-${{ matrix.arch }}"
 
       # The gate: CRITICAL/HIGH findings that have a fix fail the workflow.
       # `ignore-unfixed: true` is the documented default -- an advisory the

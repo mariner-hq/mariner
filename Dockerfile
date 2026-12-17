@@ -141,11 +141,12 @@ FROM debian:trixie-slim AS runtime-deps
 # (dynamically-linked) ffmpeg artifact: VAAPI stack, oneVPL (QSV) runtime,
 # x264/x265/lame/opus/…, plus libass/libaom for subtitle burn-in and software
 # AV1. fontconfig + DejaVu give libass a font to render.
-# libzstd1 — a transitive base-image dependency (via apt/curl). `apt-get
-# install` does not upgrade an already-installed package just because the repo
-# has a newer revision, so listing it explicitly is what picks up Debian
-# security updates. When Trivy flags a fixed CVE in another base package, add
-# that package here and rebuild — never allowlist a fixable CVE.
+# libzstd1, passwd — transitive base-image dependencies (via apt/curl and
+# login.defs/shadow-utils). `apt-get install` does not upgrade an
+# already-installed package just because the repo has a newer revision, so
+# listing them explicitly is what picks up Debian security updates. When Trivy
+# flags a fixed CVE in another base package, add that package here and rebuild
+# — never allowlist a fixable CVE.
 # The Intel VAAPI/QSV packages are amd64-only; gate them so an arm64 app image
 # (V4L2-M2M targets) still builds.
 ARG TARGETARCH
@@ -157,6 +158,7 @@ RUN apt-get update \
         libmp3lame0 libopus0 libvorbis0a libvorbisenc2 libx264-164 libx265-215 \
         libass9 libaom3 fontconfig fonts-dejavu-core \
         libzstd1 \
+        passwd \
         libc6 libc-bin \
         libssl3t64 openssl openssl-provider-legacy \
     && if [ "$TARGETARCH" = "amd64" ]; then \
