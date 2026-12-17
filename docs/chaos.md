@@ -96,9 +96,10 @@ them would give false confidence; they are release-gate or hardware-lab work.
 - Cadence: `.github/workflows/fuzz-chaos.yml` runs `bash scripts/chaos.sh`
   nightly at 03:17 UTC and on `workflow_dispatch`, on a GitHub-hosted
   `ubuntu-latest` runner (it provides `/proc`, `/bin/sh`, `sleep`, and enough
-  pids for 20 fake children; no GPU, no NAS). On failure the runner uploads the
-  chaos log as a workflow artifact. Also run it manually before a release tag
-  and after a lifecycle change (shutdown, remux, HLS session, write actor).
+  pids for 20 fake children; no GPU, no NAS). On failure or cancellation the
+  runner uploads the chaos log as a workflow artifact. Also run it manually
+  before a release tag and after a lifecycle change (shutdown, remux, HLS
+  session, write actor).
 - Keep the full FUSE/hardware partition of the matrix on the hardware-lab
   cadence, not on every nightly.
 

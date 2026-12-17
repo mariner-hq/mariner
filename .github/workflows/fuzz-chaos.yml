@@ -25,6 +25,7 @@ env:
   FUZZ_NIGHTLY: nightly-2026-11-28
   CARGO_FUZZ_VERSION: 0.13.2
 
+
 jobs:
   fuzz:
     name: Fuzz — ${{ matrix.target }}
@@ -44,16 +45,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.FUZZ_NIGHTLY }}
 
       - name: Cache cargo registry and build output
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: fuzz
-
-      - name: Install pinned nightly
-        run: |
-          set -euo pipefail
-          rustup toolchain install "${FUZZ_NIGHTLY}" --profile minimal
+          workspaces: "fuzz -> target"
+          cache-bin: false
+          save-if: ${{ matrix.target == 'naming' }}
 
       - name: Install cargo-fuzz (pinned)
         run: cargo install cargo-fuzz --version "${CARGO_FUZZ_VERSION}" --locked

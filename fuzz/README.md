@@ -20,10 +20,10 @@ Fuzzing runs **scheduled, never on a pull request** in
 - A matrix job per target (all seven, `fail-fast: false`), each with a bounded
   `-max_total_time=600` and `-rss_limit_mb=4096` budget, so a run cannot grow
   without limit.
-- On failure the crash inputs under `fuzz/artifacts/` and the run log are
-  uploaded as workflow artifacts (retained 30 days); new corpus entries are
-  merged via `cargo fuzz cmin` and only committed deliberately, keeping the
-  seed corpus small.
+- On failure or cancellation the crash inputs under `fuzz/artifacts/` and the
+  run log are uploaded as workflow artifacts (retained 30 days); new corpus
+  entries are merged via `cargo fuzz cmin` and only committed deliberately,
+  keeping the seed corpus small.
 - `scripts/verify.sh` and `.github/workflows/ci.yml` do **not** call this crate;
   the workflow is non-gating and never runs on PRs.
 
