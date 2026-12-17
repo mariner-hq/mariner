@@ -481,6 +481,7 @@ fn translations_from_tmdb(response: Option<&TmdbTranslationsResponse>) -> Vec<Pr
 /// Base-language detail fields used to complete missing translations.
 #[derive(Clone, Copy)]
 struct TmdbBaseText<'a> {
+    language: &'a str,
     title: Option<&'a str>,
     overview: Option<&'a str>,
     tagline: Option<&'a str>,
@@ -488,7 +489,7 @@ struct TmdbBaseText<'a> {
     original_language: Option<&'a str>,
 }
 
-fn add_missing_translation(
+fn set_translation(
     out: &mut Vec<ProviderTranslation>,
     language: &str,
     field: &str,
@@ -497,16 +498,46 @@ fn add_missing_translation(
     let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
         return;
     };
-    if !out
-        .iter()
-        .any(|t| t.language == language && t.field == field && !t.value.trim().is_empty())
-    {
-        out.push(ProviderTranslation {
-            language: language.to_owned(),
-            field: field.to_owned(),
-            value: value.to_owned(),
-        });
-    }
+    // A localized detail response is authoritative over a translations-payload
+    // entry (TMDb sometimes leaves an English fallback in the latter).
+    out.retain(|t| !(t.language == language && t.field == field));
+    out.push(ProviderTranslation {
+        language: language.to_owned(),
+        field: field.to_owned(),
+        value: value.to_owned(),
+    });
+}
+
+/// Drop untranslated fallbacks from a translations payload once the base
+/// fields are known: a non-base language entry identical to the base title or
+/// overview (or the original title it couldn't translate) must not be stored
+/// as that language's translation.
+fn sanitize_translations(out: &mut Vec<ProviderTranslation>, base: TmdbBaseText<'_>) {
+    let base_language = base.language;
+    let original_language = base
+        .original_language
+        .and_then(mariner_types::normalize_language);
+    out.retain(|t| {
+        let language = t.language.as_str();
+        if language == base_language {
+            return true;
+        }
+        let value = t.value.trim();
+        match t.field.as_str() {
+            "title" | "name" => {
+                !is_base_fallback(value, base.title, language, base_language)
+                    && !is_untranslated_fallback(
+                        value,
+                        base.original_title,
+                        language,
+                        original_language.as_deref(),
+                    )
+            }
+            "overview" => !is_base_fallback(value, base.overview, language, base_language),
+            "tagline" => !is_base_fallback(value, base.tagline, language, base_language),
+            _ => true,
+        }
+    });
 }
 
 fn is_untranslated_fallback(
@@ -828,10 +859,17 @@ impl TmdbProvider {
         base: TmdbBaseText<'_>,
     ) -> std::collections::HashMap<String, std::collections::HashMap<i64, String>> {
         let base_language = self.base_language();
+        sanitize_translations(
+            out,
+            TmdbBaseText {
+                language: &base_language,
+                ..base
+            },
+        );
         if mariner_types::is_supported_metadata_language(&base_language) {
-            add_missing_translation(out, &base_language, "title", base.title);
-            add_missing_translation(out, &base_language, "overview", base.overview);
-            add_missing_translation(out, &base_language, "tagline", base.tagline);
+            set_translation(out, &base_language, "title", base.title);
+            set_translation(out, &base_language, "overview", base.overview);
+            set_translation(out, &base_language, "tagline", base.tagline);
         }
         let mut people_names = std::collections::HashMap::new();
         let path = format!("movie/{tmdb_id}");
@@ -864,17 +902,17 @@ impl TmdbProvider {
                     original_language.as_deref(),
                 )
             });
-            add_missing_translation(out, language, "title", title);
+            set_translation(out, language, "title", title);
             let overview = detail
                 .overview
                 .as_deref()
                 .filter(|value| !is_base_fallback(value, base.overview, language, &base_language));
-            add_missing_translation(out, language, "overview", overview);
+            set_translation(out, language, "overview", overview);
             let tagline = detail
                 .tagline
                 .as_deref()
                 .filter(|value| !is_base_fallback(value, base.tagline, language, &base_language));
-            add_missing_translation(out, language, "tagline", tagline);
+            set_translation(out, language, "tagline", tagline);
             if let Some(credits) = detail.credits {
                 let mut names = std::collections::HashMap::new();
                 for c in credits.cast {
@@ -902,10 +940,17 @@ impl TmdbProvider {
         base: TmdbBaseText<'_>,
     ) -> std::collections::HashMap<String, std::collections::HashMap<i64, String>> {
         let base_language = self.base_language();
+        sanitize_translations(
+            out,
+            TmdbBaseText {
+                language: &base_language,
+                ..base
+            },
+        );
         if mariner_types::is_supported_metadata_language(&base_language) {
-            add_missing_translation(out, &base_language, "title", base.title);
-            add_missing_translation(out, &base_language, "overview", base.overview);
-            add_missing_translation(out, &base_language, "tagline", base.tagline);
+            set_translation(out, &base_language, "title", base.title);
+            set_translation(out, &base_language, "overview", base.overview);
+            set_translation(out, &base_language, "tagline", base.tagline);
         }
         let mut people_names = std::collections::HashMap::new();
         let path = format!("tv/{tmdb_id}");
@@ -938,17 +983,17 @@ impl TmdbProvider {
                     original_language.as_deref(),
                 )
             });
-            add_missing_translation(out, language, "title", title);
+            set_translation(out, language, "title", title);
             let overview = detail
                 .overview
                 .as_deref()
                 .filter(|value| !is_base_fallback(value, base.overview, language, &base_language));
-            add_missing_translation(out, language, "overview", overview);
+            set_translation(out, language, "overview", overview);
             let tagline = detail
                 .tagline
                 .as_deref()
                 .filter(|value| !is_base_fallback(value, base.tagline, language, &base_language));
-            add_missing_translation(out, language, "tagline", tagline);
+            set_translation(out, language, "tagline", tagline);
             if let Some(credits) = detail.credits {
                 let mut names = std::collections::HashMap::new();
                 for c in credits.cast {
@@ -1485,6 +1530,7 @@ impl MatchProvider for TmdbProvider {
                             tmdb_id,
                             &mut translations,
                             TmdbBaseText {
+                                language: &self.base_language(),
                                 title: detail.title.as_deref(),
                                 overview: detail.overview.as_deref(),
                                 tagline: detail.tagline.as_deref(),
@@ -1663,15 +1709,26 @@ impl MatchProvider for TmdbProvider {
                                             })
                                             .collect();
                                     let base_language = self.base_language();
+                                    sanitize_translations(
+                                        &mut provider_season.translations,
+                                        TmdbBaseText {
+                                            language: &base_language,
+                                            title: provider_season.name.as_deref(),
+                                            overview: provider_season.overview.as_deref(),
+                                            tagline: None,
+                                            original_title: None,
+                                            original_language: None,
+                                        },
+                                    );
                                     if mariner_types::is_supported_metadata_language(&base_language)
                                     {
-                                        add_missing_translation(
+                                        set_translation(
                                             &mut provider_season.translations,
                                             &base_language,
                                             "name",
                                             provider_season.name.as_deref(),
                                         );
-                                        add_missing_translation(
+                                        set_translation(
                                             &mut provider_season.translations,
                                             &base_language,
                                             "overview",
@@ -1695,13 +1752,13 @@ impl MatchProvider for TmdbProvider {
                                         if mariner_types::is_supported_metadata_language(
                                             &base_language,
                                         ) {
-                                            add_missing_translation(
+                                            set_translation(
                                                 &mut ep.translations,
                                                 &base_language,
                                                 "title",
                                                 ep.name.as_deref(),
                                             );
-                                            add_missing_translation(
+                                            set_translation(
                                                 &mut ep.translations,
                                                 &base_language,
                                                 "overview",
@@ -1735,7 +1792,7 @@ impl MatchProvider for TmdbProvider {
                                                 &base_language,
                                             )
                                         });
-                                        add_missing_translation(
+                                        set_translation(
                                             &mut provider_season.translations,
                                             language,
                                             "name",
@@ -1750,7 +1807,7 @@ impl MatchProvider for TmdbProvider {
                                                     &base_language,
                                                 )
                                             });
-                                        add_missing_translation(
+                                        set_translation(
                                             &mut provider_season.translations,
                                             language,
                                             "overview",
@@ -1776,7 +1833,7 @@ impl MatchProvider for TmdbProvider {
                                                     &base_language,
                                                 )
                                             });
-                                            add_missing_translation(
+                                            set_translation(
                                                 &mut ep.translations,
                                                 language,
                                                 "title",
@@ -1791,7 +1848,7 @@ impl MatchProvider for TmdbProvider {
                                                         &base_language,
                                                     )
                                                 });
-                                            add_missing_translation(
+                                            set_translation(
                                                 &mut ep.translations,
                                                 language,
                                                 "overview",
@@ -1920,6 +1977,7 @@ impl MatchProvider for TmdbProvider {
                             tmdb_id,
                             &mut translations,
                             TmdbBaseText {
+                                language: &self.base_language(),
                                 title: detail.name.as_deref(),
                                 overview: detail.overview.as_deref(),
                                 tagline: detail.tagline.as_deref(),
@@ -3322,6 +3380,12 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "name": "Season 1",
                 "overview": "English season",
+                "translations": {
+                    "translations": [
+                        {"iso_639_1": "ar", "data": {"name": "Season 1", "overview": "English season"}},
+                        {"iso_639_1": "fr", "data": {"name": "Season 1"}}
+                    ]
+                },
                 "episodes": [{
                     "id": 10,
                     "episode_number": 1,
@@ -3369,7 +3433,15 @@ mod tests {
             season
                 .translations
                 .iter()
-                .any(|t| t.language == "ar" && t.field == "name" && t.value == "الموسم الأول")
+                .any(|t| t.language == "ar" && t.field == "name" && t.value == "الموسم الأول"),
+            "localized season detail must override the payload's English fallback"
+        );
+        assert!(
+            !season
+                .translations
+                .iter()
+                .any(|t| t.language == "fr" && t.field == "name"),
+            "an untranslated season name must not be stored as a French translation"
         );
         let episode = &season.episodes[0];
         assert!(

@@ -92,7 +92,7 @@ describe("ResolveMetadataDialog", () => {
   it("searches the item provider, lists candidates, and applies the selected one", async () => {
     searchMock.mockResolvedValue(
       apiOk([
-        { provider_id: "27205", title: "Example Title", year: 2010, media_type: "movie" },
+        { provider_id: "27205", title: "Example Title", year: 2010, media_type: "movie", poster_url: "https://example.com/poster.jpg" },
         { provider_id: "999", title: "Example Title", year: 2002, media_type: "movie" },
       ]),
     );
@@ -108,6 +108,7 @@ describe("ResolveMetadataDialog", () => {
 
     await waitFor(() => expect(searchMock).toHaveBeenCalledWith("item-1", { provider: "TMDb", query: "example_title" }));
     expect(await screen.findAllByText("Example Title")).toHaveLength(2);
+    expect(await screen.findAllByRole("img", { name: "Example Title" })).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: /27205/ }));
     expect(screen.getByLabelText(strings.admin.healthReal.providerId)).toHaveValue("27205");

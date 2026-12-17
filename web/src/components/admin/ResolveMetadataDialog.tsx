@@ -5,6 +5,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Select } from "@/components/ui/Select";
+import { ArtImage } from "@/components/ui/ArtImage";
 import { EmptyState } from "@/components/ui/EmptyState";
 import {
   useApplyProviderMetadata,
@@ -245,13 +246,18 @@ export function ResolveMetadataDialog({
                             onClick={() => setProviderId(candidate.provider_id)}
                             aria-pressed={selected}
                             className={cn(
-                              "flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-start text-sm transition-colors",
+                              "flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-start text-sm transition-colors",
                               selected
                                 ? "border-accent-sea-glass bg-accent-sea-glass/15 text-accent-sea-glass"
                                 : "border-outline-variant/30 bg-surface-container text-on-surface hover:border-outline-variant",
                             )}
                           >
-                            <span className="min-w-0">
+                            <ArtImage
+                              src={candidate.poster_url}
+                              alt={candidate.title}
+                              className="h-14 w-10 shrink-0 rounded object-cover"
+                            />
+                            <span className="min-w-0 flex-1">
                               <span className="block truncate font-medium">{candidate.title}</span>
                               <span className="block text-xs text-on-surface-variant">
                                 {candidate.year ?? strings.common.none} · {candidate.media_type}

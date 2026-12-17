@@ -568,6 +568,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn season_detail_localizes_parent_show_title() {
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+
+        let (state, token, db) = authenticated_test_state().await;
+        let (show_id, season_id, _episode_id) = seed_show(&db.handle, &db.pool).await;
+        let t = now_secs();
+        db.handle
+            .insert(
+                WritePriority::Low,
+                TableName::MetadataTranslations,
+                vec![
+                    "entity_type",
+                    "entity_id",
+                    "language",
+                    "field",
+                    "value",
+                    "normalized_value",
+                    "source",
+                    "created_at",
+                    "updated_at",
+                ],
+                vec![
+                    SqlValue::text("show"),
+                    SqlValue::text(show_id.clone()),
+                    SqlValue::text("ar"),
+                    SqlValue::text("title"),
+                    SqlValue::text("العرض"),
+                    SqlValue::text(mariner_core::normalize_name("العرض")),
+                    SqlValue::text("tmdb"),
+                    SqlValue::integer(t),
+                    SqlValue::integer(t),
+                ],
+            )
+            .await
+            .expect("seed show translation");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/seasons/{season_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("accept-language", "ar")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["show"]["title"], "العرض");
+    }
+
+    #[tokio::test]
     async fn show_endpoints_return_404_for_nonexistent_ids() {
         let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);

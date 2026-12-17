@@ -57,6 +57,30 @@ async fn lists_movie_items_and_tv_shows_together() {
 }
 
 #[tokio::test]
+async fn matched_movie_missing_poster_is_pending_with_a_reason() {
+    let db = test_support::test_db().await;
+    let movies = seed_library(&db.handle, "Movies", LibraryType::Movie, "/movies").await;
+    let item = seed_media_item(&db.handle, &movies.id, "/movies/The Deal.mp4").await;
+    insert_media_metadata(
+        &db.handle,
+        &metadata(item.id.clone(), "The Deal", "tmdb", false),
+    )
+    .await
+    .expect("movie metadata");
+
+    let rows = list(&db.pool, &PendingMetadataFilter::default(), 0, 0)
+        .await
+        .expect("pending list");
+    let row = rows
+        .iter()
+        .find(|r| r.id == item.id.as_str())
+        .expect("matched movie missing poster is pending");
+    assert_eq!(row.bucket, "missing");
+    assert!(row.missing_poster);
+    assert_eq!(row.reason().as_deref(), Some("missing poster"));
+}
+
+#[tokio::test]
 async fn unmatched_bucket_scopes_to_movie_items_and_tv_shows() {
     let db = test_support::test_db().await;
     let movies = seed_library(&db.handle, "Movies", LibraryType::Movie, "/movies").await;

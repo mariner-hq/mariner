@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Search } from "lucide-react";
+import { Wrench } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -88,7 +88,7 @@ export function ShowDetailPage() {
                   title={strings.admin.healthReal.fixMetadata}
                   onClick={() => setResolveOpen(true)}
                 >
-                  <Search className="h-4 w-4" aria-hidden="true" />
+                  <Wrench className="h-4 w-4" aria-hidden="true" />
                 </Button>
                 {resolveOpen && (
                   <ResolveMetadataDialog

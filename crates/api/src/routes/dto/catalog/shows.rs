@@ -385,7 +385,9 @@ impl SeasonDetailResponse {
                 .localized(&detail.translations, locale),
             show: ShowSummary {
                 id: detail.show.id.to_string(),
-                title: detail.show.title.clone(),
+                title: mariner_core::localized_value(&detail.show_translations, "title", locale)
+                    .unwrap_or(detail.show.title.as_str())
+                    .to_owned(),
             },
             cast: detail
                 .cast

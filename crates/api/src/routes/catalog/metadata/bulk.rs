@@ -334,6 +334,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pending_reports_matched_movie_missing_poster() {
+        let db = test_support::test_db().await;
+        let movies =
+            test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/movies").await;
+        let item =
+            test_support::seed_media_item(&db.handle, &movies.id, "/movies/The Deal.mp4").await;
+        test_support::seed_media_metadata_with(
+            &db.handle,
+            &item.id,
+            "The Deal",
+            test_support::SeedMediaMetadata {
+                provider: Some("tmdb".to_owned()),
+                ..Default::default()
+            },
+        )
+        .await;
+        let (app, token) = app_with_enrichment(&db, empty_enrichment(&db)).await;
+
+        let (status, body) = get_pending(app, &token, "?limit=0").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["total"], 1);
+        let row = &body["rows"][0];
+        assert_eq!(row["bucket"], "missing");
+        assert_eq!(row["reason"], "missing poster");
+    }
+
+    #[tokio::test]
     async fn pending_rejects_an_unknown_bucket() {
         let db = test_support::test_db().await;
         let enrichment = empty_enrichment(&db);

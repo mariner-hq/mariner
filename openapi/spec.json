@@ -16708,7 +16708,7 @@
               "string",
               "null"
             ],
-            "description": "Human-readable detail for shows (missing poster, episode gaps); `null`\nfor items, whose `bucket` is the whole reason."
+            "description": "Human-readable detail — e.g. \"missing poster\" for a matched movie with\nno artwork, or a show's poster/episode gaps; `null` when none applies."
           },
           "title": {
             "type": "string"

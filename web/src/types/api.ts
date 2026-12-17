@@ -5662,8 +5662,8 @@ export interface components {
             media_type: string;
             path?: string | null;
             /**
-             * @description Human-readable detail for shows (missing poster, episode gaps); `null`
-             *     for items, whose `bucket` is the whole reason.
+             * @description Human-readable detail — e.g. "missing poster" for a matched movie with
+             *     no artwork, or a show's poster/episode gaps; `null` when none applies.
              */
             reason?: string | null;
             title: string;

@@ -57,6 +57,8 @@ pub struct SeasonDetail {
     pub needs_review: bool,
     /// Localized season display fields.
     pub translations: mariner_db::models::metadata_translation::TranslationMap,
+    /// Localized parent-show display fields (the summary title on episode pages).
+    pub show_translations: mariner_db::models::metadata_translation::TranslationMap,
     /// Display-only localized person names keyed by person id.
     pub person_translations:
         std::collections::HashMap<String, mariner_db::models::metadata_translation::TranslationMap>,
@@ -245,6 +247,12 @@ impl ShowService {
             id.as_str(),
         )
         .await?;
+        let show_translations = mariner_db::models::metadata_translation::find_for_entity(
+            &self.pool,
+            "show",
+            show.id.as_str(),
+        )
+        .await?;
         let mut person_ids: Vec<String> = cast
             .iter()
             .map(|c| c.person_id.to_string())
@@ -264,6 +272,7 @@ impl ShowService {
             genres,
             needs_review,
             translations,
+            show_translations,
             person_translations,
         })
     }
