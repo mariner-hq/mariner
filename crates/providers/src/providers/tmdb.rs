@@ -715,6 +715,13 @@ fn video_url(site: Option<&str>, key: &str) -> String {
 }
 
 /// Adapt the shared ISO 639-1 base language to TMDb's BCP 47 tag shape.
+struct TmdbSearchEndpoint<'a> {
+    endpoint: &'a str,
+    prefix: &'a str,
+    provider_media_type: ProviderMediaType,
+    year_param: &'a str,
+}
+
 fn tmdb_language_tag(language: &str) -> String {
     let base = mariner_types::normalize_language(language)
         .unwrap_or_else(|| language.trim().to_ascii_lowercase());
@@ -840,6 +847,54 @@ impl TmdbProvider {
             None
         } else {
             Some(format!("{TMDB_IMAGE_BASE}{p}"))
+        }
+    }
+
+    /// One TMDb search in one language, trying the server-side year filter
+    /// first and retrying without it when the filtered search is empty.
+    async fn search_in_language(
+        &self,
+        spec: &TmdbSearchEndpoint<'_>,
+        query: &str,
+        tag: &str,
+        year: Option<i64>,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        let mut effective_year = year;
+        loop {
+            let year_str = effective_year.map(|y| y.to_string());
+            let mut params: Vec<(&str, &str)> = vec![("query", query), ("language", tag)];
+            if let Some(year_str) = year_str.as_deref() {
+                params.push((spec.year_param, year_str));
+            }
+            let body: TmdbSearchResponse = self.get_json(spec.endpoint, &params).await?;
+            let results: Vec<ProviderSearchResult> = body
+                .results
+                .into_iter()
+                .map(|r| {
+                    let title = r.title.or(r.name).unwrap_or_default();
+                    let year = r
+                        .release_date
+                        .or(r.first_air_date)
+                        .as_ref()
+                        .and_then(|d| d.split('-').next())
+                        .and_then(|y| y.parse::<i64>().ok());
+                    ProviderSearchResult {
+                        provider_id: format!("{}{}", spec.prefix, r.id),
+                        title,
+                        year,
+                        media_type: spec.provider_media_type.clone(),
+                        poster_url: r.poster_path.map(|path| format!("{TMDB_THUMB_BASE}{path}")),
+                    }
+                })
+                .collect();
+            if results.is_empty() && effective_year.is_some() {
+                effective_year = None;
+                continue;
+            }
+            if results.is_empty() {
+                return Err(ProviderError::NotFound(query.to_string()));
+            }
+            return Ok(results);
         }
     }
 
@@ -1277,66 +1332,103 @@ impl MatchProvider for TmdbProvider {
         // ISO 639-1 base code to a BCP 47 tag. A parsed year is sent as TMDb's
         // dedicated year filter (not appended to the title query) so remakes
         // and date-less entries cannot outrank the right year.
-        let (endpoint, provider_media_type, prefix, year_param) = match media_type {
-            LibraryType::Movie => (
-                "search/movie",
-                ProviderMediaType::Movie,
-                PROVIDER_ID_MOVIE_PREFIX,
-                "year",
-            ),
-            LibraryType::Tv => (
-                "search/tv",
-                ProviderMediaType::Tv,
-                PROVIDER_ID_TV_PREFIX,
-                "first_air_date_year",
-            ),
+        let spec = match media_type {
+            LibraryType::Movie => TmdbSearchEndpoint {
+                endpoint: "search/movie",
+                prefix: PROVIDER_ID_MOVIE_PREFIX,
+                provider_media_type: ProviderMediaType::Movie,
+                year_param: "year",
+            },
+            LibraryType::Tv => TmdbSearchEndpoint {
+                endpoint: "search/tv",
+                prefix: PROVIDER_ID_TV_PREFIX,
+                provider_media_type: ProviderMediaType::Tv,
+                year_param: "first_air_date_year",
+            },
             other => {
                 return Err(ProviderError::ProviderFailure(format!(
                     "TMDb search does not support media type: {other:?}"
                 )));
             }
         };
-        let tag = tmdb_language_tag(language);
-        // Try the server-side year filter first; if it yields nothing, retry
-        // without it so the gateway's ±2 year tolerance can still match a
-        // release-year mismatch (e.g. festival vs theatrical year).
-        let mut effective_year = year;
-        loop {
-            let year_str = effective_year.map(|y| y.to_string());
-            let mut params: Vec<(&str, &str)> = vec![("query", query), ("language", tag.as_str())];
-            if let Some(year_str) = year_str.as_deref() {
-                params.push((year_param, year_str));
+        let requested_tag = tmdb_language_tag(language);
+        let requested_base = mariner_types::normalize_language(language)
+            .unwrap_or_else(|| language.to_ascii_lowercase());
+        let base_language = self.base_language();
+        let mut primary_not_found = None;
+        let primary = match self
+            .search_in_language(&spec, query, &requested_tag, year)
+            .await
+        {
+            Ok(results) => results,
+            Err(ProviderError::NotFound(message)) => {
+                primary_not_found = Some(message);
+                Vec::new()
             }
-            let body: TmdbSearchResponse = self.get_json(endpoint, &params).await?;
-            let results: Vec<ProviderSearchResult> = body
-                .results
-                .into_iter()
-                .map(|r| {
-                    let title = r.title.or(r.name).unwrap_or_default();
-                    let year = r
-                        .release_date
-                        .or(r.first_air_date)
-                        .as_ref()
-                        .and_then(|d| d.split('-').next())
-                        .and_then(|y| y.parse::<i64>().ok());
-                    ProviderSearchResult {
-                        provider_id: format!("{prefix}{}", r.id),
-                        title,
-                        year,
-                        media_type: provider_media_type.clone(),
-                        poster_url: r.poster_path.map(|path| format!("{TMDB_THUMB_BASE}{path}")),
-                    }
-                })
-                .collect();
-            if results.is_empty() && effective_year.is_some() {
-                effective_year = None;
-                continue;
+            Err(ProviderError::RateLimited(error)) => {
+                return Err(ProviderError::RateLimited(error));
             }
-            if results.is_empty() {
-                return Err(ProviderError::NotFound(query.to_string()));
+            Err(error) => return Err(error),
+        };
+
+        // A localized search can hide the English title of a foreign film (e.g.
+        // an Arabic library searching an Egyptian movie by its English title),
+        // leaving an untranslated obscure entry as the only exact-title match.
+        // Merge the provider-base-language search as well, and let the candidate
+        // title that matches the query drive selection so both entries compete
+        // and ambiguity is flagged for review instead of auto-picking a wrong id.
+        let secondary = if requested_base != base_language {
+            let base_tag = tmdb_language_tag(&base_language);
+            self.pacer.acquire().await;
+            match self.search_in_language(&spec, query, &base_tag, year).await {
+                Ok(results) => results,
+                Err(ProviderError::RateLimited(error)) => {
+                    return Err(ProviderError::RateLimited(error));
+                }
+                Err(_) => Vec::new(),
             }
-            return Ok(results);
+        } else {
+            Vec::new()
+        };
+
+        if primary.is_empty() && secondary.is_empty() {
+            return Err(ProviderError::NotFound(
+                primary_not_found.unwrap_or_else(|| query.to_string()),
+            ));
         }
+        let mut merged: Vec<(ProviderSearchResult, Vec<String>)> = Vec::new();
+        for result in primary.into_iter().chain(secondary) {
+            if let Some((existing, titles)) = merged
+                .iter_mut()
+                .find(|(existing, _)| existing.provider_id == result.provider_id)
+            {
+                if !result.title.trim().is_empty() && !titles.contains(&result.title) {
+                    titles.push(result.title);
+                }
+                if existing.poster_url.is_none() {
+                    existing.poster_url = result.poster_url;
+                }
+                if existing.year.is_none() {
+                    existing.year = result.year;
+                }
+            } else {
+                let title = result.title.clone();
+                merged.push((result, vec![title]));
+            }
+        }
+        let query_norm = crate::gateway::normalize_title(query);
+        Ok(merged
+            .into_iter()
+            .map(|(mut result, titles)| {
+                if let Some(title) = titles
+                    .iter()
+                    .find(|title| crate::gateway::normalize_title(title) == query_norm)
+                {
+                    result.title.clone_from(title);
+                }
+                result
+            })
+            .collect())
     }
 
     async fn fetch_alternate_titles(
@@ -3294,6 +3386,71 @@ mod tests {
             .await
             .expect("search");
         assert_eq!(results[0].year, Some(2021));
+    }
+
+    #[tokio::test]
+    async fn tmdb_localized_search_merges_english_base_titles_to_avoid_false_match() {
+        let (server, provider) = mock_setup().await;
+        // An Arabic-language search hides the English title of the Egyptian
+        // film (المصلحة -> "The Deal") while the obscure German short keeps its
+        // English title. The base-language merge exposes both "The Deal" titles
+        // so the gateway treats them as ambiguous instead of picking the short.
+        Mock::given(method("GET"))
+            .and(path("/3/search/movie"))
+            .and(query_param("query", "The Deal"))
+            .and(query_param("year", "2012"))
+            .and(query_param("language", "ar-SA"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [
+                    {
+                        "id": 1340741,
+                        "title": "The Deal",
+                        "release_date": "2012-09-15",
+                        "poster_path": null
+                    },
+                    {
+                        "id": 117416,
+                        "title": "المصلحة",
+                        "release_date": "2012-05-14",
+                        "poster_path": "/ar.jpg"
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/search/movie"))
+            .and(query_param("query", "The Deal"))
+            .and(query_param("year", "2012"))
+            .and(query_param("language", "en-US"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [
+                    {
+                        "id": 117416,
+                        "title": "The Deal",
+                        "release_date": "2012-05-14",
+                        "poster_path": "/en.jpg"
+                    },
+                    {
+                        "id": 1340741,
+                        "title": "The Deal",
+                        "release_date": "2012-09-15",
+                        "poster_path": null
+                    }
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let results = provider
+            .search_with_filters("The Deal", &LibraryType::Movie, "ar", Some(2012))
+            .await
+            .expect("search");
+        assert_eq!(results.len(), 2);
+        assert!(
+            results.iter().all(|r| r.title == "The Deal"),
+            "both candidates should expose the query-matching title: {results:?}"
+        );
     }
 
     #[tokio::test]
