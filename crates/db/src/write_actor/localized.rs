@@ -173,25 +173,27 @@ impl WriteActor {
             .execute(&mut self.conn)
             .await?;
 
-            if mariner_types::has_non_latin_script(&title) {
-                let romanized = mariner_types::normalize_name(&mariner_types::romanize(&title));
-                if !romanized.is_empty() && romanized != normalized {
-                    sqlx::query(
-                        "INSERT OR IGNORE INTO alternate_titles \
-                             (entity_type, entity_id, source, language, title, normalized_title, created_at, updated_at) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    )
-                    .bind(entity_type)
-                    .bind(entity_id)
-                    .bind(&translit_source)
-                    .bind(&language)
-                    .bind(&romanized)
-                    .bind(&romanized)
-                    .bind(now)
-                    .bind(now)
-                    .execute(&mut self.conn)
-                    .await?;
-                }
+            if mariner_types::has_non_latin_script(&title)
+                && let Some(romanized) = mariner_types::romanize_checked(&title)
+                    .map(|value| mariner_types::normalize_name(&value))
+                && !romanized.is_empty()
+                && romanized != normalized
+            {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO alternate_titles \
+                         (entity_type, entity_id, source, language, title, normalized_title, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                )
+                .bind(entity_type)
+                .bind(entity_id)
+                .bind(&translit_source)
+                .bind(&language)
+                .bind(&romanized)
+                .bind(&romanized)
+                .bind(now)
+                .bind(now)
+                .execute(&mut self.conn)
+                .await?;
             }
         }
         Ok(())

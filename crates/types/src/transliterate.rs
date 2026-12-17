@@ -3,20 +3,46 @@
 //! Greek, Hiragana/Katakana) plus Latin diacritics; unknown characters are
 //! dropped rather than guessed.
 
-/// Romanize a title to lowercase ASCII-ish text. Callers normalize the result
-/// with [`crate::normalize_name`] before comparing.
+/// Romanize a title to lowercase ASCII-ish text, dropping unknown characters.
+/// Callers normalize the result with [`crate::normalize_name`] before
+/// comparing. Matching/search keys should use [`romanize_checked`] so a lossy
+/// result from a mixed script is never mistaken for a complete key.
 pub fn romanize(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.to_lowercase().chars() {
         if ch.is_ascii_alphanumeric() {
             out.push(ch);
-        } else if ch.is_whitespace() || matches!(ch, '-' | '_' | '.' | ':' | '/' | '\'' | '"') {
+        } else if is_separator(ch) {
             out.push(' ');
         } else if let Some(mapped) = map_char(ch) {
             out.push_str(mapped);
         }
     }
     out
+}
+
+/// Romanize only when every alphabetic character in the input is covered by
+/// the mapper. Returns `None` for a mixed/unsupported script (for example
+/// `進撃の巨人`, whose kana would otherwise collapse to `no` after the kanji
+/// were dropped) so no lossy key is persisted or used for equality matching.
+pub fn romanize_checked(input: &str) -> Option<String> {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+        } else if is_separator(ch) {
+            out.push(' ');
+        } else if let Some(mapped) = map_char(ch) {
+            out.push_str(mapped);
+        } else if ch.is_alphabetic() {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+fn is_separator(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '-' | '_' | '.' | ':' | '/' | '\'' | '"')
 }
 
 /// Whether a string contains at least one character from a non-Latin script
@@ -288,6 +314,24 @@ mod tests {
         assert!(
             !has_non_latin_script("Bộ phim"),
             "Latin Extended Additional is not silently dropped as non-Latin"
+        );
+    }
+
+    #[test]
+    fn checked_romanization_rejects_partial_script_coverage() {
+        assert_eq!(romanize_checked("Москва").as_deref(), Some("moskva"));
+        assert_eq!(romanize_checked("サクラ").as_deref(), Some("sakura"));
+        assert_eq!(romanize_checked("Élite").as_deref(), Some("elite"));
+        assert_eq!(
+            romanize_checked("進撃の巨人"),
+            None,
+            "unmapped kanji must not leave a partial kana-only key"
+        );
+        assert_eq!(romanize_checked("Attack on Titan 進撃の巨人"), None);
+        assert_eq!(
+            romanize_checked("ספר"),
+            None,
+            "unsupported script fails safe"
         );
     }
 }

@@ -913,7 +913,7 @@ impl TmdbProvider {
         out: &mut Vec<ProviderTranslation>,
         base: TmdbBaseText<'_>,
     ) -> std::collections::HashMap<String, std::collections::HashMap<i64, String>> {
-        let base_language = self.base_language();
+        let base_language = base.language.to_owned();
         sanitize_translations(
             out,
             TmdbBaseText {
@@ -994,7 +994,7 @@ impl TmdbProvider {
         out: &mut Vec<ProviderTranslation>,
         base: TmdbBaseText<'_>,
     ) -> std::collections::HashMap<String, std::collections::HashMap<i64, String>> {
-        let base_language = self.base_language();
+        let base_language = base.language.to_owned();
         sanitize_translations(
             out,
             TmdbBaseText {
@@ -1290,191 +1290,14 @@ impl TmdbProvider {
         }
         ids_by_person
     }
-}
-
-#[async_trait]
-impl MatchProvider for TmdbProvider {
-    fn name(&self) -> &'static str {
-        "tmdb"
-    }
-
-    fn rate_limit(&self) -> Option<RateLimit> {
-        Some(Self::rate_limit_config())
-    }
-
-    async fn search(
-        &self,
-        query: &str,
-        media_type: &LibraryType,
-    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
-        self.search_with_filters(query, media_type, "en", None)
-            .await
-    }
-
-    async fn search_with_language(
-        &self,
-        query: &str,
-        media_type: &LibraryType,
-        language: &str,
-    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
-        self.search_with_filters(query, media_type, language, None)
-            .await
-    }
-
-    async fn search_with_filters(
-        &self,
-        query: &str,
-        media_type: &LibraryType,
-        language: &str,
-        year: Option<i64>,
-    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
-        // TMDb accepts a language query parameter on search; adapt the shared
-        // ISO 639-1 base code to a BCP 47 tag. A parsed year is sent as TMDb's
-        // dedicated year filter (not appended to the title query) so remakes
-        // and date-less entries cannot outrank the right year.
-        let spec = match media_type {
-            LibraryType::Movie => TmdbSearchEndpoint {
-                endpoint: "search/movie",
-                prefix: PROVIDER_ID_MOVIE_PREFIX,
-                provider_media_type: ProviderMediaType::Movie,
-                year_param: "year",
-            },
-            LibraryType::Tv => TmdbSearchEndpoint {
-                endpoint: "search/tv",
-                prefix: PROVIDER_ID_TV_PREFIX,
-                provider_media_type: ProviderMediaType::Tv,
-                year_param: "first_air_date_year",
-            },
-            other => {
-                return Err(ProviderError::ProviderFailure(format!(
-                    "TMDb search does not support media type: {other:?}"
-                )));
-            }
-        };
-        let requested_tag = tmdb_language_tag(language);
-        let requested_base = mariner_types::normalize_language(language)
-            .unwrap_or_else(|| language.to_ascii_lowercase());
-        let base_language = self.base_language();
-        let mut primary_not_found = None;
-        let primary = match self
-            .search_in_language(&spec, query, &requested_tag, year)
-            .await
-        {
-            Ok(results) => results,
-            Err(ProviderError::NotFound(message)) => {
-                primary_not_found = Some(message);
-                Vec::new()
-            }
-            Err(ProviderError::RateLimited(error)) => {
-                return Err(ProviderError::RateLimited(error));
-            }
-            Err(error) => return Err(error),
-        };
-
-        // A localized search can hide the English title of a foreign film (e.g.
-        // an Arabic library searching an Egyptian movie by its English title),
-        // leaving an untranslated obscure entry as the only exact-title match.
-        // Merge the provider-base-language search as well, and let the candidate
-        // title that matches the query drive selection so both entries compete
-        // and ambiguity is flagged for review instead of auto-picking a wrong id.
-        let secondary = if requested_base != base_language {
-            let base_tag = tmdb_language_tag(&base_language);
-            self.pacer.acquire().await;
-            match self.search_in_language(&spec, query, &base_tag, year).await {
-                Ok(results) => results,
-                Err(ProviderError::RateLimited(error)) => {
-                    return Err(ProviderError::RateLimited(error));
-                }
-                Err(_) => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
-
-        if primary.is_empty() && secondary.is_empty() {
-            return Err(ProviderError::NotFound(
-                primary_not_found.unwrap_or_else(|| query.to_string()),
-            ));
-        }
-        let mut merged: Vec<(ProviderSearchResult, Vec<String>)> = Vec::new();
-        for result in primary.into_iter().chain(secondary) {
-            if let Some((existing, titles)) = merged
-                .iter_mut()
-                .find(|(existing, _)| existing.provider_id == result.provider_id)
-            {
-                if !result.title.trim().is_empty() && !titles.contains(&result.title) {
-                    titles.push(result.title);
-                }
-                if existing.poster_url.is_none() {
-                    existing.poster_url = result.poster_url;
-                }
-                if existing.year.is_none() {
-                    existing.year = result.year;
-                }
-            } else {
-                let title = result.title.clone();
-                merged.push((result, vec![title]));
-            }
-        }
-        let query_norm = crate::gateway::normalize_title(query);
-        Ok(merged
-            .into_iter()
-            .map(|(mut result, titles)| {
-                if let Some(title) = titles
-                    .iter()
-                    .find(|title| crate::gateway::normalize_title(title) == query_norm)
-                {
-                    result.title.clone_from(title);
-                }
-                result
-            })
-            .collect())
-    }
-
-    async fn fetch_alternate_titles(
+    /// Fetch details with a specific request language tag. The detail request,
+    /// base-language translation set, and per-language fallback fan-out all use
+    /// this language context.
+    async fn fetch_details_for_language(
         &self,
         provider_id: &str,
-        _library_type: &LibraryType,
-        _language: &str,
-    ) -> Result<Vec<ProviderAlternateTitle>, ProviderError> {
-        let (tmdb_id, endpoint) =
-            if let Some(id) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
-                (id, "movie")
-            } else if let Some(id) = provider_id.strip_prefix(PROVIDER_ID_TV_PREFIX) {
-                (id, "tv")
-            } else {
-                return Ok(Vec::new());
-            };
-        let path = format!("{endpoint}/{tmdb_id}/alternative_titles");
-        let mut out = match self.get_json::<TmdbAlternativeTitles>(&path, &[]).await {
-            Ok(response) => alternate_titles_from_tmdb(Some(&response)),
-            Err(ProviderError::NotFound(_)) => Vec::new(),
-            Err(error) => return Err(error),
-        };
-        // Localized translation titles are also valid alternate titles for
-        // matching (some TMDb titles only carry the English name in translations).
-        let translations_path = format!("{endpoint}/{tmdb_id}/translations");
-        match self
-            .get_json::<TmdbTranslationsResponse>(&translations_path, &[])
-            .await
-        {
-            Ok(response) => {
-                for t in translations_from_tmdb(Some(&response)) {
-                    if t.field == "title" && !t.value.trim().is_empty() {
-                        out.push(ProviderAlternateTitle {
-                            language: Some(t.language),
-                            title: t.value,
-                        });
-                    }
-                }
-            }
-            Err(ProviderError::NotFound(_)) => {}
-            Err(error) => return Err(error),
-        }
-        Ok(out)
-    }
-
-    async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        request_language: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
         let (tmdb_id, media_type) =
             if let Some(id_str) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
                 (id_str, ProviderMediaType::Movie)
@@ -1484,6 +1307,9 @@ impl MatchProvider for TmdbProvider {
                 return Err(ProviderError::NotFound(provider_id.to_string()));
             };
 
+        let base_language =
+            mariner_types::normalize_language(request_language).unwrap_or_else(|| "en".to_owned());
+
         match media_type {
             ProviderMediaType::Movie => {
                 // The rating call only needs the TMDb id, so it runs alongside
@@ -1491,7 +1317,7 @@ impl MatchProvider for TmdbProvider {
                 // crew in the details response at no extra cost.
                 let details_path = format!("movie/{tmdb_id}");
                 let rating_path = format!("movie/{tmdb_id}/release_dates");
-                let lang = self.language.as_str();
+                let lang = request_language;
                 let movie_params = &[
                     ("language", lang),
                     (
@@ -1622,7 +1448,7 @@ impl MatchProvider for TmdbProvider {
                             tmdb_id,
                             &mut translations,
                             TmdbBaseText {
-                                language: &self.base_language(),
+                                language: &base_language,
                                 title: detail.title.as_deref(),
                                 overview: detail.overview.as_deref(),
                                 tagline: detail.tagline.as_deref(),
@@ -1671,7 +1497,7 @@ impl MatchProvider for TmdbProvider {
                     alternate_titles: alternate_titles_from_tmdb(
                         detail.alternative_titles.as_ref(),
                     ),
-                    title_language: mariner_types::normalize_language(&self.language),
+                    title_language: Some(base_language.clone()),
                     original_title: detail.original_title,
                     ..Default::default()
                 })
@@ -1682,7 +1508,7 @@ impl MatchProvider for TmdbProvider {
                 // response, so they cost no extra request.
                 let details_path = format!("tv/{tmdb_id}");
                 let rating_path = format!("tv/{tmdb_id}/content_ratings");
-                let lang = self.language.as_str();
+                let lang = request_language;
                 let tv_params = &[
                     ("language", lang),
                     (
@@ -1800,7 +1626,6 @@ impl MatchProvider for TmdbProvider {
                                                 t
                                             })
                                             .collect();
-                                    let base_language = self.base_language();
                                     sanitize_translations(
                                         &mut provider_season.translations,
                                         TmdbBaseText {
@@ -2069,7 +1894,7 @@ impl MatchProvider for TmdbProvider {
                             tmdb_id,
                             &mut translations,
                             TmdbBaseText {
-                                language: &self.base_language(),
+                                language: &base_language,
                                 title: detail.name.as_deref(),
                                 overview: detail.overview.as_deref(),
                                 tagline: detail.tagline.as_deref(),
@@ -2120,7 +1945,7 @@ impl MatchProvider for TmdbProvider {
                     alternate_titles: alternate_titles_from_tmdb(
                         detail.alternative_titles.as_ref(),
                     ),
-                    title_language: mariner_types::normalize_language(&self.language),
+                    title_language: Some(base_language.clone()),
                     original_title: detail.original_name,
                     ..Default::default()
                 })
@@ -2131,6 +1956,205 @@ impl MatchProvider for TmdbProvider {
                 "unsupported media type for TMDb details".into(),
             )),
         }
+    }
+}
+
+#[async_trait]
+impl MatchProvider for TmdbProvider {
+    fn name(&self) -> &'static str {
+        "tmdb"
+    }
+
+    fn rate_limit(&self) -> Option<RateLimit> {
+        Some(Self::rate_limit_config())
+    }
+
+    async fn search(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        self.search_with_filters(query, media_type, "en", None)
+            .await
+    }
+
+    async fn search_with_language(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+        language: &str,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        self.search_with_filters(query, media_type, language, None)
+            .await
+    }
+
+    async fn search_with_filters(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+        language: &str,
+        year: Option<i64>,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        // TMDb accepts a language query parameter on search; adapt the shared
+        // ISO 639-1 base code to a BCP 47 tag. A parsed year is sent as TMDb's
+        // dedicated year filter (not appended to the title query) so remakes
+        // and date-less entries cannot outrank the right year.
+        let spec = match media_type {
+            LibraryType::Movie => TmdbSearchEndpoint {
+                endpoint: "search/movie",
+                prefix: PROVIDER_ID_MOVIE_PREFIX,
+                provider_media_type: ProviderMediaType::Movie,
+                year_param: "year",
+            },
+            LibraryType::Tv => TmdbSearchEndpoint {
+                endpoint: "search/tv",
+                prefix: PROVIDER_ID_TV_PREFIX,
+                provider_media_type: ProviderMediaType::Tv,
+                year_param: "first_air_date_year",
+            },
+            other => {
+                return Err(ProviderError::ProviderFailure(format!(
+                    "TMDb search does not support media type: {other:?}"
+                )));
+            }
+        };
+        let requested_tag = tmdb_language_tag(language);
+        let requested_base = mariner_types::normalize_language(language)
+            .unwrap_or_else(|| language.to_ascii_lowercase());
+        let base_language = self.base_language();
+        let mut primary_not_found = None;
+        let primary = match self
+            .search_in_language(&spec, query, &requested_tag, year)
+            .await
+        {
+            Ok(results) => results,
+            Err(ProviderError::NotFound(message)) => {
+                primary_not_found = Some(message);
+                Vec::new()
+            }
+            Err(ProviderError::RateLimited(error)) => {
+                return Err(ProviderError::RateLimited(error));
+            }
+            Err(error) => return Err(error),
+        };
+
+        // A localized search can hide the English title of a foreign film (e.g.
+        // an Arabic library searching an Egyptian movie by its English title),
+        // leaving an untranslated obscure entry as the only exact-title match.
+        // Merge the provider-base-language search as well, and let the candidate
+        // title that matches the query drive selection so both entries compete
+        // and ambiguity is flagged for review instead of auto-picking a wrong id.
+        let secondary = if requested_base != base_language {
+            let base_tag = tmdb_language_tag(&base_language);
+            self.pacer.acquire().await;
+            match self.search_in_language(&spec, query, &base_tag, year).await {
+                Ok(results) => results,
+                Err(ProviderError::RateLimited(error)) => {
+                    return Err(ProviderError::RateLimited(error));
+                }
+                Err(_) => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+
+        if primary.is_empty() && secondary.is_empty() {
+            return Err(ProviderError::NotFound(
+                primary_not_found.unwrap_or_else(|| query.to_string()),
+            ));
+        }
+        let mut merged: Vec<(ProviderSearchResult, Vec<String>)> = Vec::new();
+        for result in primary.into_iter().chain(secondary) {
+            if let Some((existing, titles)) = merged
+                .iter_mut()
+                .find(|(existing, _)| existing.provider_id == result.provider_id)
+            {
+                if !result.title.trim().is_empty() && !titles.contains(&result.title) {
+                    titles.push(result.title);
+                }
+                if existing.poster_url.is_none() {
+                    existing.poster_url = result.poster_url;
+                }
+                if existing.year.is_none() {
+                    existing.year = result.year;
+                }
+            } else {
+                let title = result.title.clone();
+                merged.push((result, vec![title]));
+            }
+        }
+        let query_norm = crate::gateway::normalize_title(query);
+        Ok(merged
+            .into_iter()
+            .map(|(mut result, titles)| {
+                if let Some(title) = titles
+                    .iter()
+                    .find(|title| crate::gateway::normalize_title(title) == query_norm)
+                {
+                    result.title.clone_from(title);
+                }
+                result
+            })
+            .collect())
+    }
+
+    async fn fetch_alternate_titles(
+        &self,
+        provider_id: &str,
+        _library_type: &LibraryType,
+        _language: &str,
+    ) -> Result<Vec<ProviderAlternateTitle>, ProviderError> {
+        let (tmdb_id, endpoint) =
+            if let Some(id) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
+                (id, "movie")
+            } else if let Some(id) = provider_id.strip_prefix(PROVIDER_ID_TV_PREFIX) {
+                (id, "tv")
+            } else {
+                return Ok(Vec::new());
+            };
+        let path = format!("{endpoint}/{tmdb_id}/alternative_titles");
+        let mut out = match self.get_json::<TmdbAlternativeTitles>(&path, &[]).await {
+            Ok(response) => alternate_titles_from_tmdb(Some(&response)),
+            Err(ProviderError::NotFound(_)) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        // Localized translation titles are also valid alternate titles for
+        // matching (some TMDb titles only carry the English name in translations).
+        let translations_path = format!("{endpoint}/{tmdb_id}/translations");
+        match self
+            .get_json::<TmdbTranslationsResponse>(&translations_path, &[])
+            .await
+        {
+            Ok(response) => {
+                for t in translations_from_tmdb(Some(&response)) {
+                    if t.field == "title" && !t.value.trim().is_empty() {
+                        out.push(ProviderAlternateTitle {
+                            language: Some(t.language),
+                            title: t.value,
+                        });
+                    }
+                }
+            }
+            Err(ProviderError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+        Ok(out)
+    }
+
+    async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        self.fetch_details_for_language(provider_id, &self.language)
+            .await
+    }
+
+    async fn fetch_details_with_language(
+        &self,
+        provider_id: &str,
+        language: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
+        let tag = mariner_types::normalize_language(language)
+            .map(|base| tmdb_language_tag(&base))
+            .unwrap_or_else(|| self.language.clone());
+        self.fetch_details_for_language(provider_id, &tag).await
     }
 
     fn canonical_provider_id(&self, id: &str, library_type: &LibraryType) -> String {
@@ -2783,6 +2807,34 @@ mod tests {
             Some("https://www.youtube.com/watch?v=YoHD9XEInc0")
         );
         assert_eq!(meta.trailers[0].kind.as_deref(), Some("Trailer"));
+    }
+
+    #[tokio::test]
+    async fn tmdb_fetch_details_with_language_uses_per_call_language() {
+        let (server, provider) = mock_setup().await;
+        Mock::given(method("GET"))
+            .and(path("/3/movie/27205"))
+            .and(query_param("language", "ar-SA"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "title": "فيلم عربي",
+                "release_date": "2010-01-01"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/movie/27205/release_dates"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": []
+            })))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details_with_language("tmdb-movie-27205", "ar")
+            .await
+            .expect("fetch details with language");
+        assert_eq!(meta.title, "فيلم عربي");
+        assert_eq!(meta.title_language.as_deref(), Some("ar"));
     }
 
     #[tokio::test]

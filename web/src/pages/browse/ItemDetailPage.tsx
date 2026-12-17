@@ -231,7 +231,7 @@ export function ItemDetailPage() {
                 non-admins. Episodes carry stills/overrides too, not just movies. */}
             {isAdmin && (
               <>
-                {library?.type === "movie" && (
+                {!isEpisode && library?.type === "movie" && (
                   <>
                     <Button
                       variant="outline"

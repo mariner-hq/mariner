@@ -1,4 +1,6 @@
-//! TV-only fallback. Endpoints, response examples and limits: https://www.tvmaze.com/api
+//! TV-only fallback. Endpoints used: `/search/shows?q=`, `/shows/{id}`,
+//! `/shows/{id}/{seasons,episodes,cast,images}`, and `/shows/{id}/akas`;
+//! response examples and limits: <https://www.tvmaze.com/api>.
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 

@@ -44,7 +44,7 @@ pub use probe::{
 };
 pub use theme::*;
 pub use theme_contract::{ThemeContract, ThemeLimits, contract, default_theme_id};
-pub use transliterate::{has_non_latin_script, romanize};
+pub use transliterate::{has_non_latin_script, romanize, romanize_checked};
 
 /// Errors raised while parsing or validating shared data types.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

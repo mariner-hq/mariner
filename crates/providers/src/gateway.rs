@@ -505,7 +505,10 @@ impl Gateway {
                             if !mp.self_paced() {
                                 self.pace(mp.name()).await;
                             }
-                            match mp.fetch_details(&selection.provider_id).await {
+                            match mp
+                                .fetch_details_with_language(&selection.provider_id, language)
+                                .await
+                            {
                                 Ok(mut meta) => {
                                     meta.needs_review |= selection.needs_review;
                                     return Ok(Some(meta));
@@ -551,13 +554,13 @@ impl Gateway {
         if !ambiguous.is_empty() {
             match consensus_match(&ambiguous, true) {
                 ConsensusOutcome::Match(contributors) => {
-                    let meta = self.fetch_consensus_details(contributors).await?;
+                    let meta = self.fetch_consensus_details(contributors, language).await?;
                     return Ok(Some(meta));
                 }
                 ConsensusOutcome::Multiple | ConsensusOutcome::None => {
                     match consensus_match(&ambiguous, false) {
                         ConsensusOutcome::Match(contributors) => {
-                            let meta = self.fetch_consensus_details(contributors).await?;
+                            let meta = self.fetch_consensus_details(contributors, language).await?;
                             return Ok(Some(meta));
                         }
                         ConsensusOutcome::Multiple | ConsensusOutcome::None => {
@@ -578,6 +581,7 @@ impl Gateway {
     async fn fetch_consensus_details(
         &self,
         contributors: Vec<(Arc<dyn MatchProvider>, String)>,
+        language: &str,
     ) -> Result<ProviderMetadata, GatewayError> {
         let mut last_err: Option<GatewayError> = None;
         for (provider, provider_id) in contributors {
@@ -587,7 +591,10 @@ impl Gateway {
             if !provider.self_paced() {
                 self.pace(provider.name()).await;
             }
-            match provider.fetch_details(&provider_id).await {
+            match provider
+                .fetch_details_with_language(&provider_id, language)
+                .await
+            {
                 Ok(meta) => return Ok(meta),
                 Err(ProviderError::RateLimited(_)) => {
                     self.cool_down(provider.name());
@@ -763,7 +770,7 @@ fn romanized_key(title: &str) -> Option<String> {
     if !mariner_types::has_non_latin_script(title) {
         return None;
     }
-    let romanized = mariner_types::normalize_name(&mariner_types::romanize(title));
+    let romanized = mariner_types::normalize_name(&mariner_types::romanize_checked(title)?);
     (!romanized.is_empty()).then_some(romanized)
 }
 
@@ -2377,6 +2384,69 @@ mod tests {
             .await
             .expect("exact romanization must match");
         assert_eq!(meta.title, "شيء آخر");
+    }
+
+    struct LanguageRecordingProvider {
+        fetched_languages: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl MatchProvider for LanguageRecordingProvider {
+        fn name(&self) -> &'static str {
+            "language_recording"
+        }
+        async fn search(
+            &self,
+            _q: &str,
+            _lt: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            Ok(vec![result("lang-1", "Example Title", Some(2020))])
+        }
+        async fn fetch_details(&self, _id: &str) -> Result<ProviderMetadata, ProviderError> {
+            Err(ProviderError::ProviderFailure(
+                "plain fetch_details must not be used when a language is resolved".into(),
+            ))
+        }
+        async fn fetch_details_with_language(
+            &self,
+            id: &str,
+            language: &str,
+        ) -> Result<ProviderMetadata, ProviderError> {
+            self.fetched_languages
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(language.to_owned());
+            Ok(ProviderMetadata {
+                provider_id: id.to_owned(),
+                title: "Example Title".into(),
+                provider: self.name().into(),
+                ..Default::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn gateway_forwards_resolved_language_to_detail_fetch() {
+        let fetched_languages = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let provider = Arc::new(LanguageRecordingProvider {
+            fetched_languages: Arc::clone(&fetched_languages),
+        });
+        let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![provider]);
+        gateway
+            .resolve_with_language(
+                &parsed("Example Title", Some(2020)),
+                &LibraryType::Movie,
+                "ar",
+            )
+            .await
+            .expect("match");
+        assert_eq!(
+            fetched_languages
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_slice(),
+            ["ar"]
+        );
     }
 
     struct RateLimitedAlternateProvider {

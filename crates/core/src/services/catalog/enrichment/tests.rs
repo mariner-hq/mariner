@@ -2675,6 +2675,85 @@ async fn enrich_show_populates_show_metadata() {
 }
 
 #[tokio::test]
+async fn manual_apply_forwards_library_language_to_detail_fetch() {
+    struct LanguageProbeProvider;
+
+    #[async_trait::async_trait]
+    impl MatchProvider for LanguageProbeProvider {
+        fn name(&self) -> &'static str {
+            "langprobe"
+        }
+        async fn search(
+            &self,
+            query: &str,
+            _media_type: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            Err(ProviderError::NotFound(query.to_owned()))
+        }
+        async fn fetch_details(
+            &self,
+            _provider_id: &str,
+        ) -> Result<ProviderMetadata, ProviderError> {
+            Err(ProviderError::ProviderFailure(
+                "plain fetch_details must not be used for language-aware apply".into(),
+            ))
+        }
+        async fn fetch_details_with_language(
+            &self,
+            provider_id: &str,
+            language: &str,
+        ) -> Result<ProviderMetadata, ProviderError> {
+            Ok(ProviderMetadata {
+                provider_id: provider_id.to_owned(),
+                title: format!("Localized {language}"),
+                year: Some(2020),
+                media_type: ProviderMediaType::Movie,
+                provider: "langprobe".into(),
+                ..Default::default()
+            })
+        }
+    }
+
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let handle = db.handle.clone();
+    let dir = TempDir::new().expect("temp dir");
+    let (lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Language Probe (2020).mkv",
+    )
+    .await;
+    use crate::write_actor::{SqlValue, TableName, WritePriority};
+    handle
+        .update(
+            WritePriority::Low,
+            TableName::Libraries,
+            vec!["language"],
+            vec![SqlValue::text("ar")],
+            vec!["id"],
+            vec![SqlValue::text(lib.id.to_string())],
+        )
+        .await
+        .expect("set library language");
+    let gateway = Gateway::new()
+        .with_match_providers(LibraryType::Movie, vec![Arc::new(LanguageProbeProvider)]);
+    let service =
+        EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+            .await;
+    service
+        .apply_provider_metadata(item.id.clone(), "langprobe", "probe-1")
+        .await
+        .expect("manual apply");
+    let row = models::media_metadata::find_optional_by_media_item_id(&pool, item.id.clone())
+        .await
+        .expect("metadata")
+        .expect("row");
+    assert_eq!(row.title, "Localized ar");
+}
+
+#[tokio::test]
 async fn manual_apply_replaces_a_verified_movie_match() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
@@ -5221,6 +5300,23 @@ async fn original_title_outside_supported_languages_is_kept_with_its_own_languag
     assert!(
         alts.iter()
             .any(|a| a.title == "進撃の巨人" && a.language == "ja")
+    );
+    let normalized_titles = mariner_db::models::alternate_title::find_normalized_for_entity(
+        &db.pool,
+        "movie",
+        &item.id.to_string(),
+    )
+    .await
+    .expect("normalized aliases");
+    assert!(
+        !normalized_titles.iter().any(|title| title == "no"),
+        "a mixed-script title must not persist a lossy kana-only romanization: {normalized_titles:?}"
+    );
+    assert!(
+        !normalized_titles
+            .iter()
+            .any(|title| title == "attack on titan 進撃の巨人"),
+        "the full original title is kept as its own alias only"
     );
 }
 

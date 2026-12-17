@@ -7,6 +7,13 @@
 //!
 //! Content ratings only appear on the **extended** movie/series records, so
 //! details fetches use `/movies/{id}/extended` and `/series/{id}/extended`.
+//! Endpoints used: `/search`, `/series/{id}/extended` (`meta=episodes`,
+//! `meta=translations`), `/series/{id}/episodes/default/{lang}`,
+//! `/seasons/{id}/extended`, `/seasons/{id}/translations/{lang}`,
+//! `/episodes/{id}/extended`, `/episodes/{id}/translations/{lang}`,
+//! `/movies/{id}/extended`, `/movies/{id}/translations/{lang}`,
+//! `/people/{id}/extended`, `/people/{id}/translations/{lang}`,
+//! `/series|movies/{id}/artworks`, `/artwork/types`.
 //! Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
 
 use async_trait::async_trait;

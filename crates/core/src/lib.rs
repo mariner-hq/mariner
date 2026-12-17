@@ -130,7 +130,7 @@ pub use mariner_types::{
 };
 pub use mariner_types::{
     SUPPORTED_METADATA_LANGUAGES, country_supported_language, is_supported_metadata_language,
-    normalize_language, normalize_name, romanize,
+    normalize_language, normalize_name, romanize, romanize_checked,
 };
 pub use parental::ContentRestriction;
 pub use profile::{ProfileError, ProfileKind};

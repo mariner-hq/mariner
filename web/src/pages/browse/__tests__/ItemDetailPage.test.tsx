@@ -199,7 +199,11 @@ describe("ItemDetailPage", () => {
 
     renderItemDetailPage();
 
-    await screen.findByText("An Episode");
+    // The fix button is movie-only. Wait for a library-dependent action first
+    // so this proves the guard, not merely that the library query is pending.
+    expect(
+      await screen.findByRole("button", { name: strings.subtitles.heading }),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: strings.admin.healthReal.fixMetadata }),
     ).not.toBeInTheDocument();

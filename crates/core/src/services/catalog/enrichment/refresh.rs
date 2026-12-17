@@ -186,13 +186,28 @@ impl EnrichmentService {
             RefreshEntityType::Movie => LibraryType::Movie,
             RefreshEntityType::Show => LibraryType::Tv,
         };
+        let library_id = match LibraryId::parse_str(&target.library_id) {
+            Ok(id) => id,
+            Err(error) => {
+                self.record_refresh_failure(entity_type, target, &error.to_string(), now)
+                    .await?;
+                counts.failed += 1;
+                return Ok(());
+            }
+        };
+        let language = self.resolved_library_language(&library_id).await;
         let timeout = match entity_type {
             RefreshEntityType::Movie => self.per_item_timeout(),
             RefreshEntityType::Show => self.per_item_timeout().saturating_mul(4),
         };
         let fetched = tokio::time::timeout(
             timeout,
-            gateway.fetch_provider_details(&target.provider, &target.provider_key, &library_type),
+            gateway.fetch_provider_details_with_language(
+                &target.provider,
+                &target.provider_key,
+                &library_type,
+                &language,
+            ),
         )
         .await;
         let metadata = match fetched {
@@ -222,16 +237,6 @@ impl EnrichmentService {
                 return Ok(());
             }
             Ok(Ok(metadata)) => metadata,
-        };
-
-        let library_id = match LibraryId::parse_str(&target.library_id) {
-            Ok(id) => id,
-            Err(error) => {
-                self.record_refresh_failure(entity_type, target, &error.to_string(), now)
-                    .await?;
-                counts.failed += 1;
-                return Ok(());
-            }
         };
 
         let wrote = match entity_type {
