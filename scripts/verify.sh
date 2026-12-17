@@ -20,7 +20,7 @@
 # Gate names: rust-check, rust-fmt, rust-clippy, rust-test, rust-nextest,
 #             sqlx-offline, migration-schema, guards, crate-graph,
 #             web-typecheck, web-lint, web-audit, web-test, web-build, openapi-drift,
-#             otel-feature-matrix
+#             openapi-breaking, otel-feature-matrix
 set -euo pipefail
 
 . "$(dirname "$0")/verify/lib.sh"
@@ -55,7 +55,7 @@ if ! git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1; then
 fi
 
 ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test rust-nextest sqlx-offline migration-schema crate-graph \
-           deny audit openapi-drift rust-coverage otel-feature-matrix \
+           deny audit openapi-drift openapi-breaking rust-coverage otel-feature-matrix \
            web-typecheck web-lint web-audit web-test web-build web-coverage)
 
 # The plain Rust test gate: nextest when it is installed (fast, one process per
@@ -129,7 +129,10 @@ else
   fi
   if [ "$FULL" = "1" ]; then add_gate rust-coverage; fi
   if [ "$FULL" = "1" ] && [ "$HAS_RUST" = "1" ]; then add_gate otel-feature-matrix; fi
-  if [ "$HAS_BRIDGE" = "1" ]; then add_gate openapi-drift; fi
+  if [ "$HAS_BRIDGE" = "1" ]; then
+    add_gate openapi-drift
+    add_gate openapi-breaking
+  fi
   if [ "$HAS_WEB" = "1" ] || [ "$HAS_WEB_LITE" = "1" ]; then
     add_gate web-typecheck
     add_gate web-lint

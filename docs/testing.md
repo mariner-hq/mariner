@@ -21,6 +21,7 @@ it replaces a test, and none of it changes production code.
 | `cargo test` fallback | `scripts/verify/rust-test.sh` | when nextest is absent |, | yes, when selected |
 | Miri (UB in pure-Rust crates) | `.github/workflows/miri.yml` | **no** | Mondays 04:17 UTC | **no** (non-gating) |
 | Criterion micro-benchmarks | `.github/workflows/benchmarks.yml`, `crates/mariner-bench/benches/` | **no** | Mondays 03:43 UTC | **no** (report-only) |
+| OpenAPI breaking-change diff | `scripts/verify/openapi-breaking.sh` (CI job `openapi-breaking`) | PRs only |, | **yes** unless PR has `api-breaking-change` label |
 
 The Rust test gate is **build once, shard, merge**: `rust-coverage-build`
 produces one instrumented nextest archive, six `rust-test-shard` jobs execute

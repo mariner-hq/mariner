@@ -20,15 +20,19 @@ runnable script so local and CI runs cannot drift.
 - Each gate lives in `scripts/verify/<gate>.sh` and can be run alone:
   `rust-check`, `rust-fmt`, `rust-clippy`, `rust-test`, `rust-nextest`,
   `guards`, `crate-graph`, `web-typecheck`, `web-lint`, `web-test`,
-  `web-build`, `openapi-drift`, `rust-coverage`, `web-coverage`.
+  `web-build`, `openapi-drift`, `openapi-breaking`, `rust-coverage`,
+  `web-coverage`.
 - The plain Rust test gate uses `cargo-nextest` when it is installed and falls
   back to `rust-test` (`cargo test --workspace`) when it is not; the two cover
   the same tests (nextest runs doc-tests separately). `--all` and CI run the
   coverage gate, which selects the same runner internally, so the suite is
   never executed twice.
 - Rust-only changes run the Rust gates. Web-only changes run the web gates.
-  API/OpenAPI changes run the Rust gates, `openapi-drift`, and web
-  typecheck+lint.
+  API/OpenAPI changes run the Rust gates, `openapi-drift`, `openapi-breaking`,
+  and web typecheck+lint.
+- `openapi-breaking` compares the base ref's spec with the current spec on
+  pull requests and fails on `oasdiff` ERR or WARN changes; the sole override
+  is the `api-breaking-change` PR label.
 - `--all` runs every gate; `--only=` / `--skip=` select gates; `--serial`
   disables the default parallel scheduling. In `--all` (and CI), the coverage
   gates replace the plain test gates: the coverage command runs the same suite

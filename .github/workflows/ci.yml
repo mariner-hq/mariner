@@ -502,6 +502,44 @@ jobs:
       - name: Regenerate + diff
         run: bash scripts/verify/openapi-drift.sh
 
+  openapi-breaking:
+    name: API — no breaking changes vs base
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The merge base and the base branch's spec must be in history.
+          fetch-depth: 0
+      - name: Install oasdiff (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          VERSION="1.46.0"
+          TARBALL="oasdiff_${VERSION}_linux_amd64.tar.gz"
+          URL="https://github.com/oasdiff/oasdiff/releases/download/v${VERSION}"
+          curl -sSfL -o "${TARBALL}" "${URL}/${TARBALL}"
+          echo "f426537c8798109d096d2b72e63b02bfcc1de03f3b732c215032b872f76b39c9  ${TARBALL}" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf "${TARBALL}" -C "${RUNNER_TEMP}/bin" oasdiff
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+      - name: Check OpenAPI breaking changes
+        env:
+          ALLOW_BREAKING: ${{ contains(github.event.pull_request.labels.*.name, 'api-breaking-change') }}
+        run: |
+          set +e
+          bash scripts/verify/openapi-breaking.sh --base="${{ github.event.pull_request.base.sha }}"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "${ALLOW_BREAKING}" = "true" ]; then
+            echo "::warning::OpenAPI breaking change approved by the api-breaking-change PR label."
+            exit 0
+          fi
+          echo "::error::Breaking OpenAPI change vs base; use a new version prefix or apply the api-breaking-change label." >&2
+          exit "$status"
+
   # The publish workflow scans the final image with Trivy, but only after the
   # full build-and-push — so a newly published base-image CVE surfaced as a
   # ~20-minute failed release instead of a PR check. `runtime-deps` is the
