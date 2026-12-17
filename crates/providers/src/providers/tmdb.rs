@@ -142,6 +142,8 @@ struct TmdbTvDetail {
     backdrop_path: Option<String>,
     #[serde(default)]
     overview: Option<String>,
+    #[serde(default)]
+    tagline: Option<String>,
     /// Array of episode runtimes in minutes — use the first if present.
     #[serde(default)]
     episode_run_time: Vec<i32>,
@@ -472,6 +474,65 @@ fn translations_from_tmdb(response: Option<&TmdbTranslationsResponse>) -> Vec<Pr
     out
 }
 
+/// Base-language detail fields used to complete missing translations.
+#[derive(Clone, Copy)]
+struct TmdbBaseText<'a> {
+    title: Option<&'a str>,
+    overview: Option<&'a str>,
+    tagline: Option<&'a str>,
+    original_title: Option<&'a str>,
+    original_language: Option<&'a str>,
+}
+
+fn add_missing_translation(
+    out: &mut Vec<ProviderTranslation>,
+    language: &str,
+    field: &str,
+    value: Option<&str>,
+) {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return;
+    };
+    if !out
+        .iter()
+        .any(|t| t.language == language && t.field == field && !t.value.trim().is_empty())
+    {
+        out.push(ProviderTranslation {
+            language: language.to_owned(),
+            field: field.to_owned(),
+            value: value.to_owned(),
+        });
+    }
+}
+
+fn is_untranslated_fallback(
+    value: &str,
+    original_title: Option<&str>,
+    language: &str,
+    original_language: Option<&str>,
+) -> bool {
+    if original_language == Some(language) {
+        return false;
+    }
+    original_title.is_some_and(|original| {
+        mariner_types::normalize_name(original) == mariner_types::normalize_name(value)
+    })
+}
+
+fn is_base_fallback(
+    value: &str,
+    base_value: Option<&str>,
+    language: &str,
+    base_language: &str,
+) -> bool {
+    if language == base_language {
+        return false;
+    }
+    base_value.is_some_and(|base| {
+        mariner_types::normalize_name(base) == mariner_types::normalize_name(value)
+    })
+}
+
 fn alternate_titles_from_tmdb(
     response: Option<&TmdbAlternativeTitles>,
 ) -> Vec<ProviderAlternateTitle> {
@@ -705,6 +766,145 @@ impl TmdbProvider {
             None
         } else {
             Some(format!("{TMDB_IMAGE_BASE}{p}"))
+        }
+    }
+
+    /// Base language requested for detail payloads (normalized ISO 639-1).
+    fn base_language(&self) -> String {
+        mariner_types::normalize_language(&self.language).unwrap_or_else(|| "en".to_owned())
+    }
+
+    /// Fill missing supported-language titles/overviews. TMDb's translations
+    /// payload sometimes leaves `title`/`name` empty (especially Arabic) even
+    /// though the localized details endpoint returns it, so fetch only the
+    /// languages still missing a title or overview.
+    async fn fill_missing_movie_translations(
+        &self,
+        tmdb_id: &str,
+        out: &mut Vec<ProviderTranslation>,
+        base: TmdbBaseText<'_>,
+    ) {
+        let base_language = self.base_language();
+        if mariner_types::is_supported_metadata_language(&base_language) {
+            add_missing_translation(out, &base_language, "title", base.title);
+            add_missing_translation(out, &base_language, "overview", base.overview);
+            add_missing_translation(out, &base_language, "tagline", base.tagline);
+        }
+        let missing: Vec<&'static str> = mariner_types::SUPPORTED_METADATA_LANGUAGES
+            .iter()
+            .copied()
+            .filter(|language| {
+                *language != base_language && {
+                    let has_title = out.iter().any(|t| {
+                        t.language == *language && t.field == "title" && !t.value.trim().is_empty()
+                    });
+                    let has_overview = out.iter().any(|t| {
+                        t.language == *language
+                            && t.field == "overview"
+                            && !t.value.trim().is_empty()
+                    });
+                    !(has_title && has_overview)
+                }
+            })
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let path = format!("movie/{tmdb_id}");
+        for language in missing {
+            let tag = tmdb_language_tag(language);
+            self.pacer.acquire().await;
+            let detail = self
+                .get_json::<TmdbMovieDetail>(&path, &[("language", tag.as_str())])
+                .await
+                .ok();
+            if let Some(detail) = detail {
+                let original_language = base
+                    .original_language
+                    .and_then(mariner_types::normalize_language);
+                let title = detail.title.as_deref().filter(|title| {
+                    !is_untranslated_fallback(
+                        title,
+                        base.original_title,
+                        language,
+                        original_language.as_deref(),
+                    )
+                });
+                add_missing_translation(out, language, "title", title);
+                let overview = detail.overview.as_deref().filter(|value| {
+                    !is_base_fallback(value, base.overview, language, &base_language)
+                });
+                add_missing_translation(out, language, "overview", overview);
+                let tagline = detail.tagline.as_deref().filter(|value| {
+                    !is_base_fallback(value, base.tagline, language, &base_language)
+                });
+                add_missing_translation(out, language, "tagline", tagline);
+            }
+        }
+    }
+
+    async fn fill_missing_tv_translations(
+        &self,
+        tmdb_id: &str,
+        out: &mut Vec<ProviderTranslation>,
+        base: TmdbBaseText<'_>,
+    ) {
+        let base_language = self.base_language();
+        if mariner_types::is_supported_metadata_language(&base_language) {
+            add_missing_translation(out, &base_language, "title", base.title);
+            add_missing_translation(out, &base_language, "overview", base.overview);
+            add_missing_translation(out, &base_language, "tagline", base.tagline);
+        }
+        let missing: Vec<&'static str> = mariner_types::SUPPORTED_METADATA_LANGUAGES
+            .iter()
+            .copied()
+            .filter(|language| {
+                *language != base_language && {
+                    let has_title = out.iter().any(|t| {
+                        t.language == *language && t.field == "title" && !t.value.trim().is_empty()
+                    });
+                    let has_overview = out.iter().any(|t| {
+                        t.language == *language
+                            && t.field == "overview"
+                            && !t.value.trim().is_empty()
+                    });
+                    !(has_title && has_overview)
+                }
+            })
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let path = format!("tv/{tmdb_id}");
+        for language in missing {
+            let tag = tmdb_language_tag(language);
+            self.pacer.acquire().await;
+            let detail = self
+                .get_json::<TmdbTvDetail>(&path, &[("language", tag.as_str())])
+                .await
+                .ok();
+            if let Some(detail) = detail {
+                let original_language = base
+                    .original_language
+                    .and_then(mariner_types::normalize_language);
+                let title = detail.name.as_deref().filter(|title| {
+                    !is_untranslated_fallback(
+                        title,
+                        base.original_title,
+                        language,
+                        original_language.as_deref(),
+                    )
+                });
+                add_missing_translation(out, language, "title", title);
+                let overview = detail.overview.as_deref().filter(|value| {
+                    !is_base_fallback(value, base.overview, language, &base_language)
+                });
+                add_missing_translation(out, language, "overview", overview);
+                let tagline = detail.tagline.as_deref().filter(|value| {
+                    !is_base_fallback(value, base.tagline, language, &base_language)
+                });
+                add_missing_translation(out, language, "tagline", tagline);
+            }
         }
     }
 
@@ -1200,6 +1400,21 @@ impl MatchProvider for TmdbProvider {
                     .map(|v| v.results.iter().filter_map(trailer_from_video).collect())
                     .unwrap_or_default();
 
+                let mut translations = translations_from_tmdb(detail.translations.as_ref());
+                if detail.translations.is_some() {
+                    self.fill_missing_movie_translations(
+                        tmdb_id,
+                        &mut translations,
+                        TmdbBaseText {
+                            title: detail.title.as_deref(),
+                            overview: detail.overview.as_deref(),
+                            tagline: detail.tagline.as_deref(),
+                            original_title: detail.original_title.as_deref(),
+                            original_language: detail.original_language.as_deref(),
+                        },
+                    )
+                    .await;
+                }
                 let poster_url = Self::poster_url(detail.poster_path.as_deref());
                 let backdrop_url = Self::poster_url(detail.backdrop_path.as_deref());
                 let images = artwork_images(poster_url.as_deref(), backdrop_url.as_deref());
@@ -1234,7 +1449,7 @@ impl MatchProvider for TmdbProvider {
                     revenue: detail.revenue,
                     trailers,
                     images,
-                    translations: translations_from_tmdb(detail.translations.as_ref()),
+                    translations,
                     alternate_titles: alternate_titles_from_tmdb(
                         detail.alternative_titles.as_ref(),
                     ),
@@ -1477,6 +1692,21 @@ impl MatchProvider for TmdbProvider {
                     .map(|v| v.results.iter().filter_map(trailer_from_video).collect())
                     .unwrap_or_default();
 
+                let mut translations = translations_from_tmdb(detail.translations.as_ref());
+                if detail.translations.is_some() {
+                    self.fill_missing_tv_translations(
+                        tmdb_id,
+                        &mut translations,
+                        TmdbBaseText {
+                            title: detail.name.as_deref(),
+                            overview: detail.overview.as_deref(),
+                            tagline: detail.tagline.as_deref(),
+                            original_title: detail.original_name.as_deref(),
+                            original_language: detail.original_language.as_deref(),
+                        },
+                    )
+                    .await;
+                }
                 let poster_url = Self::poster_url(detail.poster_path.as_deref());
                 let backdrop_url = Self::poster_url(detail.backdrop_path.as_deref());
                 let images = artwork_images(poster_url.as_deref(), backdrop_url.as_deref());
@@ -1507,12 +1737,13 @@ impl MatchProvider for TmdbProvider {
                     status: detail.status,
                     original_language: detail.original_language,
                     original_country: detail.origin_country.first().cloned(),
+                    tagline: detail.tagline,
                     first_aired: detail.first_air_date,
                     last_aired: detail.last_air_date,
                     average_runtime: detail.episode_run_time.first().copied().map(|r| r as i64),
                     trailers,
                     images,
-                    translations: translations_from_tmdb(detail.translations.as_ref()),
+                    translations,
                     alternate_titles: alternate_titles_from_tmdb(
                         detail.alternative_titles.as_ref(),
                     ),
@@ -2683,5 +2914,70 @@ mod tests {
                 .any(|a| a.title == "صراع العروش" && a.language.as_deref() == Some("ar"))
         );
         assert!(!out.iter().any(|a| a.title == "Unknown"));
+    }
+    #[tokio::test]
+    async fn tmdb_fetches_missing_localized_title_from_details_when_translation_title_is_empty() {
+        let (server, provider) = mock_setup().await;
+        Mock::given(method("GET"))
+            .and(path("/3/movie/171127"))
+            .and(query_param("language", "en-US"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": 171127,
+                "title": "Over My Dead Body",
+                "original_title": "على جثتي",
+                "original_language": "ar",
+                "overview": "English overview",
+                "translations": {
+                    "translations": [{
+                        "iso_639_1": "ar",
+                        "data": {
+                            "title": "",
+                            "overview": "Arabic overview"
+                        }
+                    }]
+                }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/movie/171127"))
+            .and(query_param("language", "ar-SA"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": 171127,
+                "title": "على جثتي",
+                "overview": "Arabic overview"
+            })))
+            .mount(&server)
+            .await;
+        // A language without a real translation falls back to the original
+        // title on TMDb; it must not be stored under that language tag.
+        Mock::given(method("GET"))
+            .and(path("/3/movie/171127"))
+            .and(query_param("language", "fr-FR"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": 171127,
+                "title": "على جثتي",
+                "overview": "English overview"
+            })))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details("tmdb-movie-171127")
+            .await
+            .expect("fetch details");
+        assert!(
+            meta.translations
+                .iter()
+                .any(|t| t.language == "ar" && t.field == "title" && t.value == "على جثتي"),
+            "Arabic title missing from translations payload is filled via localized details"
+        );
+        assert!(
+            !meta
+                .translations
+                .iter()
+                .any(|t| t.language == "fr" && t.field == "title"),
+            "original-title fallback must not be stored as a French translation"
+        );
     }
 }
