@@ -147,6 +147,26 @@ describe("ResolveMetadataDialog", () => {
     expect(await screen.findByText(strings.admin.healthReal.applied)).toBeInTheDocument();
   });
 
+  it("calls onApplied after a successful apply so detail pages can refresh", async () => {
+    const onApplied = vi.fn();
+    applyMock.mockResolvedValue(apiOk(undefined));
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ResolveMetadataDialog item={ITEM} onClose={vi.fn()} onApplied={onApplied} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("combobox", { name: strings.admin.healthReal.provider });
+
+    fireEvent.change(screen.getByLabelText(strings.admin.healthReal.providerId), {
+      target: { value: "27205" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.apply }));
+
+    await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
+  });
+
   it("supports typing a provider id directly without searching", async () => {
     applyMock.mockResolvedValue(apiOk(undefined));
 

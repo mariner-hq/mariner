@@ -881,7 +881,7 @@ impl EnrichmentService {
                         metadata: metadata.clone(),
                         library_type: LibraryType::Movie,
                         needs_review: false,
-                        refresh: false,
+                        refresh: true,
                         reply: tx,
                     })
                     .await;
@@ -950,7 +950,7 @@ impl EnrichmentService {
                 show_id: show_id.clone(),
                 library_id,
                 metadata,
-                refresh: false,
+                refresh: true,
                 reply: tx,
             })
             .await

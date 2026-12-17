@@ -1252,36 +1252,46 @@ impl MatchProvider for TmdbProvider {
             }
         };
         let tag = tmdb_language_tag(language);
-        let year_str = year.map(|y| y.to_string());
-        let mut params: Vec<(&str, &str)> = vec![("query", query), ("language", tag.as_str())];
-        if let Some(year_str) = year_str.as_deref() {
-            params.push((year_param, year_str));
+        // Try the server-side year filter first; if it yields nothing, retry
+        // without it so the gateway's ±2 year tolerance can still match a
+        // release-year mismatch (e.g. festival vs theatrical year).
+        let mut effective_year = year;
+        loop {
+            let year_str = effective_year.map(|y| y.to_string());
+            let mut params: Vec<(&str, &str)> = vec![("query", query), ("language", tag.as_str())];
+            if let Some(year_str) = year_str.as_deref() {
+                params.push((year_param, year_str));
+            }
+            let body: TmdbSearchResponse = self.get_json(endpoint, &params).await?;
+            let results: Vec<ProviderSearchResult> = body
+                .results
+                .into_iter()
+                .map(|r| {
+                    let title = r.title.or(r.name).unwrap_or_default();
+                    let year = r
+                        .release_date
+                        .or(r.first_air_date)
+                        .as_ref()
+                        .and_then(|d| d.split('-').next())
+                        .and_then(|y| y.parse::<i64>().ok());
+                    ProviderSearchResult {
+                        provider_id: format!("{prefix}{}", r.id),
+                        title,
+                        year,
+                        media_type: provider_media_type.clone(),
+                        poster_url: r.poster_path.map(|path| format!("{TMDB_THUMB_BASE}{path}")),
+                    }
+                })
+                .collect();
+            if results.is_empty() && effective_year.is_some() {
+                effective_year = None;
+                continue;
+            }
+            if results.is_empty() {
+                return Err(ProviderError::NotFound(query.to_string()));
+            }
+            return Ok(results);
         }
-        let body: TmdbSearchResponse = self.get_json(endpoint, &params).await?;
-        let results: Vec<ProviderSearchResult> = body
-            .results
-            .into_iter()
-            .map(|r| {
-                let title = r.title.or(r.name).unwrap_or_default();
-                let year = r
-                    .release_date
-                    .or(r.first_air_date)
-                    .as_ref()
-                    .and_then(|d| d.split('-').next())
-                    .and_then(|y| y.parse::<i64>().ok());
-                ProviderSearchResult {
-                    provider_id: format!("{prefix}{}", r.id),
-                    title,
-                    year,
-                    media_type: provider_media_type.clone(),
-                    poster_url: r.poster_path.map(|path| format!("{TMDB_THUMB_BASE}{path}")),
-                }
-            })
-            .collect();
-        if results.is_empty() {
-            return Err(ProviderError::NotFound(query.to_string()));
-        }
-        Ok(results)
     }
 
     async fn fetch_alternate_titles(
@@ -1989,7 +1999,7 @@ impl MatchProvider for TmdbProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::matchers::{header, method, path, query_param};
+    use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn example_movie_search_body() -> serde_json::Value {
@@ -3193,6 +3203,41 @@ mod tests {
             "original-title fallback must not be stored as a French translation"
         );
     }
+    #[tokio::test]
+    async fn tmdb_search_with_year_falls_back_to_unfiltered_when_empty() {
+        let (server, provider) = mock_setup().await;
+        Mock::given(method("GET"))
+            .and(path("/3/search/movie"))
+            .and(query_param("query", "Example Title"))
+            .and(query_param("year", "2020"))
+            .and(query_param("language", "en-US"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": []
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/3/search/movie"))
+            .and(query_param("query", "Example Title"))
+            .and(query_param_is_missing("year"))
+            .and(query_param("language", "en-US"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [{
+                    "id": 42,
+                    "title": "Example Title",
+                    "release_date": "2021-01-01"
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let results = provider
+            .search_with_filters("Example Title", &LibraryType::Movie, "en", Some(2020))
+            .await
+            .expect("search");
+        assert_eq!(results[0].year, Some(2021));
+    }
+
     #[tokio::test]
     async fn tmdb_search_forwards_year_filter_and_tv_translations_fill_episodes_and_cast() {
         let (server, provider) = mock_setup().await;

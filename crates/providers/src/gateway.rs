@@ -457,13 +457,14 @@ impl Gateway {
             }
 
             // The query is truncated so a hostile/typo'd one cannot balloon
-            // the log line; `yearless` flags that the year is client-side.
+            // the log line; the parsed year is passed separately to providers
+            // that support a native filter.
             let log_query = mariner_types::truncate_chars(query, 200);
             tracing::info!(
                 query = %log_query,
                 provider = mp.name(),
                 media_type = ?library_type,
-                yearless = true,
+                year = parsed.year,
                 "metadata provider search"
             );
 

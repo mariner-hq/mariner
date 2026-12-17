@@ -2675,6 +2675,39 @@ async fn enrich_show_populates_show_metadata() {
 }
 
 #[tokio::test]
+async fn manual_apply_replaces_a_verified_movie_match() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let handle = db.handle.clone();
+    let dir = TempDir::new().expect("temp dir");
+    let (_lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Example Title (2010).mkv",
+    )
+    .await;
+    let service = enrichment_service(pool.clone(), handle.clone()).await;
+    service
+        .enrich_item_full(item.id.clone())
+        .await
+        .expect("initial enrich");
+
+    service
+        .apply_provider_metadata(item.id.clone(), "stub", "stub-movie-matrix")
+        .await
+        .expect("manual apply should succeed");
+
+    let row = models::media_metadata::find_optional_by_media_item_id(&pool, item.id.clone())
+        .await
+        .expect("find metadata")
+        .expect("metadata row");
+    assert_eq!(row.provider_id.as_deref(), Some("stub-movie-matrix"));
+    assert_eq!(row.year, Some(1999));
+    assert!(!row.needs_review);
+}
+
+#[tokio::test]
 async fn apply_provider_metadata_for_show_writes_show_metadata() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();

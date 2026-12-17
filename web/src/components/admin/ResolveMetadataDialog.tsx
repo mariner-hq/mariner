@@ -36,9 +36,12 @@ export interface ResolveTarget {
 export function ResolveMetadataDialog({
   item,
   onClose,
+  onApplied,
 }: {
   item: ResolveTarget;
   onClose: () => void;
+  /** Optional hook for callers outside the admin health page to refresh detail queries. */
+  onApplied?: () => void;
 }) {
   const { data: providers, isPending: providersPending } = useMetadataProviders();
   const searchProvider = useSearchProvider();
@@ -108,6 +111,7 @@ export function ResolveMetadataDialog({
     const onSuccess = (data?: ApplyShowMetadataResponse) => {
       setApplied(true);
       setApplyResult(data ?? null);
+      onApplied?.();
     };
     // Apply failure is distinct from a failed search — its own copy.
     const onError = () => setError(strings.admin.healthReal.applyFailedBody);
@@ -123,6 +127,7 @@ export function ResolveMetadataDialog({
           onSuccess: () => {
             setApplied(true);
             setApplyResult(null);
+            onApplied?.();
           },
           onError,
         },

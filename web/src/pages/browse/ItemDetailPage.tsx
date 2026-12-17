@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeft, Captions, Download, Image, Pencil, Play } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Captions, Download, Image, Pencil, Play, Search } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -17,6 +18,8 @@ import { itemDisplayTitle } from "@/lib/item-title";
 import type { PosterCardData } from "@/components/media/PosterCard";
 import { ArtPickerDialog } from "./components/ArtPickerDialog";
 import { MetadataEditDialog } from "./components/MetadataEditDialog";
+import { ResolveMetadataDialog } from "@/components/admin/ResolveMetadataDialog";
+import { browseKeys, homeKeys, itemKeys } from "@/lib/query-keys";
 import { DetailHero } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { GenreChips } from "./components/GenreChips";
@@ -59,6 +62,8 @@ export function ItemDetailPage() {
   const [crewExpanded, setCrewExpanded] = useState(false);
   const [artOpen, setArtOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [resolveOpen, setResolveOpen] = useState(false);
+  const queryClient = useQueryClient();
   const [subtitlesOpen, setSubtitlesOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const pinPoster = usePosterPin();
@@ -226,6 +231,41 @@ export function ItemDetailPage() {
                 non-admins. Episodes carry stills/overrides too, not just movies. */}
             {isAdmin && (
               <>
+                {library?.type === "movie" && (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      aria-label={strings.admin.healthReal.fixMetadata}
+                      title={strings.admin.healthReal.fixMetadata}
+                      onClick={() => setResolveOpen(true)}
+                    >
+                      <Search className="h-4 w-4" aria-hidden="true" />
+                    </Button>
+                    {resolveOpen && (
+                      <ResolveMetadataDialog
+                        item={{
+                          id: item.id,
+                          label: heroTitle,
+                          kind: "item",
+                          libraryType: "movie",
+                        }}
+                        onApplied={() => {
+                          void queryClient.invalidateQueries({
+                            queryKey: itemKeys.detail(item.id),
+                          });
+                          void queryClient.invalidateQueries({
+                            queryKey: itemKeys.metadata(item.id),
+                          });
+                          void queryClient.invalidateQueries({ queryKey: itemKeys.searchAll });
+                          void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
+                          void queryClient.invalidateQueries({ queryKey: browseKeys.all });
+                        }}
+                        onClose={() => setResolveOpen(false)}
+                      />
+                    )}
+                  </>
+                )}
                 <Button
                   variant="outline"
                   size="icon"

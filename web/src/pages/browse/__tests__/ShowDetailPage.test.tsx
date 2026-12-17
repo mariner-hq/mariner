@@ -22,12 +22,15 @@ import {
 import { ShowDetailPage } from "../ShowDetailPage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
+import { makeUser } from "@/test/factories";
 import { strings } from "@/lib/strings";
 
 const mocks = createClientMocks(clientRef.current!);
 const showGetMock = mocks("shows.getById.get");
 const seasonItemsMock = mocks("shows.seasons.items.get");
 const showsListMock = mocks("shows.list.get");
+const authMeMock = mocks("auth.me.get");
+const providersGetMock = mocks("admin.metadata.providers.get");
 
 const SHOW = {
   id: "show-1",
@@ -49,6 +52,12 @@ beforeEach(() => {
   showGetMock.mockReset();
   seasonItemsMock.mockReset();
   showsListMock.mockReset();
+  authMeMock.mockReset();
+  providersGetMock.mockReset();
+  authMeMock.mockResolvedValue(apiOk(makeUser({ is_admin: false })));
+  providersGetMock.mockResolvedValue(
+    apiOk({ names: ["TVDB"], defaults: { movie: null, tv: "TVDB" } }),
+  );
   seasonItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 100 }));
   showsListMock.mockResolvedValue(apiOk([]));
 });
@@ -165,5 +174,28 @@ describe("ShowDetailPage", () => {
     renderShowDetailPage("missing-show");
 
     expect(await screen.findByText(strings.show.notFound)).toBeInTheDocument();
+  });
+
+  it("opens the admin metadata fix dialog from the show hero for admins", async () => {
+    authMeMock.mockResolvedValue(apiOk(makeUser({ is_admin: true })));
+    showGetMock.mockResolvedValue(apiOk({ show: SHOW, seasons: SEASONS, cast: [], crew: [], trailers: [], companies: [], genres: [] }));
+
+    renderShowDetailPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.admin.healthReal.fixMetadata }));
+    expect(
+      await screen.findByRole("dialog", { name: strings.admin.healthReal.fixMetadata }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the metadata fix action for non-admins", async () => {
+    showGetMock.mockResolvedValue(apiOk({ show: SHOW, seasons: SEASONS, cast: [], crew: [], trailers: [], companies: [], genres: [] }));
+
+    renderShowDetailPage();
+
+    await screen.findByRole("heading", { name: "Example Title" });
+    expect(
+      screen.queryByRole("button", { name: strings.admin.healthReal.fixMetadata }),
+    ).not.toBeInTheDocument();
   });
 });
