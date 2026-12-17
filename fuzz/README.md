@@ -11,16 +11,21 @@ it never touches `cargo build --workspace` and fuzzing is never a PR gate.
 
 ## Schedule policy (non-gating)
 
-Fuzzing runs **scheduled, never on a pull request**:
+Fuzzing runs **scheduled, never on a pull request** in
+`.github/workflows/fuzz-chaos.yml`:
 
-- Nightly `workflow_dispatch`/cron job on a self-hosted runner (the runner needs
-  `cargo-fuzz`, a nightly toolchain, and a C++ compiler for libFuzzer).
-- One target per job (or a matrix over the seven targets), each with a bounded
-  budget such as `-max_total_time=600`, so a run cannot grow without limit.
-- Crashes are uploaded as workflow artifacts; new corpus entries are merged via
-  `cargo fuzz cmin` and only committed deliberately, keeping the seed corpus
-  small.
-- `scripts/verify.sh` and `.github/workflows/ci.yml` do **not** call this crate.
+- Nightly cron at 03:17 UTC plus `workflow_dispatch` on GitHub-hosted
+  `ubuntu-latest`; the workflow installs the pinned nightly and `cargo-fuzz`
+  versions declared at the top of the file.
+- A matrix job per target (all seven, `fail-fast: false`), each with a bounded
+  `-max_total_time=600` and `-rss_limit_mb=4096` budget, so a run cannot grow
+  without limit.
+- On failure or cancellation the crash inputs under `fuzz/artifacts/` and the
+  run log are uploaded as workflow artifacts (retained 30 days); new corpus
+  entries are merged via `cargo fuzz cmin` and only committed deliberately,
+  keeping the seed corpus small.
+- `scripts/verify.sh` and `.github/workflows/ci.yml` do **not** call this crate;
+  the workflow is non-gating and never runs on PRs.
 
 ## Toolchain
 
