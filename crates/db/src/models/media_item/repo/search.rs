@@ -737,7 +737,7 @@ mod tests {
         .await
         .expect("insert metadata");
         // Arabic translation fixture from the TMDb documented TV translation
-        // example (pending human review of the Arabic spelling before PR).
+        // example (spelling confirmed by the task owner).
         let arabic_title = "صراع العروش";
         let normalized = mariner_types::normalize_name(arabic_title);
         let show = test_support::seed_tv_show(&db.handle, &tv.id, "Game of Thrones", None).await;

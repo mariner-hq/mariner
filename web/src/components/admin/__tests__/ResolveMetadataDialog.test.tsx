@@ -108,6 +108,7 @@ describe("ResolveMetadataDialog", () => {
 
     await waitFor(() => expect(searchMock).toHaveBeenCalledWith("item-1", { provider: "TMDb", query: "example_title" }));
     expect(await screen.findAllByText("Example Title")).toHaveLength(2);
+    expect(await screen.findAllByText(new RegExp(strings.admin.healthReal.typeMovie))).toHaveLength(2);
     expect(await screen.findAllByRole("img", { name: "Example Title" })).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: /27205/ }));

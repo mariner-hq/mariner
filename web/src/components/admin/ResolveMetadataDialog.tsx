@@ -14,6 +14,7 @@ import {
   useSearchProvider,
   useSearchShowProvider,
 } from "@/hooks/use-health";
+import { candidateTypeLabel } from "@/features/media-health/lib/media-health";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -260,7 +261,7 @@ export function ResolveMetadataDialog({
                             <span className="min-w-0 flex-1">
                               <span className="block truncate font-medium">{candidate.title}</span>
                               <span className="block text-xs text-on-surface-variant">
-                                {candidate.year ?? strings.common.none} · {candidate.media_type}
+                                {candidate.year ?? strings.common.none} · {candidateTypeLabel(candidate.media_type)}
                               </span>
                             </span>
                             <span className="shrink-0 font-mono text-xs text-on-surface-variant">{candidate.provider_id}</span>

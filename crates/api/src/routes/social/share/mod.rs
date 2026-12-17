@@ -1286,4 +1286,251 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
+
+    async fn insert_translation(
+        handle: &mariner_core::write_actor::WriteActorHandle,
+        entity_type: &str,
+        entity_id: &str,
+        language: &str,
+        field: &str,
+        value: &str,
+    ) {
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+        let t = mariner_core::test_support::now_secs();
+        handle
+            .insert(
+                WritePriority::Low,
+                TableName::MetadataTranslations,
+                vec![
+                    "entity_type",
+                    "entity_id",
+                    "language",
+                    "field",
+                    "value",
+                    "normalized_value",
+                    "source",
+                    "created_at",
+                    "updated_at",
+                ],
+                vec![
+                    SqlValue::text(entity_type),
+                    SqlValue::text(entity_id),
+                    SqlValue::text(language),
+                    SqlValue::text(field),
+                    SqlValue::text(value),
+                    SqlValue::text(mariner_core::normalize_name(value)),
+                    SqlValue::text("tmdb"),
+                    SqlValue::integer(t),
+                    SqlValue::integer(t),
+                ],
+            )
+            .await
+            .expect("seed translation");
+    }
+
+    #[tokio::test]
+    async fn guest_item_responses_follow_accept_language() {
+        let (state, admin_token, lib_a, item_a, _, db) = seed().await;
+        insert_translation(
+            &db.handle,
+            "movie",
+            &item_a.to_string(),
+            "ar",
+            "title",
+            "فيلم عربي",
+        )
+        .await;
+        let library_token = create_library_token_via_api(&state, &admin_token, lib_a).await;
+        let item_token = state
+            .share_service
+            .create_item_token(admin_id(&state).await, item_a.clone(), None)
+            .await
+            .expect("create item token")
+            .token;
+        let app = test_app(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{library_token}/items"))
+                    .header("accept-language", "ar-SA,ar;q=0.9")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["items"][0]["item"]["title"], "فيلم عربي");
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{library_token}/items/{item_a}"))
+                    .header("accept-language", "ar")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await["title"], "فيلم عربي");
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{item_token}"))
+                    .header("accept-language", "ar")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await["item"]["title"], "فيلم عربي");
+    }
+
+    #[tokio::test]
+    async fn guest_show_and_season_items_follow_accept_language() {
+        use mariner_core::{NewTvSeason, NewTvShow};
+
+        let db = mariner_core::test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let admin_token = state
+            .auth_service
+            .create_session(admin.id)
+            .await
+            .expect("admin session");
+
+        let t = mariner_core::test_support::now_secs();
+        let lib =
+            mariner_core::test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+        let show = mariner_core::test_support::insert_tv_show(
+            &db.handle,
+            &NewTvShow {
+                library_id: lib.id.clone(),
+                title: "The Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed show");
+        let season = mariner_core::test_support::insert_tv_season(
+            &db.handle,
+            &NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed season");
+        let episode = mariner_core::models::media_item::insert(
+            &db.handle,
+            &mariner_core::NewMediaItem::builder()
+                .library_id(lib.id.clone())
+                .path("/tv/the-show/s01e01.mkv".to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(Some(season.id.clone()))
+                .episode_number(Some(1))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("seed episode");
+        mariner_core::test_support::insert_media_metadata(
+            &db.handle,
+            &mariner_core::NewMediaMetadata::builder()
+                .media_item_id(episode.id.clone())
+                .title("Episode One".to_owned())
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("metadata"),
+        )
+        .await
+        .expect("insert episode metadata");
+        insert_translation(
+            &db.handle,
+            "show",
+            &show.id.to_string(),
+            "ar",
+            "title",
+            "العرض",
+        )
+        .await;
+        insert_translation(
+            &db.handle,
+            "season",
+            &season.id.to_string(),
+            "ar",
+            "name",
+            "الموسم الأول",
+        )
+        .await;
+        insert_translation(
+            &db.handle,
+            "episode",
+            &episode.id.to_string(),
+            "ar",
+            "title",
+            "الحلقة الأولى",
+        )
+        .await;
+
+        let token = create_library_token_via_api(&state, &admin_token, lib.id.clone()).await;
+        let app = test_app(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/shows/{}", show.id))
+                    .header("accept-language", "ar")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["show"]["title"], "العرض");
+        assert_eq!(body["seasons"][0]["name"], "الموسم الأول");
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/share/{token}/seasons/{}/items", season.id))
+                    .header("accept-language", "ar")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["items"][0]["title"], "الحلقة الأولى");
+    }
 }
