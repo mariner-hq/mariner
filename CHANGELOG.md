@@ -13,6 +13,14 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
+### Changed
+
+- Container image and `mariner-ffmpeg` artifact are published as multi-arch
+  manifest lists (`linux/amd64` + `linux/arm64`) built on native runners, so
+  Apple Silicon and ARM64 hosts build and run natively. Intel QSV packages
+  stay amd64-only; arm64 carries VAAPI, V4L2-M2M, NVENC/NVDEC, and the
+  software codecs.
+
 ## [0.3.0]: 2026-12-15
 
 Release: fresh-install metadata without keys, scheduled metadata and artwork refresh, probe verdicts, provider attribution, and security hardening.
