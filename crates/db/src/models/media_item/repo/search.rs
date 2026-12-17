@@ -256,6 +256,7 @@ pub async fn count_search_by_title(
     let Some(match_query) = fts_query(query) else {
         return Ok(0);
     };
+    let normalized_query = mariner_types::normalize_name(query);
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM (SELECT mi.id AS id \
              FROM media_items mi \
@@ -277,7 +278,19 @@ pub async fn count_search_by_title(
               WHERE micr.media_item_id = mi.id AND p.name LIKE '%' || ",
     );
     builder.push_bind(query);
-    builder.push(" || '%')) AND (");
+    builder.push(
+        " || '%') OR EXISTS (SELECT 1 FROM alternate_titles at \
+              WHERE at.entity_type = 'movie' AND at.entity_id = mi.id \
+                AND instr(at.normalized_title, ",
+    );
+    builder.push_bind(normalized_query.clone());
+    builder.push(
+        ") > 0) OR EXISTS (SELECT 1 FROM metadata_translations mt \
+              WHERE mt.entity_type = 'movie' AND mt.entity_id = mi.id \
+                AND mt.field IN ('title', 'overview') AND instr(mt.normalized_value, ",
+    );
+    builder.push_bind(normalized_query.clone());
+    builder.push(") > 0)) AND (");
     builder.push_bind(media_type);
     builder.push(" IS NULL OR l.type = ");
     builder.push_bind(media_type);
@@ -327,6 +340,7 @@ pub async fn search_matches(
     let Some(match_query) = fts_query(query) else {
         return Ok(Vec::new());
     };
+    let normalized_query = mariner_types::normalize_name(query);
     // bm25 column weights: title 8, overview 2, so a title hit outranks an
     // overview hit; a stable id tiebreak follows the rank.
     let mut builder = QueryBuilder::<Sqlite>::new(
@@ -359,7 +373,19 @@ pub async fn search_matches(
               WHERE micr.media_item_id = mi.id AND p.name LIKE '%' || ",
     );
     builder.push_bind(query);
-    builder.push(" || '%')) AND (");
+    builder.push(
+        " || '%') OR EXISTS (SELECT 1 FROM alternate_titles at \
+              WHERE at.entity_type = 'movie' AND at.entity_id = mi.id \
+                AND instr(at.normalized_title, ",
+    );
+    builder.push_bind(normalized_query.clone());
+    builder.push(
+        ") > 0) OR EXISTS (SELECT 1 FROM metadata_translations mt \
+              WHERE mt.entity_type = 'movie' AND mt.entity_id = mi.id \
+                AND mt.field IN ('title', 'overview') AND instr(mt.normalized_value, ",
+    );
+    builder.push_bind(normalized_query.clone());
+    builder.push(") > 0)) AND (");
     builder.push_bind(media_type);
     builder.push(" IS NULL OR l.type = ");
     builder.push_bind(media_type);
@@ -394,7 +420,19 @@ pub async fn search_matches(
               WHERE tvs.show_id = ts.id AND p.name LIKE '%' || ",
     );
     builder.push_bind(query);
-    builder.push(" || '%')) AND (");
+    builder.push(
+        " || '%') OR EXISTS (SELECT 1 FROM alternate_titles at \
+              WHERE at.entity_type = 'show' AND at.entity_id = ts.id \
+                AND instr(at.normalized_title, ",
+    );
+    builder.push_bind(normalized_query.clone());
+    builder.push(
+        ") > 0) OR EXISTS (SELECT 1 FROM metadata_translations mt \
+              WHERE mt.entity_type = 'show' AND mt.entity_id = ts.id \
+                AND mt.field IN ('title', 'overview') AND instr(mt.normalized_value, ",
+    );
+    builder.push_bind(normalized_query.clone());
+    builder.push(") > 0)) AND (");
     builder.push_bind(media_type);
     builder.push(" IS NULL OR ");
     builder.push_bind(media_type);
@@ -430,7 +468,8 @@ impl TryFrom<UnionRow> for SearchMatch {
 
 #[cfg(test)]
 mod tests {
-    use super::{edit_distance, fts_query};
+    use super::{count_search_by_title, edit_distance, fts_query};
+    use crate::models::SearchMatch;
 
     #[test]
     fn prefixes_the_last_token_and_quotes_every_token() {
@@ -673,5 +712,129 @@ mod tests {
             .await;
 
         assert_eq!(matches("custom").await, 1, "overridden title is searchable");
+    }
+    #[tokio::test]
+    async fn search_matches_alternate_and_translated_titles() {
+        use crate::models::library::LibraryType;
+        use crate::models::media_metadata::NewMediaMetadata;
+        use crate::test_support;
+
+        let db = test_support::test_db().await;
+        let movies = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let tv = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+        let item = test_support::seed_media_item(&db.handle, &movies.id, "/movies/got.mkv").await;
+        let t = test_support::now_secs();
+        test_support::insert_media_metadata(
+            &db.handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(item.id.clone())
+                .title("Game of Thrones".to_owned())
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("metadata"),
+        )
+        .await
+        .expect("insert metadata");
+        // Arabic translation fixture from the TMDb documented TV translation
+        // example (pending human review of the Arabic spelling before PR).
+        let arabic_title = "صراع العروش";
+        let normalized = mariner_types::normalize_name(arabic_title);
+        let show = test_support::seed_tv_show(&db.handle, &tv.id, "Game of Thrones", None).await;
+        {
+            use crate::write_actor::{SqlValue, TableName, WritePriority};
+            db.handle
+                .insert(
+                    WritePriority::Low,
+                    TableName::MetadataTranslations,
+                    vec![
+                        "entity_type",
+                        "entity_id",
+                        "language",
+                        "field",
+                        "value",
+                        "normalized_value",
+                        "source",
+                        "created_at",
+                        "updated_at",
+                    ],
+                    vec![
+                        SqlValue::text("movie"),
+                        SqlValue::text(item.id.to_string()),
+                        SqlValue::text("ar"),
+                        SqlValue::text("title"),
+                        SqlValue::text(arabic_title),
+                        SqlValue::text(&normalized),
+                        SqlValue::text("tmdb"),
+                        SqlValue::integer(t),
+                        SqlValue::integer(t),
+                    ],
+                )
+                .await
+                .expect("seed translation");
+            db.handle
+                .insert(
+                    WritePriority::Low,
+                    TableName::AlternateTitles,
+                    vec![
+                        "entity_type",
+                        "entity_id",
+                        "source",
+                        "language",
+                        "title",
+                        "normalized_title",
+                        "created_at",
+                        "updated_at",
+                    ],
+                    vec![
+                        SqlValue::text("show"),
+                        SqlValue::text(show.id.to_string()),
+                        SqlValue::text("tmdb"),
+                        SqlValue::text("ar"),
+                        SqlValue::text(arabic_title),
+                        SqlValue::text(&normalized),
+                        SqlValue::integer(t),
+                        SqlValue::integer(t),
+                    ],
+                )
+                .await
+                .expect("seed alternate title");
+        }
+
+        let matches = crate::models::media_item::search_matches(
+            &db.pool,
+            arabic_title,
+            None,
+            None,
+            None,
+            0,
+            10,
+        )
+        .await
+        .expect("search by Arabic title");
+        assert!(
+            matches
+                .iter()
+                .any(|m| matches!(m, SearchMatch::Item(id) if id == &item.id)),
+            "Arabic translation finds the movie"
+        );
+        assert!(
+            matches
+                .iter()
+                .any(|m| matches!(m, SearchMatch::Show(id) if id == &show.id)),
+            "Arabic alternate title finds the show"
+        );
+        assert_eq!(
+            crate::models::tv_show::count_search_shows(&db.pool, arabic_title, None, None)
+                .await
+                .expect("show count"),
+            1
+        );
+        assert_eq!(
+            count_search_by_title(&db.pool, arabic_title, None, None, None)
+                .await
+                .expect("item count"),
+            1
+        );
     }
 }

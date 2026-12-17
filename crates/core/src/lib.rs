@@ -40,6 +40,7 @@ pub use mariner_providers::{
     ProviderSearchResult, build_http_client,
 };
 // Database surface re-exported by name for the API and binary.
+pub use mariner_db::models::metadata_translation::{TranslationMap, localized_value};
 pub use mariner_db::models::{
     ActivityFeedEntry, AdminUserWatchStats, Album, AnalysisStatus, AppSetting, Artist,
     AttemptCountOp, Backup, BrowseCursor, BrowseQuery, BrowseScope, CastWithPerson, Collection,
@@ -126,6 +127,10 @@ pub use mariner_types::{
     PartyId, PersonId, PlaybackStateId, PresenceEventName, ProfileId, ProgressUnit,
     ProviderIdRowId, ScheduledTaskId, SeasonId, SessionId, ShowId, SmartPlaylistId, SubtitleId,
     TaskRunId, TrailerId, TrickplayId, UserFavoriteId, UserId, WaitingReason, WebhookConfigId,
+};
+pub use mariner_types::{
+    SUPPORTED_METADATA_LANGUAGES, country_supported_language, is_supported_metadata_language,
+    normalize_language, normalize_name, romanize,
 };
 pub use parental::ContentRestriction;
 pub use profile::{ProfileError, ProfileKind};

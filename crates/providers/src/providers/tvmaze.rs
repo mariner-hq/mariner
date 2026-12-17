@@ -7,9 +7,10 @@ use mariner_types::LibraryType;
 use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{
-    HttpClient, MatchProvider, ProviderCastMember, ProviderEpisode, ProviderError, ProviderGenre,
-    ProviderImage, ProviderMediaType, ProviderMetadata, ProviderPacerRegistry, ProviderRemoteId,
-    ProviderSearchResult, ProviderSeason, RateLimit, RateLimiter, build_http_client,
+    HttpClient, MatchProvider, ProviderAlternateTitle, ProviderCastMember, ProviderEpisode,
+    ProviderError, ProviderGenre, ProviderImage, ProviderMediaType, ProviderMetadata,
+    ProviderPacerRegistry, ProviderRemoteId, ProviderSearchResult, ProviderSeason, RateLimit,
+    RateLimiter, build_http_client,
 };
 
 const NAME: &str = "tvmaze";
@@ -114,6 +115,41 @@ impl MatchProvider for TvmazeProvider {
                 year: year(&show.premiered),
                 media_type: ProviderMediaType::Tv,
                 poster_url: show.image.and_then(Image::url),
+            })
+            .collect())
+    }
+
+    async fn fetch_alternate_titles(
+        &self,
+        provider_id: &str,
+        _library_type: &LibraryType,
+        _language: &str,
+    ) -> Result<Vec<ProviderAlternateTitle>, ProviderError> {
+        let id = provider_id
+            .parse::<u64>()
+            .map_err(|_| ProviderError::NotFound(provider_id.into()))?;
+        let akas: Vec<Aka> = match self.get(&format!("/shows/{id}/akas")).await {
+            Ok(rows) => rows,
+            Err(ProviderError::NotFound(_)) => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        Ok(akas
+            .into_iter()
+            .filter_map(|aka| {
+                let title = aka.name.trim();
+                if title.is_empty() {
+                    return None;
+                }
+                let language = aka
+                    .country
+                    .and_then(|c| c.code)
+                    .as_deref()
+                    .and_then(mariner_types::country_supported_language)
+                    .map(str::to_owned);
+                Some(ProviderAlternateTitle {
+                    language,
+                    title: title.to_owned(),
+                })
             })
             .collect())
     }
@@ -274,6 +310,19 @@ fn seasons(rows: Vec<Season>, episodes: Vec<Episode>) -> Vec<ProviderSeason> {
             season
         })
         .collect()
+}
+
+#[derive(Deserialize)]
+struct Aka {
+    name: String,
+    #[serde(default)]
+    country: Option<AkaCountry>,
+}
+
+#[derive(Deserialize)]
+struct AkaCountry {
+    #[serde(default)]
+    code: Option<String>,
 }
 
 #[derive(Deserialize)]

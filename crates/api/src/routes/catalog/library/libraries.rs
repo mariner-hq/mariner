@@ -60,6 +60,10 @@ pub struct CreateLibraryRequest {
     r#type: String,
     /// Root folder on the server filesystem — must exist and be a directory.
     path: String,
+    /// Optional content/matching language (e.g. `ar`, `ar-SA`, `Arabic`);
+    /// omitted uses the server-wide metadata-language fallback.
+    #[serde(default)]
+    language: Option<String>,
 }
 
 /// Update a library (admin only). Omitted fields keep their values.
@@ -73,6 +77,20 @@ pub struct UpdateLibraryRequest {
     /// Per-library trickplay toggle (enables thumbnails without a rescan).
     #[serde(default)]
     trickplay_enabled: Option<bool>,
+    /// Optional content/matching language; `null`/empty clears to inherit the
+    /// server fallback, omitted keeps the current value.
+    #[serde(default, deserialize_with = "deserialize_nullable_language")]
+    #[schema(value_type = Option<String>)]
+    language: Option<Option<String>>,
+}
+
+fn deserialize_nullable_language<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 /// Query parameters for `GET /libraries/{id}/items` — pagination plus the
@@ -206,7 +224,10 @@ pub async fn get_library_items(
         )
         .await?;
 
-    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
+    Ok(Json(PaginatedLibraryItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 /// Map the documented `?sort=` vocabulary onto the engine's sort keys.
@@ -239,13 +260,29 @@ fn library_sorts(sort: Option<&str>) -> Vec<SortKey> {
     )
 )]
 pub async fn create_library(
-    State(service): State<LibraryService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Json(req): Json<CreateLibraryRequest>,
 ) -> Result<(StatusCode, Json<LibraryResponse>), ApiError> {
     require_admin(&auth)?;
     let r#type = LibraryType::from_str(&req.r#type)?;
-    let lib = service.create(req.name, r#type, req.path).await?;
+    // Default a newly created library's language to the server-wide metadata
+    // language (normalized to its ISO 639-1 base).
+    let language = match req.language {
+        Some(raw) => Some(raw),
+        None => Some(
+            state
+                .config_store
+                .effective()
+                .enrichment
+                .metadata_language
+                .clone(),
+        ),
+    };
+    let lib = state
+        .library_service
+        .create_with_language(req.name, r#type, req.path, language)
+        .await?;
     Ok((
         StatusCode::CREATED,
         Json(LibraryResponse::from_library(&lib.library, lib.item_count)),
@@ -269,7 +306,7 @@ pub async fn create_library(
     )
 )]
 pub async fn update_library(
-    State(service): State<LibraryService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(id): Path<String>,
     Json(req): Json<UpdateLibraryRequest>,
@@ -280,13 +317,18 @@ pub async fn update_library(
         .as_deref()
         .map(LibraryType::from_str)
         .transpose()?;
-    let lib = service
+    let language = req
+        .language
+        .map(|value| value.filter(|raw| !raw.trim().is_empty()));
+    let lib = state
+        .library_service
         .update(mariner_core::services::UpdateLibraryParams {
             id: LibraryId::parse_str(&id)?,
             name: req.name,
             r#type,
             path: req.path,
             trickplay_enabled: req.trickplay_enabled,
+            language,
         })
         .await?;
     Ok(Json(LibraryResponse::from_library(
@@ -2074,5 +2116,78 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["total"], 2);
+    }
+    #[tokio::test]
+    async fn create_library_accepts_language_and_update_can_clear_it() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let app = router().with_state(state);
+
+        let body = serde_json::json!({
+            "name": "Arabic TV",
+            "type": "tv",
+            "path": dir.path().to_string_lossy(),
+            "language": "ar-SA"
+        });
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/libraries")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let created = body_json(res).await;
+        assert_eq!(created["language"], "ar");
+        let id = created["id"].as_str().expect("library id").to_owned();
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/libraries/{id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"language":null}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let updated = body_json(res).await;
+        assert!(
+            updated["language"].is_null(),
+            "null clears to inherit server default"
+        );
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/libraries")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "name": "Bad Language",
+                            "type": "tv",
+                            "path": dir.path().to_string_lossy(),
+                            "language": "klingon"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

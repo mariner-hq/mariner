@@ -8,6 +8,9 @@ pub struct LibraryResponse {
     pub r#type: String,
     /// Root folder on the server filesystem; `""` means unset (pre-1.0 rows).
     pub path: String,
+    /// Content/matching language (normalized ISO 639-1 code, e.g. `ar`);
+    /// `null` inherits the server-wide metadata-language fallback.
+    pub language: Option<String>,
     /// Unix seconds of the last completed scan; `null` = never scanned.
     pub last_scan_at: Option<i64>,
     /// `"idle"` or `"scanning"` — persisted so it survives SSE reconnects.
@@ -67,6 +70,7 @@ impl LibraryResponse {
             name: lib.name.clone(),
             r#type: lib.r#type.as_str().to_owned(),
             path: lib.path.clone(),
+            language: lib.language.clone(),
             last_scan_at: lib.last_scan_at,
             scan_status: lib.scan_status.as_str().to_owned(),
             enrichment_status: lib.enrichment_status.as_str().to_owned(),

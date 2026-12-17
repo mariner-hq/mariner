@@ -4845,3 +4845,208 @@ async fn in_flight_resolve_finishes_on_old_gateway_after_swap() {
         Some("new")
     );
 }
+
+struct LocalizedProvider;
+
+#[async_trait::async_trait]
+impl MatchProvider for LocalizedProvider {
+    fn name(&self) -> &'static str {
+        "localized"
+    }
+    async fn search(
+        &self,
+        _query: &str,
+        _media_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        Ok(vec![ProviderSearchResult {
+            provider_id: "localized-1".into(),
+            title: "Game of Thrones".into(),
+            year: Some(2011),
+            media_type: ProviderMediaType::Tv,
+            poster_url: None,
+        }])
+    }
+    async fn fetch_details(&self, _id: &str) -> Result<ProviderMetadata, ProviderError> {
+        Ok(ProviderMetadata {
+            provider_id: "localized-1".into(),
+            title: "Game of Thrones".into(),
+            year: Some(2011),
+            overview: Some("English overview".into()),
+            provider: "localized".into(),
+            media_type: ProviderMediaType::Movie,
+            translations: vec![
+                mariner_providers::ProviderTranslation {
+                    language: "ar".into(),
+                    field: "title".into(),
+                    value: "صراع العروش".into(),
+                },
+                mariner_providers::ProviderTranslation {
+                    language: "ar".into(),
+                    field: "overview".into(),
+                    value: "نظرة عامة".into(),
+                },
+                mariner_providers::ProviderTranslation {
+                    language: "fr".into(),
+                    field: "title".into(),
+                    value: "Le Trône de fer".into(),
+                },
+            ],
+            alternate_titles: vec![mariner_providers::ProviderAlternateTitle {
+                language: Some("ar".into()),
+                title: "صراع العروش".into(),
+            }],
+            ..Default::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn enrich_item_persists_all_supported_translations_and_searchable_aliases() {
+    let db = test_support::test_db().await;
+    let dir = TempDir::new().expect("temp dir");
+    let (lib, item) =
+        setup_library_with_item(&db.handle, LibraryType::Movie, &dir, "Game of Thrones.mkv").await;
+    let gateway =
+        Gateway::new().with_match_providers(LibraryType::Movie, vec![Arc::new(LocalizedProvider)]);
+    let service = EnrichmentService::new_for_test(
+        db.pool.clone(),
+        gateway,
+        EventBus::new(),
+        db.handle.clone(),
+    )
+    .await;
+    service
+        .enrich_item_full(item.id.clone())
+        .await
+        .expect("enrich item");
+
+    let translations = mariner_db::models::metadata_translation::find_for_entity(
+        &db.pool,
+        "movie",
+        &item.id.to_string(),
+    )
+    .await
+    .expect("translations");
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(&translations, "title", "ar"),
+        Some("صراع العروش")
+    );
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(&translations, "title", "fr"),
+        Some("Le Trône de fer")
+    );
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(&translations, "title", "de"),
+        None,
+        "callers fall back to the base/English title when no translation exists"
+    );
+    let alts = mariner_db::models::alternate_title::find_for_entity(
+        &db.pool,
+        "movie",
+        &item.id.to_string(),
+    )
+    .await
+    .expect("aliases");
+    assert!(alts.iter().any(|a| a.title == "صراع العروش"));
+
+    let matches = media_item::search_matches(&db.pool, "صراع العروش", None, None, None, 0, 10)
+        .await
+        .expect("search by Arabic alias");
+    assert!(
+        matches
+            .iter()
+            .any(|m| matches!(m, media_item::SearchMatch::Item(id) if id == &item.id))
+    );
+
+    let meta = mariner_db::models::metadata_override::effective_metadata_batch(
+        &db.pool,
+        std::slice::from_ref(&item.id),
+    )
+    .await
+    .expect("effective");
+    let title_map = meta[&item.id]
+        .translations
+        .get("title")
+        .expect("title translations");
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(
+            &meta[&item.id].translations,
+            "title",
+            "ar",
+        ),
+        Some("صراع العروش")
+    );
+    assert!(title_map.contains_key("ar"));
+    let _ = lib;
+}
+
+#[tokio::test]
+async fn enrich_show_full_updates_title_and_persists_translations_without_changing_identity() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(&db.handle, &lib.id, "Game of Thrones", None).await;
+    let metadata = ProviderMetadata {
+        provider_id: "localized-show".into(),
+        title: "Game of Thrones".into(),
+        year: Some(2011),
+        provider: "localized".into(),
+        media_type: ProviderMediaType::Tv,
+        translations: vec![mariner_providers::ProviderTranslation {
+            language: "ar".into(),
+            field: "title".into(),
+            value: "صراع العروش".into(),
+        }],
+        alternate_titles: vec![mariner_providers::ProviderAlternateTitle {
+            language: Some("ar".into()),
+            title: "صراع العروش".into(),
+        }],
+        ..Default::default()
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    db.handle
+        .send_low(WriteCommand::EnrichShowFull {
+            show_id: show.id.clone(),
+            library_id: lib.id.clone(),
+            metadata,
+            refresh: false,
+            reply: tx,
+        })
+        .await
+        .expect("send");
+    rx.await.expect("recv").expect("enrich show full");
+
+    let updated = mariner_db::models::tv_show::find_by_id(&db.pool, show.id.clone())
+        .await
+        .expect("show");
+    assert_eq!(updated.title, "Game of Thrones");
+    // Filename identity still resolves by the original parsed title.
+    let by_old = mariner_db::models::tv_show::find_by_title_and_library(
+        &db.pool,
+        "Game of Thrones",
+        lib.id.clone(),
+    )
+    .await
+    .expect("lookup")
+    .expect("show found by identity key");
+    assert_eq!(by_old.id, show.id);
+
+    let translations = mariner_db::models::metadata_translation::find_for_entity(
+        &db.pool,
+        "show",
+        &show.id.to_string(),
+    )
+    .await
+    .expect("translations");
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(&translations, "title", "ar"),
+        Some("صراع العروش")
+    );
+    let alts = mariner_db::models::alternate_title::find_for_entity(
+        &db.pool,
+        "show",
+        &show.id.to_string(),
+    )
+    .await
+    .expect("aliases");
+    assert!(alts.iter().any(|a| a.title == "صراع العروش"));
+}

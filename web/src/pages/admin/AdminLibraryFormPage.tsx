@@ -9,6 +9,7 @@ import { apiErrorMessage, isApiError } from "@/lib/api";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
 import { LIBRARY_TYPES, LIBRARY_TYPE_LABELS, asLibraryType, type LibraryType } from "@/lib/constants";
 import { formatBytes } from "@/lib/format";
+import { SUPPORTED_LOCALES } from "@/lib/i18n/locales";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -29,6 +30,7 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
   const [name, setName] = useState(existing?.name ?? "");
   const [type, setType] = useState<LibraryType>(existing !== undefined ? asLibraryType(existing.type) : "movie");
   const [path, setPath] = useState(existing?.path ?? "");
+  const [language, setLanguage] = useState(existing?.language ?? "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // The detected-folders panel is one-way: it follows the typed path and stays
@@ -45,6 +47,7 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
     setName(existing.name);
     setType(asLibraryType(existing.type));
     setPath(existing.path);
+    setLanguage(existing.language ?? "");
   }, [existing]);
 
   // Path-lock mirror: the server rejects path changes once the library has
@@ -62,12 +65,23 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
     setError(null);
     try {
       if (existing) {
+        const languageChanged = language !== (existing.language ?? "");
         await updateLibrary.mutateAsync({
           id: existing.id,
-          body: { name: name.trim(), type, path: path.trim() },
+          body: {
+            name: name.trim(),
+            type,
+            path: path.trim(),
+            ...(languageChanged ? { language: language === "" ? null : language } : {}),
+          },
         });
       } else {
-        await createLibrary.mutateAsync({ name: name.trim(), type, path: path.trim() });
+        await createLibrary.mutateAsync({
+          name: name.trim(),
+          type,
+          path: path.trim(),
+          ...(language === "" ? {} : { language }),
+        });
       }
       close();
     } catch (caught) {
@@ -130,6 +144,26 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="lib-language" className="block text-label-md uppercase tracking-wider text-on-surface-variant">
+              {strings.admin.libraries.language}
+            </label>
+            <select
+              id="lib-language"
+              value={language}
+              onChange={(event) => setLanguage(event.target.value)}
+              className={adminInputClasses}
+            >
+              <option value="">{strings.admin.libraries.languageDefault}</option>
+              {SUPPORTED_LOCALES.map((locale) => (
+                <option key={locale.code} value={locale.code}>
+                  {locale.nativeName}
+                </option>
+              ))}
+            </select>
+            <p className="text-label-md text-on-surface-variant">{strings.admin.libraries.languageHint}</p>
           </div>
 
           <div className="space-y-2">

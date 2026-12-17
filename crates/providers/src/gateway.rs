@@ -154,6 +154,19 @@ impl Gateway {
         parsed: &ParsedFilename,
         library_type: &LibraryType,
     ) -> Result<ProviderMetadata, GatewayError> {
+        self.resolve_with_language(parsed, library_type, "en").await
+    }
+
+    /// Resolve metadata with an explicit per-call content language context
+    /// (the library's content language, falling back to the server metadata
+    /// language). Used for provider search language and alternate-title lazy
+    /// fetches.
+    pub async fn resolve_with_language(
+        &self,
+        parsed: &ParsedFilename,
+        library_type: &LibraryType,
+        language: &str,
+    ) -> Result<ProviderMetadata, GatewayError> {
         let match_providers = self
             .match_providers
             .get(library_type)
@@ -165,7 +178,7 @@ impl Gateway {
         let query = parsed.title.clone();
 
         let mut metadata = self
-            .walk_match_providers(match_providers, parsed, library_type, &query)
+            .walk_match_providers(match_providers, parsed, library_type, &query, language)
             .await?
             .ok_or_else(|| {
                 let log_query = mariner_types::truncate_chars(&query, 200);
@@ -235,6 +248,19 @@ impl Gateway {
         query: &str,
         library_type: &LibraryType,
     ) -> Result<Vec<ProviderSearchResult>, GatewayError> {
+        self.search_provider_with_language(name, query, library_type, "en")
+            .await
+    }
+
+    /// Raw search with an explicit language context (manual resolve uses the
+    /// library's resolved content language).
+    pub async fn search_provider_with_language(
+        &self,
+        name: &str,
+        query: &str,
+        library_type: &LibraryType,
+        language: &str,
+    ) -> Result<Vec<ProviderSearchResult>, GatewayError> {
         let provider = self.find_match_provider(name, library_type)?;
         if self.is_cooling_down(provider.name()) {
             return Err(GatewayError::Exhausted);
@@ -244,7 +270,10 @@ impl Gateway {
         }
         // A raw search with no hits is an empty result set, not a pipeline
         // failure: `ProviderError::NotFound` must not become `Exhausted`.
-        match provider.search(query, library_type).await {
+        match provider
+            .search_with_language(query, library_type, language)
+            .await
+        {
             Ok(results) => Ok(results),
             Err(ProviderError::NotFound(_)) => Ok(Vec::new()),
             Err(ProviderError::RateLimited(_)) => {
@@ -264,6 +293,18 @@ impl Gateway {
         provider_id: &str,
         library_type: &LibraryType,
     ) -> Result<ProviderMetadata, GatewayError> {
+        self.fetch_provider_details_with_language(name, provider_id, library_type, "en")
+            .await
+    }
+
+    /// Fetch details with an explicit language context.
+    pub async fn fetch_provider_details_with_language(
+        &self,
+        name: &str,
+        provider_id: &str,
+        library_type: &LibraryType,
+        language: &str,
+    ) -> Result<ProviderMetadata, GatewayError> {
         let provider = self.find_match_provider(name, library_type)?;
         if self.is_cooling_down(provider.name()) {
             return Err(GatewayError::Exhausted);
@@ -272,7 +313,10 @@ impl Gateway {
             self.pace(provider.name()).await;
         }
         let canonical_id = provider.canonical_provider_id(provider_id, library_type);
-        match provider.fetch_details(&canonical_id).await {
+        match provider
+            .fetch_details_with_language(&canonical_id, language)
+            .await
+        {
             Ok(metadata) => Ok(metadata),
             Err(ProviderError::RateLimited(_)) => {
                 self.cool_down(provider.name());
@@ -301,6 +345,57 @@ impl Gateway {
             .ok_or_else(|| GatewayError::ProviderNotConfigured(name.to_owned()))
     }
 
+    /// Try candidate alternate/translated titles lazily after primary-title
+    /// selection was ambiguous. Only an exact normalized or exact-romanized
+    /// title match with a compatible year (±2) is eligible; multiple matching
+    /// candidates stay ambiguous (never auto-picked).
+    async fn select_by_alternate_title(
+        &self,
+        mp: &Arc<dyn MatchProvider>,
+        results: &[ProviderSearchResult],
+        parsed: &ParsedFilename,
+        library_type: &LibraryType,
+        language: &str,
+    ) -> Result<Option<SearchSelection>, ProviderError> {
+        let parsed_norm = normalize_title(&parsed.title);
+        let parsed_rom = romanized_key(&parsed.title);
+        let mut matches: Vec<ProviderSearchResult> = Vec::new();
+        for result in dedupe_by_provider_id(results.to_vec()) {
+            let mut titles: Vec<String> = vec![result.title.clone()];
+            if let Ok(alternates) = mp
+                .fetch_alternate_titles(&result.provider_id, library_type, language)
+                .await
+            {
+                titles.extend(alternates.into_iter().map(|a| a.title));
+            }
+            let title_matches = titles.iter().any(|title| {
+                let cand_norm = normalize_title(title);
+                let cand_rom = romanized_key(title);
+                cand_norm == parsed_norm
+                    || parsed_rom.as_deref() == Some(cand_norm.as_str())
+                    || cand_rom.as_deref() == Some(parsed_norm.as_str())
+                    || (parsed_rom.is_some() && cand_rom == parsed_rom)
+            });
+            if title_matches && year_compatible(parsed.year, result.year).is_some() {
+                matches.push(result);
+            }
+        }
+        match matches.len() {
+            0 => Ok(None),
+            1 => {
+                let winner = matches.remove(0);
+                let needs_review = matches_review_year(parsed.year, winner.year);
+                Ok(Some(SearchSelection {
+                    provider_id: winner.provider_id,
+                    needs_review,
+                }))
+            }
+            _ => Err(ProviderError::AmbiguousMatch(
+                "multiple alternate-title candidates".into(),
+            )),
+        }
+    }
+
     /// Walk the match providers in order with a single query, returning the
     /// first confident match, or `None` when every provider falls through
     /// (`NotFound`/empty or cooling down).
@@ -317,6 +412,7 @@ impl Gateway {
         parsed: &ParsedFilename,
         library_type: &LibraryType,
         query: &str,
+        language: &str,
     ) -> Result<Option<ProviderMetadata>, GatewayError> {
         // Candidates `select_best` rejected as ambiguous, kept per provider
         // (deduped by provider_id) for the consensus pass.
@@ -345,35 +441,66 @@ impl Gateway {
                 "metadata provider search"
             );
 
-            let results = mp.search(query, library_type).await;
+            let results = mp.search_with_language(query, library_type, language).await;
 
             match results {
-                Ok(results) if !results.is_empty() => match select_best(results.clone(), parsed) {
-                    Ok(selection) => {
-                        if !mp.self_paced() {
-                            self.pace(mp.name()).await;
-                        }
-                        match mp.fetch_details(&selection.provider_id).await {
-                            Ok(meta) => return Ok(Some(meta)),
-                            Err(ProviderError::RateLimited(_)) => {
-                                self.cool_down(mp.name());
-                                tracing::warn!(
-                                    provider = mp.name(),
-                                    "provider rate limited fetching details - cooling down"
-                                );
-                                continue;
+                Ok(results) if !results.is_empty() => {
+                    let selection = match select_best(results.clone(), parsed) {
+                        Ok(selection) => Ok(selection),
+                        Err(ProviderError::AmbiguousMatch(_)) => {
+                            // Lazy alternate-title matching: only now do we ask
+                            // the provider for each candidate's aliases and
+                            // accept an exact normalized/romanized title match
+                            // that survived primary-title matching.
+                            match self
+                                .select_by_alternate_title(
+                                    mp,
+                                    &results,
+                                    parsed,
+                                    library_type,
+                                    language,
+                                )
+                                .await
+                            {
+                                Ok(Some(selection)) => Ok(selection),
+                                Ok(None) => Err(ProviderError::AmbiguousMatch(
+                                    "no alternate-title match".into(),
+                                )),
+                                Err(error) => Err(error),
                             }
-                            Err(e) => return Err(GatewayError::from(e)),
                         }
+                        Err(error) => Err(error),
+                    };
+                    match selection {
+                        Ok(selection) => {
+                            if !mp.self_paced() {
+                                self.pace(mp.name()).await;
+                            }
+                            match mp.fetch_details(&selection.provider_id).await {
+                                Ok(mut meta) => {
+                                    meta.needs_review |= selection.needs_review;
+                                    return Ok(Some(meta));
+                                }
+                                Err(ProviderError::RateLimited(_)) => {
+                                    self.cool_down(mp.name());
+                                    tracing::warn!(
+                                        provider = mp.name(),
+                                        "provider rate limited fetching details - cooling down"
+                                    );
+                                    continue;
+                                }
+                                Err(e) => return Err(GatewayError::from(e)),
+                            }
+                        }
+                        // Ambiguous — do NOT auto-pick. Keep the candidates for the
+                        // consensus pass: another provider may agree on one of them
+                        // or return a cleaner unique match.
+                        Err(ProviderError::AmbiguousMatch(_)) => {
+                            ambiguous.push((mp.clone(), dedupe_by_provider_id(results)));
+                        }
+                        Err(e) => return Err(GatewayError::from(e)),
                     }
-                    // Ambiguous — do NOT auto-pick. Keep the candidates for the
-                    // consensus pass: another provider may agree on one of them
-                    // or return a cleaner unique match.
-                    Err(ProviderError::AmbiguousMatch(_)) => {
-                        ambiguous.push((mp.clone(), dedupe_by_provider_id(results)));
-                    }
-                    Err(e) => return Err(GatewayError::from(e)),
-                },
+                }
                 Ok(_) | Err(ProviderError::NotFound(_)) => continue,
                 Err(ProviderError::RateLimited(_)) => {
                     self.cool_down(mp.name());
@@ -481,6 +608,8 @@ impl Default for Gateway {
 
 struct SearchSelection {
     provider_id: String,
+    /// Exact title match accepted with a ±1–2 year discrepancy.
+    needs_review: bool,
 }
 
 impl std::fmt::Debug for SearchSelection {
@@ -509,8 +638,15 @@ fn select_best(
     }
 
     if results.len() == 1 {
+        let Some(review) = year_compatible(parsed.year, results[0].year) else {
+            return Err(ProviderError::AmbiguousMatch(format!(
+                "single candidate '{}' has an incompatible year",
+                results[0].title
+            )));
+        };
         return Ok(SearchSelection {
             provider_id: results[0].provider_id.clone(),
+            needs_review: review,
         });
     }
 
@@ -527,6 +663,7 @@ fn select_best(
         if year_matches.len() == 1 {
             return Ok(SearchSelection {
                 provider_id: year_matches[0].provider_id.clone(),
+                needs_review: false,
             });
         }
     }
@@ -538,8 +675,15 @@ fn select_best(
         .collect();
 
     if exact.len() == 1 {
+        let Some(needs_review) = year_compatible(parsed.year, exact[0].year) else {
+            return Err(ProviderError::AmbiguousMatch(format!(
+                "exact-title candidate '{}' has an incompatible year",
+                exact[0].title
+            )));
+        };
         return Ok(SearchSelection {
             provider_id: exact[0].provider_id.clone(),
+            needs_review,
         });
     }
 
@@ -565,6 +709,33 @@ pub fn normalize_title(title: &str) -> String {
         .split_whitespace()
         .collect::<Vec<&str>>()
         .join(" ")
+}
+
+/// Year compatibility for title-matched candidates: equal or missing is a
+/// normal match, a 1–2 year difference is accepted but flagged review, and
+/// larger differences are rejected.
+fn year_compatible(parsed_year: Option<i64>, candidate_year: Option<i64>) -> Option<bool> {
+    match (parsed_year, candidate_year) {
+        (Some(p), Some(c)) => {
+            let diff = (p - c).abs();
+            if diff <= 2 { Some(diff > 0) } else { None }
+        }
+        _ => Some(false),
+    }
+}
+
+fn matches_review_year(parsed_year: Option<i64>, candidate_year: Option<i64>) -> bool {
+    year_compatible(parsed_year, candidate_year).unwrap_or(false)
+}
+
+/// Normalized romanization key for cross-script equality. `None` when the
+/// input contains no non-Latin script or romanizes to nothing.
+fn romanized_key(title: &str) -> Option<String> {
+    if !mariner_types::has_non_latin_script(title) {
+        return None;
+    }
+    let romanized = mariner_types::normalize_name(&mariner_types::romanize(title));
+    (!romanized.is_empty()).then_some(romanized)
 }
 
 /// Remove duplicate results sharing a `provider_id`, keeping the first —
@@ -2045,5 +2216,137 @@ mod tests {
         assert_eq!(meta.provider_id, "b-s1");
         assert!(gateway.is_cooling_down("limited_a"));
         assert_eq!(b.fetched_ids.lock().unwrap().as_slice(), ["b-s1"]);
+    }
+    struct AliasProvider {
+        results: Vec<ProviderSearchResult>,
+        aliases: HashMap<String, Vec<crate::types::ProviderAlternateTitle>>,
+    }
+
+    #[async_trait::async_trait]
+    impl MatchProvider for AliasProvider {
+        fn name(&self) -> &'static str {
+            "alias"
+        }
+        async fn search(
+            &self,
+            _q: &str,
+            _lt: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            Ok(self.results.clone())
+        }
+        async fn fetch_details(&self, id: &str) -> Result<ProviderMetadata, ProviderError> {
+            let title = self
+                .results
+                .iter()
+                .find(|r| r.provider_id == id)
+                .map(|r| r.title.clone())
+                .unwrap_or_default();
+            Ok(ProviderMetadata {
+                provider_id: id.to_owned(),
+                title,
+                provider: "alias".into(),
+                ..Default::default()
+            })
+        }
+        async fn fetch_alternate_titles(
+            &self,
+            provider_id: &str,
+            _lt: &LibraryType,
+            _language: &str,
+        ) -> Result<Vec<crate::types::ProviderAlternateTitle>, ProviderError> {
+            Ok(self.aliases.get(provider_id).cloned().unwrap_or_default())
+        }
+    }
+
+    fn result(id: &str, title: &str, year: Option<i64>) -> ProviderSearchResult {
+        ProviderSearchResult {
+            provider_id: id.into(),
+            title: title.into(),
+            year,
+            media_type: ProviderMediaType::Tv,
+            poster_url: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn gateway_matches_by_alternate_title_lazily() {
+        let mut aliases = HashMap::new();
+        aliases.insert(
+            "arabic".to_owned(),
+            vec![crate::types::ProviderAlternateTitle {
+                language: Some("ar".into()),
+                title: "Game of Thrones".into(),
+            }],
+        );
+        let provider = Arc::new(AliasProvider {
+            results: vec![
+                result("arabic", "صراع العروش", Some(2011)),
+                result("other", "Other Show", Some(2011)),
+            ],
+            aliases,
+        });
+        let gateway = Gateway::new().with_match_providers(LibraryType::Tv, vec![provider]);
+        let meta = gateway
+            .resolve_with_language(
+                &parsed("Game of Thrones", Some(2011)),
+                &LibraryType::Tv,
+                "ar",
+            )
+            .await
+            .expect("alternate title must match");
+        assert_eq!(meta.title, "صراع العروش");
+        assert!(!meta.needs_review);
+    }
+
+    #[tokio::test]
+    async fn gateway_flags_exact_title_with_small_year_delta_for_review() {
+        let provider = Arc::new(AliasProvider {
+            results: vec![result("movie-1", "Example Title", Some(2019))],
+            aliases: HashMap::new(),
+        });
+        let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![provider]);
+        let meta = gateway
+            .resolve(&parsed("Example Title", Some(2020)), &LibraryType::Movie)
+            .await
+            .expect("exact title ±1 year matches");
+        assert!(meta.needs_review, "year delta 1 must be flagged for review");
+    }
+
+    #[tokio::test]
+    async fn gateway_rejects_exact_title_with_large_year_delta() {
+        let provider = Arc::new(AliasProvider {
+            results: vec![result("movie-1", "Example Title", Some(2015))],
+            aliases: HashMap::new(),
+        });
+        let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![provider]);
+        let result = gateway
+            .resolve(&parsed("Example Title", Some(2020)), &LibraryType::Movie)
+            .await;
+        assert!(matches!(result, Err(GatewayError::Ambiguous)));
+    }
+
+    #[tokio::test]
+    async fn gateway_matches_exact_romanized_alias_without_false_positive() {
+        let mut aliases = HashMap::new();
+        aliases.insert(
+            "ara".to_owned(),
+            vec![crate::types::ProviderAlternateTitle {
+                language: Some("ar".into()),
+                title: "كتاب".into(),
+            }],
+        );
+        let provider = Arc::new(AliasProvider {
+            results: vec![
+                result("ara", "شيء آخر", None),
+                result("unrelated", "Something Else", None),
+            ],
+            aliases,
+        });
+        let gateway = Gateway::new().with_match_providers(LibraryType::Movie, vec![provider]);
+        let meta = gateway
+            .resolve(&parsed("ktab", None), &LibraryType::Movie)
+            .await
+            .expect("exact romanization must match");
+        assert_eq!(meta.title, "شيء آخر");
     }
 }

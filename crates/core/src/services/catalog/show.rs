@@ -33,6 +33,13 @@ pub struct ShowDetail {
     pub genres: Vec<Genre>,
     /// Any present episode still needs human review (the best-effort badge).
     pub needs_review: bool,
+    /// Localized show display fields.
+    pub translations: mariner_db::models::metadata_translation::TranslationMap,
+    /// Localized season display fields keyed by season id.
+    pub season_translations: std::collections::HashMap<
+        SeasonId,
+        mariner_db::models::metadata_translation::TranslationMap,
+    >,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +52,8 @@ pub struct SeasonDetail {
     pub trailers: Vec<Trailer>,
     pub genres: Vec<Genre>,
     pub needs_review: bool,
+    /// Localized season display fields.
+    pub translations: mariner_db::models::metadata_translation::TranslationMap,
 }
 
 #[derive(Clone)]
@@ -99,6 +108,45 @@ impl ShowService {
         }
     }
 
+    /// Batch load localized show translations for listing DTO selection.
+    pub async fn translations_for_shows(
+        &self,
+        shows: &[TvShow],
+    ) -> Result<
+        std::collections::HashMap<ShowId, mariner_db::models::metadata_translation::TranslationMap>,
+        ServiceError,
+    > {
+        let ids: Vec<String> = shows.iter().map(|s| s.id.to_string()).collect();
+        let map =
+            mariner_db::models::metadata_translation::find_for_entities(&self.pool, "show", &ids)
+                .await?;
+        Ok(map
+            .into_iter()
+            .filter_map(|(id, tr)| ShowId::parse_str(&id).ok().map(|id| (id, tr)))
+            .collect())
+    }
+
+    /// Batch load localized season translations.
+    pub async fn translations_for_seasons(
+        &self,
+        seasons: &[TvSeason],
+    ) -> Result<
+        std::collections::HashMap<
+            SeasonId,
+            mariner_db::models::metadata_translation::TranslationMap,
+        >,
+        ServiceError,
+    > {
+        let ids: Vec<String> = seasons.iter().map(|s| s.id.to_string()).collect();
+        let map =
+            mariner_db::models::metadata_translation::find_for_entities(&self.pool, "season", &ids)
+                .await?;
+        Ok(map
+            .into_iter()
+            .filter_map(|(id, tr)| SeasonId::parse_str(&id).ok().map(|id| (id, tr)))
+            .collect())
+    }
+
     /// Fetch a show with its seasons. An ungranted viewer gets the same
     /// `TvShowNotFound` 404 as a nonexistent show.
     pub async fn get_show(
@@ -121,6 +169,25 @@ impl ShowService {
         let companies = company::find_companies_for_show(&self.pool, id.clone()).await?;
         let genres = genre::find_genres_for_show(&self.pool, id.clone()).await?;
         let needs_review = tv_show::needs_review(&self.pool, show.id.clone()).await?;
+        let translations = mariner_db::models::metadata_translation::find_for_entity(
+            &self.pool,
+            "show",
+            id.as_str(),
+        )
+        .await?;
+        let season_ids: Vec<String> = seasons.iter().map(|s| s.id.to_string()).collect();
+        let season_translations: std::collections::HashMap<
+            SeasonId,
+            mariner_db::models::metadata_translation::TranslationMap,
+        > = mariner_db::models::metadata_translation::find_for_entities(
+            &self.pool,
+            "season",
+            &season_ids,
+        )
+        .await?
+        .into_iter()
+        .filter_map(|(id, tr)| SeasonId::parse_str(&id).ok().map(|id| (id, tr)))
+        .collect();
         Ok(ShowDetail {
             show,
             seasons,
@@ -130,6 +197,8 @@ impl ShowService {
             companies,
             genres,
             needs_review,
+            translations,
+            season_translations,
         })
     }
 
@@ -153,6 +222,12 @@ impl ShowService {
         let trailers = trailer::find_by_season_id(&self.pool, id.clone()).await?;
         let genres = genre::find_genres_for_season(&self.pool, id.clone()).await?;
         let needs_review = tv_season::needs_review(&self.pool, season.id.clone()).await?;
+        let translations = mariner_db::models::metadata_translation::find_for_entity(
+            &self.pool,
+            "season",
+            id.as_str(),
+        )
+        .await?;
         Ok(SeasonDetail {
             season,
             show,
@@ -161,6 +236,7 @@ impl ShowService {
             trailers,
             genres,
             needs_review,
+            translations,
         })
     }
 

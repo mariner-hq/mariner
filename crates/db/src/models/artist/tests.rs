@@ -319,3 +319,36 @@ async fn find_all_visible_respects_the_content_ceiling() {
         .expect_err("an over-restricted artist does not exist to this viewer");
     assert!(matches!(err, ModelError::ArtistNotFound(_)));
 }
+
+#[tokio::test]
+async fn find_by_stored_normalized_name_is_unicode_exact() {
+    let db = test_support::test_db().await;
+    let t = now();
+    let normalized = mariner_types::normalize_name("Élite");
+    let artist = test_support::insert_artist(
+        &db.handle,
+        &NewArtist::builder()
+            .name(normalized.clone())
+            .provider_id(None)
+            .provider(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewArtist"),
+    )
+    .await
+    .expect("insert artist");
+
+    let found = find_by_name_case_insensitive(&db.pool, &normalized)
+        .await
+        .expect("find")
+        .expect("artist exists");
+    assert_eq!(found.id, artist.id);
+    // Raw non-normalized casing is not the stored key; callers normalize first.
+    assert!(
+        find_by_name_case_insensitive(&db.pool, "ÉLITE")
+            .await
+            .expect("find")
+            .is_none()
+    );
+}

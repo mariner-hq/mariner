@@ -58,7 +58,7 @@ impl WriteActor {
         .bind(metadata.vote_average)
         .bind(metadata.vote_count)
         .bind(metadata.content_rating.as_deref())
-        .bind(needs_review)
+        .bind(needs_review || metadata.needs_review)
         .bind(mariner_types::iso_date_to_epoch(
             metadata.release_date.as_deref(),
         )) // air_date ≈ release date.
@@ -86,6 +86,30 @@ impl WriteActor {
             &metadata.images,
         )
         .await?;
+
+        {
+            let entity_type = match library_type {
+                LibraryType::Movie => "movie",
+                LibraryType::Tv => "episode",
+                _ => "item",
+            };
+            self.replace_translations(
+                entity_type,
+                item_id.as_str(),
+                &metadata.provider,
+                &metadata.translations,
+            )
+            .await?;
+            if matches!(library_type, LibraryType::Movie) {
+                self.replace_alternate_titles(
+                    "movie",
+                    item_id.as_str(),
+                    &metadata.provider,
+                    metadata,
+                )
+                .await?;
+            }
+        }
 
         match library_type {
             LibraryType::Tv => {
@@ -150,11 +174,12 @@ impl WriteActor {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
         sqlx::query(
-            "UPDATE tv_shows SET provider_id = ?2, provider = ?3, \
-                 poster_url = ?4, overview = ?5, year = ?6, content_rating = ?7, \
-                 updated_at = ?8 WHERE id = ?1",
+            "UPDATE tv_shows SET title = ?2, provider_id = ?3, provider = ?4, \
+                 poster_url = ?5, overview = ?6, year = ?7, content_rating = ?8, \
+                 updated_at = ?9 WHERE id = ?1",
         )
         .bind(&show_id)
+        .bind(metadata.title.trim())
         .bind(non_empty(metadata.provider_id.as_str()))
         .bind(non_empty(metadata.provider.as_str()))
         .bind(metadata.poster_url.as_deref())
@@ -164,6 +189,15 @@ impl WriteActor {
         .bind(now)
         .execute(&mut self.conn)
         .await?;
+        self.replace_translations(
+            "show",
+            show_id.as_str(),
+            &metadata.provider,
+            &metadata.translations,
+        )
+        .await?;
+        self.replace_alternate_titles("show", show_id.as_str(), &metadata.provider, metadata)
+            .await?;
 
         // One batched lookup instead of a per-season round trip: the actor is the
         // single writer, so every query is serialized.
@@ -189,6 +223,13 @@ impl WriteActor {
                 .bind(s.name.as_deref())
                 .bind(now)
                 .execute(&mut self.conn)
+                .await?;
+                self.replace_translations(
+                    "season",
+                    season.id.as_str(),
+                    &metadata.provider,
+                    &s.translations,
+                )
                 .await?;
             }
         }
@@ -227,6 +268,7 @@ impl WriteActor {
             .execute_generic_update(
                 TableName::TvShows,
                 &[
+                    "title",
                     "provider_id",
                     "provider",
                     "poster_url",
@@ -247,6 +289,7 @@ impl WriteActor {
                     "original_network",
                 ],
                 &[
+                    SqlValue::text(metadata.title.trim()),
                     SqlValue::opt_text(non_empty(metadata.provider_id.as_str())),
                     SqlValue::opt_text(non_empty(metadata.provider.as_str())),
                     SqlValue::opt_text(metadata.poster_url.as_deref()),
@@ -283,6 +326,15 @@ impl WriteActor {
 
         // Show-level normalized scores (the entity the browse engine lists by).
         self.persist_scores(ScoreEntity::Show, show_id.as_str(), metadata)
+            .await?;
+        self.replace_translations(
+            "show",
+            show_id.as_str(),
+            &metadata.provider,
+            &metadata.translations,
+        )
+        .await?;
+        self.replace_alternate_titles("show", show_id.as_str(), &metadata.provider, metadata)
             .await?;
 
         let by_number: std::collections::HashMap<i64, TvSeason> =
@@ -327,6 +379,13 @@ impl WriteActor {
                 )
                 .await?;
                 result.seasons_updated += 1;
+                self.replace_translations(
+                    "season",
+                    season.id.as_str(),
+                    &metadata.provider,
+                    &s.translations,
+                )
+                .await?;
 
                 // Seasons are first-class: same registry capture as shows.
                 self.insert_entity_provider_ids(
@@ -455,6 +514,7 @@ impl WriteActor {
                     &metadata.provider,
                     ep,
                     refresh,
+                    metadata.needs_review,
                 )
                 .await?;
                 if written {
@@ -463,6 +523,13 @@ impl WriteActor {
                 if refresh && !written {
                     continue;
                 }
+                self.replace_translations(
+                    "episode",
+                    item_id.as_str(),
+                    &metadata.provider,
+                    &ep.translations,
+                )
+                .await?;
 
                 // Episode ratings use the episode's own vote sample, not an
                 // attention signal.
@@ -570,6 +637,7 @@ impl WriteActor {
         provider: &str,
         ep: &ProviderEpisode,
         refresh: bool,
+        needs_review: bool,
     ) -> Result<bool, WriteError> {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
@@ -616,7 +684,7 @@ impl WriteActor {
         // Provider's raw label (TMDb `episode_type`, else TVDb `finale_type`);
         // NULL when neither supplies one — never fabricate a value.
         .bind(ep.episode_type.as_deref().or(ep.finale_type.as_deref()))
-        .bind(false)
+        .bind(needs_review)
         .bind(now)
         .bind(now)
         .bind(refresh)
@@ -729,7 +797,7 @@ impl WriteActor {
         .bind(metadata.vote_average)
         .bind(metadata.vote_count)
         .bind(metadata.content_rating.as_deref())
-        .bind(needs_review)
+        .bind(needs_review || metadata.needs_review)
         .bind(mariner_types::iso_date_to_epoch(
             metadata.release_date.as_deref(),
         )) // air_date ≈ release date.
@@ -763,6 +831,25 @@ impl WriteActor {
             &metadata.images,
         )
         .await?;
+
+        if let Some(entity_type) = entity_type {
+            self.replace_translations(
+                entity_type,
+                item_id.as_str(),
+                &metadata.provider,
+                &metadata.translations,
+            )
+            .await?;
+            if entity_type == "movie" {
+                self.replace_alternate_titles(
+                    "movie",
+                    item_id.as_str(),
+                    &metadata.provider,
+                    metadata,
+                )
+                .await?;
+            }
+        }
 
         // Music items have no registry entity (provider_ids CHECK), so they skip
         // this entirely.

@@ -23,13 +23,14 @@ impl WriteActor {
                 })?;
                 let id = ShowId::new();
                 sqlx::query(
-                    "INSERT INTO tv_shows (id, library_id, title, provider_id, provider, \
+                    "INSERT INTO tv_shows (id, library_id, title, title_key, provider_id, provider, \
                          poster_url, overview, year, content_rating, created_at, updated_at) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, NULL, ?6, ?7)",
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, NULL, NULL, ?7, ?8)",
                 )
                 .bind(&id)
                 .bind(&library_id)
                 .bind(&parsed.title)
+                .bind(&show_name)
                 .bind(None::<&str>)
                 .bind(None::<&str>)
                 .bind(now)

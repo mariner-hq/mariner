@@ -88,7 +88,7 @@ async fn find_by_library_id_returns_shows() {
         &db.handle,
         &NewTvShow {
             library_id: lib_id.clone(),
-            title: "Example Title".to_owned(),
+            title: "Second Title".to_owned(),
             provider_id: None,
             provider: None,
             created_at: t,
@@ -103,7 +103,7 @@ async fn find_by_library_id_returns_shows() {
         .expect("find_by_library_id");
     assert_eq!(shows.len(), 2);
     assert_eq!(shows[0].title, "Example Title"); // ordered by title
-    assert_eq!(shows[1].title, "Example Title");
+    assert_eq!(shows[1].title, "Second Title");
 }
 
 #[tokio::test]
@@ -274,6 +274,45 @@ async fn delete_show_with_seasons_fails() {
     crate::models::tv_season::delete(&db.handle, season.id)
         .await
         .expect("cleanup season");
+}
+
+#[tokio::test]
+async fn non_ascii_title_identity_uses_shared_normalization() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let t = now();
+    let lib_id = seed_library(&db.handle).await;
+    let new_show = NewTvShow {
+        library_id: lib_id.clone(),
+        title: "Élite".to_owned(),
+        provider_id: None,
+        provider: None,
+        created_at: t,
+        updated_at: t,
+    };
+    test_support::insert_tv_show(&db.handle, &new_show)
+        .await
+        .expect("insert Élite");
+
+    // Lookup normalizes with the same Rust rule regardless of caller casing.
+    for query in ["élite", "ÉLITE", " Élite "] {
+        let found = find_by_title_and_library(&pool, query, lib_id.clone())
+            .await
+            .expect("find");
+        assert!(found.is_some(), "{query:?} must match Élite");
+    }
+
+    // A second insert with different Unicode casing collides on `title_key`.
+    let duplicate = NewTvShow {
+        title: "élite".to_owned(),
+        ..new_show
+    };
+    assert!(
+        test_support::insert_tv_show(&db.handle, &duplicate)
+            .await
+            .is_err(),
+        "duplicate normalized title must violate the unique identity index"
+    );
 }
 
 #[tokio::test]

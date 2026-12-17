@@ -1103,6 +1103,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tv_rescan_with_non_ascii_title_keeps_one_show() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
+        let dir = TempDir::new().expect("create temp dir");
+
+        let show_dir = dir.path().join("Élite");
+        fs::create_dir_all(show_dir.join("s01")).expect("create dirs");
+        touch(&show_dir.join("s01").join("E01.mkv"));
+        touch(&show_dir.join("s01").join("E02.mkv"));
+
+        for _ in 0..2 {
+            ScannerService::new(pool.clone())
+                .with_write_actor(db.handle.clone())
+                .scan_library(&lib, dir.path())
+                .await
+                .expect("scan should succeed");
+        }
+
+        let shows = mariner_db::models::tv_show::find_by_library_id(&pool, lib.id)
+            .await
+            .expect("find shows");
+        assert_eq!(shows.len(), 1, "repeated scan must not duplicate Élite");
+        assert_eq!(shows[0].title, "Élite");
+    }
+
+    #[tokio::test]
     async fn tv_scan_deduplicates_show_across_seasons() {
         let db = test_support::test_db().await;
         let pool = db.pool.clone();

@@ -1126,6 +1126,10 @@ export const deStrings: LocaleBundle = {
       refreshFolders: "Ordner aktualisieren",
       pathLockedNote:
         "Diese Mediathek enthält bereits Inhalte, daher ist ihr Pfad gesperrt. Lösche sie und erstelle sie neu, um auf einen anderen Ort zu verweisen.",
+      language: "Inhaltssprache",
+      languageDefault: "Serverstandard verwenden",
+      languageHint:
+        "Sprache der Dateinamen/Inhalte dieser Bibliothek: wird zum Abgleichen alternativer/übersetzter Titel und Metadaten verwendet.",
     },
     scan: {
       title: "Scan",

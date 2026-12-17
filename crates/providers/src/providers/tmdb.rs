@@ -20,9 +20,10 @@ use crate::http_client::{HttpClient, build_http_client};
 use crate::pacing::{ProviderPacerRegistry, RateLimiter};
 use crate::traits::{MatchProvider, RateLimit};
 use crate::types::{
-    ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderCrewMember,
-    ProviderEpisode, ProviderGenre, ProviderImage, ProviderMediaType, ProviderMetadata,
-    ProviderRemoteId, ProviderSearchResult, ProviderSeason, ProviderTrailer,
+    ProviderAlternateTitle, ProviderCastMember, ProviderCompany, ProviderContentRating,
+    ProviderCrewMember, ProviderEpisode, ProviderGenre, ProviderImage, ProviderMediaType,
+    ProviderMetadata, ProviderRemoteId, ProviderSearchResult, ProviderSeason, ProviderTrailer,
+    ProviderTranslation,
 };
 use mariner_types::LibraryType;
 
@@ -114,6 +115,12 @@ struct TmdbMovieDetail {
     videos: Option<TmdbVideos>,
     #[serde(rename = "content_ratings", default)]
     content_ratings: Option<TmdbContentRatingsResponse>,
+    /// `append_to_response=translations` (all languages).
+    #[serde(default)]
+    translations: Option<TmdbTranslationsResponse>,
+    /// `append_to_response=alternative_titles`.
+    #[serde(rename = "alternative_titles", default)]
+    alternative_titles: Option<TmdbAlternativeTitles>,
 }
 
 /// Response for `/3/tv/{series_id}`; the id is known from the URL path.
@@ -163,6 +170,12 @@ struct TmdbTvDetail {
     videos: Option<TmdbVideos>,
     #[serde(rename = "content_ratings", default)]
     content_ratings: Option<TmdbContentRatingsResponse>,
+    /// `append_to_response=translations` (all languages).
+    #[serde(default)]
+    translations: Option<TmdbTranslationsResponse>,
+    /// `append_to_response=alternative_titles`.
+    #[serde(rename = "alternative_titles", default)]
+    alternative_titles: Option<TmdbAlternativeTitles>,
 }
 
 /// `external_ids` block from movie/tv details (via `append_to_response`).
@@ -363,6 +376,123 @@ struct TmdbSeasonDetail {
     /// `append_to_response=videos` — season-level trailers/clips.
     #[serde(default)]
     videos: Option<TmdbVideos>,
+    #[serde(default)]
+    translations: Option<TmdbTranslationsResponse>,
+}
+
+/// `translations` block (movie/tv/season). Source:
+/// <https://developer.themoviedb.org/reference/movie-translations> and
+/// <https://developer.themoviedb.org/reference/tv-series-translations>.
+#[derive(Debug, Deserialize, Default)]
+struct TmdbTranslationsResponse {
+    #[serde(default)]
+    translations: Vec<TmdbTranslation>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbTranslation {
+    #[serde(rename = "iso_639_1", default)]
+    iso_639_1: Option<String>,
+    #[serde(default)]
+    data: Option<TmdbTranslationData>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbTranslationData {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    overview: Option<String>,
+    #[serde(default)]
+    tagline: Option<String>,
+}
+
+/// `alternative_titles` block: movies carry `titles`, TV carries `results`.
+/// Source: <https://developer.themoviedb.org/reference/movie-alternative-titles>.
+#[derive(Debug, Deserialize, Default)]
+struct TmdbAlternativeTitles {
+    #[serde(default)]
+    titles: Vec<TmdbAlternativeTitle>,
+    #[serde(default)]
+    results: Vec<TmdbAlternativeTitle>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbAlternativeTitle {
+    #[serde(rename = "iso_3166_1", default)]
+    iso_3166_1: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+fn translations_from_tmdb(response: Option<&TmdbTranslationsResponse>) -> Vec<ProviderTranslation> {
+    let Some(response) = response else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for tr in &response.translations {
+        let Some(language) = tr
+            .iso_639_1
+            .as_deref()
+            .and_then(mariner_types::normalize_language)
+            .filter(|l| mariner_types::is_supported_metadata_language(l))
+        else {
+            continue;
+        };
+        let Some(data) = &tr.data else { continue };
+        let title = data.title.as_deref().or(data.name.as_deref());
+        if let Some(title) = title.filter(|v| !v.trim().is_empty()) {
+            out.push(ProviderTranslation {
+                language: language.clone(),
+                field: "title".to_owned(),
+                value: title.to_owned(),
+            });
+        }
+        if let Some(overview) = data.overview.as_deref().filter(|v| !v.trim().is_empty()) {
+            out.push(ProviderTranslation {
+                language: language.clone(),
+                field: "overview".to_owned(),
+                value: overview.to_owned(),
+            });
+        }
+        if let Some(tagline) = data.tagline.as_deref().filter(|v| !v.trim().is_empty()) {
+            out.push(ProviderTranslation {
+                language,
+                field: "tagline".to_owned(),
+                value: tagline.to_owned(),
+            });
+        }
+    }
+    out
+}
+
+fn alternate_titles_from_tmdb(
+    response: Option<&TmdbAlternativeTitles>,
+) -> Vec<ProviderAlternateTitle> {
+    let Some(response) = response else {
+        return Vec::new();
+    };
+    response
+        .titles
+        .iter()
+        .chain(response.results.iter())
+        .filter_map(|alt| {
+            let title = alt.title.as_deref()?.trim();
+            if title.is_empty() {
+                return None;
+            }
+            let language = alt
+                .iso_3166_1
+                .as_deref()
+                .and_then(mariner_types::country_supported_language)?;
+            Some(ProviderAlternateTitle {
+                language: Some(language.to_owned()),
+                title: title.to_owned(),
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -442,6 +572,21 @@ fn video_url(site: Option<&str>, key: &str) -> String {
     match site {
         Some("Vimeo") => format!("https://vimeo.com/{key}"),
         _ => format!("https://www.youtube.com/watch?v={key}"),
+    }
+}
+
+/// Adapt the shared ISO 639-1 base language to TMDb's BCP 47 tag shape.
+fn tmdb_language_tag(language: &str) -> String {
+    let base = mariner_types::normalize_language(language)
+        .unwrap_or_else(|| language.trim().to_ascii_lowercase());
+    match base.as_str() {
+        "en" => "en-US".to_owned(),
+        "ar" => "ar-SA".to_owned(),
+        "de" => "de-DE".to_owned(),
+        "es" => "es-ES".to_owned(),
+        "fr" => "fr-FR".to_owned(),
+        "pt" => "pt-PT".to_owned(),
+        other => other.to_owned(),
     }
 }
 
@@ -844,6 +989,76 @@ impl MatchProvider for TmdbProvider {
         Ok(results)
     }
 
+    async fn search_with_language(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+        language: &str,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        // TMDb accepts a language query parameter on search; adapt the shared
+        // ISO 639-1 base code to a BCP 47 tag.
+        let (endpoint, provider_media_type, prefix) = match media_type {
+            LibraryType::Movie => (
+                "search/movie",
+                ProviderMediaType::Movie,
+                PROVIDER_ID_MOVIE_PREFIX,
+            ),
+            LibraryType::Tv => ("search/tv", ProviderMediaType::Tv, PROVIDER_ID_TV_PREFIX),
+            other => {
+                return Err(ProviderError::ProviderFailure(format!(
+                    "TMDb search does not support media type: {other:?}"
+                )));
+            }
+        };
+        let tag = tmdb_language_tag(language);
+        let body: TmdbSearchResponse = self
+            .get_json(endpoint, &[("query", query), ("language", tag.as_str())])
+            .await?;
+        let results: Vec<ProviderSearchResult> = body
+            .results
+            .into_iter()
+            .map(|r| {
+                let title = r.title.or(r.name).unwrap_or_default();
+                let year = r
+                    .release_date
+                    .or(r.first_air_date)
+                    .as_ref()
+                    .and_then(|d| d.split('-').next())
+                    .and_then(|y| y.parse::<i64>().ok());
+                ProviderSearchResult {
+                    provider_id: format!("{prefix}{}", r.id),
+                    title,
+                    year,
+                    media_type: provider_media_type.clone(),
+                    poster_url: r.poster_path.map(|path| format!("{TMDB_THUMB_BASE}{path}")),
+                }
+            })
+            .collect();
+        if results.is_empty() {
+            return Err(ProviderError::NotFound(query.to_string()));
+        }
+        Ok(results)
+    }
+
+    async fn fetch_alternate_titles(
+        &self,
+        provider_id: &str,
+        _library_type: &LibraryType,
+        _language: &str,
+    ) -> Result<Vec<ProviderAlternateTitle>, ProviderError> {
+        let (tmdb_id, endpoint) =
+            if let Some(id) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
+                (id, "movie")
+            } else if let Some(id) = provider_id.strip_prefix(PROVIDER_ID_TV_PREFIX) {
+                (id, "tv")
+            } else {
+                return Ok(Vec::new());
+            };
+        let path = format!("{endpoint}/{tmdb_id}/alternative_titles");
+        let response: TmdbAlternativeTitles = self.get_json(&path, &[]).await?;
+        Ok(alternate_titles_from_tmdb(Some(&response)))
+    }
+
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
         let (tmdb_id, media_type) =
             if let Some(id_str) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
@@ -866,7 +1081,7 @@ impl MatchProvider for TmdbProvider {
                     ("language", lang),
                     (
                         "append_to_response",
-                        "credits,external_ids,videos,content_ratings",
+                        "credits,external_ids,videos,content_ratings,translations,alternative_titles",
                     ),
                 ];
                 let (detail, content_rating): (
@@ -1015,6 +1230,10 @@ impl MatchProvider for TmdbProvider {
                     revenue: detail.revenue,
                     trailers,
                     images,
+                    translations: translations_from_tmdb(detail.translations.as_ref()),
+                    alternate_titles: alternate_titles_from_tmdb(
+                        detail.alternative_titles.as_ref(),
+                    ),
                     ..Default::default()
                 })
             }
@@ -1029,7 +1248,7 @@ impl MatchProvider for TmdbProvider {
                     ("language", lang),
                     (
                         "append_to_response",
-                        "credits,external_ids,videos,content_ratings",
+                        "credits,external_ids,videos,content_ratings,translations,alternative_titles",
                     ),
                 ];
                 let (detail, content_rating): (
@@ -1089,7 +1308,10 @@ impl MatchProvider for TmdbProvider {
                             match self
                                 .get_json::<TmdbSeasonDetail>(
                                     &path,
-                                    &[("language", lang), ("append_to_response", "videos")],
+                                    &[
+                                        ("language", lang),
+                                        ("append_to_response", "videos,translations"),
+                                    ],
                                 )
                                 .await
                             {
@@ -1129,6 +1351,16 @@ impl MatchProvider for TmdbProvider {
                                                 .collect()
                                         })
                                         .unwrap_or_default();
+                                    provider_season.translations =
+                                        translations_from_tmdb(season_detail.translations.as_ref())
+                                            .into_iter()
+                                            .map(|mut t| {
+                                                if t.field == "title" {
+                                                    t.field = "name".to_owned();
+                                                }
+                                                t
+                                            })
+                                            .collect();
                                 }
                                 Err(e) => {
                                     tracing::warn!(
@@ -1274,6 +1506,10 @@ impl MatchProvider for TmdbProvider {
                     average_runtime: detail.episode_run_time.first().copied().map(|r| r as i64),
                     trailers,
                     images,
+                    translations: translations_from_tmdb(detail.translations.as_ref()),
+                    alternate_titles: alternate_titles_from_tmdb(
+                        detail.alternative_titles.as_ref(),
+                    ),
                     ..Default::default()
                 })
             }
@@ -2406,5 +2642,38 @@ mod tests {
 
         assert_eq!(meta.title, "Example Title");
         assert_eq!(meta.year, Some(2010));
+    }
+    #[test]
+    fn parses_tmdb_translations_and_alternative_titles_for_supported_languages() {
+        let tr: TmdbTranslationsResponse = serde_json::from_value(serde_json::json!({
+            "translations": [
+                {"iso_639_1": "ar", "data": {"name": "صراع العروش", "overview": "نظرة عامة"}},
+                {"iso_639_1": "ja", "data": {"name": "ゲーム・オブ・スローンズ"}}
+            ]
+        }))
+        .expect("translations");
+        let out = translations_from_tmdb(Some(&tr));
+        assert!(
+            out.iter()
+                .any(|t| t.language == "ar" && t.field == "title" && t.value == "صراع العروش")
+        );
+        assert!(
+            !out.iter().any(|t| t.language == "ja"),
+            "unsupported languages are not stored"
+        );
+
+        let alts: TmdbAlternativeTitles = serde_json::from_value(serde_json::json!({
+            "results": [
+                {"iso_3166_1": "SA", "title": "صراع العروش"},
+                {"iso_3166_1": "XX", "title": "Unknown"}
+            ]
+        }))
+        .expect("alts");
+        let out = alternate_titles_from_tmdb(Some(&alts));
+        assert!(
+            out.iter()
+                .any(|a| a.title == "صراع العروش" && a.language.as_deref() == Some("ar"))
+        );
+        assert!(!out.iter().any(|a| a.title == "Unknown"));
     }
 }

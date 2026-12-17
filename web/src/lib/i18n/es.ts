@@ -1121,6 +1121,10 @@ export const esStrings: LocaleBundle = {
       refreshFolders: "Actualizar carpetas",
       pathLockedNote:
         "Esta biblioteca ya tiene contenido, así que su ruta está bloqueada. Elimínala y vuelve a crearla para apuntar a otra ubicación.",
+      language: "Idioma del contenido",
+      languageDefault: "Usar valor del servidor",
+      languageHint:
+        "Idioma de los nombres de archivo/contenido de esta biblioteca: se usa para coincidir con títulos alternativos/traducidos y metadatos.",
     },
     scan: {
       title: "Escaneo",

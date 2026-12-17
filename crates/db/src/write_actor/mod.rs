@@ -29,7 +29,7 @@ use mariner_types::ProfileKind;
 use mariner_types::probe::classify_chapter;
 use mariner_types::providers::{
     ProviderCastMember, ProviderCompany, ProviderCrewMember, ProviderEpisode, ProviderGenre,
-    ProviderImage, ProviderMetadata, ProviderRemoteId, ProviderTrailer,
+    ProviderImage, ProviderMetadata, ProviderRemoteId, ProviderTrailer, ProviderTranslation,
 };
 use sqlx::ConnectOptions;
 use sqlx::SqliteConnection;
@@ -690,6 +690,8 @@ pub enum TableName {
     MediaMarkers,
     MarkerAnalysis,
     DuplicateResolutions,
+    MetadataTranslations,
+    AlternateTitles,
     Themes,
     ThemeState,
 }
@@ -747,6 +749,8 @@ impl TableName {
             TableName::MediaMarkers => "media_markers",
             TableName::MarkerAnalysis => "marker_analysis",
             TableName::DuplicateResolutions => "duplicate_resolutions",
+            TableName::MetadataTranslations => "metadata_translations",
+            TableName::AlternateTitles => "alternate_titles",
             TableName::Themes => "themes",
             TableName::ThemeState => "theme_state",
         }
@@ -1519,6 +1523,7 @@ mod devices;
 mod enrich;
 mod generic;
 mod linkage;
+mod localized;
 mod maintenance;
 mod markers;
 mod playback;

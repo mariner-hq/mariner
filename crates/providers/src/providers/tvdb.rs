@@ -19,9 +19,9 @@ use crate::error::ProviderError;
 use crate::http_client::{HttpClient, build_http_client};
 use crate::traits::{MatchProvider, RateLimit};
 use crate::types::{
-    ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderEpisode, ProviderGenre,
-    ProviderImage, ProviderMediaType, ProviderMetadata, ProviderRemoteId, ProviderSearchResult,
-    ProviderSeason, ProviderTrailer,
+    ProviderAlternateTitle, ProviderCastMember, ProviderCompany, ProviderContentRating,
+    ProviderEpisode, ProviderGenre, ProviderImage, ProviderMediaType, ProviderMetadata,
+    ProviderRemoteId, ProviderSearchResult, ProviderSeason, ProviderTrailer, ProviderTranslation,
 };
 use mariner_types::LibraryType;
 
@@ -140,6 +140,8 @@ struct TvdbSeason {
 struct TvdbSeasonExtendedDetail {
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
     trailers: Vec<TvdbTrailer>,
+    #[serde(default)]
+    translations: Option<TvdbTranslations>,
 }
 
 /// Extended person detail from `GET /people/{id}/extended`. The
@@ -153,6 +155,128 @@ struct TvdbPeopleExtendedDetail {
         deserialize_with = "deserialize_null_as_default"
     )]
     remote_ids: Vec<TvdbRemoteId>,
+}
+
+/// TVDb extended-record translations block (`meta=translations`). Swagger
+/// schema: TranslationExtended { nameTranslations[], overviewTranslations[],
+/// alias[] }; each Translation carries language, name, overview, aliases.
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct TvdbTranslations {
+    #[serde(default)]
+    name_translations: Vec<TvdbTranslation>,
+    #[serde(default)]
+    overview_translations: Vec<TvdbTranslation>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct TvdbTranslation {
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    overview: Option<String>,
+    #[serde(default)]
+    tagline: Option<String>,
+    #[serde(default)]
+    aliases: Vec<String>,
+}
+
+fn tvdb_translations(
+    translations: Option<&TvdbTranslations>,
+    title_field: &str,
+) -> Vec<ProviderTranslation> {
+    let Some(translations) = translations else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for tr in &translations.name_translations {
+        let Some(language) = tr
+            .language
+            .as_deref()
+            .and_then(mariner_types::normalize_language)
+            .filter(|l| mariner_types::is_supported_metadata_language(l))
+        else {
+            continue;
+        };
+        if let Some(name) = tr.name.as_deref().filter(|v| !v.trim().is_empty()) {
+            out.push(ProviderTranslation {
+                language: language.clone(),
+                field: title_field.to_owned(),
+                value: name.to_owned(),
+            });
+        }
+        if let Some(tagline) = tr.tagline.as_deref().filter(|v| !v.trim().is_empty()) {
+            out.push(ProviderTranslation {
+                language: language.clone(),
+                field: "tagline".to_owned(),
+                value: tagline.to_owned(),
+            });
+        }
+    }
+    for tr in &translations.overview_translations {
+        let Some(language) = tr
+            .language
+            .as_deref()
+            .and_then(mariner_types::normalize_language)
+            .filter(|l| mariner_types::is_supported_metadata_language(l))
+        else {
+            continue;
+        };
+        if let Some(overview) = tr.overview.as_deref().filter(|v| !v.trim().is_empty()) {
+            out.push(ProviderTranslation {
+                language,
+                field: "overview".to_owned(),
+                value: overview.to_owned(),
+            });
+        }
+    }
+    out
+}
+
+fn tvdb_alternate_titles(translations: Option<&TvdbTranslations>) -> Vec<ProviderAlternateTitle> {
+    let Some(translations) = translations else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for tr in &translations.name_translations {
+        let language = tr
+            .language
+            .as_deref()
+            .and_then(mariner_types::normalize_language)
+            .filter(|l| mariner_types::is_supported_metadata_language(l));
+        if let Some(language) = &language
+            && let Some(name) = tr.name.as_deref().filter(|v| !v.trim().is_empty())
+        {
+            out.push(ProviderAlternateTitle {
+                language: Some(language.clone()),
+                title: name.to_owned(),
+            });
+        }
+        let Some(language) = language else { continue };
+        for alias in &tr.aliases {
+            if !alias.trim().is_empty() {
+                out.push(ProviderAlternateTitle {
+                    language: Some(language.clone()),
+                    title: alias.trim().to_owned(),
+                });
+            }
+        }
+    }
+    out
+}
+
+fn tvdb_language_code(base: &str) -> Option<&'static str> {
+    match base {
+        "en" => Some("eng"),
+        "ar" => Some("ara"),
+        "de" => Some("deu"),
+        "es" => Some("spa"),
+        "fr" => Some("fra"),
+        "pt" => Some("por"),
+        _ => None,
+    }
 }
 
 /// Movie detail from `GET /movies/{id}/extended` (extended record).
@@ -181,6 +305,8 @@ struct TvdbMovieExtendedDetail {
     genres: Vec<TvdbGenre>,
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
     characters: Vec<TvdbCharacter>,
+    #[serde(default)]
+    translations: Option<TvdbTranslations>,
 }
 
 /// Series detail from `GET /series/{id}/extended`; `episodes[]` is only
@@ -243,6 +369,8 @@ struct TvdbSeriesExtendedDetail {
     status: Option<TvdbStatus>,
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
     trailers: Vec<TvdbTrailer>,
+    #[serde(default)]
+    translations: Option<TvdbTranslations>,
 }
 
 /// An episode from `GET /series/{id}/extended?meta=episodes`.
@@ -272,6 +400,8 @@ struct TvdbEpisode {
     absolute_number: Option<i64>,
     #[serde(rename = "finaleType", default)]
     finale_type: Option<String>,
+    #[serde(default)]
+    translations: Option<TvdbTranslations>,
 }
 
 /// A remote / cross-provider id from `remoteIds` (sourceName + id).
@@ -855,6 +985,48 @@ impl MatchProvider for TvdbProvider {
         Ok(mapped)
     }
 
+    async fn fetch_alternate_titles(
+        &self,
+        provider_id: &str,
+        _library_type: &LibraryType,
+        language: &str,
+    ) -> Result<Vec<ProviderAlternateTitle>, ProviderError> {
+        self.ensure_token().await?;
+        let base = mariner_types::normalize_language(language).unwrap_or_else(|| "en".into());
+        let Some(lang) = tvdb_language_code(&base) else {
+            return Ok(Vec::new());
+        };
+        let (id, kind) = if let Some(id) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
+            (id, "movies")
+        } else if let Some(id) = provider_id.strip_prefix(PROVIDER_ID_TV_PREFIX) {
+            (id, "series")
+        } else {
+            return Ok(Vec::new());
+        };
+        let path = format!("{kind}/{id}/translations/{lang}");
+        let record: TvdbTranslation = match self.get_json(&path, &[]).await {
+            Ok(data) => data,
+            Err(ProviderError::NotFound(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut out = Vec::new();
+        if let Some(name) = record.name.filter(|v| !v.trim().is_empty()) {
+            out.push(ProviderAlternateTitle {
+                language: Some(base.clone()),
+                title: name,
+            });
+        }
+        for alias in record.aliases {
+            if !alias.trim().is_empty() {
+                out.push(ProviderAlternateTitle {
+                    language: Some(base.clone()),
+                    title: alias.trim().to_owned(),
+                });
+            }
+        }
+        Ok(out)
+    }
+
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
         self.ensure_token().await?;
 
@@ -871,7 +1043,10 @@ impl MatchProvider for TvdbProvider {
         match media_type {
             ProviderMediaType::Movie => {
                 let detail: TvdbMovieExtendedDetail = self
-                    .get_json(&format!("movies/{tvdb_id}/extended"), &[])
+                    .get_json(
+                        &format!("movies/{tvdb_id}/extended"),
+                        &[("meta", "translations")],
+                    )
                     .await
                     .map_err(|e| match e {
                         ProviderError::NotFound(_) => {
@@ -944,13 +1119,15 @@ impl MatchProvider for TvdbProvider {
                     seasons: vec![],
                     artist_credits: vec![],
                     images,
+                    translations: tvdb_translations(detail.translations.as_ref(), "title"),
+                    alternate_titles: tvdb_alternate_titles(detail.translations.as_ref()),
                     ..Default::default()
                 })
             }
             ProviderMediaType::Tv => {
                 // `meta=episodes` is what makes TVDb embed `episodes[]`; without
                 // it the episodes are silently dropped.
-                let detail: TvdbSeriesExtendedDetail = self
+                let mut detail: TvdbSeriesExtendedDetail = self
                     .get_json(
                         &format!("series/{tvdb_id}/extended"),
                         &[("meta", "episodes")],
@@ -962,6 +1139,20 @@ impl MatchProvider for TvdbProvider {
                         }
                         other => other,
                     })?;
+                // The extended endpoint's `meta` parameter is single-valued
+                // (swagger enum: translations | episodes), so translations are
+                // a second lenient call when the episode payload did not
+                // already embed them.
+                if detail.translations.is_none()
+                    && let Ok(with_translations) = self
+                        .get_json::<TvdbSeriesExtendedDetail>(
+                            &format!("series/{tvdb_id}/extended"),
+                            &[("meta", "translations")],
+                        )
+                        .await
+                {
+                    detail.translations = with_translations.translations;
+                }
 
                 let year = detail.year.as_ref().and_then(|y| y.parse::<i64>().ok());
 
@@ -1033,6 +1224,7 @@ impl MatchProvider for TvdbProvider {
                             is_movie: ep.is_movie.map(|v| v != 0),
                             production_code: None,
                             image_type: ep.image_type,
+                            translations: tvdb_translations(ep.translations.as_ref(), "title"),
                         });
                 }
 
@@ -1079,6 +1271,8 @@ impl MatchProvider for TvdbProvider {
                                     published_at: None,
                                 })
                                 .collect();
+                            provider_season.translations =
+                                tvdb_translations(season_detail.translations.as_ref(), "name");
                         }
                         seasons.push(provider_season);
                     }
@@ -1185,6 +1379,8 @@ impl MatchProvider for TvdbProvider {
                     score: detail.score,
                     trailers,
                     images,
+                    translations: tvdb_translations(detail.translations.as_ref(), "title"),
+                    alternate_titles: tvdb_alternate_titles(detail.translations.as_ref()),
                     ..Default::default()
                 })
             }
@@ -2201,5 +2397,33 @@ mod tests {
         assert_eq!(meta.title, "Example Title");
         assert_eq!(meta.year, Some(2010));
         assert_eq!(meta.content_rating.as_deref(), Some("PG-13"));
+    }
+    #[test]
+    fn parses_tvdb_translations_and_aliases() {
+        let tr: TvdbTranslations = serde_json::from_value(serde_json::json!({
+            "nameTranslations": [
+                {"language": "ara", "name": "صراع العروش", "aliases": ["Game of Thrones"]},
+                {"language": "jpn", "name": "ゲーム・オブ・スローンズ"}
+            ],
+            "overviewTranslations": [
+                {"language": "ara", "overview": "نظرة عامة"}
+            ]
+        }))
+        .expect("translations");
+        let vals = tvdb_translations(Some(&tr), "title");
+        assert!(
+            vals.iter()
+                .any(|t| t.language == "ar" && t.value == "صراع العروش")
+        );
+        assert!(
+            vals.iter()
+                .any(|t| t.language == "ar" && t.field == "overview")
+        );
+        assert!(!vals.iter().any(|t| t.language == "ja"));
+        let alts = tvdb_alternate_titles(Some(&tr));
+        assert!(
+            alts.iter()
+                .any(|a| a.title == "Game of Thrones" && a.language.as_deref() == Some("ar"))
+        );
     }
 }

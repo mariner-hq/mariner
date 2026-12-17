@@ -174,7 +174,10 @@ pub async fn get_person_credits(
         .list_person_items(PersonId::parse_str(&person_id)?, offset, limit, &viewer)
         .await?;
 
-    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
+    Ok(Json(PaginatedLibraryItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 #[cfg(test)]

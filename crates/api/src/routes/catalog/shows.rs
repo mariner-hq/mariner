@@ -93,7 +93,16 @@ pub async fn list_shows(
             allowed.as_deref(),
         )
         .await?;
-    let result = shows.iter().map(ShowResponse::from_show).collect();
+    let translations = state.show_service.translations_for_shows(&shows).await?;
+    let result = shows
+        .iter()
+        .map(|show| {
+            ShowResponse::from_show(show).localized(
+                translations.get(&show.id).unwrap_or(&Default::default()),
+                &auth.ui_language,
+            )
+        })
+        .collect();
     Ok(Json(result))
 }
 
@@ -118,7 +127,10 @@ pub async fn get_show(
     let detail = service
         .get_show(ShowId::parse_str(&id)?, Some((&auth.id(), auth.is_admin())))
         .await?;
-    Ok(Json(ShowDetailResponse::from_detail(&detail)))
+    Ok(Json(ShowDetailResponse::from_detail_localized(
+        &detail,
+        &auth.ui_language,
+    )))
 }
 
 /// List a show's seasons, ordered by season number.
@@ -145,7 +157,15 @@ pub async fn get_show_seasons(
     let result = detail
         .seasons
         .iter()
-        .map(SeasonResponse::from_season)
+        .map(|season| {
+            SeasonResponse::from_season(season).localized(
+                detail
+                    .season_translations
+                    .get(&season.id)
+                    .unwrap_or(&Default::default()),
+                &auth.ui_language,
+            )
+        })
         .collect();
     Ok(Json(result))
 }
@@ -190,7 +210,10 @@ pub async fn get_show_items(
             auth.is_admin(),
         )
         .await?;
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 /// Get a season with its parent show.
@@ -217,7 +240,10 @@ pub async fn get_season(
             Some((&auth.id(), auth.is_admin())),
         )
         .await?;
-    Ok(Json(SeasonDetailResponse::from_season_detail(&detail)))
+    Ok(Json(SeasonDetailResponse::from_season_detail_localized(
+        &detail,
+        &auth.ui_language,
+    )))
 }
 
 /// List a season's episodes, paginated and fully enriched, ordered by episode
@@ -260,7 +286,10 @@ pub async fn get_season_items(
             auth.is_admin(),
         )
         .await?;
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 /// Admin-triggered show enrichment — enqueues the show (and its seasons) plus

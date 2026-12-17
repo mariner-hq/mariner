@@ -1,0 +1,169 @@
+use super::*;
+
+impl WriteActor {
+    /// Replace one entity's localized display fields (display-only; never
+    /// identity). Unknown languages/fields and empty values are dropped.
+    pub(super) async fn replace_translations(
+        &mut self,
+        entity_type: &str,
+        entity_id: &str,
+        provider: &str,
+        translations: &[ProviderTranslation],
+    ) -> Result<(), WriteError> {
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        sqlx::query("DELETE FROM metadata_translations WHERE entity_type = ?1 AND entity_id = ?2")
+            .bind(entity_type)
+            .bind(entity_id)
+            .execute(&mut self.conn)
+            .await?;
+        for t in translations {
+            let Some(language) = mariner_types::normalize_language(&t.language) else {
+                continue;
+            };
+            if !mariner_types::is_supported_metadata_language(&language) {
+                continue;
+            }
+            if !matches!(t.field.as_str(), "title" | "name" | "overview" | "tagline") {
+                continue;
+            }
+            let value = t.value.trim();
+            if value.is_empty() {
+                continue;
+            }
+            let normalized = mariner_types::normalize_name(value);
+            sqlx::query(
+            "INSERT INTO metadata_translations \
+                 (entity_type, entity_id, language, field, value, normalized_value, source, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+             ON CONFLICT(entity_type, entity_id, language, field) DO UPDATE SET \
+                 value = excluded.value, normalized_value = excluded.normalized_value, \
+                 source = excluded.source, updated_at = excluded.updated_at",
+        )
+        .bind(entity_type)
+        .bind(entity_id)
+        .bind(&language)
+        .bind(&t.field)
+        .bind(value)
+        .bind(normalized)
+        .bind(provider)
+        .bind(now)
+        .bind(now)
+        .execute(&mut self.conn)
+        .await?;
+        }
+        Ok(())
+    }
+
+    /// Replace the provider's alternate/translated titles for a movie or show,
+    /// plus derived romanizations for non-Latin titles so local search finds
+    /// them from either script.
+    pub(super) async fn replace_alternate_titles(
+        &mut self,
+        entity_type: &str,
+        entity_id: &str,
+        provider: &str,
+        metadata: &ProviderMetadata,
+    ) -> Result<(), WriteError> {
+        let primary_title = metadata.title.as_str();
+        let original_language = metadata.original_language.as_deref();
+        let alternates = metadata.alternate_titles.as_slice();
+        let translations = metadata.translations.as_slice();
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        let translit_source = format!("{provider}:transliteration");
+        sqlx::query(
+            "DELETE FROM alternate_titles \
+         WHERE entity_type = ?1 AND entity_id = ?2 AND source IN (?3, ?4)",
+        )
+        .bind(entity_type)
+        .bind(entity_id)
+        .bind(provider)
+        .bind(&translit_source)
+        .execute(&mut self.conn)
+        .await?;
+
+        let mut rows: Vec<(String, String)> = Vec::new(); // (language, title)
+        let primary_language = original_language
+            .and_then(mariner_types::normalize_language)
+            .filter(|l| mariner_types::is_supported_metadata_language(l))
+            .unwrap_or_else(|| "en".to_owned());
+        if !primary_title.trim().is_empty() {
+            rows.push((primary_language, primary_title.trim().to_owned()));
+        }
+        for t in translations {
+            if !matches!(t.field.as_str(), "title" | "name") {
+                continue;
+            }
+            let Some(language) = mariner_types::normalize_language(&t.language) else {
+                continue;
+            };
+            if !mariner_types::is_supported_metadata_language(&language) {
+                continue;
+            }
+            let title = t.value.trim();
+            if !title.is_empty() {
+                rows.push((language, title.to_owned()));
+            }
+        }
+        for a in alternates {
+            let title = a.title.trim();
+            if title.is_empty() {
+                continue;
+            }
+            let Some(language) = a
+                .language
+                .as_deref()
+                .and_then(mariner_types::normalize_language)
+                .filter(|l| mariner_types::is_supported_metadata_language(l))
+            else {
+                continue;
+            };
+            rows.push((language, title.to_owned()));
+        }
+
+        for (language, title) in rows {
+            let normalized = mariner_types::normalize_name(&title);
+            if normalized.is_empty() {
+                continue;
+            }
+            sqlx::query(
+            "INSERT OR IGNORE INTO alternate_titles \
+                 (entity_type, entity_id, source, language, title, normalized_title, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )
+        .bind(entity_type)
+        .bind(entity_id)
+        .bind(provider)
+        .bind(&language)
+        .bind(&title)
+        .bind(&normalized)
+        .bind(now)
+        .bind(now)
+        .execute(&mut self.conn)
+        .await?;
+
+            if mariner_types::has_non_latin_script(&title) {
+                let romanized = mariner_types::normalize_name(&mariner_types::romanize(&title));
+                if !romanized.is_empty() && romanized != normalized {
+                    sqlx::query(
+                    "INSERT OR IGNORE INTO alternate_titles \
+                         (entity_type, entity_id, source, language, title, normalized_title, created_at, updated_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                )
+                .bind(entity_type)
+                .bind(entity_id)
+                .bind(&translit_source)
+                .bind(&language)
+                .bind(&romanized)
+                .bind(&romanized)
+                .bind(now)
+                .bind(now)
+                .execute(&mut self.conn)
+                .await?;
+                }
+            }
+        }
+        Ok(())
+    }
+}

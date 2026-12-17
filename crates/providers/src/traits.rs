@@ -31,6 +31,39 @@ pub trait MatchProvider: Send + Sync {
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError>;
 
+    /// Search using an explicit per-call content language context (resolved from
+    /// the library's language or the server fallback). Defaults to the
+    /// provider's language-agnostic search for simple/stub providers.
+    async fn search_with_language(
+        &self,
+        query: &str,
+        library_type: &LibraryType,
+        _language: &str,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        self.search(query, library_type).await
+    }
+
+    /// Fetch details with an explicit per-call language context. Providers that
+    /// harvest all supported translations still use this for request defaults.
+    async fn fetch_details_with_language(
+        &self,
+        provider_id: &str,
+        _language: &str,
+    ) -> Result<ProviderMetadata, ProviderError> {
+        self.fetch_details(provider_id).await
+    }
+
+    /// Fetch alternate/translated titles for one candidate, used lazily by the
+    /// gateway only when primary-title matching fails or is ambiguous.
+    async fn fetch_alternate_titles(
+        &self,
+        _provider_id: &str,
+        _library_type: &LibraryType,
+        _language: &str,
+    ) -> Result<Vec<crate::types::ProviderAlternateTitle>, ProviderError> {
+        Ok(Vec::new())
+    }
+
     /// Return `id` in canonical scoped form for this provider — e.g. TMDB
     /// returns `tmdb-movie-<id>` for a movie library. An id already carrying
     /// this provider's prefix is returned unchanged, since a scoped id is

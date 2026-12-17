@@ -105,7 +105,7 @@ async fn same_season_number_different_shows_is_allowed() {
         &db.handle,
         &NewTvShow {
             library_id: show_a.library_id,
-            title: "Example Title".to_owned(),
+            title: "Another Show".to_owned(),
             provider_id: None,
             provider: None,
             created_at: t,
