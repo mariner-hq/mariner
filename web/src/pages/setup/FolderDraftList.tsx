@@ -91,6 +91,7 @@ export function FolderDraftList({
                   </label>
                   <select
                     id={`folder-language-${draft.path}`}
+                    aria-label={`${strings.admin.libraries.language}: ${draft.path}`}
                     value={draft.language ?? ""}
                     disabled={creating || state.status === "created"}
                     onChange={(event) => onLanguageChange(draft.path, event.target.value)}

@@ -165,6 +165,12 @@ pub struct ProviderMetadata {
     pub translations: Vec<ProviderTranslation>,
     /// Alternate/translated titles for matching and local search.
     pub alternate_titles: Vec<ProviderAlternateTitle>,
+    /// Language of `title` (the requested provider language), normalized ISO
+    /// 639-1 when known. Keeps primary-title alias rows correctly tagged.
+    pub title_language: Option<String>,
+    /// The provider's original-language title when exposed separately (kept
+    /// even for languages outside the six supported display languages).
+    pub original_title: Option<String>,
     /// True when the match is accepted but still needs human review (e.g. an
     /// exact title match with a ±1–2 year discrepancy).
     pub needs_review: bool,

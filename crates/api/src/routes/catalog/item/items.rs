@@ -613,4 +613,61 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["title"], "Game of Thrones");
     }
+
+    #[tokio::test]
+    async fn manual_override_wins_over_translation_for_providerless_item() {
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/movies/manual.mkv").await;
+        seed_metadata_override(&db.handle, &item.id, "title", "Manual Title").await;
+        let t = now_secs();
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+        db.handle
+            .insert(
+                WritePriority::Low,
+                TableName::MetadataTranslations,
+                vec![
+                    "entity_type",
+                    "entity_id",
+                    "language",
+                    "field",
+                    "value",
+                    "normalized_value",
+                    "source",
+                    "created_at",
+                    "updated_at",
+                ],
+                vec![
+                    SqlValue::text("movie"),
+                    SqlValue::text(item.id.to_string()),
+                    SqlValue::text("ar"),
+                    SqlValue::text("title"),
+                    SqlValue::text("مترجم"),
+                    SqlValue::text(mariner_core::normalize_name("مترجم")),
+                    SqlValue::text("tmdb"),
+                    SqlValue::integer(t),
+                    SqlValue::integer(t),
+                ],
+            )
+            .await
+            .expect("seed translation");
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{}", item.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("accept-language", "ar")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(
+            body["title"], "Manual Title",
+            "manual title override must not be shadowed by a translation"
+        );
+    }
 }

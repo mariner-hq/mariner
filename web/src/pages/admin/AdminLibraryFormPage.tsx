@@ -152,6 +152,7 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
             </label>
             <select
               id="lib-language"
+              aria-describedby="lib-language-hint"
               value={language}
               onChange={(event) => setLanguage(event.target.value)}
               className={adminInputClasses}
@@ -163,7 +164,9 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
                 </option>
               ))}
             </select>
-            <p className="text-label-md text-on-surface-variant">{strings.admin.libraries.languageHint}</p>
+            <p id="lib-language-hint" className="text-label-md text-on-surface-variant">
+              {strings.admin.libraries.languageHint}
+            </p>
           </div>
 
           <div className="space-y-2">

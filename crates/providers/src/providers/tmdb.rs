@@ -74,6 +74,8 @@ struct TmdbSearchResult {
 struct TmdbMovieDetail {
     #[serde(default)]
     title: Option<String>,
+    #[serde(rename = "original_title", default)]
+    original_title: Option<String>,
     #[serde(default)]
     release_date: Option<String>,
     #[serde(default)]
@@ -128,6 +130,8 @@ struct TmdbMovieDetail {
 struct TmdbTvDetail {
     #[serde(default)]
     name: Option<String>,
+    #[serde(rename = "original_name", default)]
+    original_name: Option<String>,
     #[serde(default)]
     first_air_date: Option<String>,
     #[serde(default)]
@@ -1234,6 +1238,8 @@ impl MatchProvider for TmdbProvider {
                     alternate_titles: alternate_titles_from_tmdb(
                         detail.alternative_titles.as_ref(),
                     ),
+                    title_language: mariner_types::normalize_language(&self.language),
+                    original_title: detail.original_title,
                     ..Default::default()
                 })
             }
@@ -1510,6 +1516,8 @@ impl MatchProvider for TmdbProvider {
                     alternate_titles: alternate_titles_from_tmdb(
                         detail.alternative_titles.as_ref(),
                     ),
+                    title_language: mariner_types::normalize_language(&self.language),
+                    original_title: detail.original_name,
                     ..Default::default()
                 })
             }

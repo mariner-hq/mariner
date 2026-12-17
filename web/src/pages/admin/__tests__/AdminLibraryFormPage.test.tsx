@@ -123,7 +123,9 @@ describe("AdminLibraryFormPage", () => {
 
     fireEvent.change(await screen.findByLabelText(strings.admin.libraries.name), { target: { value: "Arabic" } });
     fireEvent.change(screen.getByLabelText(strings.admin.libraries.path), { target: { value: "/media/arabic" } });
-    fireEvent.change(screen.getByLabelText(strings.admin.libraries.language), { target: { value: "ar" } });
+    const languageSelect = screen.getByLabelText(strings.admin.libraries.language);
+    expect(languageSelect).toHaveAttribute("aria-describedby", "lib-language-hint");
+    fireEvent.change(languageSelect, { target: { value: "ar" } });
     fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.save }));
 
     await waitFor(() =>

@@ -105,20 +105,18 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Artist
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find an artist by its stored Rust-normalized name, returning `None` if no
-/// match. The enrichment pipeline normalizes names with `normalize_name` before
-/// both inserting and looking up, so a Unicode-aware exact comparison is
-/// sufficient (and avoids SQLite's ASCII-only `LOWER`).
-#[allow(dead_code)]
-pub async fn find_by_name_case_insensitive(
+/// Find an artist by name using the shared Unicode `normalize_name` rule before
+/// the exact comparison against the stored normalized name.
+pub async fn find_by_normalized_name(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     name: &str,
 ) -> Result<Option<Artist>, ModelError> {
+    let key = mariner_types::normalize_name(name);
     sqlx::query_as::<_, Artist>(
         "SELECT id, name, provider_id, provider, created_at, updated_at \
              FROM artists WHERE name = ?1",
     )
-    .bind(name)
+    .bind(key)
     .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

@@ -357,16 +357,42 @@ impl Gateway {
         library_type: &LibraryType,
         language: &str,
     ) -> Result<Option<SearchSelection>, ProviderError> {
+        if self.is_cooling_down(mp.name()) {
+            return Ok(None);
+        }
         let parsed_norm = normalize_title(&parsed.title);
         let parsed_rom = romanized_key(&parsed.title);
         let mut matches: Vec<ProviderSearchResult> = Vec::new();
         for result in dedupe_by_provider_id(results.to_vec()) {
+            if self.is_cooling_down(mp.name()) {
+                break;
+            }
             let mut titles: Vec<String> = vec![result.title.clone()];
-            if let Ok(alternates) = mp
+            if !mp.self_paced() {
+                self.pace(mp.name()).await;
+            }
+            match mp
                 .fetch_alternate_titles(&result.provider_id, library_type, language)
                 .await
             {
-                titles.extend(alternates.into_iter().map(|a| a.title));
+                Ok(alternates) => {
+                    titles.extend(alternates.into_iter().map(|a| a.title));
+                }
+                Err(ProviderError::RateLimited(_)) => {
+                    self.cool_down(mp.name());
+                    tracing::warn!(
+                        provider = mp.name(),
+                        "provider rate limited fetching alternate titles — cooling down"
+                    );
+                    return Ok(None);
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        provider = mp.name(),
+                        error = %error,
+                        "alternate-title fetch failed — continuing"
+                    );
+                }
             }
             let title_matches = titles.iter().any(|title| {
                 let cand_norm = normalize_title(title);
@@ -2348,5 +2374,62 @@ mod tests {
             .await
             .expect("exact romanization must match");
         assert_eq!(meta.title, "شيء آخر");
+    }
+
+    struct RateLimitedAlternateProvider {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl MatchProvider for RateLimitedAlternateProvider {
+        fn name(&self) -> &'static str {
+            "ratelimited_alias"
+        }
+        async fn search(
+            &self,
+            _q: &str,
+            _lt: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            Ok(vec![
+                result("a", "One", Some(2020)),
+                result("b", "Two", Some(2020)),
+            ])
+        }
+        async fn fetch_details(&self, id: &str) -> Result<ProviderMetadata, ProviderError> {
+            Ok(ProviderMetadata {
+                provider_id: id.into(),
+                title: "One".into(),
+                provider: "ratelimited_alias".into(),
+                ..Default::default()
+            })
+        }
+        async fn fetch_alternate_titles(
+            &self,
+            _profile_id: &str,
+            _lt: &LibraryType,
+            _language: &str,
+        ) -> Result<Vec<crate::types::ProviderAlternateTitle>, ProviderError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Err(ProviderError::RateLimited("slow down".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn alternate_title_rate_limit_cools_down_and_stops_fanout() {
+        let provider = Arc::new(RateLimitedAlternateProvider {
+            calls: AtomicUsize::new(0),
+        });
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![provider.clone()]);
+        let result = gateway
+            .resolve(&parsed("Example Title", Some(2020)), &LibraryType::Movie)
+            .await;
+        assert!(matches!(result, Err(GatewayError::Ambiguous)));
+        assert_eq!(
+            provider.calls.load(Ordering::SeqCst),
+            1,
+            "one rate limit must stop the per-candidate fan-out and cool the provider"
+        );
+        assert!(gateway.is_cooling_down("ratelimited_alias"));
     }
 }

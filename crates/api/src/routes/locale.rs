@@ -50,11 +50,13 @@ pub async fn locale_boot_script(
         .unwrap_or("")
         .to_owned();
     let profile_language = match auth.profile {
-        Some(profile) => match state.profile_service.preferences(profile.id).await {
-            Ok(prefs) => prefs
-                .into_iter()
-                .find(|pref| pref.def.key == UI_LANGUAGE_KEY)
-                .and_then(|pref| pref.value.as_str().map(str::to_owned))
+        Some(profile) => match state
+            .profile_service
+            .preference_value(profile.id, UI_LANGUAGE_KEY)
+            .await
+        {
+            Ok(value) => value
+                .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_default(),
             Err(err) => {
                 tracing::warn!(%err, "locale boot profile preference read failed");

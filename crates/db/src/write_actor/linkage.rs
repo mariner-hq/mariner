@@ -149,19 +149,18 @@ impl WriteActor {
             return Ok(());
         };
 
-        let artist =
-            match artist::find_by_name_case_insensitive(&mut self.conn, &artist_name).await? {
-                Some(a) => a,
-                None => {
-                    let now = crate::util::now_secs().map_err(|e| {
-                        WriteError::Repository(ModelError::DatabaseError(e.to_string()))
-                    })?;
-                    let provider_id = metadata
-                        .artist_credits
-                        .first()
-                        .and_then(|a| a.provider_id.clone());
-                    let id = ArtistId::new();
-                    sqlx::query(
+        let artist = match artist::find_by_normalized_name(&mut self.conn, &artist_name).await? {
+            Some(a) => a,
+            None => {
+                let now = crate::util::now_secs().map_err(|e| {
+                    WriteError::Repository(ModelError::DatabaseError(e.to_string()))
+                })?;
+                let provider_id = metadata
+                    .artist_credits
+                    .first()
+                    .and_then(|a| a.provider_id.clone());
+                let id = ArtistId::new();
+                sqlx::query(
                     "INSERT INTO artists (id, name, provider_id, provider, created_at, updated_at) \
                              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 )
@@ -173,16 +172,16 @@ impl WriteActor {
                 .bind(now)
                 .execute(&mut self.conn)
                 .await?;
-                    Artist {
-                        id,
-                        name: artist_name,
-                        provider_id,
-                        provider: Some(metadata.provider.clone()),
-                        created_at: now,
-                        updated_at: now,
-                    }
+                Artist {
+                    id,
+                    name: artist_name,
+                    provider_id,
+                    provider: Some(metadata.provider.clone()),
+                    created_at: now,
+                    updated_at: now,
                 }
-            };
+            }
+        };
 
         let album_title = match &parsed.album_hint {
             Some(hint) => mariner_types::normalize_name(hint),

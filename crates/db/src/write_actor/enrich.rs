@@ -87,12 +87,11 @@ impl WriteActor {
         )
         .await?;
 
-        {
-            let entity_type = match library_type {
-                LibraryType::Movie => "movie",
-                LibraryType::Tv => "episode",
-                _ => "item",
-            };
+        if let Some(entity_type) = match library_type {
+            LibraryType::Movie => Some("movie"),
+            LibraryType::Tv => Some("episode"),
+            _ => None,
+        } {
             self.replace_translations(
                 entity_type,
                 item_id.as_str(),
@@ -100,7 +99,7 @@ impl WriteActor {
                 &metadata.translations,
             )
             .await?;
-            if matches!(library_type, LibraryType::Movie) {
+            if entity_type == "movie" {
                 self.replace_alternate_titles(
                     "movie",
                     item_id.as_str(),

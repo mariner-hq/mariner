@@ -283,13 +283,16 @@ impl FromRequestParts<crate::AppState> for OptionalAuthUser {
 }
 
 async fn profile_language(state: &crate::AppState, profile: &Profile) -> Option<String> {
-    match state.profile_service.preferences(profile.id.clone()).await {
-        Ok(prefs) => prefs
-            .into_iter()
-            .find(|p| p.def.key == mariner_core::preferences::UI_LANGUAGE_KEY)
-            .and_then(|p| p.value.as_str().map(str::to_owned)),
-        Err(_) => None,
-    }
+    state
+        .profile_service
+        .preference_value(
+            profile.id.clone(),
+            mariner_core::preferences::UI_LANGUAGE_KEY,
+        )
+        .await
+        .ok()
+        .flatten()
+        .and_then(|value| value.as_str().map(str::to_owned))
 }
 
 /// Resolve the viewer's display language server-side: profile override →

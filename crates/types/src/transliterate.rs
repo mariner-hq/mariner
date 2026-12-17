@@ -19,12 +19,18 @@ pub fn romanize(input: &str) -> String {
     out
 }
 
-/// Whether a string contains at least one non-Latin character worth
-/// romanizing for matching.
+/// Whether a string contains at least one character from a non-Latin script
+/// this module actually romanizes (Arabic, Cyrillic, Greek, kana). Latin
+/// Extended Additional letters (e.g. Vietnamese `ộ`) are not treated as
+/// non-Latin, so they are never dropped into a bogus comparison key.
 pub fn has_non_latin_script(input: &str) -> bool {
-    input
-        .chars()
-        .any(|ch| ch.is_alphabetic() && !ch.is_ascii() && !('\u{00C0}'..='\u{024F}').contains(&ch))
+    input.chars().any(|ch| {
+        ch.is_alphabetic()
+            && (('\u{0370}'..='\u{03FF}').contains(&ch)
+                || ('\u{0400}'..='\u{04FF}').contains(&ch)
+                || ('\u{0600}'..='\u{06FF}').contains(&ch)
+                || ('\u{3040}'..='\u{30FF}').contains(&ch))
+    })
 }
 
 fn map_char(ch: char) -> Option<&'static str> {
@@ -279,5 +285,9 @@ mod tests {
         assert!(has_non_latin_script("Москва"));
         assert!(has_non_latin_script("サクラ"));
         assert!(!has_non_latin_script("Élite"));
+        assert!(
+            !has_non_latin_script("Bộ phim"),
+            "Latin Extended Additional is not silently dropped as non-Latin"
+        );
     }
 }

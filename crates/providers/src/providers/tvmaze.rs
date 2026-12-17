@@ -232,6 +232,7 @@ impl MatchProvider for TvmazeProvider {
             images,
             cast,
             seasons,
+            title_language: Some("en".to_owned()),
             ..Default::default()
         })
     }

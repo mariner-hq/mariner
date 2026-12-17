@@ -5050,3 +5050,179 @@ async fn enrich_show_full_updates_title_and_persists_translations_without_changi
     .expect("aliases");
     assert!(alts.iter().any(|a| a.title == "صراع العروش"));
 }
+
+#[tokio::test]
+async fn refresh_with_empty_or_other_provider_translations_preserves_stored_rows() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let dir = TempDir::new().expect("temp dir");
+    let item = setup_library_with_item(&db.handle, LibraryType::Movie, &dir, "Example.mkv")
+        .await
+        .1;
+
+    async fn enrich_once(
+        handle: &mariner_db::write_actor::WriteActorHandle,
+        item_id: crate::ItemId,
+        library_id: crate::LibraryId,
+        provider: &str,
+        translations: Vec<mariner_providers::ProviderTranslation>,
+    ) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        handle
+            .send_low(WriteCommand::EnrichItemFull {
+                item_id,
+                library_id,
+                metadata: ProviderMetadata {
+                    provider_id: "p1".into(),
+                    title: "Example".into(),
+                    provider: provider.into(),
+                    media_type: ProviderMediaType::Movie,
+                    translations,
+                    ..Default::default()
+                },
+                library_type: LibraryType::Movie,
+                needs_review: false,
+                refresh: false,
+                reply: tx,
+            })
+            .await
+            .expect("send");
+        rx.await.expect("recv").expect("enrich");
+    }
+
+    enrich_once(
+        &db.handle,
+        item.id.clone(),
+        lib.id.clone(),
+        "tmdb",
+        vec![mariner_providers::ProviderTranslation {
+            language: "ar".into(),
+            field: "title".into(),
+            value: "مثال".into(),
+        }],
+    )
+    .await;
+    enrich_once(
+        &db.handle,
+        item.id.clone(),
+        lib.id.clone(),
+        "tvdb",
+        vec![mariner_providers::ProviderTranslation {
+            language: "fr".into(),
+            field: "title".into(),
+            value: "Exemple".into(),
+        }],
+    )
+    .await;
+    // Empty follow-up from the same provider must not wipe anything.
+    enrich_once(&db.handle, item.id.clone(), lib.id.clone(), "tvdb", vec![]).await;
+
+    let translations = mariner_db::models::metadata_translation::find_for_entity(
+        &db.pool,
+        "movie",
+        &item.id.to_string(),
+    )
+    .await
+    .expect("translations");
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(&translations, "title", "ar"),
+        Some("مثال")
+    );
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(&translations, "title", "fr"),
+        Some("Exemple")
+    );
+}
+
+#[tokio::test]
+async fn original_title_outside_supported_languages_is_kept_with_its_own_language_tag() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let dir = TempDir::new().expect("temp dir");
+    let item = setup_library_with_item(&db.handle, LibraryType::Movie, &dir, "Attack.mkv")
+        .await
+        .1;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    db.handle
+        .send_low(WriteCommand::EnrichItemFull {
+            item_id: item.id.clone(),
+            library_id: lib.id.clone(),
+            metadata: ProviderMetadata {
+                provider_id: "p1".into(),
+                title: "Attack on Titan".into(),
+                provider: "tmdb".into(),
+                media_type: ProviderMediaType::Movie,
+                title_language: Some("en".into()),
+                original_language: Some("ja".into()),
+                original_title: Some("進撃の巨人".into()),
+                ..Default::default()
+            },
+            library_type: LibraryType::Movie,
+            needs_review: false,
+            refresh: false,
+            reply: tx,
+        })
+        .await
+        .expect("send");
+    rx.await.expect("recv").expect("enrich");
+
+    let alts = mariner_db::models::alternate_title::find_for_entity(
+        &db.pool,
+        "movie",
+        &item.id.to_string(),
+    )
+    .await
+    .expect("aliases");
+    assert!(
+        alts.iter()
+            .any(|a| a.title == "Attack on Titan" && a.language == "en")
+    );
+    assert!(
+        alts.iter()
+            .any(|a| a.title == "進撃の巨人" && a.language == "ja")
+    );
+}
+
+#[tokio::test]
+async fn classic_music_enrichment_skips_translation_persistence_without_check_abort() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Music", LibraryType::Music, "").await;
+    let dir = TempDir::new().expect("temp dir");
+    let (_, item) =
+        setup_library_with_item(&db.handle, LibraryType::Music, &dir, "Track.flac").await;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    db.handle
+        .send_low(WriteCommand::EnrichItem {
+            item_id: item.id.clone(),
+            library_id: lib.id,
+            metadata: ProviderMetadata {
+                provider_id: "m1".into(),
+                title: "Track".into(),
+                provider: "itunes".into(),
+                media_type: ProviderMediaType::Music,
+                translations: vec![mariner_providers::ProviderTranslation {
+                    language: "ar".into(),
+                    field: "title".into(),
+                    value: "مقطع".into(),
+                }],
+                ..Default::default()
+            },
+            parsed: ParsedFilename {
+                title: "Track".into(),
+                year: None,
+                season: None,
+                episodes: vec![],
+                album_hint: None,
+                artist_hint: None,
+                track_number: None,
+            },
+            library_type: LibraryType::Music,
+            needs_review: false,
+            reply: tx,
+        })
+        .await
+        .expect("send");
+    rx.await
+        .expect("recv")
+        .expect("music enrich must not pass an invalid translation entity type");
+}

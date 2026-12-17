@@ -267,6 +267,25 @@ fn tvdb_alternate_titles(translations: Option<&TvdbTranslations>) -> Vec<Provide
     out
 }
 
+fn tvdb_original_title(
+    translations: Option<&TvdbTranslations>,
+    original_language: Option<&str>,
+) -> Option<String> {
+    let original = original_language.and_then(mariner_types::normalize_language)?;
+    translations?
+        .name_translations
+        .iter()
+        .find(|tr| {
+            tr.language
+                .as_deref()
+                .and_then(mariner_types::normalize_language)
+                .as_deref()
+                == Some(original.as_str())
+        })
+        .and_then(|tr| tr.name.clone())
+        .filter(|name| !name.trim().is_empty())
+}
+
 fn tvdb_language_code(base: &str) -> Option<&'static str> {
     match base {
         "en" => Some("eng"),
@@ -284,6 +303,8 @@ fn tvdb_language_code(base: &str) -> Option<&'static str> {
 struct TvdbMovieExtendedDetail {
     #[serde(default)]
     name: Option<String>,
+    #[serde(rename = "originalLanguage", default)]
+    original_language: Option<String>,
     #[serde(default)]
     year: Option<String>,
     #[serde(default)]
@@ -1121,6 +1142,12 @@ impl MatchProvider for TvdbProvider {
                     images,
                     translations: tvdb_translations(detail.translations.as_ref(), "title"),
                     alternate_titles: tvdb_alternate_titles(detail.translations.as_ref()),
+                    title_language: Some("en".to_owned()),
+                    original_language: detail.original_language.clone(),
+                    original_title: tvdb_original_title(
+                        detail.translations.as_ref(),
+                        detail.original_language.as_deref(),
+                    ),
                     ..Default::default()
                 })
             }
@@ -1369,7 +1396,7 @@ impl MatchProvider for TvdbProvider {
                         .into_iter()
                         .collect(),
                     status: detail.status.and_then(|s| s.name),
-                    original_language: detail.original_language,
+                    original_language: detail.original_language.clone(),
                     original_country: detail.original_country,
                     first_aired: detail.first_aired.as_deref().map(str::to_owned),
                     last_aired: detail.last_aired,
@@ -1381,6 +1408,11 @@ impl MatchProvider for TvdbProvider {
                     images,
                     translations: tvdb_translations(detail.translations.as_ref(), "title"),
                     alternate_titles: tvdb_alternate_titles(detail.translations.as_ref()),
+                    title_language: Some("en".to_owned()),
+                    original_title: tvdb_original_title(
+                        detail.translations.as_ref(),
+                        detail.original_language.as_deref(),
+                    ),
                     ..Default::default()
                 })
             }

@@ -266,22 +266,9 @@ pub async fn create_library(
 ) -> Result<(StatusCode, Json<LibraryResponse>), ApiError> {
     require_admin(&auth)?;
     let r#type = LibraryType::from_str(&req.r#type)?;
-    // Default a newly created library's language to the server-wide metadata
-    // language (normalized to its ISO 639-1 base).
-    let language = match req.language {
-        Some(raw) => Some(raw),
-        None => Some(
-            state
-                .config_store
-                .effective()
-                .enrichment
-                .metadata_language
-                .clone(),
-        ),
-    };
     let lib = state
         .library_service
-        .create_with_language(req.name, r#type, req.path, language)
+        .create_with_language(req.name, r#type, req.path, req.language)
         .await?;
     Ok((
         StatusCode::CREATED,
@@ -2165,6 +2152,33 @@ mod tests {
         assert!(
             updated["language"].is_null(),
             "null clears to inherit server default"
+        );
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/libraries")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "name": "Inherited Language",
+                            "type": "tv",
+                            "path": dir.path().to_string_lossy(),
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let inherited = body_json(res).await;
+        assert!(
+            inherited["language"].is_null(),
+            "omitted create language inherits the server fallback"
         );
 
         let res = app
