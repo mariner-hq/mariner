@@ -1,0 +1,118 @@
+# Fuzz targets + chaos scenarios — scheduled, non-gating.
+#
+# These are depth checks that find parser crashes and lifecycle faults without
+# blocking pull requests: they run nightly on GitHub-hosted Linux runners and
+# upload crash inputs / logs when a run fails. See docs/testing.md,
+# fuzz/README.md, and docs/chaos.md.
+name: Fuzz + chaos (scheduled, non-gating)
+
+on:
+  schedule:
+    # Nightly at 03:17 UTC.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: fuzz-chaos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Same pinned nightly that Miri uses; bump deliberately. Fuzzing needs a
+  # nightly toolchain for libFuzzer instrumentation.
+  FUZZ_NIGHTLY: nightly-2026-11-28
+  CARGO_FUZZ_VERSION: 0.13.2
+
+jobs:
+  fuzz:
+    name: Fuzz — ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - naming
+          - filter_tree
+          - range
+          - hls_path
+          - nfo_xml
+          - fts_match
+          - theme_package
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install pinned nightly
+        run: |
+          set -euo pipefail
+          rustup toolchain install "${FUZZ_NIGHTLY}" --profile minimal
+
+      - name: Install cargo-fuzz (pinned)
+        run: cargo install cargo-fuzz --version "${CARGO_FUZZ_VERSION}" --locked
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: fuzz-${{ matrix.target }}
+
+      - name: Run fuzz target
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo +"${FUZZ_NIGHTLY}" fuzz run "${TARGET}" -- \
+            -max_total_time=600 -rss_limit_mb=4096 \
+            2>&1 | tee "fuzz-${TARGET}.log"
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-failure-${{ matrix.target }}
+          path: |
+            fuzz/artifacts
+            fuzz-${{ matrix.target }}.log
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          echo "Fuzz target ${TARGET}: ${JOB_STATUS}" >> "$GITHUB_STEP_SUMMARY"
+
+  chaos:
+    name: Chaos scenarios
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: chaos
+
+      - name: Run chaos scenarios
+        run: |
+          set -euo pipefail
+          bash scripts/chaos.sh 2>&1 | tee chaos.log
+
+      - name: Upload failure artifact
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: chaos-failure-log
+          path: chaos.log
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          echo "Chaos scenarios: ${JOB_STATUS}" >> "$GITHUB_STEP_SUMMARY"

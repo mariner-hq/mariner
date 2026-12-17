@@ -88,19 +88,17 @@ them would give false confidence; they are release-gate or hardware-lab work.
 | Memory pressure / cgroup OOM | The kernel starts reclaiming or OOM-killing the process | Needs cgroup limits and root | Self-hosted cgroup run: constrain memory, replay the disconnect and write-burst scenarios |
 | Clock jumps / suspend | `CLOCK_MONOTONIC` jumps, laptop suspend during playback | Needs privileged time control | Manual lab check; the code uses `Instant`/monotonic deadlines wherever it matters |
 
-## Scheduled / self-hosted policy
+## Scheduled policy
 
 - **Not in `.github/workflows/ci.yml` and not in `scripts/verify.sh`.**
   `bash scripts/verify.sh --all` compiles the crate (clippy/tests) but does not
   execute the ignored scenarios; a PR cannot be blocked by a flaky chaos run.
-- Intended cadence: a **nightly or weekly** job on a self-hosted Linux runner
-  (the runner needs `/proc`, `/bin/sh`, `sleep`, and enough pids for 20 fake
-  children, no GPU, no NAS), plus a **manual run before a release tag** and
-  after a lifecycle change (shutdown, remux, HLS session, write actor).
-- Suggested cron on the runner:
-  ```cron
-  17 3 * * * cd /srv/mariner && bash scripts/chaos.sh >> /var/log/mariner-chaos.log 2>&1
-  ```
+- Cadence: `.github/workflows/fuzz-chaos.yml` runs `bash scripts/chaos.sh`
+  nightly at 03:17 UTC and on `workflow_dispatch`, on a GitHub-hosted
+  `ubuntu-latest` runner (it provides `/proc`, `/bin/sh`, `sleep`, and enough
+  pids for 20 fake children; no GPU, no NAS). On failure the runner uploads the
+  chaos log as a workflow artifact. Also run it manually before a release tag
+  and after a lifecycle change (shutdown, remux, HLS session, write actor).
 - Keep the full FUSE/hardware partition of the matrix on the hardware-lab
   cadence, not on every nightly.
 
