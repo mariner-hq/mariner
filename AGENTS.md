@@ -104,7 +104,7 @@ not touch. Don't reach for nightly features without an ADR justifying it.
 script under `scripts/verify/` (`rust-check`, `rust-fmt`, `rust-clippy`,
 `rust-test`, `rust-nextest`, `sqlx-offline`, `migration-schema`, `guards`,
 `crate-graph`, `web-typecheck`, `web-lint`, `web-test`, `web-build`,
-`openapi-drift`, `rust-coverage`, `web-coverage`) and can be run alone. Use
+`openapi-drift`, `openapi-breaking`, `rust-coverage`, `web-coverage`) and can be run alone. Use
 `--only=`, `--skip=`, `--serial`, or `--all` as needed. CI runs each gate
 as its own job through the same scripts. Miri and criterion are scheduled,
 non-gating workflows, see `docs/testing.md`.
@@ -227,8 +227,8 @@ is independently runnable from `scripts/verify/`. The gates are:
   (`test` = nextest when installed, `cargo test` fallback)
 - Web changes (`web/`) → pnpm typecheck/lint/audit/test/build
 - API-surface changes (`crates/api/`, `openapi/`) → cargo gates +
-  `openapi-drift` + web typecheck/lint. Regenerate BEFORE verifying
-  (`bash bin/gen-openapi.sh && cd web && pnpm run codegen`), ADR-031
+  `openapi-drift` + `openapi-breaking` + web typecheck/lint. Regenerate BEFORE
+  verifying (`bash bin/gen-openapi.sh && cd web && pnpm run codegen`), ADR-031
 - Coverage (`--all` / CI) → rust-coverage + web-coverage (these run the tests; the plain test gates are scoped/local)
 - Scheduled, non-gating depth → Miri + criterion workflows (never PR-blocking; `docs/testing.md`)
 - Docs/infra-only changes → ADR guards only

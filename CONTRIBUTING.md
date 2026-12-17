@@ -238,6 +238,14 @@ Mariner's `/api/v1` is documented in the compile-time OpenAPI spec
   response fields, and new query parameters are fine without a version
   bump. Removing or changing the meaning of an existing field is a
   breaking change requiring a new version prefix.
+- **Breaking-change gate** -- CI compares the base branch's
+  `openapi/spec.json` with the PR's spec using `oasdiff` and fails on
+  definite breaking changes (`ERR`) and undecidable ones (`WARN`). Run it
+  locally with `oasdiff` v1.46.0 installed:
+  `bash scripts/verify/openapi-breaking.sh --base=origin/main`. The only
+  override for an intentional break is the `api-breaking-change` label on
+  the GitHub PR; the job still prints the findings but exits successfully.
+  Use the label only alongside a new version prefix or migration path.
 - Every new/changed endpoint must be registered in the `ApiDoc` (utoipa)
   spec with the correct tag order, and DTOs must be registered too
   (ADR-028).
@@ -268,6 +276,7 @@ The gates are separate scripts you can run alone:
 - `scripts/verify/crate-graph.sh`, the ADR-073 edge table
 - `scripts/verify/web-{typecheck,lint,test,build}.sh`, the web gates
 - `scripts/verify/openapi-drift.sh`, regenerates the spec/client and fails on drift
+- `scripts/verify/openapi-breaking.sh`, diffs the spec against the base ref and fails on breaking `oasdiff` ERR/WARN findings (PR label `api-breaking-change` overrides in CI)
 - `scripts/verify/rust-coverage.sh` / `web-coverage.sh`, run the tests and enforce the coverage floors (used by `--all` and CI; the plain test gates are scoped/local). The Rust coverage gate drives nextest when it is installed, so the suite runs once; doc-tests run separately because nextest cannot run them.
 
 Scheduled, non-gating depth checks live outside `verify.sh`: Miri on the
