@@ -35,8 +35,16 @@ export function SetupWizardPage() {
     preferences.data?.find((preference) => preference.key === SETUP_COMPLETION_KEY)?.value === true;
   const preferencesPending = currentUser?.is_admin === true && preferences.isLoading;
 
-  const { folders, states, creating, addFolder, changeType, removeFolder, createPendingLibraries } =
-    useWizardFolders(detectedFolders);
+  const {
+    folders,
+    states,
+    creating,
+    addFolder,
+    changeType,
+    changeLanguage,
+    removeFolder,
+    createPendingLibraries,
+  } = useWizardFolders(detectedFolders);
   const {
     tmdbKey,
     tvdbKey,
@@ -188,6 +196,7 @@ export function SetupWizardPage() {
             onAdd={addFolder}
             onRemove={removeFolder}
             onTypeChange={changeType}
+            onLanguageChange={changeLanguage}
             onContinue={() => void handleContinue()}
           />
         )}

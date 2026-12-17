@@ -21,6 +21,21 @@ pub struct PersonResponse {
 }
 
 impl PersonResponse {
+    /// Build a localized `PersonResponse` from a domain person, credit count,
+    /// and display-only name translations.
+    pub fn from_person_localized(
+        person: &Person,
+        credit_count: i64,
+        translations: &mariner_core::TranslationMap,
+        locale: &str,
+    ) -> Self {
+        let mut response = Self::from_person(person, credit_count);
+        if let Some(name) = mariner_core::localized_value(translations, "name", locale) {
+            response.name = name.to_owned();
+        }
+        response
+    }
+
     /// Build a `PersonResponse` from a domain person and their credit count.
     pub fn from_person(person: &Person, credit_count: i64) -> Self {
         PersonResponse {

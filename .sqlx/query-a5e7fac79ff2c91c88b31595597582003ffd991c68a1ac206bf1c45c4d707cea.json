@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: LibraryId\", name AS \"name!: String\", type AS \"type!: LibraryType\", path AS \"path!: String\", trickplay_enabled AS \"trickplay_enabled!: bool\", last_scan_at AS \"last_scan_at?: i64\", scan_status AS \"scan_status!: ScanStatus\", enrichment_status AS \"enrichment_status!: PipelineStatus\", enrichment_done AS \"enrichment_done!: i64\", enrichment_total AS \"enrichment_total!: i64\", enrichment_failed AS \"enrichment_failed!: i64\", enrichment_episodes_written AS \"enrichment_episodes_written!: i64\", probe_status AS \"probe_status!: PipelineStatus\", probe_done AS \"probe_done!: i64\", probe_total AS \"probe_total!: i64\", probe_failed AS \"probe_failed!: i64\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM libraries ORDER BY name",
+  "query": "SELECT id AS \"id!: LibraryId\", name AS \"name!: String\", type AS \"type!: LibraryType\", path AS \"path!: String\", trickplay_enabled AS \"trickplay_enabled!: bool\", language AS \"language?: String\", last_scan_at AS \"last_scan_at?: i64\", scan_status AS \"scan_status!: ScanStatus\", enrichment_status AS \"enrichment_status!: PipelineStatus\", enrichment_done AS \"enrichment_done!: i64\", enrichment_total AS \"enrichment_total!: i64\", enrichment_failed AS \"enrichment_failed!: i64\", enrichment_episodes_written AS \"enrichment_episodes_written!: i64\", probe_status AS \"probe_status!: PipelineStatus\", probe_done AS \"probe_done!: i64\", probe_total AS \"probe_total!: i64\", probe_failed AS \"probe_failed!: i64\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM libraries ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -59,8 +59,19 @@
         }
       },
       {
-        "name": "last_scan_at?: i64",
+        "name": "language?: String",
         "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "name": "last_scan_at?: i64",
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -71,7 +82,7 @@
       },
       {
         "name": "scan_status!: ScanStatus",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +93,7 @@
       },
       {
         "name": "enrichment_status!: PipelineStatus",
-        "ordinal": 7,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +104,7 @@
       },
       {
         "name": "enrichment_done!: i64",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -104,7 +115,7 @@
       },
       {
         "name": "enrichment_total!: i64",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +126,7 @@
       },
       {
         "name": "enrichment_failed!: i64",
-        "ordinal": 10,
+        "ordinal": 11,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -126,7 +137,7 @@
       },
       {
         "name": "enrichment_episodes_written!: i64",
-        "ordinal": 11,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +148,7 @@
       },
       {
         "name": "probe_status!: PipelineStatus",
-        "ordinal": 12,
+        "ordinal": 13,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -148,7 +159,7 @@
       },
       {
         "name": "probe_done!: i64",
-        "ordinal": 13,
+        "ordinal": 14,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -159,7 +170,7 @@
       },
       {
         "name": "probe_total!: i64",
-        "ordinal": 14,
+        "ordinal": 15,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -170,7 +181,7 @@
       },
       {
         "name": "probe_failed!: i64",
-        "ordinal": 15,
+        "ordinal": 16,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -181,7 +192,7 @@
       },
       {
         "name": "created_at!: i64",
-        "ordinal": 16,
+        "ordinal": 17,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -192,7 +203,7 @@
       },
       {
         "name": "updated_at!: i64",
-        "ordinal": 17,
+        "ordinal": 18,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -212,6 +223,7 @@
       false,
       false,
       true,
+      true,
       false,
       false,
       false,
@@ -226,5 +238,5 @@
       false
     ]
   },
-  "hash": "872b7cd3326ce6c37dc1954ee758b91eff14b9ec5e48406e26b5fe16840f3cda"
+  "hash": "a5e7fac79ff2c91c88b31595597582003ffd991c68a1ac206bf1c45c4d707cea"
 }

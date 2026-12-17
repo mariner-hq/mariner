@@ -5,7 +5,7 @@ set -euo pipefail
 require_file scripts/verify.sh
 require_file scripts/verify/lib.sh
 for gate in rust-check rust-fmt rust-clippy rust-test rust-nextest guards crate-graph \
-            web-typecheck web-lint web-test web-build openapi-drift \
+            web-typecheck web-lint web-test web-build openapi-drift openapi-breaking \
             rust-coverage web-coverage; do
   require_file "scripts/verify/$gate.sh"
   [ -x "scripts/verify/$gate.sh" ] || fail "scripts/verify/$gate.sh is not executable"

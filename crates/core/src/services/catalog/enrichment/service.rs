@@ -127,6 +127,21 @@ impl EnrichmentService {
     pub(super) fn write_actor_handle(&self) -> &WriteActorHandle {
         &self.write_actor
     }
+    /// Effective content/matching language for a library: its stored language
+    /// or the server-wide metadata-language fallback, normalized to an ISO
+    /// 639-1 base code (English when the configured value is invalid).
+    pub(super) async fn resolved_library_language(&self, library_id: &LibraryId) -> String {
+        let fallback = self
+            .config_store
+            .as_ref()
+            .map(|store| store.effective().enrichment.metadata_language.clone())
+            .unwrap_or_else(|| "en-US".to_owned());
+        let fallback = mariner_types::normalize_language(&fallback).unwrap_or_else(|| "en".into());
+        match mariner_db::models::library::find_by_id(&self.pool, library_id.clone()).await {
+            Ok(lib) => lib.language.unwrap_or(fallback),
+            Err(_) => fallback,
+        }
+    }
 
     /// Best-effort prefetch of an owner's poster + backdrop: fire-and-forget,
     /// bounded by the image service's semaphore, failures only logged.
@@ -609,6 +624,7 @@ impl EnrichmentService {
             }
         };
 
+        let language = self.resolved_library_language(&library_id).await;
         // NFO first, then network providers — gated through the rate-limiting queue so
         // concurrent callers serialise on network I/O.
         let resolve = {
@@ -616,12 +632,17 @@ impl EnrichmentService {
             let path = item.path.clone();
             let parsed = parsed.clone();
             let lt = library_type;
+            let language = language.clone();
             self.queue
                 .run(move || {
                     let this = this.clone();
                     let path = path.clone();
                     let parsed = parsed.clone();
-                    async move { this.resolve_metadata_by_path(&path, &parsed, &lt).await }
+                    let language = language.clone();
+                    async move {
+                        this.resolve_metadata_by_path(&path, &parsed, &lt, &language)
+                            .await
+                    }
                 })
                 .await
         };
@@ -766,9 +787,10 @@ impl EnrichmentService {
         let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
             EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
         })?;
+        let language = self.resolved_library_language(&item.library_id).await;
         let gateway = self.gateway.snapshot();
         gateway
-            .search_provider(provider, query, &library_type)
+            .search_provider_with_language(provider, query, &library_type, &language)
             .await
             .map_err(EnrichmentError::Gateway)
     }
@@ -781,10 +803,11 @@ impl EnrichmentService {
         provider: &str,
         query: &str,
     ) -> Result<Vec<ProviderSearchResult>, EnrichmentError> {
-        tv_show::find_by_id(&self.pool, show_id).await?;
+        let show = tv_show::find_by_id(&self.pool, show_id).await?;
+        let language = self.resolved_library_language(&show.library_id).await;
         let gateway = self.gateway.snapshot();
         gateway
-            .search_provider(provider, query, &LibraryType::Tv)
+            .search_provider_with_language(provider, query, &LibraryType::Tv, &language)
             .await
             .map_err(EnrichmentError::Gateway)
     }
@@ -838,9 +861,10 @@ impl EnrichmentService {
             }
         });
 
+        let language = self.resolved_library_language(&item.library_id).await;
         let gateway = self.gateway.snapshot();
         let metadata = gateway
-            .fetch_provider_details(provider, provider_id, &library_type)
+            .fetch_provider_details_with_language(provider, provider_id, &library_type, &language)
             .await
             .map_err(EnrichmentError::Gateway)?;
 
@@ -857,7 +881,7 @@ impl EnrichmentService {
                         metadata: metadata.clone(),
                         library_type: LibraryType::Movie,
                         needs_review: false,
-                        refresh: false,
+                        refresh: true,
                         reply: tx,
                     })
                     .await;
@@ -908,9 +932,15 @@ impl EnrichmentService {
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
         let library_id = show.library_id;
 
+        let language = self.resolved_library_language(&library_id).await;
         let gateway = self.gateway.snapshot();
         let metadata = gateway
-            .fetch_provider_details(provider, provider_id, &LibraryType::Tv)
+            .fetch_provider_details_with_language(
+                provider,
+                provider_id,
+                &LibraryType::Tv,
+                &language,
+            )
             .await
             .map_err(EnrichmentError::Gateway)?;
 
@@ -920,7 +950,7 @@ impl EnrichmentService {
                 show_id: show_id.clone(),
                 library_id,
                 metadata,
-                refresh: false,
+                refresh: true,
                 reply: tx,
             })
             .await
@@ -971,9 +1001,10 @@ impl EnrichmentService {
             track_number: None,
         };
 
+        let language = self.resolved_library_language(&show.library_id).await;
         let gateway = self.gateway.snapshot();
         let metadata = gateway
-            .resolve(&parsed, &LibraryType::Tv)
+            .resolve_with_language(&parsed, &LibraryType::Tv, &language)
             .await
             .map_err(EnrichmentError::Gateway)?;
 
@@ -1016,10 +1047,11 @@ impl EnrichmentService {
 
         // Prefer the show's stored canonical provider id; fall back to a title search
         // for shows that have never been resolved (mirrors `enrich_show`).
+        let language = self.resolved_library_language(&library_id).await;
         let gateway = self.gateway.snapshot();
         let metadata = if let (Some(provider), Some(pid)) = (&show.provider, &show.provider_id) {
             gateway
-                .fetch_provider_details(provider, pid, &LibraryType::Tv)
+                .fetch_provider_details_with_language(provider, pid, &LibraryType::Tv, &language)
                 .await
                 .map_err(EnrichmentError::Gateway)?
         } else {
@@ -1034,7 +1066,7 @@ impl EnrichmentService {
             };
 
             gateway
-                .resolve(&parsed, &LibraryType::Tv)
+                .resolve_with_language(&parsed, &LibraryType::Tv, &language)
                 .await
                 .map_err(EnrichmentError::Gateway)?
         };
@@ -1097,19 +1129,25 @@ impl EnrichmentService {
             }
         };
 
+        let language = self.resolved_library_language(&library_id).await;
         let metadata = {
             let this = self.clone();
             let path = item.path.clone();
             let parsed = parsed.clone();
             let fallback_title = parsed.title.clone();
             let lt = library_type;
+            let language = language.clone();
             match self
                 .queue
                 .run(move || {
                     let this = this.clone();
                     let path = path.clone();
                     let parsed = parsed.clone();
-                    async move { this.resolve_metadata_by_path(&path, &parsed, &lt).await }
+                    let language = language.clone();
+                    async move {
+                        this.resolve_metadata_by_path(&path, &parsed, &lt, &language)
+                            .await
+                    }
                 })
                 .await
             {
@@ -1276,6 +1314,7 @@ impl EnrichmentService {
         path: &str,
         parsed: &ParsedFilename,
         library_type: &LibraryType,
+        language: &str,
     ) -> Result<ProviderMetadata, EnrichmentError> {
         let nfo_path = mariner_providers::nfo_path_for(Path::new(path));
         if nfo_path.exists() {
@@ -1299,7 +1338,7 @@ impl EnrichmentService {
             }
         }
 
-        self.search_and_fetch(parsed, library_type).await
+        self.search_and_fetch(parsed, library_type, language).await
     }
 
     /// Find items in a library that need enrichment (no metadata, or metadata
@@ -1316,10 +1355,11 @@ impl EnrichmentService {
         &self,
         parsed: &ParsedFilename,
         library_type: &LibraryType,
+        language: &str,
     ) -> Result<ProviderMetadata, EnrichmentError> {
         let gateway = self.gateway.snapshot();
         gateway
-            .resolve(parsed, library_type)
+            .resolve_with_language(parsed, library_type, language)
             .await
             .map_err(EnrichmentError::Gateway)
     }

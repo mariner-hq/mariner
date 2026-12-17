@@ -1,4 +1,6 @@
-//! TV-only fallback. Endpoints, response examples and limits: https://www.tvmaze.com/api
+//! TV-only fallback. Endpoints used: `/search/shows?q=`, `/shows/{id}`,
+//! `/shows/{id}/{seasons,episodes,cast,images}`, and `/shows/{id}/akas`;
+//! response examples and limits: <https://www.tvmaze.com/api>.
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -7,9 +9,10 @@ use mariner_types::LibraryType;
 use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{
-    HttpClient, MatchProvider, ProviderCastMember, ProviderEpisode, ProviderError, ProviderGenre,
-    ProviderImage, ProviderMediaType, ProviderMetadata, ProviderPacerRegistry, ProviderRemoteId,
-    ProviderSearchResult, ProviderSeason, RateLimit, RateLimiter, build_http_client,
+    HttpClient, MatchProvider, ProviderAlternateTitle, ProviderCastMember, ProviderEpisode,
+    ProviderError, ProviderGenre, ProviderImage, ProviderMediaType, ProviderMetadata,
+    ProviderPacerRegistry, ProviderRemoteId, ProviderSearchResult, ProviderSeason, RateLimit,
+    RateLimiter, build_http_client,
 };
 
 const NAME: &str = "tvmaze";
@@ -118,6 +121,41 @@ impl MatchProvider for TvmazeProvider {
             .collect())
     }
 
+    async fn fetch_alternate_titles(
+        &self,
+        provider_id: &str,
+        _library_type: &LibraryType,
+        _language: &str,
+    ) -> Result<Vec<ProviderAlternateTitle>, ProviderError> {
+        let id = provider_id
+            .parse::<u64>()
+            .map_err(|_| ProviderError::NotFound(provider_id.into()))?;
+        let akas: Vec<Aka> = match self.get(&format!("/shows/{id}/akas")).await {
+            Ok(rows) => rows,
+            Err(ProviderError::NotFound(_)) => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        Ok(akas
+            .into_iter()
+            .filter_map(|aka| {
+                let title = aka.name.trim();
+                if title.is_empty() {
+                    return None;
+                }
+                let language = aka
+                    .country
+                    .and_then(|c| c.code)
+                    .as_deref()
+                    .and_then(mariner_types::country_supported_language)
+                    .map(str::to_owned);
+                Some(ProviderAlternateTitle {
+                    language,
+                    title: title.to_owned(),
+                })
+            })
+            .collect())
+    }
+
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
         let id = provider_id
             .parse::<u64>()
@@ -139,6 +177,8 @@ impl MatchProvider for TvmazeProvider {
                 order: Some(order as i64),
                 image_url: credit.person.image.and_then(Image::url),
                 remote_ids: vec![],
+
+                translations: vec![],
             })
             .collect();
         let mut artwork = self.extras::<Artwork>(id, "images").await?;
@@ -196,6 +236,7 @@ impl MatchProvider for TvmazeProvider {
             images,
             cast,
             seasons,
+            title_language: Some("en".to_owned()),
             ..Default::default()
         })
     }
@@ -274,6 +315,19 @@ fn seasons(rows: Vec<Season>, episodes: Vec<Episode>) -> Vec<ProviderSeason> {
             season
         })
         .collect()
+}
+
+#[derive(Deserialize)]
+struct Aka {
+    name: String,
+    #[serde(default)]
+    country: Option<AkaCountry>,
+}
+
+#[derive(Deserialize)]
+struct AkaCountry {
+    #[serde(default)]
+    code: Option<String>,
 }
 
 #[derive(Deserialize)]

@@ -1079,6 +1079,10 @@ export const enStrings = {
       detectedFoldersIn: (path: string) => `Folders under ${path}`,
       refreshFolders: "Refresh folders",
       pathLockedNote: "This library already has content, so its path is locked. Delete and re-create to point elsewhere.",
+      language: "Content language",
+      languageDefault: "Use server default",
+      languageHint:
+        "Language of this library's filenames/content: used to match alternate/translated titles and metadata.",
     },
     scan: {
       title: "Scan",

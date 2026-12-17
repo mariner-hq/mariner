@@ -20,7 +20,7 @@ use mariner_core::TvShow;
 use mariner_core::services::collection::CollectionWithCount;
 use mariner_core::services::{
     DetectedFolder, EnrichedItem, EpisodeArtSource, HomeFeed, LibraryItem, PaginatedItemsResult,
-    PaginatedLibraryResult, SearchResult, TvSeasonEntry, TvShowEntry,
+    PaginatedLibraryResult, SearchResult, TvSeasonEntry,
 };
 use mariner_core::{AggregatedCast, AggregatedCrew, CastWithPerson, CrewWithPerson};
 use mariner_core::{Company, FilterNode, Genre, GenreArtwork};

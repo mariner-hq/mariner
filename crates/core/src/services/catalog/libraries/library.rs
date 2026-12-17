@@ -45,6 +45,9 @@ pub struct UpdateLibraryParams {
     pub r#type: Option<LibraryType>,
     pub path: Option<String>,
     pub trickplay_enabled: Option<bool>,
+    /// `Some(None)` clears to inherit the server fallback; `Some(Some(code))`
+    /// sets a normalized ISO 639-1 code.
+    pub language: Option<Option<String>>,
 }
 
 #[derive(Clone)]
@@ -209,8 +212,21 @@ impl LibraryService {
         r#type: LibraryType,
         path: String,
     ) -> Result<LibraryWithCount, ServiceError> {
+        self.create_with_language(name, r#type, path, None).await
+    }
+
+    /// Create a library with an optional content/matching language (normalized;
+    /// `Some("")`/`None` inherit the server metadata-language fallback).
+    pub async fn create_with_language(
+        &self,
+        name: String,
+        r#type: LibraryType,
+        path: String,
+        language: Option<String>,
+    ) -> Result<LibraryWithCount, ServiceError> {
         let path = path.trim().to_owned();
         validate_library_path(&path)?;
+        let language = normalize_optional_language(language)?;
 
         let now = crate::util::now_secs()?;
         let library = library::insert(
@@ -222,6 +238,7 @@ impl LibraryService {
                 r#type,
                 path,
                 trickplay_enabled: true,
+                language,
                 created_at: now,
                 updated_at: now,
             },
@@ -247,6 +264,7 @@ impl LibraryService {
             r#type,
             path,
             trickplay_enabled,
+            language,
         } = params;
         let current = self.get_by_id(id.clone(), None).await?;
 
@@ -273,6 +291,11 @@ impl LibraryService {
             None => None,
         };
 
+        let language = match language {
+            None => None,
+            Some(Some(raw)) => Some(normalize_optional_language(Some(raw))?),
+            Some(None) => Some(None),
+        };
         let library = library::update(
             &self.pool,
             self.write_actor
@@ -284,6 +307,7 @@ impl LibraryService {
                 r#type: r#type.unwrap_or(current.library.r#type),
                 path: new_path,
                 trickplay_enabled,
+                language,
             },
         )
         .await?;
@@ -370,6 +394,24 @@ impl LibraryService {
     }
 }
 
+/// Normalize an optional library language input; `Some("")` clears to inherit
+/// the server fallback. Unknown codes are a 422.
+fn normalize_optional_language(input: Option<String>) -> Result<Option<String>, ServiceError> {
+    let Some(raw) = input else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    mariner_types::normalize_language(trimmed)
+        .map(Some)
+        .ok_or_else(|| {
+            ServiceError::InvalidInput(format!(
+                "invalid library language {trimmed:?} — use an ISO 639 code (e.g. \"ar\")"
+            ))
+        })
+}
 fn validate_library_path(path: &str) -> Result<(), ServiceError> {
     if path.is_empty() {
         return Err(ServiceError::LibraryPathInvalid {
@@ -642,6 +684,7 @@ mod tests {
                 r#type: Some(LibraryType::Tv),
                 path: None,
                 trickplay_enabled: None,
+                language: None,
             })
             .await
             .expect("update");
@@ -673,6 +716,7 @@ mod tests {
                 r#type: None,
                 path: Some(other.path().to_string_lossy().into_owned()),
                 trickplay_enabled: None,
+                language: None,
             })
             .await
             .expect_err("path must be locked");
@@ -699,6 +743,7 @@ mod tests {
                 r#type: None,
                 path: Some(dir.path().to_string_lossy().into_owned()),
                 trickplay_enabled: None,
+                language: None,
             })
             .await
             .expect("backfill path is allowed");
@@ -717,6 +762,7 @@ mod tests {
                 r#type: None,
                 path: None,
                 trickplay_enabled: None,
+                language: None,
             })
             .await
             .expect_err("missing library");

@@ -241,7 +241,10 @@ pub async fn get_playlist_items(
         .smart_playlist_service
         .evaluate(SmartPlaylistId::parse_str(&id)?, offset, limit, &viewer)
         .await?;
-    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
+    Ok(Json(PaginatedLibraryItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 #[cfg(test)]

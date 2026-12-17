@@ -40,10 +40,11 @@ grep -q 'gitleaks git --config .gitleaks.toml' "$CI" || fail "CI must run the gi
 grep -q 'semgrep scan' "$CI" || fail "CI must run a semgrep scan"
 grep -q 'semgrep==1.187.0' "$CI" || fail "semgrep must be pinned by version"
 
-# 5. Multi-arch stays deferred until the arm64 ffmpeg artifact exists (Rule 7;
-#    docs/packaging.md §"Multi-arch").
-if grep -qE '^[[:space:]]*platforms:' "$PUBLISH"; then
-    fail "platforms: is gated on an arm64 mariner-ffmpeg artifact — see ADR-104 rule 7"
-fi
+# 5. Multi-arch publishes linux/amd64 + linux/arm64 natively (Rule 7;
+#    docs/packaging.md §"Multi-arch"). The arm64 leg must not revert to QEMU.
+grep -q 'linux/amd64' "$PUBLISH" || fail "publish must build linux/amd64"
+grep -q 'linux/arm64' "$PUBLISH" || fail "publish must build linux/arm64"
+grep -q 'ubuntu-24.04-arm' "$PUBLISH" || fail "publish must build arm64 on a native arm64 runner"
+grep -q 'TARGETARCH' Dockerfile || fail "Dockerfile must keep the TARGETARCH-aware runtime stage"
 
-ok "SBOM, CVE gate, keyless signing, secret/SAST scans wired; multi-arch still gated"
+ok "SBOM, CVE gate, keyless signing, secret/SAST scans wired; multi-arch amd64 + native arm64"

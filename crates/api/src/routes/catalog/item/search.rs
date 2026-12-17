@@ -84,12 +84,16 @@ pub async fn global_search(
         .search_service
         .search(&params.q, media_type, offset, limit, &viewer)
         .await?;
-    Ok(Json(SearchResponse::from_result(result)))
+    Ok(Json(SearchResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::authenticated_test_state;
     use crate::test_helpers::body_json;
     use crate::test_helpers::standard_user_state;
     use axum::body::Body;
@@ -98,8 +102,8 @@ mod tests {
     use mariner_core::LibraryType;
     use mariner_core::NewMediaMetadata;
     use mariner_core::test_support::{
-        SeedMediaItemOptions, credit_as_cast, credit_as_crew, now_secs, seed_media_item_with,
-        seed_person, test_db,
+        SeedMediaItemOptions, credit_as_cast, credit_as_crew, now_secs, seed_library,
+        seed_media_item, seed_media_item_with, seed_media_metadata, seed_person, test_db,
     };
     use mariner_core::write_actor::WriteActorHandle;
     use mariner_core::{NewMediaItemCast, NewMediaItemCrew};
@@ -1625,5 +1629,70 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    fn percent_encode(value: &str) -> String {
+        value
+            .bytes()
+            .map(|b| format!("%{:02X}", b))
+            .collect::<String>()
+    }
+
+    #[tokio::test]
+    async fn search_finds_items_by_translated_and_alternate_titles() {
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, "/movies/got.mkv").await;
+        seed_media_metadata(&db.handle, &item.id, "Game of Thrones").await;
+        let t = now_secs();
+        let arabic = "صراع العروش";
+        {
+            use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+            db.handle
+                .insert(
+                    WritePriority::Low,
+                    TableName::MetadataTranslations,
+                    vec![
+                        "entity_type",
+                        "entity_id",
+                        "language",
+                        "field",
+                        "value",
+                        "normalized_value",
+                        "source",
+                        "created_at",
+                        "updated_at",
+                    ],
+                    vec![
+                        SqlValue::text("movie"),
+                        SqlValue::text(item.id.to_string()),
+                        SqlValue::text("ar"),
+                        SqlValue::text("title"),
+                        SqlValue::text(arabic),
+                        SqlValue::text(mariner_core::normalize_name(arabic)),
+                        SqlValue::text("tmdb"),
+                        SqlValue::integer(t),
+                        SqlValue::integer(t),
+                    ],
+                )
+                .await
+                .expect("seed translation");
+        }
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/search?q={}", percent_encode(arabic)))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("accept-language", "ar")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1, "translated title matches search");
+        assert_eq!(body["items"][0]["item"]["title"], "صراع العروش");
     }
 }

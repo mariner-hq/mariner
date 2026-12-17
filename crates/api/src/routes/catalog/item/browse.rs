@@ -77,7 +77,10 @@ pub async fn browse_entries(
     let viewer = auth.viewer(&state.library_service).await?;
     let query = build_query(request)?;
     let result = state.browse_service.query_entries(&query, &viewer).await?;
-    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
+    Ok(Json(PaginatedLibraryItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 /// List the viewer's favorited media items for a compound query.
@@ -108,7 +111,10 @@ pub async fn browse_favorites(
         .browse_service
         .query_favorites(&query, &viewer)
         .await?;
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 /// Validate and assemble a request into the domain query the engine consumes.

@@ -38,16 +38,21 @@ enforced_by:
 6. **Pin what runs.** New third-party GitHub Actions are pinned to a full
    commit SHA (release tag in a trailing comment); downloaded CLI tools are
    pinned by version, and binaries fetched at run time are checksum-verified.
-7. **Multi-arch is gated.** `platforms:` stays out of the publish workflow
-   until an arm64 `mariner-ffmpeg` artifact exists — the runtime stage copies
-   a single-arch ffmpeg image, so an arm64 build would ship amd64 binaries.
+7. **Multi-arch publishes both natives.** The application image is a
+   `linux/amd64` + `linux/arm64` manifest list built on native runners
+   (`ubuntu-latest` and `ubuntu-24.04-arm`), not under QEMU. Per-arch digests
+   are merged into the tagged index, and each architecture is scanned before
+   signing. The runtime stage requires a matching multi-arch
+   `mariner-ffmpeg` artifact and asserts the copied ffmpeg ELF architecture
+   against `TARGETARCH`.
 
 ## Enforcement
 
 - `scripts/adr/guards/adr-104.sh` — checks the wiring (SBOM script, trivy
   gate, cosign, `id-token: write`, secret/SAST jobs, SHA-pinned third-party
-  actions, allowlist files) and fails if `platforms:` appears in the publish
-  workflow before the arm64 artifact exists.
+  actions, allowlist files), requires both architectures and the native
+  arm64 runner in the publish workflow, and checks the Dockerfile's
+  `TARGETARCH` ffmpeg-architecture assertion.
 - The controls themselves run in `ci.yml` / `publish.yml`; a broken step
   fails the run rather than degrading quietly.
 

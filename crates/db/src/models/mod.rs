@@ -5,6 +5,7 @@
 
 pub mod activity_feed;
 pub mod album;
+pub mod alternate_title;
 pub mod app_setting;
 pub mod artist;
 pub mod backup;
@@ -26,8 +27,10 @@ pub mod media_marker;
 pub mod media_metadata;
 pub mod metadata_override;
 pub mod metadata_refresh_state;
+pub mod metadata_translation;
 pub mod pending_metadata;
 pub mod person;
+pub mod person_translation;
 pub mod playback_state;
 pub mod probe_state;
 pub mod profile;
@@ -51,6 +54,7 @@ pub mod webhook_config;
 
 pub use activity_feed::ActivityFeedEntry;
 pub use album::{Album, NewAlbum};
+pub use alternate_title::AlternateTitle;
 pub use app_setting::AppSetting;
 pub use artist::{Artist, NewArtist};
 pub use backup::Backup;
@@ -87,6 +91,7 @@ pub use metadata_override::{
 pub use metadata_refresh_state::{
     DueRefreshTarget, MetadataRefreshState, RefreshEntityType, RefreshProviderStats,
 };
+pub use metadata_translation::{TranslationMap, localized_value};
 pub use pending_metadata::{PendingBucket, PendingKind, PendingMetadataFilter, PendingMetadataRow};
 pub use person::{
     AggregatedCast, AggregatedCrew, CastWithPerson, CrewWithPerson, MediaItemCast, MediaItemCrew,

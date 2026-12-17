@@ -409,11 +409,11 @@ impl EnrichmentService {
             error: Some(error),
         };
 
-        let library_type = match target.kind {
+        let (library_type, library_id) = match target.kind {
             EnrichmentTargetKind::Item => match ItemId::parse_str(&target.id) {
                 Ok(id) => match media_item::find_with_library_by_id(self.pool(), id).await {
                     Ok(item) => match LibraryType::from_str(&item.library_type) {
-                        Ok(lt) => lt,
+                        Ok(lt) => (lt, item.library_id),
                         Err(e) => return error_row(e.to_string()),
                     },
                     Err(e) => return error_row(e.to_string()),
@@ -422,7 +422,7 @@ impl EnrichmentService {
             },
             EnrichmentTargetKind::Show => match ShowId::parse_str(&target.id) {
                 Ok(id) => match tv_show::find_by_id(self.pool(), id).await {
-                    Ok(_) => LibraryType::Tv,
+                    Ok(show) => (LibraryType::Tv, show.library_id),
                     Err(e) => return error_row(e.to_string()),
                 },
                 Err(e) => return error_row(e.to_string()),
@@ -433,9 +433,10 @@ impl EnrichmentService {
             return error_row("apply target needs provider and provider_id".to_owned());
         }
 
+        let language = self.resolved_library_language(&library_id).await;
         let gateway = self.gateway();
         match gateway
-            .fetch_provider_details(&provider, &provider_id, &library_type)
+            .fetch_provider_details_with_language(&provider, &provider_id, &library_type, &language)
             .await
         {
             Ok(metadata) => EnrichmentPreviewRow {

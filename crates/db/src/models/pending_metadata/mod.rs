@@ -89,7 +89,8 @@ pub struct PendingMetadataRow {
     pub media_type: String,
     /// `"missing"` | `"needs_review"` | `"fallback"` | `"unmatched"`.
     pub bucket: String,
-    /// Show-only: the show has no poster.
+    /// Item or show has no poster (a matched row missing artwork still needs
+    /// an admin's attention).
     pub missing_poster: bool,
     /// Show-only: present episodes with missing/fallback/needs-review metadata.
     pub incomplete_episodes: i64,
@@ -104,12 +105,12 @@ impl PendingMetadataRow {
         self.kind == "show"
     }
 
-    /// Human-readable bucketing detail for the review table. Items have no
-    /// extra detail (their `bucket` is the whole reason); shows fold the poster
-    /// and episode counts the same way the show health row does.
+    /// Human-readable bucketing detail for the review table. Shows fold the
+    /// poster and episode counts the same way the show health row does; a
+    /// matched movie missing its poster reports that as its reason.
     pub fn reason(&self) -> Option<String> {
         if !self.is_show() {
-            return None;
+            return self.missing_poster.then(|| "missing poster".to_owned());
         }
         let mut parts: Vec<String> = Vec::new();
         if self.missing_poster {
@@ -180,7 +181,7 @@ fn push_pending_cte(qb: &mut QueryBuilder<Sqlite>, bucket: Option<PendingBucket>
                 CASE WHEN mm.needs_review = 1 THEN 'needs_review' \
                      WHEN mm.provider = 'fallback' THEN 'fallback' \
                      ELSE 'missing' END AS bucket, \
-                0 AS missing_poster, \
+                (mm.id IS NOT NULL AND mm.poster_url IS NULL) AS missing_poster, \
                 0 AS incomplete_episodes, \
                 0 AS flagged_episodes, \
                 0 AS fallback_episodes, \
@@ -189,7 +190,8 @@ fn push_pending_cte(qb: &mut QueryBuilder<Sqlite>, bucket: Option<PendingBucket>
          JOIN libraries l ON l.id = mi.library_id \
          LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
          WHERE l.type = 'movie' AND mi.missing_since IS NULL \
-           AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1) \
+           AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1 \
+                OR mm.poster_url IS NULL) \
          UNION ALL \
          SELECT s.id AS id, 'show' AS kind, \
                 s.title AS title, \

@@ -247,7 +247,13 @@ impl ItemResponse {
     /// Centralises the domain-to-DTO mapping for enriched items so handlers
     /// never assemble the genre/cast/crew summaries themselves.
     pub fn from_enriched(enriched: &EnrichedItem) -> Self {
-        ItemResponse::from_item(&enriched.item, enriched.metadata.as_ref())
+        Self::from_enriched_localized(enriched, "en")
+    }
+
+    /// Build an item response and select localized title/overview/tagline for
+    /// the viewer's resolved UI language (falling back to English).
+    pub fn from_enriched_localized(enriched: &EnrichedItem, locale: &str) -> Self {
+        let mut response = ItemResponse::from_item(&enriched.item, enriched.metadata.as_ref())
             .with_genres(
                 enriched
                     .genres
@@ -259,28 +265,57 @@ impl ItemResponse {
                 enriched
                     .cast
                     .iter()
-                    .map(CastSummary::from_cast_with_person)
+                    .map(|c| {
+                        CastSummary::from_cast_with_person_localized(
+                            c,
+                            enriched.person_translations.get(&c.person_id.to_string()),
+                            locale,
+                        )
+                    })
                     .collect(),
             )
             .with_crew(
                 enriched
                     .crew
                     .iter()
-                    .map(CrewSummary::from_crew_with_person)
+                    .map(|c| {
+                        CrewSummary::from_crew_with_person_localized(
+                            c,
+                            enriched.person_translations.get(&c.person_id.to_string()),
+                            locale,
+                        )
+                    })
                     .collect(),
             )
-            .with_favorited(enriched.favorited)
+            .with_favorited(enriched.favorited);
+        if let Some(meta) = enriched.metadata.as_ref() {
+            use mariner_core::localized_value;
+            if let Some(value) = localized_value(&meta.translations, "title", locale) {
+                response.title = Some(value.to_owned());
+            }
+            if let Some(value) = localized_value(&meta.translations, "overview", locale) {
+                response.overview = Some(value.to_owned());
+            }
+            if let Some(value) = localized_value(&meta.translations, "tagline", locale) {
+                response.tagline = Some(value.to_owned());
+            }
+        }
+        response
     }
 }
 
 impl PaginatedItemsResponse {
     /// Build a paginated response from a service-level paginated result.
     pub fn from_result(result: PaginatedItemsResult) -> Self {
+        Self::from_result_localized(result, "en")
+    }
+
+    pub fn from_result_localized(result: PaginatedItemsResult, locale: &str) -> Self {
         PaginatedItemsResponse {
             items: result
                 .items
                 .iter()
-                .map(ItemResponse::from_enriched)
+                .map(|item| ItemResponse::from_enriched_localized(item, locale))
                 .collect(),
             total: result.total,
             offset: result.offset,
@@ -318,18 +353,24 @@ pub enum LibraryItemResponse {
 impl LibraryItemResponse {
     /// Build a typed library entry from a service-level entry.
     pub fn from_entry(entry: &LibraryItem) -> Self {
+        Self::from_entry_localized(entry, "en")
+    }
+
+    pub fn from_entry_localized(entry: &LibraryItem, locale: &str) -> Self {
         match entry {
             LibraryItem::Movie(item) => LibraryItemResponse::Movie {
-                item: ItemResponse::from_enriched(item),
+                item: ItemResponse::from_enriched_localized(item, locale),
             },
             LibraryItem::Music(item) => LibraryItemResponse::Music {
-                item: ItemResponse::from_enriched(item),
+                item: ItemResponse::from_enriched_localized(item, locale),
             },
-            LibraryItem::Tv(TvShowEntry { show, seasons }) => LibraryItemResponse::Tv {
-                show: ShowResponse::from_show(show),
-                seasons: seasons
+            LibraryItem::Tv(show_entry) => LibraryItemResponse::Tv {
+                show: ShowResponse::from_show(&show_entry.show)
+                    .localized(&show_entry.translations, locale),
+                seasons: show_entry
+                    .seasons
                     .iter()
-                    .map(TvSeasonEntryResponse::from_entry)
+                    .map(|season| TvSeasonEntryResponse::from_entry_localized(season, locale))
                     .collect(),
             },
         }
@@ -359,11 +400,15 @@ pub struct PaginatedLibraryItemsResponse {
 impl PaginatedLibraryItemsResponse {
     /// Build a structured paginated response from service-level results.
     pub fn from_result(result: PaginatedLibraryResult) -> Self {
+        Self::from_result_localized(result, "en")
+    }
+
+    pub fn from_result_localized(result: PaginatedLibraryResult, locale: &str) -> Self {
         PaginatedLibraryItemsResponse {
             items: result
                 .items
                 .iter()
-                .map(LibraryItemResponse::from_entry)
+                .map(|entry| LibraryItemResponse::from_entry_localized(entry, locale))
                 .collect(),
             total: result.total,
             offset: result.offset,

@@ -255,7 +255,10 @@ pub async fn get_collection_items(
         .collection_service
         .list_items(CollectionId::parse_str(&id)?, offset, limit, &viewer)
         .await?;
-    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
+    Ok(Json(PaginatedLibraryItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 /// Add a media item or TV show to a collection. Duplicate adds are a no-op

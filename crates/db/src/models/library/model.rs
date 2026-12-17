@@ -96,6 +96,10 @@ pub struct Library {
     pub path: String,
     /// Whether trickplay sprite generation is enabled; defaults to `true`.
     pub trickplay_enabled: bool,
+    /// Content/matching language as a normalized ISO 639-1 code (e.g. `ar`);
+    /// `None` inherits the server-wide metadata-language fallback.
+    #[sqlx(default)]
+    pub language: Option<String>,
     /// Unix seconds of the last completed scan, `None` if never scanned.
     pub last_scan_at: Option<i64>,
     pub scan_status: ScanStatus,
@@ -123,6 +127,7 @@ pub struct NewLibrary {
     pub r#type: LibraryType,
     pub path: String,
     pub trickplay_enabled: bool,
+    pub language: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

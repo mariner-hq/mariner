@@ -22,7 +22,7 @@ import {
 import { SeasonPage } from "../SeasonPage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
-import { makeItem } from "@/test/factories";
+import { makeItem, makeUser } from "@/test/factories";
 import { strings } from "@/lib/strings";
 
 const mocks = createClientMocks(clientRef.current!);
@@ -30,6 +30,8 @@ const seasonGetMock = mocks("shows.seasons.getById.get");
 const seasonItemsMock = mocks("shows.seasons.items.get");
 const showGetMock = mocks("shows.getById.get");
 const showsListMock = mocks("shows.list.get");
+const authMeMock = mocks("auth.me.get");
+const providersGetMock = mocks("admin.metadata.providers.get");
 
 const SEASON = {
   id: "season-1",
@@ -48,6 +50,12 @@ beforeEach(() => {
   seasonItemsMock.mockReset();
   showGetMock.mockReset();
   showsListMock.mockReset();
+  authMeMock.mockReset();
+  providersGetMock.mockReset();
+  authMeMock.mockResolvedValue(apiOk(makeUser({ is_admin: false })));
+  providersGetMock.mockResolvedValue(
+    apiOk({ names: ["TVDB"], defaults: { movie: null, tv: "TVDB" } }),
+  );
 });
 
 function renderSeasonPage(id = "season-1") {
@@ -204,5 +212,34 @@ describe("SeasonPage", () => {
 
     expect(await screen.findByRole("heading", { name: strings.detail.related })).toBeInTheDocument();
     expect(screen.getAllByText("Another Show").length).toBeGreaterThan(0);
+  });
+
+  it("opens the admin show metadata fix dialog from the season hero for admins", async () => {
+    authMeMock.mockResolvedValue(apiOk(makeUser({ is_admin: true })));
+    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY, cast: [], crew: [], trailers: [], genres: [] }));
+    showGetMock.mockResolvedValue(apiOk({ show: { ...SHOW_SUMMARY, library_id: "lib-tv" }, seasons: [], cast: [], crew: [], trailers: [], companies: [], genres: [] }));
+    seasonItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 100 }));
+    showsListMock.mockResolvedValue(apiOk([]));
+
+    renderSeasonPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.admin.healthReal.fixMetadata }));
+    expect(
+      await screen.findByRole("dialog", { name: strings.admin.healthReal.fixMetadata }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the metadata fix action for non-admins", async () => {
+    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY, cast: [], crew: [], trailers: [], genres: [] }));
+    showGetMock.mockResolvedValue(apiOk({ show: { ...SHOW_SUMMARY, library_id: "lib-tv" }, seasons: [], cast: [], crew: [], trailers: [], companies: [], genres: [] }));
+    seasonItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 100 }));
+    showsListMock.mockResolvedValue(apiOk([]));
+
+    renderSeasonPage();
+
+    await screen.findByRole("heading", { name: "Season One" });
+    expect(
+      screen.queryByRole("button", { name: strings.admin.healthReal.fixMetadata }),
+    ).not.toBeInTheDocument();
   });
 });

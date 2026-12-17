@@ -41,6 +41,7 @@ async fn insert_duplicate_name_is_rejected() {
             r#type: LibraryType::Movie,
             path: "/media/other".to_owned(),
             trickplay_enabled: true,
+            language: None,
             created_at: test_support::now_secs(),
             updated_at: test_support::now_secs(),
         },
@@ -159,6 +160,7 @@ async fn update_library_name_and_type() {
             r#type: LibraryType::Other,
             path: None,
             trickplay_enabled: None,
+            language: None,
         },
     )
     .await
@@ -191,6 +193,7 @@ async fn update_library_path() {
             r#type: LibraryType::Movie,
             path: Some("/media/films".to_owned()),
             trickplay_enabled: None,
+            language: None,
         },
     )
     .await
@@ -213,6 +216,7 @@ async fn update_nonexistent_library_returns_not_found() {
             r#type: LibraryType::Music,
             path: None,
             trickplay_enabled: None,
+            language: None,
         },
     )
     .await
@@ -625,4 +629,44 @@ async fn count_returns_nonzero_after_inserts() {
 
     let cnt = count(&db.pool).await.expect("count");
     assert_eq!(cnt, 2);
+}
+
+#[tokio::test]
+async fn language_persists_and_can_be_cleared() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let now = crate::util::now_secs().expect("now");
+    let inserted = crate::models::library::insert(
+        &db.handle,
+        &NewLibrary {
+            name: "Arabic TV".into(),
+            r#type: crate::models::LibraryType::Tv,
+            path: "".into(),
+            trickplay_enabled: true,
+            language: Some("ar".into()),
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .await
+    .expect("insert");
+    assert_eq!(inserted.language.as_deref(), Some("ar"));
+    let fetched = find_by_id(&pool, inserted.id.clone()).await.expect("find");
+    assert_eq!(fetched.language.as_deref(), Some("ar"));
+
+    let updated = update(
+        &pool,
+        &db.handle,
+        &UpdateLibrary {
+            id: inserted.id.clone(),
+            name: inserted.name.clone(),
+            r#type: inserted.r#type,
+            path: None,
+            trickplay_enabled: None,
+            language: Some(None),
+        },
+    )
+    .await
+    .expect("update");
+    assert_eq!(updated.language, None);
 }

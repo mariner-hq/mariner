@@ -12,9 +12,10 @@ use std::path::Path;
 /// leak. Playback reads (direct play / HLS) deliberately do NOT call this: there
 /// the cache is useful for seeks and repeat watches.
 ///
-/// `posix_fadvise(POSIX_FADV_DONTNEED)` is only a hint, so an open or advise
-/// failure is logged at debug and never propagated.
-#[cfg(unix)]
+/// `posix_fadvise(POSIX_FADV_DONTNEED)` is Linux-only (not available in
+/// macOS's libc); it is only a hint, so an open or advise failure is logged at
+/// debug and never propagated.
+#[cfg(target_os = "linux")]
 pub fn drop_file_page_cache(path: &Path) {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
@@ -46,8 +47,8 @@ pub fn drop_file_page_cache(path: &Path) {
     }
 }
 
-/// Non-Unix builds have no page-cache control — no-op.
-#[cfg(not(unix))]
+/// Non-Linux builds have no Linux page-cache control — no-op.
+#[cfg(not(target_os = "linux"))]
 pub fn drop_file_page_cache(_path: &Path) {}
 
 /// Best-effort page-cache drop for every file under `dir`: an HLS session's
@@ -87,7 +88,7 @@ mod tests {
         drop_file_page_cache(Path::new("/nonexistent/mariner-fadvise-test"));
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn drop_file_page_cache_accepts_existing_file() {
         // Read a real file (populating the page cache), then drop it. The syscall

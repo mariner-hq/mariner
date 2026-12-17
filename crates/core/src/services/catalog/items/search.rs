@@ -107,15 +107,26 @@ impl SearchService {
         };
         // People are scoped like media results, and the count is the same
         // distinct-title number the credits listing reports.
-        let people: Vec<PersonWithCount> =
+        let raw_people =
             person::search_by_name_like(&self.pool, query, PEOPLE_SEARCH_CAP, restriction, allowed)
-                .await?
-                .into_iter()
-                .map(|(person, credit_count)| PersonWithCount {
+                .await?;
+        let person_ids: Vec<String> = raw_people.iter().map(|(p, _)| p.id.to_string()).collect();
+        let mut person_translations =
+            mariner_db::models::person_translation::find_for_persons(&self.pool, &person_ids)
+                .await?;
+        let people: Vec<PersonWithCount> = raw_people
+            .into_iter()
+            .map(|(person, credit_count)| {
+                let translations = person_translations
+                    .remove(&person.id.to_string())
+                    .unwrap_or_default();
+                PersonWithCount {
                     person,
                     credit_count,
-                })
-                .collect();
+                    translations,
+                }
+            })
+            .collect();
 
         let matches = media_item::search_matches(
             &self.pool,

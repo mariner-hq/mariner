@@ -177,8 +177,8 @@ pub struct PendingEnrichmentRowResponse {
     pub media_type: String,
     /// `"missing"` | `"needs_review"` | `"fallback"` | `"unmatched"`.
     pub bucket: String,
-    /// Human-readable detail for shows (missing poster, episode gaps); `null`
-    /// for items, whose `bucket` is the whole reason.
+    /// Human-readable detail — e.g. "missing poster" for a matched movie with
+    /// no artwork, or a show's poster/episode gaps; `null` when none applies.
     pub reason: Option<String>,
 }
 

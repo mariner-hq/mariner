@@ -122,13 +122,19 @@ pub async fn count_movies(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
-/// Count present non-episode items with **no** provider-metadata row (unenriched
-/// items count as missing); episodes roll up into their show.
+/// Count present non-episode items missing metadata: unenriched items, or a
+/// matched movie whose provider supplied no poster; episodes roll up into
+/// their show.
 pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM media_items mi \
+         JOIN libraries l ON l.id = mi.library_id \
          LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
-         WHERE mi.missing_since IS NULL AND mm.id IS NULL AND mi.season_id IS NULL",
+         WHERE mi.missing_since IS NULL AND mi.season_id IS NULL \
+           AND (mm.id IS NULL \
+                OR (l.type = 'movie' AND mm.provider IS NOT NULL \
+                    AND mm.provider <> 'fallback' AND mm.needs_review = 0 \
+                    AND mm.poster_url IS NULL))",
     )
     .fetch_one(pool)
     .await
@@ -136,18 +142,24 @@ pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError
     Ok(row.0)
 }
 
-/// Present non-episode items with no metadata row, newest first (the health
-/// page's media-items bucket); episodes roll up into their show.
+/// Present non-episode items with no metadata row (or a matched movie with no
+/// poster), newest first (the health page's media-items bucket); episodes roll
+/// up into their show.
 pub async fn find_missing_metadata(
     pool: &SqlitePool,
     limit: i64,
 ) -> Result<Vec<HealthItem>, ModelError> {
     sqlx::query_as::<_, HealthItem>(
-        "SELECT mi.id AS id, NULL AS title, mi.path AS path, \
+        "SELECT mi.id AS id, mm.title AS title, mi.path AS path, \
              CASE WHEN mi.album_id IS NOT NULL THEN 1 ELSE 0 END AS is_track \
          FROM media_items mi \
+         JOIN libraries l ON l.id = mi.library_id \
          LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
-         WHERE mi.missing_since IS NULL AND mm.id IS NULL AND mi.season_id IS NULL \
+         WHERE mi.missing_since IS NULL AND mi.season_id IS NULL \
+           AND (mm.id IS NULL \
+                OR (l.type = 'movie' AND mm.provider IS NOT NULL \
+                    AND mm.provider <> 'fallback' AND mm.needs_review = 0 \
+                    AND mm.poster_url IS NULL)) \
          ORDER BY mi.updated_at DESC LIMIT ?1",
     )
     .bind(limit)
@@ -165,7 +177,8 @@ pub async fn count_needs_review_movies(pool: &SqlitePool) -> Result<i64, ModelEr
          JOIN libraries l ON l.id = mi.library_id \
          LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
          WHERE l.type = 'movie' AND mi.missing_since IS NULL \
-           AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)",
+           AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1 \
+                OR mm.poster_url IS NULL)",
     )
     .fetch_one(pool)
     .await
@@ -190,7 +203,8 @@ pub async fn find_needs_review_movies(
          JOIN libraries l ON l.id = mi.library_id \
          LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
          WHERE l.type = 'movie' AND mi.missing_since IS NULL \
-           AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1) \
+           AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1 \
+                OR mm.poster_url IS NULL) \
          ORDER BY mi.updated_at DESC LIMIT ?1 OFFSET ?2",
     )
     .bind(limit)

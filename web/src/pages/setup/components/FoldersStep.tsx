@@ -20,6 +20,7 @@ interface FoldersStepProps {
   onAdd: (path: string, type: LibraryType) => void;
   onRemove: (path: string) => void;
   onTypeChange: (path: string, type: LibraryType) => void;
+  onLanguageChange: (path: string, language: string) => void;
   onContinue: () => void;
 }
 
@@ -35,6 +36,7 @@ export function FoldersStep({
   onAdd,
   onRemove,
   onTypeChange,
+  onLanguageChange,
   onContinue,
 }: FoldersStepProps) {
   const [folder, setFolder] = useState("");
@@ -90,6 +92,7 @@ export function FoldersStep({
         creating={creating}
         onRemove={onRemove}
         onTypeChange={onTypeChange}
+        onLanguageChange={onLanguageChange}
       />
       <Button variant="accent" className="w-full" onClick={onContinue} disabled={creating}>
         {creating ? strings.setup.creatingLibrary : strings.setup.continue}

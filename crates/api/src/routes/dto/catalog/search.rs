@@ -23,18 +23,29 @@ pub struct SearchResponse {
 impl SearchResponse {
     /// Build a search response from service-level results.
     pub fn from_result(result: SearchResult) -> Self {
+        Self::from_result_localized(result, "en")
+    }
+
+    pub fn from_result_localized(result: SearchResult, locale: &str) -> Self {
         let items: Vec<LibraryItemResponse> = result
             .entries
             .items
             .iter()
-            .map(LibraryItemResponse::from_entry)
+            .map(|entry| LibraryItemResponse::from_entry_localized(entry, locale))
             .collect();
         SearchResponse {
             items,
             people: result
                 .people
                 .iter()
-                .map(|p| PersonResponse::from_person(&p.person, p.credit_count))
+                .map(|p| {
+                    PersonResponse::from_person_localized(
+                        &p.person,
+                        p.credit_count,
+                        &p.translations,
+                        locale,
+                    )
+                })
                 .collect(),
             total: result.entries.total,
             offset: result.entries.offset,

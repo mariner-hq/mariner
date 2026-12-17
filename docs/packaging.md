@@ -39,7 +39,8 @@ The runtime image contains:
 - A non-root `mariner` user at uid 1000.
 - A health check against `/api/v1/health`.
 
-The published image is `linux/amd64`. See [Multi-arch](#multi-arch).
+The published image is a multi-arch manifest list (`linux/amd64` and
+`linux/arm64`). See [Multi-arch](#multi-arch).
 
 ## Single binary
 
@@ -150,19 +151,22 @@ only, which is why provider keys are never baked into the image.
 
 ## Multi-arch
 
-The image is `linux/amd64` only. The runtime stage copies a single-arch
-ffmpeg image, so adding `linux/arm64` before an ARM64 ffmpeg artifact exists
-would silently ship amd64 binaries.
+Both the application image and the `mariner-ffmpeg` artifact are published
+as multi-arch manifest lists for `linux/amd64` and `linux/arm64`. Each
+architecture builds and smoke-tests on its native GitHub-hosted runner
+(`ubuntu-latest` for amd64, `ubuntu-24.04-arm` for arm64) — no QEMU compile
+— then per-arch digests are merged into the tagged manifest list by
+`docker buildx imagetools create`. Trivy scans both architectures before
+the merged digest is signed.
 
-To enable ARM64:
-
-1. Publish `mariner-ffmpeg` for arm64, with per-arch tags or one manifest
-   list.
-2. Make the Dockerfile's ffmpeg pass-through stage architecture-aware. The
-   runtime dependency install already gates Intel-only packages by
-   `TARGETARCH`.
-3. Add `platforms:` to `publish.yml`. The ADR-104 guard rejects an earlier
-   `platforms:` entry.
+The `mariner-ffmpeg` artifact must be republished as a multi-arch manifest
+list before enabling arm64 app publishes. Intel QSV/oneVPL runtime packages
+(`intel-media-va-driver`, `libvpl2`, `libmfx-gen1.2`) and `libvpl-dev` are
+amd64-only in Debian trixie; both Dockerfiles gate them by `TARGETARCH`.
+The arm64 artifact carries VAAPI, V4L2-M2M, NVENC/NVDEC, and the software
+codecs. The app Dockerfile asserts the copied `ffmpeg` ELF machine matches
+`TARGETARCH` before running it, so an architecture mismatch fails the build
+clearly instead of surfacing as a qemu loader error.
 
 ## Cutting a release
 

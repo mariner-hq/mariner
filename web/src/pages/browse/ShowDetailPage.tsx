@@ -1,7 +1,13 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { Wrench } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { ResolveMetadataDialog } from "@/components/admin/ResolveMetadataDialog";
+import { useCurrentUser } from "@/hooks/use-auth";
+import { browseKeys, homeKeys, itemKeys, showKeys } from "@/lib/query-keys";
 import { ArtImage } from "@/components/ui/ArtImage";
 import { MissingArtwork } from "@/components/media/MissingArtwork";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
@@ -24,6 +30,10 @@ export function ShowDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/show/$id" });
   const navigate = useNavigate();
   const { data, isLoading } = useShow(id);
+  const { data: currentUser } = useCurrentUser();
+  const isAdmin = currentUser?.is_admin === true;
+  const [resolveOpen, setResolveOpen] = useState(false);
+  const queryClient = useQueryClient();
   const { related } = useRelatedShows(data?.show.library_id ?? "", data?.show.id ?? "");
   const pinPoster = usePosterPin();
   const showRating = useShowRating();
@@ -69,6 +79,32 @@ export function ShowDetailPage() {
             <FirstEpisodePlayButton seasonId={firstSeasonId} />
             <AddToCollectionButton targetKind="show" targetId={show.id} />
             <TrailersSection trailers={data.trailers} />
+            {isAdmin && (
+              <>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label={strings.admin.healthReal.fixMetadata}
+                  title={strings.admin.healthReal.fixMetadata}
+                  onClick={() => setResolveOpen(true)}
+                >
+                  <Wrench className="h-4 w-4" aria-hidden="true" />
+                </Button>
+                {resolveOpen && (
+                  <ResolveMetadataDialog
+                    item={{ id: show.id, label: show.title, kind: "show" }}
+                    onApplied={() => {
+                      void queryClient.invalidateQueries({ queryKey: showKeys.detail(show.id) });
+                      void queryClient.invalidateQueries({ queryKey: showKeys.seasonsAll });
+                      void queryClient.invalidateQueries({ queryKey: itemKeys.searchAll });
+                      void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
+                      void queryClient.invalidateQueries({ queryKey: browseKeys.all });
+                    }}
+                    onClose={() => setResolveOpen(false)}
+                  />
+                )}
+              </>
+            )}
           </>
         }
       />

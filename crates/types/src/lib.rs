@@ -12,6 +12,7 @@ mod enums;
 pub mod event_names;
 pub mod helpers;
 pub mod jobs;
+pub mod language;
 pub mod markers;
 pub mod naming;
 mod normalize;
@@ -20,6 +21,7 @@ pub mod providers;
 pub mod subtitle;
 pub mod theme;
 pub mod theme_contract;
+pub mod transliterate;
 
 pub use content_restriction::ContentRestriction;
 pub use domain::*;
@@ -29,6 +31,10 @@ pub use enums::{
 pub use event_names::{DomainEventName, PartyEventName, PresenceEventName};
 pub use helpers::{iso_date_to_epoch, truncate_chars};
 pub use jobs::{JobStatus, ProgressUnit, WaitingReason};
+pub use language::{
+    SUPPORTED_METADATA_LANGUAGES, country_supported_language, is_supported_metadata_language,
+    normalize_language,
+};
 pub use markers::{BlackRun, START_REFINE_BACK, START_REFINE_GAP, refine_run_start};
 pub use naming::ParsedFilename;
 pub use normalize::normalize_name;
@@ -38,6 +44,7 @@ pub use probe::{
 };
 pub use theme::*;
 pub use theme_contract::{ThemeContract, ThemeLimits, contract, default_theme_id};
+pub use transliterate::{has_non_latin_script, romanize, romanize_checked};
 
 /// Errors raised while parsing or validating shared data types.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

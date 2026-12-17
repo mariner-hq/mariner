@@ -7,6 +7,7 @@ export { LIBRARY_TYPE_LABELS, LIBRARY_TYPES, asLibraryType, type LibraryType };
 export interface FolderDraft {
   path: string;
   type: LibraryType;
+  language?: string;
   sizeBytes?: number;
   itemCount?: number;
 }

@@ -76,6 +76,15 @@ impl WriteActor {
                  OR entity_id IN (SELECT id FROM tv_shows WHERE library_id = ?1) \
                  OR entity_id IN (SELECT id FROM tv_seasons \
                     WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1))",
+            // localized display fields / alternate titles are polymorphic too.
+            "DELETE FROM metadata_translations WHERE \
+                 entity_id IN (SELECT id FROM media_items WHERE library_id = ?1) \
+                 OR entity_id IN (SELECT id FROM tv_shows WHERE library_id = ?1) \
+                 OR entity_id IN (SELECT id FROM tv_seasons \
+                    WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1))",
+            "DELETE FROM alternate_titles WHERE \
+                 entity_id IN (SELECT id FROM media_items WHERE library_id = ?1) \
+                 OR entity_id IN (SELECT id FROM tv_shows WHERE library_id = ?1)",
             "DELETE FROM share_tokens WHERE library_id = ?1 \
                  OR item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
             "DELETE FROM metadata_overrides \
@@ -147,6 +156,8 @@ impl WriteActor {
             "DELETE FROM provider_ids WHERE entity_type IN ('movie','episode') AND entity_id = ?1",
             "DELETE FROM metadata_refresh_state WHERE entity_type = 'movie' AND entity_id = ?1",
             "DELETE FROM provider_scores WHERE entity_type IN ('movie','episode') AND entity_id = ?1",
+            "DELETE FROM metadata_translations WHERE entity_type IN ('movie','episode') AND entity_id = ?1",
+            "DELETE FROM alternate_titles WHERE entity_type = 'movie' AND entity_id = ?1",
             "DELETE FROM share_tokens WHERE item_id = ?1",
             "DELETE FROM metadata_overrides WHERE media_item_id = ?1",
             "DELETE FROM media_item_trailers WHERE media_item_id = ?1",
@@ -220,13 +231,14 @@ impl WriteActor {
             } else {
                 let id = ShowId::new();
                 sqlx::query(
-                    "INSERT INTO tv_shows (id, library_id, title, provider_id, provider, \
+                    "INSERT INTO tv_shows (id, library_id, title, title_key, provider_id, provider, \
                          poster_url, overview, year, content_rating, created_at, updated_at) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, NULL, ?6, ?7)",
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, NULL, NULL, ?7, ?8)",
                 )
                 .bind(&id)
                 .bind(library_id)
                 .bind(original_title)
+                .bind(normalized_title)
                 .bind(None::<&str>)
                 .bind(None::<&str>)
                 .bind(now)

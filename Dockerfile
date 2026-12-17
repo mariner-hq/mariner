@@ -8,9 +8,9 @@
 #     runtime (NVIDIA Container Toolkit). Documented in https://github.com/mariner-hq/mariner-docs/blob/main/docs/guide/docker.md.
 #   • The runtime stage bundles dynamically linked ffmpeg/ffprobe built from
 #     upstream source in the separate `mariner-ffmpeg` repo (published to
-#     GHCR) — Mariner shells out to them from PATH (MAR-021/028/029/030).
-#     They are external binaries the image must carry, never assumed on the
-#     host.
+#     GHCR as a multi-arch manifest list) — Mariner shells out to them from
+#     PATH (MAR-021/028/029/030). They are external binaries the image must
+#     carry, never assumed on the host, and must match TARGETARCH.
 #   • Slim Debian base, not distroless: keeps curl + ca-certificates
 #     installable and the HEALTHCHECK simple. The ffmpeg binaries come from
 #     the mariner-ffmpeg artifact image as two small COPY layers — Debian's
@@ -141,11 +141,12 @@ FROM debian:trixie-slim AS runtime-deps
 # (dynamically-linked) ffmpeg artifact: VAAPI stack, oneVPL (QSV) runtime,
 # x264/x265/lame/opus/…, plus libass/libaom for subtitle burn-in and software
 # AV1. fontconfig + DejaVu give libass a font to render.
-# libzstd1 — a transitive base-image dependency (via apt/curl). `apt-get
-# install` does not upgrade an already-installed package just because the repo
-# has a newer revision, so listing it explicitly is what picks up Debian
-# security updates. When Trivy flags a fixed CVE in another base package, add
-# that package here and rebuild — never allowlist a fixable CVE.
+# libzstd1, passwd — transitive base-image dependencies (via apt/curl and
+# login.defs/shadow-utils). `apt-get install` does not upgrade an
+# already-installed package just because the repo has a newer revision, so
+# listing them explicitly is what picks up Debian security updates. When Trivy
+# flags a fixed CVE in another base package, add that package here and rebuild
+# — never allowlist a fixable CVE.
 # The Intel VAAPI/QSV packages are amd64-only; gate them so an arm64 app image
 # (V4L2-M2M targets) still builds.
 ARG TARGETARCH
@@ -157,6 +158,7 @@ RUN apt-get update \
         libmp3lame0 libopus0 libvorbis0a libvorbisenc2 libx264-164 libx265-215 \
         libass9 libaom3 fontconfig fonts-dejavu-core \
         libzstd1 \
+        passwd \
         libc6 libc-bin \
         libssl3t64 openssl openssl-provider-legacy \
     && if [ "$TARGETARCH" = "amd64" ]; then \
@@ -184,10 +186,24 @@ COPY --from=mariner-ffmpeg /usr/local/bin/ffprobe /usr/local/bin/ffprobe
 COPY --from=mariner-ffmpeg /usr/local/share/licenses/ffmpeg/COPYING.GPLv3 /usr/local/share/licenses/ffmpeg/COPYING.GPLv3
 
 # Sanity-check the bundled binaries — fails the build early if the artifact
-# image is ever wrong or a shared library is missing. `ffmpeg -version` loads
-# every NEEDED library, so it catches an unstaged libass/libaom; the filter and
-# encoder greps catch an accidentally-old artifact.
-RUN ffmpeg -version >/dev/null \
+# image is ever wrong or a shared library is missing. First assert the ELF
+# e_machine matches TARGETARCH (a single-arch ffmpeg artifact copied into the
+# wrong runtime fails here clearly instead of qemu's loader error). Then
+# `ffmpeg -version` loads every NEEDED library, so it catches an unstaged
+# libass/libaom; the filter and encoder greps catch an accidentally-old
+# artifact.
+ARG TARGETARCH
+RUN expected_elf="$(case "$TARGETARCH" in \
+        amd64) printf '3e 00' ;; \
+        arm64) printf 'b7 00' ;; \
+        *) printf '' ;; \
+    esac)" \
+    && actual_elf="$(od -An -t x1 -j 18 -N 2 /usr/local/bin/ffmpeg | xargs)" \
+    && if [ -n "$expected_elf" ] && [ "$actual_elf" != "$expected_elf" ]; then \
+        echo "ffmpeg ELF machine ($actual_elf) does not match TARGETARCH=$TARGETARCH (expected $expected_elf)" >&2; \
+        exit 1; \
+    fi \
+    && ffmpeg -version >/dev/null \
     && ffprobe -version >/dev/null \
     && ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' subtitles ' \
     && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q ' libaom-av1 '

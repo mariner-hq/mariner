@@ -37,6 +37,7 @@ pub async fn insert(
                 "type",
                 "path",
                 "trickplay_enabled",
+                "language",
                 "created_at",
                 "updated_at",
             ],
@@ -46,6 +47,7 @@ pub async fn insert(
                 SqlValue::text(type_str),
                 SqlValue::text(&new.path),
                 SqlValue::integer(if new.trickplay_enabled { 1 } else { 0 }),
+                SqlValue::opt_text(new.language.as_deref()),
                 SqlValue::integer(new.created_at),
                 SqlValue::integer(new.updated_at),
             ],
@@ -61,6 +63,7 @@ pub async fn insert(
             r#type: new.r#type,
             path: new.path.clone(),
             trickplay_enabled: new.trickplay_enabled,
+            language: new.language.clone(),
             last_scan_at: None,
             scan_status: ScanStatus::Idle,
             enrichment_status: PipelineStatus::Idle,
@@ -88,6 +91,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, Mod
                 type AS \"type!: LibraryType\", \
                 path AS \"path!: String\", \
                 trickplay_enabled AS \"trickplay_enabled!: bool\", \
+                language AS \"language?: String\", \
                 last_scan_at AS \"last_scan_at?: i64\", \
                 scan_status AS \"scan_status!: ScanStatus\", \
                 enrichment_status AS \"enrichment_status!: PipelineStatus\", \
@@ -115,7 +119,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, Mod
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Library, ModelError> {
     sqlx::query_as::<_, Library>(
-        "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, \
+        "SELECT id, name, type, path, trickplay_enabled, language, last_scan_at, scan_status, \
                 enrichment_status, enrichment_done, enrichment_total, enrichment_failed, enrichment_episodes_written, \
                 probe_status, probe_done, probe_total, probe_failed, \
                 created_at, updated_at \
@@ -132,7 +136,7 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Library, Mode
 /// startup config import.
 pub async fn find_by_path(pool: &SqlitePool, path: &str) -> Result<Option<Library>, ModelError> {
     sqlx::query_as::<_, Library>(
-        "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, \
+        "SELECT id, name, type, path, trickplay_enabled, language, last_scan_at, scan_status, \
                 enrichment_status, enrichment_done, enrichment_total, enrichment_failed, enrichment_episodes_written, \
                 probe_status, probe_done, probe_total, probe_failed, \
                 created_at, updated_at \
@@ -152,6 +156,7 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Library>, ModelError> {
                 type AS \"type!: LibraryType\", \
                 path AS \"path!: String\", \
                 trickplay_enabled AS \"trickplay_enabled!: bool\", \
+                language AS \"language?: String\", \
                 last_scan_at AS \"last_scan_at?: i64\", \
                 scan_status AS \"scan_status!: ScanStatus\", \
                 enrichment_status AS \"enrichment_status!: PipelineStatus\", \
@@ -181,6 +186,9 @@ pub struct UpdateLibrary {
     pub path: Option<String>,
     /// `None` keeps the current trickplay toggle.
     pub trickplay_enabled: Option<bool>,
+    /// `None` keeps the current language; `Some(None)` clears to inherit the
+    /// server fallback; `Some(Some(code))` sets a normalized code.
+    pub language: Option<Option<String>>,
 }
 
 /// Update name and type, and optionally path and the trickplay toggle;
@@ -193,77 +201,35 @@ pub async fn update(
     let now = now_or_err()?;
     let type_str = params.r#type.as_str();
 
-    let rows = match (&params.path, params.trickplay_enabled) {
-        (Some(path), Some(tp)) => {
-            write_actor
-                .update(
-                    WritePriority::High,
-                    TableName::Libraries,
-                    vec!["name", "type", "path", "trickplay_enabled", "updated_at"],
-                    vec![
-                        SqlValue::text(&params.name),
-                        SqlValue::text(type_str),
-                        SqlValue::text(path),
-                        SqlValue::integer(if tp { 1 } else { 0 }),
-                        SqlValue::integer(now),
-                    ],
-                    vec!["id"],
-                    vec![SqlValue::text(params.id.to_string())],
-                )
-                .await
-        }
-        (Some(path), None) => {
-            write_actor
-                .update(
-                    WritePriority::High,
-                    TableName::Libraries,
-                    vec!["name", "type", "path", "updated_at"],
-                    vec![
-                        SqlValue::text(&params.name),
-                        SqlValue::text(type_str),
-                        SqlValue::text(path),
-                        SqlValue::integer(now),
-                    ],
-                    vec!["id"],
-                    vec![SqlValue::text(params.id.to_string())],
-                )
-                .await
-        }
-        (None, Some(tp)) => {
-            write_actor
-                .update(
-                    WritePriority::High,
-                    TableName::Libraries,
-                    vec!["name", "type", "trickplay_enabled", "updated_at"],
-                    vec![
-                        SqlValue::text(&params.name),
-                        SqlValue::text(type_str),
-                        SqlValue::integer(if tp { 1 } else { 0 }),
-                        SqlValue::integer(now),
-                    ],
-                    vec!["id"],
-                    vec![SqlValue::text(params.id.to_string())],
-                )
-                .await
-        }
-        (None, None) => {
-            write_actor
-                .update(
-                    WritePriority::High,
-                    TableName::Libraries,
-                    vec!["name", "type", "updated_at"],
-                    vec![
-                        SqlValue::text(&params.name),
-                        SqlValue::text(type_str),
-                        SqlValue::integer(now),
-                    ],
-                    vec!["id"],
-                    vec![SqlValue::text(params.id.to_string())],
-                )
-                .await
-        }
+    let mut columns: Vec<&str> = vec!["name", "type", "updated_at"];
+    let mut values: Vec<SqlValue> = vec![
+        SqlValue::text(&params.name),
+        SqlValue::text(type_str),
+        SqlValue::integer(now),
+    ];
+    if let Some(path) = &params.path {
+        columns.push("path");
+        values.push(SqlValue::text(path));
     }
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    if let Some(tp) = params.trickplay_enabled {
+        columns.push("trickplay_enabled");
+        values.push(SqlValue::integer(if tp { 1 } else { 0 }));
+    }
+    if let Some(language) = &params.language {
+        columns.push("language");
+        values.push(SqlValue::opt_text(language.as_deref()));
+    }
+    let rows = write_actor
+        .update(
+            WritePriority::High,
+            TableName::Libraries,
+            columns,
+            values,
+            vec!["id"],
+            vec![SqlValue::text(params.id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     if rows == 0 {
         return Err(ModelError::LibraryNotFound(params.id.to_string()));

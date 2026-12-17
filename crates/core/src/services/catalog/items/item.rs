@@ -32,6 +32,9 @@ pub struct EnrichedItem {
     pub crew: Vec<person::CrewWithPerson>,
     /// `None` viewers (guest share tokens, which have no account) always see `false`.
     pub favorited: bool,
+    /// Display-only localized person names keyed by person id.
+    pub person_translations:
+        HashMap<String, mariner_db::models::metadata_translation::TranslationMap>,
 }
 
 impl EnrichedItem {
@@ -376,16 +379,45 @@ pub(crate) async fn enrich_items(
         Some(viewer) => favorite::find_favorited_item_ids(pool, viewer, &item_ids).await?,
         None => HashSet::new(),
     };
+    let mut person_ids: Vec<String> = Vec::new();
+    for rows in cast_map.values() {
+        person_ids.extend(rows.iter().map(|c| c.person_id.to_string()));
+    }
+    for rows in crew_map.values() {
+        person_ids.extend(rows.iter().map(|c| c.person_id.to_string()));
+    }
+    person_ids.sort();
+    person_ids.dedup();
+    let person_translations =
+        mariner_db::models::person_translation::find_for_persons(pool, &person_ids).await?;
 
     Ok(items
         .into_iter()
-        .map(|item| EnrichedItem {
-            metadata: metadata_map.remove(&item.id),
-            genres: genre_map.remove(&item.id).unwrap_or_default(),
-            cast: cast_map.remove(&item.id).unwrap_or_default(),
-            crew: crew_map.remove(&item.id).unwrap_or_default(),
-            favorited: favorited.contains(&item.id),
-            item,
+        .map(|item| {
+            let cast = cast_map.remove(&item.id).unwrap_or_default();
+            let crew = crew_map.remove(&item.id).unwrap_or_default();
+            // Each item owns only the translations for its own cast/crew; every
+            // row in the page must get its own copy (taking the shared map once
+            // would leave every later item with an empty map).
+            let item_person_translations = cast
+                .iter()
+                .map(|c| c.person_id.to_string())
+                .chain(crew.iter().map(|c| c.person_id.to_string()))
+                .filter_map(|person_id| {
+                    person_translations
+                        .get(&person_id)
+                        .map(|translations| (person_id, translations.clone()))
+                })
+                .collect();
+            EnrichedItem {
+                metadata: metadata_map.remove(&item.id),
+                genres: genre_map.remove(&item.id).unwrap_or_default(),
+                cast,
+                crew,
+                favorited: favorited.contains(&item.id),
+                person_translations: item_person_translations,
+                item,
+            }
         })
         .collect())
 }

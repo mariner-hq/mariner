@@ -322,6 +322,8 @@ async fn enrich_item_full_persists_movie_no_waste_fields() {
             order: Some(0),
             image_url: None,
             remote_ids: vec![],
+
+            translations: vec![],
         }],
         crew: vec![],
         companies: vec![mariner_providers::ProviderCompany {
@@ -499,6 +501,8 @@ async fn cast_and_crew_persist_headshot_and_billing_order() {
                     order: Some(3),
                     image_url: Some("https://img.example/actor.jpg".into()),
                     remote_ids: vec![],
+
+                    translations: vec![],
                 }],
                 crew: vec![ProviderCrewMember {
                     provider_id: Some("director-1".into()),
@@ -506,6 +510,8 @@ async fn cast_and_crew_persist_headshot_and_billing_order() {
                     job: "Director".into(),
                     image_url: Some("https://img.example/director.jpg".into()),
                     remote_ids: vec![],
+
+                    translations: vec![],
                 }],
                 seasons: vec![],
                 artist_credits: vec![],
@@ -683,6 +689,8 @@ impl MatchProvider for ScriptedProvider {
                 order: Some(0),
                 image_url: None,
                 remote_ids: self.person_remotes.clone(),
+
+                translations: vec![],
             }],
             genres: vec![mariner_providers::ProviderGenre {
                 provider_id: Some("g".into()),
@@ -2664,6 +2672,118 @@ async fn enrich_show_populates_show_metadata() {
         seasons.iter().any(|s| s.name.is_some()),
         "at least one season should have a name"
     );
+}
+
+#[tokio::test]
+async fn manual_apply_forwards_library_language_to_detail_fetch() {
+    struct LanguageProbeProvider;
+
+    #[async_trait::async_trait]
+    impl MatchProvider for LanguageProbeProvider {
+        fn name(&self) -> &'static str {
+            "langprobe"
+        }
+        async fn search(
+            &self,
+            query: &str,
+            _media_type: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            Err(ProviderError::NotFound(query.to_owned()))
+        }
+        async fn fetch_details(
+            &self,
+            _provider_id: &str,
+        ) -> Result<ProviderMetadata, ProviderError> {
+            Err(ProviderError::ProviderFailure(
+                "plain fetch_details must not be used for language-aware apply".into(),
+            ))
+        }
+        async fn fetch_details_with_language(
+            &self,
+            provider_id: &str,
+            language: &str,
+        ) -> Result<ProviderMetadata, ProviderError> {
+            Ok(ProviderMetadata {
+                provider_id: provider_id.to_owned(),
+                title: format!("Localized {language}"),
+                year: Some(2020),
+                media_type: ProviderMediaType::Movie,
+                provider: "langprobe".into(),
+                ..Default::default()
+            })
+        }
+    }
+
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let handle = db.handle.clone();
+    let dir = TempDir::new().expect("temp dir");
+    let (lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Language Probe (2020).mkv",
+    )
+    .await;
+    use crate::write_actor::{SqlValue, TableName, WritePriority};
+    handle
+        .update(
+            WritePriority::Low,
+            TableName::Libraries,
+            vec!["language"],
+            vec![SqlValue::text("ar")],
+            vec!["id"],
+            vec![SqlValue::text(lib.id.to_string())],
+        )
+        .await
+        .expect("set library language");
+    let gateway = Gateway::new()
+        .with_match_providers(LibraryType::Movie, vec![Arc::new(LanguageProbeProvider)]);
+    let service =
+        EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+            .await;
+    service
+        .apply_provider_metadata(item.id.clone(), "langprobe", "probe-1")
+        .await
+        .expect("manual apply");
+    let row = models::media_metadata::find_optional_by_media_item_id(&pool, item.id.clone())
+        .await
+        .expect("metadata")
+        .expect("row");
+    assert_eq!(row.title, "Localized ar");
+}
+
+#[tokio::test]
+async fn manual_apply_replaces_a_verified_movie_match() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let handle = db.handle.clone();
+    let dir = TempDir::new().expect("temp dir");
+    let (_lib, item) = setup_library_with_item(
+        &handle,
+        LibraryType::Movie,
+        &dir,
+        "Example Title (2010).mkv",
+    )
+    .await;
+    let service = enrichment_service(pool.clone(), handle.clone()).await;
+    service
+        .enrich_item_full(item.id.clone())
+        .await
+        .expect("initial enrich");
+
+    service
+        .apply_provider_metadata(item.id.clone(), "stub", "stub-movie-matrix")
+        .await
+        .expect("manual apply should succeed");
+
+    let row = models::media_metadata::find_optional_by_media_item_id(&pool, item.id.clone())
+        .await
+        .expect("find metadata")
+        .expect("metadata row");
+    assert_eq!(row.provider_id.as_deref(), Some("stub-movie-matrix"));
+    assert_eq!(row.year, Some(1999));
+    assert!(!row.needs_review);
 }
 
 #[tokio::test]
@@ -4843,5 +4963,465 @@ async fn in_flight_resolve_finishes_on_old_gateway_after_swap() {
     assert_eq!(
         service.default_provider_for(&LibraryType::Movie).as_deref(),
         Some("new")
+    );
+}
+
+struct LocalizedProvider;
+
+#[async_trait::async_trait]
+impl MatchProvider for LocalizedProvider {
+    fn name(&self) -> &'static str {
+        "localized"
+    }
+    async fn search(
+        &self,
+        _query: &str,
+        _media_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        Ok(vec![ProviderSearchResult {
+            provider_id: "localized-1".into(),
+            title: "Game of Thrones".into(),
+            year: Some(2011),
+            media_type: ProviderMediaType::Tv,
+            poster_url: None,
+        }])
+    }
+    async fn fetch_details(&self, _id: &str) -> Result<ProviderMetadata, ProviderError> {
+        Ok(ProviderMetadata {
+            provider_id: "localized-1".into(),
+            title: "Game of Thrones".into(),
+            year: Some(2011),
+            overview: Some("English overview".into()),
+            provider: "localized".into(),
+            media_type: ProviderMediaType::Movie,
+            translations: vec![
+                mariner_providers::ProviderTranslation {
+                    language: "ar".into(),
+                    field: "title".into(),
+                    value: "صراع العروش".into(),
+                },
+                mariner_providers::ProviderTranslation {
+                    language: "ar".into(),
+                    field: "overview".into(),
+                    value: "نظرة عامة".into(),
+                },
+                mariner_providers::ProviderTranslation {
+                    language: "fr".into(),
+                    field: "title".into(),
+                    value: "Le Trône de fer".into(),
+                },
+            ],
+            alternate_titles: vec![mariner_providers::ProviderAlternateTitle {
+                language: Some("ar".into()),
+                title: "صراع العروش".into(),
+            }],
+            ..Default::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn enrich_item_persists_all_supported_translations_and_searchable_aliases() {
+    let db = test_support::test_db().await;
+    let dir = TempDir::new().expect("temp dir");
+    let (lib, item) =
+        setup_library_with_item(&db.handle, LibraryType::Movie, &dir, "Game of Thrones.mkv").await;
+    let gateway =
+        Gateway::new().with_match_providers(LibraryType::Movie, vec![Arc::new(LocalizedProvider)]);
+    let service = EnrichmentService::new_for_test(
+        db.pool.clone(),
+        gateway,
+        EventBus::new(),
+        db.handle.clone(),
+    )
+    .await;
+    service
+        .enrich_item_full(item.id.clone())
+        .await
+        .expect("enrich item");
+
+    let translations = mariner_db::models::metadata_translation::find_for_entity(
+        &db.pool,
+        "movie",
+        &item.id.to_string(),
+    )
+    .await
+    .expect("translations");
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(&translations, "title", "ar"),
+        Some("صراع العروش")
+    );
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(&translations, "title", "fr"),
+        Some("Le Trône de fer")
+    );
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(&translations, "title", "de"),
+        None,
+        "callers fall back to the base/English title when no translation exists"
+    );
+    let alts = mariner_db::models::alternate_title::find_for_entity(
+        &db.pool,
+        "movie",
+        &item.id.to_string(),
+    )
+    .await
+    .expect("aliases");
+    assert!(alts.iter().any(|a| a.title == "صراع العروش"));
+
+    let matches = media_item::search_matches(&db.pool, "صراع العروش", None, None, None, 0, 10)
+        .await
+        .expect("search by Arabic alias");
+    assert!(
+        matches
+            .iter()
+            .any(|m| matches!(m, media_item::SearchMatch::Item(id) if id == &item.id))
+    );
+
+    let meta = mariner_db::models::metadata_override::effective_metadata_batch(
+        &db.pool,
+        std::slice::from_ref(&item.id),
+    )
+    .await
+    .expect("effective");
+    let title_map = meta[&item.id]
+        .translations
+        .get("title")
+        .expect("title translations");
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(
+            &meta[&item.id].translations,
+            "title",
+            "ar",
+        ),
+        Some("صراع العروش")
+    );
+    assert!(title_map.contains_key("ar"));
+    let _ = lib;
+}
+
+#[tokio::test]
+async fn enrich_show_full_updates_title_and_persists_translations_without_changing_identity() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(&db.handle, &lib.id, "Game of Thrones", None).await;
+    let metadata = ProviderMetadata {
+        provider_id: "localized-show".into(),
+        title: "Game of Thrones".into(),
+        year: Some(2011),
+        provider: "localized".into(),
+        media_type: ProviderMediaType::Tv,
+        translations: vec![mariner_providers::ProviderTranslation {
+            language: "ar".into(),
+            field: "title".into(),
+            value: "صراع العروش".into(),
+        }],
+        alternate_titles: vec![mariner_providers::ProviderAlternateTitle {
+            language: Some("ar".into()),
+            title: "صراع العروش".into(),
+        }],
+        ..Default::default()
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    db.handle
+        .send_low(WriteCommand::EnrichShowFull {
+            show_id: show.id.clone(),
+            library_id: lib.id.clone(),
+            metadata,
+            refresh: false,
+            reply: tx,
+        })
+        .await
+        .expect("send");
+    rx.await.expect("recv").expect("enrich show full");
+
+    let updated = mariner_db::models::tv_show::find_by_id(&db.pool, show.id.clone())
+        .await
+        .expect("show");
+    assert_eq!(updated.title, "Game of Thrones");
+    // Filename identity still resolves by the original parsed title.
+    let by_old = mariner_db::models::tv_show::find_by_title_and_library(
+        &db.pool,
+        "Game of Thrones",
+        lib.id.clone(),
+    )
+    .await
+    .expect("lookup")
+    .expect("show found by identity key");
+    assert_eq!(by_old.id, show.id);
+
+    let translations = mariner_db::models::metadata_translation::find_for_entity(
+        &db.pool,
+        "show",
+        &show.id.to_string(),
+    )
+    .await
+    .expect("translations");
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(&translations, "title", "ar"),
+        Some("صراع العروش")
+    );
+    let alts = mariner_db::models::alternate_title::find_for_entity(
+        &db.pool,
+        "show",
+        &show.id.to_string(),
+    )
+    .await
+    .expect("aliases");
+    assert!(alts.iter().any(|a| a.title == "صراع العروش"));
+}
+
+#[tokio::test]
+async fn refresh_with_empty_or_other_provider_translations_preserves_stored_rows() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let dir = TempDir::new().expect("temp dir");
+    let item = setup_library_with_item(&db.handle, LibraryType::Movie, &dir, "Example.mkv")
+        .await
+        .1;
+
+    async fn enrich_once(
+        handle: &mariner_db::write_actor::WriteActorHandle,
+        item_id: crate::ItemId,
+        library_id: crate::LibraryId,
+        provider: &str,
+        translations: Vec<mariner_providers::ProviderTranslation>,
+    ) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        handle
+            .send_low(WriteCommand::EnrichItemFull {
+                item_id,
+                library_id,
+                metadata: ProviderMetadata {
+                    provider_id: "p1".into(),
+                    title: "Example".into(),
+                    provider: provider.into(),
+                    media_type: ProviderMediaType::Movie,
+                    translations,
+                    ..Default::default()
+                },
+                library_type: LibraryType::Movie,
+                needs_review: false,
+                refresh: false,
+                reply: tx,
+            })
+            .await
+            .expect("send");
+        rx.await.expect("recv").expect("enrich");
+    }
+
+    enrich_once(
+        &db.handle,
+        item.id.clone(),
+        lib.id.clone(),
+        "tmdb",
+        vec![mariner_providers::ProviderTranslation {
+            language: "ar".into(),
+            field: "title".into(),
+            value: "مثال".into(),
+        }],
+    )
+    .await;
+    enrich_once(
+        &db.handle,
+        item.id.clone(),
+        lib.id.clone(),
+        "tvdb",
+        vec![mariner_providers::ProviderTranslation {
+            language: "fr".into(),
+            field: "title".into(),
+            value: "Exemple".into(),
+        }],
+    )
+    .await;
+    // Empty follow-up from the same provider must not wipe anything.
+    enrich_once(&db.handle, item.id.clone(), lib.id.clone(), "tvdb", vec![]).await;
+
+    let translations = mariner_db::models::metadata_translation::find_for_entity(
+        &db.pool,
+        "movie",
+        &item.id.to_string(),
+    )
+    .await
+    .expect("translations");
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(&translations, "title", "ar"),
+        Some("مثال")
+    );
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(&translations, "title", "fr"),
+        Some("Exemple")
+    );
+}
+
+#[tokio::test]
+async fn original_title_outside_supported_languages_is_kept_with_its_own_language_tag() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let dir = TempDir::new().expect("temp dir");
+    let item = setup_library_with_item(&db.handle, LibraryType::Movie, &dir, "Attack.mkv")
+        .await
+        .1;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    db.handle
+        .send_low(WriteCommand::EnrichItemFull {
+            item_id: item.id.clone(),
+            library_id: lib.id.clone(),
+            metadata: ProviderMetadata {
+                provider_id: "p1".into(),
+                title: "Attack on Titan".into(),
+                provider: "tmdb".into(),
+                media_type: ProviderMediaType::Movie,
+                title_language: Some("en".into()),
+                original_language: Some("ja".into()),
+                original_title: Some("進撃の巨人".into()),
+                ..Default::default()
+            },
+            library_type: LibraryType::Movie,
+            needs_review: false,
+            refresh: false,
+            reply: tx,
+        })
+        .await
+        .expect("send");
+    rx.await.expect("recv").expect("enrich");
+
+    let alts = mariner_db::models::alternate_title::find_for_entity(
+        &db.pool,
+        "movie",
+        &item.id.to_string(),
+    )
+    .await
+    .expect("aliases");
+    assert!(
+        alts.iter()
+            .any(|a| a.title == "Attack on Titan" && a.language == "en")
+    );
+    assert!(
+        alts.iter()
+            .any(|a| a.title == "進撃の巨人" && a.language == "ja")
+    );
+    let normalized_titles = mariner_db::models::alternate_title::find_normalized_for_entity(
+        &db.pool,
+        "movie",
+        &item.id.to_string(),
+    )
+    .await
+    .expect("normalized aliases");
+    assert!(
+        !normalized_titles.iter().any(|title| title == "no"),
+        "a mixed-script title must not persist a lossy kana-only romanization: {normalized_titles:?}"
+    );
+    assert!(
+        !normalized_titles
+            .iter()
+            .any(|title| title == "attack on titan 進撃の巨人"),
+        "the full original title is kept as its own alias only"
+    );
+}
+
+#[tokio::test]
+async fn classic_music_enrichment_skips_translation_persistence_without_check_abort() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Music", LibraryType::Music, "").await;
+    let dir = TempDir::new().expect("temp dir");
+    let (_, item) =
+        setup_library_with_item(&db.handle, LibraryType::Music, &dir, "Track.flac").await;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    db.handle
+        .send_low(WriteCommand::EnrichItem {
+            item_id: item.id.clone(),
+            library_id: lib.id,
+            metadata: ProviderMetadata {
+                provider_id: "m1".into(),
+                title: "Track".into(),
+                provider: "itunes".into(),
+                media_type: ProviderMediaType::Music,
+                translations: vec![mariner_providers::ProviderTranslation {
+                    language: "ar".into(),
+                    field: "title".into(),
+                    value: "مقطع".into(),
+                }],
+                ..Default::default()
+            },
+            parsed: ParsedFilename {
+                title: "Track".into(),
+                year: None,
+                season: None,
+                episodes: vec![],
+                album_hint: None,
+                artist_hint: None,
+                track_number: None,
+            },
+            library_type: LibraryType::Music,
+            needs_review: false,
+            reply: tx,
+        })
+        .await
+        .expect("send");
+    rx.await
+        .expect("recv")
+        .expect("music enrich must not pass an invalid translation entity type");
+}
+
+#[tokio::test]
+async fn enrich_persists_display_only_person_name_translations() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let dir = TempDir::new().expect("temp dir");
+    let item = setup_library_with_item(&db.handle, LibraryType::Movie, &dir, "Actor Film.mkv")
+        .await
+        .1;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    db.handle
+        .send_low(WriteCommand::EnrichItemFull {
+            item_id: item.id.clone(),
+            library_id: lib.id.clone(),
+            metadata: ProviderMetadata {
+                provider_id: "p1".into(),
+                title: "Actor Film".into(),
+                provider: "tmdb".into(),
+                media_type: ProviderMediaType::Movie,
+                cast: vec![ProviderCastMember {
+                    provider_id: Some("42".into()),
+                    name: "Salloum Haddad".into(),
+                    character: Some("Lead".into()),
+                    order: Some(0),
+                    image_url: None,
+                    remote_ids: vec![],
+                    translations: vec![mariner_providers::ProviderTranslation {
+                        language: "ar".into(),
+                        field: "name".into(),
+                        value: "سلوم حداد".into(),
+                    }],
+                }],
+                ..Default::default()
+            },
+            library_type: LibraryType::Movie,
+            needs_review: false,
+            refresh: false,
+            reply: tx,
+        })
+        .await
+        .expect("send");
+    rx.await.expect("recv").expect("enrich");
+
+    let person = mariner_db::models::person::find_by_name(&db.pool, "Salloum Haddad")
+        .await
+        .expect("find person")
+        .expect("person exists");
+    let translations = mariner_db::models::person_translation::find_for_persons(
+        &db.pool,
+        &[person.id.to_string()],
+    )
+    .await
+    .expect("person translations");
+    assert_eq!(
+        mariner_db::models::metadata_translation::localized_value(
+            &translations[&person.id.to_string()],
+            "name",
+            "ar",
+        ),
+        Some("سلوم حداد")
     );
 }

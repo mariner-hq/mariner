@@ -15,6 +15,8 @@ pub struct PersonWithCount {
     pub person: Person,
     /// Number of distinct titles (items + TV shows) the viewer can see them in.
     pub credit_count: i64,
+    /// Display-only localized names keyed by field/language.
+    pub translations: mariner_db::models::metadata_translation::TranslationMap,
 }
 
 /// Person capability: list people and fetch one, each with their credit count.
@@ -55,12 +57,21 @@ impl PersonService {
                 roles,
             ),
         )?;
+        let ids: Vec<String> = people.iter().map(|(p, _)| p.id.to_string()).collect();
+        let mut translations =
+            mariner_db::models::person_translation::find_for_persons(&self.pool, &ids).await?;
         Ok((
             people
                 .into_iter()
-                .map(|(person, credit_count)| PersonWithCount {
-                    person,
-                    credit_count,
+                .map(|(person, credit_count)| {
+                    let translations = translations
+                        .remove(&person.id.to_string())
+                        .unwrap_or_default();
+                    PersonWithCount {
+                        person,
+                        credit_count,
+                        translations,
+                    }
                 })
                 .collect(),
             total,
@@ -85,7 +96,11 @@ impl PersonService {
         if credit_count == 0 {
             return Err(ModelError::PersonNotFound(id.to_string()).into());
         }
+        let mut translations =
+            mariner_db::models::person_translation::find_for_persons(&self.pool, &[id.to_string()])
+                .await?;
         Ok(PersonWithCount {
+            translations: translations.remove(&id.to_string()).unwrap_or_default(),
             person,
             credit_count,
         })

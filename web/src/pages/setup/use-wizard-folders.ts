@@ -26,6 +26,7 @@ export interface UseWizardFoldersResult {
   creating: boolean;
   addFolder: (path: string, type: LibraryType) => void;
   changeType: (path: string, type: LibraryType) => void;
+  changeLanguage: (path: string, language: string) => void;
   removeFolder: (path: string) => void;
   /** Create a library per not-yet-created folder, then report the created ids and
    *  whether every row resolved to "created" (failed rows stay visible with their
@@ -65,6 +66,12 @@ export function useWizardFolders(detectedFolders: DetectedFolder[]): UseWizardFo
     setFolders((current) => current.map((draft) => (draft.path === path ? { ...draft, type } : draft)));
   }
 
+  function changeLanguage(path: string, language: string) {
+    setFolders((current) =>
+      current.map((draft) => (draft.path === path ? { ...draft, language } : draft)),
+    );
+  }
+
   function removeFolder(path: string) {
     setFolders((current) => current.filter((draft) => draft.path !== path));
   }
@@ -95,6 +102,7 @@ export function useWizardFolders(detectedFolders: DetectedFolder[]): UseWizardFo
               name: basename(draft.path),
               path: draft.path,
               type: draft.type,
+              ...(draft.language ? { language: draft.language } : {}),
             });
             return { path: draft.path, ok: true, library };
           } catch (error) {
@@ -116,5 +124,5 @@ export function useWizardFolders(detectedFolders: DetectedFolder[]): UseWizardFo
     return { createdIds, allCreated };
   }
 
-  return { folders, states, creating, addFolder, changeType, removeFolder, createPendingLibraries };
+  return { folders, states, creating, addFolder, changeType, changeLanguage, removeFolder, createPendingLibraries };
 }

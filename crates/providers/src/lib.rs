@@ -26,8 +26,9 @@ pub use providers::{
 };
 pub use traits::{ArtworkFetcher, FieldEnricher, MatchProvider, RateLimit};
 pub use types::{
-    ArtworkResult, ParseProviderMediaTypeError, ProviderArtistCredit, ProviderCastMember,
-    ProviderCompany, ProviderContentRating, ProviderCrewMember, ProviderEpisode, ProviderGenre,
-    ProviderId, ProviderImage, ProviderKind, ProviderMediaType, ProviderMetadata, ProviderRemoteId,
-    ProviderSearchResult, ProviderSeason, ProviderTrailer,
+    ArtworkResult, ParseProviderMediaTypeError, ProviderAlternateTitle, ProviderArtistCredit,
+    ProviderCastMember, ProviderCompany, ProviderContentRating, ProviderCrewMember,
+    ProviderEpisode, ProviderGenre, ProviderId, ProviderImage, ProviderKind, ProviderMediaType,
+    ProviderMetadata, ProviderRemoteId, ProviderSearchResult, ProviderSeason, ProviderTrailer,
+    ProviderTranslation,
 };

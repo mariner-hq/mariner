@@ -13145,6 +13145,13 @@
           "path"
         ],
         "properties": {
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional content/matching language (e.g. `ar`, `ar-SA`, `Arabic`);\nomitted uses the server-wide metadata-language fallback."
+          },
           "name": {
             "type": "string",
             "description": "Human-facing name (unique)."
@@ -15460,6 +15467,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Content/matching language (normalized ISO 639-1 code, e.g. `ar`);\n`null` inherits the server-wide metadata-language fallback."
+          },
           "last_scan_at": {
             "type": [
               "integer",
@@ -16694,7 +16708,7 @@
               "string",
               "null"
             ],
-            "description": "Human-readable detail for shows (missing poster, episode gaps); `null`\nfor items, whose `bucket` is the whole reason."
+            "description": "Human-readable detail — e.g. \"missing poster\" for a matched movie with\nno artwork, or a show's poster/episode gaps; `null` when none applies."
           },
           "title": {
             "type": "string"
@@ -19198,6 +19212,13 @@
         "type": "object",
         "description": "Update a library (admin only). Omitted fields keep their values.",
         "properties": {
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional content/matching language; `null`/empty clears to inherit the\nserver fallback, omitted keeps the current value."
+          },
           "name": {
             "type": [
               "string",

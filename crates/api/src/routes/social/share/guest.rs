@@ -3,6 +3,7 @@
 //! budget, and serves exactly the token's scope.
 
 use crate::error::ApiError;
+use crate::middleware::OptionalAuthUser;
 use crate::routes::dto::{
     GuestShareResponse, HlsSessionResponse, ItemResponse, LibraryResponse, PaginatedItemsResponse,
     PaginatedLibraryItemsResponse, ShowDetailResponse, SubtitleResponse, TechnicalInfoResponse,
@@ -79,6 +80,7 @@ pub struct GuestItemsQuery {
 pub(crate) async fn get_share_scope(
     State(state): State<crate::AppState>,
     Path(token): Path<String>,
+    auth: OptionalAuthUser,
 ) -> Result<Json<GuestShareResponse>, ApiError> {
     let token = state.share_service.validate(&token).await?;
 
@@ -101,7 +103,7 @@ pub(crate) async fn get_share_scope(
                 .get_item(item_id, None, None, false)
                 .await?;
             Ok(Json(GuestShareResponse::for_item(
-                ItemResponse::from_enriched(&item),
+                ItemResponse::from_enriched_localized(&item, &auth.ui_language),
                 token.expires_at,
             )))
         }
@@ -150,6 +152,7 @@ pub(crate) async fn get_share_library_items(
     State(state): State<crate::AppState>,
     Path(token): Path<String>,
     Query(params): Query<GuestItemsQuery>,
+    auth: OptionalAuthUser,
 ) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let token = state.share_service.validate(&token).await?;
 
@@ -218,7 +221,10 @@ pub(crate) async fn get_share_library_items(
         )
         .await?;
 
-    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
+    Ok(Json(PaginatedLibraryItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 /// Get a single item's detail through a share token. The item must fall
@@ -245,6 +251,7 @@ pub(crate) async fn get_share_library_items(
 pub(crate) async fn get_share_item(
     State(state): State<crate::AppState>,
     Path((token, id)): Path<(String, String)>,
+    auth: OptionalAuthUser,
 ) -> Result<Json<ItemResponse>, ApiError> {
     let item_id = ItemId::parse_str(&id)?;
     state
@@ -256,7 +263,10 @@ pub(crate) async fn get_share_item(
         .item_service
         .get_item(item_id, None, None, false)
         .await?;
-    Ok(Json(ItemResponse::from_enriched(&item)))
+    Ok(Json(ItemResponse::from_enriched_localized(
+        &item,
+        &auth.ui_language,
+    )))
 }
 
 /// Stream a media file through a share token — direct play with full HTTP
@@ -598,13 +608,17 @@ pub(crate) async fn guest_serve_hls_file(
 pub(crate) async fn get_guest_show(
     State(state): State<crate::AppState>,
     Path((token, id)): Path<(String, String)>,
+    auth: OptionalAuthUser,
 ) -> Result<Json<ShowDetailResponse>, ApiError> {
     // Validate the token BEFORE resolving the show (401 ahead of any 404).
     let validated = state.share_service.validate(&token).await?;
     let show_id = ShowId::parse_str(&id)?;
     let detail = state.show_service.get_show(show_id, None).await?;
     ShareService::ensure_library_in_scope(&validated, &detail.show.library_id)?;
-    Ok(Json(ShowDetailResponse::from_detail(&detail)))
+    Ok(Json(ShowDetailResponse::from_detail_localized(
+        &detail,
+        &auth.ui_language,
+    )))
 }
 
 /// List a season's episodes through a share token. The season's show must
@@ -632,6 +646,7 @@ pub(crate) async fn get_guest_season_items(
     State(state): State<crate::AppState>,
     Path((token, id)): Path<(String, String)>,
     Query(params): Query<PaginationParams>,
+    auth: OptionalAuthUser,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     // Validate the token BEFORE resolving the season (401 ahead of any 404).
     let validated = state.share_service.validate(&token).await?;
@@ -647,7 +662,10 @@ pub(crate) async fn get_guest_season_items(
         .show_service
         .list_season_items(season_id, offset, limit, None, None, false)
         .await?;
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedItemsResponse::from_result_localized(
+        result,
+        &auth.ui_language,
+    )))
 }
 
 /// Serve an item's cached artwork through a share token. The item must be in

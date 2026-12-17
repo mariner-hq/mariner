@@ -391,6 +391,17 @@ pub async fn effective_metadata(
     Ok(Some(build_effective(media_item_id, provider, &overrides)?))
 }
 
+fn strip_overridden_translations(
+    translations: &mut crate::models::metadata_translation::TranslationMap,
+    overrides: &[MetadataOverride],
+) {
+    for ov in overrides {
+        if matches!(ov.field_name.as_str(), "title" | "overview" | "tagline") {
+            translations.remove(&ov.field_name);
+        }
+    }
+}
+
 /// Two queries for all ids, not 2 × N. Items with neither a metadata row nor a
 /// title override are omitted; an empty `ids` runs no query.
 pub async fn effective_metadata_batch(
@@ -403,6 +414,9 @@ pub async fn effective_metadata_batch(
 
     let metadata_rows = crate::models::media_metadata::find_by_media_item_ids(pool, ids).await?;
     let override_rows = find_by_media_item_ids(pool, ids).await?;
+    let id_strings: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+    let mut translations =
+        crate::models::metadata_translation::find_for_any_ids(pool, &id_strings).await?;
 
     // Group overrides by media_item_id for O(1) lookup per metadata row.
     let mut overrides_by_item: std::collections::HashMap<ItemId, Vec<MetadataOverride>> =
@@ -418,14 +432,25 @@ pub async fn effective_metadata_batch(
     for meta in metadata_rows {
         let item_id = meta.media_item_id.clone();
         let item_overrides = overrides_by_item.remove(&item_id).unwrap_or_default();
-        let effective = build_effective(item_id.clone(), meta, &item_overrides)?;
+        let mut effective = build_effective(item_id.clone(), meta, &item_overrides)?;
+        let mut localized = translations
+            .remove(&item_id.to_string())
+            .unwrap_or_default();
+        strip_overridden_translations(&mut localized, &item_overrides);
+        effective.translations = localized;
         result.insert(item_id, effective);
     }
 
     // Provider-less items rescued by a title override.
     for (item_id, item_overrides) in overrides_by_item {
-        if let Some(Ok(effective)) = build_effective_from_overrides_only(&item_id, &item_overrides)
+        if let Some(Ok(mut effective)) =
+            build_effective_from_overrides_only(&item_id, &item_overrides)
         {
+            let mut localized = translations
+                .remove(&item_id.to_string())
+                .unwrap_or_default();
+            strip_overridden_translations(&mut localized, &item_overrides);
+            effective.translations = localized;
             result.insert(item_id, effective);
         }
     }
