@@ -1631,6 +1631,7 @@ export const arStrings: LocaleBundle = {
       collisions: "تعارضات الحلقات",
       collisionsBody: "ملفان موجودان يدّعيان نفس الموضع (الموسم/الحلقة). يبقى الملف النشط؛ أعد تسمية الملف الآخر أو احذفه ثم أعد الفحص.",
       collisionsEmpty: "لا توجد تعارضات في الحلقات",
+      collisionsTruncated: (shown: number, total: number) => `عرض أول ${shown} من ${total} تعارضًا.`,
       collisionSlot: (season: number | null, episode: number) =>
         season === null ? `الحلقة ${episode}` : `الموسم ${season}، الحلقة ${episode}`,
       collisionWinner: "الملف النشط",

@@ -1481,6 +1481,7 @@ export const ptStrings: LocaleBundle = {
       collisions: "Colisões de episódios",
       collisionsBody: "Dois arquivos presentes reivindicam a mesma temporada/episódio. O arquivo ativo permanece; renomeie ou remova o outro e escaneie novamente.",
       collisionsEmpty: "Sem colisões de episódios",
+      collisionsTruncated: (shown: number, total: number) => `Mostrando as primeiras ${shown} de ${total} colisões.`,
       collisionSlot: (season: number | null, episode: number) =>
         season === null ? `Episódio ${episode}` : `Temporada ${season}, episódio ${episode}`,
       collisionWinner: "Arquivo ativo",

@@ -95,10 +95,17 @@ fn normalize_name(s: &str) -> String {
 
 /// The `(season_id, episode_number)` a TV path parses to, if it resolves to a
 /// scaffolded season.
-fn tv_binding(
-    path: &str,
-    tv_seasons: &HashMap<(String, i64), SeasonId>,
-) -> (Option<SeasonId>, Option<i64>) {
+type TvBinding = (Option<SeasonId>, Option<i64>);
+
+#[derive(Debug, Clone)]
+struct SlotConflict {
+    winner_item_id: ItemId,
+    winner_path: String,
+    season_id: SeasonId,
+    episode_number: i64,
+}
+
+fn tv_binding(path: &str, tv_seasons: &HashMap<(String, i64), SeasonId>) -> TvBinding {
     parse_filename(Path::new(path), &LibraryType::Tv)
         .and_then(|parsed| {
             let key = (normalize_name(&parsed.title), parsed.season?);
@@ -357,15 +364,14 @@ impl ScannerService {
         } else {
             HashMap::new()
         };
-        let parsed_tv: HashMap<String, (Option<SeasonId>, Option<i64>)> =
-            if library.r#type == LibraryType::Tv {
-                scanned_files
-                    .iter()
-                    .map(|sf| (sf.db_path.clone(), tv_binding(&sf.db_path, &tv_seasons)))
-                    .collect()
-            } else {
-                HashMap::new()
-            };
+        let parsed_tv: HashMap<String, TvBinding> = if library.r#type == LibraryType::Tv {
+            scanned_files
+                .iter()
+                .map(|sf| (sf.db_path.clone(), tv_binding(&sf.db_path, &tv_seasons)))
+                .collect()
+        } else {
+            HashMap::new()
+        };
 
         // ── Phase 2: batch-process collected files against DB state ──────────
 
@@ -400,21 +406,31 @@ impl ScannerService {
             let parsed = parsed_tv.get(&sf.db_path).cloned().unwrap_or((None, None));
             let was_missing = pre.missing_since.is_some();
             let mut binding = (pre.season_id.clone(), pre.episode_number);
-            let mut conflict: Option<(ItemId, String, SeasonId, i64)> = None;
+            let mut conflict: Option<SlotConflict> = None;
 
             if was_missing {
                 if let (Some(sid), Some(ep)) = (&binding.0, binding.1)
                     && let Some((wid, wpath)) = occupied.get(&(sid.clone(), ep))
                     && wid != &pre.id
                 {
-                    conflict = Some((wid.clone(), wpath.clone(), sid.clone(), ep));
+                    conflict = Some(SlotConflict {
+                        winner_item_id: wid.clone(),
+                        winner_path: wpath.clone(),
+                        season_id: sid.clone(),
+                        episode_number: ep,
+                    });
                 }
             } else if let (Some(psid), Some(pep)) = (parsed.0.clone(), parsed.1)
                 && (binding.0.as_ref() != Some(&psid) || binding.1 != Some(pep))
             {
                 if let Some((wid, wpath)) = occupied.get(&(psid.clone(), pep)) {
                     if wid != &pre.id {
-                        conflict = Some((wid.clone(), wpath.clone(), psid.clone(), pep));
+                        conflict = Some(SlotConflict {
+                            winner_item_id: wid.clone(),
+                            winner_path: wpath.clone(),
+                            season_id: psid.clone(),
+                            episode_number: pep,
+                        });
                     } else {
                         binding = (Some(psid), Some(pep));
                     }
@@ -431,17 +447,20 @@ impl ScannerService {
                 }
             }
 
-            if let Some((wid, wpath, sid, ep)) = conflict {
+            if let Some(conflict) = conflict {
+                // Intentional: a missing row returning at its exact path while a
+                // present replacement owns the slot stays in Missing and is
+                // reported as a collision rather than displacing the replacement.
                 add_collision(
                     &mut collisions,
                     &library.id,
-                    wid,
+                    conflict.winner_item_id,
                     &sf.db_path,
-                    &sid,
-                    ep,
+                    &conflict.season_id,
+                    conflict.episode_number,
                     now,
                 );
-                collision_issue(&mut report, &sf.db_path, &wpath);
+                collision_issue(&mut report, &sf.db_path, &conflict.winner_path);
                 if pre.size != sf.size || pre.mtime != sf.mtime {
                     to_update.push(ScanItemUpdate {
                         id: pre.id.clone(),
@@ -532,6 +551,7 @@ impl ScannerService {
                     if used_relink_ids.contains(&c.id)
                         || c.device_id != Some(dev)
                         || c.inode != Some(ino)
+                        || c.size != sf.size
                     {
                         continue;
                     }
@@ -615,7 +635,7 @@ impl ScannerService {
                     // Cannot rebind into the target library without a parsed episode.
                 } else {
                     let mut chosen = target_binding.clone();
-                    let mut relink_collision: Option<(ItemId, String, SeasonId, i64)> = None;
+                    let mut relink_collision: Option<SlotConflict> = None;
                     let mut can_relink = true;
                     if let (Some(sid), Some(ep)) = (chosen.0.clone(), chosen.1)
                         && let Some((wid, wpath)) = occupied.get(&(sid.clone(), ep))
@@ -637,7 +657,12 @@ impl ScannerService {
                             };
                             if old_full && old_free {
                                 chosen = (cand.season_id.clone(), cand.episode_number);
-                                relink_collision = Some((wid.clone(), wpath.clone(), sid, ep));
+                                relink_collision = Some(SlotConflict {
+                                    winner_item_id: wid.clone(),
+                                    winner_path: wpath.clone(),
+                                    season_id: sid,
+                                    episode_number: ep,
+                                });
                             } else {
                                 can_relink = false;
                             }
@@ -665,17 +690,17 @@ impl ScannerService {
                         });
                         used_relink_ids.insert(cand.id.clone());
                         report.files_relinked += 1;
-                        if let Some((wid, wpath, sid, ep)) = relink_collision {
+                        if let Some(collision) = relink_collision {
                             add_collision(
                                 &mut collisions,
                                 &library.id,
-                                wid,
+                                collision.winner_item_id,
                                 &sf.db_path,
-                                &sid,
-                                ep,
+                                &collision.season_id,
+                                collision.episode_number,
                                 now,
                             );
-                            collision_issue(&mut report, &sf.db_path, &wpath);
+                            collision_issue(&mut report, &sf.db_path, &collision.winner_path);
                         }
                         continue;
                     }
@@ -1851,6 +1876,74 @@ mod tests {
         let new = after.iter().find(|i| i.id != old_id).expect("new row");
         assert!(new.missing_since.is_none());
         assert_eq!(new.episode_number, Some(1));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn inode_reuse_with_different_size_does_not_relink() {
+        use std::os::unix::fs::MetadataExt;
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().expect("create temp dir");
+        let old_path = dir.path().join("movie-old.mkv");
+        fs::write(&old_path, b"old-short").expect("write old");
+
+        ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("first scan");
+        let items = mariner_db::models::media_item::find_by_library_id(&pool, lib.id.clone())
+            .await
+            .expect("items");
+        let old_id = items[0].id.clone();
+
+        fs::remove_file(&old_path).expect("remove old");
+        let new_path = dir.path().join("movie-new.mkv");
+        fs::write(&new_path, b"new-much-longer-content").expect("write replacement");
+        let meta = fs::metadata(&new_path).expect("metadata");
+        let dev = i64::try_from(meta.dev()).expect("device fits");
+        let ino = i64::try_from(meta.ino()).expect("inode fits");
+
+        // Simulate inode reuse: the old missing row now carries the new
+        // file's inode but a different recorded size.
+        db.handle
+            .update(
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::MediaItems,
+                vec!["device_id", "inode"],
+                vec![
+                    mariner_db::write_actor::SqlValue::integer(dev),
+                    mariner_db::write_actor::SqlValue::integer(ino),
+                ],
+                vec!["id"],
+                vec![mariner_db::write_actor::SqlValue::text(old_id.as_str())],
+            )
+            .await
+            .expect("simulate inode reuse");
+
+        let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("rescan");
+        assert_eq!(
+            report.files_relinked, 0,
+            "size mismatch blocks inode relink"
+        );
+        assert_eq!(report.files_marked_missing, 1);
+        assert_eq!(report.files_inserted, 1);
+
+        let after = mariner_db::models::media_item::find_by_library_id(&pool, lib.id)
+            .await
+            .expect("items after");
+        assert_eq!(after.len(), 2);
+        let old = after.iter().find(|i| i.id == old_id).expect("old row");
+        assert!(old.missing_since.is_some());
+        let new = after.iter().find(|i| i.id != old_id).expect("new row");
+        assert_eq!(new.path, new_path.to_string_lossy());
     }
 
     #[tokio::test]

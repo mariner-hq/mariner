@@ -251,6 +251,7 @@ export function MediaHealthPage() {
           <CollisionsSection
             items={health.data.collisions.items}
             count={health.data.collisions.count}
+            truncated={health.data.collisions.truncated}
           />
 
           <EpisodeGapsSection

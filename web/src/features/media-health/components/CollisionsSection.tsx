@@ -9,9 +9,11 @@ type Collision = components["schemas"]["ScanCollisionResponse"];
 export function CollisionsSection({
   items,
   count,
+  truncated,
 }: {
   items: readonly Collision[];
   count: number;
+  truncated: boolean;
 }) {
   return (
     <section aria-label={strings.admin.healthReal.collisions} className="space-y-3">
@@ -22,6 +24,11 @@ export function CollisionsSection({
         <Badge variant="muted">{count}</Badge>
       </div>
       <p className="text-sm text-on-surface-variant">{strings.admin.healthReal.collisionsBody}</p>
+      {truncated && (
+        <p className="text-xs text-on-surface-variant">
+          {strings.admin.healthReal.collisionsTruncated(items.length, count)}
+        </p>
+      )}
       {items.length === 0 ? (
         <p className="rounded-xl border border-dashed border-outline-variant px-4 py-3 text-sm text-on-surface-variant">
           {strings.admin.healthReal.collisionsEmpty}

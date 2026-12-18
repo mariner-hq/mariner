@@ -1509,6 +1509,7 @@ export const enStrings = {
       collisions: "Episode collisions",
       collisionsBody: "Two present files claim the same season/episode slot. The active file stays; rename or remove the other file and rescan.",
       collisionsEmpty: "No episode collisions",
+      collisionsTruncated: (shown: number, total: number) => `Showing first ${shown} of ${total} collisions.`,
       collisionSlot: (season: number | null, episode: number) =>
         season === null ? `Episode ${episode}` : `Season ${season}, episode ${episode}`,
       collisionWinner: "Active file",

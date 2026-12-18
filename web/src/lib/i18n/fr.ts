@@ -1588,6 +1588,7 @@ export const frStrings: LocaleBundle = {
       collisions: "Collisions d'épisodes",
       collisionsBody: "Deux fichiers présents revendiquent la même saison/épisode. Le fichier actif est conservé ; renommez ou supprimez l'autre fichier puis relancez le scan.",
       collisionsEmpty: "Aucune collision d'épisodes",
+      collisionsTruncated: (shown: number, total: number) => `Affichage des ${shown} premières collisions sur ${total}.`,
       collisionSlot: (season: number | null, episode: number) =>
         season === null ? `Épisode ${episode}` : `Saison ${season}, épisode ${episode}`,
       collisionWinner: "Fichier actif",

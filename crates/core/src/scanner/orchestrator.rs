@@ -306,11 +306,13 @@ impl ScanOrchestratorService {
         if !pipeline_cancelled && !enrichment_active && !probe_active {
             return Err(ScanOrchestratorError::NotScanning);
         }
-        if enrichment_active && let Some(pool) = &self.enrichment_pool {
-            pool.cancel_run(library_id);
-        }
-        if probe_active && let Some(probe) = &self.probe {
-            probe.cancel_run(library_id).await;
+        if !pipeline_cancelled {
+            if enrichment_active && let Some(pool) = &self.enrichment_pool {
+                pool.cancel_run(library_id);
+            }
+            if probe_active && let Some(probe) = &self.probe {
+                probe.cancel_run(library_id).await;
+            }
         }
         self.events
             .publish(&ScanCancelled {
@@ -645,29 +647,33 @@ impl ScanOrchestratorService {
                     probe.note_run_started(&library_id);
                     self.write_pipeline_status(&library_id, "probe", "running", 0, count as i64, 0)
                         .await;
-                    let tasks: Vec<ProbeInput> = items_to_probe
-                        .iter()
-                        .map(|item| ProbeInput {
-                            library_id: library_id.clone(),
-                            item_id: item.id.clone(),
-                            path: item.path.clone(),
-                            mtime: item.mtime,
-                            size: item.size,
-                        })
-                        .collect();
-                    probe.enqueue_scan_probes(tasks).await;
                     if cancel.load(Ordering::Relaxed) {
                         probe.cancel_run(&library_id).await;
-                    }
+                    } else {
+                        let tasks: Vec<ProbeInput> = items_to_probe
+                            .iter()
+                            .map(|item| ProbeInput {
+                                library_id: library_id.clone(),
+                                item_id: item.id.clone(),
+                                path: item.path.clone(),
+                                mtime: item.mtime,
+                                size: item.size,
+                            })
+                            .collect();
+                        probe.enqueue_scan_probes(tasks).await;
+                        if cancel.load(Ordering::Relaxed) {
+                            probe.cancel_run(&library_id).await;
+                        }
 
-                    tracing::info!(
-                        %library_id,
-                        items = count as u64,
-                        enrichment = self.enrichment_pool.is_some(),
-                        probe = true,
-                        "scan: {} items enqueued into background worker pools",
-                        count
-                    );
+                        tracing::info!(
+                            %library_id,
+                            items = count as u64,
+                            enrichment = self.enrichment_pool.is_some(),
+                            probe = true,
+                            "scan: {} items enqueued into background worker pools",
+                            count
+                        );
+                    }
                 }
             }
         }

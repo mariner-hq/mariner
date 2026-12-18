@@ -326,7 +326,8 @@ async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
 }
 
 /// `(device_id, inode)` on Unix; `(None, None)` where the platform has no
-/// inode identity (Windows uses the exact size+mtime fallback).
+/// inode identity (Windows uses the exact size+mtime fallback for rows that
+/// went missing in the same scan).
 #[cfg(unix)]
 fn file_identity(metadata: &std::fs::Metadata) -> (Option<i64>, Option<i64>) {
     use std::os::unix::fs::MetadataExt;

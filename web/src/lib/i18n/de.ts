@@ -1590,6 +1590,7 @@ export const deStrings: LocaleBundle = {
       collisions: "Episodenkollisionen",
       collisionsBody: "Zwei vorhandene Dateien beanspruchen denselben Staffel-/Episodenplatz. Die aktive Datei bleibt; benenne die andere Datei um oder entferne sie und scanne erneut.",
       collisionsEmpty: "Keine Episodenkollisionen",
+      collisionsTruncated: (shown: number, total: number) => `${shown} von ${total} Kollisionen werden angezeigt.`,
       collisionSlot: (season: number | null, episode: number) =>
         season === null ? `Episode ${episode}` : `Staffel ${season}, Episode ${episode}`,
       collisionWinner: "Aktive Datei",

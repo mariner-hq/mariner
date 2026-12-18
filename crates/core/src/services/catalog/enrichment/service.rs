@@ -264,6 +264,8 @@ impl EnrichmentService {
                     if matches!(task, EnrichmentTask::Item { .. })
                         && generation != c.generation.load(Ordering::Relaxed)
                     {
+                        // A newer scan reset counters and zeroed pending_tasks;
+                        // an old task must not decrement the new run's count.
                         continue;
                     }
                     if c.cancel_requested.load(Ordering::Relaxed) {

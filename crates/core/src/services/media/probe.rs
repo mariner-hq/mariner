@@ -77,6 +77,10 @@ fn probe_counters_for(
         .clone()
 }
 
+/// Origin tag recorded on scan-fed probe jobs so cancellation can target only
+/// work created by the current scan run.
+pub(crate) const SCAN_ORIGIN: &str = "scan";
+
 #[derive(Debug, Clone)]
 pub struct ProbeInput {
     pub library_id: LibraryId,
@@ -85,6 +89,14 @@ pub struct ProbeInput {
     pub mtime: i64,
     /// File size at request time — the source-version evidence.
     pub size: i64,
+}
+
+#[derive(serde::Serialize)]
+struct ProbeJobConfig<'a> {
+    library_id: String,
+    generation: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -316,7 +328,7 @@ impl ProbeService {
     /// Enqueue scan-fed probe jobs, tagged so cancelling the scan run can cancel
     /// only this scan's queued work.
     pub async fn enqueue_scan_probes(&self, items: Vec<ProbeInput>) -> usize {
-        self.enqueue_probes_inner(items, Some("scan")).await
+        self.enqueue_probes_inner(items, Some(SCAN_ORIGIN)).await
     }
 
     async fn enqueue_probes_inner(&self, items: Vec<ProbeInput>, origin: Option<&str>) -> usize {
@@ -326,14 +338,16 @@ impl ProbeService {
         let mut accepted = 0usize;
         for input in items {
             let c = probe_counters_for(&self.counters, &input.library_id);
-            let generation = c.generation.load(Ordering::Relaxed);
-            let mut config = serde_json::json!({
-                "library_id": input.library_id.to_string(),
-                "generation": generation,
-            });
-            if let Some(origin) = origin {
-                config["origin"] = serde_json::Value::String(origin.to_owned());
+            if c.cancel_requested.load(Ordering::Relaxed) {
+                break;
             }
+            let generation = c.generation.load(Ordering::Relaxed);
+            let config = serde_json::to_value(ProbeJobConfig {
+                library_id: input.library_id.to_string(),
+                generation,
+                origin,
+            })
+            .unwrap_or(serde_json::Value::Null);
             let request = EnqueueRequest::new(JOB_KIND)
                 .subject(Some(input.item_id.to_string()))
                 .config(config)
@@ -360,14 +374,49 @@ impl ProbeService {
     /// once nothing remains pending.
     pub async fn cancel_run(&self, library_id: &LibraryId) {
         let c = probe_counters_for(&self.counters, library_id);
+        c.cancel_requested.store(true, Ordering::Relaxed);
         if !c.run_active.load(Ordering::Relaxed) {
             return;
         }
-        c.cancel_requested.store(true, Ordering::Relaxed);
+        if c.enqueued_total.load(Ordering::Relaxed) == 0
+            && c.pending_jobs.load(Ordering::Relaxed) == 0
+        {
+            // Cancel arrived after note_run_started but before any job was
+            // enqueued: preserve the DB-stamped total and mark the run cancelled.
+            if c.run_active
+                .compare_exchange(true, false, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+            {
+                let (tx, rx) = oneshot::channel();
+                let _ = self
+                    .write_actor
+                    .send_low(WriteCommand::GenericUpdate {
+                        table: TableName::Libraries,
+                        set_columns: vec!["probe_status"],
+                        set_values: vec![SqlValue::text("cancelled")],
+                        filter_columns: vec!["id", "probe_status"],
+                        filter_values: vec![
+                            SqlValue::text(library_id.as_str()),
+                            SqlValue::text("running"),
+                        ],
+                        reply: tx,
+                    })
+                    .await;
+                if let Ok(Err(e)) = rx.await {
+                    tracing::error!(
+                        library_id = %library_id,
+                        error = %e,
+                        "empty cancelled probe status write failed"
+                    );
+                }
+            }
+            return;
+        }
         let generation = c.generation.load(Ordering::Relaxed);
         if let Some(queue) = self.queue.get() {
             match models::job::find_queued_scan_probe_jobs(
                 &self.pool,
+                SCAN_ORIGIN,
                 library_id.as_str(),
                 generation,
             )
@@ -455,7 +504,9 @@ impl ProbeService {
         let lid = item.library_id.clone();
         let c = probe_counters_for(&self.counters, &lid);
         if generation != c.generation.load(Ordering::Relaxed) {
-            // A newer scan reset the counters — this job is stale.
+            // A newer scan reset the counters — this job is stale. The reset
+            // zeroed pending_jobs for the new run, so this old task must not
+            // decrement it or finalize the new run.
             return Ok(JobOutcome {
                 summary: Some("skipped — superseded by a newer scan".to_owned()),
             });
@@ -1753,6 +1804,68 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         };
         assert_eq!(recovered.interruptions, 1);
+    }
+
+    /// A cancel landing between note_run_started and enqueue_scan_probes must
+    /// finalize the run cancelled and queue no probe jobs.
+    #[tokio::test]
+    async fn cancel_between_start_and_enqueue_queues_nothing() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
+        let (svc, queue) = with_queue(&db, svc).await;
+
+        svc.note_run_started(&lib_id);
+        handle
+            .update(
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
+                vec!["probe_status", "probe_total"],
+                vec![
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(1),
+                ],
+                vec!["id"],
+                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+
+        svc.cancel_run(&lib_id).await;
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![ProbeInput {
+                library_id: lib_id.clone(),
+                item_id: item.id.clone(),
+                path: item.path.clone(),
+                mtime: item.mtime,
+                size: item.size,
+            }])
+            .await,
+            0,
+            "a cancelled run must not enqueue new probe jobs"
+        );
+        let stored = library::find_by_id(&pool, lib_id.clone())
+            .await
+            .expect("find");
+        assert_eq!(stored.probe_status, PipelineStatus::Cancelled);
+        assert_eq!(stored.probe_done, 0);
+        assert_eq!(stored.probe_total, 1);
+        assert!(!svc.active(&lib_id));
+        let (rows, _) = queue
+            .list(mariner_db::models::job::JobFilter {
+                kind: Some(JOB_KIND.to_owned()),
+                ..mariner_db::models::job::JobFilter::default()
+            })
+            .await
+            .expect("list jobs");
+        assert!(rows.is_empty(), "no probe job should be created");
     }
 
     /// A scan-run probe cancelled while already claimed must still decrement
