@@ -1222,6 +1222,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn continue_watching_excludes_missing_items_and_restores_them() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item = insert_movie_item(&ctx.handle, ctx.t, "cw_missing").await;
+        save_state(&ctx, &item, 100.0, false, ctx.t).await;
+
+        let watching = service
+            .continue_watching(ctx.user_id.clone(), true, None)
+            .await
+            .expect("continue_watching");
+        assert_eq!(watching.len(), 1);
+
+        mark_missing(&ctx, &item).await;
+        let watching = service
+            .continue_watching(ctx.user_id.clone(), true, None)
+            .await
+            .expect("continue_watching with missing item");
+        assert!(
+            watching.is_empty(),
+            "missing items must not remain in continue-watching"
+        );
+
+        media_item::clear_missing_batch(&ctx.handle, std::slice::from_ref(&item))
+            .await
+            .expect("clear missing");
+        let watching = service
+            .continue_watching(ctx.user_id, true, None)
+            .await
+            .expect("continue_watching after reappearance");
+        assert_eq!(
+            watching.len(),
+            1,
+            "the playback row survives and returns when the file reappears"
+        );
+    }
+
+    #[tokio::test]
+    async fn up_next_keeps_recommending_when_the_finished_anchor_is_missing() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2], &[]).await;
+
+        let s1e1 = episode_by_number(&ctx.pool, &season1, 1).await;
+        let s1e2 = episode_by_number(&ctx.pool, &season1, 2).await;
+        save_state(&ctx, &s1e1, 960.0, true, ctx.t).await;
+        mark_missing(&ctx, &s1e1).await;
+
+        let up_next = service
+            .up_next(ctx.user_id, true, None)
+            .await
+            .expect("up_next");
+        assert_eq!(up_next.len(), 1);
+        assert_eq!(
+            up_next[0].item_id, s1e2,
+            "a missing finished episode is still valid watch history"
+        );
+    }
+
+    #[tokio::test]
+    async fn next_up_skips_missing_following_episodes() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2, 3], &[]).await;
+
+        let s1e1 = episode_by_number(&ctx.pool, &season1, 1).await;
+        let s1e2 = episode_by_number(&ctx.pool, &season1, 2).await;
+        let s1e3 = episode_by_number(&ctx.pool, &season1, 3).await;
+        mark_missing(&ctx, &s1e2).await;
+
+        let next = service
+            .next_up(ctx.user_id.clone(), s1e1.clone(), true, None)
+            .await
+            .expect("next_up")
+            .expect("a present following episode exists");
+        assert_eq!(next.id, s1e3, "a missing episode must be skipped");
+
+        mark_missing(&ctx, &s1e3).await;
+        let next = service
+            .next_up(ctx.user_id, s1e1, true, None)
+            .await
+            .expect("next_up");
+        assert!(
+            next.is_none(),
+            "no present episodes remain after the anchor"
+        );
+    }
+
+    #[tokio::test]
     async fn next_up_returns_next_episode_in_same_season() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());

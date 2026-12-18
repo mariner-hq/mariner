@@ -3,6 +3,7 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 require_file migrations
+require_file migrations/events
 
 hits="$(grep -rnE '^(diesel|sea-orm)[[:space:]]*=' Cargo.toml crates/*/Cargo.toml || true)"
 [ -z "$hits" ] || fail "ORMs are banned:$'\n'$hits"

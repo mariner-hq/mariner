@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Migration gate: append-only shipped-migration guard + schema-drift check.
+# Migration gate: append-only shipped-migration guard + schema-drift check for
+# both the main database and the events sidecar.
 #
-# First proves every shipped migration still matches migrations/shipped.sha256
-# and that no unrecorded migration exists (ADR-109). Then applies
-# migrations/*.sql to a fresh in-memory SQLite database and compares the
-# normalized sqlite_master snapshot with scripts/schema/applied.schema. The
-# sqlx-offline gate proves migrations apply; this gate proves they are
-# append-only and still produce the expected cumulative schema.
+# First proves every shipped migration still matches its ledger
+# (`migrations/shipped.sha256` and `migrations/events/shipped.sha256`, ADR-109)
+# and that no unrecorded migration exists. Then applies each migration set to a
+# fresh in-memory SQLite database and compares the normalized sqlite_master
+# snapshot (`scripts/schema/applied.schema` and
+# `scripts/schema/events-applied.schema`). The sqlx-offline gate proves
+# migrations apply; this gate proves they are append-only and still produce the
+# expected cumulative schemas.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 bash scripts/check-migrations-append-only.sh

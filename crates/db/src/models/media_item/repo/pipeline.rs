@@ -202,6 +202,7 @@ pub async fn find_next_after_episode(
          FROM media_items mi \
          JOIN tv_seasons ts ON ts.id = mi.season_id \
          WHERE ts.show_id = ?1 \
+           AND mi.missing_since IS NULL \
            AND (ts.season_number > ?2 OR (ts.season_number = ?2 AND mi.episode_number > ?3)) \
          ORDER BY ts.season_number, mi.episode_number \
          LIMIT 1",

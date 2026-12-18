@@ -78,13 +78,16 @@ impl ScanRegistry {
         }
     }
 
-    fn insert(&self, library_id: LibraryId) -> Arc<AtomicBool> {
+    /// Atomically claim the library for a start. Returns `None` when another
+    /// start already owns the claim.
+    fn try_claim(&self, library_id: LibraryId) -> Option<Arc<AtomicBool>> {
+        let mut running = self.running.lock().unwrap_or_else(|p| p.into_inner());
+        if running.contains_key(&library_id) {
+            return None;
+        }
         let flag = Arc::new(AtomicBool::new(false));
-        self.running
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(library_id, flag.clone());
-        flag
+        running.insert(library_id, flag.clone());
+        Some(flag)
     }
 
     fn remove(&self, library_id: &LibraryId) {
@@ -92,6 +95,36 @@ impl ScanRegistry {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(library_id);
+    }
+}
+
+/// Releases a start-path claim unless it is explicitly handed off to the
+/// spawned pipeline, including when the caller's future is dropped mid-probe.
+struct StartClaimGuard {
+    registry: ScanRegistry,
+    library_id: LibraryId,
+    armed: bool,
+}
+
+impl StartClaimGuard {
+    fn new(registry: &ScanRegistry, library_id: LibraryId) -> Self {
+        Self {
+            registry: registry.clone(),
+            library_id,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for StartClaimGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.registry.remove(&self.library_id);
+        }
     }
 }
 
@@ -170,9 +203,15 @@ impl ScanOrchestratorService {
         if library.path.is_empty() {
             return Err(ScanOrchestratorError::PathUnset);
         }
-        if self.registry.is_running(&library_id) {
-            return Err(ScanOrchestratorError::AlreadyScanning);
-        }
+
+        // Claim before the first side effect or await: concurrent triggers must
+        // observe the claim instead of both probing and spawning a pipeline.
+        let cancel = self
+            .registry
+            .try_claim(library_id.clone())
+            .ok_or(ScanOrchestratorError::AlreadyScanning)?;
+        let mut claim = StartClaimGuard::new(&self.registry, library_id.clone());
+
         // Background pools still active → refuse: the walk registry covers only the walk,
         // which finishes in ms, so without this gate a re-scan would re-enqueue mid-run.
         if self
@@ -184,13 +223,14 @@ impl ScanOrchestratorService {
             return Err(ScanOrchestratorError::Busy);
         }
 
-        // Probe the mount before claiming the library: a dead mount must fail the trigger
-        // cleanly (503) instead of parking a walk on a hung syscall.
+        // Probe the mount while the claim is held: a dead mount fails the
+        // trigger cleanly (503), and the guard releases the claim for a retry.
         if let Some(mount_health) = &self.mount_health {
             mount_health.probe_now(&library_id).await?;
         }
 
-        let cancel = self.registry.insert(library_id.clone());
+        // The spawned pipeline owns cleanup from here.
+        claim.disarm();
         let this = self.clone();
         let cleanup_id = library_id.clone();
         tokio::spawn(async move {
@@ -811,7 +851,7 @@ mod tests {
         let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
         // Simulate an in-flight scan deterministically (a real one could finish first).
-        orchestrator.registry.insert(lib.id.clone());
+        assert!(orchestrator.registry.try_claim(lib.id.clone()).is_some());
 
         let err = orchestrator
             .start(lib.id.clone())
@@ -841,6 +881,134 @@ mod tests {
         let lib = test_support::seed_library(&db.handle, "No Path", LibraryType::Movie, "").await;
         let err = orchestrator.start(lib.id).await.expect_err("no path");
         assert!(matches!(err, ScanOrchestratorError::PathUnset));
+    }
+
+    /// A gated mount probe keeps the first start in flight while a concurrent
+    /// trigger races it; only the claimant may probe and spawn a pipeline.
+    #[tokio::test]
+    async fn concurrent_start_is_rejected_while_the_claim_is_held() {
+        use crate::services::mount_health::{
+            MountHealth, MountHealthConfig, MountProbe, MountProbeError,
+        };
+        use std::sync::atomic::AtomicUsize;
+
+        struct GatedProbe {
+            started: Arc<tokio::sync::Semaphore>,
+            gate: Arc<tokio::sync::Semaphore>,
+            calls: Arc<AtomicUsize>,
+        }
+
+        #[async_trait]
+        impl MountProbe for GatedProbe {
+            async fn probe(&self, _library_id: &LibraryId) -> Result<(), MountProbeError> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                self.started.add_permits(1);
+                let _permit = self
+                    .gate
+                    .acquire()
+                    .await
+                    .map_err(|_| MountProbeError::Failed("gate closed".to_owned()))?;
+                Ok(())
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let (lib, media_dir) = library_with_file(&pool, handle.clone()).await;
+
+        let started = Arc::new(tokio::sync::Semaphore::new(0));
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let health = MountHealth::with_probe(
+            MountHealthConfig::default(),
+            Arc::new(GatedProbe {
+                started: started.clone(),
+                gate: gate.clone(),
+                calls: calls.clone(),
+            }),
+        );
+        let orchestrator = orchestrator(&pool, handle, EventBus::new())
+            .await
+            .with_mount_health(health);
+
+        let first = {
+            let orchestrator = orchestrator.clone();
+            let library_id = lib.id.clone();
+            tokio::spawn(async move { orchestrator.start(library_id).await })
+        };
+
+        let permit = tokio::time::timeout(std::time::Duration::from_secs(1), started.acquire())
+            .await
+            .expect("first start should reach the mount probe")
+            .expect("probe gate should stay open for waiters");
+        drop(permit);
+
+        let err = orchestrator
+            .start(lib.id.clone())
+            .await
+            .expect_err("concurrent start must lose the claim");
+        assert!(matches!(err, ScanOrchestratorError::AlreadyScanning));
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "the losing trigger must not probe the mount"
+        );
+        assert!(orchestrator.is_scanning(&lib.id));
+
+        gate.add_permits(1);
+        first
+            .await
+            .expect("first start task joined")
+            .expect("first start succeeds");
+
+        // Let the spawned pipeline release the claim before the temp dir drops.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while orchestrator.is_scanning(&lib.id) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "pipeline did not release the claim"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        drop(media_dir);
+    }
+
+    #[tokio::test]
+    async fn failed_mount_probe_releases_the_start_claim() {
+        use crate::services::mount_health::{
+            MountHealth, MountHealthConfig, MountProbe, MountProbeError,
+        };
+
+        struct FailingProbe;
+
+        #[async_trait]
+        impl MountProbe for FailingProbe {
+            async fn probe(&self, _library_id: &LibraryId) -> Result<(), MountProbeError> {
+                Err(MountProbeError::Failed(
+                    "simulated offline mount".to_owned(),
+                ))
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let (lib, _media_dir) = library_with_file(&pool, handle.clone()).await;
+        let health = MountHealth::with_probe(MountHealthConfig::default(), Arc::new(FailingProbe));
+        let orchestrator = orchestrator(&pool, handle, EventBus::new())
+            .await
+            .with_mount_health(health);
+
+        let err = orchestrator
+            .start(lib.id.clone())
+            .await
+            .expect_err("offline mount must fail the start");
+        assert!(matches!(err, ScanOrchestratorError::Mount(_)));
+        assert!(
+            !orchestrator.is_scanning(&lib.id),
+            "failed probe must release the claim for a later retry"
+        );
     }
 
     #[tokio::test]
@@ -1227,6 +1395,10 @@ mod tests {
             matches!(err, ScanOrchestratorError::Busy),
             "expected Busy for active enrichment, got {err:?}"
         );
+        assert!(
+            !orch.is_scanning(&lib.id),
+            "a busy rejection must release the start claim"
+        );
 
         let probe_svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone()).await;
         // A started queue makes `has_workers` true; mark the run active directly.
@@ -1250,9 +1422,13 @@ mod tests {
             matches!(err, ScanOrchestratorError::Busy),
             "expected Busy for active probe, got {err:?}"
         );
+        assert!(
+            !orch.is_scanning(&lib.id),
+            "a busy rejection must release the start claim"
+        );
 
         let orch = orchestrator(&pool, db.handle.clone(), EventBus::new()).await;
-        orch.registry.insert(lib.id.clone());
+        assert!(orch.registry.try_claim(lib.id.clone()).is_some());
         let err = orch.start(lib.id).await.expect_err("registry busy");
         assert!(matches!(err, ScanOrchestratorError::AlreadyScanning));
     }

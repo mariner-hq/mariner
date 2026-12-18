@@ -3,7 +3,9 @@ use super::*;
 /// An in-memory database with all migrations applied, for tests that don't use
 /// the WriteActor yet; switch to [`test_db`] once the service is migrated.
 pub async fn test_pool() -> SqlitePool {
-    let pool = SqlitePool::connect(":memory:")
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(crate::db::sqlite_memory_options())
         .await
         .expect("failed to create in-memory SQLite pool");
 
@@ -44,14 +46,7 @@ pub async fn test_db() -> TestDb {
 
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(4)
-        .connect_with(
-            sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(&db_path)
-                .create_if_missing(true)
-                .pragma("journal_mode", "WAL")
-                .pragma("synchronous", "NORMAL")
-                .busy_timeout(std::time::Duration::from_secs(5)),
-        )
+        .connect_with(crate::db::sqlite_connect_options(&db_path, true))
         .await
         .expect("failed to create file-backed SQLite pool");
 
@@ -98,12 +93,7 @@ pub async fn test_pool_file() -> (SqlitePool, tempfile::TempDir) {
     let db_path = dir.path().join("test.db");
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(4)
-        .connect_with(
-            sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(db_path)
-                .create_if_missing(true)
-                .pragma("journal_mode", "WAL"),
-        )
+        .connect_with(crate::db::sqlite_connect_options(&db_path, true))
         .await
         .expect("failed to create file-backed SQLite pool");
 
