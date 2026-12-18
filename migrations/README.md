@@ -30,9 +30,11 @@ migrations are immutable* below).
 Every migration that has shipped in a release is immutable. SQLx stores each
 applied migration's checksum in `_sqlx_migrations`; editing, deleting, renaming,
 reordering, or reformatting a shipped `.sql` file makes an existing installation
-fail startup with `VersionMismatch`. The ledger
-`migrations/shipped.sha256` records the sha256 of every shipped migration, in
-strictly increasing version order (ADR-109).
+fail startup with `VersionMismatch`. Each set has its own ledger:
+`migrations/shipped.sha256` for the main database and
+`migrations/events/shipped.sha256` for the events sidecar. Each records the
+sha256 of every shipped migration, in strictly increasing version order
+(ADR-109).
 
 The guard runs in CI and locally:
 
@@ -51,6 +53,12 @@ timestamped filename in version order:
 |------|---------|
 | `20261208000001_media_probe_state.sql` | per-item probe verdicts |
 | `20261215000001_metadata_refresh_state.sql` | scheduled metadata refresh state |
+
+The events sidecar has its own migration set under `migrations/events/`:
+
+| File | Purpose |
+|------|---------|
+| `events/20261218000001_activity_feed.sql` | baseline `activity_feed` schema for `events.db` |
 
 When you add a new migration, append its manifest entry — never rewrite an
 existing one:
@@ -73,12 +81,17 @@ schema change in a new migration.
   migrate forward without data loss. Never rewrite a shipped file, including
   the 0.1.0 per-entity baseline. The old pre-0.1.0 practice of folding changes
   into an existing entity file is retired.
+- **Events sidecar:** append events schema changes under `migrations/events/`
+  with the same timestamp naming and immutability rules. The events database is
+  disposable: there is no upgrade path for pre-ledger files (an `activity_feed`
+  table with no applied migration row); startup rejects them with an error
+  telling the operator to delete `events.db` and its `-wal`/`-shm` siblings.
 - Record the new file with
   `bash scripts/check-migrations-append-only.sh --record-new`.
 - Run `bash scripts/check-migration-schema.sh` to see the schema diff, and
-  update the snapshot with `--update` only once you are certain the change is
-  intended. Commit the new migration, the manifest, and the regenerated
-  snapshot together.
+  update the affected snapshot with `--update` only once you are certain the
+  change is intended. Commit the new migration, its manifest, and the
+  regenerated snapshot together.
 
 The snapshot (`scripts/schema/applied.schema`) is an oracle, not a target: never
 run `--update` to make a mismatch disappear before you are certain the mismatch
@@ -141,7 +154,8 @@ path. Stop the server, then delete the main SQLite database files and restart:
 ```sh
 # Defaults from mariner.toml.example ([database] path = "./data/mariner.db").
 rm -f data/mariner.db data/mariner.db-wal data/mariner.db-shm
-# Optional, for a completely fresh slate (the events DB has no migrations):
+# Optional, for a completely fresh slate (events.db is disposable; pre-ledger
+# files are refused at boot and must be deleted to recreate the sidecar):
 rm -f data/events.db data/events.db-wal data/events.db-shm
 cargo run -p mariner
 ```
@@ -156,11 +170,12 @@ inserting rows into `_sqlx_migrations`; delete the file.
 
 ## Verifying the schema
 
-The reproducible check applies every `migrations/*.sql` file, in filename
-(version) order, to a fresh in-memory SQLite database and compares a normalized
-`sqlite_master` dump against the checked-in snapshot
-`scripts/schema/applied.schema`. The CI gate runs both the append-only manifest
-check and the schema check:
+The reproducible check applies every `migrations/*.sql` file and every
+`migrations/events/*.sql` file, each set in filename (version) order, to its own
+fresh in-memory SQLite database and compares normalized `sqlite_master` dumps
+against the checked-in snapshots `scripts/schema/applied.schema` and
+`scripts/schema/events-applied.schema`. The CI gate runs both the append-only
+manifest checks and both schema checks:
 
 ```sh
 bash scripts/verify/migration-schema.sh

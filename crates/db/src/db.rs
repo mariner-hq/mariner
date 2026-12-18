@@ -14,6 +14,10 @@ use crate::{ArtistId, LibraryId, models};
 /// `../../migrations` reaches the workspace-root `migrations/` directory.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
+/// Embedded migrations for the events sidecar database. The subdirectory keeps
+/// the main migrator from seeing these files.
+pub static EVENTS_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/events");
+
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum DbError {
@@ -22,6 +26,64 @@ pub enum DbError {
 
     #[error("migration failed: {0}")]
     MigrationError(#[source] Box<dyn std::error::Error + Send + Sync>),
+
+    #[error("foreign key enforcement is disabled (PRAGMA foreign_keys != 1)")]
+    ForeignKeysDisabled,
+
+    #[error(
+        "events database {path} predates the migration ledger; delete that file \
+         (and its -wal/-shm siblings) to start with a fresh events database"
+    )]
+    LegacyEventsDatabase { path: String },
+}
+
+/// Shared SQLite connection options for file-backed pools and the writer.
+///
+/// `foreign_keys` is deliberately set here rather than relying on the sqlx
+/// default: RESTRICT/CASCADE integrity is a connection-level setting and must
+/// not silently disappear if the dependency changes its defaults.
+pub(crate) fn sqlite_connect_options(path: &Path, create_if_missing: bool) -> SqliteConnectOptions {
+    SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(create_if_missing)
+        .pragma("journal_mode", "WAL")
+        .pragma("synchronous", "NORMAL")
+        .pragma("foreign_keys", "ON")
+        .busy_timeout(Duration::from_secs(5))
+}
+
+/// In-memory counterpart for tests, keeping the same foreign-key policy.
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn sqlite_memory_options() -> SqliteConnectOptions {
+    SqliteConnectOptions::new()
+        .filename(":memory:")
+        .in_memory(true)
+        .pragma("foreign_keys", "ON")
+        .busy_timeout(Duration::from_secs(5))
+}
+
+/// Fail startup when a connection does not report foreign-key enforcement.
+///
+/// This samples one pooled connection as a boot smoke check; the shared
+/// connect options set the pragma for every connection, and tests verify
+/// multiple pool connections and the writer.
+async fn assert_foreign_keys_enabled(pool: &SqlitePool) -> Result<(), DbError> {
+    let enabled: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+        .fetch_one(pool)
+        .await?;
+    if enabled != 1 {
+        return Err(DbError::ForeignKeysDisabled);
+    }
+    Ok(())
+}
+
+async fn table_exists(pool: &SqlitePool, name: &str) -> Result<bool, DbError> {
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1")
+            .bind(name)
+            .fetch_one(pool)
+            .await?;
+    Ok(count > 0)
 }
 
 /// Connection-pool sizing and timeout policy.
@@ -79,17 +141,10 @@ pub async fn init_pool_with(path: &Path, config: &PoolConfig) -> Result<SqlitePo
 
     let pool = config
         .options()
-        .connect_with(
-            SqliteConnectOptions::new()
-                .filename(path)
-                .create_if_missing(true)
-                .pragma("journal_mode", "WAL")
-                .pragma("synchronous", "NORMAL")
-                .pragma("busy_timeout", "5000")
-                .busy_timeout(Duration::from_secs(5)),
-        )
+        .connect_with(sqlite_connect_options(path, true))
         .await?;
 
+    assert_foreign_keys_enabled(&pool).await?;
     run_migrations(&pool).await?;
 
     Ok(pool)
@@ -98,11 +153,9 @@ pub async fn init_pool_with(path: &Path, config: &PoolConfig) -> Result<SqlitePo
 /// Open (or create) the activity-feed database.
 ///
 /// It lives in its own file (`events.db`) so the most frequent writer in the
-/// system does not contend with the main database, and no sqlx migration ever
-/// runs against it — this function is the schema source of truth and must be
-/// idempotent. New `activity_feed` columns therefore belong in BOTH the
-/// `CREATE TABLE` and the guarded `ALTER TABLE` below, or existing files 500
-/// with "no such column".
+/// system does not contend with the main database. Its schema is owned by the
+/// embedded [`EVENTS_MIGRATOR`] ledger under `migrations/events/`; pre-ledger
+/// files are refused rather than upgraded in place.
 pub async fn init_event_pool(path: &Path) -> Result<SqlitePool, DbError> {
     init_event_pool_with(
         path,
@@ -125,53 +178,33 @@ pub async fn init_event_pool_with(path: &Path, config: &PoolConfig) -> Result<Sq
 
     let pool = config
         .options()
-        .connect_with(
-            SqliteConnectOptions::new()
-                .filename(path)
-                .create_if_missing(true)
-                .pragma("journal_mode", "WAL")
-                .pragma("synchronous", "NORMAL")
-                .pragma("busy_timeout", "5000")
-                .busy_timeout(Duration::from_secs(5)),
-        )
+        .connect_with(sqlite_connect_options(path, true))
         .await?;
 
-    sqlx::query(
-        "CREATE TABLE IF NOT EXISTS activity_feed (
-            id          TEXT PRIMARY KEY NOT NULL,
-            event_name  TEXT NOT NULL,
-            event_data  TEXT NOT NULL,
-            created_at  INTEGER NOT NULL,
-            user_id     TEXT
-        )",
-    )
-    .execute(&pool)
-    .await
-    .map_err(DbError::PoolError)?;
+    assert_foreign_keys_enabled(&pool).await?;
 
-    // Pre-existing events.db files predate per-user scoping and lack `user_id`;
-    // SQLite has no `ADD COLUMN IF NOT EXISTS`, so upgrade conditionally.
-    let user_id_exists: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM pragma_table_info('activity_feed') WHERE name = 'user_id'",
-    )
-    .fetch_one(&pool)
-    .await
-    .map_err(DbError::PoolError)?;
-    if user_id_exists == 0 {
-        sqlx::query("ALTER TABLE activity_feed ADD COLUMN user_id TEXT")
-            .execute(&pool)
-            .await
-            .map_err(DbError::PoolError)?;
+    // A pre-ledger events.db has activity_feed but no applied migration row.
+    // Refuse it loudly instead of guessing at its schema or silently deleting it.
+    if table_exists(&pool, "activity_feed").await? {
+        let ledger_exists = table_exists(&pool, "_sqlx_migrations").await?;
+        let applied: i64 = if ledger_exists {
+            sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
+                .fetch_one(&pool)
+                .await?
+        } else {
+            0
+        };
+        if applied == 0 {
+            return Err(DbError::LegacyEventsDatabase {
+                path: path.display().to_string(),
+            });
+        }
     }
 
-    // The migration declares this index but never runs here; without it the
-    // hourly prune and the newest-first list full-scan.
-    sqlx::query(
-        "CREATE INDEX IF NOT EXISTS idx_activity_feed_created_at ON activity_feed(created_at)",
-    )
-    .execute(&pool)
-    .await
-    .map_err(DbError::PoolError)?;
+    EVENTS_MIGRATOR
+        .run(&pool)
+        .await
+        .map_err(|e| DbError::MigrationError(e.into()))?;
 
     Ok(pool)
 }
@@ -204,8 +237,15 @@ async fn run_migrations(pool: &SqlitePool) -> Result<(), DbError> {
 /// Run migrations against an ephemeral in-memory database for testing.
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn init_test_pool() -> Result<SqlitePool, DbError> {
-    let pool = SqlitePoolOptions::new().connect(":memory:").await?;
+    // A `:memory:` database is per-connection: extra connections would each
+    // open a separate empty schema, and nested queries would wait for a second
+    // connection until the acquire timeout.
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(sqlite_memory_options())
+        .await?;
 
+    assert_foreign_keys_enabled(&pool).await?;
     run_migrations(&pool).await?;
 
     Ok(pool)
@@ -506,7 +546,7 @@ mod tests {
         assert_eq!(count, 0, "fresh events DB should have zero feed entries");
 
         // Per-user scoping column exists on fresh files (regression guard: it must
-        // not be reachable via migration only, which never runs here).
+        // not be reachable via a hand-written schema only).
         let user_id = crate::UserId::new();
         let scoped = crate::models::activity_feed::count(&pool, Some(&user_id))
             .await
@@ -516,46 +556,141 @@ mod tests {
             "fresh events DB should have zero per-user entries"
         );
 
+        let applied: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
+            .fetch_one(&pool)
+            .await
+            .expect("events migration ledger exists");
+        assert_eq!(applied, 1, "baseline events migration is recorded");
+
         pool.close().await;
     }
 
     #[tokio::test]
-    async fn init_event_pool_upgrades_existing_events_db_without_user_id() {
+    async fn init_event_pool_rejects_pre_ledger_events_databases() {
+        for with_user_id in [false, true] {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let events_path = dir.path().join("events.db");
+
+            let old_pool = SqlitePoolOptions::new()
+                .connect_with(
+                    SqliteConnectOptions::new()
+                        .filename(&events_path)
+                        .create_if_missing(true),
+                )
+                .await
+                .expect("old-schema events pool");
+            let sql = if with_user_id {
+                "CREATE TABLE activity_feed (
+                    id          TEXT PRIMARY KEY NOT NULL,
+                    event_name  TEXT NOT NULL,
+                    event_data  TEXT NOT NULL,
+                    created_at  INTEGER NOT NULL,
+                    user_id     TEXT
+                )"
+            } else {
+                "CREATE TABLE activity_feed (
+                    id          TEXT PRIMARY KEY NOT NULL,
+                    event_name  TEXT NOT NULL,
+                    event_data  TEXT NOT NULL,
+                    created_at  INTEGER NOT NULL
+                )"
+            };
+            sqlx::query(sql)
+                .execute(&old_pool)
+                .await
+                .expect("create pre-ledger activity_feed");
+            old_pool.close().await;
+
+            let err = init_event_pool(&events_path)
+                .await
+                .expect_err("pre-ledger events DB must be rejected");
+            let DbError::LegacyEventsDatabase { path } = err else {
+                panic!("expected LegacyEventsDatabase, got {err:?}");
+            };
+            assert_eq!(path, events_path.display().to_string());
+        }
+    }
+
+    #[tokio::test]
+    async fn init_event_pool_twice_is_idempotent() {
         let dir = tempfile::tempdir().expect("temp dir");
         let events_path = dir.path().join("events.db");
 
-        // Simulate an events.db created before per-user scoping (no user_id).
-        let old_pool = SqlitePoolOptions::new()
+        let pool1 = init_event_pool(&events_path)
+            .await
+            .expect("first init_event_pool");
+        pool1.close().await;
+
+        let pool2 = init_event_pool(&events_path)
+            .await
+            .expect("second init_event_pool");
+        let count = crate::models::activity_feed::count(&pool2, None)
+            .await
+            .expect("activity_feed count after reopen");
+        assert_eq!(count, 0);
+        pool2.close().await;
+    }
+
+    #[tokio::test]
+    async fn connections_enforce_foreign_keys() {
+        let memory = init_test_pool().await.expect("in-memory test pool");
+        let enabled: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&memory)
+            .await
+            .expect("read in-memory pragma");
+        assert_eq!(enabled, 1);
+        memory.close().await;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let main_path = dir.path().join("main.db");
+        let main = init_pool(&main_path).await.expect("main pool");
+        let mut main_conns = Vec::new();
+        for _ in 0..4 {
+            main_conns.push(main.acquire().await.expect("main connection"));
+        }
+        for conn in &mut main_conns {
+            let value: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+                .fetch_one(&mut **conn)
+                .await
+                .expect("read main pragma");
+            assert_eq!(value, 1, "every main pool connection must enforce FKs");
+        }
+        drop(main_conns);
+        main.close().await;
+
+        let events_path = dir.path().join("events.db");
+        let events = init_event_pool(&events_path).await.expect("events pool");
+        let mut event_conns = Vec::new();
+        for _ in 0..2 {
+            event_conns.push(events.acquire().await.expect("events connection"));
+        }
+        for conn in &mut event_conns {
+            let value: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+                .fetch_one(&mut **conn)
+                .await
+                .expect("read events pragma");
+            assert_eq!(value, 1, "every events pool connection must enforce FKs");
+        }
+        drop(event_conns);
+        events.close().await;
+    }
+
+    #[tokio::test]
+    async fn disabled_foreign_keys_fails_the_boot_assertion() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
             .connect_with(
                 SqliteConnectOptions::new()
-                    .filename(&events_path)
-                    .create_if_missing(true),
+                    .filename(":memory:")
+                    .in_memory(true)
+                    .pragma("foreign_keys", "OFF"),
             )
             .await
-            .expect("old-schema events pool");
-        sqlx::query(
-            "CREATE TABLE activity_feed (
-                id          TEXT PRIMARY KEY NOT NULL,
-                event_name  TEXT NOT NULL,
-                event_data  TEXT NOT NULL,
-                created_at  INTEGER NOT NULL
-            )",
-        )
-        .execute(&old_pool)
-        .await
-        .expect("create pre-user_id activity_feed");
-        old_pool.close().await;
-
-        // init_event_pool must upgrade the file in place, not just create fresh.
-        let pool = init_event_pool(&events_path)
+            .expect("open pool with foreign keys disabled");
+        let err = assert_foreign_keys_enabled(&pool)
             .await
-            .expect("init event pool");
-        let user_id = crate::UserId::new();
-        let scoped = crate::models::activity_feed::count(&pool, Some(&user_id))
-            .await
-            .expect("user-scoped activity_feed count after upgrade");
-        assert_eq!(scoped, 0, "upgraded events DB supports user-scoped queries");
-
+            .expect_err("boot assertion must reject disabled FKs");
+        assert!(matches!(err, DbError::ForeignKeysDisabled));
         pool.close().await;
     }
 

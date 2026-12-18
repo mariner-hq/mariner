@@ -34,7 +34,9 @@ enforced_by:
   (`crates/db/src/write_actor/`). Macros cannot express a composed query, so
   these are not "unfinished conversions"; everything static inside a
   repository function should still be macro-checked.
-- Migrations: sqlx-cli migrations in `migrations/`, applied on startup
+- Migrations: sqlx migrations in `migrations/` for the main database and
+  `migrations/events/` for the events sidecar, each embedded and applied on
+  startup through its own immutable ledger (ADR-109)
 - No ORM (Diesel, SeaORM) -- sqlx's macro-checked raw SQL keeps `core`
   lightweight and avoids introducing a second query DSL
 
@@ -76,6 +78,7 @@ as they are touched, while dynamic SQL stays raw permanently.
   modules on query macros.
 - `scripts/verify/sqlx-offline.sh` — fails when `.sqlx/` is stale against a
   database built from `migrations/` (CI job `sqlx-offline`).
-- `scripts/verify/migration-schema.sh` — applies `migrations/*.sql` to a fresh
-  database and compares the normalized `sqlite_master` snapshot with the
-  checked-in `scripts/schema/applied.schema` (CI job `migration-schema`).
+- `scripts/verify/migration-schema.sh` — applies `migrations/*.sql` and
+  `migrations/events/*.sql` to separate fresh databases and compares each
+  normalized `sqlite_master` snapshot with its checked-in schema snapshot
+  (CI job `migration-schema`).

@@ -1,0 +1,12 @@
+# Mariner events sidecar schema -- normalized sqlite_master snapshot.
+#
+# The expected schema after applying every migrations/events/*.sql in order.
+# The events database is disposable: pre-ledger files are rejected at boot and
+# must be deleted rather than upgraded.
+#
+# Format: type|name|tokens  (SQL comments, whitespace and plain identifier
+# quoting normalised).
+# Regenerate only when the schema is changed on purpose:
+#   bash scripts/check-migration-schema.sh --update
+index|idx_activity_feed_created_at|CREATE INDEX idx_activity_feed_created_at ON activity_feed ( created_at )
+table|activity_feed|CREATE TABLE activity_feed ( id TEXT PRIMARY KEY NOT NULL , event_name TEXT NOT NULL , event_data TEXT NOT NULL , created_at INTEGER NOT NULL , user_id TEXT )

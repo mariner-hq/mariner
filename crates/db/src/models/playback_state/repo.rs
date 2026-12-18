@@ -105,7 +105,8 @@ pub async fn find_continue_watching(
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT ps.id, ps.user_id, ps.media_item_id, ps.position_seconds, \
                     ps.duration_seconds, ps.completed, ps.play_count, ps.created_at, ps.updated_at \
-         FROM playback_state ps",
+         FROM playback_state ps \
+         JOIN media_items mi ON mi.id = ps.media_item_id",
     );
     push_content_rating_join(&mut builder, restriction, "ps.media_item_id");
     push_episode_show_rating_join(&mut builder, restriction, "ps.media_item_id", "cw");
@@ -113,7 +114,7 @@ pub async fn find_continue_watching(
     builder.push_bind(user_id);
     builder.push(" AND ps.completed = 0 AND ps.position_seconds >= ");
     builder.push_bind(ignore_floor);
-    builder.push(" * ps.duration_seconds");
+    builder.push(" * ps.duration_seconds AND mi.missing_since IS NULL");
     push_content_rating_filter(&mut builder, restriction);
     push_content_rating_filter_on(&mut builder, restriction, "cw_show.content_rating");
     // `ps.id DESC` relies on UUID v7 time-ordering to order newest-first

@@ -1,6 +1,7 @@
 use super::*;
 use crate::test_support;
 use mariner_types::providers::{ProviderMediaType, ProviderSeason};
+use sqlx::sqlite::SqliteConnectOptions;
 
 #[tokio::test]
 async fn actor_single_command_succeeds() {
@@ -49,6 +50,32 @@ async fn actor_batch_drains_both_channels() {
 
     assert!(rx1.await.unwrap().is_ok());
     assert!(rx2.await.unwrap().is_ok());
+}
+
+#[tokio::test]
+async fn actor_connection_must_enforce_foreign_keys() {
+    let mut disabled = SqliteConnectOptions::new()
+        .filename(":memory:")
+        .create_if_missing(true)
+        .pragma("foreign_keys", "OFF")
+        .connect()
+        .await
+        .expect("open connection with FKs disabled");
+    let err = assert_foreign_keys(&mut disabled)
+        .await
+        .expect_err("writer assertion must reject disabled FKs");
+    assert!(matches!(err, WriteError::ForeignKeysDisabled));
+
+    let mut enabled = SqliteConnectOptions::new()
+        .filename(":memory:")
+        .create_if_missing(true)
+        .pragma("foreign_keys", "ON")
+        .connect()
+        .await
+        .expect("open connection with FKs enabled");
+    assert_foreign_keys(&mut enabled)
+        .await
+        .expect("enabled connection passes");
 }
 
 #[tokio::test]
@@ -503,11 +530,7 @@ async fn write_genres_dedups_cross_provider_spellings() {
 }
 
 async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
-    let conn = SqliteConnectOptions::new()
-        .filename(":memory:")
-        .create_if_missing(true)
-        .pragma("journal_mode", "WAL")
-        .pragma("synchronous", "NORMAL")
+    let conn = crate::db::sqlite_memory_options()
         .connect()
         .await
         .expect("in-memory actor connection");

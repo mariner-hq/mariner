@@ -33,7 +33,6 @@ use mariner_types::providers::{
 };
 use sqlx::ConnectOptions;
 use sqlx::SqliteConnection;
-use sqlx::sqlite::SqliteConnectOptions;
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -69,6 +68,9 @@ pub enum WriteError {
 
     #[error("invalid write command: {0}")]
     InvalidCommand(String),
+
+    #[error("foreign key enforcement is disabled on the writer connection")]
+    ForeignKeysDisabled,
 }
 
 impl From<mariner_types::TypeError> for WriteError {
@@ -858,6 +860,16 @@ pub struct WriteActor {
     conn: SqliteConnection,
 }
 
+async fn assert_foreign_keys(conn: &mut SqliteConnection) -> Result<(), WriteError> {
+    let enabled: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+        .fetch_one(conn)
+        .await?;
+    if enabled != 1 {
+        return Err(WriteError::ForeignKeysDisabled);
+    }
+    Ok(())
+}
+
 #[cfg(any(test, feature = "test-utils"))]
 #[allow(clippy::panic)] // deliberate test-only fault injection
 fn intentional_test_panic() -> ! {
@@ -866,15 +878,10 @@ fn intentional_test_panic() -> ! {
 
 impl WriteActor {
     pub async fn new(db_path: &std::path::Path) -> Result<(Self, WriteActorHandle), WriteError> {
-        let conn = SqliteConnectOptions::new()
-            .filename(db_path)
-            .create_if_missing(false)
-            .pragma("journal_mode", "WAL")
-            .pragma("synchronous", "NORMAL")
-            .pragma("busy_timeout", "5000")
-            .busy_timeout(std::time::Duration::from_secs(5))
+        let mut conn = crate::db::sqlite_connect_options(db_path, false)
             .connect()
             .await?;
+        assert_foreign_keys(&mut conn).await?;
 
         let (high_tx, high_rx) = mpsc::channel(HIGH_PRIORITY_CAPACITY);
         let (low_tx, low_rx) = mpsc::channel(LOW_PRIORITY_CAPACITY);
