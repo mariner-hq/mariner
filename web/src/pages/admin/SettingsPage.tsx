@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, Cpu, Download, FileOutput, Gauge, Image as ImageIcon, KeyRound, Languages, ListChecks, Play, Radio, Server, SkipForward, Sparkles, Terminal, Timer, Zap } from "lucide-react";
+import { Activity, Cpu, Database, Download, FileOutput, Gauge, Image as ImageIcon, KeyRound, Languages, ListChecks, Play, Radio, Server, SkipForward, Sparkles, Terminal, Timer, Zap } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Button } from "@/components/ui/Button";
 import { ComingSoonPanel } from "@/components/admin/ComingSoonPanel";
@@ -27,6 +27,13 @@ const NO_EDITABLE: SettingValueResponse[] = [];
 const NO_READ_ONLY: ReadOnlySettingResponse[] = [];
 
 const SERVER_CARD_KEYS = ["server.name", "server.default_language"];
+const DATABASE_CARD_KEYS = [
+  "database.max_connections",
+  "database.events_max_connections",
+  "database.idle_timeout_seconds",
+  "database.acquire_timeout_seconds",
+  "database.command_timeout_seconds",
+];
 const SIGNIN_CARD_KEYS = ["oidc.auto_provision"];
 const SESSION_CARD_KEYS = ["auth.session_expiry_hours"];
 const LOGGING_CARD_KEYS = ["log_level", "logging.format"];
@@ -126,6 +133,7 @@ function pickSettings(editable: SettingValueResponse[], keys: readonly string[])
  *  right before playback as the unified acceleration block. */
 const CARD_DEFINITIONS = [
   { titleKey: "serverCard", icon: Server, keys: SERVER_CARD_KEYS },
+  { titleKey: "databaseCard", icon: Database, keys: DATABASE_CARD_KEYS },
   { titleKey: "session", icon: Timer, keys: SESSION_CARD_KEYS },
   { titleKey: "signInCard", icon: KeyRound, keys: SIGNIN_CARD_KEYS },
   { titleKey: "hardware", icon: Cpu, keys: HARDWARE_CARD_KEYS },
@@ -146,6 +154,7 @@ type CardTitleKey = (typeof CARD_DEFINITIONS)[number]["titleKey"];
 
 const CARD_TITLES: Record<CardTitleKey, string> = {
   serverCard: strings.settings.settings.serverCard,
+  databaseCard: strings.settings.settings.databaseCard,
   signInCard: strings.settings.settings.signInCard,
   session: strings.settings.settings.session,
   logging: strings.settings.settings.logging,

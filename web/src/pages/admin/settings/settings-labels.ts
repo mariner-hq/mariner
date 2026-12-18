@@ -5,6 +5,11 @@ import { strings } from "@/lib/strings";
 export const SETTING_LABELS: Record<string, string> = {
   "server.name": strings.settings.serverName,
   "server.default_language": strings.settings.settings.defaultLanguage,
+  "database.max_connections": strings.settings.settings.databaseMaxConnections,
+  "database.events_max_connections": strings.settings.settings.databaseEventsMaxConnections,
+  "database.idle_timeout_seconds": strings.settings.settings.databaseIdleTimeout,
+  "database.acquire_timeout_seconds": strings.settings.settings.databaseAcquireTimeout,
+  "database.command_timeout_seconds": strings.settings.settings.databaseCommandTimeout,
   "oidc.auto_provision": strings.settings.settings.autoProvision,
   "auth.session_expiry_hours": strings.settings.settings.sessionExpiry,
   "log_level": strings.settings.logLevel,
@@ -86,6 +91,11 @@ export function settingLabel(key: string): string {
 /** Per-key hint copy — only registry keys with one appear here. */
 export const SETTING_HINTS: Record<string, string> = {
   "server.default_language": strings.settings.settings.defaultLanguageHint,
+  "database.max_connections": strings.settings.settings.databaseMaxConnectionsHint,
+  "database.events_max_connections": strings.settings.settings.databaseEventsMaxConnectionsHint,
+  "database.idle_timeout_seconds": strings.settings.settings.databaseIdleTimeoutHint,
+  "database.acquire_timeout_seconds": strings.settings.settings.databaseAcquireTimeoutHint,
+  "database.command_timeout_seconds": strings.settings.settings.databaseCommandTimeoutHint,
   "oidc.auto_provision": strings.settings.settings.autoProvisionHint,
   "auth.session_expiry_hours": strings.settings.settings.sessionExpiryHint,
   "log_level": strings.settings.settings.logLevelHint,

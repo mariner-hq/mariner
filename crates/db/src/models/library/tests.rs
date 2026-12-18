@@ -464,6 +464,7 @@ async fn delete_library_removes_items_and_dependents() {
     crate::models::share_token::insert(
         &db.handle,
         &crate::models::NewShareToken {
+            id: crate::ShareTokenId::new(),
             token: "tok-1".to_owned(),
             scope: crate::models::ShareScope::Library,
             library_id: Some(lib.id.clone()),

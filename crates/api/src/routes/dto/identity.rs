@@ -173,15 +173,17 @@ impl PreferenceAppliedResponse {
 
 /// A guest share token as exposed to admins.
 ///
-/// The full token value is included so the admin can build the share link.
-/// `expires_at` is `null` for never-expiring tokens; `revoked_at` is `null`
-/// while the token is active. Revocation is independent of expiry — a
-/// revoked token is dead immediately, even if `expires_at` is still in the
-/// future.
+/// The raw token value is returned **only once**, in the create response, so
+/// the admin can build the share link. List responses never contain it; they
+/// expose the opaque `id` for revoke/purge. `expires_at` is `null` for
+/// never-expiring tokens; `revoked_at` is `null` while the token is active.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ShareTokenResponse {
-    /// The token value — embed it in the share link sent to the guest.
-    pub token: String,
+    /// Opaque management id — the key for revoke/purge.
+    pub id: String,
+    /// The raw token value — present only in the create response.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
     /// `"library"`, `"item"`, or `"server"` — what the token grants access to.
     pub scope_type: String,
     /// The shared library id (`scope_type == "library"`); null otherwise.
@@ -198,10 +200,11 @@ pub struct ShareTokenResponse {
 }
 
 impl ShareTokenResponse {
-    /// Build a `ShareTokenResponse` from a domain share token.
+    /// Build a list-safe `ShareTokenResponse`; the raw token is never included.
     pub fn from_token(token: &ShareToken) -> Self {
         ShareTokenResponse {
-            token: token.token.clone(),
+            id: token.id.to_string(),
+            token: None,
             scope_type: token.scope.as_str().to_owned(),
             library_id: token.library_id.as_ref().map(|id| id.to_string()),
             item_id: token.item_id.as_ref().map(|id| id.to_string()),
@@ -210,6 +213,13 @@ impl ShareTokenResponse {
             expires_at: token.expires_at,
             revoked_at: token.revoked_at,
         }
+    }
+
+    /// Build the one-time create response carrying the raw share-link token.
+    pub fn from_created(token: &ShareToken, raw_token: &str) -> Self {
+        let mut response = Self::from_token(token);
+        response.token = Some(raw_token.to_owned());
+        response
     }
 }
 
@@ -311,9 +321,11 @@ pub struct SessionResponse {
 }
 
 impl SessionResponse {
-    /// Build a session DTO; `current_token` marks the caller's own session.
-    /// The raw token is compared but never serialized.
-    pub fn from_session(s: &mariner_core::SessionWithUser, current_token: &str) -> Self {
+    /// Build a session DTO; the opaque session id marks the caller's own session.
+    pub fn from_session(
+        s: &mariner_core::SessionWithUser,
+        current_session_id: &mariner_core::SessionId,
+    ) -> Self {
         SessionResponse {
             id: s.id.to_string(),
             user_id: s.user_id.to_string(),
@@ -327,7 +339,7 @@ impl SessionResponse {
             last_seen_at: s.last_seen_at,
             created_at: s.created_at,
             expires_at: s.expires_at,
-            is_current: s.token == current_token,
+            is_current: &s.id == current_session_id,
         }
     }
 }

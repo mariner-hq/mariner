@@ -35,7 +35,11 @@ pub mod pagination;
 mod parental_tests;
 
 use axum::Router;
+use axum::body::Body;
+use axum::response::Response;
+use futures::StreamExt;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 use tower_http::timeout::TimeoutLayer;
 
 /// Deadline for a normal non-streaming API request to produce its response.
@@ -141,6 +145,25 @@ fn streaming_router() -> Router<crate::AppState> {
         .merge(share::router())
         .merge(events::router())
         .merge(backups::router())
+}
+
+/// Wrap a response body so shutdown cancellation ends the response promptly.
+/// Used on every streaming surface; finite JSON responses stay unwrapped.
+pub(crate) fn cancel_response_on_shutdown(
+    response: Response,
+    shutdown: CancellationToken,
+) -> Response {
+    let (parts, body) = response.into_parts();
+    let stream = body.into_data_stream();
+    let guarded =
+        futures::stream::unfold((stream, shutdown), |(mut stream, shutdown)| async move {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => None,
+                item = stream.next() => item.map(|item| (item, (stream, shutdown))),
+            }
+        });
+    Response::from_parts(parts, Body::from_stream(guarded))
 }
 
 /// A `Content-Disposition` value that is always safe for

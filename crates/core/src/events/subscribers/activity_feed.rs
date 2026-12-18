@@ -9,6 +9,8 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 /// Bounded decoupling channel: a stalled worker drops the newest entries rather
 /// than growing memory without bound during a huge scan.
@@ -19,12 +21,30 @@ struct ActivityFeedEntry {
     payload: Value,
 }
 
+async fn record_entry(
+    service: &ActivityFeedService,
+    inflight: &Arc<AtomicUsize>,
+    entry: ActivityFeedEntry,
+) {
+    if let Err(e) = service.record(&entry.event_name, &entry.payload).await {
+        tracing::warn!(
+            event = "activity_feed.record_failed",
+            event_name = %entry.event_name,
+            error = %e,
+            "activity feed record failed"
+        );
+    }
+    inflight.fetch_sub(1, Ordering::Relaxed);
+}
+
 /// Persists events into the activity feed via a background worker.
 ///
 /// Clones share one sender; the worker drains and exits when the last clone drops.
 pub struct ActivityFeedSubscriber {
     tx: Arc<tokio::sync::mpsc::Sender<ActivityFeedEntry>>,
     inflight: Arc<AtomicUsize>,
+    shutdown: CancellationToken,
+    worker: Arc<tokio::sync::Mutex<Option<JoinHandle<()>>>>,
 }
 
 impl ActivityFeedSubscriber {
@@ -34,24 +54,34 @@ impl ActivityFeedSubscriber {
             tokio::sync::mpsc::channel::<ActivityFeedEntry>(ACTIVITY_FEED_CHANNEL_CAP);
         let inflight = Arc::new(AtomicUsize::new(0));
         let inflight_worker = Arc::clone(&inflight);
+        let shutdown = CancellationToken::new();
+        let worker_shutdown = shutdown.clone();
 
-        tokio::spawn(async move {
-            while let Some(entry) = rx.recv().await {
-                if let Err(e) = service.record(&entry.event_name, &entry.payload).await {
-                    tracing::warn!(
-                        event = "activity_feed.record_failed",
-                        event_name = %entry.event_name,
-                        error = %e,
-                        "activity feed record failed"
-                    );
+        let handle = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    entry = rx.recv() => {
+                        let Some(entry) = entry else { break };
+                        record_entry(&service, &inflight_worker, entry).await;
+                    }
+                    _ = worker_shutdown.cancelled() => {
+                        // Producers are already stopped when shutdown is called;
+                        // drain anything queued before closing the worker.
+                        while let Ok(entry) = rx.try_recv() {
+                            record_entry(&service, &inflight_worker, entry).await;
+                        }
+                        break;
+                    }
                 }
-                inflight_worker.fetch_sub(1, Ordering::Relaxed);
             }
         });
 
         Self {
             tx: Arc::new(tx),
             inflight,
+            shutdown,
+            worker: Arc::new(tokio::sync::Mutex::new(Some(handle))),
         }
     }
 
@@ -65,6 +95,14 @@ impl ActivityFeedSubscriber {
             tokio::task::yield_now().await;
         }
     }
+
+    /// Stop accepting new work, drain the bounded queue, and join the worker.
+    pub async fn shutdown(&self) {
+        self.shutdown.cancel();
+        if let Some(handle) = self.worker.lock().await.take() {
+            let _ = handle.await;
+        }
+    }
 }
 
 impl Clone for ActivityFeedSubscriber {
@@ -72,6 +110,8 @@ impl Clone for ActivityFeedSubscriber {
         Self {
             tx: Arc::clone(&self.tx),
             inflight: Arc::clone(&self.inflight),
+            shutdown: self.shutdown.clone(),
+            worker: Arc::clone(&self.worker),
         }
     }
 }

@@ -1738,6 +1738,17 @@ export const esStrings: LocaleBundle = {
     languageSearch: "Buscar idiomas…",
     settings: {
       serverCard: "Servidor",
+      databaseCard: "Base de datos",
+      databaseMaxConnections: "Conexiones del pool de lectura principal",
+      databaseMaxConnectionsHint: "Máximo de conexiones de lectura simultáneas para la base de datos principal. Se aplica tras reiniciar.",
+      databaseEventsMaxConnections: "Conexiones del pool de eventos",
+      databaseEventsMaxConnectionsHint: "Máximo de conexiones para la base de datos separada de actividad. Se aplica tras reiniciar.",
+      databaseIdleTimeout: "Tiempo de inactividad de conexiones (segundos)",
+      databaseIdleTimeoutHint: "Cierra conexiones inactivas del pool tras esos segundos. Se aplica tras reiniciar.",
+      databaseAcquireTimeout: "Tiempo de espera de conexión (segundos)",
+      databaseAcquireTimeoutHint: "Falla la obtención de una conexión de lectura tras esos segundos. Se aplica tras reiniciar.",
+      databaseCommandTimeout: "Tiempo de espera de comandos de escritura (segundos)",
+      databaseCommandTimeoutHint: "Tiempo máximo de un comando de escritura antes de marcar y detener el writer como no saludable. Se aplica tras reiniciar.",
       defaultLanguage: "Idioma de interfaz predeterminado",
       defaultLanguageHint:
         "Se usa cuando el idioma del perfil y del dispositivo de un espectador no es compatible. Se aplica al recargar la página.",

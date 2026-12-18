@@ -3,8 +3,9 @@
 
 use super::model::{NewShareToken, ShareScope, ShareToken};
 use crate::models::error::ModelError;
+use crate::token::TokenHash;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
-use crate::{ItemId, LibraryId, UserId};
+use crate::{ItemId, LibraryId, ShareTokenId, UserId};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
@@ -15,11 +16,13 @@ pub async fn insert(
     write_actor: &WriteActorHandle,
     new: &NewShareToken,
 ) -> Result<ShareToken, ModelError> {
+    let token_hash = TokenHash::from_raw(&new.token);
     let (tx, rx) = oneshot::channel();
     write_actor
         .send_high(WriteCommand::GenericInsert {
             table: TableName::ShareTokens,
             columns: vec![
+                "id",
                 "token",
                 "scope_type",
                 "library_id",
@@ -29,7 +32,8 @@ pub async fn insert(
                 "expires_at",
             ],
             values: vec![
-                SqlValue::text(&new.token),
+                SqlValue::text(new.id.to_string()),
+                SqlValue::text(token_hash.as_str()),
                 SqlValue::text(new.scope.as_str()),
                 match &new.library_id {
                     Some(id) => SqlValue::text(id.to_string()),
@@ -55,7 +59,7 @@ pub async fn insert(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     Ok(ShareToken {
-        token: new.token.clone(),
+        id: new.id.clone(),
         scope: new.scope,
         library_id: new.library_id.clone(),
         item_id: new.item_id.clone(),
@@ -76,12 +80,30 @@ pub async fn find_by_token(
     pool: &SqlitePool,
     token: &str,
 ) -> Result<Option<ShareToken>, ModelError> {
+    let token_hash = TokenHash::from_raw(token);
     sqlx::query_as::<_, ShareTokenRow>(
-        "SELECT token, scope_type, library_id, item_id, created_by, created_at, \
+        "SELECT id, scope_type, library_id, item_id, created_by, created_at, \
                 expires_at, revoked_at \
          FROM share_tokens WHERE token = ?1",
     )
-    .bind(token)
+    .bind(token_hash.as_str())
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map(|opt| opt.map(|r| r.into()))
+}
+
+/// Find a share token row by its opaque management id.
+pub async fn find_by_id(
+    pool: &SqlitePool,
+    id: &ShareTokenId,
+) -> Result<Option<ShareToken>, ModelError> {
+    sqlx::query_as::<_, ShareTokenRow>(
+        "SELECT id, scope_type, library_id, item_id, created_by, created_at, \
+                expires_at, revoked_at \
+         FROM share_tokens WHERE id = ?1",
+    )
+    .bind(id.to_string())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -95,7 +117,7 @@ pub async fn list_by_creator(
     created_by: UserId,
 ) -> Result<Vec<ShareToken>, ModelError> {
     sqlx::query_as::<_, ShareTokenRow>(
-        "SELECT token, scope_type, library_id, item_id, created_by, created_at, \
+        "SELECT id, scope_type, library_id, item_id, created_by, created_at, \
                 expires_at, revoked_at \
          FROM share_tokens WHERE created_by = ?1 ORDER BY created_at DESC",
     )
@@ -112,15 +134,15 @@ pub async fn list_by_creator(
 pub async fn revoke(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
-    token: &str,
+    id: &ShareTokenId,
 ) -> Result<(), ModelError> {
     let now = crate::util::now_secs()?;
 
     // GenericUpdate only expresses `col = value` filters, so the original
     // `AND revoked_at IS NULL` guard becomes a read-back first: an already-revoked
     // token stays untouched (idempotent) and a missing token is a hard NotFound.
-    match find_by_token(pool, token).await? {
-        None => Err(ModelError::ShareTokenNotFound(token.to_owned())),
+    match find_by_id(pool, id).await? {
+        None => Err(ModelError::ShareTokenNotFound(id.to_string())),
         Some(existing) if existing.revoked_at.is_some() => Ok(()),
         Some(_) => {
             let (tx, rx) = oneshot::channel();
@@ -129,8 +151,8 @@ pub async fn revoke(
                     table: TableName::ShareTokens,
                     set_columns: vec!["revoked_at"],
                     set_values: vec![SqlValue::integer(now)],
-                    filter_columns: vec!["token"],
-                    filter_values: vec![SqlValue::text(token)],
+                    filter_columns: vec!["id"],
+                    filter_values: vec![SqlValue::text(id.to_string())],
                     reply: tx,
                 })
                 .await
@@ -149,17 +171,17 @@ pub async fn revoke(
 pub async fn delete(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
-    token: &str,
+    id: &ShareTokenId,
 ) -> Result<(), ModelError> {
-    match find_by_token(pool, token).await? {
-        None => Err(ModelError::ShareTokenNotFound(token.to_owned())),
+    match find_by_id(pool, id).await? {
+        None => Err(ModelError::ShareTokenNotFound(id.to_string())),
         Some(_) => {
             let (tx, rx) = oneshot::channel();
             write_actor
                 .send_high(WriteCommand::GenericDelete {
                     table: TableName::ShareTokens,
-                    filter_columns: vec!["token"],
-                    filter_values: vec![SqlValue::text(token)],
+                    filter_columns: vec!["id"],
+                    filter_values: vec![SqlValue::text(id.to_string())],
                     reply: tx,
                 })
                 .await
@@ -174,7 +196,7 @@ pub async fn delete(
 
 #[derive(Debug, sqlx::FromRow)]
 struct ShareTokenRow {
-    token: String,
+    id: ShareTokenId,
     scope_type: ShareScope,
     library_id: Option<LibraryId>,
     item_id: Option<ItemId>,
@@ -187,7 +209,7 @@ struct ShareTokenRow {
 impl From<ShareTokenRow> for ShareToken {
     fn from(r: ShareTokenRow) -> Self {
         ShareToken {
-            token: r.token,
+            id: r.id,
             scope: r.scope_type,
             library_id: r.library_id,
             item_id: r.item_id,

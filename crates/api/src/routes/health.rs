@@ -66,6 +66,16 @@ pub async fn health_live() -> Json<HealthResponse> {
 pub async fn health_ready(
     State(state): State<crate::AppState>,
 ) -> Result<Json<HealthResponse>, ApiError> {
+    if state.shutdown.is_cancelled() {
+        return Err(ApiError::ServiceUnavailable(
+            "server is shutting down".into(),
+        ));
+    }
+    if !state.write_health.is_healthy() {
+        return Err(ApiError::ServiceUnavailable(
+            "database writer is not ready".into(),
+        ));
+    }
     mariner_core::ping(&state.pool)
         .await
         .map_err(|e| ApiError::ServiceUnavailable(format!("database not ready: {e}")))?;
@@ -103,6 +113,50 @@ mod tests {
                 .unwrap();
             assert_eq!(res.status(), StatusCode::OK, "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn readiness_reports_unhealthy_writer() {
+        let (state, _token, db) = crate::test_helpers::authenticated_test_state().await;
+        let health = state.write_health.clone();
+        db.handle.shutdown();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while health.is_healthy() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("writer exit must flip liveness");
+        let app = super::router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn readiness_reports_shutdown_in_progress() {
+        let (state, _token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let state = state.with_shutdown_token(shutdown.clone());
+        shutdown.cancel();
+        let app = super::router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]

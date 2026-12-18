@@ -9402,7 +9402,7 @@
         }
       }
     },
-    "/api/v1/share-tokens/{token}": {
+    "/api/v1/share-tokens/{id}": {
       "delete": {
         "tags": [
           "share-tokens"
@@ -9411,9 +9411,9 @@
         "operationId": "revoke_share_token",
         "parameters": [
           {
-            "name": "token",
+            "name": "id",
             "in": "path",
-            "description": "The share token to revoke",
+            "description": "The opaque share token id to revoke",
             "required": true,
             "schema": {
               "type": "string"
@@ -9436,19 +9436,19 @@
         }
       }
     },
-    "/api/v1/share-tokens/{token}/purge": {
+    "/api/v1/share-tokens/{id}/purge": {
       "delete": {
         "tags": [
           "share-tokens"
         ],
         "summary": "Hard-delete a share token — removes the row entirely, so the admin's\noversight view forgets the link ever existed. Admin only.",
-        "description": "Revocation (the plain `DELETE /share-tokens/{token}`) keeps the row with\n`revoked_at` set; purge is for when the link should be forgotten, not just\nkilled. 401 when the token never existed.",
+        "description": "Revocation (the plain `DELETE /share-tokens/{id}`) keeps the row with\n`revoked_at` set; purge is for when the link should be forgotten, not just\nkilled. 401 when the token never existed.",
         "operationId": "purge_share_token",
         "parameters": [
           {
-            "name": "token",
+            "name": "id",
             "in": "path",
-            "description": "The share token to delete",
+            "description": "The opaque share token id to delete",
             "required": true,
             "schema": {
               "type": "string"
@@ -18072,9 +18072,9 @@
       },
       "ShareTokenResponse": {
         "type": "object",
-        "description": "A guest share token as exposed to admins.\n\nThe full token value is included so the admin can build the share link.\n`expires_at` is `null` for never-expiring tokens; `revoked_at` is `null`\nwhile the token is active. Revocation is independent of expiry — a\nrevoked token is dead immediately, even if `expires_at` is still in the\nfuture.",
+        "description": "A guest share token as exposed to admins.\n\nThe raw token value is returned **only once**, in the create response, so\nthe admin can build the share link. List responses never contain it; they\nexpose the opaque `id` for revoke/purge. `expires_at` is `null` for\nnever-expiring tokens; `revoked_at` is `null` while the token is active.",
         "required": [
-          "token",
+          "id",
           "scope_type",
           "created_by",
           "created_at"
@@ -18095,6 +18095,10 @@
             ],
             "format": "int64",
             "description": "Token expiry (Unix seconds); null = never expires."
+          },
+          "id": {
+            "type": "string",
+            "description": "Opaque management id — the key for revoke/purge."
           },
           "item_id": {
             "type": [
@@ -18123,8 +18127,11 @@
             "description": "`\"library\"`, `\"item\"`, or `\"server\"` — what the token grants access to."
           },
           "token": {
-            "type": "string",
-            "description": "The token value — embed it in the share link sent to the guest."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The raw token value — present only in the create response."
           }
         }
       },

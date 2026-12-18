@@ -35,6 +35,9 @@ use mariner_types::providers::{
 };
 use sqlx::ConnectOptions;
 use sqlx::SqliteConnection;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -67,6 +70,9 @@ pub enum WriteError {
 
     #[error("write actor is not running")]
     NotRunning,
+
+    #[error("write actor command timed out")]
+    TimedOut,
 
     #[error("invalid write command: {0}")]
     InvalidCommand(String),
@@ -102,6 +108,33 @@ pub enum WritePriority {
     Low,
 }
 
+/// Passive liveness state shared by the writer task and readiness probes.
+#[derive(Clone, Debug)]
+pub struct WriteHealth {
+    healthy: Arc<AtomicBool>,
+}
+
+impl WriteHealth {
+    /// A health handle that starts healthy (used by the actor and test states
+    /// that have no writer configured).
+    pub fn initial() -> Self {
+        Self {
+            healthy: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    pub fn is_healthy(&self) -> bool {
+        self.healthy.load(Ordering::Acquire)
+    }
+
+    fn mark_unhealthy(&self) {
+        self.healthy.store(false, Ordering::Release);
+    }
+}
+
+/// Default per-command bound; overridden by `[database] command_timeout_seconds`.
+pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// A handle to the WriteActor — used by callers to send write commands.
 ///
 /// Both lanes are bounded and producers await the send, so a scan burst applies
@@ -111,6 +144,7 @@ pub struct WriteActorHandle {
     high_prio: mpsc::Sender<WriteCommand>,
     low_prio: mpsc::Sender<WriteCommand>,
     shutdown: CancellationToken,
+    health: WriteHealth,
 }
 
 const HIGH_PRIORITY_CAPACITY: usize = 1_024;
@@ -137,6 +171,11 @@ impl WriteActorHandle {
     /// fail with [`WriteError::NotRunning`].
     pub fn shutdown(&self) {
         self.shutdown.cancel();
+    }
+
+    /// Passive liveness state for readiness probes.
+    pub fn health(&self) -> WriteHealth {
+        self.health.clone()
     }
 
     /// Send a GenericInsert and await the result. Returns the number of rows affected.
@@ -648,6 +687,13 @@ pub enum WriteCommand {
     TestPanic {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+
+    /// Test-only: sleeps inside a command to exercise the per-command timeout.
+    #[cfg(any(test, feature = "test-utils"))]
+    TestSlow {
+        duration_ms: u64,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
 }
 
 /// Named tables recognised by the WriteActor's generic commands.
@@ -872,6 +918,8 @@ pub struct WriteActor {
     high_prio: mpsc::Receiver<WriteCommand>,
     low_prio: mpsc::Receiver<WriteCommand>,
     shutdown: CancellationToken,
+    health: WriteHealth,
+    command_timeout: Duration,
     conn: SqliteConnection,
 }
 
@@ -893,6 +941,13 @@ fn intentional_test_panic() -> ! {
 
 impl WriteActor {
     pub async fn new(db_path: &std::path::Path) -> Result<(Self, WriteActorHandle), WriteError> {
+        Self::new_with_timeout(db_path, DEFAULT_COMMAND_TIMEOUT).await
+    }
+
+    pub async fn new_with_timeout(
+        db_path: &std::path::Path,
+        command_timeout: Duration,
+    ) -> Result<(Self, WriteActorHandle), WriteError> {
         let mut conn = crate::db::sqlite_connect_options(db_path, false)
             .connect()
             .await?;
@@ -901,25 +956,36 @@ impl WriteActor {
         let (high_tx, high_rx) = mpsc::channel(HIGH_PRIORITY_CAPACITY);
         let (low_tx, low_rx) = mpsc::channel(LOW_PRIORITY_CAPACITY);
         let shutdown = CancellationToken::new();
+        let health = WriteHealth::initial();
 
         let handle = WriteActorHandle {
             high_prio: high_tx,
             low_prio: low_tx,
             shutdown: shutdown.clone(),
+            health: health.clone(),
         };
 
         let actor = Self {
             high_prio: high_rx,
             low_prio: low_rx,
             shutdown,
+            health,
+            command_timeout,
             conn,
         };
 
         Ok((actor, handle))
     }
     pub fn spawn(mut self) -> tokio::task::JoinHandle<()> {
+        let health = self.health.clone();
         tokio::spawn(async move {
-            self.run().await;
+            let outcome = std::panic::AssertUnwindSafe(self.run())
+                .catch_unwind()
+                .await;
+            health.mark_unhealthy();
+            if outcome.is_err() {
+                tracing::error!("write actor panicked — stopping");
+            }
             tracing::info!("write actor stopped");
         })
     }
@@ -946,6 +1012,7 @@ impl WriteActor {
                 break;
             }
         }
+        self.health.mark_unhealthy();
     }
     /// Drain all immediately-available commands into the batch (cap 64).
     fn drain_channel(batch: &mut Vec<WriteCommand>, rx: &mut mpsc::Receiver<WriteCommand>) {
@@ -961,13 +1028,19 @@ impl WriteActor {
     /// (its caller gets the error) and the rest of the batch commits; only a
     /// SAVEPOINT/COMMIT failure (connection loss) is treated as fatal.
     async fn execute_batch(&mut self, batch: Vec<WriteCommand>) -> bool {
+        enum BatchFailure {
+            Connection(WriteError),
+            TimedOut,
+        }
+
+        let command_timeout = self.command_timeout;
         let result = {
             let batch_ref = &batch;
             std::panic::AssertUnwindSafe(async {
                 sqlx::query("BEGIN IMMEDIATE")
                     .execute(&mut self.conn)
                     .await
-                    .map_err(WriteError::Connection)?;
+                    .map_err(|e| BatchFailure::Connection(WriteError::Connection(e)))?;
 
                 let mut outcomes: Vec<Result<CommandOutcome, WriteError>> =
                     Vec::with_capacity(batch_ref.len());
@@ -979,11 +1052,19 @@ impl WriteActor {
                         .build()
                         .execute(&mut self.conn)
                         .await
-                        .map_err(WriteError::Connection)?;
+                        .map_err(|e| BatchFailure::Connection(WriteError::Connection(e)))?;
 
-                    let r = std::panic::AssertUnwindSafe(self.execute_one(cmd))
-                        .catch_unwind()
-                        .await;
+                    let command_future =
+                        std::panic::AssertUnwindSafe(self.execute_one(cmd)).catch_unwind();
+                    let r = match tokio::time::timeout(command_timeout, command_future).await {
+                        Ok(r) => r,
+                        Err(_elapsed) => {
+                            // SQLite cannot cancel an in-flight step safely; dropping
+                            // the timed-out future and stopping the actor avoids
+                            // reusing a connection whose transaction state is unknown.
+                            return Err(BatchFailure::TimedOut);
+                        }
+                    };
 
                     match r {
                         Ok(Ok(outcome)) => {
@@ -991,7 +1072,7 @@ impl WriteActor {
                                 .build()
                                 .execute(&mut self.conn)
                                 .await
-                                .map_err(WriteError::Connection)?;
+                                .map_err(|e| BatchFailure::Connection(WriteError::Connection(e)))?;
                             outcomes.push(Ok(outcome));
                         }
                         Ok(Err(e)) => {
@@ -999,7 +1080,7 @@ impl WriteActor {
                                 .build()
                                 .execute(&mut self.conn)
                                 .await
-                                .map_err(WriteError::Connection)?;
+                                .map_err(|e| BatchFailure::Connection(WriteError::Connection(e)))?;
                             outcomes.push(Err(e));
                         }
                         Err(_panic) => {
@@ -1007,7 +1088,7 @@ impl WriteActor {
                                 .build()
                                 .execute(&mut self.conn)
                                 .await
-                                .map_err(WriteError::Connection)?;
+                                .map_err(|e| BatchFailure::Connection(WriteError::Connection(e)))?;
                             outcomes.push(Err(WriteError::ActorPanicked));
                         }
                     }
@@ -1016,9 +1097,9 @@ impl WriteActor {
                 sqlx::query("COMMIT")
                     .execute(&mut self.conn)
                     .await
-                    .map_err(WriteError::Connection)?;
+                    .map_err(|e| BatchFailure::Connection(WriteError::Connection(e)))?;
 
-                Ok::<_, WriteError>(outcomes)
+                Ok::<_, BatchFailure>(outcomes)
             })
             .catch_unwind()
             .await
@@ -1038,7 +1119,16 @@ impl WriteActor {
                 }
                 true
             }
-            Ok(Err(e)) => {
+            Ok(Err(BatchFailure::TimedOut)) => {
+                // Do not issue ROLLBACK: the SQLite worker may still be stuck in
+                // the timed-out statement, so awaiting cleanup would hang shutdown.
+                for cmd in batch {
+                    Self::reply_err(cmd, WriteError::TimedOut);
+                }
+                self.health.mark_unhealthy();
+                false
+            }
+            Ok(Err(BatchFailure::Connection(e))) => {
                 // BEGIN/SAVEPOINT/COMMIT failed: the connection is unrecoverable,
                 // so roll back and stop the actor.
                 let _ = sqlx::query("ROLLBACK").execute(&mut self.conn).await;
@@ -1049,6 +1139,7 @@ impl WriteActor {
                         WriteError::Repository(ModelError::DatabaseError(msg.clone())),
                     );
                 }
+                self.health.mark_unhealthy();
                 false
             }
             Err(_panic) => {
@@ -1433,6 +1524,11 @@ impl WriteActor {
                 .map(CommandOutcome::Rows),
             #[cfg(any(test, feature = "test-utils"))]
             WriteCommand::TestPanic { .. } => intentional_test_panic(),
+            #[cfg(any(test, feature = "test-utils"))]
+            WriteCommand::TestSlow { duration_ms, .. } => {
+                tokio::time::sleep(Duration::from_millis(*duration_ms)).await;
+                Ok(CommandOutcome::Rows(0))
+            }
         }
     }
 
@@ -1570,6 +1666,8 @@ impl WriteActor {
             | WriteCommand::UpsertMarkerAnalysis { reply, .. } => ReplyChannel::Rows(reply),
             #[cfg(any(test, feature = "test-utils"))]
             WriteCommand::TestPanic { reply, .. } => ReplyChannel::Rows(reply),
+            #[cfg(any(test, feature = "test-utils"))]
+            WriteCommand::TestSlow { reply, .. } => ReplyChannel::Rows(reply),
         }
     }
 }

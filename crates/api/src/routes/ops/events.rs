@@ -61,17 +61,25 @@ pub async fn events(
             ))
         })?;
 
+    let shutdown = state.shutdown.clone();
     let stream = futures::stream::unfold(
         SubscriberStream {
             rx: Some(state.event_broadcast.subscribe()),
             viewer_id,
             is_admin,
+            shutdown,
             _permit: permit,
         },
         |mut subscriber| async move {
             loop {
                 let received = match subscriber.rx.as_mut() {
-                    Some(rx) => rx.recv().await,
+                    Some(rx) => {
+                        tokio::select! {
+                            biased;
+                            _ = subscriber.shutdown.cancelled() => return None,
+                            received = rx.recv() => received,
+                        }
+                    }
                     // The stream already ended (lag error emitted); stop here.
                     None => return None,
                 };
@@ -113,6 +121,7 @@ struct SubscriberStream {
     rx: Option<tokio::sync::broadcast::Receiver<EventEnvelope>>,
     viewer_id: mariner_core::UserId,
     is_admin: bool,
+    shutdown: tokio_util::sync::CancellationToken,
     /// Not read — held purely for its `Drop` (releases the global and
     /// per-account subscriber slots).
     _permit: crate::SsePermit,

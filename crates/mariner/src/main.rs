@@ -172,6 +172,53 @@ async fn run() {
         &config.database.backups_dir,
     );
 
+    // Bootstrap pool: migrations must run before persisted admin overrides can
+    // be read, but pool sizes/timeouts are themselves overridable, so open a
+    // temporary pool, load overrides, close it, then build the final pools from
+    // the resolved config.
+    let bootstrap_pool_config = mariner_core::boot::PoolConfig {
+        max_connections: config.database.max_connections,
+        min_connections: 1,
+        idle_timeout: Duration::from_secs(config.database.idle_timeout_seconds),
+        acquire_timeout: Duration::from_secs(config.database.acquire_timeout_seconds),
+        ..mariner_core::boot::PoolConfig::default()
+    };
+    let bootstrap_pool =
+        mariner_core::boot::init_pool_with(&config.database.path, &bootstrap_pool_config)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::error!("database error: {e}");
+                std::process::exit(1);
+            });
+
+    // DB overrides win over file/env and must be applied before any pool,
+    // writer, or service is constructed so restart-required settings take
+    // effect at boot.
+    let config_store = {
+        use mariner_core::boot::app_setting;
+        use mariner_core::config_store::ConfigStore;
+        let base = config.clone();
+        let overrides = app_setting::find_all(&bootstrap_pool)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::error!("app_settings read failed: {e}");
+                std::process::exit(1);
+            });
+        if let Err(e) = config.apply_db_overrides(&overrides) {
+            tracing::error!("app_settings apply failed: {e}");
+            std::process::exit(1);
+        }
+        let defaults = mariner_core::config::Config::default();
+        let overrides_map = overrides.into_iter().map(|s| (s.key.clone(), s)).collect();
+        std::sync::Arc::new(ConfigStore::new(
+            config.clone(),
+            base,
+            defaults,
+            overrides_map,
+        ))
+    };
+    bootstrap_pool.close().await;
+
     let pool_config = mariner_core::boot::PoolConfig {
         max_connections: config.database.max_connections,
         min_connections: 1,
@@ -214,38 +261,19 @@ async fn run() {
         tracing::warn!(error = %e, "events WAL startup checkpoint failed");
     }
 
-    let (write_actor, write_actor_handle) = WriteActor::new(&config.database.path)
-        .await
-        .unwrap_or_else(|e| {
-            tracing::error!("write actor creation failed: {e}");
-            std::process::exit(1);
-        });
+    let command_timeout = Duration::from_secs(config.database.command_timeout_seconds.max(1));
+    let (write_actor, write_actor_handle) =
+        WriteActor::new_with_timeout(&config.database.path, command_timeout)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::error!("write actor creation failed: {e}");
+                std::process::exit(1);
+            });
     let write_actor_task = write_actor.spawn();
-    tracing::info!("write actor started");
-
-    // DB overrides win over file/env and must be applied before any service is
-    // constructed so restart-required settings take effect at boot.
-    let config_store = {
-        use mariner_core::boot::app_setting;
-        use mariner_core::config_store::ConfigStore;
-        let base = config.clone();
-        let overrides = app_setting::find_all(&pool).await.unwrap_or_else(|e| {
-            tracing::error!("app_settings read failed: {e}");
-            std::process::exit(1);
-        });
-        if let Err(e) = config.apply_db_overrides(&overrides) {
-            tracing::error!("app_settings apply failed: {e}");
-            std::process::exit(1);
-        }
-        let defaults = mariner_core::config::Config::default();
-        let overrides_map = overrides.into_iter().map(|s| (s.key.clone(), s)).collect();
-        std::sync::Arc::new(ConfigStore::new(
-            config.clone(),
-            base,
-            defaults,
-            overrides_map,
-        ))
-    };
+    tracing::info!(
+        command_timeout_seconds = command_timeout.as_secs(),
+        "write actor started"
+    );
 
     // Hot log-level reload: re-apply the filter whenever `log_level` is set.
     {
@@ -292,7 +320,8 @@ async fn run() {
     events.subscribe(LoggingSubscriber);
     events.subscribe(SseSubscriber::new(event_tx.clone()));
     events.subscribe(WebhookSubscriber::new(webhook_service.clone()));
-    events.subscribe(ActivityFeedSubscriber::new(activity_feed_service.clone()));
+    let activity_feed_subscriber = ActivityFeedSubscriber::new(activity_feed_service.clone());
+    events.subscribe(activity_feed_subscriber.clone());
 
     let credential_validator: Arc<dyn mariner_core::services::ProviderCredentialValidator> =
         Arc::new(mariner_core::services::LiveProviderCredentialValidator::new());
@@ -579,12 +608,15 @@ async fn run() {
     )
     .await;
 
+    let request_shutdown = tokio_util::sync::CancellationToken::new();
+    let mut background_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let mut state = AppState::new(
         pool.clone(),
         Some(config.auth.session_expiry_hours as i64 * 3600),
     )
     .with_config_management(config_store.clone(), settings_service)
-    .with_hardware_if(direct_transcode_mech, encode_device);
+    .with_hardware_if(direct_transcode_mech, encode_device)
+    .with_shutdown_token(request_shutdown.clone());
     // A direct transcode's child must stop even when its HTTP response is no
     // longer being polled during the drain.
     state.transcode_service = state
@@ -812,11 +844,19 @@ async fn run() {
             .with_provider_max_age_days(config.metadata_refresh.provider_max_age_days())
             .with_write_actor(write_actor_handle.clone());
             // Background: never block readiness on a large cache sweep.
-            tokio::spawn(async move {
-                let now = mariner_core::util::now_secs().unwrap_or(0);
-                let report = maintenance.run(now).await;
-                tracing::info!(?report, "image cache maintenance: startup pass");
-            });
+            let shutdown = request_shutdown.clone();
+            background_tasks.push(tokio::spawn(async move {
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => (),
+                    report = async {
+                        let now = mariner_core::util::now_secs().unwrap_or(0);
+                        maintenance.run(now).await
+                    } => {
+                        tracing::info!(?report, "image cache maintenance: startup pass");
+                    }
+                }
+            }));
         }
     }
 
@@ -880,14 +920,18 @@ async fn run() {
     // flood the blocking pool; a healthy registry is a no-op.
     {
         let mount_health = mount_health.clone();
-        tokio::spawn(async move {
+        let shutdown = request_shutdown.clone();
+        background_tasks.push(tokio::spawn(async move {
             let mut ticker = tokio::time::interval(std::time::Duration::from_secs(15));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
-                ticker.tick().await;
-                mount_health.probe_due();
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => break,
+                    _ = ticker.tick() => mount_health.probe_due(),
+                }
             }
-        });
+        }));
     }
 
     // Schedule CRUD plus the scheduler engine that ticks it and every maintenance
@@ -1042,7 +1086,8 @@ async fn run() {
             tracing::warn!(error = %e, "scheduled-task seeding failed");
         }
         let ticker = scheduler.clone();
-        tokio::spawn(async move {
+        let shutdown = request_shutdown.clone();
+        background_tasks.push(tokio::spawn(async move {
             loop {
                 let now = mariner_core::util::now_secs().unwrap_or(0);
                 match ticker.tick(now).await {
@@ -1050,9 +1095,13 @@ async fn run() {
                     Ok(n) => tracing::debug!("scheduled tasks fired: {n}"),
                     Err(e) => tracing::warn!("scheduled-task tick error: {e}"),
                 }
-                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => break,
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+                }
             }
-        });
+        }));
         state = state.with_scheduler_service(scheduler);
     }
 
@@ -1065,30 +1114,42 @@ async fn run() {
         use mariner_core::services::party::{PARTY_HEARTBEAT_INTERVAL, PARTY_SWEEP_INTERVAL};
         let heartbeat = state.party_service.clone();
         let heartbeat_playback = state.playback_service.clone();
-        tokio::spawn(async move {
+        let shutdown = request_shutdown.clone();
+        background_tasks.push(tokio::spawn(async move {
             let mut ticker = tokio::time::interval(PARTY_HEARTBEAT_INTERVAL);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
-                ticker.tick().await;
-                heartbeat
-                    .heartbeat_tick(std::time::Instant::now(), &heartbeat_playback)
-                    .await;
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => break,
+                    _ = ticker.tick() => {
+                        heartbeat
+                            .heartbeat_tick(std::time::Instant::now(), &heartbeat_playback)
+                            .await;
+                    }
+                }
             }
-        });
+        }));
         let sweeper = state.party_service.clone();
         let stream = state.stream_service.clone();
         let playback = state.playback_service.clone();
         let events = state.events.clone();
-        tokio::spawn(async move {
+        let shutdown = request_shutdown.clone();
+        background_tasks.push(tokio::spawn(async move {
             let mut ticker = tokio::time::interval(PARTY_SWEEP_INTERVAL);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
-                ticker.tick().await;
-                sweeper
-                    .sweep_tick(std::time::Instant::now(), &stream, &playback, &events)
-                    .await;
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => break,
+                    _ = ticker.tick() => {
+                        sweeper
+                            .sweep_tick(std::time::Instant::now(), &stream, &playback, &events)
+                            .await;
+                    }
+                }
             }
-        });
+        }));
     }
 
     {
@@ -1159,6 +1220,7 @@ async fn run() {
     // Captured before `state` moves into the router; shutdown drains the queue.
     let queue_for_shutdown = state.queue_service.clone();
     let pool_for_shutdown = pool.clone();
+    let events_pool_for_shutdown = events_pool.clone();
     let router = create_router(state, config.server.trusted_proxies.clone());
 
     // Direct TLS is not implemented; fail loud rather than serve plaintext to an
@@ -1188,48 +1250,33 @@ async fn run() {
             std::process::exit(1);
         }
     };
-    let serve_result = axum::serve(
-        listener,
-        // The auth rate limiter keys on the client IP; without ConnectInfo the
-        // forwarded-headers layer sees no peer and everyone shares one bucket.
-        router.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(async move {
-        shutdown_signal().await;
-        tracing::info!("shutdown signal received — draining the job queue");
-        // A second signal skips the bounded teardown and exits now: an escape
-        // hatch when Docker's stop grace is about to become SIGKILL.
-        tokio::spawn(async {
+    let signal_shutdown = request_shutdown.clone();
+    let serve_result =
+        mariner::lifecycle::serve_until_signal(listener, router, signal_shutdown, async move {
             shutdown_signal().await;
-            tracing::warn!("second shutdown signal — exiting immediately");
-            std::process::exit(1);
-        });
-        // Order matters: stop the queue, cancel media children with a bounded
-        // grace, then drain the writer and checkpoint. Children never write the DB,
-        // but stopping them first keeps new write work off the draining actor.
-        queue_for_shutdown.shutdown().await;
-        let report = media_shutdown
-            .shutdown(mariner_core::shutdown::DEFAULT_SHUTDOWN_GRACE)
-            .await;
-        tracing::info!(
-            finished = report.finished,
-            aborted = report.aborted,
-            abandoned = report.abandoned,
-            "media children stopped"
-        );
-        // Stop accepting writes, let the actor drain its batch, then checkpoint;
-        // a hung write must not block shutdown forever.
-        write_actor_handle.shutdown();
-        if tokio::time::timeout(std::time::Duration::from_secs(10), write_actor_task)
-            .await
-            .is_err()
-        {
-            tracing::warn!("write actor did not drain within 10s; proceeding");
-        }
-        if let Err(e) = mariner_core::boot::checkpoint_wal(&pool_for_shutdown).await {
-            tracing::warn!(error = %e, "shutdown WAL checkpoint failed");
-        }
-    })
+            tracing::info!("shutdown signal received — stopping accepts and draining HTTP");
+            // A second signal skips the graceful drain and exits now: an escape
+            // hatch when Docker's stop grace is about to become SIGKILL.
+            tokio::spawn(async {
+                shutdown_signal().await;
+                tracing::warn!("second shutdown signal — exiting immediately");
+                std::process::exit(1);
+            });
+        })
+        .await;
+
+    // HTTP is drained. Now stop write-producing background work, drain the
+    // activity-feed worker, stop the writer completely, then checkpoint both WALs.
+    mariner::lifecycle::graceful_teardown(
+        &queue_for_shutdown,
+        &media_shutdown,
+        background_tasks,
+        &activity_feed_subscriber,
+        &write_actor_handle,
+        write_actor_task,
+        &pool_for_shutdown,
+        &events_pool_for_shutdown,
+    )
     .await;
 
     // Flush queued telemetry spans before exit; dropping the provider shuts the

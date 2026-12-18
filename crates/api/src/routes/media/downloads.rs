@@ -199,6 +199,7 @@ async fn download_options(
     )
 )]
 async fn serve_original(
+    State(app): State<crate::AppState>,
     State(service): State<DownloadService>,
     auth: AuthUser,
     Path(id): Path<String>,
@@ -219,6 +220,7 @@ async fn serve_original(
         &headers,
     )
     .await
+    .map(|response| crate::routes::cancel_response_on_shutdown(response, app.shutdown.clone()))
 }
 
 /// Serve a ready prepared copy.
@@ -235,6 +237,7 @@ async fn serve_original(
     )
 )]
 async fn serve_download(
+    State(app): State<crate::AppState>,
     State(service): State<DownloadService>,
     auth: AuthUser,
     Path(id): Path<String>,
@@ -256,6 +259,7 @@ async fn serve_download(
         &headers,
     )
     .await
+    .map(|response| crate::routes::cancel_response_on_shutdown(response, app.shutdown.clone()))
 }
 
 /// The caller's downloads, newest first, with live preparation state.

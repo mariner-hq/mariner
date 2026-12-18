@@ -349,6 +349,7 @@ pub(crate) async fn guest_stream(
         false,
     )
     .await
+    .map(|response| crate::routes::cancel_response_on_shutdown(response, state.shutdown.clone()))
 }
 
 /// Cached technical info through a share token. Guests never trigger a probe, so
@@ -584,7 +585,11 @@ pub(crate) async fn guest_serve_hls_file(
         return Err(hls_file_not_found());
     }
     let requester_key = mariner_core::services::guest_reader_key(&token);
-    serve_hls_session_file(&state.hls_service, &session_id, &file_path, &requester_key).await
+    serve_hls_session_file(&state.hls_service, &session_id, &file_path, &requester_key)
+        .await
+        .map(|response| {
+            crate::routes::cancel_response_on_shutdown(response, state.shutdown.clone())
+        })
 }
 
 /// Get a show with its seasons through a share token. The show must belong to

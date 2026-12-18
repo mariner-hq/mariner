@@ -1,4 +1,42 @@
 use super::*;
+use std::ops::Deref;
+
+/// A seeded session plus the raw bearer token that was hashed into the row.
+/// Deref keeps `.id`/`.user_id` access identical to `Session`.
+pub struct SeededSession {
+    pub session: Session,
+    pub token: String,
+}
+impl Deref for SeededSession {
+    type Target = Session;
+    fn deref(&self) -> &Self::Target {
+        &self.session
+    }
+}
+
+/// A seeded device plus the raw token that was hashed into the row.
+pub struct SeededDevice {
+    pub token: String,
+    pub device: crate::models::Device,
+}
+impl Deref for SeededDevice {
+    type Target = crate::models::Device;
+    fn deref(&self) -> &Self::Target {
+        &self.device
+    }
+}
+
+/// A seeded share token plus the one-time raw token.
+pub struct SeededShareToken {
+    pub token: String,
+    pub share: ShareToken,
+}
+impl Deref for SeededShareToken {
+    type Target = ShareToken;
+    fn deref(&self) -> &Self::Target {
+        &self.share
+    }
+}
 
 /// `display_name` defaults to `username`. `password_hash` is a hardcoded PHC hash
 /// for the string "password" — only meaningful for Argon2id verification tests;
@@ -29,35 +67,37 @@ pub async fn seed_user(
 pub async fn seed_session(
     handle: &crate::write_actor::WriteActorHandle,
     user_id: &UserId,
-) -> Session {
+) -> SeededSession {
     let now = now_secs();
     let token = uuid::Uuid::new_v4().to_string();
-    session::insert(
+    let session = session::insert(
         handle,
         &NewSession {
             id: crate::SessionId::new(),
-            token,
+            token: token.clone(),
             user_id: user_id.clone(),
             created_at: now,
             expires_at: now + 86_400,
         },
     )
     .await
-    .expect("seed_session: insert must succeed")
+    .expect("seed_session: insert must succeed");
+    SeededSession { session, token }
 }
 
 /// Seed a client device for a user (fresh token + a neutral label).
 pub async fn seed_device(
     handle: &crate::write_actor::WriteActorHandle,
     user_id: &UserId,
-) -> crate::models::Device {
+) -> SeededDevice {
     let now = now_secs();
-    crate::models::device::insert(
+    let token = uuid::Uuid::new_v4().to_string();
+    let device = crate::models::device::insert(
         handle,
         &crate::models::NewDevice {
             id: crate::DeviceId::new(),
             user_id: user_id.clone(),
-            token: uuid::Uuid::new_v4().to_string(),
+            token: token.clone(),
             kind: "web".to_owned(),
             label: Some("Test device".to_owned()),
             platform: Some("Test".to_owned()),
@@ -68,7 +108,8 @@ pub async fn seed_device(
         },
     )
     .await
-    .expect("seed_device: insert must succeed")
+    .expect("seed_device: insert must succeed");
+    SeededDevice { token, device }
 }
 
 /// A fresh token; `expires_at` and `revoked_at` default to `None`.
@@ -76,12 +117,13 @@ pub async fn seed_share_token_library(
     handle: &crate::write_actor::WriteActorHandle,
     library_id: &LibraryId,
     created_by: &UserId,
-) -> ShareToken {
+) -> SeededShareToken {
     let token = uuid::Uuid::new_v4().to_string();
-    share_token::insert(
+    let share = share_token::insert(
         handle,
         &NewShareToken {
-            token,
+            id: ShareTokenId::new(),
+            token: token.clone(),
             scope: ShareScope::Library,
             library_id: Some(library_id.clone()),
             item_id: None,
@@ -91,7 +133,8 @@ pub async fn seed_share_token_library(
         },
     )
     .await
-    .expect("seed_share_token_library: insert must succeed")
+    .expect("seed_share_token_library: insert must succeed");
+    SeededShareToken { token, share }
 }
 
 /// A fresh token; `expires_at` and `revoked_at` default to `None`.
@@ -99,12 +142,13 @@ pub async fn seed_share_token_item(
     handle: &crate::write_actor::WriteActorHandle,
     item_id: &ItemId,
     created_by: &UserId,
-) -> ShareToken {
+) -> SeededShareToken {
     let token = uuid::Uuid::new_v4().to_string();
-    share_token::insert(
+    let share = share_token::insert(
         handle,
         &NewShareToken {
-            token,
+            id: ShareTokenId::new(),
+            token: token.clone(),
             scope: ShareScope::Item,
             library_id: None,
             item_id: Some(item_id.clone()),
@@ -114,19 +158,21 @@ pub async fn seed_share_token_item(
         },
     )
     .await
-    .expect("seed_share_token_item: insert must succeed")
+    .expect("seed_share_token_item: insert must succeed");
+    SeededShareToken { token, share }
 }
 
 /// Server scope grants every library.
 pub async fn seed_share_token_server(
     handle: &crate::write_actor::WriteActorHandle,
     created_by: &UserId,
-) -> ShareToken {
+) -> SeededShareToken {
     let token = uuid::Uuid::new_v4().to_string();
-    share_token::insert(
+    let share = share_token::insert(
         handle,
         &NewShareToken {
-            token,
+            id: ShareTokenId::new(),
+            token: token.clone(),
             scope: ShareScope::Server,
             library_id: None,
             item_id: None,
@@ -136,5 +182,6 @@ pub async fn seed_share_token_server(
         },
     )
     .await
-    .expect("seed_share_token_server: insert must succeed")
+    .expect("seed_share_token_server: insert must succeed");
+    SeededShareToken { token, share }
 }

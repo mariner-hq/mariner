@@ -40,7 +40,7 @@ type ShareTokenResponse = components["schemas"]["ShareTokenResponse"];
 
 function makeToken(overrides: Partial<ShareTokenResponse>): ShareTokenResponse {
   return {
-    token: "tok-1",
+    id: "id-1",
     scope_type: "library",
     created_by: "u-1",
     created_at: 1,
@@ -77,15 +77,15 @@ describe("AdminSharesPage", () => {
     const now = Math.floor(Date.now() / 1000);
     listGetMock.mockResolvedValue(
       apiOk([
-        makeToken({ token: "tok-1", scope_type: "library", library_id: "lib-1" }),
+        makeToken({ id: "id-1", scope_type: "library", library_id: "lib-1" }),
         makeToken({
-          token: "tok-2",
+          id: "id-2",
           scope_type: "item",
           library_id: null,
           item_id: "item-1",
           expires_at: now - 60,
         }),
-        makeToken({ token: "tok-3", scope_type: "library", revoked_at: 5 }),
+        makeToken({ id: "id-3", scope_type: "library", revoked_at: 5 }),
       ]),
     );
     librariesListMock.mockResolvedValue(apiOk([makeLibrary({ id: "lib-1", name: "Movies" })]));
@@ -117,7 +117,7 @@ describe("AdminSharesPage", () => {
   it("creates a library-scoped token with an expiry and shows the created link", async () => {
     listGetMock.mockResolvedValue(apiOk([]));
     librariesListMock.mockResolvedValue(apiOk([makeLibrary({ id: "lib-1", name: "Movies" })]));
-    createMock.mockResolvedValue(apiOk(makeToken({ token: "tok-new" })));
+    createMock.mockResolvedValue(apiOk(makeToken({ id: "id-new", token: "tok-new" })));
 
     renderShares();
 
@@ -143,7 +143,7 @@ describe("AdminSharesPage", () => {
   it("copies the created link to the clipboard", async () => {
     listGetMock.mockResolvedValue(apiOk([]));
     librariesListMock.mockResolvedValue(apiOk([makeLibrary({ id: "lib-1", name: "Movies" })]));
-    createMock.mockResolvedValue(apiOk(makeToken({ token: "tok-new" })));
+    createMock.mockResolvedValue(apiOk(makeToken({ id: "id-new", token: "tok-new" })));
     const writeTextMock = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText: writeTextMock }, configurable: true });
 
@@ -169,7 +169,7 @@ describe("AdminSharesPage", () => {
       apiOk({ items: [makeMovieEntry({ id: "item-1", title: "Example Title" })], total: 1, offset: 0, limit: 100 }),
     );
     createMock.mockResolvedValue(
-      apiOk(makeToken({ token: "tok-item", scope_type: "item", library_id: null, item_id: "item-1" })),
+      apiOk(makeToken({ id: "id-item", token: "tok-item", scope_type: "item", library_id: null, item_id: "item-1" })),
     );
 
     renderShares();
@@ -196,7 +196,7 @@ describe("AdminSharesPage", () => {
   });
 
   it("confirms revocation before deleting a token", async () => {
-    listGetMock.mockResolvedValue(apiOk([makeToken({ token: "tok-1" })]));
+    listGetMock.mockResolvedValue(apiOk([makeToken({ id: "id-1" })]));
     librariesListMock.mockResolvedValue(apiOk([makeLibrary({ id: "lib-1", name: "Movies" })]));
     revokeMock.mockResolvedValue(apiOk(undefined));
 
@@ -208,14 +208,14 @@ describe("AdminSharesPage", () => {
     expect(screen.getByText(strings.admin.shares.revokeBody)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: strings.admin.shares.revoke }));
-    await waitFor(() => expect(revokeMock).toHaveBeenCalledWith("tok-1"));
+    await waitFor(() => expect(revokeMock).toHaveBeenCalledWith("id-1"));
   });
 
   it("creates a server-wide invite with one click and shows its QR", async () => {
     listGetMock.mockResolvedValue(apiOk([]));
     librariesListMock.mockResolvedValue(apiOk([]));
     createMock.mockResolvedValue(
-      apiOk(makeToken({ token: "tok-srv", scope_type: "server", library_id: null, item_id: null })),
+      apiOk(makeToken({ id: "id-srv", token: "tok-srv", scope_type: "server", library_id: null, item_id: null })),
     );
 
     renderShares();

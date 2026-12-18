@@ -429,6 +429,7 @@ impl SettingValueResponse {
             kind: format!("{:?}", e.kind).to_lowercase(),
             section: match e.section {
                 mariner_core::config::SettingSection::General => "general",
+                mariner_core::config::SettingSection::Database => "database",
                 mariner_core::config::SettingSection::SignIn => "signin",
                 mariner_core::config::SettingSection::Session => "session",
                 mariner_core::config::SettingSection::Logging => "logging",

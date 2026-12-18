@@ -34,6 +34,7 @@ impl SettingKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingSection {
     General,
+    Database,
     SignIn,
     Session,
     Logging,
@@ -77,6 +78,41 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         env_var: Some("MARINER_SERVER__DEFAULT_LANGUAGE"),
         hot: true, // read by the locale boot script on the next page load
         section: SettingSection::General,
+    },
+    SettingDef {
+        key: "database.max_connections",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_DATABASE__MAX_CONNECTIONS"),
+        hot: false, // read pool is sized at boot
+        section: SettingSection::Database,
+    },
+    SettingDef {
+        key: "database.events_max_connections",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_DATABASE__EVENTS_MAX_CONNECTIONS"),
+        hot: false, // events pool is sized at boot
+        section: SettingSection::Database,
+    },
+    SettingDef {
+        key: "database.idle_timeout_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_DATABASE__IDLE_TIMEOUT_SECONDS"),
+        hot: false, // pool idle timeout is fixed when the pool is opened
+        section: SettingSection::Database,
+    },
+    SettingDef {
+        key: "database.acquire_timeout_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_DATABASE__ACQUIRE_TIMEOUT_SECONDS"),
+        hot: false, // pool acquire timeout is fixed when the pool is opened
+        section: SettingSection::Database,
+    },
+    SettingDef {
+        key: "database.command_timeout_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_DATABASE__COMMAND_TIMEOUT_SECONDS"),
+        hot: false, // writer deadline is fixed when the actor starts
+        section: SettingSection::Database,
     },
     SettingDef {
         key: "auth.session_expiry_hours",
@@ -678,6 +714,10 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
         | SettingKind::Usize => {
             let n = value.as_u64().ok_or_else(|| err("expected an integer"))?;
             let (min, max): (u64, u64) = match def.key {
+                "database.max_connections" | "database.events_max_connections" => (1, 64),
+                "database.idle_timeout_seconds" => (1, 86_400),
+                "database.acquire_timeout_seconds" => (1, 300),
+                "database.command_timeout_seconds" => (1, 3600),
                 "auth.session_expiry_hours" => (1, u64::MAX),
                 "activity_feed.retention_days" => (1, 365),
                 "activity_feed.max_rows" => (100, 1_000_000),

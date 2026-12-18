@@ -269,11 +269,11 @@ async fn list_own_sessions(
     auth: AuthUser,
 ) -> Result<Json<Vec<dto::SessionResponse>>, ApiError> {
     let sessions = state.auth_service.list_sessions_for_user(auth.id()).await?;
-    let current_token = auth.session_token;
+    let current_session_id = auth.session_id;
     Ok(Json(
         sessions
             .iter()
-            .map(|s| dto::SessionResponse::from_session(s, &current_token))
+            .map(|s| dto::SessionResponse::from_session(s, &current_session_id))
             .collect(),
     ))
 }

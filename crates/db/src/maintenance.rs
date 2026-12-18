@@ -31,13 +31,30 @@ pub async fn quick_check(pool: &SqlitePool) -> Result<(), ModelError> {
 }
 
 /// Called during graceful shutdown after the job queue has drained, so the next
-/// boot starts from a compact WAL.
+/// boot starts from a compact WAL. A busy/incomplete checkpoint is an error even
+/// though SQLite returned no SQL error.
 pub async fn checkpoint_wal(pool: &SqlitePool) -> Result<(), ModelError> {
-    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-        .execute(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(())
+    // A just-stopped writer connection/Long-lived reader may release its WAL
+    // lock a fraction after the task join; retry briefly instead of reporting a
+    // false incomplete checkpoint.
+    let mut last = String::new();
+    for attempt in 0..20 {
+        let (busy, log, checkpointed): (i64, i64, i64) =
+            sqlx::query_as("PRAGMA wal_checkpoint(TRUNCATE)")
+                .fetch_one(pool)
+                .await
+                .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        if busy == 0 && checkpointed >= log {
+            return Ok(());
+        }
+        last = format!("busy={busy}, log={log}, checkpointed={checkpointed}");
+        if attempt < 19 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+    Err(ModelError::DatabaseError(format!(
+        "WAL checkpoint incomplete ({last})"
+    )))
 }
 
 /// Refresh SQLite query-planner statistics through the single writer.

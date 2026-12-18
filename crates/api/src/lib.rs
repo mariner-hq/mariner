@@ -702,6 +702,11 @@ pub struct ApiDoc;
 pub struct AppState {
     /// Database connection pool — available for handlers that need direct DB access.
     pub pool: SqlitePool,
+    /// Passive liveness of the single-writer actor; readiness fails when false.
+    pub write_health: mariner_core::WriteHealth,
+    /// Cancelled when graceful shutdown starts; long-lived HTTP streams observe
+    /// it and readiness reports not-ready.
+    pub shutdown: tokio_util::sync::CancellationToken,
     /// External tool availability captured at startup (`ffmpeg`/`ffprobe`).
     /// Readiness reports this cached verdict instead of rescanning `PATH` on
     /// every probe; the binary fails fast at boot when a tool is missing.
@@ -926,6 +931,8 @@ impl AppState {
 
         Self {
             pool: pool.clone(),
+            write_health: mariner_core::WriteHealth::initial(),
+            shutdown: tokio_util::sync::CancellationToken::new(),
             // The binary's startup check is authoritative; tests start ready.
             external_tools: Ok(()),
             metrics: Arc::new(mariner_core::metrics::Metrics::new()),
@@ -1185,6 +1192,7 @@ impl AppState {
     /// Inject a WriteActor handle into all migrated services. Called from
     /// `main.rs` after `AppState` construction and in test helpers.
     pub fn with_write_actor_all(mut self, handle: &mariner_core::WriteActorHandle) -> Self {
+        self.write_health = handle.health();
         let h = handle.clone();
         self.item_service = self.item_service.with_write_actor(h.clone());
         self.duplicate_service = self
@@ -1208,6 +1216,13 @@ impl AppState {
         self.override_service = self.override_service.with_write_actor(h.clone());
         self.subtitle_service = self.subtitle_service.with_write_actor(h.clone());
         self.theme_service = self.theme_service.with_write_actor(h.clone());
+        self
+    }
+
+    /// Attach the shutdown token that long-lived streams observe and readiness
+    /// reports on.
+    pub fn with_shutdown_token(mut self, token: tokio_util::sync::CancellationToken) -> Self {
+        self.shutdown = token;
         self
     }
 

@@ -9,6 +9,7 @@ use crate::{DeviceId, UserId};
 use mariner_db::models::device::{self, Device, DeviceWithCounts, DeviceWithUser, NewDevice};
 use mariner_db::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
+use std::ops::Deref;
 
 /// The parsed presentation fields of a User-Agent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -75,6 +76,21 @@ pub fn parse_user_agent(user_agent: &str) -> DeviceLabel {
     }
 }
 
+/// A resolved device alongside the raw token that belongs in the client cookie.
+/// The token is the presented alias when reusing a device and freshly minted
+/// only for a new device; the persisted row never stores it.
+#[derive(Debug, Clone)]
+pub struct ResolvedDevice {
+    pub device: Device,
+    pub token: String,
+}
+impl Deref for ResolvedDevice {
+    type Target = Device;
+    fn deref(&self) -> &Self::Target {
+        &self.device
+    }
+}
+
 /// Resolve + manage client devices.
 #[derive(Debug, Clone)]
 pub struct DeviceService {
@@ -109,13 +125,14 @@ impl DeviceService {
         user_id: UserId,
         token: Option<&str>,
         user_agent: Option<&str>,
-    ) -> Result<Device, ServiceError> {
+    ) -> Result<ResolvedDevice, ServiceError> {
         if let Some(token) = token
             && let Some(existing) =
                 device::find_by_token_for_user(&self.pool, &user_id, token).await?
         {
             // Follow the merge chain to its live target; the hop cap guards
-            // against a cycle.
+            // against a cycle. The browser keeps presenting the source alias,
+            // which still resolves through that chain.
             let mut target = existing;
             let mut hops = 0u8;
             while let Some(next_id) = target.merged_into_id.clone() {
@@ -133,15 +150,19 @@ impl DeviceService {
             let now = util::now_secs()?;
             device::touch(self.wa()?, &target.id, now).await?;
             target.last_seen_at = now;
-            return Ok(target);
+            return Ok(ResolvedDevice {
+                device: target,
+                token: token.to_owned(),
+            });
         }
 
         let now = util::now_secs()?;
         let label = user_agent.map(parse_user_agent).unwrap_or_default();
+        let token = uuid::Uuid::new_v4().to_string();
         let new = NewDevice {
             id: DeviceId::new(),
             user_id,
-            token: uuid::Uuid::new_v4().to_string(),
+            token: token.clone(),
             kind: "web".to_owned(),
             label: label.text(),
             platform: label.platform,
@@ -150,7 +171,8 @@ impl DeviceService {
             first_seen_at: now,
             last_seen_at: now,
         };
-        Ok(device::insert(self.wa()?, &new).await?)
+        let device = device::insert(self.wa()?, &new).await?;
+        Ok(ResolvedDevice { device, token })
     }
 
     /// One account's devices, newest-seen first.

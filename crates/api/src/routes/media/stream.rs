@@ -97,6 +97,7 @@ impl TranscodeQuery {
 // `FromRequestParts` plumbing for no caller benefit.
 #[allow(clippy::too_many_arguments)]
 pub async fn stream_item(
+    State(app): State<crate::AppState>,
     State(stream): State<StreamService>,
     State(transcode): State<TranscodeService>,
     State(remux): State<RemuxService>,
@@ -165,6 +166,7 @@ pub async fn stream_item(
         true,
     )
     .await
+    .map(|response| crate::routes::cancel_response_on_shutdown(response, app.shutdown.clone()))
 }
 
 /// Serve already-resolved media bytes — shared by the authenticated stream

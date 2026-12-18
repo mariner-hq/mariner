@@ -23,15 +23,26 @@ async fn insert_and_find_session_round_trips() {
     .await
     .expect("insert session");
 
-    assert_eq!(session.token, token);
     assert_eq!(session.user_id, user.id);
     assert_eq!(session.expires_at, expires);
+
+    let stored: String = sqlx::query_scalar("SELECT token FROM sessions WHERE id = ?1")
+        .bind(session.id.to_string())
+        .fetch_one(&db.pool)
+        .await
+        .expect("stored token hash");
+    assert_ne!(stored, token, "raw token must not be stored");
+    assert_eq!(
+        stored,
+        crate::token::TokenHash::from_raw(&token).as_str(),
+        "stored value is the deterministic hash"
+    );
 
     let found = find_by_token(&db.pool, &token)
         .await
         .expect("find_by_token")
         .expect("session should exist");
-    assert_eq!(found.token, token);
+    assert_eq!(found.id, session.id);
     assert_eq!(found.user_id, user.id);
 }
 

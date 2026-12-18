@@ -25,11 +25,11 @@ pub fn router() -> Router<crate::AppState> {
             get(list_share_tokens).post(create_share_token),
         )
         .route(
-            "/api/v1/share-tokens/:token",
+            "/api/v1/share-tokens/:id",
             axum::routing::delete(revoke_share_token),
         )
         .route(
-            "/api/v1/share-tokens/:token/purge",
+            "/api/v1/share-tokens/:id/purge",
             axum::routing::delete(purge_share_token),
         )
         // Guest access (no session required — the token IS the credential).
@@ -163,7 +163,7 @@ async fn create_share_token(
 ) -> Result<(StatusCode, Json<ShareTokenResponse>), ApiError> {
     require_admin(&auth)?;
 
-    let token = match req.scope_type.as_str() {
+    let created = match req.scope_type.as_str() {
         "library" => {
             let scope_id = require_scope_id(&req.scope_id, "library")?;
             state
@@ -204,13 +204,16 @@ async fn create_share_token(
 
     tracing::info!(
         created_by = %auth.id(),
-        scope = %token.scope.as_str(),
+        scope = %created.scope.as_str(),
         "share token created"
     );
 
     Ok((
         StatusCode::CREATED,
-        Json(ShareTokenResponse::from_token(&token)),
+        Json(ShareTokenResponse::from_created(
+            &created.share,
+            &created.token,
+        )),
     ))
 }
 
@@ -219,9 +222,9 @@ async fn create_share_token(
 /// Idempotent for already-revoked tokens; 401 when the token never existed.
 #[utoipa::path(
     delete,
-    path = "/api/v1/share-tokens/{token}",
+    path = "/api/v1/share-tokens/{id}",
     params(
-        ("token" = String, Path, description = "The share token to revoke"),
+        ("id" = String, Path, description = "The opaque share token id to revoke"),
     ),
     responses(
         (status = 200, description = "Share token revoked"),
@@ -234,11 +237,12 @@ async fn create_share_token(
 async fn revoke_share_token(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-    Path(token): Path<String>,
+    Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_admin(&auth)?;
 
-    state.share_service.revoke(&token).await?;
+    let id = mariner_core::ShareTokenId::parse_str(&id)?;
+    state.share_service.revoke(&id).await?;
 
     tracing::info!(
         revoked_by = %auth.id(),
@@ -251,14 +255,14 @@ async fn revoke_share_token(
 /// Hard-delete a share token — removes the row entirely, so the admin's
 /// oversight view forgets the link ever existed. Admin only.
 ///
-/// Revocation (the plain `DELETE /share-tokens/{token}`) keeps the row with
+/// Revocation (the plain `DELETE /share-tokens/{id}`) keeps the row with
 /// `revoked_at` set; purge is for when the link should be forgotten, not just
 /// killed. 401 when the token never existed.
 #[utoipa::path(
     delete,
-    path = "/api/v1/share-tokens/{token}/purge",
+    path = "/api/v1/share-tokens/{id}/purge",
     params(
-        ("token" = String, Path, description = "The share token to delete"),
+        ("id" = String, Path, description = "The opaque share token id to delete"),
     ),
     responses(
         (status = 200, description = "Share token deleted"),
@@ -271,11 +275,12 @@ async fn revoke_share_token(
 async fn purge_share_token(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-    Path(token): Path<String>,
+    Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_admin(&auth)?;
 
-    state.share_service.delete_token(&token).await?;
+    let id = mariner_core::ShareTokenId::parse_str(&id)?;
+    state.share_service.delete_token(&id).await?;
 
     tracing::info!(
         deleted_by = %auth.id(),
@@ -384,12 +389,12 @@ mod tests {
             .clone()
     }
 
-    /// Create a library token via the API and return its value.
-    async fn create_library_token_via_api(
+    /// Create a library token via the API and return `(id, raw_token)`.
+    async fn create_library_token_via_api_full(
         state: &crate::AppState,
         admin_token: &str,
         library_id: LibraryId,
-    ) -> String {
+    ) -> (String, String) {
         let app = test_app(state.clone());
         let res = app
             .oneshot(
@@ -407,7 +412,22 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::CREATED);
-        body_json(res).await["token"].as_str().unwrap().to_owned()
+        let body = body_json(res).await;
+        (
+            body["id"].as_str().unwrap().to_owned(),
+            body["token"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    /// Create a library token via the API and return its raw value.
+    async fn create_library_token_via_api(
+        state: &crate::AppState,
+        admin_token: &str,
+        library_id: LibraryId,
+    ) -> String {
+        create_library_token_via_api_full(state, admin_token, library_id)
+            .await
+            .1
     }
 
     #[tokio::test]
@@ -576,7 +596,7 @@ mod tests {
     #[tokio::test]
     async fn admin_lists_own_tokens() {
         let (state, admin_token, lib_a, _, _, _db) = seed().await;
-        let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
+        let (id, token) = create_library_token_via_api_full(&state, &admin_token, lib_a).await;
         let app = test_app(state);
 
         let res = app
@@ -593,23 +613,28 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         let list = body.as_array().expect("array");
+        let listed = list
+            .iter()
+            .find(|t| t["id"] == id)
+            .expect("issued token must appear in the admin's list");
         assert!(
-            list.iter().any(|t| t["token"] == token),
-            "issued token must appear in the admin's list"
+            listed.get("token").is_none(),
+            "list responses must not serialize the raw token"
         );
+        assert!(!token.is_empty());
     }
 
     #[tokio::test]
     async fn admin_revokes_token_then_guest_is_rejected() {
         let (state, admin_token, lib_a, _, _, _db) = seed().await;
-        let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
+        let (id, token) = create_library_token_via_api_full(&state, &admin_token, lib_a).await;
 
         let app = test_app(state.clone());
         let res = app
             .oneshot(
                 Request::builder()
                     .method("DELETE")
-                    .uri(format!("/api/v1/share-tokens/{token}"))
+                    .uri(format!("/api/v1/share-tokens/{id}"))
                     .header("cookie", format!("mariner_session={admin_token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -641,7 +666,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("DELETE")
-                    .uri("/api/v1/share-tokens/no-such-token")
+                    .uri("/api/v1/share-tokens/00000000-0000-4000-8000-000000000000")
                     .header("cookie", format!("mariner_session={admin_token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -824,10 +849,12 @@ mod tests {
         let admin = admin_id(&state).await;
 
         let now = mariner_core::test_support::now_secs();
-        let expired = mariner_core::models::share_token::insert(
+        let expired_token = "expired-test-token".to_owned();
+        mariner_core::models::share_token::insert(
             &db.handle,
             &NewShareToken {
-                token: "expired-test-token".to_owned(),
+                id: mariner_core::ShareTokenId::new(),
+                token: expired_token.clone(),
                 scope: ShareScope::Library,
                 library_id: Some(lib_a),
                 item_id: None,
@@ -844,7 +871,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("GET")
-                    .uri(format!("/api/v1/share/{}", expired.token))
+                    .uri(format!("/api/v1/share/{expired_token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

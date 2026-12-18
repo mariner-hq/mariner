@@ -23,6 +23,10 @@ export function ShareServerButton() {
         scope_type: "server",
         expires_in_seconds: INVITE_EXPIRY_SECONDS,
       });
+      if (!token.token) {
+        setError(true);
+        return;
+      }
       setCreated(token);
       setCopied(false);
     } catch {
@@ -31,7 +35,7 @@ export function ShareServerButton() {
   }
 
   async function copy() {
-    if (!created) return;
+    if (!created?.token) return;
     try {
       await navigator.clipboard.writeText(shareLink(created.token));
       setCopied(true);
@@ -67,7 +71,7 @@ export function ShareServerButton() {
         }}
         title={strings.admin.shares.invite}
       >
-        {created && (
+        {created?.token && (
           <div className="space-y-4 text-center">
             <p className="text-sm text-on-surface-variant">{strings.admin.shares.inviteHint}</p>
             <div className="flex justify-center">

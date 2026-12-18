@@ -2,6 +2,7 @@
 
 use super::model::{Device, DeviceWithCounts, DeviceWithUser, NewDevice};
 use crate::models::error::ModelError;
+use crate::token::TokenHash;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
 use crate::{DeviceId, UserId};
 use sqlx::SqlitePool;
@@ -24,10 +25,11 @@ const INSERT_COLUMNS: [&str; 13] = [
 ];
 
 fn insert_values(new: &NewDevice) -> Vec<SqlValue> {
+    let token_hash = TokenHash::from_raw(&new.token);
     vec![
         SqlValue::text(new.id.to_string()),
         SqlValue::text(new.user_id.to_string()),
-        SqlValue::text(&new.token),
+        SqlValue::text(token_hash.as_str()),
         SqlValue::text(&new.kind),
         new.label.clone().map_or(SqlValue::null(), SqlValue::text),
         SqlValue::null(),
@@ -57,7 +59,6 @@ pub async fn insert(write_actor: &WriteActorHandle, new: &NewDevice) -> Result<D
     Ok(Device {
         id: new.id.clone(),
         user_id: new.user_id.clone(),
-        token: new.token.clone(),
         kind: new.kind.clone(),
         label: new.label.clone(),
         name: None,
@@ -74,7 +75,7 @@ pub async fn insert(write_actor: &WriteActorHandle, new: &NewDevice) -> Result<D
 
 pub async fn find_by_id(pool: &SqlitePool, id: &DeviceId) -> Result<Option<Device>, ModelError> {
     sqlx::query_as::<_, Device>(
-        "SELECT id, user_id, token, kind, label, name, platform, browser, model, \
+        "SELECT id, user_id, kind, label, name, platform, browser, model, \
                 first_seen_at, last_seen_at, merged_into_id, created_at, updated_at \
          FROM devices WHERE id = ?1",
     )
@@ -91,13 +92,14 @@ pub async fn find_by_token_for_user(
     user_id: &UserId,
     token: &str,
 ) -> Result<Option<Device>, ModelError> {
+    let token_hash = TokenHash::from_raw(token);
     sqlx::query_as::<_, Device>(
-        "SELECT id, user_id, token, kind, label, name, platform, browser, model, \
+        "SELECT id, user_id, kind, label, name, platform, browser, model, \
                 first_seen_at, last_seen_at, merged_into_id, created_at, updated_at \
          FROM devices WHERE user_id = ?1 AND token = ?2",
     )
     .bind(user_id.to_string())
-    .bind(token)
+    .bind(token_hash.as_str())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

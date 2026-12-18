@@ -1803,6 +1803,17 @@ export const arStrings: LocaleBundle = {
     languageSearch: "البحث عن لغات…",
     settings: {
       serverCard: "الخادم",
+      databaseCard: "قاعدة البيانات",
+      databaseMaxConnections: "اتصالات مجموعة القراءة الرئيسية",
+      databaseMaxConnectionsHint: "الحد الأقصى لاتصالات القراءة المتزامنة لقاعدة البيانات الرئيسية. يُطبق بعد إعادة التشغيل.",
+      databaseEventsMaxConnections: "اتصالات مجموعة الأحداث",
+      databaseEventsMaxConnectionsHint: "الحد الأقصى لاتصالات قاعدة بيانات النشاط المنفصلة. يُطبق بعد إعادة التشغيل.",
+      databaseIdleTimeout: "مهلة خمول الاتصال (ثوانٍ)",
+      databaseIdleTimeoutHint: "إغلاق اتصالات المجموعة الخاملة بعد هذه الثواني. يُطبق بعد إعادة التشغيل.",
+      databaseAcquireTimeout: "مهلة الحصول على الاتصال (ثوانٍ)",
+      databaseAcquireTimeoutHint: "فشل الحصول على اتصال قراءة بعد هذه الثواني بدلاً من الانتظار. يُطبق بعد إعادة التشغيل.",
+      databaseCommandTimeout: "مهلة أمر الكتابة (ثوانٍ)",
+      databaseCommandTimeoutHint: "الحد الأقصى لمدة أمر كتابة قبل اعتبار الكاتب غير جاهز وإيقافه. يُطبق بعد إعادة التشغيل.",
       defaultLanguage: "لغة الواجهة الافتراضية",
       defaultLanguageHint:
         "تُستخدم عندما لا تكون لغة ملف المشاهد وجهازه مدعومة. تُطبَّق عند تحميل الصفحة التالية.",
