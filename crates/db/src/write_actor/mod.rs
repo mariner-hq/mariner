@@ -8,7 +8,9 @@ use crate::models::{
     artist::{self, Artist},
     duplicate_resolution::DuplicateAction,
     marker_analysis::{AnalysisStatus, AttemptCountOp},
-    media_item::NewMediaItem,
+    media_item::{
+        InsertedMediaItem, NewMediaItem, NewScanCollision, RelinkMediaItem, ScanItemUpdate,
+    },
     metadata_refresh_state::RefreshEntityType,
     profile::NewProfile,
     tv_season::{self, TvSeason},
@@ -470,10 +472,19 @@ pub enum WriteCommand {
     },
     InsertBatch {
         items: Vec<NewMediaItem>,
-        reply: oneshot::Sender<Result<u64, WriteError>>,
+        reply: oneshot::Sender<Result<Vec<InsertedMediaItem>, WriteError>>,
     },
     UpdateSizeMtimeBatch {
-        updates: Vec<(ItemId, i64, i64)>,
+        updates: Vec<ScanItemUpdate>,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    RelinkBatch {
+        updates: Vec<RelinkMediaItem>,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    ReplaceScanCollisions {
+        library_id: LibraryId,
+        collisions: Vec<NewScanCollision>,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     ClearMissingBatch {
@@ -697,6 +708,7 @@ pub enum TableName {
     PersonTranslations,
     Themes,
     ThemeState,
+    ShowProviderEpisodeGaps,
 }
 
 impl TableName {
@@ -757,6 +769,7 @@ impl TableName {
             TableName::PersonTranslations => "person_translations",
             TableName::Themes => "themes",
             TableName::ThemeState => "theme_state",
+            TableName::ShowProviderEpisodeGaps => "show_provider_episode_gaps",
         }
     }
 }
@@ -824,6 +837,7 @@ pub struct EnrichItemFullResult {
 /// Either a row-count (the common case) or a typed result.
 enum CommandOutcome {
     Rows(u64),
+    Inserted(Vec<InsertedMediaItem>),
     Scaffold(ScaffoldMap),
     EnrichShow(EnrichShowFullResult),
     EnrichItem(EnrichItemFullResult),
@@ -831,6 +845,7 @@ enum CommandOutcome {
 
 enum ReplyChannel {
     Rows(oneshot::Sender<Result<u64, WriteError>>),
+    Inserted(oneshot::Sender<Result<Vec<InsertedMediaItem>, WriteError>>),
     Scaffold(oneshot::Sender<Result<ScaffoldMap, WriteError>>),
     EnrichShow(oneshot::Sender<Result<EnrichShowFullResult, WriteError>>),
     EnrichItem(oneshot::Sender<Result<EnrichItemFullResult, WriteError>>),
@@ -1014,6 +1029,7 @@ impl WriteActor {
                 for (cmd, r) in batch.into_iter().zip(outcomes) {
                     match r {
                         Ok(CommandOutcome::Rows(rows)) => Self::reply_ok(cmd, rows),
+                        Ok(CommandOutcome::Inserted(items)) => Self::reply_inserted_ok(cmd, items),
                         Ok(CommandOutcome::Scaffold(map)) => Self::reply_scaffold_ok(cmd, map),
                         Ok(CommandOutcome::EnrichShow(res)) => Self::reply_enrich_show_ok(cmd, res),
                         Ok(CommandOutcome::EnrichItem(res)) => Self::reply_enrich_item_ok(cmd, res),
@@ -1228,11 +1244,23 @@ impl WriteActor {
             WriteCommand::InsertBatch { items, .. } => self
                 .execute_insert_batch(items)
                 .await
-                .map(CommandOutcome::Rows),
+                .map(CommandOutcome::Inserted),
             WriteCommand::UpdateSizeMtimeBatch { updates, .. } => self
                 .execute_update_size_mtime_batch(updates)
                 .await
                 .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::RelinkBatch { updates, .. } => self
+                .execute_relink_batch(updates)
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::ReplaceScanCollisions {
+                library_id,
+                collisions,
+                ..
+            } => self
+                .execute_replace_scan_collisions(library_id, collisions)
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::ClearMissingBatch { item_ids, .. } => self
                 .execute_clear_missing_batch(item_ids)
                 .await
@@ -1413,12 +1441,23 @@ impl WriteActor {
             ReplyChannel::Rows(tx) => {
                 let _ = tx.send(Ok(rows));
             }
+            ReplyChannel::Inserted(_) => {
+                unreachable!("InsertBatch uses reply_inserted_ok")
+            }
             ReplyChannel::Scaffold(_) => {
                 unreachable!("ScaffoldTvHierarchy uses reply_scaffold_ok")
             }
             ReplyChannel::EnrichShow(_) | ReplyChannel::EnrichItem(_) => {
                 unreachable!("enrich commands use reply_enrich_*_ok")
             }
+        }
+    }
+    fn reply_inserted_ok(cmd: WriteCommand, items: Vec<InsertedMediaItem>) {
+        match Self::extract_reply(cmd) {
+            ReplyChannel::Inserted(tx) => {
+                let _ = tx.send(Ok(items));
+            }
+            _ => unreachable!("InsertBatch routed to ReplyChannel::Inserted"),
         }
     }
     fn reply_enrich_show_ok(cmd: WriteCommand, res: EnrichShowFullResult) {
@@ -1443,6 +1482,7 @@ impl WriteActor {
                 let _ = tx.send(Ok(map));
             }
             ReplyChannel::Rows(_) => unreachable!("rows command uses reply_ok"),
+            ReplyChannel::Inserted(_) => unreachable!("InsertBatch uses reply_inserted_ok"),
             ReplyChannel::EnrichShow(_) | ReplyChannel::EnrichItem(_) => {
                 unreachable!("enrich commands use reply_enrich_*_ok")
             }
@@ -1451,6 +1491,9 @@ impl WriteActor {
     fn reply_err(cmd: WriteCommand, err: WriteError) {
         match Self::extract_reply(cmd) {
             ReplyChannel::Rows(tx) => {
+                let _ = tx.send(Err(err));
+            }
+            ReplyChannel::Inserted(tx) => {
                 let _ = tx.send(Err(err));
             }
             ReplyChannel::Scaffold(tx) => {
@@ -1469,6 +1512,9 @@ impl WriteActor {
             ReplyChannel::Rows(tx) => {
                 let _ = tx.send(Err(WriteError::ActorPanicked));
             }
+            ReplyChannel::Inserted(tx) => {
+                let _ = tx.send(Err(WriteError::ActorPanicked));
+            }
             ReplyChannel::Scaffold(tx) => {
                 let _ = tx.send(Err(WriteError::ActorPanicked));
             }
@@ -1485,6 +1531,7 @@ impl WriteActor {
             WriteCommand::ScaffoldTvHierarchy { reply, .. } => ReplyChannel::Scaffold(reply),
             WriteCommand::EnrichShowFull { reply, .. } => ReplyChannel::EnrichShow(reply),
             WriteCommand::EnrichItemFull { reply, .. } => ReplyChannel::EnrichItem(reply),
+            WriteCommand::InsertBatch { reply, .. } => ReplyChannel::Inserted(reply),
             WriteCommand::EnrichItem { reply, .. }
             | WriteCommand::EnrichShow { reply, .. }
             | WriteCommand::UpsertFallbackTitle { reply, .. }
@@ -1492,8 +1539,9 @@ impl WriteActor {
             | WriteCommand::RecordMetadataRefreshFailure { reply, .. }
             | WriteCommand::ProbeItem { reply, .. }
             | WriteCommand::RecordProbeFailure { reply, .. }
-            | WriteCommand::InsertBatch { reply, .. }
             | WriteCommand::UpdateSizeMtimeBatch { reply, .. }
+            | WriteCommand::RelinkBatch { reply, .. }
+            | WriteCommand::ReplaceScanCollisions { reply, .. }
             | WriteCommand::ClearMissingBatch { reply, .. }
             | WriteCommand::MarkMissingBatch { reply, .. }
             | WriteCommand::ActivatePinOverride { reply, .. }

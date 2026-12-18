@@ -840,12 +840,11 @@ async fn insert_episode_item(
     .id
 }
 
-/// A provider episode whose `(season, episode)` has no local file can still
-/// match under the provider's own numbering (season offsets, specials folded
-/// into a numbered season): `absolute_number` maps onto the 1-based position of
-/// the sorted local sequence. Episodes with no local file at all still skip.
+/// Provider numbering differences are reported as gaps, never guessed — even
+/// when `absolute_number` would have mapped onto a local position. Only exact
+/// `(season, episode)` pairs get metadata.
 #[tokio::test]
-async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
+async fn enrich_show_full_exact_only_records_provider_gaps() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
     let handle = db.handle.clone();
@@ -974,8 +973,8 @@ async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
         "only the local season-1 row exists"
     );
     assert_eq!(
-        result.episodes_written, 4,
-        "S1E1+S1E2 exact; S2E1→S1E3, S2E2→S1E4 via absolute fallback; S3E1 skipped (D3)"
+        result.episodes_written, 2,
+        "exact matches only — S2E1/S2E2/S3E1 must not be guessed"
     );
 
     let s1e1 = crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1a.clone())
@@ -989,49 +988,36 @@ async fn enrich_show_full_absolute_number_pairs_renumbered_provider_episode() {
         .expect("S1E2 metadata should be written");
     assert_eq!(s1e2.title, "The Sequel");
 
-    let s1e3 = crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1c.clone())
-        .await
-        .expect("query S1E3 metadata")
-        .expect("S1E3 metadata should be written via the absolute fallback");
-    assert_eq!(s1e3.title, "Arcade");
-    assert_eq!(s1e3.provider.as_deref(), Some("stub"));
-
-    let s1e4 = crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep_1d.clone())
-        .await
-        .expect("query S1E4 metadata")
-        .expect("S1E4 metadata should be written via the absolute fallback");
-    assert_eq!(s1e4.title, "Boss Fight");
-
-    for (item, key) in [
-        (ep_1c.clone(), "stub-ep-201"),
-        (ep_1d.clone(), "stub-ep-202"),
-    ] {
-        let rows = crate::models::provider_id::find_ids_for_entity(
-            &pool,
-            crate::models::provider_id::ProviderIdEntity::Episode,
-            &item.to_string(),
-        )
-        .await
-        .expect("episode provider ids");
+    for ep in [&ep_1c, &ep_1d] {
+        let meta = crate::models::media_metadata::find_optional_by_media_item_id(&pool, ep.clone())
+            .await
+            .expect("query episode metadata");
         assert!(
-            rows.iter()
-                .any(|r| r.provider == "stub" && r.provider_key == key),
-            "fallback-paired episode {item} should carry provider-id row {key}"
+            meta.is_none(),
+            "non-exact provider numbering must stay unenriched"
         );
     }
 
-    // S3E1 was skipped, so its provider id never reached the registry.
+    let mut gaps: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT season_number, episode_number FROM show_provider_episode_gaps \
+          WHERE show_id = ?1 ORDER BY season_number, episode_number",
+    )
+    .bind(show.id.as_str())
+    .fetch_all(&pool)
+    .await
+    .expect("query provider gaps");
+    gaps.sort_unstable();
+    assert_eq!(gaps, vec![(2, 1), (2, 2), (3, 1)]);
+
+    // No provider episode id was written for the unmatched provider episodes.
     let orphan: Vec<(String,)> = sqlx::query_as(
         "SELECT entity_id FROM provider_ids \
-             WHERE provider = 'stub' AND provider_key = 'stub-ep-301'",
+             WHERE provider = 'stub' AND provider_key IN ('stub-ep-201','stub-ep-202','stub-ep-301')",
     )
     .fetch_all(&pool)
     .await
-    .expect("query skipped provider id");
-    assert!(
-        orphan.is_empty(),
-        "S3E1 has no local file — must be skipped (D3), never registered"
-    );
+    .expect("query skipped provider ids");
+    assert!(orphan.is_empty());
 }
 
 /// The absolute index is only trustworthy without gaps: with S1E3 missing,

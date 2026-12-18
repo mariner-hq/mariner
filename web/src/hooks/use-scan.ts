@@ -18,6 +18,7 @@ export const SCAN_EVENT_NAMES = [
   "probe.batch_progress",
   "enrichment.progress",
   "scan.completed",
+  "scan.cancelled",
 ] as const;
 
 /** Live in-memory scan progress for one library, `undefined` until the first
@@ -41,7 +42,11 @@ export function useScanProgress(libraryId: string): ScanProgressState | undefine
         (typeof payload.done === "number" &&
           typeof payload.total === "number" &&
           payload.done >= payload.total));
-    if (finalPoolEvent || payload.event === "scan.completed") {
+    if (
+      finalPoolEvent ||
+      payload.event === "scan.completed" ||
+      payload.event === "scan.cancelled"
+    ) {
       // One `all` invalidation also covers `libraryKeys.detail` (a prefix).
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
       void queryClient.invalidateQueries({ queryKey: homeKeys.feed });
@@ -128,7 +133,7 @@ export function useScansProgress(
     setState(stateRef.current);
     pendingWrites.current.set(libraryId, next);
     scheduleFlush();
-    if (payload.event === "scan.completed") {
+    if (payload.event === "scan.completed" || payload.event === "scan.cancelled") {
       // One `all` invalidation also covers `libraryKeys.detail` (a prefix).
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
       void queryClient.invalidateQueries({ queryKey: homeKeys.feed });

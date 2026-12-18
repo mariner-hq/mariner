@@ -67,6 +67,40 @@ describe("scanReducer", () => {
     expect(done.itemsAdded).toBe(120);
   });
 
+  it("marks the ticker complete and stops pool activity on scan.cancelled", () => {
+    const walking = scanReducer(INITIAL_SCAN_STATE, { event: "scan.walk_progress", files_found: 12 });
+    const withProbe = scanReducer(walking, {
+      event: "probe.batch_progress",
+      done: 1,
+      total: 5,
+    });
+    const withPools = scanReducer(withProbe, {
+      event: "enrichment.progress",
+      done: 1,
+      total: 5,
+    });
+    const cancelled = scanReducer(withPools, { event: "scan.cancelled" });
+    expect(cancelled.phase).toBe("complete");
+    expect(cancelled.enrichRunComplete).toBe(true);
+    expect(cancelled.probeRunComplete).toBe(true);
+    // Cancelled probes are not reported as completed.
+    expect(cancelled.probeDone).toBe(1);
+    expect(isBackgroundProcessing(cancelled)).toBe(false);
+  });
+
+  it("handles scan.cancelled followed by scan.completed for a committed scan", () => {
+    const cancelled = scanReducer(INITIAL_SCAN_STATE, { event: "scan.cancelled" });
+    const completed = scanReducer(cancelled, {
+      event: "scan.completed",
+      duration_secs: 4,
+      scan: { issues: [], files_inserted: 7 },
+    });
+    expect(completed.phase).toBe("complete");
+    expect(completed.durationSecs).toBe(4);
+    expect(completed.itemsAdded).toBe(7);
+    expect(isBackgroundProcessing(completed)).toBe(false);
+  });
+
   it("keeps the current state for unrelated events", () => {
     const state = scanReducer(INITIAL_SCAN_STATE, { event: "stream.started" });
     expect(state).toEqual(INITIAL_SCAN_STATE);

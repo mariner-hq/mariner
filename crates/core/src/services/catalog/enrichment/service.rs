@@ -260,12 +260,25 @@ impl EnrichmentService {
 
                     // Item tasks are generation-gated to discard stale tasks from a previous
                     // scan; show tasks are never gated — `enrich_show` exits early on its own.
-                    if matches!(task, EnrichmentTask::Item { .. }) {
-                        let c = enrichment_counters_for(&counters, &lid);
-                        let cur_gen = c.generation.load(Ordering::Relaxed);
-                        if generation != cur_gen {
-                            continue;
+                    let c = enrichment_counters_for(&counters, &lid);
+                    if matches!(task, EnrichmentTask::Item { .. })
+                        && generation != c.generation.load(Ordering::Relaxed)
+                    {
+                        // A newer scan reset counters and zeroed pending_tasks;
+                        // an old task must not decrement the new run's count.
+                        continue;
+                    }
+                    if c.cancel_requested.load(Ordering::Relaxed) {
+                        if matches!(task, EnrichmentTask::Show { .. }) {
+                            note_show_finished_for(&counters, &lid);
                         }
+                        let _ =
+                            c.pending_tasks
+                                .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                                    Some(v.saturating_sub(1))
+                                });
+                        maybe_finalize(&counters, &lid, &write_actor, &events).await;
+                        continue;
                     }
 
                     let _permit = match sem.acquire().await {
@@ -430,6 +443,11 @@ impl EnrichmentService {
                             }
                             EnrichmentTask::Item { .. } => {}
                         }
+                        let _ = enrichment_counters_for(&counters, &lid2)
+                            .pending_tasks
+                            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                                Some(v.saturating_sub(1))
+                            });
                         maybe_finalize(&counters, &lid2, &write_actor, &events).await;
                     })
                     .catch_unwind()
@@ -446,6 +464,11 @@ impl EnrichmentService {
                                 let c = enrichment_counters_for(&counters, &lid);
                                 c.failed.fetch_add(1, Ordering::Relaxed);
                                 c.total_processed.fetch_add(1, Ordering::Relaxed);
+                                let _ = c.pending_tasks.try_update(
+                                    Ordering::Relaxed,
+                                    Ordering::Relaxed,
+                                    |v| Some(v.saturating_sub(1)),
+                                );
                                 tracing::error!(
                                     item_id = %item_id,
                                     path = %path,
@@ -463,6 +486,11 @@ impl EnrichmentService {
                                 // A panicked show task must still count as finished, or the run
                                 // sticks at 'running' until a restart (`pending_shows` stays up).
                                 note_show_finished_for(&counters, &lid);
+                                let _ = enrichment_counters_for(&counters, &lid)
+                                    .pending_tasks
+                                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                                        Some(v.saturating_sub(1))
+                                    });
                                 maybe_finalize(&counters, &lid, &write_actor, &events).await;
                             }
                         }

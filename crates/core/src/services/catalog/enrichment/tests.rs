@@ -5425,3 +5425,57 @@ async fn enrich_persists_display_only_person_name_translations() {
         Some("سلوم حداد")
     );
 }
+
+#[tokio::test]
+async fn worker_pool_cancel_run_skips_queued_tasks_and_finalizes_cancelled() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let handle = db.handle.clone();
+    let lib = test_support::seed_library(&handle, "cancel-pool", LibraryType::Movie, "").await;
+
+    let gateway = Gateway::new()
+        .with_match_providers(LibraryType::Movie, vec![stub_provider()])
+        .with_match_providers(LibraryType::Tv, vec![stub_provider(), stub_provider()])
+        .with_match_providers(LibraryType::Music, vec![stub_provider()]);
+    let service =
+        EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+            .await
+            .with_max_concurrent(2);
+    let worker_pool = service.spawn_pool();
+
+    worker_pool.note_run_started(&lib.id);
+    handle
+        .update(
+            mariner_db::write_actor::WritePriority::Low,
+            mariner_db::write_actor::TableName::Libraries,
+            vec!["enrichment_status", "enrichment_total"],
+            vec![
+                mariner_db::write_actor::SqlValue::text("running"),
+                mariner_db::write_actor::SqlValue::integer(2),
+            ],
+            vec!["id"],
+            vec![mariner_db::write_actor::SqlValue::text(lib.id.as_str())],
+        )
+        .await
+        .expect("stamp running");
+
+    worker_pool.cancel_run(&lib.id);
+    let tasks: Vec<EnrichmentTask> = (0..2)
+        .map(|_| EnrichmentTask::Item {
+            item_id: mariner_db::ItemId::new(),
+            library_id: lib.id.clone(),
+            path: "/never/executed.mkv".to_owned(),
+            mtime: 0,
+            generation: 0,
+        })
+        .collect();
+    worker_pool.enqueue(tasks).await.expect("enqueue");
+
+    await_enrichment_status(&pool, &lib, "cancelled").await;
+    let stored = library::find_by_id(&pool, lib.id.clone())
+        .await
+        .expect("find");
+    assert_eq!(stored.enrichment_done, 0, "skipped tasks did not run");
+    assert_eq!(stored.enrichment_total, 2);
+    assert!(!worker_pool.active(&lib.id));
+}

@@ -1,4 +1,4 @@
-use super::model::TvShow;
+use super::model::{EpisodeGapShow, TvShow};
 use crate::models::error::ModelError;
 use crate::models::media_item::{push_metadata_present_show, push_show_library_filter};
 use crate::models::media_metadata::push_content_rating_filter_on;
@@ -672,6 +672,171 @@ pub async fn find_needs_review_shows_paginated(
         row.fold_unified_reason();
     }
     Ok(rows)
+}
+
+/// Matched shows with episode-level gaps: present local episodes lacking real
+/// metadata and provider episodes with no present local file, distinct regular
+/// seasons from specials.
+pub async fn find_episode_gap_shows(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<(i64, Vec<EpisodeGapShow>), ModelError> {
+    #[derive(sqlx::FromRow)]
+    struct RowWithTotal {
+        total: i64,
+        id: ShowId,
+        title: String,
+        unmatched_local: i64,
+        provider_only: i64,
+        special_gaps: i64,
+    }
+
+    let rows = sqlx::query_as::<_, RowWithTotal>(
+        "SELECT COUNT(*) OVER () AS total, id, title, unmatched_local, provider_only, special_gaps \
+         FROM ( \
+           SELECT s.id AS id, s.title AS title, \
+             (SELECT COUNT(*) FROM tv_seasons tvs \
+                JOIN media_items mi ON mi.season_id = tvs.id \
+                LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+               WHERE tvs.show_id = s.id AND tvs.season_number >= 1 \
+                 AND mi.library_id = s.library_id AND mi.missing_since IS NULL \
+                 AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)) AS unmatched_local, \
+             (SELECT COUNT(*) FROM show_provider_episode_gaps g \
+               WHERE g.show_id = s.id AND g.season_number >= 1 \
+                 AND NOT EXISTS (SELECT 1 FROM tv_seasons tvs \
+                    JOIN media_items mi ON mi.season_id = tvs.id \
+                   WHERE tvs.show_id = s.id AND tvs.season_number = g.season_number \
+                     AND mi.episode_number = g.episode_number AND mi.missing_since IS NULL)) AS provider_only, \
+             ((SELECT COUNT(*) FROM tv_seasons tvs \
+                JOIN media_items mi ON mi.season_id = tvs.id \
+                LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+               WHERE tvs.show_id = s.id AND tvs.season_number < 1 \
+                 AND mi.library_id = s.library_id AND mi.missing_since IS NULL \
+                 AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)) \
+              + (SELECT COUNT(*) FROM show_provider_episode_gaps g \
+               WHERE g.show_id = s.id AND g.season_number < 1 \
+                 AND NOT EXISTS (SELECT 1 FROM tv_seasons tvs \
+                    JOIN media_items mi ON mi.season_id = tvs.id \
+                   WHERE tvs.show_id = s.id AND tvs.season_number = g.season_number \
+                     AND mi.episode_number = g.episode_number AND mi.missing_since IS NULL))) AS special_gaps \
+           FROM tv_shows s \
+           WHERE s.provider_id IS NOT NULL AND TRIM(s.provider_id) <> '' \
+         ) gaps \
+         WHERE unmatched_local > 0 OR provider_only > 0 OR special_gaps > 0 \
+         ORDER BY title LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    let total = rows.first().map(|r| r.total).unwrap_or(0);
+    let shows = rows
+        .into_iter()
+        .map(|r| EpisodeGapShow {
+            id: r.id,
+            title: r.title,
+            unmatched_local: r.unmatched_local,
+            provider_only: r.provider_only,
+            special_gaps: r.special_gaps,
+        })
+        .collect();
+    Ok((total, shows))
+}
+
+/// Capped local paths and provider slots for many shows in two batched queries
+/// (no per-show N+1 on the health endpoint).
+pub async fn episode_gap_details_for_shows(
+    pool: &SqlitePool,
+    show_ids: &[ShowId],
+    limit_per_show: i64,
+) -> Result<std::collections::HashMap<ShowId, (Vec<String>, Vec<String>)>, ModelError> {
+    use std::collections::HashMap;
+    let mut details: HashMap<ShowId, (Vec<String>, Vec<String>)> = show_ids
+        .iter()
+        .map(|id| (id.clone(), (Vec::new(), Vec::new())))
+        .collect();
+    if show_ids.is_empty() {
+        return Ok(details);
+    }
+
+    let mut paths_qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT show_id, path FROM ( \
+           SELECT tvs.show_id AS show_id, mi.path AS path, \
+                  ROW_NUMBER() OVER (PARTITION BY tvs.show_id \
+                     ORDER BY tvs.season_number, mi.episode_number, mi.path) AS rn \
+           FROM tv_seasons tvs \
+             JOIN media_items mi ON mi.season_id = tvs.id \
+             LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+          WHERE tvs.show_id IN (",
+    );
+    let mut sep = paths_qb.separated(", ");
+    for id in show_ids {
+        sep.push_bind(id.clone());
+    }
+    sep.push_unseparated(")");
+    paths_qb.push(
+        " AND tvs.season_number >= 1 AND mi.missing_since IS NULL \
+           AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1) \
+         ) WHERE rn <= ",
+    );
+    paths_qb.push_bind(limit_per_show);
+    let path_rows: Vec<(ShowId, String)> = paths_qb
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    for (show_id, path) in path_rows {
+        if let Some(entry) = details.get_mut(&show_id) {
+            entry.0.push(path);
+        }
+    }
+
+    let mut slots_qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT show_id, slot FROM ( \
+           SELECT g.show_id AS show_id, \
+                  CAST(g.season_number AS TEXT) || 'x' || CAST(g.episode_number AS TEXT) AS slot, \
+                  ROW_NUMBER() OVER (PARTITION BY g.show_id \
+                     ORDER BY g.season_number, g.episode_number) AS rn \
+           FROM show_provider_episode_gaps g \
+          WHERE g.show_id IN (",
+    );
+    let mut sep = slots_qb.separated(", ");
+    for id in show_ids {
+        sep.push_bind(id.clone());
+    }
+    sep.push_unseparated(")");
+    slots_qb.push(
+        " AND g.season_number >= 1 \
+          AND NOT EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+             WHERE tvs.show_id = g.show_id AND tvs.season_number = g.season_number \
+               AND mi.episode_number = g.episode_number AND mi.missing_since IS NULL) \
+         ) WHERE rn <= ",
+    );
+    slots_qb.push_bind(limit_per_show);
+    let slot_rows: Vec<(ShowId, String)> = slots_qb
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    for (show_id, slot) in slot_rows {
+        if let Some(entry) = details.get_mut(&show_id) {
+            entry.1.push(slot);
+        }
+    }
+    Ok(details)
+}
+
+/// Capped local paths and provider slots for ONE show's episode gaps.
+pub async fn episode_gap_details(
+    pool: &SqlitePool,
+    show_id: &ShowId,
+    limit: i64,
+) -> Result<(Vec<String>, Vec<String>), ModelError> {
+    let mut details =
+        episode_gap_details_for_shows(pool, std::slice::from_ref(show_id), limit).await?;
+    Ok(details.remove(show_id).unwrap_or_default())
 }
 
 /// Every show's id + title — the extras roll-up's folder→show matcher, so a large

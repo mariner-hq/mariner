@@ -50,10 +50,11 @@ pub async fn start_scan(
     ))
 }
 
-/// Request cancellation of a running scan (admin only).
+/// Request cancellation of a running scan or its scan-fed background work (admin only).
 ///
-/// Cancellation is cooperative: the pipeline stops at the next phase boundary
-/// (or inside the enrichment loop). Already-scanned items persist.
+/// Cancellation is cooperative: an in-flight walk aborts promptly without mutating
+/// the DB; queued-not-started enrichment/probe work from the scan run is cancelled
+/// while in-flight tasks finish; already-applied scan results persist.
 #[utoipa::path(
     post,
     path = "/api/v1/libraries/{id}/scan/cancel",
@@ -77,7 +78,7 @@ pub async fn cancel_scan(
     let library_id = LibraryId::parse_str(&id)?;
     // 404 before "not running": a scan cannot be running for a missing library.
     let _ = library_service.get_by_id(library_id.clone(), None).await?;
-    orchestrator.cancel(&library_id)?;
+    orchestrator.cancel(&library_id).await?;
     Ok(StatusCode::ACCEPTED)
 }
 

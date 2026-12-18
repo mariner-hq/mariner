@@ -58,6 +58,7 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for PipelineStatus {
             "idle" => Ok(PipelineStatus::Idle),
             "running" => Ok(PipelineStatus::Running),
             "done" => Ok(PipelineStatus::Done),
+            "cancelled" => Ok(PipelineStatus::Cancelled),
             other => Err(format!("invalid pipeline_status value: {other}").into()),
         }
     }
@@ -66,12 +67,14 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for PipelineStatus {
 /// Background-pipeline lifecycle for one pool.
 ///
 /// `idle` covers never-run and reset-after-crash; `done` means the last run
-/// finished and its counters hold final values.
+/// finished and its counters hold final values; `cancelled` is the terminal
+/// state of a run stopped by cancellation (later scans still catch up).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PipelineStatus {
     Idle,
     Running,
     Done,
+    Cancelled,
 }
 
 impl PipelineStatus {
@@ -80,6 +83,7 @@ impl PipelineStatus {
             PipelineStatus::Idle => "idle",
             PipelineStatus::Running => "running",
             PipelineStatus::Done => "done",
+            PipelineStatus::Cancelled => "cancelled",
         }
     }
 }

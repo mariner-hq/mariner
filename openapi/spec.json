@@ -6883,8 +6883,8 @@
         "tags": [
           "libraries"
         ],
-        "summary": "Request cancellation of a running scan (admin only).",
-        "description": "Cancellation is cooperative: the pipeline stops at the next phase boundary\n(or inside the enrichment loop). Already-scanned items persist.",
+        "summary": "Request cancellation of a running scan or its scan-fed background work (admin only).",
+        "description": "Cancellation is cooperative: an in-flight walk aborts promptly without mutating\nthe DB; queued-not-started enrichment/probe work from the scan run is cancelled\nwhile in-flight tasks finish; already-applied scan results persist.",
         "operationId": "cancel_scan",
         "parameters": [
           {
@@ -13490,6 +13490,7 @@
           "scan.started",
           "scan.walk_progress",
           "scan.completed",
+          "scan.cancelled",
           "trickplay.generated",
           "trickplay.failed",
           "trickplay.batch_progress"
@@ -14071,6 +14072,87 @@
           }
         }
       },
+      "EpisodeGapShowResponse": {
+        "type": "object",
+        "description": "One matched show's remaining episode-level gaps.",
+        "required": [
+          "id",
+          "title",
+          "local_unmatched",
+          "provider_only",
+          "special_gaps",
+          "local_paths",
+          "provider_slots",
+          "local_paths_truncated",
+          "provider_slots_truncated"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "local_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "local_paths_truncated": {
+            "type": "boolean"
+          },
+          "local_unmatched": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Present local episodes (regular seasons) without real metadata."
+          },
+          "provider_only": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Provider episodes (regular seasons) with no present local file."
+          },
+          "provider_slots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "provider_slots_truncated": {
+            "type": "boolean"
+          },
+          "special_gaps": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Gaps in specials (season 0), shown separately from the regular headline."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "EpisodeGapsResponse": {
+        "type": "object",
+        "description": "The health report's experimental episode-GAPS section.",
+        "required": [
+          "count",
+          "truncated",
+          "shows"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EpisodeGapShowResponse"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when `count` exceeds the returned `shows` list."
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "Standard JSON error body returned by all API endpoints.\n\n# Example\n\n```json\n{\n    \"code\": \"not_found\",\n    \"message\": \"library not found: movies\"\n}\n```",
@@ -14325,12 +14407,22 @@
           "fallback",
           "unmatched",
           "missing_metadata",
+          "collisions",
+          "episode_gaps",
           "libraries"
         ],
         "properties": {
           "checked_at": {
             "type": "integer",
             "format": "int64"
+          },
+          "collisions": {
+            "$ref": "#/components/schemas/ScanCollisionsResponse",
+            "description": "Present-file episode collisions (both paths)."
+          },
+          "episode_gaps": {
+            "$ref": "#/components/schemas/EpisodeGapsResponse",
+            "description": "Matched shows with remaining episode-level metadata/provider gaps."
           },
           "fallback": {
             "$ref": "#/components/schemas/BucketSplitResponse",
@@ -17241,6 +17333,73 @@
           "library_id": {
             "type": "string",
             "description": "The library whose scan pipeline was started."
+          }
+        }
+      },
+      "ScanCollisionResponse": {
+        "type": "object",
+        "description": "One present-file episode collision (both paths plus the claimed slot).",
+        "required": [
+          "library_id",
+          "winner_item_id",
+          "winner_path",
+          "loser_path",
+          "episode_number"
+        ],
+        "properties": {
+          "episode_number": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "loser_path": {
+            "type": "string"
+          },
+          "season_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "show_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "winner_item_id": {
+            "type": "string"
+          },
+          "winner_path": {
+            "type": "string"
+          }
+        }
+      },
+      "ScanCollisionsResponse": {
+        "type": "object",
+        "description": "The health report's episode-COLLISION section.",
+        "required": [
+          "count",
+          "truncated",
+          "items"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScanCollisionResponse"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when `count` exceeds the returned `items` list."
           }
         }
       },

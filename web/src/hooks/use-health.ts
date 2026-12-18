@@ -9,7 +9,11 @@ import type { components } from "@/types/api";
 
 /** Events that change the health report. Per-tick `enrichment.progress` is
  *  filtered in the handler — invalidating on every tick would storm the report. */
-export const HEALTH_INVALIDATION_EVENT_NAMES = ["scan.completed", "enrichment.progress"] as const;
+export const HEALTH_INVALIDATION_EVENT_NAMES = [
+  "scan.completed",
+  "scan.cancelled",
+  "enrichment.progress",
+] as const;
 
 /** Live-updates on scan completion, on the terminal `enrichment.progress` tick
  *  (`run_complete === true` only), and on every SSE (re)connect. */

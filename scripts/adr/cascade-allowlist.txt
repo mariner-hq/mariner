@@ -28,6 +28,9 @@ person_translations.person_id
 playback_state.media_item_id
 playback_state.user_id
 profile_preferences.profile_id
+scan_collisions.library_id
+scan_collisions.winner_item_id
+show_provider_episode_gaps.show_id
 profiles.user_id
 sessions.user_id
 share_tokens.created_by

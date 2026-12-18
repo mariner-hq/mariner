@@ -30,6 +30,10 @@ pub struct NewMediaItem {
     path: String,
     size: i64,
     mtime: i64,
+    /// Unix filesystem device id (NULL when unavailable).
+    device_id: Option<i64>,
+    /// Unix inode number within `device_id` (NULL when unavailable).
+    inode: Option<i64>,
     season_id: Option<SeasonId>,
     episode_number: Option<i64>,
     album_id: Option<AlbumId>,
@@ -56,6 +60,12 @@ impl NewMediaItem {
     }
     pub fn mtime(&self) -> i64 {
         self.mtime
+    }
+    pub fn device_id(&self) -> Option<i64> {
+        self.device_id
+    }
+    pub fn inode(&self) -> Option<i64> {
+        self.inode
     }
     pub fn season_id(&self) -> Option<SeasonId> {
         self.season_id.clone()
@@ -85,6 +95,8 @@ pub struct NewMediaItemBuilder {
     path: Option<String>,
     size: Option<i64>,
     mtime: Option<i64>,
+    device_id: Option<i64>,
+    inode: Option<i64>,
     season_id: Option<SeasonId>,
     episode_number: Option<i64>,
     album_id: Option<AlbumId>,
@@ -108,6 +120,14 @@ impl NewMediaItemBuilder {
     }
     pub fn mtime(mut self, value: i64) -> Self {
         self.mtime = Some(value);
+        self
+    }
+    pub fn device_id(mut self, value: Option<i64>) -> Self {
+        self.device_id = value;
+        self
+    }
+    pub fn inode(mut self, value: Option<i64>) -> Self {
+        self.inode = value;
         self
     }
     pub fn season_id(mut self, value: Option<SeasonId>) -> Self {
@@ -154,6 +174,8 @@ impl NewMediaItemBuilder {
             mtime: self
                 .mtime
                 .ok_or(ModelError::InvalidModel("missing required field: mtime"))?,
+            device_id: self.device_id,
+            inode: self.inode,
             season_id: self.season_id,
             episode_number: self.episode_number,
             album_id: self.album_id,
@@ -258,8 +280,8 @@ pub struct MediaItemWithLibrary {
     pub library_type: String,
 }
 
-/// The scanner's preload row — just the fields needed to detect changes
-/// without fetching the full row.
+/// The scanner's preload row — just the fields needed to detect changes,
+/// relink renamed/moved files, and detect present episode-slot occupancy.
 #[derive(Debug, Clone)]
 pub struct ScanPreload {
     pub id: ItemId,
@@ -267,6 +289,84 @@ pub struct ScanPreload {
     pub size: i64,
     pub mtime: i64,
     pub missing_since: Option<i64>,
+    pub season_id: Option<SeasonId>,
+    pub episode_number: Option<i64>,
+    pub device_id: Option<i64>,
+    pub inode: Option<i64>,
+}
+
+/// A file-level row candidate for rename/move relinking (current or another
+/// same-type library).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct RelinkCandidate {
+    pub id: ItemId,
+    pub library_id: LibraryId,
+    pub path: String,
+    pub size: i64,
+    pub mtime: i64,
+    pub missing_since: Option<i64>,
+    pub season_id: Option<SeasonId>,
+    pub episode_number: Option<i64>,
+    pub device_id: Option<i64>,
+    pub inode: Option<i64>,
+}
+
+/// Fields updated when a missing row is relinked onto a file at a new path.
+#[derive(Debug, Clone)]
+pub struct RelinkMediaItem {
+    pub id: ItemId,
+    pub library_id: LibraryId,
+    pub path: String,
+    pub size: i64,
+    pub mtime: i64,
+    pub device_id: Option<i64>,
+    pub inode: Option<i64>,
+    pub season_id: Option<SeasonId>,
+    pub episode_number: Option<i64>,
+    pub updated_at: i64,
+}
+
+/// Fields refreshed for an existing present row during a scan.
+#[derive(Debug, Clone)]
+pub struct ScanItemUpdate {
+    pub id: ItemId,
+    pub size: i64,
+    pub mtime: i64,
+    pub device_id: Option<i64>,
+    pub inode: Option<i64>,
+    pub season_id: Option<SeasonId>,
+    pub episode_number: Option<i64>,
+}
+
+/// One row actually inserted by a batched insert (ignored rows are absent).
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct InsertedMediaItem {
+    pub id: ItemId,
+    pub path: String,
+}
+
+/// One scan-derived present-file episode collision to persist.
+#[derive(Debug, Clone)]
+pub struct NewScanCollision {
+    pub library_id: LibraryId,
+    pub winner_item_id: ItemId,
+    pub loser_path: String,
+    pub season_id: SeasonId,
+    pub episode_number: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Persisted collision row joined with the winner/show display fields.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct ScanCollisionView {
+    pub library_id: LibraryId,
+    pub winner_item_id: ItemId,
+    pub winner_path: String,
+    pub loser_path: String,
+    pub show_title: Option<String>,
+    pub season_number: Option<i64>,
+    pub episode_number: i64,
 }
 
 #[derive(Debug, Clone)]

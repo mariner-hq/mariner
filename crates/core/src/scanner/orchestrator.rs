@@ -3,7 +3,7 @@
 //! `ScanStarted` → `ScanWalkProgress` → `ScanCompleted`; cancellation is cooperative.
 
 use crate::LibraryId;
-use crate::events::{EventBus, ScanCompleted, ScanStarted, ScanWalkProgress};
+use crate::events::{EventBus, ScanCancelled, ScanCompleted, ScanStarted, ScanWalkProgress};
 use mariner_db::models::library;
 use mariner_db::models::media_item;
 use mariner_db::models::tv_show;
@@ -233,12 +233,27 @@ impl ScanOrchestratorService {
         claim.disarm();
         let this = self.clone();
         let cleanup_id = library_id.clone();
+        let cancel_check = cancel.clone();
         tokio::spawn(async move {
             // catch_unwind: a panic in run_pipeline must still clean up the registry entry,
             // or the library stays "scanning" until the next restart.
             let outcome = std::panic::AssertUnwindSafe(this.run_pipeline(library_id, cancel))
                 .catch_unwind()
                 .await;
+            // A cancel that raced the pipeline's final pool check must still stop
+            // work the pipeline just enqueued.
+            if cancel_check.load(Ordering::Relaxed) {
+                if let Some(pool) = &this.enrichment_pool
+                    && pool.active(&cleanup_id)
+                {
+                    pool.cancel_run(&cleanup_id);
+                }
+                if let Some(probe) = &this.probe
+                    && probe.active(&cleanup_id)
+                {
+                    probe.cancel_run(&cleanup_id).await;
+                }
+            }
             this.registry.remove(&cleanup_id);
             match outcome {
                 Ok(Ok(())) => {}
@@ -278,10 +293,33 @@ impl ScanOrchestratorService {
         Ok(())
     }
 
-    /// Request cancellation — cooperative, honoured at the next phase boundary or in the
-    /// enrichment loop.
-    pub fn cancel(&self, library_id: &LibraryId) -> Result<(), ScanOrchestratorError> {
-        self.registry.request_cancel(library_id)
+    /// Request cancellation: stops an in-flight walk and scan-fed enqueueing, and
+    /// cancels queued-not-started enrichment/probe work created by the scan run.
+    /// Accepted while the scan pipeline or its scan-fed pools are still active.
+    pub async fn cancel(&self, library_id: &LibraryId) -> Result<(), ScanOrchestratorError> {
+        let pipeline_cancelled = self.registry.request_cancel(library_id).is_ok();
+        let enrichment_active = self
+            .enrichment_pool
+            .as_ref()
+            .is_some_and(|p| p.active(library_id));
+        let probe_active = self.probe.as_ref().is_some_and(|p| p.active(library_id));
+        if !pipeline_cancelled && !enrichment_active && !probe_active {
+            return Err(ScanOrchestratorError::NotScanning);
+        }
+        if !pipeline_cancelled {
+            if enrichment_active && let Some(pool) = &self.enrichment_pool {
+                pool.cancel_run(library_id);
+            }
+            if probe_active && let Some(probe) = &self.probe {
+                probe.cancel_run(library_id).await;
+            }
+        }
+        self.events
+            .publish(&ScanCancelled {
+                library_id: library_id.clone(),
+            })
+            .await;
+        Ok(())
     }
 
     /// Set `scan_status` on a library via the WriteActor; fire-and-forget, errors are logged.
@@ -467,10 +505,15 @@ impl ScanOrchestratorService {
         let progress_tx = tx.clone();
         let scan_result = self
             .scanner
-            .scan_library_with_progress(&library, &root, move |progress| {
-                // Dropping a sample when the bus is stalled is correct — the next one supersedes it.
-                let _ = progress_tx.try_send(progress);
-            })
+            .scan_library_with_progress_cancellable(
+                &library,
+                &root,
+                cancel.as_ref(),
+                move |progress| {
+                    // Dropping a sample when the bus is stalled is correct — the next one supersedes it.
+                    let _ = progress_tx.try_send(progress);
+                },
+            )
             .await;
 
         drop(tx);
@@ -478,6 +521,10 @@ impl ScanOrchestratorService {
 
         let scan = match scan_result {
             Ok(report) => report,
+            Err(ScanError::Cancelled) => {
+                self.write_scan_status(&library_id, "idle").await;
+                return Ok(());
+            }
             Err(e) => {
                 self.write_scan_status(&library_id, "idle").await;
                 return Err(e.into());
@@ -488,6 +535,8 @@ impl ScanOrchestratorService {
         // BEFORE tasks are enqueued (both writes go through the serial WriteActor, so the
         // stamp lands first); a 0-work pool leaves the previous run's summary untouched.
         // Trickplay is deliberately not enqueued here: the scan never feeds sprite generation.
+        // The scan result already committed; a cancel arriving now skips/cancels pools
+        // but never discards this completed record.
         if !cancel.load(Ordering::Relaxed) {
             // Enrichment: after a completed run only items/shows new or changed this scan
             // are enqueued, so permanent failures are not replayed; a never-completed
@@ -548,7 +597,10 @@ impl ScanOrchestratorService {
 
                 let item_count = item_tasks.len();
                 let show_count = show_tasks.len();
-                if item_count + show_count > 0 && pool.has_workers() {
+                if item_count + show_count > 0
+                    && pool.has_workers()
+                    && !cancel.load(Ordering::Relaxed)
+                {
                     pool.note_run_started(&library_id);
                     // Write BEFORE enqueue: both go through the serial WriteActor, so the
                     // 'running' stamp lands before any worker completion write. `enrichment_total`
@@ -562,8 +614,14 @@ impl ScanOrchestratorService {
                         0,
                     )
                     .await;
+                    if cancel.load(Ordering::Relaxed) {
+                        pool.cancel_run(&library_id);
+                    }
                     let _ = pool.enqueue(item_tasks).await;
                     let _ = pool.enqueue(show_tasks).await;
+                    if cancel.load(Ordering::Relaxed) {
+                        pool.cancel_run(&library_id);
+                    }
                     tracing::info!(
                         %library_id,
                         items = item_count,
@@ -577,40 +635,50 @@ impl ScanOrchestratorService {
 
             // Probe candidates: no technical row or a changed mtime; the verdict
             // row trims terminal failures, so an unchanged re-scan enqueues 0.
-            if let Some(ref probe) = self.probe {
+            if !cancel.load(Ordering::Relaxed)
+                && let Some(ref probe) = self.probe
+            {
                 let candidates =
                     media_item::find_probe_needing_by_library_id(&self.pool, library_id.clone())
                         .await?;
                 let items_to_probe = probe.retain_retryable(candidates).await;
                 let count = items_to_probe.len();
-                if count > 0 && probe.has_workers() {
+                if count > 0 && probe.has_workers() && !cancel.load(Ordering::Relaxed) {
                     probe.note_run_started(&library_id);
                     self.write_pipeline_status(&library_id, "probe", "running", 0, count as i64, 0)
                         .await;
-                    let tasks: Vec<ProbeInput> = items_to_probe
-                        .iter()
-                        .map(|item| ProbeInput {
-                            library_id: library_id.clone(),
-                            item_id: item.id.clone(),
-                            path: item.path.clone(),
-                            mtime: item.mtime,
-                            size: item.size,
-                        })
-                        .collect();
-                    probe.enqueue_probes(tasks).await;
+                    if cancel.load(Ordering::Relaxed) {
+                        probe.cancel_run(&library_id).await;
+                    } else {
+                        let tasks: Vec<ProbeInput> = items_to_probe
+                            .iter()
+                            .map(|item| ProbeInput {
+                                library_id: library_id.clone(),
+                                item_id: item.id.clone(),
+                                path: item.path.clone(),
+                                mtime: item.mtime,
+                                size: item.size,
+                            })
+                            .collect();
+                        probe.enqueue_scan_probes(tasks).await;
+                        if cancel.load(Ordering::Relaxed) {
+                            probe.cancel_run(&library_id).await;
+                        }
 
-                    tracing::info!(
-                        %library_id,
-                        items = count as u64,
-                        enrichment = self.enrichment_pool.is_some(),
-                        probe = true,
-                        "scan: {} items enqueued into background worker pools",
-                        count
-                    );
+                        tracing::info!(
+                            %library_id,
+                            items = count as u64,
+                            enrichment = self.enrichment_pool.is_some(),
+                            probe = true,
+                            "scan: {} items enqueued into background worker pools",
+                            count
+                        );
+                    }
                 }
             }
         }
 
+        // The scan itself committed; cancel only stops/cancels the scan-fed pools.
         let finished = crate::util::now_secs()?;
         self.write_scan_completed(&library_id, finished).await;
 
@@ -1074,7 +1142,10 @@ mod tests {
         let (lib, _media_dir) = library_with_file(&pool, handle.clone()).await;
         let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
-        let err = orchestrator.cancel(&lib.id).expect_err("nothing running");
+        let err = orchestrator
+            .cancel(&lib.id)
+            .await
+            .expect_err("nothing running");
         assert!(matches!(err, ScanOrchestratorError::NotScanning));
     }
 

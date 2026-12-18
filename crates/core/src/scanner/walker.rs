@@ -9,6 +9,7 @@ use mariner_db::models::LibraryType;
 use mariner_naming::parse_season_from_dir;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v"];
 
@@ -54,6 +55,10 @@ pub(crate) struct ScannedFile {
     pub(crate) db_path: String,
     pub(crate) size: i64,
     pub(crate) mtime: i64,
+    /// Unix device id (NULL on platforms without inode identity).
+    pub(crate) device_id: Option<i64>,
+    /// Unix inode number within `device_id`.
+    pub(crate) inode: Option<i64>,
 }
 
 /// Bundled parameters for [`walk_directory`].
@@ -66,6 +71,8 @@ pub(crate) struct WalkDirectoryParams<'a> {
     /// TV libraries enforce the show/season shape: below the root only
     /// `Show/Season N/…` is descended.
     pub(crate) tv_layout: bool,
+    /// Cooperative cancellation flag; checked before every directory entry.
+    pub(crate) cancel: &'a AtomicBool,
     /// Called after every matching file; throttling is the caller's job.
     pub(crate) on_file_found: Option<Box<dyn FnMut() + Send>>,
 }
@@ -80,6 +87,9 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
     let mut stack: Vec<(PathBuf, usize)> = vec![(params.root.to_path_buf(), 0)];
 
     while let Some((dir, depth)) = stack.pop() {
+        if params.cancel.load(Ordering::Relaxed) {
+            return;
+        }
         // Only symlinks need a canonical path: lstat is far cheaper than realpath.
         let is_symlink = tokio::fs::symlink_metadata(&dir)
             .await
@@ -116,6 +126,9 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
         };
 
         loop {
+            if params.cancel.load(Ordering::Relaxed) {
+                return;
+            }
             let entry = match entries.next_entry().await {
                 Ok(Some(e)) => e,
                 Ok(None) => break,
@@ -280,6 +293,7 @@ async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
     };
 
     let size = metadata.len() as i64;
+    let (device_id, inode) = file_identity(&metadata);
     let mtime = match metadata.modified() {
         Ok(time) => match time.duration_since(std::time::UNIX_EPOCH) {
             Ok(d) => d.as_secs() as i64,
@@ -306,5 +320,24 @@ async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
         db_path,
         size,
         mtime,
+        device_id,
+        inode,
     });
+}
+
+/// `(device_id, inode)` on Unix; `(None, None)` where the platform has no
+/// inode identity (Windows uses the exact size+mtime fallback for rows that
+/// went missing in the same scan).
+#[cfg(unix)]
+fn file_identity(metadata: &std::fs::Metadata) -> (Option<i64>, Option<i64>) {
+    use std::os::unix::fs::MetadataExt;
+    match (i64::try_from(metadata.dev()), i64::try_from(metadata.ino())) {
+        (Ok(device), Ok(inode)) => (Some(device), Some(inode)),
+        _ => (None, None),
+    }
+}
+
+#[cfg(not(unix))]
+fn file_identity(_metadata: &std::fs::Metadata) -> (Option<i64>, Option<i64>) {
+    (None, None)
 }

@@ -14,6 +14,8 @@ export interface ScanProgressState {
   probeDone?: number;
   probeTotal?: number;
   probeFailed?: number;
+  /** Terminal marker for the probe pool (set on final progress or cancellation). */
+  probeRunComplete?: boolean;
   /** Enrichment counters — arrive after scan.completed. */
   enrichDone?: number;
   enrichTotal?: number;
@@ -106,16 +108,21 @@ export function isBackgroundProcessing(state: {
   enrichRunComplete?: boolean;
   probeDone?: number;
   probeTotal?: number;
+  probeRunComplete?: boolean;
   phase?: unknown;
 }): boolean {
   const enrichActive =
-    (state.enrichTotal ?? 0) > 0 && (state.enrichDone ?? 0) < (state.enrichTotal ?? 0);
+    (state.enrichTotal ?? 0) > 0 &&
+    (state.enrichDone ?? 0) < (state.enrichTotal ?? 0) &&
+    state.enrichRunComplete !== true;
   // Show-first (TV) run: `enrichTotal` stays 0, so episodes-written is the only signal —
   // active until the run's final event (enrichRunComplete).
   const showFirstActive =
     isShowFirstRun(state) && state.enrichRunComplete !== true;
   const probeActive =
-    (state.probeTotal ?? 0) > 0 && (state.probeDone ?? 0) < (state.probeTotal ?? 0);
+    (state.probeTotal ?? 0) > 0 &&
+    (state.probeDone ?? 0) < (state.probeTotal ?? 0) &&
+    state.probeRunComplete !== true;
   return enrichActive || showFirstActive || probeActive;
 }
 
@@ -139,14 +146,29 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
         itemsAdded: num(scan?.files_inserted),
       };
     }
-    case "probe.batch_progress":
+    // A cancel landing during the phase-2 DB apply can emit scan.cancelled
+    // followed by scan.completed for the committed walk; both are terminal.
+    case "scan.cancelled":
+      return {
+        ...state,
+        phase: "complete",
+        enrichRunComplete: true,
+        probeRunComplete: true,
+      };
+    case "probe.batch_progress": {
+      const done = num(payload.done);
+      const total = num(payload.total);
       return {
         ...state,
         probeStartedAt: state.probeStartedAt ?? Date.now(),
-        probeDone: num(payload.done),
-        probeTotal: num(payload.total),
+        probeDone: done,
+        probeTotal: total,
         probeFailed: num(payload.failed),
+        probeRunComplete:
+          state.probeRunComplete === true ||
+          (done !== undefined && total !== undefined && done >= total),
       };
+    }
     case "enrichment.progress":
       return {
         ...state,

@@ -149,8 +149,8 @@ pub use stream::{
 };
 pub use subtitle::{ServedSubtitle, SubtitleBurnIn, SubtitleService, SubtitleServiceError};
 pub use system::{
-    CacheDir, LibraryStorage, NeedsReviewKind, NeedsReviewPage, OidcStatus, StorageDirs,
-    SystemCounts, SystemService,
+    CacheDir, LibraryStorage, NeedsReviewKind, NeedsReviewPage, OidcStatus, ShowEpisodeGaps,
+    StorageDirs, SystemCounts, SystemService,
 };
 pub use technical_info::TechnicalInfoService;
 pub use transcode::{TranscodeByteStream, TranscodeLease, TranscodeProfile, TranscodeService};

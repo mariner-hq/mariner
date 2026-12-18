@@ -53,6 +53,7 @@ timestamped filename in version order:
 |------|---------|
 | `20261208000001_media_probe_state.sql` | per-item probe verdicts |
 | `20261215000001_metadata_refresh_state.sql` | scheduled metadata refresh state |
+| `20261218000001_scanner_identity_collisions_and_episode_gaps.sql` | relink identity, present-only episode uniqueness, collision records, provider episode gaps |
 
 The events sidecar has its own migration set under `migrations/events/`:
 

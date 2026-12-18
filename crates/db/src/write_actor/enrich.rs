@@ -437,69 +437,16 @@ impl WriteActor {
         })
         .collect::<Result<_, WriteError>>()?;
 
-        // A provider may number episodes differently from the local files (season
-        // offsets, specials folded into a numbered season), so an exact miss is
-        // not always a missing file: TVDb's `absolute_number` maps onto the
-        // 1-based position of the sorted local episode sequence.
-        let resolve_local =
-            |season: i64, episode: i64| local_episodes.get(&(season, episode)).cloned();
-
-        // The fallback only runs when every season's local episode numbers are
-        // exactly 1..=max — a gap (e.g. {1,2,4}) would shift later positions onto
-        // the wrong files, so such shows keep the per-episode WARN and skip.
-        // Season 0 (Specials) is excluded because provider absolute numbering
-        // counts regular episodes only, so including them would shift every later
-        // position by the specials count.
-        let mut local_keys: Vec<(i64, i64)> = local_episodes
-            .keys()
-            .copied()
-            .filter(|(s, _)| *s >= 1)
-            .collect();
-        local_keys.sort_unstable();
-        let absolute_index_complete = {
-            let mut by_season: std::collections::HashMap<i64, Vec<i64>> =
-                std::collections::HashMap::new();
-            for (s, e) in &local_keys {
-                by_season.entry(*s).or_default().push(*e);
-            }
-            by_season.into_values().all(|mut eps| {
-                eps.sort_unstable();
-                eps.iter().enumerate().all(|(i, e)| *e == i as i64 + 1)
-            })
-        };
-        let resolve_absolute = |ep: &ProviderEpisode| -> Option<ItemId> {
-            // No absolute number, or a special, means no fallback.
-            let n = ep.absolute_number?;
-            if n < 1 || ep.season_number < 1 {
-                return None;
-            }
-            if !absolute_index_complete {
-                return None;
-            }
-            let (season, episode) = (ep.season_number, ep.episode_number);
-            let (local_season, local_episode) = *local_keys.get(n as usize - 1)?;
-            // Only a real renumbering counts: a same-numbered pair means the exact
-            // match already missed, so it would be an index artifact.
-            if (local_season, local_episode) == (season, episode) {
-                return None;
-            }
-            tracing::debug!(
-                season,
-                episode,
-                local_season,
-                local_episode,
-                "enrich_show_full: absolute match: provider S{season}e{episode} -> local S{local_season}e{local_episode}"
-            );
-            local_episodes.get(&(local_season, local_episode)).cloned()
-        };
-
+        // Provider/local numbering mismatches are reported as gaps for the
+        // admin, never guessed: only an exact `(season, episode)` match maps.
+        let mut provider_gaps: Vec<(i64, i64, Option<String>)> = Vec::new();
         for s in &metadata.seasons {
             for ep in &s.episodes {
-                let Some(item_id) = resolve_local(ep.season_number, ep.episode_number)
-                    .or_else(|| resolve_absolute(ep))
+                let Some(item_id) = local_episodes
+                    .get(&(ep.season_number, ep.episode_number))
+                    .cloned()
                 else {
-                    // Warn rather than skip silently, so a provider/library
-                    // mismatch shows up instead of a gap in the episode grid.
+                    provider_gaps.push((ep.season_number, ep.episode_number, ep.name.clone()));
                     tracing::warn!(
                         season = ep.season_number,
                         episode = ep.episode_number,
@@ -577,6 +524,31 @@ impl WriteActor {
                     .await?;
                 }
             }
+        }
+
+        // Persist the provider-only episode gaps; Media Health combines this with
+        // the live count of local episodes lacking metadata.
+        sqlx::query("DELETE FROM show_provider_episode_gaps WHERE show_id = ?1")
+            .bind(show_id.as_str())
+            .execute(&mut self.conn)
+            .await?;
+        for (season_number, episode_number, name) in &provider_gaps {
+            sqlx::query(
+                "INSERT INTO show_provider_episode_gaps \
+                     (show_id, season_number, episode_number, name, provider, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                 ON CONFLICT(show_id, season_number, episode_number) DO UPDATE SET \
+                     name = excluded.name, provider = excluded.provider, \
+                     updated_at = excluded.updated_at",
+            )
+            .bind(show_id.as_str())
+            .bind(*season_number)
+            .bind(*episode_number)
+            .bind(name.as_deref())
+            .bind(non_empty(metadata.provider.as_str()))
+            .bind(now)
+            .execute(&mut self.conn)
+            .await?;
         }
 
         // Local files the provider's episode list doesn't cover keep NULL
