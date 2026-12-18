@@ -70,6 +70,8 @@ const REPORT: HealthReportResponse = {
     items: { count: 0, items: [] },
     shows: { count: 0, items: [] },
   },
+  collisions: { count: 0, items: [] },
+  episode_gaps: { count: 0, shows: [] },
   libraries: [
     {
       library_id: "lib-1",

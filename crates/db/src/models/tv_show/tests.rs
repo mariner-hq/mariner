@@ -810,3 +810,65 @@ async fn new_episode_after_enrichment_requeues_the_show_for_rescan() {
         "nothing changed inside the window — show must not be re-queued"
     );
 }
+
+#[tokio::test]
+async fn episode_gap_shows_distinguish_local_and_provider_gaps() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib_id = seed_library(&db.handle).await;
+    let (show, season) = seed_show_with_enriched_season(&db.handle, &lib_id, "Gap Show").await;
+
+    let local = insert_episode(&db.handle, &lib_id, &season.id, "/tv/gaps/s01e01.mkv").await;
+    test_support::seed_media_metadata(&db.handle, &local.id, "Gap Show").await;
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["provider"],
+            vec![SqlValue::text("fallback")],
+            vec!["media_item_id"],
+            vec![SqlValue::text(local.id.to_string())],
+        )
+        .await
+        .expect("mark fallback");
+
+    db.handle
+        .insert(
+            WritePriority::Low,
+            TableName::ShowProviderEpisodeGaps,
+            vec![
+                "show_id",
+                "season_number",
+                "episode_number",
+                "name",
+                "provider",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(show.id.as_str()),
+                SqlValue::integer(1),
+                SqlValue::integer(2),
+                SqlValue::text("Provider Only"),
+                SqlValue::text("tmdb"),
+                SqlValue::integer(now()),
+            ],
+        )
+        .await
+        .expect("insert provider gap");
+
+    let (total, rows) = find_episode_gap_shows(&pool, 10)
+        .await
+        .expect("episode gaps");
+    assert_eq!(total, 1);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, show.id);
+    assert_eq!(rows[0].unmatched_local, 1);
+    assert_eq!(rows[0].provider_only, 1);
+    assert_eq!(rows[0].special_gaps, 0);
+
+    let (paths, slots) = episode_gap_details(&pool, &show.id, 20)
+        .await
+        .expect("gap details");
+    assert_eq!(paths, vec!["/tv/gaps/s01e01.mkv".to_owned()]);
+    assert_eq!(slots, vec!["1x2".to_owned()]);
+}

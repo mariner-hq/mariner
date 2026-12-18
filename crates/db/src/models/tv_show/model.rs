@@ -47,6 +47,19 @@ pub struct NewTvShow {
     pub updated_at: i64,
 }
 
+/// One matched show's episode-level health gaps.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct EpisodeGapShow {
+    pub id: ShowId,
+    pub title: String,
+    /// Present local episodes (regular seasons) without real metadata.
+    pub unmatched_local: i64,
+    /// Provider episodes (regular seasons) with no present local file.
+    pub provider_only: i64,
+    /// Both sides' gaps in specials (season 0), kept out of the headline counts.
+    pub special_gaps: i64,
+}
+
 /// Parameters for updating a show's metadata fields.
 pub struct ShowMetadataUpdate<'a> {
     pub provider_id: Option<&'a str>,

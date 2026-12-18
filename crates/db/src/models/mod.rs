@@ -80,8 +80,9 @@ pub use media_image::MediaImage;
 pub use media_item::{
     DuplicateGroup, DuplicateItem, FindByAlbumIdPaginated, FindByArtistIdPaginated,
     FindByGenrePaginated, FindByPersonPaginated, FindBySeasonIdPaginated, FindByShowIdPaginated,
-    HealthItem, LinkToAlbumParams, LinkToSeasonParams, MediaItem, MediaItemWithLibrary,
-    NewMediaItem, ResultKind, ScanPreload, SearchMatch,
+    HealthItem, InsertedMediaItem, LinkToAlbumParams, LinkToSeasonParams, MediaItem,
+    MediaItemWithLibrary, NewMediaItem, NewScanCollision, RelinkCandidate, RelinkMediaItem,
+    ResultKind, ScanCollisionView, ScanItemUpdate, ScanPreload, SearchMatch,
 };
 pub use media_marker::{DetectionMethod, MarkerKind, MarkerSource, MediaMarker, NewMarker};
 pub use media_metadata::{MediaMetadata, NewMediaMetadata, UpdateMediaMetadata};

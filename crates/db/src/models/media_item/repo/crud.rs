@@ -196,8 +196,23 @@ pub async fn find_scan_preload_by_library_id(
     pool: &SqlitePool,
     library_id: LibraryId,
 ) -> Result<Vec<ScanPreload>, ModelError> {
-    sqlx::query_as::<_, (ItemId, String, i64, i64, Option<i64>)>(
-        "SELECT id, path, size, mtime, missing_since FROM media_items WHERE library_id = ?1",
+    sqlx::query_as::<
+        _,
+        (
+            ItemId,
+            String,
+            i64,
+            i64,
+            Option<i64>,
+            Option<SeasonId>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+        ),
+    >(
+        "SELECT id, path, size, mtime, missing_since, season_id, episode_number, \
+                device_id, inode \
+         FROM media_items WHERE library_id = ?1",
     )
     .bind(library_id)
     .fetch_all(pool)
@@ -205,13 +220,29 @@ pub async fn find_scan_preload_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
     .map(|rows| {
         rows.into_iter()
-            .map(|(id, path, size, mtime, missing_since)| ScanPreload {
-                id,
-                path,
-                size,
-                mtime,
-                missing_since,
-            })
+            .map(
+                |(
+                    id,
+                    path,
+                    size,
+                    mtime,
+                    missing_since,
+                    season_id,
+                    episode_number,
+                    device_id,
+                    inode,
+                )| ScanPreload {
+                    id,
+                    path,
+                    size,
+                    mtime,
+                    missing_since,
+                    season_id,
+                    episode_number,
+                    device_id,
+                    inode,
+                },
+            )
             .collect()
     })
 }
@@ -521,14 +552,14 @@ pub async fn find_by_ids(pool: &SqlitePool, ids: &[ItemId]) -> Result<Vec<MediaI
 // amortises the per-row fsync that dominates cold-start scans.
 
 /// Bulk-insert items in one transaction. `INSERT OR IGNORE` skips a row that
-/// violates a unique constraint instead of aborting the batch; returns the count
-/// actually inserted.
+/// violates a unique constraint instead of aborting the batch; returns the
+/// rows actually inserted (`id`, `path`).
 pub async fn insert_batch(
     write_actor: &WriteActorHandle,
     items: &[NewMediaItem],
-) -> Result<u64, ModelError> {
+) -> Result<Vec<InsertedMediaItem>, ModelError> {
     if items.is_empty() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
 
     let (tx, rx) = oneshot::channel();
@@ -544,11 +575,11 @@ pub async fn insert_batch(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Bulk-update size and mtime; all statements share one transaction so the
-/// fsync is amortised across every row.
+/// Bulk-update size, mtime and captured file identity; all statements share one
+/// transaction so the fsync is amortised across every row.
 pub async fn update_size_mtime_batch(
     write_actor: &WriteActorHandle,
-    updates: &[(ItemId, i64, i64)], // (id, size, mtime)
+    updates: &[ScanItemUpdate],
 ) -> Result<(), ModelError> {
     if updates.is_empty() {
         return Ok(());
@@ -566,6 +597,47 @@ pub async fn update_size_mtime_batch(
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
+}
+
+/// Update missing rows onto their renamed/moved file in one transaction.
+pub async fn relink_items_batch(
+    write_actor: &WriteActorHandle,
+    updates: &[RelinkMediaItem],
+) -> Result<u64, ModelError> {
+    if updates.is_empty() {
+        return Ok(0);
+    }
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_low(WriteCommand::RelinkBatch {
+            updates: updates.to_vec(),
+            reply: tx,
+        })
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Replace the persisted present-file collision list for one library.
+pub async fn replace_scan_collisions(
+    write_actor: &WriteActorHandle,
+    library_id: LibraryId,
+    collisions: &[NewScanCollision],
+) -> Result<u64, ModelError> {
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_low(WriteCommand::ReplaceScanCollisions {
+            library_id,
+            collisions: collisions.to_vec(),
+            reply: tx,
+        })
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Bulk-clear `missing_since` for many media items (files reappeared).

@@ -29,11 +29,7 @@ pub(super) async fn maybe_finalize(
     if !c.run_active.load(Ordering::Relaxed) {
         return;
     }
-    let items_done =
-        c.total_processed.load(Ordering::Relaxed) >= c.enqueued_total.load(Ordering::Relaxed);
-    // u64 — can never go negative; `== 0` means "no show tasks in flight".
-    let shows_done = c.pending_shows.load(Ordering::Relaxed) == 0;
-    if !(items_done && shows_done) {
+    if c.pending_tasks.load(Ordering::Relaxed) != 0 {
         return;
     }
     if c.run_active
@@ -42,6 +38,11 @@ pub(super) async fn maybe_finalize(
     {
         return;
     }
+    let status = if c.cancel_requested.load(Ordering::Relaxed) {
+        "cancelled"
+    } else {
+        "done"
+    };
 
     let (tx, rx) = tokio::sync::oneshot::channel();
     let _ = write_actor
@@ -55,7 +56,7 @@ pub(super) async fn maybe_finalize(
                 "enrichment_episodes_written",
             ],
             set_values: vec![
-                SqlValue::text("done"),
+                SqlValue::text(status),
                 SqlValue::integer(c.total_processed.load(Ordering::Relaxed) as i64),
                 SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
                 SqlValue::integer(c.failed.load(Ordering::Relaxed) as i64),
@@ -143,6 +144,7 @@ impl EnrichmentWorkerPool {
             .count() as u64;
         c.enqueued_total.fetch_add(item_count, Ordering::Relaxed);
         c.pending_shows.fetch_add(show_count, Ordering::Relaxed);
+        c.pending_tasks.fetch_add(count, Ordering::Relaxed);
         for (i, task) in tasks.into_iter().enumerate() {
             let task = match task {
                 EnrichmentTask::Item {
@@ -187,6 +189,13 @@ impl EnrichmentWorkerPool {
     pub fn note_run_aborted(&self, library_id: &LibraryId) {
         let c = enrichment_counters_for(&self.counters, library_id);
         c.run_active.store(false, Ordering::Relaxed);
+    }
+
+    /// Stop the active run: queued tasks are skipped (not executed) by workers,
+    /// in-flight tasks finish, and the run finalizes as `cancelled`.
+    pub fn cancel_run(&self, library_id: &LibraryId) {
+        let c = enrichment_counters_for(&self.counters, library_id);
+        c.cancel_requested.store(true, Ordering::Relaxed);
     }
 
     /// Handed out per library so concurrent run-start sequences contend on one lock.

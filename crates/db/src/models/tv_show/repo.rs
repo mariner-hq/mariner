@@ -1,4 +1,4 @@
-use super::model::TvShow;
+use super::model::{EpisodeGapShow, TvShow};
 use crate::models::error::ModelError;
 use crate::models::media_item::{push_metadata_present_show, push_show_library_filter};
 use crate::models::media_metadata::push_content_rating_filter_on;
@@ -672,6 +672,115 @@ pub async fn find_needs_review_shows_paginated(
         row.fold_unified_reason();
     }
     Ok(rows)
+}
+
+/// Matched shows with episode-level gaps: present local episodes lacking real
+/// metadata and provider episodes with no present local file, distinct regular
+/// seasons from specials.
+pub async fn find_episode_gap_shows(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<(i64, Vec<EpisodeGapShow>), ModelError> {
+    #[derive(sqlx::FromRow)]
+    struct RowWithTotal {
+        total: i64,
+        id: ShowId,
+        title: String,
+        unmatched_local: i64,
+        provider_only: i64,
+        special_gaps: i64,
+    }
+
+    let rows = sqlx::query_as::<_, RowWithTotal>(
+        "SELECT COUNT(*) OVER () AS total, id, title, unmatched_local, provider_only, special_gaps \
+         FROM ( \
+           SELECT s.id AS id, s.title AS title, \
+             (SELECT COUNT(*) FROM tv_seasons tvs \
+                JOIN media_items mi ON mi.season_id = tvs.id \
+                LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+               WHERE tvs.show_id = s.id AND tvs.season_number >= 1 \
+                 AND mi.library_id = s.library_id AND mi.missing_since IS NULL \
+                 AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)) AS unmatched_local, \
+             (SELECT COUNT(*) FROM show_provider_episode_gaps g \
+               WHERE g.show_id = s.id AND g.season_number >= 1 \
+                 AND NOT EXISTS (SELECT 1 FROM tv_seasons tvs \
+                    JOIN media_items mi ON mi.season_id = tvs.id \
+                   WHERE tvs.show_id = s.id AND tvs.season_number = g.season_number \
+                     AND mi.episode_number = g.episode_number AND mi.missing_since IS NULL)) AS provider_only, \
+             ((SELECT COUNT(*) FROM tv_seasons tvs \
+                JOIN media_items mi ON mi.season_id = tvs.id \
+                LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+               WHERE tvs.show_id = s.id AND tvs.season_number < 1 \
+                 AND mi.library_id = s.library_id AND mi.missing_since IS NULL \
+                 AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)) \
+              + (SELECT COUNT(*) FROM show_provider_episode_gaps g \
+               WHERE g.show_id = s.id AND g.season_number < 1 \
+                 AND NOT EXISTS (SELECT 1 FROM tv_seasons tvs \
+                    JOIN media_items mi ON mi.season_id = tvs.id \
+                   WHERE tvs.show_id = s.id AND tvs.season_number = g.season_number \
+                     AND mi.episode_number = g.episode_number AND mi.missing_since IS NULL))) AS special_gaps \
+           FROM tv_shows s \
+           WHERE s.provider_id IS NOT NULL AND TRIM(s.provider_id) <> '' \
+         ) gaps \
+         WHERE unmatched_local > 0 OR provider_only > 0 OR special_gaps > 0 \
+         ORDER BY title LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    let total = rows.first().map(|r| r.total).unwrap_or(0);
+    let shows = rows
+        .into_iter()
+        .map(|r| EpisodeGapShow {
+            id: r.id,
+            title: r.title,
+            unmatched_local: r.unmatched_local,
+            provider_only: r.provider_only,
+            special_gaps: r.special_gaps,
+        })
+        .collect();
+    Ok((total, shows))
+}
+
+/// Capped local paths and provider slots for ONE show's episode gaps.
+pub async fn episode_gap_details(
+    pool: &SqlitePool,
+    show_id: &ShowId,
+    limit: i64,
+) -> Result<(Vec<String>, Vec<String>), ModelError> {
+    let paths: Vec<String> = sqlx::query_scalar(
+        "SELECT mi.path FROM tv_seasons tvs \
+           JOIN media_items mi ON mi.season_id = tvs.id \
+           LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+          WHERE tvs.show_id = ?1 AND tvs.season_number >= 1 \
+            AND mi.missing_since IS NULL \
+            AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1) \
+          ORDER BY tvs.season_number, mi.episode_number, mi.path LIMIT ?2",
+    )
+    .bind(show_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    let slots: Vec<String> = sqlx::query_scalar(
+        "SELECT CAST(g.season_number AS TEXT) || 'x' || CAST(g.episode_number AS TEXT) \
+         FROM show_provider_episode_gaps g \
+          WHERE g.show_id = ?1 AND g.season_number >= 1 \
+            AND NOT EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+             WHERE tvs.show_id = ?1 AND tvs.season_number = g.season_number \
+               AND mi.episode_number = g.episode_number AND mi.missing_since IS NULL) \
+          ORDER BY g.season_number, g.episode_number LIMIT ?2",
+    )
+    .bind(show_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok((paths, slots))
 }
 
 /// Every show's id + title — the extras roll-up's folder→show matcher, so a large

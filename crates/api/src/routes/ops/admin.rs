@@ -6,13 +6,14 @@ use crate::error::ApiError;
 use crate::middleware::{AuthUser, require_admin};
 use crate::routes::dto::{
     ActiveSessionsResponse, ApplyShowMetadataResponse, BucketSplitResponse, DuplicateGroupResponse,
-    DuplicateResolutionAction, DuplicateResolutionResponse, HealthGroupResponse,
-    HealthItemResponse, HealthReason, HealthReportResponse, LibraryMountsResponse,
-    LibraryPipelineStatusResponse, MetadataCandidateResponse, MetadataHealthGroupResponse,
-    MetadataHealthItemResponse, MetadataProviderDefaults, MetadataProvidersResponse,
-    MetadataRefreshStatusResponse, MissingMetadataResponse, NeedsReviewPageResponse,
-    ProviderApplyRequest, ProviderSearchRequest, ResolveDuplicatesRequest,
-    TrickplayGenerateResponse, UndoDuplicateResolutionRequest,
+    DuplicateResolutionAction, DuplicateResolutionResponse, EpisodeGapsResponse,
+    HealthGroupResponse, HealthItemResponse, HealthReason, HealthReportBuckets,
+    HealthReportResponse, LibraryMountsResponse, LibraryPipelineStatusResponse,
+    MetadataCandidateResponse, MetadataHealthGroupResponse, MetadataHealthItemResponse,
+    MetadataProviderDefaults, MetadataProvidersResponse, MetadataRefreshStatusResponse,
+    MissingMetadataResponse, NeedsReviewPageResponse, ProviderApplyRequest, ProviderSearchRequest,
+    ResolveDuplicatesRequest, ScanCollisionsResponse, TrickplayGenerateResponse,
+    UndoDuplicateResolutionRequest,
 };
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
@@ -432,18 +433,26 @@ async fn get_health(
                 .collect(),
         ),
     );
+    let collisions =
+        ScanCollisionsResponse::from_rows(health.collision_total, &health.collision_rows);
+    let episode_gaps =
+        EpisodeGapsResponse::from_rows(health.episode_gap_total, &health.episode_gap_rows);
     Ok(Json(HealthReportResponse::new(
         mariner_core::util::now_secs().unwrap_or(0),
-        missing,
-        needs_review,
-        fallback,
-        unmatched,
-        missing_metadata,
-        health
-            .libraries
-            .iter()
-            .map(LibraryPipelineStatusResponse::from_library)
-            .collect(),
+        HealthReportBuckets {
+            missing,
+            needs_review,
+            fallback,
+            unmatched,
+            missing_metadata,
+            collisions,
+            episode_gaps,
+            libraries: health
+                .libraries
+                .iter()
+                .map(LibraryPipelineStatusResponse::from_library)
+                .collect(),
+        },
     )))
 }
 

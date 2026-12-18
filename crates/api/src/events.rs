@@ -6,8 +6,8 @@
 use async_trait::async_trait;
 use mariner_core::events::{
     BulkEnrichmentProgress, DomainEvent, DownloadUpdated, EventSubscriber, ItemMetadataUpdated,
-    JobUpdated, LibraryScanned, ProbeBatchProgress, StreamStarted, TrickplayBatchProgress,
-    TrickplayFailed, TrickplayGenerated,
+    JobUpdated, LibraryScanned, ProbeBatchProgress, ScanCancelled, StreamStarted,
+    TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
 };
 
 /// Logs every domain event with structured, event-specific fields.
@@ -56,6 +56,14 @@ impl EventSubscriber for LoggingSubscriber {
         }
         if let Some(e) = event.as_any().downcast_ref::<ProbeBatchProgress>() {
             log_probe_progress(e);
+            return;
+        }
+        if let Some(e) = event.as_any().downcast_ref::<ScanCancelled>() {
+            tracing::info!(
+                event = ScanCancelled::EVENT_NAME,
+                library_id = %e.library_id,
+                "scan cancelled"
+            );
             return;
         }
         if let Some(e) = event.as_any().downcast_ref::<TrickplayGenerated>() {
@@ -143,6 +151,7 @@ fn log_library_scanned(e: &LibraryScanned) {
         files_skipped = e.report.files_skipped,
         files_marked_missing = e.report.files_marked_missing,
         files_reappeared = e.report.files_reappeared,
+        files_relinked = e.report.files_relinked,
         issues = e.report.issues.len(),
         "library scanned"
     );
@@ -318,6 +327,7 @@ mod tests {
                 files_updated: 1,
                 files_marked_missing: 0,
                 files_reappeared: 0,
+                files_relinked: 0,
                 issues: Vec::new(),
             },
         }

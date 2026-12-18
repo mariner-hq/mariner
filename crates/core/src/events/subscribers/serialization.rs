@@ -5,9 +5,10 @@
 
 use crate::events::{
     BackupCreated, BackupRestored, BulkEnrichmentProgress, DomainEvent, DownloadUpdated,
-    ItemMetadataUpdated, JobUpdated, LibraryScanned, ProbeBatchProgress, ScanCompleted,
-    ScanScheduleUpdated, ScanStarted, ScanWalkProgress, ScheduledTaskUpdated, SessionRevoked,
-    SettingsUpdated, StreamStarted, TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
+    ItemMetadataUpdated, JobUpdated, LibraryScanned, ProbeBatchProgress, ScanCancelled,
+    ScanCompleted, ScanScheduleUpdated, ScanStarted, ScanWalkProgress, ScheduledTaskUpdated,
+    SessionRevoked, SettingsUpdated, StreamStarted, TrickplayBatchProgress, TrickplayFailed,
+    TrickplayGenerated,
 };
 
 /// The stable event name is inserted under `event`, so the payload is
@@ -50,6 +51,9 @@ fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
         return serde_json::to_value(e).ok();
     }
     if let Some(e) = event.as_any().downcast_ref::<ScanCompleted>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<ScanCancelled>() {
         return serde_json::to_value(e).ok();
     }
     if let Some(e) = event.as_any().downcast_ref::<TrickplayGenerated>() {
@@ -99,6 +103,7 @@ mod tests {
             files_updated: 0,
             files_marked_missing: 0,
             files_reappeared: 0,
+            files_relinked: 0,
             issues: vec![ScanIssue {
                 path: "/mnt/broken.mkv".to_owned(),
                 message: "permission denied".to_owned(),
@@ -215,6 +220,9 @@ mod tests {
                 library_id: LibraryId::new(),
                 scan: scan_report(),
                 duration_secs: 7,
+            }),
+            Box::new(ScanCancelled {
+                library_id: LibraryId::new(),
             }),
             Box::new(TrickplayGenerated {
                 item_id: ItemId::new(),

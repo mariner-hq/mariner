@@ -7,12 +7,16 @@
 use crate::events::{EventBus, LibraryScanned, ScanWalkProgress};
 use crate::scanner::walker;
 use crate::{ItemId, LibraryId, SeasonId};
-use mariner_db::models::{Library, LibraryType, NewMediaItem, ScanPreload};
+use mariner_db::models::media_item::{
+    NewMediaItem, NewScanCollision, RelinkCandidate, RelinkMediaItem, ScanItemUpdate,
+};
+use mariner_db::models::{Library, LibraryType, ScanPreload};
 use mariner_db::write_actor::WriteActorHandle;
 use mariner_naming::parse_filename;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 
 #[cfg(test)]
@@ -40,6 +44,8 @@ pub enum ScanError {
     DatabaseError(String),
     #[error("filesystem error: {0}")]
     FsError(String),
+    #[error("scan cancelled")]
+    Cancelled,
 }
 
 /// A single recoverable issue encountered during a scan.
@@ -66,6 +72,8 @@ pub struct ScanReport {
     pub files_marked_missing: usize,
     /// Previously missing files found again; `missing_since` is cleared.
     pub files_reappeared: usize,
+    /// Missing rows relinked onto renamed/moved files, preserving item identity.
+    pub files_relinked: usize,
     /// Per-file issues collected during the walk; one issue never aborts the scan.
     pub issues: Vec<ScanIssue>,
 }
@@ -83,6 +91,51 @@ fn now_secs() -> Result<i64, ScanError> {
 /// Normalize a show title for case-insensitive dedup.
 fn normalize_name(s: &str) -> String {
     mariner_types::normalize_name(s)
+}
+
+/// The `(season_id, episode_number)` a TV path parses to, if it resolves to a
+/// scaffolded season.
+fn tv_binding(
+    path: &str,
+    tv_seasons: &HashMap<(String, i64), SeasonId>,
+) -> (Option<SeasonId>, Option<i64>) {
+    parse_filename(Path::new(path), &LibraryType::Tv)
+        .and_then(|parsed| {
+            let key = (normalize_name(&parsed.title), parsed.season?);
+            tv_seasons
+                .get(&key)
+                .map(|sid| (Some(sid.clone()), parsed.episodes.first().copied()))
+        })
+        .unwrap_or((None, None))
+}
+
+fn collision_issue(report: &mut ScanReport, loser_path: &str, winner_path: &str) {
+    report.issues.push(ScanIssue {
+        path: loser_path.to_owned(),
+        message: format!(
+            "episode collision: {loser_path} conflicts with {winner_path} for the same season/episode slot"
+        ),
+    });
+}
+
+fn add_collision(
+    collisions: &mut Vec<NewScanCollision>,
+    library_id: &LibraryId,
+    winner_item_id: ItemId,
+    loser_path: &str,
+    season_id: &SeasonId,
+    episode_number: i64,
+    now: i64,
+) {
+    collisions.push(NewScanCollision {
+        library_id: library_id.clone(),
+        winner_item_id,
+        loser_path: loser_path.to_owned(),
+        season_id: season_id.clone(),
+        episode_number,
+        created_at: now,
+        updated_at: now,
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -185,25 +238,42 @@ impl ScannerService {
         library: &Library,
         root_path: &Path,
     ) -> Result<ScanReport, ScanError> {
-        self.scan_library_with_progress(library, root_path, |_| {})
+        let cancel = AtomicBool::new(false);
+        self.scan_library_with_progress_cancellable(library, root_path, &cancel, |_| {})
             .await
     }
 
     /// Scan a library's root path, calling `on_progress` with the cumulative file count at
     /// most every 100 files (never for skipped files, so the cost is bounded).
-    ///
+    pub async fn scan_library_with_progress<F>(
+        &self,
+        library: &Library,
+        root_path: &Path,
+        on_progress: F,
+    ) -> Result<ScanReport, ScanError>
+    where
+        F: FnMut(ScanWalkProgress) + Send + 'static,
+    {
+        let cancel = AtomicBool::new(false);
+        self.scan_library_with_progress_cancellable(library, root_path, &cancel, on_progress)
+            .await
+    }
+
     /// Two phases: walk the filesystem into an in-memory buffer, then apply that buffer to
     /// the preloaded DB state in batched write-actor commands inside one transaction. This
     /// decouples filesystem I/O from database I/O and avoids the per-row fsync that
     /// dominated first-scan time.
     ///
     /// Rescans skip files with unchanged size/mtime, update changed ones in place without
-    /// touching `media_metadata`, set `missing_since` on vanished files instead of deleting
-    /// them, and clear it when they reappear. One unreadable path never aborts the scan.
-    pub async fn scan_library_with_progress<F>(
+    /// touching `media_metadata`, relink moved/renamed rows by filesystem identity, set
+    /// `missing_since` on vanished files instead of deleting them, and clear it when they
+    /// reappear. Cancellation mid-walk returns without any DB mutation. One unreadable path
+    /// never aborts the scan.
+    pub async fn scan_library_with_progress_cancellable<F>(
         &self,
         library: &Library,
         root_path: &Path,
+        cancel: &AtomicBool,
         mut on_progress: F,
     ) -> Result<ScanReport, ScanError>
     where
@@ -226,6 +296,7 @@ impl ScannerService {
 
         let extensions = walker::matching_extensions(library.r#type);
         let preloaded = preload_scan_data(&self.pool, library.id.clone()).await?;
+        let preloaded_ids: HashSet<ItemId> = preloaded.values().map(|p| p.id.clone()).collect();
         let estimated_capacity = preloaded.len().max(512);
 
         let mut report = ScanReport {
@@ -235,6 +306,7 @@ impl ScannerService {
             files_updated: 0,
             files_marked_missing: 0,
             files_reappeared: 0,
+            files_relinked: 0,
             issues: Vec::new(),
         };
 
@@ -255,6 +327,7 @@ impl ScannerService {
             // TV libraries keep the show/season shape: a non-season dir below a show
             // (Featurettes, Deleted Scenes, …) is not descended, so no fake show is scaffolded.
             tv_layout: library.r#type == LibraryType::Tv,
+            cancel,
             on_file_found: Some(Box::new(move || {
                 files_found += 1;
                 if files_found.is_multiple_of(100) {
@@ -267,78 +340,375 @@ impl ScannerService {
         })
         .await;
 
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ScanError::Cancelled);
+        }
+
+        // Deterministic order makes same-scan collisions choose the lower path.
+        scanned_files.sort_by(|a, b| a.db_path.cmp(&b.db_path));
+
         // ── Phase 1.5: TV hierarchy — scaffold shows & seasons from filenames ──
 
-        // (show title, season) → SeasonId, so new items can carry season_id.
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ScanError::Cancelled);
+        }
         let tv_seasons: HashMap<(String, i64), SeasonId> = if library.r#type == LibraryType::Tv {
             self.scaffold_tv_hierarchy(library.id.clone(), &scanned_files)
                 .await?
         } else {
             HashMap::new()
         };
+        let parsed_tv: HashMap<String, (Option<SeasonId>, Option<i64>)> =
+            if library.r#type == LibraryType::Tv {
+                scanned_files
+                    .iter()
+                    .map(|sf| (sf.db_path.clone(), tv_binding(&sf.db_path, &tv_seasons)))
+                    .collect()
+            } else {
+                HashMap::new()
+            };
 
         // ── Phase 2: batch-process collected files against DB state ──────────
 
         let now = now_secs()?;
-        let mut to_insert: Vec<NewMediaItem> = Vec::with_capacity(scanned_files.len());
-        let mut to_update: Vec<(ItemId, i64, i64)> = Vec::new(); // (id, size, mtime)
-        let mut reappeared_ids: Vec<ItemId> = Vec::new();
-
-        for sf in &scanned_files {
-            if let Some(preload) = preloaded.get(&sf.db_path) {
-                if preload.missing_since.is_some() {
-                    reappeared_ids.push(preload.id.clone());
-                }
-                if preload.size != sf.size || preload.mtime != sf.mtime {
-                    to_update.push((preload.id.clone(), sf.size, sf.mtime));
-                } else {
-                    report.files_skipped += 1;
-                }
-            } else {
-                let (season_id, episode_number) = if library.r#type == LibraryType::Tv {
-                    parse_filename(Path::new(&sf.db_path), &LibraryType::Tv)
-                        .and_then(|parsed| {
-                            let key = (normalize_name(&parsed.title), parsed.season?);
-                            tv_seasons
-                                .get(&key)
-                                .map(|sid| (Some(sid.clone()), parsed.episodes.first().copied()))
-                        })
-                        .unwrap_or((None, None))
-                } else {
-                    (None, None)
-                };
-                to_insert.push(
-                    NewMediaItem::builder()
-                        .library_id(library.id.clone())
-                        .path(sf.db_path.clone())
-                        .size(sf.size)
-                        .mtime(sf.mtime)
-                        .season_id(season_id)
-                        .episode_number(episode_number)
-                        .album_id(None)
-                        .track_number(None)
-                        .created_at(now)
-                        .updated_at(now)
-                        .build()
-                        .map_err(|e| ScanError::DatabaseError(e.to_string()))?,
-                );
-            }
-        }
-
-        // Each batch is one WriteCommand — never a direct pool write.
         let wa = self.write_actor.as_ref().ok_or_else(|| {
             ScanError::DatabaseError(
                 "write_actor not set — call with_write_actor() before running a scan".into(),
             )
         })?;
+        let library_type = library.r#type.as_str();
 
-        let inserted = mariner_db::models::media_item::insert_batch(wa, &to_insert)
+        let mut occupied: HashMap<(SeasonId, i64), (ItemId, String)> = HashMap::new();
+        for pre in preloaded.values() {
+            if pre.missing_since.is_none()
+                && seen.contains(&pre.path)
+                && let (Some(sid), Some(ep)) = (&pre.season_id, pre.episode_number)
+            {
+                occupied.insert((sid.clone(), ep), (pre.id.clone(), pre.path.clone()));
+            }
+        }
+
+        let mut to_update: Vec<ScanItemUpdate> = Vec::new();
+        let mut reappeared_ids: Vec<ItemId> = Vec::new();
+        let mut collisions: Vec<NewScanCollision> = Vec::new();
+        let mut new_files: Vec<&walker::ScannedFile> = Vec::new();
+
+        for sf in &scanned_files {
+            let Some(pre) = preloaded.get(&sf.db_path) else {
+                new_files.push(sf);
+                continue;
+            };
+            let parsed = parsed_tv.get(&sf.db_path).cloned().unwrap_or((None, None));
+            let was_missing = pre.missing_since.is_some();
+            let mut binding = (pre.season_id.clone(), pre.episode_number);
+            let mut conflict: Option<(ItemId, String, SeasonId, i64)> = None;
+
+            if was_missing {
+                if let (Some(sid), Some(ep)) = (&binding.0, binding.1)
+                    && let Some((wid, wpath)) = occupied.get(&(sid.clone(), ep))
+                    && wid != &pre.id
+                {
+                    conflict = Some((wid.clone(), wpath.clone(), sid.clone(), ep));
+                }
+            } else if let (Some(psid), Some(pep)) = (parsed.0.clone(), parsed.1)
+                && (binding.0.as_ref() != Some(&psid) || binding.1 != Some(pep))
+            {
+                if let Some((wid, wpath)) = occupied.get(&(psid.clone(), pep)) {
+                    if wid != &pre.id {
+                        conflict = Some((wid.clone(), wpath.clone(), psid.clone(), pep));
+                    } else {
+                        binding = (Some(psid), Some(pep));
+                    }
+                } else {
+                    if let (Some(osid), Some(oep)) = (&binding.0, binding.1)
+                        && occupied
+                            .get(&(osid.clone(), oep))
+                            .is_some_and(|(id, _)| id == &pre.id)
+                    {
+                        occupied.remove(&(osid.clone(), oep));
+                    }
+                    occupied.insert((psid.clone(), pep), (pre.id.clone(), sf.db_path.clone()));
+                    binding = (Some(psid), Some(pep));
+                }
+            }
+
+            if let Some((wid, wpath, sid, ep)) = conflict {
+                add_collision(
+                    &mut collisions,
+                    &library.id,
+                    wid,
+                    &sf.db_path,
+                    &sid,
+                    ep,
+                    now,
+                );
+                collision_issue(&mut report, &sf.db_path, &wpath);
+                if pre.size != sf.size || pre.mtime != sf.mtime {
+                    to_update.push(ScanItemUpdate {
+                        id: pre.id.clone(),
+                        size: sf.size,
+                        mtime: sf.mtime,
+                        device_id: sf.device_id,
+                        inode: sf.inode,
+                        season_id: binding.0,
+                        episode_number: binding.1,
+                    });
+                } else if !was_missing {
+                    report.files_skipped += 1;
+                }
+                continue;
+            }
+
+            if was_missing {
+                reappeared_ids.push(pre.id.clone());
+                if let (Some(sid), Some(ep)) = (&binding.0, binding.1) {
+                    occupied
+                        .entry((sid.clone(), ep))
+                        .or_insert_with(|| (pre.id.clone(), sf.db_path.clone()));
+                }
+            }
+            let changed_meta = pre.size != sf.size || pre.mtime != sf.mtime;
+            let binding_changed = binding.0 != pre.season_id || binding.1 != pre.episode_number;
+            let identity_changed =
+                was_missing && (pre.device_id != sf.device_id || pre.inode != sf.inode);
+            if changed_meta || binding_changed || identity_changed {
+                to_update.push(ScanItemUpdate {
+                    id: pre.id.clone(),
+                    size: sf.size,
+                    mtime: sf.mtime,
+                    device_id: sf.device_id,
+                    inode: sf.inode,
+                    season_id: binding.0,
+                    episode_number: binding.1,
+                });
+            } else {
+                report.files_skipped += 1;
+            }
+        }
+
+        // Candidates for relinking: current-library rows no longer seen on disk.
+        let current_missing: Vec<RelinkCandidate> = preloaded
+            .values()
+            .filter(|p| !seen.contains(&p.path))
+            .map(|p| RelinkCandidate {
+                id: p.id.clone(),
+                library_id: library.id.clone(),
+                path: p.path.clone(),
+                size: p.size,
+                mtime: p.mtime,
+                missing_since: p.missing_since,
+                season_id: p.season_id.clone(),
+                episode_number: p.episode_number,
+                device_id: p.device_id,
+                inode: p.inode,
+            })
+            .collect();
+
+        let mut used_relink_ids: HashSet<ItemId> = HashSet::new();
+        let mut relink_updates: Vec<RelinkMediaItem> = Vec::new();
+        let mut to_insert: Vec<NewMediaItem> = Vec::with_capacity(new_files.len());
+
+        for sf in new_files {
+            let parsed_binding = parsed_tv.get(&sf.db_path).cloned().unwrap_or((None, None));
+            let mut candidate: Option<RelinkCandidate> = None;
+            let mut ambiguous = false;
+
+            if let (Some(dev), Some(ino)) = (sf.device_id, sf.inode) {
+                let mut cands: Vec<RelinkCandidate> = current_missing
+                    .iter()
+                    .filter(|c| {
+                        !used_relink_ids.contains(&c.id)
+                            && c.device_id == Some(dev)
+                            && c.inode == Some(ino)
+                    })
+                    .cloned()
+                    .collect();
+                let cross = mariner_db::models::media_item::find_relink_candidates_by_inode(
+                    &self.pool,
+                    library_type,
+                    dev,
+                    ino,
+                )
+                .await
+                .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+                for c in cross {
+                    if preloaded_ids.contains(&c.id) || used_relink_ids.contains(&c.id) {
+                        continue;
+                    }
+                    let old_exists = tokio::fs::try_exists(&c.path).await.unwrap_or(false);
+                    if !old_exists {
+                        cands.push(c);
+                    }
+                }
+                if cands.len() == 1 {
+                    candidate = cands.pop();
+                } else if cands.len() > 1 {
+                    ambiguous = true;
+                    report.issues.push(ScanIssue {
+                        path: sf.db_path.clone(),
+                        message: format!(
+                            "ambiguous relink: {} matches {} missing rows by filesystem identity",
+                            sf.db_path,
+                            cands.len()
+                        ),
+                    });
+                }
+            }
+
+            if candidate.is_none() && !ambiguous {
+                let mut cands: Vec<RelinkCandidate> = current_missing
+                    .iter()
+                    .filter(|c| {
+                        !used_relink_ids.contains(&c.id)
+                            && c.missing_since.is_none()
+                            && c.size == sf.size
+                            && c.mtime == sf.mtime
+                    })
+                    .cloned()
+                    .collect();
+                if cands.len() == 1 {
+                    candidate = cands.pop();
+                } else if cands.len() > 1 {
+                    report.issues.push(ScanIssue {
+                        path: sf.db_path.clone(),
+                        message: format!(
+                            "ambiguous relink: {} matches {} newly missing rows by size+mtime",
+                            sf.db_path,
+                            cands.len()
+                        ),
+                    });
+                }
+            }
+
+            if let Some(cand) = candidate {
+                let same_library = cand.library_id == library.id;
+                let mut target_binding = if library.r#type == LibraryType::Tv {
+                    parsed_binding.clone()
+                } else {
+                    (None, None)
+                };
+                let parsed_full = target_binding.0.is_some() && target_binding.1.is_some();
+                if library.r#type == LibraryType::Tv && !parsed_full {
+                    if same_library {
+                        target_binding = (cand.season_id.clone(), cand.episode_number);
+                    } else {
+                        target_binding = (None, None);
+                    }
+                }
+                if library.r#type == LibraryType::Tv
+                    && !same_library
+                    && (target_binding.0.is_none() || target_binding.1.is_none())
+                {
+                    // Cannot rebind into the target library without a parsed episode.
+                } else {
+                    let mut chosen = target_binding.clone();
+                    let mut relink_collision: Option<(ItemId, String, SeasonId, i64)> = None;
+                    let mut can_relink = true;
+                    if let (Some(sid), Some(ep)) = (chosen.0.clone(), chosen.1)
+                        && let Some((wid, wpath)) = occupied.get(&(sid.clone(), ep))
+                        && wid != &cand.id
+                    {
+                        if same_library {
+                            let old_full = matches!(
+                                (&cand.season_id, cand.episode_number),
+                                (Some(_), Some(_))
+                            );
+                            let old_free = if let (Some(osid), Some(oep)) =
+                                (&cand.season_id, cand.episode_number)
+                            {
+                                occupied
+                                    .get(&(osid.clone(), oep))
+                                    .is_none_or(|(id, _)| id == &cand.id)
+                            } else {
+                                true
+                            };
+                            if old_full && old_free {
+                                chosen = (cand.season_id.clone(), cand.episode_number);
+                                relink_collision = Some((wid.clone(), wpath.clone(), sid, ep));
+                            } else {
+                                can_relink = false;
+                            }
+                        } else {
+                            can_relink = false;
+                        }
+                    }
+                    if can_relink {
+                        if let (Some(sid), Some(ep)) = (&chosen.0, chosen.1) {
+                            occupied
+                                .entry((sid.clone(), ep))
+                                .or_insert_with(|| (cand.id.clone(), sf.db_path.clone()));
+                        }
+                        relink_updates.push(RelinkMediaItem {
+                            id: cand.id.clone(),
+                            library_id: library.id.clone(),
+                            path: sf.db_path.clone(),
+                            size: sf.size,
+                            mtime: sf.mtime,
+                            device_id: sf.device_id,
+                            inode: sf.inode,
+                            season_id: chosen.0.clone(),
+                            episode_number: chosen.1,
+                            updated_at: now,
+                        });
+                        used_relink_ids.insert(cand.id.clone());
+                        report.files_relinked += 1;
+                        if let Some((wid, wpath, sid, ep)) = relink_collision {
+                            add_collision(
+                                &mut collisions,
+                                &library.id,
+                                wid,
+                                &sf.db_path,
+                                &sid,
+                                ep,
+                                now,
+                            );
+                            collision_issue(&mut report, &sf.db_path, &wpath);
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            to_insert.push(
+                NewMediaItem::builder()
+                    .library_id(library.id.clone())
+                    .path(sf.db_path.clone())
+                    .size(sf.size)
+                    .mtime(sf.mtime)
+                    .device_id(sf.device_id)
+                    .inode(sf.inode)
+                    .season_id(parsed_binding.0)
+                    .episode_number(parsed_binding.1)
+                    .album_id(None)
+                    .track_number(None)
+                    .created_at(now)
+                    .updated_at(now)
+                    .build()
+                    .map_err(|e| ScanError::DatabaseError(e.to_string()))?,
+            );
+        }
+
+        // Mark newly missing rows first so their freed present slots can be
+        // claimed by relinks, episode-binding updates, or replacements.
+        let mut missing_ids: Vec<ItemId> = preloaded
+            .values()
+            .filter(|p| {
+                !seen.contains(&p.path)
+                    && p.missing_since.is_none()
+                    && !used_relink_ids.contains(&p.id)
+            })
+            .map(|p| p.id.clone())
+            .collect();
+        missing_ids.sort_by_key(|id| id.to_string());
+
+        mariner_db::models::media_item::mark_missing_batch(wa, &missing_ids, now)
             .await
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-        report.files_inserted = inserted as usize;
+        report.files_marked_missing = missing_ids.len();
 
-        // Anything not inserted is a duplicate already in the DB (INSERT OR IGNORE races).
-        report.files_skipped += to_insert.len() - (inserted as usize);
+        mariner_db::models::media_item::relink_items_batch(wa, &relink_updates)
+            .await
+            .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
 
         mariner_db::models::media_item::update_size_mtime_batch(wa, &to_update)
             .await
@@ -350,18 +720,60 @@ impl ScannerService {
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_reappeared = reappeared_ids.len();
 
-        // Mark files that were in the DB but NOT seen on disk.
-        let mut missing_ids: Vec<ItemId> = Vec::new();
-        for (path, preload) in &preloaded {
-            if !seen.contains(path) && preload.missing_since.is_none() {
-                missing_ids.push(preload.id.clone());
+        let inserted = mariner_db::models::media_item::insert_batch(wa, &to_insert)
+            .await
+            .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+        report.files_inserted = inserted.len();
+
+        let inserted_by_path: HashMap<String, ItemId> = inserted
+            .iter()
+            .map(|i| (i.path.clone(), i.id.clone()))
+            .collect();
+        for item in &to_insert {
+            let path = item.path();
+            if let Some(id) = inserted_by_path.get(path)
+                && let (Some(sid), Some(ep)) = (item.season_id(), item.episode_number())
+            {
+                occupied.insert((sid, ep), (id.clone(), path.to_owned()));
             }
         }
 
-        mariner_db::models::media_item::mark_missing_batch(wa, &missing_ids, now)
-            .await
-            .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-        report.files_marked_missing = missing_ids.len();
+        let failed: Vec<&NewMediaItem> = to_insert
+            .iter()
+            .filter(|item| !inserted_by_path.contains_key(item.path()))
+            .collect();
+        report.files_skipped += failed.len();
+        for item in failed {
+            if let (Some(sid), Some(ep)) = (item.season_id(), item.episode_number()) {
+                let winner = match occupied.get(&(sid.clone(), ep)) {
+                    Some((id, path)) => Some((id.clone(), path.clone())),
+                    None => mariner_db::models::media_item::find_present_item_by_slot(
+                        &self.pool, &sid, ep,
+                    )
+                    .await
+                    .map_err(|e| ScanError::DatabaseError(e.to_string()))?,
+                };
+                if let Some((wid, wpath)) = winner {
+                    add_collision(
+                        &mut collisions,
+                        &library.id,
+                        wid,
+                        item.path(),
+                        &sid,
+                        ep,
+                        now,
+                    );
+                    collision_issue(&mut report, item.path(), &wpath);
+                }
+            }
+        }
+        mariner_db::models::media_item::replace_scan_collisions(
+            wa,
+            library.id.clone(),
+            &collisions,
+        )
+        .await
+        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
 
         // Publish after the fact; subscribers react to the finished scan without
         // the scanner knowing them.
@@ -1257,7 +1669,7 @@ mod tests {
                 NewMediaItem::builder()
                     .library_id(lib.id.clone())
                     .path(path.to_string_lossy().to_string())
-                    .size(7)
+                    .size(9)
                     .mtime(now)
                     .season_id(None)
                     .episode_number(None)
@@ -1288,5 +1700,226 @@ mod tests {
             .expect("find items");
         let visible: Vec<_> = items.iter().filter(|i| i.missing_since.is_none()).collect();
         assert_eq!(visible.len(), 1, "only the real episode stays visible");
+    }
+
+    #[tokio::test]
+    async fn colliding_episode_files_are_reported_with_both_paths_and_persisted() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
+        let dir = TempDir::new().expect("create temp dir");
+        let season = dir.path().join("Show").join("Season 01");
+        fs::create_dir_all(&season).expect("create season dir");
+
+        let winner = season.join("Show.S01E01.1080p.mkv");
+        let loser = season.join("Show.S01E01.mkv");
+        fs::write(&winner, b"aaa").expect("write winner");
+        fs::write(&loser, b"bbbb").expect("write loser");
+
+        let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan");
+
+        assert_eq!(report.files_inserted, 1);
+        let issue = report
+            .issues
+            .iter()
+            .find(|i| i.message.contains("episode collision"))
+            .expect("collision issue");
+        assert!(
+            issue
+                .message
+                .contains(&winner.to_string_lossy().to_string())
+        );
+        assert!(issue.message.contains(&loser.to_string_lossy().to_string()));
+
+        let (count, collisions) = mariner_db::models::media_item::scan_collisions(&pool, 10)
+            .await
+            .expect("collisions");
+        assert_eq!(count, 1);
+        assert_eq!(collisions.len(), 1);
+        assert_eq!(collisions[0].winner_path, winner.to_string_lossy());
+        assert_eq!(collisions[0].loser_path, loser.to_string_lossy());
+        assert_eq!(collisions[0].show_title.as_deref(), Some("Show"));
+        assert_eq!(collisions[0].season_number, Some(1));
+        assert_eq!(collisions[0].episode_number, 1);
+
+        // Removing the loser clears the persisted collision on the next scan.
+        fs::remove_file(&loser).expect("remove loser");
+        let report2 = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("rescan");
+        assert_no_issues(&report2);
+        let (count2, _) = mariner_db::models::media_item::scan_collisions(&pool, 10)
+            .await
+            .expect("collisions after clear");
+        assert_eq!(count2, 0);
+    }
+
+    #[tokio::test]
+    async fn replacement_file_takes_a_freed_slot_while_old_missing_history_stays() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
+        let dir = TempDir::new().expect("create temp dir");
+        let season = dir.path().join("Show").join("Season 01");
+        fs::create_dir_all(&season).expect("create season dir");
+        let old_path = season.join("Show.S01E01.mkv");
+        fs::write(&old_path, b"old-480p").expect("write old");
+
+        ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("first scan");
+        let items = mariner_db::models::media_item::find_by_library_id(&pool, lib.id.clone())
+            .await
+            .expect("items");
+        assert_eq!(items.len(), 1);
+        let old_id = items[0].id.clone();
+
+        fs::remove_file(&old_path).expect("remove old");
+        let new_path = season.join("Show.S01E01.1080p.mkv");
+        fs::write(&new_path, b"new-1080p-replacement").expect("write replacement");
+
+        let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("replacement scan");
+        assert_eq!(report.files_marked_missing, 1);
+        assert_eq!(report.files_inserted, 1);
+        assert_eq!(report.files_relinked, 0);
+        let (count, _) = mariner_db::models::media_item::scan_collisions(&pool, 10)
+            .await
+            .expect("collisions");
+        assert_eq!(count, 0, "missing + present do not collide");
+
+        let after = mariner_db::models::media_item::find_by_library_id(&pool, lib.id)
+            .await
+            .expect("items after");
+        assert_eq!(after.len(), 2);
+        let old = after.iter().find(|i| i.id == old_id).expect("old row kept");
+        assert!(old.missing_since.is_some());
+        let new = after.iter().find(|i| i.id != old_id).expect("new row");
+        assert!(new.missing_since.is_none());
+        assert_eq!(new.episode_number, Some(1));
+    }
+
+    #[tokio::test]
+    async fn renamed_file_relinks_preserves_identity_metadata_and_reparses_tv_episode() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
+        let dir = TempDir::new().expect("create temp dir");
+        let season = dir.path().join("Show").join("Season 01");
+        fs::create_dir_all(&season).expect("create season dir");
+        let old_path = season.join("Show.S01E01.mkv");
+        fs::write(&old_path, b"episode-content").expect("write episode");
+
+        ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("first scan");
+        let items = mariner_db::models::media_item::find_by_library_id(&pool, lib.id.clone())
+            .await
+            .expect("items");
+        assert_eq!(items.len(), 1);
+        let old_id = items[0].id.clone();
+
+        let t = test_support::now_secs();
+        test_support::insert_media_metadata(
+            &db.handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(old_id.clone())
+                .title("Pilot".to_owned())
+                .year(Some(2020))
+                .runtime(None)
+                .overview(None)
+                .poster_url(None)
+                .provider(Some("tmdb".to_owned()))
+                .provider_id(None)
+                .release_date(None)
+                .vote_average(None)
+                .vote_count(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("metadata"),
+        )
+        .await
+        .expect("insert metadata");
+
+        let new_path = season.join("Show.S01E02.mkv");
+        fs::rename(&old_path, &new_path).expect("rename");
+        let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("rename scan");
+        assert_eq!(report.files_relinked, 1);
+        assert_eq!(report.files_inserted, 0);
+        assert_eq!(report.files_marked_missing, 0);
+
+        let after = mariner_db::models::media_item::find_by_library_id(&pool, lib.id)
+            .await
+            .expect("items after");
+        assert_eq!(after.len(), 1, "no orphan/new row");
+        assert_eq!(after[0].id, old_id, "item identity preserved");
+        assert_eq!(after[0].path, new_path.to_string_lossy());
+        assert_eq!(after[0].episode_number, Some(2), "new filename respected");
+        assert!(after[0].missing_since.is_none());
+        let meta = media_metadata::find_optional_by_media_item_id(&pool, old_id)
+            .await
+            .expect("metadata query")
+            .expect("metadata preserved");
+        assert_eq!(meta.title, "Pilot");
+    }
+
+    #[tokio::test]
+    async fn cancel_mid_walk_returns_promptly_without_db_mutation() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().expect("create temp dir");
+        // Enough files that the walk is still in flight when cancel arrives.
+        for i in 0..12_000 {
+            fs::write(dir.path().join(format!("movie_{i:05}.mkv")), b"x").expect("write file");
+        }
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let scanner = ScannerService::new(pool.clone()).with_write_actor(db.handle.clone());
+        let lib_for_task = lib.clone();
+        let root = dir.path().to_path_buf();
+        let cancel_for_task = cancel.clone();
+        let task = tokio::spawn(async move {
+            scanner
+                .scan_library_with_progress_cancellable(
+                    &lib_for_task,
+                    &root,
+                    cancel_for_task.as_ref(),
+                    |_| {},
+                )
+                .await
+        });
+
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        cancel.store(true, Ordering::Relaxed);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), task)
+            .await
+            .expect("scan should cancel promptly")
+            .expect("join");
+        assert!(matches!(result, Err(ScanError::Cancelled)));
+
+        let preload =
+            mariner_db::models::media_item::find_scan_preload_by_library_id(&pool, lib.id)
+                .await
+                .expect("preload");
+        assert!(preload.is_empty(), "cancelled walk must not mutate the DB");
     }
 }

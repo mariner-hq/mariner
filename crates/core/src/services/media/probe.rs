@@ -29,8 +29,12 @@ struct ProbeCounters {
     already_fresh: AtomicU64,
     failed: AtomicU64,
     generation: AtomicU64,
-    /// Set while a tracked run awaits its final 'done' write.
+    /// Accepted scan jobs not yet completed or cancelled.
+    pending_jobs: AtomicU64,
+    /// Set while a tracked run awaits its final status write.
     run_active: AtomicBool,
+    /// Set by cancellation: queued scan jobs are cancelled and the run finalizes `cancelled`.
+    cancel_requested: AtomicBool,
 }
 
 impl Default for ProbeCounters {
@@ -42,7 +46,9 @@ impl Default for ProbeCounters {
             already_fresh: AtomicU64::new(0),
             failed: AtomicU64::new(0),
             generation: AtomicU64::new(0),
+            pending_jobs: AtomicU64::new(0),
             run_active: AtomicBool::new(false),
+            cancel_requested: AtomicBool::new(false),
         }
     }
 }
@@ -54,7 +60,9 @@ impl ProbeCounters {
         self.probed.store(0, Ordering::Relaxed);
         self.already_fresh.store(0, Ordering::Relaxed);
         self.failed.store(0, Ordering::Relaxed);
+        self.pending_jobs.store(0, Ordering::Relaxed);
         self.run_active.store(false, Ordering::Relaxed);
+        self.cancel_requested.store(false, Ordering::Relaxed);
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -109,9 +117,7 @@ async fn probe_maybe_finalize(
     if !c.run_active.load(Ordering::Relaxed) {
         return;
     }
-    let done =
-        c.total_processed.load(Ordering::Relaxed) >= c.enqueued_total.load(Ordering::Relaxed);
-    if !done {
+    if c.pending_jobs.load(Ordering::Relaxed) != 0 {
         return;
     }
     if c.run_active
@@ -120,6 +126,11 @@ async fn probe_maybe_finalize(
     {
         return;
     }
+    let status = if c.cancel_requested.load(Ordering::Relaxed) {
+        "cancelled"
+    } else {
+        "done"
+    };
 
     let (tx, rx) = oneshot::channel();
     let _ = write_actor
@@ -127,7 +138,7 @@ async fn probe_maybe_finalize(
             table: TableName::Libraries,
             set_columns: vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
             set_values: vec![
-                SqlValue::text("done"),
+                SqlValue::text(status),
                 SqlValue::integer(c.total_processed.load(Ordering::Relaxed) as i64),
                 SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
                 SqlValue::integer(c.failed.load(Ordering::Relaxed) as i64),
@@ -284,6 +295,16 @@ impl ProbeService {
     /// queued coalesces on its dedupe key). A full queue stops the batch; the
     /// remainder is covered by on-demand requests or a later scan.
     pub async fn enqueue_probes(&self, items: Vec<ProbeInput>) -> usize {
+        self.enqueue_probes_inner(items, None).await
+    }
+
+    /// Enqueue scan-fed probe jobs, tagged so cancelling the scan run can cancel
+    /// only this scan's queued work.
+    pub async fn enqueue_scan_probes(&self, items: Vec<ProbeInput>) -> usize {
+        self.enqueue_probes_inner(items, Some("scan")).await
+    }
+
+    async fn enqueue_probes_inner(&self, items: Vec<ProbeInput>, origin: Option<&str>) -> usize {
         let Some(queue) = self.queue.get() else {
             return 0;
         };
@@ -291,17 +312,22 @@ impl ProbeService {
         for input in items {
             let c = probe_counters_for(&self.counters, &input.library_id);
             let generation = c.generation.load(Ordering::Relaxed);
+            let mut config = serde_json::json!({
+                "library_id": input.library_id.to_string(),
+                "generation": generation,
+            });
+            if let Some(origin) = origin {
+                config["origin"] = serde_json::Value::String(origin.to_owned());
+            }
             let request = EnqueueRequest::new(JOB_KIND)
                 .subject(Some(input.item_id.to_string()))
-                .config(serde_json::json!({
-                    "library_id": input.library_id.to_string(),
-                    "generation": generation,
-                }))
+                .config(config)
                 .dedupe_key(Some(format!("{JOB_KIND}:{}", input.item_id)));
             match queue.enqueue(request).await {
                 Ok(outcome) => {
                     if outcome.is_created() {
                         c.enqueued_total.fetch_add(1, Ordering::Relaxed);
+                        c.pending_jobs.fetch_add(1, Ordering::Relaxed);
                         accepted += 1;
                     }
                 }
@@ -312,6 +338,54 @@ impl ProbeService {
             }
         }
         accepted
+    }
+
+    /// Cancel the active scan probe run: transition this scan's queued jobs to
+    /// `cancelled`, leave in-flight jobs to finish, and finalize as `cancelled`
+    /// once nothing remains pending.
+    pub async fn cancel_run(&self, library_id: &LibraryId) {
+        let c = probe_counters_for(&self.counters, library_id);
+        if !c.run_active.load(Ordering::Relaxed) {
+            return;
+        }
+        c.cancel_requested.store(true, Ordering::Relaxed);
+        let generation = c.generation.load(Ordering::Relaxed);
+        if let Some(queue) = self.queue.get() {
+            match models::job::find_queued_scan_probe_jobs(
+                &self.pool,
+                library_id.as_str(),
+                generation,
+            )
+            .await
+            {
+                Ok(ids) => {
+                    for id in ids {
+                        match queue.cancel(&id, None, true).await {
+                            Ok(job) if job.status == crate::JobStatus::Cancelled => {
+                                let _ = c.pending_jobs.try_update(
+                                    Ordering::Relaxed,
+                                    Ordering::Relaxed,
+                                    |v| Some(v.saturating_sub(1)),
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                tracing::warn!(
+                                    %library_id,
+                                    job_id = %id,
+                                    error = %error,
+                                    "failed to cancel queued scan probe job"
+                                );
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%library_id, error = %error, "failed to list scan probe jobs");
+                }
+            }
+        }
+        probe_maybe_finalize(&self.counters, library_id, &self.write_actor).await;
     }
 
     /// Filter scan candidates through the per-item retry budget, so a terminal
@@ -434,6 +508,11 @@ impl ProbeService {
             })
             .await;
         }
+        let _ = c
+            .pending_jobs
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                Some(v.saturating_sub(1))
+            });
         probe_maybe_finalize(&self.counters, &lid, &self.write_actor).await;
 
         match outcome {

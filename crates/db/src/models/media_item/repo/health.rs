@@ -108,6 +108,26 @@ pub async fn find_fallback_metadata(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Present-file episode collisions, joined with the winner path and the
+/// claimed show/season for the admin health surface.
+pub async fn scan_collisions(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<(i64, Vec<ScanCollisionView>), ModelError> {
+    let mut qb = QueryBuilder::new(
+        "SELECT COUNT(*) OVER () AS total, c.library_id, c.winner_item_id, \
+                mi.path AS winner_path, c.loser_path, s.title AS show_title, \
+                ts.season_number AS season_number, c.episode_number \
+         FROM scan_collisions c \
+         JOIN media_items mi ON mi.id = c.winner_item_id \
+         LEFT JOIN tv_seasons ts ON ts.id = c.season_id \
+         LEFT JOIN tv_shows s ON s.id = ts.show_id \
+         ORDER BY s.title, ts.season_number, c.episode_number, c.loser_path LIMIT ",
+    );
+    qb.push_bind(limit);
+    health_sample(pool, qb).await
+}
+
 /// Present items in movie-type libraries (the overview's "Movies" tile). Defined
 /// by library type, not row shape — music items also have NULL season/album.
 pub async fn count_movies(pool: &SqlitePool) -> Result<i64, ModelError> {

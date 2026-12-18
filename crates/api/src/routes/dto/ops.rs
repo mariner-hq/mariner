@@ -819,6 +819,87 @@ impl LibraryPipelineStatusResponse {
     }
 }
 
+/// One present-file episode collision (both paths plus the claimed slot).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScanCollisionResponse {
+    pub library_id: String,
+    pub winner_item_id: String,
+    pub winner_path: String,
+    pub loser_path: String,
+    pub show_title: Option<String>,
+    pub season_number: Option<i64>,
+    pub episode_number: i64,
+}
+
+/// The health report's episode-COLLISION section.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScanCollisionsResponse {
+    pub count: i64,
+    pub items: Vec<ScanCollisionResponse>,
+}
+
+impl ScanCollisionsResponse {
+    pub fn from_rows(count: i64, rows: &[mariner_core::ScanCollisionView]) -> Self {
+        ScanCollisionsResponse {
+            count,
+            items: rows
+                .iter()
+                .map(|r| ScanCollisionResponse {
+                    library_id: r.library_id.to_string(),
+                    winner_item_id: r.winner_item_id.to_string(),
+                    winner_path: r.winner_path.clone(),
+                    loser_path: r.loser_path.clone(),
+                    show_title: r.show_title.clone(),
+                    season_number: r.season_number,
+                    episode_number: r.episode_number,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// One matched show's remaining episode-level gaps.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EpisodeGapShowResponse {
+    pub id: String,
+    pub title: String,
+    /// Present local episodes (regular seasons) without real metadata.
+    pub local_unmatched: i64,
+    /// Provider episodes (regular seasons) with no present local file.
+    pub provider_only: i64,
+    /// Gaps in specials (season 0), shown separately from the regular headline.
+    pub special_gaps: i64,
+    pub local_paths: Vec<String>,
+    pub provider_slots: Vec<String>,
+}
+
+/// The health report's experimental episode-GAPS section.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EpisodeGapsResponse {
+    pub count: i64,
+    pub shows: Vec<EpisodeGapShowResponse>,
+}
+
+impl EpisodeGapsResponse {
+    pub fn from_rows(count: i64, rows: &[mariner_core::services::ShowEpisodeGaps]) -> Self {
+        EpisodeGapsResponse {
+            count,
+            shows: rows
+                .iter()
+                .map(|r| EpisodeGapShowResponse {
+                    id: r.id.to_string(),
+                    title: r.title.clone(),
+                    local_unmatched: r.local_unmatched,
+                    provider_only: r.provider_only,
+                    special_gaps: r.special_gaps,
+                    local_paths: r.local_paths.clone(),
+                    provider_slots: r.provider_slots.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
 /// The aggregate media health report.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthReportResponse {
@@ -834,35 +915,47 @@ pub struct HealthReportResponse {
     /// Presentable items and shows with no provider, poster or backdrop.
     pub unmatched: BucketSplitResponse,
     pub missing_metadata: MissingMetadataResponse,
+    /// Present-file episode collisions (both paths).
+    pub collisions: ScanCollisionsResponse,
+    /// Matched shows with remaining episode-level metadata/provider gaps.
+    pub episode_gaps: EpisodeGapsResponse,
+    pub libraries: Vec<LibraryPipelineStatusResponse>,
+}
+
+/// The assembled buckets for one health report snapshot.
+pub struct HealthReportBuckets {
+    pub missing: HealthGroupResponse,
+    pub needs_review: BucketSplitResponse,
+    pub fallback: BucketSplitResponse,
+    pub unmatched: BucketSplitResponse,
+    pub missing_metadata: MissingMetadataResponse,
+    pub collisions: ScanCollisionsResponse,
+    pub episode_gaps: EpisodeGapsResponse,
     pub libraries: Vec<LibraryPipelineStatusResponse>,
 }
 
 impl HealthReportResponse {
     /// Assemble the report; `summary` is "ok" when every bucket is empty.
-    pub fn new(
-        checked_at: i64,
-        missing: HealthGroupResponse,
-        needs_review: BucketSplitResponse,
-        fallback: BucketSplitResponse,
-        unmatched: BucketSplitResponse,
-        missing_metadata: MissingMetadataResponse,
-        libraries: Vec<LibraryPipelineStatusResponse>,
-    ) -> Self {
-        let all_clear = missing.count == 0
-            && [&needs_review, &fallback, &unmatched]
+    pub fn new(checked_at: i64, buckets: HealthReportBuckets) -> Self {
+        let all_clear = buckets.missing.count == 0
+            && [&buckets.needs_review, &buckets.fallback, &buckets.unmatched]
                 .iter()
                 .all(|group| group.items.count == 0 && group.shows.count == 0)
-            && missing_metadata.items.count == 0
-            && missing_metadata.shows.count == 0;
+            && buckets.missing_metadata.items.count == 0
+            && buckets.missing_metadata.shows.count == 0
+            && buckets.collisions.count == 0
+            && buckets.episode_gaps.count == 0;
         HealthReportResponse {
             checked_at,
             summary: if all_clear { "ok" } else { "attention" }.to_owned(),
-            missing,
-            needs_review,
-            fallback,
-            unmatched,
-            missing_metadata,
-            libraries,
+            missing: buckets.missing,
+            needs_review: buckets.needs_review,
+            fallback: buckets.fallback,
+            unmatched: buckets.unmatched,
+            missing_metadata: buckets.missing_metadata,
+            collisions: buckets.collisions,
+            episode_gaps: buckets.episode_gaps,
+            libraries: buckets.libraries,
         }
     }
 }

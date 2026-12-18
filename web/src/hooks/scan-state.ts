@@ -109,13 +109,17 @@ export function isBackgroundProcessing(state: {
   phase?: unknown;
 }): boolean {
   const enrichActive =
-    (state.enrichTotal ?? 0) > 0 && (state.enrichDone ?? 0) < (state.enrichTotal ?? 0);
+    (state.enrichTotal ?? 0) > 0 &&
+    (state.enrichDone ?? 0) < (state.enrichTotal ?? 0) &&
+    state.enrichRunComplete !== true;
   // Show-first (TV) run: `enrichTotal` stays 0, so episodes-written is the only signal —
   // active until the run's final event (enrichRunComplete).
   const showFirstActive =
     isShowFirstRun(state) && state.enrichRunComplete !== true;
   const probeActive =
-    (state.probeTotal ?? 0) > 0 && (state.probeDone ?? 0) < (state.probeTotal ?? 0);
+    (state.probeTotal ?? 0) > 0 &&
+    (state.probeDone ?? 0) < (state.probeTotal ?? 0) &&
+    state.enrichRunComplete !== true;
   return enrichActive || showFirstActive || probeActive;
 }
 
@@ -139,6 +143,13 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
         itemsAdded: num(scan?.files_inserted),
       };
     }
+    case "scan.cancelled":
+      return {
+        ...state,
+        phase: "complete",
+        probeDone: state.probeTotal,
+        enrichRunComplete: true,
+      };
     case "probe.batch_progress":
       return {
         ...state,

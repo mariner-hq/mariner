@@ -22,6 +22,7 @@ export const WEBHOOK_EVENT_CATALOG = [
   "scan.started",
   "scan.walk_progress",
   "scan.completed",
+  "scan.cancelled",
   "trickplay.generated",
   "trickplay.failed",
   "trickplay.batch_progress",

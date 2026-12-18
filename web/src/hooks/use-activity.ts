@@ -27,6 +27,7 @@ const KIND_BY_EVENT: Partial<Record<EventName, ActivityKind>> = {
   "scan.started": "scan",
   "scan.walk_progress": "scan",
   "scan.completed": "scan",
+  "scan.cancelled": "scan",
   "item.metadata_updated": "enrich",
   "enrichment.progress": "enrich",
   "probe.batch_progress": "enrich",
@@ -71,6 +72,7 @@ export function useActivityFeed() {
 export const RECENT_ACTIVITY_EVENT_NAMES = [
   "library.scanned",
   "scan.completed",
+  "scan.cancelled",
   "item.metadata_updated",
   "settings.updated",
   "session.revoked",

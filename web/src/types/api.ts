@@ -2174,9 +2174,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Request cancellation of a running scan (admin only).
-         * @description Cancellation is cooperative: the pipeline stops at the next phase boundary
-         *     (or inside the enrichment loop). Already-scanned items persist.
+         * Request cancellation of a running scan or its scan-fed background work (admin only).
+         * @description Cancellation is cooperative: an in-flight walk aborts promptly without mutating
+         *     the DB; queued-not-started enrichment/probe work from the scan run is cancelled
+         *     while in-flight tasks finish; already-applied scan results persist.
          */
         post: operations["cancel_scan"];
         delete?: never;
@@ -4330,7 +4331,7 @@ export interface components {
          * @description Names of events published on the viewer-scoped `/api/v1/events` stream.
          * @enum {string}
          */
-        DomainEventName: "library.scanned" | "settings.updated" | "session.revoked" | "backup.created" | "backup.restored" | "scan_schedule.updated" | "scheduled_task.updated" | "job.updated" | "item.metadata_updated" | "download.updated" | "enrichment.progress" | "probe.batch_progress" | "stream.started" | "scan.started" | "scan.walk_progress" | "scan.completed" | "trickplay.generated" | "trickplay.failed" | "trickplay.batch_progress";
+        DomainEventName: "library.scanned" | "settings.updated" | "session.revoked" | "backup.created" | "backup.restored" | "scan_schedule.updated" | "scheduled_task.updated" | "job.updated" | "item.metadata_updated" | "download.updated" | "enrichment.progress" | "probe.batch_progress" | "stream.started" | "scan.started" | "scan.walk_progress" | "scan.completed" | "scan.cancelled" | "trickplay.generated" | "trickplay.failed" | "trickplay.batch_progress";
         /** @description One encodable video codec. */
         DownloadCodecResponse: {
             container: string;
@@ -4521,6 +4522,34 @@ export interface components {
             provider?: string | null;
             provider_id?: string | null;
         };
+        /** @description One matched show's remaining episode-level gaps. */
+        EpisodeGapShowResponse: {
+            id: string;
+            local_paths: string[];
+            /**
+             * Format: int64
+             * @description Present local episodes (regular seasons) without real metadata.
+             */
+            local_unmatched: number;
+            /**
+             * Format: int64
+             * @description Provider episodes (regular seasons) with no present local file.
+             */
+            provider_only: number;
+            provider_slots: string[];
+            /**
+             * Format: int64
+             * @description Gaps in specials (season 0), shown separately from the regular headline.
+             */
+            special_gaps: number;
+            title: string;
+        };
+        /** @description The health report's experimental episode-GAPS section. */
+        EpisodeGapsResponse: {
+            /** Format: int64 */
+            count: number;
+            shows: components["schemas"]["EpisodeGapShowResponse"][];
+        };
         /**
          * @description Standard JSON error body returned by all API endpoints.
          *
@@ -4625,6 +4654,10 @@ export interface components {
         HealthReportResponse: {
             /** Format: int64 */
             checked_at: number;
+            /** @description Present-file episode collisions (both paths). */
+            collisions: components["schemas"]["ScanCollisionsResponse"];
+            /** @description Matched shows with remaining episode-level metadata/provider gaps. */
+            episode_gaps: components["schemas"]["EpisodeGapsResponse"];
             /**
              * @description Items / shows stuck with a filename-title fallback
              *     (`provider = 'fallback'`) awaiting a manual re-match.
@@ -5872,6 +5905,24 @@ export interface components {
         ScanAcceptedResponse: {
             /** @description The library whose scan pipeline was started. */
             library_id: string;
+        };
+        /** @description One present-file episode collision (both paths plus the claimed slot). */
+        ScanCollisionResponse: {
+            /** Format: int64 */
+            episode_number: number;
+            library_id: string;
+            loser_path: string;
+            /** Format: int64 */
+            season_number?: number | null;
+            show_title?: string | null;
+            winner_item_id: string;
+            winner_path: string;
+        };
+        /** @description The health report's episode-COLLISION section. */
+        ScanCollisionsResponse: {
+            /** Format: int64 */
+            count: number;
+            items: components["schemas"]["ScanCollisionResponse"][];
         };
         /** @description A per-library scan schedule. */
         ScanScheduleResponse: {

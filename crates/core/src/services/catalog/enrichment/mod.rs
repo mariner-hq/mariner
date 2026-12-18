@@ -51,8 +51,12 @@ struct EnrichmentCounters {
     shows_done: AtomicU64,
     /// Shows whose enrichment failed or timed out.
     shows_failed: AtomicU64,
+    /// Tasks enqueued for the current run that have not yet finished or been skipped.
+    pending_tasks: AtomicU64,
     /// Whether the current run is stamped 'running' and awaits finalization.
     run_active: AtomicBool,
+    /// Set by cancellation: queued tasks are skipped and the run finalizes `cancelled`.
+    cancel_requested: AtomicBool,
     /// A std Mutex held for microseconds; `unwrap_or_else` recovers a poisoned guard,
     /// which cannot matter because the data is a plain list.
     failed_paths: Mutex<Vec<String>>,
@@ -70,7 +74,9 @@ impl Default for EnrichmentCounters {
             episodes_written: AtomicU64::new(0),
             shows_done: AtomicU64::new(0),
             shows_failed: AtomicU64::new(0),
+            pending_tasks: AtomicU64::new(0),
             run_active: AtomicBool::new(false),
+            cancel_requested: AtomicBool::new(false),
             failed_paths: Mutex::new(Vec::new()),
         }
     }
@@ -84,7 +90,9 @@ impl EnrichmentCounters {
         self.failed.store(0, Ordering::Relaxed);
         self.pending_shows.store(0, Ordering::Relaxed);
         self.episodes_written.store(0, Ordering::Relaxed);
+        self.pending_tasks.store(0, Ordering::Relaxed);
         self.run_active.store(false, Ordering::Relaxed);
+        self.cancel_requested.store(false, Ordering::Relaxed);
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.failed_paths
             .lock()

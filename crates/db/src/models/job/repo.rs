@@ -580,6 +580,27 @@ pub async fn find_running(pool: &SqlitePool) -> Result<Vec<Job>, ModelError> {
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Queued `probe` jobs created by one scan run (origin=scan, matching library
+/// and generation), for scan cancellation to transition to `cancelled`.
+pub async fn find_queued_scan_probe_jobs(
+    pool: &SqlitePool,
+    library_id: &str,
+    generation: u64,
+) -> Result<Vec<JobId>, ModelError> {
+    sqlx::query_scalar::<_, JobId>(
+        "SELECT id FROM jobs \
+          WHERE kind = 'probe' AND status = 'queued' \
+            AND json_extract(config, '$.origin') = 'scan' \
+            AND json_extract(config, '$.library_id') = ?1 \
+            AND CAST(json_extract(config, '$.generation') AS INTEGER) = ?2",
+    )
+    .bind(library_id)
+    .bind(generation as i64)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Queue depth + earliest availability — initialises the dispatcher signal and
 /// lets it sleep with zero DB traffic when the queue is empty.
 pub async fn queued_stats(pool: &SqlitePool) -> Result<QueuedStats, ModelError> {

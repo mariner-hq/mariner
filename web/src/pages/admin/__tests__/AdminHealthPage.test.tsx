@@ -33,6 +33,7 @@ const healthGetMock = mocks("admin.health.get");
 const pendingGetMock = mocks("enrichment.admin.pending.get");
 const providersGetMock = mocks("admin.metadata.providers.get");
 const enqueueMock = mocks("enrichment.admin.list.post");
+const showEnrichMock = mocks("shows.enrich.post");
 
 const REPORT: HealthReportResponse = {
   summary: "attention",
@@ -45,6 +46,8 @@ const REPORT: HealthReportResponse = {
   fallback: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   unmatched: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   missing_metadata: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
+  collisions: { count: 0, items: [] },
+  episode_gaps: { count: 0, shows: [] },
   libraries: [
     {
       library_id: "lib-1",
@@ -126,9 +129,21 @@ function renderAdminHealth() {
     path: "/admin/queue",
     component: () => <div>Queue</div>,
   });
+  const itemRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/item/$id",
+    component: () => <div>Item</div>,
+  });
+  const showRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/show/$id",
+    component: () => <div>Show</div>,
+  });
   const router = createRouter({
     routeTree: rootRoute.addChildren([
-      authGuardRoute.addChildren([shellRoute.addChildren([healthRoute, queueRoute])]),
+      authGuardRoute.addChildren([
+        shellRoute.addChildren([healthRoute, queueRoute, itemRoute, showRoute]),
+      ]),
     ]),
     history: createMemoryHistory({ initialEntries: ["/admin/health"] }),
   });
@@ -140,6 +155,8 @@ beforeEach(() => {
   pendingGetMock.mockReset();
   providersGetMock.mockReset();
   enqueueMock.mockReset();
+  showEnrichMock.mockReset();
+  showEnrichMock.mockResolvedValue(apiOk({ job_id: "job-1" }));
   healthGetMock.mockResolvedValue(apiOk(REPORT));
   providersGetMock.mockResolvedValue(
     apiOk({ names: ["TMDb", "TVDB"], defaults: { movie: "TMDb", tv: "TVDB" } }),
@@ -330,5 +347,52 @@ describe("AdminHealthPage", () => {
 
     expect(await screen.findByText(strings.admin.healthReal.empty)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: strings.admin.healthReal.nextPage })).not.toBeInTheDocument();
+  });
+
+  it("renders collisions and episode gaps and queues a show rematch", async () => {
+    healthGetMock.mockResolvedValue(
+      apiOk({
+        ...REPORT,
+        collisions: {
+          count: 1,
+          items: [
+            {
+              library_id: "lib-2",
+              winner_item_id: "winner-1",
+              winner_path: "/tv/Show/S01E01.1080p.mkv",
+              loser_path: "/tv/Show/S01E01.mkv",
+              show_title: "Show",
+              season_number: 1,
+              episode_number: 1,
+            },
+          ],
+        },
+        episode_gaps: {
+          count: 1,
+          shows: [
+            {
+              id: "show-1",
+              title: "Gap Show",
+              local_unmatched: 2,
+              provider_only: 1,
+              special_gaps: 0,
+              local_paths: ["/tv/Gap Show/S01E01.mkv"],
+              provider_slots: ["1x3"],
+            },
+          ],
+        },
+      }),
+    );
+    renderAdminHealth();
+
+    expect(await screen.findByRole("heading", { name: strings.admin.healthReal.collisions })).toBeInTheDocument();
+    expect(screen.getByText("/tv/Show/S01E01.1080p.mkv")).toBeInTheDocument();
+    expect(screen.getByText("/tv/Show/S01E01.mkv")).toBeInTheDocument();
+    expect(await screen.findByText("Gap Show")).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.healthReal.gapLocal(2))).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.healthReal.gapProvider(1))).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.gapRematch }));
+    await waitFor(() => expect(showEnrichMock).toHaveBeenCalledWith("show-1"));
   });
 });

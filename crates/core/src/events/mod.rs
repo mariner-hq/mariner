@@ -559,6 +559,27 @@ impl DomainEvent for ScanCompleted {
     }
 }
 
+/// The scan or its scan-fed background work was cancelled. Published promptly
+/// on acceptance; pool statuses settle as `cancelled` once in-flight tasks drain.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ScanCancelled {
+    pub library_id: LibraryId,
+}
+
+impl ScanCancelled {
+    pub const EVENT_NAME: &'static str = "scan.cancelled";
+}
+
+impl DomainEvent for ScanCancelled {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct TrickplayGenerated {
     pub item_id: ItemId,
@@ -660,6 +681,7 @@ mod tests {
                 files_updated: 0,
                 files_marked_missing: 0,
                 files_reappeared: 0,
+                files_relinked: 0,
                 issues: Vec::new(),
             },
         }
@@ -704,6 +726,7 @@ mod tests {
         assert_eq!(ScanStarted::EVENT_NAME, "scan.started");
         assert_eq!(ScanWalkProgress::EVENT_NAME, "scan.walk_progress");
         assert_eq!(ScanCompleted::EVENT_NAME, "scan.completed");
+        assert_eq!(ScanCancelled::EVENT_NAME, "scan.cancelled");
         assert_eq!(DownloadUpdated::EVENT_NAME, "download.updated");
         assert_eq!(TrickplayGenerated::EVENT_NAME, "trickplay.generated");
         assert_eq!(TrickplayFailed::EVENT_NAME, "trickplay.failed");

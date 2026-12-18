@@ -5,8 +5,10 @@
 
 use super::model::{
     FindByAlbumIdPaginated, FindByArtistIdPaginated, FindBySeasonIdPaginated,
-    FindByShowIdPaginated, MediaItem, MediaItemWithLibrary, NewMediaItem, NextEpisodeParams,
-    ResultKind, ScanPreload, SearchByTitle, SearchMatch, UpdateMediaItem, UpdateSizeMtime,
+    FindByShowIdPaginated, InsertedMediaItem, MediaItem, MediaItemWithLibrary, NewMediaItem,
+    NewScanCollision, NextEpisodeParams, RelinkCandidate, RelinkMediaItem, ResultKind,
+    ScanCollisionView, ScanItemUpdate, ScanPreload, SearchByTitle, SearchMatch, UpdateMediaItem,
+    UpdateSizeMtime,
 };
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{
@@ -25,6 +27,7 @@ mod filters;
 mod health;
 mod pipeline;
 mod relations;
+mod relink;
 mod search;
 
 pub use browse::*;
@@ -34,4 +37,5 @@ pub use filters::*;
 pub use health::*;
 pub use pipeline::*;
 pub use relations::*;
+pub use relink::*;
 pub use search::*;

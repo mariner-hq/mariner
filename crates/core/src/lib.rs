@@ -68,7 +68,7 @@ pub use mariner_db::models::{
 };
 pub use mariner_db::models::{
     AggregatedCast, AggregatedCrew, FailedAnalysisRow, HealthItem, NewDownload, PersonSort,
-    ShowHealthItem, ShowMetadataGaps, parse_sort_key,
+    ScanCollisionView, ShowHealthItem, ShowMetadataGaps, parse_sort_key,
 };
 pub use mariner_db::models::{
     NewScheduledTask, NewTaskRun, RunOutcome, ScheduleSpec, ScheduledTask, TaskRun,

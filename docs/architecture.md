@@ -803,7 +803,7 @@ erDiagram
 - `media_items` stays the single source of truth for files -- TV episodes reuse the same table with `season_id`/`episode_number` populated. No separate `episodes` table.
 - **OIDC SSO:** `users.oidc_subject` and `users.oidc_issuer` link Mariner accounts to external identity providers, with a partial unique index `idx_users_oidc_identity ON (oidc_issuer, oidc_subject) WHERE oidc_subject IS NOT NULL` preventing duplicate OIDC account linking.
 - `TV_SHOWS` and `TV_SEASONS` are scaffolded by the scanner from filenames and enriched by the pipeline. `TV_SHOWS.title` is stored original-case for display; identity uses a persisted Rust-normalized `title_key` (`mariner_types::normalize_name`, trimmed + Unicode lowercase) with a `UNIQUE(library_id, title_key)` index, and `find_by_title_and_library` compares that key rather than SQLite's ASCII-only `LOWER()`. Pre-existing rows without a `title_key` are not backfilled (only new writes carry it).
-- A partial unique index on `media_items(season_id, episode_number) WHERE season_id IS NOT NULL` prevents two files claiming the same episode slot within a season.
+- A partial unique index on `media_items(season_id, episode_number) WHERE season_id IS NOT NULL AND missing_since IS NULL` lets only present files collide for an episode slot; missing rows are historical and no longer block replacements. `media_items.device_id`/`inode` hold the optional Unix rename/move identity (NULL where unavailable, size+mtime fallback). Two present files claiming the same slot are persisted in `scan_collisions` (both paths + claimed slot) and surfaced by the health report; the scanner reports a `ScanIssue`. Renamed/moved files relink onto the existing missing row when the identity match is unique, preserving item id, metadata, playback, and favorites; exact-path reappearance always keeps the existing row, while different-path replacement inserts a fresh row. Cross-library relinks are restricted to same-type libraries. Provider episodes without an exact `(season, episode)` local match are recorded in `show_provider_episode_gaps` during show enrichment instead of being guessed via absolute numbering.
 - `media_items.library_id` and `media_items.season_id → tv_seasons.show_id → tv_shows.library_id` are expected to be consistent (both point to the same library). This invariant is enforced by the enrichment pipeline -- not by the schema itself -- since the scanner creates items with `season_id = NULL` and enrichment sets both fields in the same library context.
 - `ARTISTS` and `ALBUMS` are logical groupings populated by the enrichment pipeline, not by the scanner. Neither carries a `library_id`, so **their visibility is derived from their tracks**: an artist/album surfaces only when at least one track lives in a granted library and passes the parental ceiling, and a hidden one is the same 404 as a missing one (ADR-061). The `EXISTS` predicate reuses the track listings' own `push_library_filter`/`push_content_rating_*` helpers, so `/artists`, `/artists/{id}`, `/artists/{id}/albums`, `/artists/{id}/items`, and `/albums/{id}[/items]` can never disagree about what a viewer may see.
 - **Genres attach at the `media_item_id` level uniformly**, not at the show level for TV. The alternative (genre on `tv_shows.id` for TV + `media_item_id` for movies -- a polymorphic join) was rejected because it branches every genre query on media type. The accepted trade-off is real redundancy (a show's genre duplicated across every episode row) for one uniform join path.
@@ -1484,22 +1484,33 @@ on-demand queue (ffprobe `probe` jobs); trickplay is never scan-fed. The scan
 completes immediately, and each stage keeps its own concurrency and publishes
 SSE progress events.
 Cancellation is
-cooperative (`Arc<AtomicBool>` checked at phase boundaries and inside the
-enrichment loop; a cancelled pipeline still emits `scan.completed` with the
-walk report and no enrichment). Progress is published as domain events
-(`scan.started`, `scan.walk_progress` ~ every 100 files, `probe.batch_progress`,
-`enrichment.progress`, `scan.completed`) and streamed to the UI over the SSE
-endpoint; `last_scan_at` records the finished time and `scan_status` returns
-`idle`. Enrichment is optional, with no metadata providers configured the
-pipeline skips it and the UI shows the walk-only result. First boot imports
-`config.libraries` paths as library rows and scans each new one once (existing
-rows matched by path are skipped). **Background-pipeline status is persisted
-per library** (`enrichment_status`/`probe_status` + final counters) so the
-admin cards converge from the API even with no SSE connected; a re-scan is
-rejected with 409 while any pool (enrichment, probe) is still
-active, and scan-driven enrichment is change-aware (new/changed items only,
-after the first completed run) so permanent provider failures are never
-replayed on unchanged re-scans.
+cooperative and accepted while the walk pipeline or its scan-fed pools are
+active: the walker checks the flag before every directory entry and a mid-walk
+cancel returns `ScanError::Cancelled` without any DB mutation; after the DB
+apply begins the apply finishes and pool enqueues stop. Cancel cancels
+queued-not-started enrichment/probe tasks created by the scan run (queued scan
+probe jobs transition to terminal `cancelled`), lets in-flight tasks finish,
+and publishes an additive `scan.cancelled` event promptly; pool statuses gain
+an additive terminal `cancelled` value with counters showing what actually ran.
+Cancellation is strictly scoped to that run: later scans treat the library as
+not-fully-completed and catch up still-incomplete work. Progress is published
+as domain events (`scan.started`, `scan.walk_progress` ~ every 100 files,
+`probe.batch_progress`, `enrichment.progress`, `scan.completed`,
+`scan.cancelled`) and streamed to the UI over the SSE endpoint; `last_scan_at`
+records the finished time and `scan_status` returns `idle`. Enrichment is
+optional, with no metadata providers configured the pipeline skips it and the
+UI shows the walk-only result. First boot imports `config.libraries` paths as
+library rows and scans each new one once (existing rows matched by path are
+skipped). **Background-pipeline status is persisted per library**
+(`enrichment_status`/`probe_status` + final counters) so the admin cards
+converge from the API even with no SSE connected; a re-scan is rejected with
+409 while any pool (enrichment, probe) is still active, and scan-driven
+enrichment is change-aware (new/changed items only, after the first completed
+run) so permanent provider failures are never replayed on unchanged re-scans.
+TV provider matching is exact `(season, episode)` only; non-exact provider
+episodes are recorded as provider gaps rather than guessed, and the admin
+Media Health page surfaces the experimental episode-gaps section alongside
+present-file collision rows and the existing missing/needs-review sections.
 
 **Library mount health:** a hung NAS/SMB mount is bounded by a
 per-library circuit breaker (`MountHealth`, `services::catalog::mount_health`)

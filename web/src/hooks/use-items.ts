@@ -200,7 +200,7 @@ export function useSearchResults(query: string) {
 export function useHomeFeed() {
   const queryClient = useQueryClient();
   useSseEvents(
-    ["scan.completed", "library.scanned", "enrichment.progress"],
+    ["scan.completed", "scan.cancelled", "library.scanned", "enrichment.progress"],
     (payload) => {
       if (payload.event === "enrichment.progress" && payload.run_complete !== true) return;
       void queryClient.invalidateQueries({ queryKey: homeKeys.feed });

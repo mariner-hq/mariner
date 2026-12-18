@@ -150,6 +150,7 @@ mod tests {
                         files_updated: 0,
                         files_marked_missing: 0,
                         files_reappeared: 0,
+                        files_relinked: 0,
                         issues: Vec::new(),
                     },
                 })

@@ -21,8 +21,11 @@ import { BulkActionBar } from "./components/BulkActionBar";
 import { EnrichmentStartedBanner } from "./components/EnrichmentStartedBanner";
 import { HealthStatusControl } from "./components/HealthStatusControl";
 import { MediaHealthFilters } from "./components/MediaHealthFilters";
+import { CollisionsSection } from "./components/CollisionsSection";
+import { EpisodeGapsSection } from "./components/EpisodeGapsSection";
 import { MissingFilesSection } from "./components/MissingFilesSection";
 import { PendingTable } from "./components/PendingTable";
+import { useRematchShow } from "./hooks/use-rematch-show";
 
 function groupCount(group: unknown): number {
   if (typeof group !== "object" || group === null || !("count" in group)) return 0;
@@ -54,7 +57,10 @@ export function MediaHealthPage() {
   const pending = usePendingEnrichmentPage(filter, page);
   const enqueue = useEnqueueEnrichment();
   const removeMissing = useRemoveHealthItem();
+  const rematch = useRematchShow();
   const [actionError, setActionError] = useState<string | null>(null);
+  const [rematchError, setRematchError] = useState<string | null>(null);
+  const [rematchShowId, setRematchShowId] = useState<string | undefined>(undefined);
 
   const rows = pending.data?.rows ?? [];
   const unmatchedCount = unmatchedTotal(health.data?.unmatched);
@@ -240,6 +246,26 @@ export function MediaHealthPage() {
               />
             )}
           </section>
+
+          <CollisionsSection
+            items={health.data.collisions.items}
+            count={health.data.collisions.count}
+          />
+
+          <EpisodeGapsSection
+            shows={health.data.episode_gaps.shows}
+            count={health.data.episode_gaps.count}
+            busyShowId={rematchShowId}
+            error={rematchError}
+            onRematch={(showId) => {
+              setRematchError(null);
+              setRematchShowId(showId);
+              rematch.mutate(showId, {
+                onError: () => setRematchError(strings.admin.healthReal.gapRematchFailed),
+                onSettled: () => setRematchShowId(undefined),
+              });
+            }}
+          />
 
           <MissingFilesSection
             items={health.data.missing.items}

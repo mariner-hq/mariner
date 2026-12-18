@@ -1,10 +1,10 @@
 //! System service — admin-facing server introspection: identity, health
 //! counters, and storage, all read from real state (never fabricated).
 
-use crate::LibraryId;
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
 use crate::services::ServiceError;
+use crate::{LibraryId, ShowId};
 use mariner_db::models::{download, library, media_item, media_metadata, session, tv_show, user};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -68,10 +68,28 @@ pub struct LibraryStorage {
     pub library_type: String,
 }
 
+/// One matched show's episode-gap report row (local vs provider coverage).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShowEpisodeGaps {
+    pub id: ShowId,
+    pub title: String,
+    pub local_unmatched: i64,
+    pub provider_only: i64,
+    pub special_gaps: i64,
+    pub local_paths: Vec<String>,
+    pub provider_slots: Vec<String>,
+}
+
 /// Media-library health snapshot: bucket totals plus the capped row lists the UI
 /// renders. `*_total` counts are uncapped, `*_rows` are capped; episodes roll up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaHealth {
+    /// Present-file episode collisions and their total.
+    pub collision_total: i64,
+    pub collision_rows: Vec<media_item::ScanCollisionView>,
+    /// Matched shows with remaining episode-level gaps.
+    pub episode_gap_total: i64,
+    pub episode_gap_rows: Vec<ShowEpisodeGaps>,
     pub missing_total: i64,
     pub needs_review_total: i64,
     pub missing_rows: Vec<media_item::HealthItem>,
@@ -379,9 +397,29 @@ impl SystemService {
         let (unmatched_total, unmatched_rows) = media_item::unmatched_items(&self.pool).await?;
         let (unmatched_show_total, unmatched_show_rows) =
             tv_show::unmatched_shows(&self.pool).await?;
+        let (collision_total, collision_rows) = media_item::scan_collisions(&self.pool, 50).await?;
+        let (episode_gap_total, gap_rows) = tv_show::find_episode_gap_shows(&self.pool, 25).await?;
+        let mut episode_gap_rows = Vec::with_capacity(gap_rows.len());
+        for gap in gap_rows {
+            let (local_paths, provider_slots) =
+                tv_show::episode_gap_details(&self.pool, &gap.id, 20).await?;
+            episode_gap_rows.push(ShowEpisodeGaps {
+                id: gap.id,
+                title: gap.title,
+                local_unmatched: gap.unmatched_local,
+                provider_only: gap.provider_only,
+                special_gaps: gap.special_gaps,
+                local_paths,
+                provider_slots,
+            });
+        }
         let libraries = library::find_all(&self.pool).await?;
 
         Ok(MediaHealth {
+            collision_total,
+            collision_rows,
+            episode_gap_total,
+            episode_gap_rows,
             missing_total,
             needs_review_total,
             needs_review_show_total,

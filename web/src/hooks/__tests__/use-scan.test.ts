@@ -67,6 +67,19 @@ describe("scanReducer", () => {
     expect(done.itemsAdded).toBe(120);
   });
 
+  it("marks the ticker complete and stops pool activity on scan.cancelled", () => {
+    const walking = scanReducer(INITIAL_SCAN_STATE, { event: "scan.walk_progress", files_found: 12 });
+    const withPools = scanReducer(walking, {
+      event: "enrichment.progress",
+      done: 1,
+      total: 5,
+    });
+    const cancelled = scanReducer(withPools, { event: "scan.cancelled" });
+    expect(cancelled.phase).toBe("complete");
+    expect(cancelled.enrichRunComplete).toBe(true);
+    expect(isBackgroundProcessing(cancelled)).toBe(false);
+  });
+
   it("keeps the current state for unrelated events", () => {
     const state = scanReducer(INITIAL_SCAN_STATE, { event: "stream.started" });
     expect(state).toEqual(INITIAL_SCAN_STATE);

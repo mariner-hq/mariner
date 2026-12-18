@@ -43,6 +43,8 @@ pub enum DomainEventName {
     ScanWalkProgress,
     #[serde(rename = "scan.completed")]
     ScanCompleted,
+    #[serde(rename = "scan.cancelled")]
+    ScanCancelled,
     #[serde(rename = "trickplay.generated")]
     TrickplayGenerated,
     #[serde(rename = "trickplay.failed")]
@@ -69,6 +71,7 @@ impl DomainEventName {
         Self::ScanStarted,
         Self::ScanWalkProgress,
         Self::ScanCompleted,
+        Self::ScanCancelled,
         Self::TrickplayGenerated,
         Self::TrickplayFailed,
         Self::TrickplayBatchProgress,
@@ -92,6 +95,7 @@ impl DomainEventName {
             Self::ScanStarted => "scan.started",
             Self::ScanWalkProgress => "scan.walk_progress",
             Self::ScanCompleted => "scan.completed",
+            Self::ScanCancelled => "scan.cancelled",
             Self::TrickplayGenerated => "trickplay.generated",
             Self::TrickplayFailed => "trickplay.failed",
             Self::TrickplayBatchProgress => "trickplay.batch_progress",
