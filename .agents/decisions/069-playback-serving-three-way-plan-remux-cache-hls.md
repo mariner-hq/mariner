@@ -67,14 +67,17 @@ to HTTP by a thin `/stream` handler. `MediaServePlan` = `Direct` |
 - **Audio passthrough (MAR-127):** when the primary codec is in
   `hls.audio_passthrough_codecs` — **empty by default** (desktop Chrome's MSE
   has no AC-3; opt-in for Safari/TV apps) — the ladder emits `-c:a copy` per
-  variant instead of a 128k AAC re-encode; the master playlist `CODECS`
-  advertises the real codec so players filter variants they can't decode.
-  dts/truehd stay AAC.
+  variant instead of 128k AAC; dts/truehd stay AAC and `CODECS` advertises the codec.
 - **Output video codec (MAR-128):** `hls.output_video_codec` = `h264`
-  (default) / `hevc` / `av1`; HEVC/AV1 are hardware-only, gated by a
-  per-codec startup probe, fail-closed to H.264. Full-GPU VAAPI ladders
-  (MAR-125) gated by `hls.full_gpu_ladder`, retrying down to the CPU chain
-  then software.
+  (default) / `hevc` / `av1`; HEVC/AV1 are hardware-only, per-codec-probed
+  startup, fail-closed to H.264 (MAR-125); `hls.full_gpu_ladder` retries down to
+  the CPU chain then software.
+- **Lifecycle supervisor (MAR-268/269/275, 2026-12-18):** completed outputs
+  stay attachable by share key; video-only ladders, two-signal stall reaping,
+  pacing/disk budgets and bounded re-mint follow `[hls]` limits.
+- **Shared streaming lifecycle (MAR-260/262/279, 2026-12-18):** the shared
+  `[streaming]` settings own the acquire/startup/stall deadlines and direct-transcode
+  cap; core `TranscodeLease` holds the slot/stderr/watchdog, remux shares the tracker.
 
 Spend CPU only when the browser can't play the source. The anchor-keyed cache
 makes every rewatch/resume an instant cache hit; the lifecycle work turns a

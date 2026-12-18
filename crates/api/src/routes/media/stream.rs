@@ -244,7 +244,7 @@ pub(crate) async fn serve_media(
         may_build,
         remux,
     })
-    .await;
+    .await?;
 
     match plan {
         MediaServePlan::Direct => {
@@ -397,7 +397,7 @@ async fn build_transcode_response(
         Body::empty()
     } else {
         let input = StdPath::new(&meta.file_path);
-        let mut session = service
+        let lease = service
             .start_transcode(
                 input,
                 profile,
@@ -405,10 +405,7 @@ async fn build_transcode_response(
                 meta.tech_info.as_ref().and_then(|t| t.audio_channels),
             )
             .await?;
-        let stdout = session
-            .take_stdout()
-            .map_err(|e| ApiError::Internal(format!("failed to take transcode stdout: {e}")))?;
-        let stream = TranscodeBodyStream::new(session, stdout);
+        let stream = lease.start_stream().await?;
         Body::from_stream(stream)
     };
 
@@ -425,35 +422,6 @@ async fn build_transcode_response(
         .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))?;
 
     Ok(response)
-}
-
-/// A stream that holds a [`mariner_core::TranscodeSession`]
-/// alive while its stdout is being read. When the stream is dropped
-/// (client disconnects or the stream finishes), the session is dropped
-/// and the child process is killed.
-struct TranscodeBodyStream {
-    _session: mariner_core::TranscodeSession,
-    inner: ReaderStream<tokio::process::ChildStdout>,
-}
-
-impl TranscodeBodyStream {
-    fn new(session: mariner_core::TranscodeSession, stdout: tokio::process::ChildStdout) -> Self {
-        Self {
-            _session: session,
-            inner: ReaderStream::with_capacity(stdout, 64 * 1024),
-        }
-    }
-}
-
-impl futures::Stream for TranscodeBodyStream {
-    type Item = Result<bytes::Bytes, std::io::Error>;
-
-    fn poll_next(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<Self::Item>> {
-        std::pin::Pin::new(&mut self.inner).poll_next(cx)
-    }
 }
 
 async fn build_full_response(
@@ -606,16 +574,26 @@ mod tests {
         (app, item.id, token, dir, db)
     }
 
-    /// These transcode tests spawn real `ffmpeg`; on runners without it the
-    /// transcode fails (HTTP 500) even though the handler logic is fine.
-    /// Mirror `hls.rs`: probe `ffmpeg` once and skip when it's not on PATH.
-    async fn ffmpeg_available() -> bool {
-        tokio::process::Command::new("ffmpeg")
-            .arg("-version")
-            .output()
-            .await
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+    /// A fake transcoder script that copies the file after `-i` to stdout, so
+    /// handler tests do not depend on real ffmpeg or valid media bytes while
+    /// still exercising the startup-gated stream path.
+    #[cfg(unix)]
+    fn fake_transcode_service(media_dir: &std::path::Path) -> TranscodeService {
+        use std::os::unix::fs::PermissionsExt;
+        let script = media_dir.join("fake-transcoder.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nprev=''\nfor arg in \"$@\"; do\n  if [ \"$prev\" = '-i' ]; then cat \"$arg\"; exit 0; fi\n  prev=\"$arg\"\ndone\nexit 1\n",
+        )
+        .expect("write fake transcoder");
+        let mut perms = std::fs::metadata(&script)
+            .expect("script metadata")
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).expect("chmod fake transcoder");
+        TranscodeService::new(std::sync::Arc::new(
+            mariner_core::FfmpegRunner::with_executable(script.to_string_lossy().to_string()),
+        ))
     }
     #[tokio::test]
     async fn full_file_200_with_content_length() {
@@ -1229,12 +1207,9 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn remux_failure_falls_back_to_transcode() {
-        if !ffmpeg_available().await {
-            eprintln!("skipping remux_failure_falls_back_to_transcode: ffmpeg not found");
-            return;
-        }
         let db = test_support::test_db().await;
         #[derive(Debug, Default, Clone)]
         struct FailingRemuxRunner {
@@ -1259,8 +1234,9 @@ mod tests {
         let runner = std::sync::Arc::new(FailingRemuxRunner {
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         });
-        let (state, item_id, token, _remux_dir, dir) =
+        let (mut state, item_id, token, _remux_dir, dir) =
             remux_test_state_with_runner(&db, b"fake mkv", runner.clone()).await;
+        state.transcode_service = fake_transcode_service(dir.path());
         let remux = state.remux_service.clone();
         let app = crate::create_router(state, Vec::new());
         let uri = format!(
@@ -1336,12 +1312,9 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn incompatible_profile_transcodes() {
-        if !ffmpeg_available().await {
-            eprintln!("skipping incompatible_profile_transcodes: ffmpeg not found");
-            return;
-        }
         let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
 
@@ -1383,7 +1356,9 @@ mod tests {
         .await
         .expect("store probe");
 
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let mut state =
+            crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        state.transcode_service = fake_transcode_service(dir.path());
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -1502,12 +1477,9 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn transcode_creates_playback_session() {
-        if !ffmpeg_available().await {
-            eprintln!("skipping transcode_creates_playback_session: ffmpeg not found");
-            return;
-        }
         let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let file_path = dir.path().join("session_transcode.mkv");
@@ -1547,7 +1519,9 @@ mod tests {
         .await
         .expect("store probe");
 
-        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let mut state =
+            crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        state.transcode_service = fake_transcode_service(dir.path());
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -1588,10 +1562,6 @@ mod tests {
 
     #[tokio::test]
     async fn transcode_head_returns_headers_no_body() {
-        if !ffmpeg_available().await {
-            eprintln!("skipping transcode_head_returns_headers_no_body: ffmpeg not found");
-            return;
-        }
         let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let file_path = dir.path().join("head_transcode.mkv");

@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 // and friends keep resolving inside core.
 pub use mariner_media::config::default_hls_audio_passthrough_codecs;
 pub use mariner_media::config::{
-    HardwareAccelSelection, HardwareConfig, HlsConfig, RemuxConfig, SubtitleDownloadConfig,
-    SubtitleProviderConfig, SubtitlesConfig, TrickplayConfig,
+    HardwareAccelSelection, HardwareConfig, HlsConfig, RemuxConfig, StreamingConfig,
+    SubtitleDownloadConfig, SubtitleProviderConfig, SubtitlesConfig, TrickplayConfig,
 };
 
 /// Serialises env-var mutation in tests: `set_var`/`remove_var` are unsafe in a
@@ -207,6 +207,9 @@ pub struct Config {
 
     #[serde(default)]
     pub remux: RemuxConfig,
+
+    #[serde(default)]
+    pub streaming: StreamingConfig,
 
     #[serde(default)]
     pub trickplay: TrickplayConfig,
@@ -403,10 +406,26 @@ impl Config {
                 serde_json::json!(self.hls.audio_passthrough_codecs)
             }
             "hls.output_video_codec" => serde_json::json!(self.hls.output_video_codec),
+            "hls.lookahead_limit_seconds" => serde_json::json!(self.hls.lookahead_limit_seconds),
+            "hls.max_session_bytes" => serde_json::json!(self.hls.max_session_bytes),
+            "hls.max_cache_bytes" => serde_json::json!(self.hls.max_cache_bytes),
+            "hls.seek_back_grace_seconds" => serde_json::json!(self.hls.seek_back_grace_seconds),
             "hls.max_concurrent_sessions" => serde_json::json!(self.hls.max_concurrent_sessions),
             "hls.max_sessions_per_user" => serde_json::json!(self.hls.max_sessions_per_user),
             "remux.max_concurrent" => serde_json::json!(self.remux.max_concurrent),
             "remux.ttl_seconds" => serde_json::json!(self.remux.ttl_seconds),
+            "streaming.acquire_timeout_seconds" => {
+                serde_json::json!(self.streaming.acquire_timeout_seconds)
+            }
+            "streaming.startup_timeout_seconds" => {
+                serde_json::json!(self.streaming.startup_timeout_seconds)
+            }
+            "streaming.producer_stall_timeout_seconds" => {
+                serde_json::json!(self.streaming.producer_stall_timeout_seconds)
+            }
+            "streaming.direct_transcode_max_concurrent" => {
+                serde_json::json!(self.streaming.direct_transcode_max_concurrent)
+            }
             "oidc.auto_provision" => serde_json::json!(self.oidc.auto_provision),
             "providers.tvmaze.enabled" => {
                 serde_json::json!(self.providers.provider_enabled("tvmaze"))
@@ -619,6 +638,18 @@ impl Config {
                     self.hls.output_video_codec = s.to_owned();
                 }
             }
+            "hls.lookahead_limit_seconds" => {
+                self.hls.lookahead_limit_seconds = value.as_u64().unwrap_or(0);
+            }
+            "hls.max_session_bytes" => {
+                self.hls.max_session_bytes = value.as_u64().unwrap_or(0);
+            }
+            "hls.max_cache_bytes" => {
+                self.hls.max_cache_bytes = value.as_u64().unwrap_or(0);
+            }
+            "hls.seek_back_grace_seconds" => {
+                self.hls.seek_back_grace_seconds = value.as_u64().unwrap_or(0);
+            }
             "hls.max_concurrent_sessions" => {
                 self.hls.max_concurrent_sessions = value.as_u64().unwrap_or(1) as usize;
             }
@@ -630,6 +661,19 @@ impl Config {
             }
             "remux.ttl_seconds" => {
                 self.remux.ttl_seconds = value.as_u64().unwrap_or(604_800);
+            }
+            "streaming.acquire_timeout_seconds" => {
+                self.streaming.acquire_timeout_seconds = value.as_u64().unwrap_or(15);
+            }
+            "streaming.startup_timeout_seconds" => {
+                self.streaming.startup_timeout_seconds = value.as_u64().unwrap_or(10);
+            }
+            "streaming.producer_stall_timeout_seconds" => {
+                self.streaming.producer_stall_timeout_seconds = value.as_u64().unwrap_or(300);
+            }
+            "streaming.direct_transcode_max_concurrent" => {
+                self.streaming.direct_transcode_max_concurrent =
+                    value.as_u64().unwrap_or(2) as usize;
             }
             "oidc.auto_provision" => {
                 self.oidc.auto_provision = value.as_bool().unwrap_or(true);
@@ -973,13 +1017,13 @@ impl Config {
                 value: val,
                 detail: "expected a non-negative integer (seconds)".into(),
             })?;
-            // Matches the 30–3600 range `validate_setting` enforces (see the
-            // pause-grace arm above).
-            if !(30..=3600).contains(&grace) {
+            // Matches `validate_setting`: 0 (immediate completed reuse removal) or
+            // the 30–3600 range (see the pause-grace arm above).
+            if grace != 0 && !(30..=3600).contains(&grace) {
                 return Err(ConfigError::InvalidEnvVar {
                     key: "MARINER_HLS__TEARDOWN_GRACE_SECONDS".into(),
                     value: grace.to_string(),
-                    detail: "expected an integer between 30 and 3600".into(),
+                    detail: "expected 0 or an integer between 30 and 3600".into(),
                 });
             }
             self.hls.teardown_grace_seconds = grace;
@@ -1015,6 +1059,56 @@ impl Config {
                 });
             }
             self.hls.output_video_codec = val;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            if n != 0 && n < 60 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "expected 0 (disabled) or at least 60 seconds".into(),
+                });
+            }
+            self.hls.lookahead_limit_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__MAX_SESSION_BYTES") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__MAX_SESSION_BYTES".into(),
+                value: val,
+                detail: "expected a non-negative integer (bytes)".into(),
+            })?;
+            self.hls.max_session_bytes = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__MAX_CACHE_BYTES") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__MAX_CACHE_BYTES".into(),
+                value: val,
+                detail: "expected a non-negative integer (bytes)".into(),
+            })?;
+            self.hls.max_cache_bytes = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__SEEK_BACK_GRACE_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__SEEK_BACK_GRACE_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            if n != 0 && n < 60 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__SEEK_BACK_GRACE_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "expected 0 (disabled) or at least 60 seconds".into(),
+                });
+            }
+            self.hls.seek_back_grace_seconds = n;
         }
 
         if let Ok(val) = std::env::var("MARINER_HLS__MAX_CONCURRENT_SESSIONS") {
@@ -1092,6 +1186,70 @@ impl Config {
                 });
             }
             self.remux.ttl_seconds = ttl;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_STREAMING__ACQUIRE_TIMEOUT_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_STREAMING__ACQUIRE_TIMEOUT_SECONDS".into(),
+                value: val,
+                detail: "expected an integer between 1 and 60".into(),
+            })?;
+            if !(1..=60).contains(&n) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_STREAMING__ACQUIRE_TIMEOUT_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "expected an integer between 1 and 60".into(),
+                });
+            }
+            self.streaming.acquire_timeout_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS".into(),
+                value: val,
+                detail: "expected an integer between 1 and 60".into(),
+            })?;
+            if !(1..=60).contains(&n) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "expected an integer between 1 and 60".into(),
+                });
+            }
+            self.streaming.startup_timeout_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS".into(),
+                value: val,
+                detail: "expected an integer between 30 and 3600".into(),
+            })?;
+            if !(30..=3600).contains(&n) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "expected an integer between 30 and 3600".into(),
+                });
+            }
+            self.streaming.producer_stall_timeout_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT".into(),
+                value: val,
+                detail: "expected an integer between 1 and 64".into(),
+            })?;
+            if !(1..=64).contains(&n) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT".into(),
+                    value: n.to_string(),
+                    detail: "expected an integer between 1 and 64".into(),
+                });
+            }
+            self.streaming.direct_transcode_max_concurrent = n;
         }
 
         if let Ok(val) = std::env::var("MARINER_TRICKPLAY__CACHE_DIR") {

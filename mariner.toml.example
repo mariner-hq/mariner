@@ -293,11 +293,34 @@ segment_ttl_seconds = 3600
 pause_grace_seconds = 20
 
 # How long a session (live or completed) may go without any request before
-# its transcode is killed and the session dir removed. Completed sessions
-# are reaped after this grace instead of lingering until the TTL cleanup.
+# its transcode is killed and the session dir removed. For a completed session
+# this is also the post-last-reader reuse window; 0 removes completed reuse
+# immediately (and disables live idle reaping). Valid: 0 or 30–3600.
 # Default: 180
 # Environment variable: MARINER_HLS__TEARDOWN_GRACE_SECONDS
 teardown_grace_seconds = 180
+
+# Maximum encoded media lead ahead of the furthest-behind active reader, in
+# seconds. 0 disables lookahead pacing; nonzero values must be at least 60.
+# Default: 0
+# Environment variable: MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS
+lookahead_limit_seconds = 0
+
+# Per-session directory byte budget. 0 disables per-session eviction.
+# Default: 0
+# Environment variable: MARINER_HLS__MAX_SESSION_BYTES
+max_session_bytes = 0
+
+# Global HLS cache-root byte budget. 0 disables global eviction.
+# Default: 0
+# Environment variable: MARINER_HLS__MAX_CACHE_BYTES
+max_cache_bytes = 0
+
+# Minimum history retained behind the furthest-behind active reader, in
+# seconds. 0 adds no extra protection; nonzero values must be at least 60.
+# Default: 0
+# Environment variable: MARINER_HLS__SEEK_BACK_GRACE_SECONDS
+seek_back_grace_seconds = 0
 
 # Whether the HLS ladder keeps frames on the GPU end-to-end (VAAPI only):
 # decode and scale both stay on the GPU (scale_vaapi), avoiding the download →
@@ -377,6 +400,40 @@ max_concurrent = 2
 # Default: 604800 (7 days)
 # Environment variable: MARINER_REMUX__TTL_SECONDS
 ttl_seconds = 604800
+
+# ── [streaming] ────────────────────────────────────────────────────────────────
+# Shared lifecycle limits for every streaming path (HLS, remux, and direct HTTP
+# /stream transcode). All require a restart to apply.
+[streaming]
+
+# How long a request waits for a streaming slot before failing with a retryable
+# busy error (503). Applies to HLS initial slot acquisition, remux, and direct
+# HTTP transcode. Valid range: 1–60.
+# Default: 15
+# Environment variable: MARINER_STREAMING__ACQUIRE_TIMEOUT_SECONDS
+acquire_timeout_seconds = 15
+
+# How long a streaming start may wait for its first output before failing:
+# HLS waits for the master playlist or child exit; direct HTTP transcode waits
+# for the first stdout byte. Returns immediately once output is ready, so this
+# is an upper bound, not a fixed delay. Valid range: 1–60.
+# Default: 10
+# Environment variable: MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS
+startup_timeout_seconds = 10
+
+# How long a live producer may make neither output progress nor child CPU
+# progress before the stall watchdog reaps it. Applies to HLS producers, remux
+# jobs, and direct HTTP transcodes. Valid range: 30–3600.
+# Environment variable: MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS
+# Default: 300
+producer_stall_timeout_seconds = 300
+
+# How many direct HTTP /stream transcode sessions may run at once. Applies
+# only to direct HTTP transcode; HLS and remux keep their own caps above.
+# Valid range: 1–64.
+# Default: 2
+# Environment variable: MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT
+direct_transcode_max_concurrent = 2
 
 # ── [downloads] ───────────────────────────────────────────────────────────────
 # Offline download configuration.

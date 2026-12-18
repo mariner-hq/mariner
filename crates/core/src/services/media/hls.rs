@@ -18,8 +18,9 @@ use mariner_media::hardware::LadderEncoder;
 use mariner_media::hls::session_has_playable_content;
 use mariner_media::hls::{self, HlsError, RenditionTier};
 use mariner_media::probe;
+use mariner_media::process::{STDERR_SETTLE_TIMEOUT, StallTracker};
 use mariner_media::transcode::{audio_encoder_for, video_encoder_for};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -27,6 +28,7 @@ use thiserror::Error;
 use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore, watch};
 
 mod lifecycle;
+mod supervisor;
 use lifecycle::{SessionShareKey, ShareScope, SourceIdentity, reader_key};
 
 // Re-exported so the API route layer never depends on `mariner-media` directly.
@@ -203,6 +205,9 @@ pub enum HlsServiceError {
     #[error("the server is shutting down")]
     ShuttingDown,
 
+    #[error("HLS disk budget is exhausted; try again shortly")]
+    StorageBudgetExhausted,
+
     #[error("HLS session not found: {0}")]
     SessionNotFound(String),
 
@@ -244,6 +249,32 @@ pub enum HlsServiceError {
     SubtitleInternal(String),
 }
 
+/// Held by one in-flight HLS segment response; releases the per-session permit
+/// and removes the path from the eviction-protected in-flight set on drop.
+pub struct SegmentReaderPermit {
+    session_id: String,
+    file_path: String,
+    inflight: Arc<Mutex<HashMap<String, HashMap<String, usize>>>>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Drop for SegmentReaderPermit {
+    fn drop(&mut self) {
+        let mut inflight = self.inflight.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(files) = inflight.get_mut(&self.session_id) {
+            if let Some(count) = files.get_mut(&self.file_path) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    files.remove(&self.file_path);
+                }
+            }
+            if files.is_empty() {
+                inflight.remove(&self.session_id);
+            }
+        }
+    }
+}
+
 /// Default transcode-slot count (config `hls.max_concurrent_sessions`). One session
 /// is one multi-rendition ffmpeg process, so the conservative default is 1.
 const DEFAULT_MAX_CONCURRENT_HLS: usize = 1;
@@ -252,7 +283,7 @@ const DEFAULT_MAX_CONCURRENT_HLS: usize = 1;
 /// hardware stage is caught. Returns as soon as the master lands (ffmpeg writes it
 /// after the first segment), so a healthy session costs ~one segment; a silent one
 /// waits the full window, then the client polls the manifest.
-const STARTUP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const DEFAULT_STARTUP_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Idle timeout before the transcode is killed and the session dir removed. The player
 /// sends a 30s keepalive while open, so this only fires for abandoned players; without
@@ -320,8 +351,16 @@ const IDLE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(
 /// Pause-watchdog tick; finer than the idle check because a 20s grace needs a ~5s tick.
 const PAUSE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Bounded wait for the single transcode slot before failing with `Busy`.
-const SESSION_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+/// Budget-eviction tick while a byte budget or lookahead limit is configured.
+const BUDGET_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Default stall timeout; a generous value so a slow healthy encoder is never
+/// mistaken for a wedged producer.
+const DEFAULT_PRODUCER_STALL_TIMEOUT_SECONDS: u64 = 300;
+
+/// Default bounded wait for a streaming slot before failing with `Busy`;
+/// config `streaming.acquire_timeout_seconds` overrides it at wiring time.
+const DEFAULT_SESSION_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Grant re-check window: the only DB touch on the serving path runs at most once per
 /// window, not once per segment/playlist request.
@@ -355,6 +394,8 @@ enum Abort {
     Cancelled,
     LastReader,
     SourceLost,
+    /// The producer made neither output-file nor CPU progress for the stall timeout.
+    Stalled,
     /// Shutting down: stop the producer without spending the budget unlinking a cache dir.
     Shutdown,
 }
@@ -409,6 +450,14 @@ struct SessionEntry {
     /// Last `.ts` request; playlist polls never touch it, so a paused hls.js client still
     /// gets suspended.
     last_segment_request: std::time::Instant,
+    /// Per requester, last requested segment end (seconds relative to the session
+    /// anchor). The furthest-behind value protects readers and drives pacing/eviction.
+    reader_positions: HashMap<String, f64>,
+    /// Suspended because the encoded lead exceeded `lookahead_limit`; permits stay held.
+    pace_paused: bool,
+    /// Suspended because the per-session byte budget has no evictable segments left;
+    /// permits stay held.
+    budget_paused: bool,
     /// Per requesting user, because the re-check is per-user: one party member's fresh
     /// check must not mask another's revoked grant. Empty = the first request does a real
     /// check.
@@ -446,6 +495,31 @@ fn map_subtitle_burn_error(e: crate::services::SubtitleServiceError) -> HlsServi
         SubtitleServiceError::ItemNotFound(id) => HlsServiceError::ItemNotFound(id),
         SubtitleServiceError::FileMissing(id) => HlsServiceError::SubtitleFileMissing(id),
         other => HlsServiceError::SubtitleInternal(other.to_string()),
+    }
+}
+
+/// Optional HLS lifecycle supervisor limits from `[hls]` and `[streaming]`.
+/// Named fields keep the two byte budgets from being transposed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HlsSupervisorLimits {
+    pub lookahead_limit_seconds: u64,
+    pub max_session_bytes: u64,
+    pub max_cache_bytes: u64,
+    pub seek_back_grace_seconds: u64,
+    pub producer_stall_timeout_seconds: u64,
+}
+
+/// Map the optional probe row to its audio meaning: a missing row is unknown,
+/// while a row with no audio codec is a completed probe that found no audio.
+fn audio_probe_for(
+    tech_info: Option<&technical_info::MediaTechnicalInfo>,
+) -> hls::HlsAudioProbe<'_> {
+    match tech_info {
+        None => hls::HlsAudioProbe::Unknown,
+        Some(info) => match info.audio_codec.as_deref() {
+            Some(codec) => hls::HlsAudioProbe::Codec(codec),
+            None => hls::HlsAudioProbe::NoAudio,
+        },
     }
 }
 
@@ -497,6 +571,25 @@ pub struct HlsService {
     creation_locks: Arc<Mutex<HashMap<SessionShareKey, Arc<AsyncMutex<()>>>>>,
     /// Per-session segment-reader permits, bounding concurrent segment bodies.
     segment_readers: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
+    /// Segment files currently being streamed, so eviction never unlinks an
+    /// in-flight body.
+    inflight_segments: Arc<Mutex<HashMap<String, HashMap<String, usize>>>>,
+    /// Serialises per-session/global eviction decisions.
+    budget_lock: Arc<AsyncMutex<()>>,
+    /// Config `hls.lookahead_limit_seconds`; `None` = disabled.
+    lookahead_limit: Option<Duration>,
+    /// Config `hls.max_session_bytes`; `0` = disabled.
+    max_session_bytes: u64,
+    /// Config `hls.max_cache_bytes`; `0` = disabled.
+    max_cache_bytes: u64,
+    /// Config `hls.seek_back_grace_seconds`; `0` = no extra retention floor.
+    seek_back_grace: Duration,
+    /// Config `streaming.producer_stall_timeout_seconds`.
+    producer_stall_timeout: Duration,
+    /// Config `streaming.acquire_timeout_seconds` (initial slot acquisition).
+    session_slot_wait: Duration,
+    /// Config `streaming.startup_timeout_seconds`.
+    startup_wait: Duration,
     last_reader_grace: Duration,
     source_check_interval: Duration,
     segment_stall_timeout: Duration,
@@ -564,6 +657,15 @@ impl HlsService {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             creation_locks: Arc::new(Mutex::new(HashMap::new())),
             segment_readers: Arc::new(Mutex::new(HashMap::new())),
+            inflight_segments: Arc::new(Mutex::new(HashMap::new())),
+            budget_lock: Arc::new(AsyncMutex::new(())),
+            lookahead_limit: None,
+            max_session_bytes: 0,
+            max_cache_bytes: 0,
+            seek_back_grace: Duration::ZERO,
+            producer_stall_timeout: Duration::from_secs(DEFAULT_PRODUCER_STALL_TIMEOUT_SECONDS),
+            session_slot_wait: DEFAULT_SESSION_SLOT_WAIT,
+            startup_wait: DEFAULT_STARTUP_WAIT,
             last_reader_grace: Duration::from_secs(DEFAULT_LAST_READER_GRACE_SECONDS),
             source_check_interval: SOURCE_CHECK_INTERVAL,
             segment_stall_timeout: DEFAULT_SEGMENT_STALL_TIMEOUT,
@@ -611,6 +713,38 @@ impl HlsService {
     ) -> Self {
         self.pause_grace = Duration::from_secs(pause_grace_seconds);
         self.teardown_grace = Duration::from_secs(teardown_grace_seconds);
+        self
+    }
+
+    /// Configure the optional lifecycle supervisor knobs from `[hls]` and
+    /// `[streaming]`. Zero values keep their feature disabled (lookahead, byte
+    /// budgets, extra seek-back floor); the stall timeout always has a positive
+    /// value.
+    pub fn with_supervisor_limits(mut self, limits: HlsSupervisorLimits) -> Self {
+        self.lookahead_limit = (limits.lookahead_limit_seconds > 0)
+            .then(|| Duration::from_secs(limits.lookahead_limit_seconds));
+        self.max_session_bytes = limits.max_session_bytes;
+        self.max_cache_bytes = limits.max_cache_bytes;
+        self.seek_back_grace = Duration::from_secs(limits.seek_back_grace_seconds);
+        if limits.producer_stall_timeout_seconds > 0 {
+            self.producer_stall_timeout =
+                Duration::from_secs(limits.producer_stall_timeout_seconds);
+        }
+        self
+    }
+
+    /// Configure the shared `[streaming]` lifecycle deadlines.
+    pub fn with_streaming_timeouts(
+        mut self,
+        acquire_timeout: Duration,
+        startup_timeout: Duration,
+    ) -> Self {
+        if !acquire_timeout.is_zero() {
+            self.session_slot_wait = acquire_timeout;
+        }
+        if !startup_timeout.is_zero() {
+            self.startup_wait = startup_timeout;
+        }
         self
     }
 
@@ -712,7 +846,7 @@ impl HlsService {
         permit_key: &str,
     ) -> Result<OwnedSemaphorePermit, HlsServiceError> {
         let semaphore = self.per_user_semaphore(permit_key);
-        tokio::time::timeout(SESSION_SLOT_WAIT, semaphore.acquire_owned())
+        tokio::time::timeout(self.session_slot_wait, semaphore.acquire_owned())
             .await
             .map_err(|_| HlsServiceError::Busy)?
             .map_err(|_| HlsError::SpawnError("HLS per-user semaphore closed".into()).into())
@@ -833,7 +967,7 @@ impl HlsService {
         let audio_enc = audio_encoder_for("aac")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("aac".into()))?;
         let audio_mode = hls::audio_mode_for(
-            tech_info.as_ref().and_then(|t| t.audio_codec.as_deref()),
+            audio_probe_for(tech_info.as_ref()),
             &self.audio_passthrough_codecs,
             audio_enc,
         );
@@ -894,6 +1028,15 @@ impl HlsService {
             return Ok((info, options.start_seconds));
         }
 
+        // The global cache budget must have room before spawning new work. Run the
+        // eviction pass first so idle/completed dirs can make room.
+        self.enforce_budgets().await;
+        if self.max_cache_bytes > 0
+            && supervisor::cache_root_bytes(&self.cache_dir).await >= self.max_cache_bytes
+        {
+            return Err(HlsServiceError::StorageBudgetExhausted);
+        }
+
         // Per-user cap first (stricter). The same-client session was just cancelled, so its
         // permit frees within the wait. Party sessions key on the party and guests on the
         // token, never on a member's personal cap.
@@ -903,20 +1046,22 @@ impl HlsService {
             .unwrap_or_else(|| owner.owner_key());
         let user_permit = self.acquire_per_user(&permit_key).await?;
 
-        let permit =
-            match tokio::time::timeout(SESSION_SLOT_WAIT, self.semaphore.clone().acquire_owned())
-                .await
-            {
-                Ok(Ok(permit)) => permit,
-                Ok(Err(_)) => {
-                    drop(user_permit);
-                    return Err(HlsError::SpawnError("HLS semaphore closed".into()).into());
-                }
-                Err(_) => {
-                    drop(user_permit);
-                    return Err(HlsServiceError::Busy);
-                }
-            };
+        let permit = match tokio::time::timeout(
+            self.session_slot_wait,
+            self.semaphore.clone().acquire_owned(),
+        )
+        .await
+        {
+            Ok(Ok(permit)) => permit,
+            Ok(Err(_)) => {
+                drop(user_permit);
+                return Err(HlsError::SpawnError("HLS semaphore closed".into()).into());
+            }
+            Err(_) => {
+                drop(user_permit);
+                return Err(HlsServiceError::Busy);
+            }
+        };
 
         let mut session_dir = hls::create_session_dir(&self.cache_dir).await?;
         let mut session_id = session_dir
@@ -950,10 +1095,13 @@ impl HlsService {
             // One bounded wait covers both signals: an exit means a startup failure (or a
             // finished tail), a written master means real output. The master returns the
             // wait immediately, so a healthy start is fast.
-            let mut startup =
-                hls::wait_for_startup(&mut handle, &session_dir.join("master.m3u8"), STARTUP_WAIT)
-                    .await
-                    .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?;
+            let mut startup = hls::wait_for_startup(
+                &mut handle,
+                &session_dir.join("master.m3u8"),
+                self.startup_wait,
+            )
+            .await
+            .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?;
 
             for next in hls::session_fallbacks(&active_encoder, codec, sw_video_enc) {
                 if startup != hls::StartupState::Exited {
@@ -978,9 +1126,7 @@ impl HlsService {
                     }
                     break;
                 }
-                let stderr = handle
-                    .stderr_tail_settled(std::time::Duration::from_secs(2))
-                    .await;
+                let stderr = handle.stderr_tail_settled(STDERR_SETTLE_TIMEOUT).await;
                 tracing::warn!(
                     session_id = %session_id,
                     exit_code = ?exit_code,
@@ -1021,7 +1167,7 @@ impl HlsService {
                 startup = hls::wait_for_startup(
                     &mut handle,
                     &session_dir.join("master.m3u8"),
-                    STARTUP_WAIT,
+                    self.startup_wait,
                 )
                 .await
                 .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?;
@@ -1135,7 +1281,10 @@ impl HlsService {
                 cancel: cancel_tx,
                 transcode_pid,
                 paused: false,
+                pace_paused: false,
+                budget_paused: false,
                 last_segment_request: std::time::Instant::now(),
+                reader_positions: HashMap::new(),
                 last_grant_check: HashMap::new(),
             };
             // The starting client is the producer's first reader.
@@ -1146,6 +1295,7 @@ impl HlsService {
                 lifecycle::AttachOutcome::Attached,
                 "a fresh producer's reader table cannot be full"
             );
+            entry.reader_positions.insert(owner_key.clone(), 0.0);
             let mut sessions = lock_unpoisoned(&self.sessions);
             sessions.insert(bg_session_id.clone(), entry);
         }
@@ -1164,6 +1314,12 @@ impl HlsService {
         // the room is playing.
         let party_registry = self.party_registry.clone();
         let segment_readers = self.segment_readers.clone();
+        let service_for_budgets = self.clone();
+        let lookahead_limit = self.lookahead_limit;
+        let budget_enforcement_enabled = self.max_session_bytes > 0 || self.max_cache_bytes > 0;
+        let producer_stall_timeout = self.producer_stall_timeout;
+        let stall_check_interval =
+            StallTracker::<supervisor::OutputSignature>::poll_interval(producer_stall_timeout);
         // The root shutdown token: the task selects on it, stops the producer with a
         // bounded SIGTERM→SIGKILL, and the binary awaits it.
         let shutdown = self.shutdown.clone();
@@ -1188,6 +1344,18 @@ impl HlsService {
             reader_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut source_check = tokio::time::interval(source_check_interval);
             source_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut stall_check = tokio::time::interval(stall_check_interval);
+            stall_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut budget_check = tokio::time::interval(if budget_enforcement_enabled {
+                BUDGET_CHECK_INTERVAL
+            } else {
+                Duration::from_secs(3600)
+            });
+            budget_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // Two-signal stall tracking: both output-file and child CPU progress must
+            // stay flat for the full timeout before the producer is reaped.
+            let mut stall_tracker =
+                StallTracker::<supervisor::OutputSignature>::new(producer_stall_timeout);
             // The task outlives the transcode so a COMPLETED session's dir is reaped after
             // `teardown_grace` instead of waiting for the TTL cleanup; the loop exits only
             // via a watchdog abort.
@@ -1209,7 +1377,7 @@ impl HlsService {
                             }
                             Ok(status) => {
                                 let stderr = handle
-                                    .stderr_tail_settled(std::time::Duration::from_secs(2))
+                                    .stderr_tail_settled(STDERR_SETTLE_TIMEOUT)
                                     .await;
                                 tracing::warn!(
                                     session_id = %bg_session_id,
@@ -1255,7 +1423,9 @@ impl HlsService {
                             (Some(registry), Some(pid)) => registry.room_exists(pid).await,
                             _ => false,
                         };
-                        if !room_alive && session_dir_idle(&bg_session_dir, teardown_grace).await
+                        if !room_alive
+                            && !teardown_grace.is_zero()
+                            && session_dir_idle(&bg_session_dir, teardown_grace).await
                         {
                             break Abort::Idle;
                         }
@@ -1303,19 +1473,91 @@ impl HlsService {
                                 user_permit = Some(up);
                                 permit = Some(gp);
                             }
+                        // Lookahead pacing only runs while the session is otherwise
+                        // active and holds its permits. A pace/budget pause keeps them.
+                        if permit.is_some() {
+                            if maybe_pause_for_lookahead(
+                                &sessions_registry,
+                                &bg_session_id,
+                                &bg_session_dir,
+                                lookahead_limit,
+                            )
+                            .await
+                            {
+                                tracing::info!(
+                                    session_id = %bg_session_id,
+                                    lookahead_s = lookahead_limit.map(|d| d.as_secs()),
+                                    "HLS transcode pace-paused (encoded lead)"
+                                );
+                            } else if maybe_resume_for_lookahead(
+                                &sessions_registry,
+                                &bg_session_id,
+                                &bg_session_dir,
+                                lookahead_limit,
+                            )
+                            .await
+                            {
+                                tracing::info!(
+                                    session_id = %bg_session_id,
+                                    "HLS transcode resumed after lookahead catch-up"
+                                );
+                            }
+                        }
                         continue;
                     }
                     _ = reader_check.tick() => {
                         // The last reader left and did not come back within the grace. Party
-                        // sessions are presence-owned, never refcount-owned.
+                        // sessions are presence-owned, never refcount-owned. A completed
+                        // session uses the teardown grace as its post-last-reader reuse window.
                         if last_reader_should_reap(
                             &sessions_registry,
                             &bg_session_id,
                             last_reader_grace,
+                            teardown_grace,
                         )
                         .await
                         {
                             break Abort::LastReader;
+                        }
+                        continue;
+                    }
+                    _ = budget_check.tick() => {
+                        service_for_budgets.enforce_budgets().await;
+                        continue;
+                    }
+                    _ = stall_check.tick() => {
+                        let state = {
+                            let sessions = lock_unpoisoned(&sessions_registry);
+                            sessions.get(&bg_session_id).map(|entry| {
+                                (
+                                    entry.completed,
+                                    entry.paused || entry.pace_paused || entry.budget_paused,
+                                    entry.transcode_pid,
+                                )
+                            })
+                        };
+                        let Some((completed, paused, pid)) = state else {
+                            stall_tracker.reset();
+                            continue;
+                        };
+                        if completed || paused || pid.is_none() {
+                            stall_tracker.reset();
+                            continue;
+                        }
+                        let Some(pid) = pid else {
+                            stall_tracker.reset();
+                            continue;
+                        };
+                        let cpu = mariner_media::process::child_cpu_ticks(pid).await;
+                        if cpu.is_none() {
+                            // No reliable CPU reading on this platform/process: fail safe
+                            // and do not auto-teardown on output-only evidence.
+                            stall_tracker.reset();
+                            continue;
+                        }
+                        let signature = supervisor::output_signature(&bg_session_dir).await;
+                        if stall_tracker.observe(std::time::Instant::now(), signature, cpu) {
+                            break Abort::Stalled;
                         }
                         continue;
                     }
@@ -1385,6 +1627,13 @@ impl HlsService {
                         "HLS source changed or disappeared; failing the session"
                     );
                 }
+                Abort::Stalled => {
+                    tracing::warn!(
+                        session_id = %bg_session_id,
+                        timeout_s = producer_stall_timeout.as_secs(),
+                        "HLS producer stalled (no output or CPU progress); tearing down"
+                    );
+                }
                 Abort::Shutdown => {
                     tracing::info!(
                         session_id = %bg_session_id,
@@ -1394,6 +1643,7 @@ impl HlsService {
             }
             // Drop the per-session reader semaphore so the map does not grow per session served.
             lock_unpoisoned(&segment_readers).remove(&bg_session_id);
+            lock_unpoisoned(&service_for_budgets.inflight_segments).remove(&bg_session_id);
             // Stop the child explicitly (SIGTERM, then bounded SIGKILL) instead of relying on
             // `kill_on_drop`, so a D-state child is visible.
             let stopped = handle.terminate(stop_policy).await;
@@ -1619,8 +1869,8 @@ impl HlsService {
             .clone()
     }
 
-    /// Attach a reader to a live producer with the same key and return its session info;
-    /// `None` means the caller must spawn.
+    /// Attach a reader to a matching producer or retained completed output and
+    /// return its session info; `None` means the caller must spawn.
     async fn try_attach_session(
         &self,
         key: &SessionShareKey,
@@ -1629,11 +1879,11 @@ impl HlsService {
     ) -> Result<Option<HlsSessionInfo>, HlsServiceError> {
         let mut sessions = lock_unpoisoned(&self.sessions);
         for (session_id, entry) in sessions.iter_mut() {
-            // Only a live producer attaches; a completed dir is a replay-only tail already
-            // being torn down.
-            if entry.completed || entry.share_key.as_ref() != Some(key) {
+            if entry.share_key.as_ref() != Some(key) {
                 continue;
             }
+            // A completed entry is reusable while it remains retained (inside its
+            // teardown/last-reader grace); it has no ffmpeg and holds no permits.
             if entry.readers.attach(
                 reader.to_string(),
                 reader_user.to_string(),
@@ -1642,6 +1892,10 @@ impl HlsService {
             {
                 return Err(HlsServiceError::ReaderLimitReached);
             }
+            entry
+                .reader_positions
+                .entry(reader_user.to_string())
+                .or_insert(0.0);
             return Ok(Some(HlsSessionInfo {
                 session_id: session_id.clone(),
                 session_dir: self.cache_dir.join(session_id),
@@ -1663,16 +1917,31 @@ impl HlsService {
                 if entry.party_id.is_some() {
                     continue;
                 }
-                if !entry.completed && entry.share_key.as_ref() == Some(keep) {
+                if entry.share_key.as_ref() == Some(keep) {
                     continue;
                 }
                 if !entry.readers.detach(reader, now) {
                     continue;
                 }
-                // A completed lingering entry has no task to reap it, so drop it here.
-                if entry.readers.is_empty() && !entry.producer_live {
-                    let _ = entry.cancel.send(true);
-                    finished.push(session_id.clone());
+                let stale: Vec<String> = entry
+                    .reader_positions
+                    .keys()
+                    .filter(|key| !entry.readers.has_user(key))
+                    .cloned()
+                    .collect();
+                for key in stale {
+                    entry.reader_positions.remove(&key);
+                }
+                if entry.readers.is_empty() {
+                    if entry.producer_live || entry.completed {
+                        if self.teardown_grace.is_zero() && entry.completed {
+                            let _ = entry.cancel.send(true);
+                            finished.push(session_id.clone());
+                        }
+                    } else {
+                        let _ = entry.cancel.send(true);
+                        finished.push(session_id.clone());
+                    }
                 }
             }
             for session_id in &finished {
@@ -1880,18 +2149,23 @@ impl HlsService {
             cancel,
             transcode_pid: seed.transcode_pid,
             paused: seed.paused,
+            pace_paused: false,
+            budget_paused: false,
             last_segment_request: std::time::Instant::now(),
+            reader_positions: HashMap::new(),
             last_grant_check: HashMap::new(),
         };
         lock_unpoisoned(&self.sessions).insert(seed.session_id, entry);
     }
 
     /// Take a segment-reader permit, or `None` when the session is at
-    /// `MAX_SEGMENT_READERS_PER_SESSION` and the route should answer 429.
+    /// `MAX_SEGMENT_READERS_PER_SESSION` and the route should answer 429. The
+    /// returned guard also marks `file_path` in-flight so eviction skips it.
     pub async fn try_acquire_segment_reader(
         &self,
         session_id: &str,
-    ) -> Option<OwnedSemaphorePermit> {
+        file_path: &str,
+    ) -> Option<SegmentReaderPermit> {
         let semaphore = {
             let mut readers = lock_unpoisoned(&self.segment_readers);
             readers
@@ -1899,7 +2173,21 @@ impl HlsService {
                 .or_insert_with(|| Arc::new(Semaphore::new(MAX_SEGMENT_READERS_PER_SESSION)))
                 .clone()
         };
-        semaphore.try_acquire_owned().ok()
+        let permit = semaphore.try_acquire_owned().ok()?;
+        {
+            let mut inflight = lock_unpoisoned(&self.inflight_segments);
+            *inflight
+                .entry(session_id.to_string())
+                .or_default()
+                .entry(file_path.trim_start_matches('/').to_string())
+                .or_insert(0) += 1;
+        }
+        Some(SegmentReaderPermit {
+            session_id: session_id.to_string(),
+            file_path: file_path.trim_start_matches('/').to_string(),
+            inflight: self.inflight_segments.clone(),
+            _permit: permit,
+        })
     }
 
     /// Whether `user_id` may end the session externally: an admin always may, and a party
@@ -2038,9 +2326,13 @@ impl HlsService {
                     entry
                         .readers
                         .detach(&reader_key(user_key, Some(client_id)), now);
+                    if !entry.readers.has_user(user_key) {
+                        entry.reader_positions.remove(user_key);
+                    }
                 }
                 None => {
                     entry.readers.detach_user(user_key, now);
+                    entry.reader_positions.remove(user_key);
                 }
             }
             // A party end is the room's kill switch: presence-owned, so end it now whatever
@@ -2050,10 +2342,15 @@ impl HlsService {
             if operator_kill || is_party {
                 remove_now = true;
             } else if entry.readers.is_empty() {
-                if entry.producer_live {
+                if entry.producer_live || entry.completed {
                     // Start the grace clock (a legacy caller may never have attached); a
-                    // re-attach clears it and the task's reader arm tears down.
-                    entry.readers.mark_empty(now);
+                    // re-attach clears it and the task's reader arm tears down. A completed
+                    // entry uses the teardown grace as its reuse window; 0 means immediate.
+                    if entry.completed && self.teardown_grace.is_zero() {
+                        remove_now = true;
+                    } else {
+                        entry.readers.mark_empty(now);
+                    }
                 } else {
                     remove_now = true;
                 }
@@ -2085,6 +2382,7 @@ impl HlsService {
             }
         }
         lock_unpoisoned(&self.segment_readers).remove(session_id);
+        lock_unpoisoned(&self.inflight_segments).remove(session_id);
     }
 
     /// Whether the session is guest-owned by exactly this token (the token's own validity
@@ -2173,10 +2471,16 @@ impl HlsService {
         sessions.get(session_id).map(|e| e.completed)
     }
 
-    /// Record a `.ts` request for the pause watchdog. Playlist polls must not call this (a
-    /// paused hls.js client keeps polling). Resume is the session task's job: it re-acquires
-    /// the slot first, then SIGCONTs.
-    pub async fn note_segment_request(&self, session_id: &str) {
+    /// Record a `.ts` request for the pause watchdog and the reader-progress map.
+    /// Playlist polls must not call this (a paused hls.js client keeps polling).
+    pub async fn note_segment_request(
+        &self,
+        session_id: &str,
+        requester_key: &str,
+        session_dir: &Path,
+        file_path: &str,
+    ) {
+        let media_end = supervisor::segment_end_seconds(session_dir, file_path).await;
         let mut sessions = lock_unpoisoned(&self.sessions);
         let Some(entry) = sessions.get_mut(session_id) else {
             return;
@@ -2184,6 +2488,16 @@ impl HlsService {
         entry.last_segment_request = std::time::Instant::now();
         // A plain in-memory counter on the lock this call already holds.
         entry.segments_served = entry.segments_served.saturating_add(1);
+        if let Some(media_end) = media_end {
+            let current = entry
+                .reader_positions
+                .get(requester_key)
+                .copied()
+                .unwrap_or(0.0);
+            entry
+                .reader_positions
+                .insert(requester_key.to_string(), current.max(media_end));
+        }
     }
 
     /// Drop all ephemeral session entries, creation locks, and reader permits — the startup
@@ -2198,7 +2512,183 @@ impl HlsService {
         };
         lock_unpoisoned(&self.creation_locks).clear();
         lock_unpoisoned(&self.segment_readers).clear();
+        lock_unpoisoned(&self.inflight_segments).clear();
         dropped
+    }
+
+    /// Run one per-session/global disk-budget pass. Called by the session task's
+    /// budget tick and before admitting a new producer. Serialised so concurrent
+    /// sessions cannot evict the same bytes twice.
+    pub async fn enforce_budgets(&self) {
+        if self.max_session_bytes == 0 && self.max_cache_bytes == 0 {
+            return;
+        }
+        let _budget_guard = self.budget_lock.lock().await;
+
+        #[derive(Clone)]
+        struct BudgetFact {
+            id: String,
+            dir: PathBuf,
+            completed: bool,
+            readers_empty: bool,
+            furthest_behind: f64,
+            last_activity: std::time::Instant,
+        }
+
+        let snapshot = |service: &HlsService| -> Vec<BudgetFact> {
+            let sessions = lock_unpoisoned(&service.sessions);
+            sessions
+                .iter()
+                .map(|(id, entry)| BudgetFact {
+                    id: id.clone(),
+                    dir: service.cache_dir.join(id),
+                    completed: entry.completed,
+                    readers_empty: entry.readers.is_empty(),
+                    furthest_behind: furthest_behind_seconds(entry),
+                    last_activity: entry
+                        .last_segment_request
+                        .max(entry.started_at)
+                        .max(entry.readers.last_attached_at().unwrap_or(entry.started_at)),
+                })
+                .collect()
+        };
+
+        if self.max_session_bytes > 0 {
+            for fact in snapshot(self).into_iter().filter(|f| !f.readers_empty) {
+                let bytes = supervisor::dir_bytes(&fact.dir).await;
+                if bytes <= self.max_session_bytes {
+                    self.apply_budget_pause(&fact.id, false);
+                    continue;
+                }
+                let protected = self.inflight_paths(&fact.id);
+                let cutoff = fact.furthest_behind - self.seek_back_grace.as_secs_f64();
+                let _ = supervisor::evict_consumed_segments(
+                    &fact.dir,
+                    cutoff,
+                    &protected,
+                    bytes,
+                    self.max_session_bytes,
+                )
+                .await;
+                let after = supervisor::dir_bytes(&fact.dir).await;
+                self.apply_budget_pause(&fact.id, after > self.max_session_bytes);
+            }
+        }
+
+        if self.max_cache_bytes > 0 {
+            let mut total = supervisor::cache_root_bytes(&self.cache_dir).await;
+            if total > self.max_cache_bytes {
+                let mut idle: Vec<BudgetFact> = snapshot(self)
+                    .into_iter()
+                    .filter(|f| f.completed && f.readers_empty)
+                    .collect();
+                idle.sort_by_key(|f| f.last_activity);
+                for fact in idle {
+                    if total <= self.max_cache_bytes {
+                        break;
+                    }
+                    let dir_size = supervisor::dir_bytes(&fact.dir).await;
+                    let removed = {
+                        let mut sessions = lock_unpoisoned(&self.sessions);
+                        if let Some(entry) = sessions.get(&fact.id)
+                            && entry.completed
+                            && entry.readers.is_empty()
+                        {
+                            let _ = entry.cancel.send(true);
+                            sessions.remove(&fact.id);
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if removed {
+                        self.remove_session_dir(&fact.id).await;
+                        total = total.saturating_sub(dir_size);
+                    }
+                }
+            }
+            if total > self.max_cache_bytes {
+                let mut active: Vec<BudgetFact> = snapshot(self)
+                    .into_iter()
+                    .filter(|f| !f.readers_empty)
+                    .collect();
+                active.sort_by_key(|f| f.last_activity);
+                for fact in active {
+                    if total <= self.max_cache_bytes {
+                        break;
+                    }
+                    let bytes = supervisor::dir_bytes(&fact.dir).await;
+                    let deficit = total.saturating_sub(self.max_cache_bytes);
+                    let target = bytes.saturating_sub(deficit);
+                    let protected = self.inflight_paths(&fact.id);
+                    let cutoff = fact.furthest_behind - self.seek_back_grace.as_secs_f64();
+                    let removed = supervisor::evict_consumed_segments(
+                        &fact.dir, cutoff, &protected, bytes, target,
+                    )
+                    .await;
+                    total = total.saturating_sub(removed);
+                }
+            }
+        }
+    }
+
+    fn inflight_paths(&self, session_id: &str) -> HashSet<PathBuf> {
+        let inflight = lock_unpoisoned(&self.inflight_segments);
+        inflight
+            .get(session_id)
+            .map(|files| {
+                files
+                    .keys()
+                    .map(|file| self.cache_dir.join(session_id).join(file))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn apply_budget_pause(&self, session_id: &str, should_pause: bool) {
+        let mut sessions = lock_unpoisoned(&self.sessions);
+        let Some(entry) = sessions.get_mut(session_id) else {
+            return;
+        };
+        if entry.completed || entry.transcode_pid.is_none() {
+            entry.budget_paused = false;
+            return;
+        }
+        if should_pause {
+            if entry.paused || entry.pace_paused || entry.budget_paused {
+                return;
+            }
+            let Some(pid) = entry.transcode_pid else {
+                return;
+            };
+            // SAFETY: `pid` is the session's owned ffmpeg child; SIGSTOP is
+            // async-signal-safe and never blocks.
+            if unsafe { libc::kill(pid as i32, libc::SIGSTOP) } == 0 {
+                entry.budget_paused = true;
+                tracing::info!(
+                    session_id = %session_id,
+                    "HLS transcode paused by per-session disk budget"
+                );
+            }
+        } else if entry.budget_paused {
+            if entry.paused || entry.pace_paused {
+                entry.budget_paused = false;
+                return;
+            }
+            let Some(pid) = entry.transcode_pid else {
+                entry.budget_paused = false;
+                return;
+            };
+            // SAFETY: same owned child as the SIGSTOP path; SIGCONT is
+            // async-signal-safe and never blocks.
+            if unsafe { libc::kill(pid as i32, libc::SIGCONT) } == 0 {
+                entry.budget_paused = false;
+                tracing::info!(
+                    session_id = %session_id,
+                    "HLS transcode resumed after disk-budget eviction"
+                );
+            }
+        }
     }
 
     /// Clean up expired session dirs and purge registry entries whose dir is gone. Called
@@ -2241,6 +2731,10 @@ impl HlsService {
             for id in &dead {
                 readers.remove(id.as_str());
             }
+            let mut inflight = lock_unpoisoned(&self.inflight_segments);
+            for id in &dead {
+                inflight.remove(id.as_str());
+            }
         }
 
         // The per-user map is deliberately NOT pruned here. Pruning on "all permits
@@ -2260,6 +2754,11 @@ pub(crate) fn party_permit_key(party_id: &PartyId) -> String {
 /// The share link's own permit key, so a guest stream never consumes a user's cap.
 fn guest_permit_key(token: &str) -> String {
     format!("guest:{token}")
+}
+
+/// Requester key for a guest segment request (matches the session's reader key).
+pub fn guest_reader_key(token: &str) -> String {
+    guest_permit_key(token)
 }
 
 /// An mtime older than `idle` means no client touched the session. A missing dir counts
@@ -2306,9 +2805,15 @@ async fn last_reader_should_reap(
     sessions: &Arc<Mutex<HashMap<String, SessionEntry>>>,
     session_id: &str,
     grace: Duration,
+    completed_grace: Duration,
 ) -> bool {
     let mut sessions = lock_unpoisoned(sessions);
     let lapsed = sessions.get(session_id).is_some_and(|entry| {
+        let grace = if entry.completed {
+            completed_grace
+        } else {
+            grace
+        };
         entry.party_id.is_none() && entry.readers.last_reader_lapsed(lifecycle::now(), grace)
     });
     if lapsed {
@@ -2380,7 +2885,7 @@ async fn maybe_pause_transcode(
     let Some(pid) = entry.transcode_pid else {
         return false;
     };
-    if entry.paused || entry.last_segment_request.elapsed() < pause_grace {
+    if entry.paused || entry.completed || entry.last_segment_request.elapsed() < pause_grace {
         return false;
     }
     // SAFETY: `pid` is the transcode we spawned (registered at session
@@ -2394,6 +2899,8 @@ async fn maybe_pause_transcode(
     let rc = unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
     if rc == 0 {
         entry.paused = true;
+        entry.pace_paused = false;
+        entry.budget_paused = false;
         tracing::info!(
             session_id = %session_id,
             pause_grace_s = pause_grace.as_secs(),
@@ -2405,10 +2912,160 @@ async fn maybe_pause_transcode(
     }
 }
 
+/// Furthest-behind active reader's media position (seconds relative to the
+/// session anchor). A session with no recorded positions is protected from 0.
+fn furthest_behind_seconds(entry: &SessionEntry) -> f64 {
+    let min = entry
+        .reader_positions
+        .values()
+        .copied()
+        .fold(f64::INFINITY, f64::min);
+    if min.is_finite() { min } else { 0.0 }
+}
+
+async fn maybe_pause_for_lookahead(
+    sessions: &Arc<Mutex<HashMap<String, SessionEntry>>>,
+    session_id: &str,
+    session_dir: &Path,
+    limit: Option<Duration>,
+) -> bool {
+    let Some(limit) = limit else {
+        return false;
+    };
+    let (pid, behind) = {
+        let sessions = lock_unpoisoned(sessions);
+        let Some(entry) = sessions.get(session_id) else {
+            return false;
+        };
+        if entry.completed
+            || entry.paused
+            || entry.pace_paused
+            || entry.budget_paused
+            || entry.transcode_pid.is_none()
+        {
+            return false;
+        }
+        (entry.transcode_pid, furthest_behind_seconds(entry))
+    };
+    let Some(pid) = pid else {
+        return false;
+    };
+    let Some(newest) = supervisor::newest_encoded_seconds(session_dir).await else {
+        return false;
+    };
+    if newest - behind <= limit.as_secs_f64() {
+        return false;
+    }
+    let mut sessions = lock_unpoisoned(sessions);
+    let Some(entry) = sessions.get_mut(session_id) else {
+        return false;
+    };
+    if entry.completed || entry.paused || entry.pace_paused || entry.budget_paused {
+        return false;
+    }
+    // SAFETY: `pid` is the transcode registered for this session at spawn; SIGSTOP
+    // is async-signal-safe and never blocks. The pid-reuse window is closed by the
+    // completion path clearing `transcode_pid` under the same lock after reaping.
+    let rc = unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
+    if rc == 0 {
+        entry.pace_paused = true;
+        true
+    } else {
+        false
+    }
+}
+
+async fn maybe_resume_for_lookahead(
+    sessions: &Arc<Mutex<HashMap<String, SessionEntry>>>,
+    session_id: &str,
+    session_dir: &Path,
+    limit: Option<Duration>,
+) -> bool {
+    let Some(limit) = limit else {
+        return false;
+    };
+    let (pid, behind, pace_paused) = {
+        let sessions = lock_unpoisoned(sessions);
+        let Some(entry) = sessions.get(session_id) else {
+            return false;
+        };
+        (
+            entry.transcode_pid,
+            furthest_behind_seconds(entry),
+            entry.pace_paused,
+        )
+    };
+    if !pace_paused {
+        return false;
+    }
+    let Some(pid) = pid else {
+        return false;
+    };
+    let Some(newest) = supervisor::newest_encoded_seconds(session_dir).await else {
+        return false;
+    };
+    if newest - behind > limit.as_secs_f64() {
+        return false;
+    }
+    let mut sessions = lock_unpoisoned(sessions);
+    let Some(entry) = sessions.get_mut(session_id) else {
+        return false;
+    };
+    if !entry.pace_paused || entry.paused || entry.budget_paused {
+        return false;
+    }
+    // SAFETY: same owned transcode pid as the SIGSTOP path; SIGCONT is
+    // async-signal-safe and never blocks.
+    let rc = unsafe { libc::kill(pid as i32, libc::SIGCONT) };
+    if rc == 0 {
+        entry.pace_paused = false;
+        true
+    } else {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn audio_probe_distinguishes_unknown_from_probed_no_audio() {
+        assert_eq!(audio_probe_for(None), hls::HlsAudioProbe::Unknown);
+
+        let info = crate::MediaTechnicalInfo {
+            id: crate::MediaTechnicalInfoId::new(),
+            media_item_id: crate::ItemId::new(),
+            container: Some("matroska,webm".into()),
+            video_codec: Some("h264".into()),
+            video_profile: None,
+            video_pix_fmt: None,
+            color_transfer: None,
+            color_primaries: None,
+            audio_codec: None,
+            audio_channels: None,
+            audio_sample_rate: None,
+            resolution_width: Some(1920),
+            resolution_height: Some(1080),
+            video_frame_rate: None,
+            duration_seconds: Some(60.0),
+            created_at: 0,
+            updated_at: 0,
+        };
+        assert_eq!(
+            audio_probe_for(Some(&info)),
+            hls::HlsAudioProbe::NoAudio,
+            "a stored probe with no audio codec means the source has no audio stream"
+        );
+
+        let mut with_audio = info;
+        with_audio.audio_codec = Some("ac3".into());
+        assert_eq!(
+            audio_probe_for(Some(&with_audio)),
+            hls::HlsAudioProbe::Codec("ac3")
+        );
+    }
 
     #[test]
     fn clamp_session_start_bounds_near_end_anchors_by_the_real_video_end() {
@@ -2784,7 +3441,10 @@ mod tests {
                 cancel: tx,
                 transcode_pid: None,
                 paused: false,
+                pace_paused: false,
+                budget_paused: false,
                 last_segment_request: std::time::Instant::now(),
+                reader_positions: HashMap::new(),
                 last_grant_check: HashMap::new(),
             },
         );
@@ -2820,7 +3480,10 @@ mod tests {
                 cancel: tx,
                 transcode_pid: None,
                 paused: false,
+                pace_paused: false,
+                budget_paused: false,
                 last_segment_request: std::time::Instant::now(),
+                reader_positions: HashMap::new(),
                 last_grant_check: HashMap::new(),
             },
         );
@@ -3034,7 +3697,14 @@ mod tests {
 
         // A segment request ticks the watchdog but does not resume: the task re-acquires
         // the slot first.
-        service.note_segment_request(&session_id).await;
+        service
+            .note_segment_request(
+                &session_id,
+                "owner",
+                &service.cache_dir().join(&session_id),
+                "1080p/segment_000.ts",
+            )
+            .await;
         assert!(
             lock_unpoisoned(&service.sessions)[&session_id].paused,
             "resume is task-owned"
@@ -3302,7 +3972,10 @@ mod tests {
                 cancel: tx,
                 transcode_pid: None,
                 paused: false,
+                pace_paused: false,
+                budget_paused: false,
                 last_segment_request: std::time::Instant::now(),
+                reader_positions: HashMap::new(),
                 last_grant_check: HashMap::new(),
             },
         );
@@ -3405,7 +4078,8 @@ mod tests {
         );
         assert_eq!(service.session_reader_count("shared").await, 1);
         assert!(
-            !last_reader_should_reap(&service.sessions, "shared", Duration::ZERO).await,
+            !last_reader_should_reap(&service.sessions, "shared", Duration::ZERO, Duration::ZERO)
+                .await,
             "one reader still holds it"
         );
 
@@ -3421,7 +4095,8 @@ mod tests {
             "a live producer is left for its task to reap after the grace"
         );
         assert!(
-            last_reader_should_reap(&service.sessions, "shared", Duration::ZERO).await,
+            last_reader_should_reap(&service.sessions, "shared", Duration::ZERO, Duration::ZERO)
+                .await,
             "the last reader's departure starts the grace clock"
         );
         assert!(
@@ -3453,7 +4128,8 @@ mod tests {
             entry.readers.detach_user("owner", lifecycle::now());
         }
         assert!(
-            !last_reader_should_reap(&service.sessions, "party", Duration::ZERO).await,
+            !last_reader_should_reap(&service.sessions, "party", Duration::ZERO, Duration::ZERO)
+                .await,
             "a party producer is not refcount-cancelled"
         );
         assert!(
@@ -3999,5 +4675,156 @@ mod tests {
             !service.guest_session_owner(&session_id, "tok-a").await,
             "the entry is removed after ending"
         );
+    }
+
+    #[tokio::test]
+    async fn completed_session_attaches_per_codec_and_survives_last_reader_grace() {
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        let alice = "550e8400-e29b-41d4-a716-446655440010";
+        let key = test_share_key();
+        let _rx =
+            register_shared_test_session(&service, "shared", key.clone(), alice, "tab-a").await;
+        {
+            let mut sessions = lock_unpoisoned(&service.sessions);
+            let entry = sessions.get_mut("shared").expect("entry");
+            entry.completed = true;
+            entry.producer_live = false;
+        }
+
+        // The last reader leaves a completed entry inside the teardown grace.
+        service
+            .end_session_with_client("shared", &test_user(alice), false, Some("tab-a"))
+            .await
+            .expect("detach reader");
+        assert!(
+            lock_unpoisoned(&service.sessions).contains_key("shared"),
+            "completed output survives the last reader inside teardown grace"
+        );
+        assert_eq!(service.session_reader_count("shared").await, 0);
+
+        // A second viewer attaches to the completed output without spawning.
+        let info = service
+            .try_attach_session(&key, "bob:tab-b", "bob")
+            .await
+            .expect("attach succeeds")
+            .expect("completed entry matches the share key");
+        assert_eq!(info.session_id, "shared");
+        assert_eq!(service.session_reader_count("shared").await, 1);
+        assert_eq!(
+            lock_unpoisoned(&service.sessions)["shared"]
+                .reader_positions
+                .get("bob"),
+            Some(&0.0)
+        );
+    }
+
+    #[tokio::test]
+    async fn session_budget_evicts_only_consumed_segments_before_graced_cutoff() {
+        let (_tmp, cache) = test_cache_dir();
+        let service =
+            HlsService::new(cache, 3600, 1, 1).with_supervisor_limits(HlsSupervisorLimits {
+                max_session_bytes: 1_000,
+                seek_back_grace_seconds: 60,
+                producer_stall_timeout_seconds: 300,
+                ..HlsSupervisorLimits::default()
+            });
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let dir = service.cache_dir().join(&session_id);
+        for tier in ["1080p", "720p"] {
+            let tier_dir = dir.join(tier);
+            std::fs::create_dir_all(&tier_dir).unwrap();
+            let mut playlist = String::from("#EXTM3U\n#EXT-X-VERSION:3\n");
+            for index in 0..21 {
+                let name = format!("segment_{index:03}.ts");
+                std::fs::write(tier_dir.join(&name), vec![0u8; 100]).unwrap();
+                playlist.push_str(&format!("#EXTINF:6.0,\n{name}\n"));
+            }
+            playlist.push_str("#EXT-X-ENDLIST\n");
+            std::fs::write(tier_dir.join("playlist.m3u8"), playlist).unwrap();
+        }
+        let _rx =
+            register_shared_test_session(&service, &session_id, test_share_key(), "owner", "tab")
+                .await;
+        {
+            let mut sessions = lock_unpoisoned(&service.sessions);
+            sessions
+                .get_mut(&session_id)
+                .unwrap()
+                .reader_positions
+                .insert("owner".to_string(), 120.0);
+        }
+
+        service.enforce_budgets().await;
+
+        // y=120, SEGMA=60 -> cutoff 60s: segment ends 6..60 are evicted across both
+        // tiers; segment ends 66..126 stay despite being above the byte target.
+        for tier in ["1080p", "720p"] {
+            for index in 0..10 {
+                assert!(
+                    !dir.join(tier)
+                        .join(format!("segment_{index:03}.ts"))
+                        .exists(),
+                    "{tier} segment {index} should be evicted"
+                );
+            }
+            for index in 10..21 {
+                assert!(
+                    dir.join(tier)
+                        .join(format!("segment_{index:03}.ts"))
+                        .exists(),
+                    "{tier} segment {index} is inside the seek-back grace"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn global_budget_evicts_least_recently_used_completed_directory() {
+        let (_tmp, cache) = test_cache_dir();
+        let service =
+            HlsService::new(cache, 3600, 1, 1).with_supervisor_limits(HlsSupervisorLimits {
+                max_cache_bytes: 150,
+                producer_stall_timeout_seconds: 300,
+                ..HlsSupervisorLimits::default()
+            });
+        let old_id = uuid::Uuid::new_v4().to_string();
+        let new_id = uuid::Uuid::new_v4().to_string();
+        for (id, old) in [(&old_id, true), (&new_id, false)] {
+            let dir = service.cache_dir().join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("segment.ts"), vec![0u8; 90]).unwrap();
+            let _rx = register_test_session(&service, id, "owner", &test_library_id(), None).await;
+            let mut sessions = lock_unpoisoned(&service.sessions);
+            let entry = sessions.get_mut(id).expect("entry");
+            entry.completed = true;
+            entry.producer_live = false;
+            if old {
+                let when = std::time::Instant::now() - Duration::from_secs(60);
+                entry.started_at = when;
+                entry.last_segment_request = when;
+            }
+        }
+        // Drop the registered readers, as completed outputs waiting for reuse have none.
+        for id in [&old_id, &new_id] {
+            lock_unpoisoned(&service.sessions)
+                .get_mut(id)
+                .unwrap()
+                .readers
+                .detach_user("owner", lifecycle::now());
+        }
+
+        service.enforce_budgets().await;
+
+        assert!(
+            !service.cache_dir().join(&old_id).exists(),
+            "the LRU completed directory is evicted whole"
+        );
+        assert!(
+            service.cache_dir().join(&new_id).exists(),
+            "the newer completed directory remains"
+        );
+        assert!(!lock_unpoisoned(&service.sessions).contains_key(&old_id));
+        assert!(lock_unpoisoned(&service.sessions).contains_key(&new_id));
     }
 }

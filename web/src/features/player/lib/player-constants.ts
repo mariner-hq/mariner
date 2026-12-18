@@ -4,6 +4,10 @@ export const POSITION_SAVE_INTERVAL_MS = 10_000;
 /** Fatal hls.js errors get this many in-place recoveries before the overlay. */
 export const MAX_FATAL_RECOVERIES = 2;
 
+/** Consecutive fragment-404 re-mints allowed without a buffered fragment before
+ *  surfacing the error. A buffered fragment resets the counter. */
+export const MAX_FRAGMENT_REMINT_ATTEMPTS = 2;
+
 /** How often the player refreshes the session so the idle watchdog never kills
  *  a paused-but-active transcode. */
 export const SESSION_KEEPALIVE_MS = 30_000;

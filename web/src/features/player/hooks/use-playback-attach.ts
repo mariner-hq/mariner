@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type HlsType from "hls.js";
 import type { Level } from "hls.js";
@@ -7,8 +7,12 @@ import type { components } from "@/types/api";
 import { AUTO_QUALITY_ID, type QualityOption } from "@/features/player/hooks/use-player";
 import { remuxStreamUrl, type PlaybackMode } from "@/features/player/lib/direct-play";
 import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
+import { hlsRemintTarget, isEvictedFragmentError } from "@/features/player/lib/hls-remint";
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
-import { MAX_FATAL_RECOVERIES } from "@/features/player/lib/player-constants";
+import {
+  MAX_FATAL_RECOVERIES,
+  MAX_FRAGMENT_REMINT_ATTEMPTS,
+} from "@/features/player/lib/player-constants";
 import { attemptPlay } from "@/features/player/lib/player-utils";
 import { qualityOptions } from "@/features/player/lib/quality-options";
 import { resolveHlsLevelIndex } from "@/features/player/lib/hls-level-resolve";
@@ -20,6 +24,11 @@ interface PlaybackAttachParams {
   activeItemId: string;
   mode: PlaybackMode;
   startSeconds: number | null;
+  /** Content-time anchor of the current window, used to rebase a fragment's
+   *  media start when an evicted-fragment 404 forces a re-mint. */
+  windowStartSeconds: number;
+  /** Re-anchor the session at a content position (evicted-fragment re-mint). */
+  setStartSeconds: (seconds: number) => void;
   hlsUrl: string | null;
   sessionId: string | undefined;
   /** The probed technical summary — remux mode builds its stream URL from the
@@ -51,6 +60,8 @@ export function usePlaybackAttach({
   activeItemId,
   mode,
   startSeconds,
+  windowStartSeconds,
+  setStartSeconds,
   hlsUrl,
   sessionId,
   summary,
@@ -64,6 +75,7 @@ export function usePlaybackAttach({
   remuxFinalizeTick,
   remuxFinalizedRef,
 }: PlaybackAttachParams) {
+  const consecutiveRemintAttemptsRef = useRef(0);
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !activeItemId || mode === null || startSeconds === null) return;
@@ -159,11 +171,29 @@ export function usePlaybackAttach({
             if (resolved !== null) hlsInstance.currentLevel = resolved;
           }
         });
+        hlsInstance.on(Hls.Events.FRAG_BUFFERED, () => {
+          // Progress resets the consecutive-404 budget.
+          consecutiveRemintAttemptsRef.current = 0;
+        });
         // The selector reflects the USER's choice (Auto until they pick one);
         // LEVEL_SWITCHED stays unwired so ABR's transient picks don't fight the
         // forced top tier.
         hlsInstance.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return;
+          const fragStart = data.frag?.start;
+          if (
+            isEvictedFragmentError(data) &&
+            typeof fragStart === "number" &&
+            consecutiveRemintAttemptsRef.current < MAX_FRAGMENT_REMINT_ATTEMPTS
+          ) {
+            consecutiveRemintAttemptsRef.current += 1;
+            const target = hlsRemintTarget(windowStartSeconds, fragStart);
+            autoPlayRef.current = !video.paused;
+            dispatch({ type: "position", position: target });
+            dispatch({ type: "preparing", preparing: true });
+            setStartSeconds(target);
+            return;
+          }
           const recoverable =
             data.type === Hls.ErrorTypes.NETWORK_ERROR || data.type === Hls.ErrorTypes.MEDIA_ERROR;
           if (recoverable && recoveriesRef.current < MAX_FATAL_RECOVERIES) {
@@ -218,6 +248,7 @@ export function usePlaybackAttach({
       abort.abort();
       if (hls && hlsClass) {
         hls.off(hlsClass.Events.LEVELS_UPDATED);
+        hls.off(hlsClass.Events.FRAG_BUFFERED);
         hls.off(hlsClass.Events.ERROR);
         hls.destroy();
       }
@@ -233,6 +264,8 @@ export function usePlaybackAttach({
     activeItemId,
     mode,
     startSeconds,
+    windowStartSeconds,
+    setStartSeconds,
     hlsUrl,
     sessionId,
     summary,

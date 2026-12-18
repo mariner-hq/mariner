@@ -16,8 +16,13 @@ import {
   type PlaybackMode,
 } from "@/features/player/lib/direct-play";
 import { resolveHlsLevelIndex } from "@/features/player/lib/hls-level-resolve";
+import { hlsRemintTarget, isEvictedFragmentError } from "@/features/player/lib/hls-remint";
 import { INITIAL_MEDIA, mediaReducer } from "@/features/player/lib/media-reducer";
-import { HLS_END_RUNWAY_S, MAX_FATAL_RECOVERIES } from "@/features/player/lib/player-constants";
+import {
+  HLS_END_RUNWAY_S,
+  MAX_FATAL_RECOVERIES,
+  MAX_FRAGMENT_REMINT_ATTEMPTS,
+} from "@/features/player/lib/player-constants";
 import { attemptPlay } from "@/features/player/lib/player-utils";
 import { qualityOptions } from "@/features/player/lib/quality-options";
 import { useGuestHls } from "@/features/guest/hooks/use-guest";
@@ -73,6 +78,7 @@ export function useGuestPlayback({
   const levelsRef = useRef<Level[]>([]);
   const manualLevelRef = useRef<string | null>(null);
   const recoveriesRef = useRef(0);
+  const consecutiveRemintAttemptsRef = useRef(0);
   const autoPlayRef = useRef(true);
   const sessionStartRef = useRef(0);
   const modeRef = useRef<PlaybackMode>(null);
@@ -244,12 +250,30 @@ export function useGuestPlayback({
           }
         });
 
+        hlsInstance.on(Hls.Events.FRAG_BUFFERED, () => {
+          // Progress resets the consecutive-404 budget.
+          consecutiveRemintAttemptsRef.current = 0;
+        });
         hlsInstance.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return;
           // A revoked/expired token surfaces as a 401 — show the honest link state,
           // not "playback failed".
           if (data.response?.code === 401) {
             void checkAuth();
+            return;
+          }
+          const fragStart = data.frag?.start;
+          if (
+            isEvictedFragmentError(data) &&
+            typeof fragStart === "number" &&
+            consecutiveRemintAttemptsRef.current < MAX_FRAGMENT_REMINT_ATTEMPTS
+          ) {
+            consecutiveRemintAttemptsRef.current += 1;
+            const target = hlsRemintTarget(sessionStartRef.current, fragStart);
+            autoPlayRef.current = !video.paused;
+            dispatch({ type: "position", position: target });
+            dispatch({ type: "preparing", preparing: true });
+            setStartSeconds(target);
             return;
           }
           const recoverable =
@@ -280,6 +304,7 @@ export function useGuestPlayback({
       disposed = true;
       if (instance && hlsClass) {
         instance.off(hlsClass.Events.LEVELS_UPDATED);
+        instance.off(hlsClass.Events.FRAG_BUFFERED);
         instance.off(hlsClass.Events.ERROR);
         instance.destroy();
       }

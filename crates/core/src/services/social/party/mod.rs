@@ -100,7 +100,7 @@ pub const PARTY_CHAT_REACTION_EMOJIS: &[&str] =
 /// everything else passes through transparently.
 fn map_hls_err(e: HlsServiceError) -> PartyError {
     match e {
-        HlsServiceError::Busy => PartyError::Busy,
+        HlsServiceError::Busy | HlsServiceError::StorageBudgetExhausted => PartyError::Busy,
         other => PartyError::Hls(other),
     }
 }

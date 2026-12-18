@@ -238,6 +238,7 @@ impl From<StreamError> for ApiError {
                 ApiError::Model(ModelError::MediaItemNotFound(e.to_string()))
             }
             StreamError::DatabaseError(_) => ApiError::Internal(e.to_string()),
+            StreamError::Busy(msg) => ApiError::ServiceUnavailable(msg),
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -296,11 +297,18 @@ impl From<TranscodeServiceError> for ApiError {
                 TranscodeError::Cancelled => {
                     ApiError::ServiceUnavailable("the server is shutting down".into())
                 }
+                TranscodeError::Stalled { stderr } => {
+                    tracing::warn!(stderr = %stderr, "direct transcode stalled");
+                    ApiError::ServiceUnavailable("the transcode stalled; try again shortly".into())
+                }
                 other => ApiError::Internal(other.to_string()),
             },
             TranscodeServiceError::UnsupportedTarget(msg) => {
                 ApiError::UnprocessableEntity(format!("unsupported transcode target: {msg}"))
             }
+            TranscodeServiceError::Busy => ApiError::ServiceUnavailable(
+                "all transcode slots are busy; try again shortly".into(),
+            ),
             other => ApiError::Internal(other.to_string()),
         }
     }
@@ -311,6 +319,9 @@ impl From<RemuxError> for ApiError {
         match e {
             RemuxError::ShuttingDown => {
                 ApiError::ServiceUnavailable("the server is shutting down".into())
+            }
+            RemuxError::Busy => {
+                ApiError::ServiceUnavailable("all remux slots are busy; try again shortly".into())
             }
             // Other remux failures are server-side (ffmpeg, fs) — 500.
             other => ApiError::Internal(other.to_string()),
@@ -343,6 +354,7 @@ impl From<HlsServiceError> for ApiError {
             HlsServiceError::ShuttingDown => {
                 ApiError::ServiceUnavailable("the server is shutting down".into())
             }
+            HlsServiceError::StorageBudgetExhausted => ApiError::InsufficientStorage(e.to_string()),
             // Unknown session or one owned by another user — 404 either way, so the
             // endpoint never confirms a session exists.
             HlsServiceError::SessionNotFound(id) => {
@@ -787,6 +799,25 @@ mod tests {
     fn hls_reader_limit_is_service_unavailable() {
         let error: ApiError = HlsServiceError::ReaderLimitReached.into();
         assert!(matches!(error, ApiError::ServiceUnavailable(_)));
+    }
+
+    #[test]
+    fn busy_and_stalled_streaming_errors_are_retryable_service_unavailable() {
+        for error in [
+            TranscodeServiceError::Busy.into(),
+            TranscodeServiceError::Runner(TranscodeError::Stalled {
+                stderr: "hung".into(),
+            })
+            .into(),
+            RemuxError::Busy.into(),
+            StreamError::Busy("busy".into()).into(),
+        ] {
+            let error: ApiError = error;
+            assert!(
+                matches!(error, ApiError::ServiceUnavailable(_)),
+                "expected 503 service unavailable, got {error:?}"
+            );
+        }
     }
 
     #[test]

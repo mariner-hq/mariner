@@ -712,6 +712,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     activeItemId,
     mode,
     startSeconds,
+    windowStartSeconds,
+    setStartSeconds,
     hlsUrl,
     // The manifest-ready poll keys on this session id, so a party re-mint re-attaches.
     sessionId: hlsSessionId,
