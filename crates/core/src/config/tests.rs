@@ -61,6 +61,11 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_HLS__FULL_GPU_LADDER",
     "MARINER_HLS__AUDIO_PASSTHROUGH_CODECS",
     "MARINER_HLS__OUTPUT_VIDEO_CODEC",
+    "MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS",
+    "MARINER_HLS__MAX_SESSION_BYTES",
+    "MARINER_HLS__MAX_CACHE_BYTES",
+    "MARINER_HLS__SEEK_BACK_GRACE_SECONDS",
+    "MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS",
     "MARINER_HLS__MAX_CONCURRENT_SESSIONS",
     "MARINER_HLS__MAX_SESSIONS_PER_USER",
     "MARINER_REMUX__CACHE_DIR",
@@ -301,6 +306,11 @@ fn test_defaults() {
             config.hls.output_video_codec, "h264",
             "default hls.output_video_codec should be h264"
         );
+        assert_eq!(config.hls.lookahead_limit_seconds, 0);
+        assert_eq!(config.hls.max_session_bytes, 0);
+        assert_eq!(config.hls.max_cache_bytes, 0);
+        assert_eq!(config.hls.seek_back_grace_seconds, 0);
+        assert_eq!(config.hls.producer_stall_timeout_seconds, 300);
         assert_eq!(
             config.remux.cache_dir,
             PathBuf::from("./data/remux"),
@@ -760,6 +770,10 @@ fn test_hls_env_vars() {
             "sub-30s teardown grace must be rejected"
         );
     });
+    with_env_var("MARINER_HLS__TEARDOWN_GRACE_SECONDS", "0", || {
+        let config = Config::load(None).expect("0 means immediate completed reuse removal");
+        assert_eq!(config.hls.teardown_grace_seconds, 0);
+    });
 
     with_env_var("MARINER_HLS__FULL_GPU_LADDER", "false", || {
         let config = Config::load(None).expect("load should succeed");
@@ -821,6 +835,39 @@ fn test_hls_env_vars() {
             format!("{err}").contains("MARINER_HLS__OUTPUT_VIDEO_CODEC"),
             "the error should name the offending env var: {err}"
         );
+    });
+
+    with_env_var("MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS", "60", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(config.hls.lookahead_limit_seconds, 60);
+    });
+    with_env_var("MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS", "30", || {
+        let err = Config::load(None).expect_err("sub-60 lookahead is invalid");
+        assert!(format!("{err}").contains("MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS"));
+    });
+    with_env_var("MARINER_HLS__MAX_SESSION_BYTES", "1048576", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(config.hls.max_session_bytes, 1_048_576);
+    });
+    with_env_var("MARINER_HLS__MAX_CACHE_BYTES", "2097152", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(config.hls.max_cache_bytes, 2_097_152);
+    });
+    with_env_var("MARINER_HLS__SEEK_BACK_GRACE_SECONDS", "60", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(config.hls.seek_back_grace_seconds, 60);
+    });
+    with_env_var("MARINER_HLS__SEEK_BACK_GRACE_SECONDS", "10", || {
+        let err = Config::load(None).expect_err("sub-60 seek-back grace is invalid");
+        assert!(format!("{err}").contains("MARINER_HLS__SEEK_BACK_GRACE_SECONDS"));
+    });
+    with_env_var("MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS", "300", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(config.hls.producer_stall_timeout_seconds, 300);
+    });
+    with_env_var("MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS", "10", || {
+        let err = Config::load(None).expect_err("sub-30 stall timeout is invalid");
+        assert!(format!("{err}").contains("MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS"));
     });
 }
 
@@ -1169,6 +1216,11 @@ max_concurrent_sessions = 2
 max_sessions_per_user = 1
 audio_passthrough_codecs = ["ac3", "eac3"]
 output_video_codec = "hevc"
+lookahead_limit_seconds = 90
+max_session_bytes = 500000000
+max_cache_bytes = 2000000000
+seek_back_grace_seconds = 120
+producer_stall_timeout_seconds = 420
 
 [remux]
 cache_dir = "./data/remux"
@@ -1483,6 +1535,11 @@ field_enrichers = [{ name = "wikipedia" }]
             config.hls.output_video_codec, "hevc",
             "hls.output_video_codec should come from the [hls] section"
         );
+        assert_eq!(config.hls.lookahead_limit_seconds, 90);
+        assert_eq!(config.hls.max_session_bytes, 500_000_000);
+        assert_eq!(config.hls.max_cache_bytes, 2_000_000_000);
+        assert_eq!(config.hls.seek_back_grace_seconds, 120);
+        assert_eq!(config.hls.producer_stall_timeout_seconds, 420);
 
         assert_eq!(
             config.remux.cache_dir,

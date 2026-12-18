@@ -11,13 +11,13 @@ use axum::response::Response;
 use mariner_core::events::EventBus;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
-    HlsService, HlsSessionOptions, PlaybackRequest, PlaybackService, StreamService,
+    HlsService, HlsSessionOptions, PlaybackRequest, PlaybackService, SegmentReaderPermit,
+    StreamService,
 };
 use mariner_core::{ItemId, SubtitleId};
 use serde::Deserialize;
 use std::path::PathBuf;
 use tokio::io::AsyncReadExt;
-use tokio::sync::OwnedSemaphorePermit;
 use tokio_util::io::ReaderStream;
 
 use crate::error::ApiError;
@@ -280,7 +280,7 @@ async fn serve_hls_file(
         return Err(hls_file_not_found());
     }
 
-    serve_hls_session_file(&hls, &session_id, &file_path).await
+    serve_hls_session_file(&hls, &session_id, &file_path, auth.id().as_str()).await
 }
 
 /// The 404 body for a missing/foreign/expired HLS file — identical for every
@@ -297,6 +297,7 @@ pub(crate) async fn serve_hls_session_file(
     hls: &HlsService,
     session_id: &str,
     file_path: &str,
+    requester_key: &str,
 ) -> Result<Response, ApiError> {
     let session_dir = match hls.session_dir(session_id) {
         Some(dir) => dir,
@@ -321,8 +322,8 @@ pub(crate) async fn serve_hls_session_file(
 
     // Bound concurrent segment bodies per session; a stuck or looping client
     // gets 429 instead of unbounded readers.
-    let reader_permit: Option<OwnedSemaphorePermit> = if is_segment {
-        match hls.try_acquire_segment_reader(session_id).await {
+    let reader_permit: Option<SegmentReaderPermit> = if is_segment {
+        match hls.try_acquire_segment_reader(session_id, file_path).await {
             Some(permit) => Some(permit),
             None => {
                 return Err(ApiError::TooManyRequests(
@@ -347,7 +348,8 @@ pub(crate) async fn serve_hls_session_file(
     // transcode: a paused hls.js client keeps polling the playlist, so
     // playlist polls must not count.
     if is_segment {
-        hls.note_segment_request(session_id).await;
+        hls.note_segment_request(session_id, requester_key, &session_dir, file_path)
+            .await;
     }
 
     match tokio::fs::File::open(&resolved).await {
@@ -412,10 +414,10 @@ const SEGMENT_CHANNEL_DEPTH: usize = 2;
 /// channel and its reader permit), and the response ends — no task is left
 /// wedged on a dead socket. The pump also exits when the body is dropped
 /// (`tx.closed()`), so a client disconnect releases everything immediately.
-fn stalled_reader_body(
+fn stalled_reader_body<P: Send + 'static>(
     mut file: tokio::fs::File,
     stall: std::time::Duration,
-    permit: OwnedSemaphorePermit,
+    permit: P,
 ) -> Body {
     let (tx, rx) =
         tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(SEGMENT_CHANNEL_DEPTH);
@@ -764,6 +766,19 @@ mod tests {
         input_seconds: u64,
         lifecycle_guards: Option<(tokio::time::Duration, tokio::time::Duration)>,
     ) -> Option<HlsTestEnv> {
+        hls_test_env_custom(nvenc, input_seconds, lifecycle_guards, true, None, None).await
+    }
+
+    /// Full test-environment seam: optional audio, supervisor limits and
+    /// teardown grace override for lifecycle tests.
+    async fn hls_test_env_custom(
+        nvenc: bool,
+        input_seconds: u64,
+        lifecycle_guards: Option<(tokio::time::Duration, tokio::time::Duration)>,
+        with_audio: bool,
+        supervisor_limits: Option<(u64, u64, u64, u64, u64)>,
+        teardown_grace_seconds: Option<u64>,
+    ) -> Option<HlsTestEnv> {
         use mariner_core::LibraryType;
         use mariner_core::ProbedTechnicalInfo;
         use mariner_core::models::technical_info::store_probe_result;
@@ -784,30 +799,37 @@ mod tests {
         let db = test_support::test_db().await;
         let tmp = tempfile::tempdir().expect("tempdir");
 
-        // A real 1280x720 h264+aac source → two active tiers, exercising the
-        // per-variant audio mapping. End-session uses 60 s so its transcode is
-        // still live; other tests keep it short. Ultrafast keeps generation fast.
+        // A real 1280x720 h264 (+aac unless testing video-only) source → two
+        // active tiers. End-session uses 60 s so its transcode is still live;
+        // other tests keep it short. Ultrafast keeps generation fast.
         let input = tmp.path().join("input.mp4");
+        let mut args: Vec<String> = vec![
+            "-y".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            format!("testsrc=duration={input_seconds}:size=1280x720:rate=30"),
+        ];
+        if with_audio {
+            args.extend([
+                "-f".into(),
+                "lavfi".into(),
+                "-i".into(),
+                format!("sine=frequency=440:duration={input_seconds}"),
+            ]);
+        }
+        args.extend([
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            "ultrafast".into(),
+        ]);
+        if with_audio {
+            args.extend(["-c:a".into(), "aac".into()]);
+        }
+        args.extend(["-t".into(), input_seconds.to_string()]);
         let generated = tokio::process::Command::new("ffmpeg")
-            .args([
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                &format!("testsrc=duration={input_seconds}:size=1280x720:rate=30"),
-                "-f",
-                "lavfi",
-                "-i",
-                &format!("sine=frequency=440:duration={input_seconds}"),
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-c:a",
-                "aac",
-                "-t",
-                &input_seconds.to_string(),
-            ])
+            .args(&args)
             .arg(&input)
             .status()
             .await
@@ -835,7 +857,8 @@ mod tests {
         let probe = ProbedTechnicalInfo {
             container: Some("mov,mp4".into()),
             video_codec: Some("h264".into()),
-            audio_codec: Some("aac".into()),
+            audio_codec: with_audio.then(|| "aac".to_string()),
+            audio_channels: with_audio.then_some(2),
             resolution_width: Some(1280),
             resolution_height: Some(720),
             duration_seconds: Some(2.0),
@@ -852,6 +875,14 @@ mod tests {
         }
         if let Some((last_reader_grace, source_check)) = lifecycle_guards {
             hls_service = hls_service.with_lifecycle_guards(last_reader_grace, source_check);
+        }
+        if let Some(limits) = supervisor_limits {
+            hls_service = hls_service
+                .with_supervisor_limits(limits.0, limits.1, limits.2, limits.3, limits.4);
+        }
+        if let Some(grace) = teardown_grace_seconds {
+            let pause = 20;
+            hls_service = hls_service.with_grace_periods(pause, grace);
         }
         let state = crate::AppState::new(db.pool.clone(), None)
             .with_hls(hls_service)
@@ -1466,7 +1497,10 @@ mod tests {
         use axum::http::{Request, StatusCode};
         use tower::util::ServiceExt;
 
-        let Some(env) = hls_test_env(false, 60).await else {
+        // Teardown grace 0 keeps this sharing test focused on the live producer:
+        // if the short clip finishes before the readers detach, a completed output
+        // would otherwise stay retained for the normal reuse grace.
+        let Some(env) = hls_test_env_custom(false, 60, None, true, None, Some(0)).await else {
             return;
         };
         let bob = mariner_core::test_support::seed_user(&env.db.handle, "bob", false).await;
@@ -1693,22 +1727,233 @@ mod tests {
         let service =
             mariner_core::services::HlsService::new(cache_tmp.path().join("hls"), 3600, 1, 1);
         let mut permits = Vec::new();
-        for _ in 0..4 {
+        for index in 0..4 {
             permits.push(
                 service
-                    .try_acquire_segment_reader("sess")
+                    .try_acquire_segment_reader("sess", &format!("1080p/segment_{index}.ts"))
                     .await
                     .expect("under the budget"),
             );
         }
         assert!(
-            service.try_acquire_segment_reader("sess").await.is_none(),
+            service
+                .try_acquire_segment_reader("sess", "1080p/segment_4.ts")
+                .await
+                .is_none(),
             "the fifth concurrent segment reader is refused"
         );
         drop(permits.pop());
         assert!(
-            service.try_acquire_segment_reader("sess").await.is_some(),
+            service
+                .try_acquire_segment_reader("sess", "1080p/segment_4.ts")
+                .await
+                .is_some(),
             "a released reader frees a slot"
         );
+    }
+
+    #[tokio::test]
+    async fn video_only_source_transcodes_and_serves_segments() {
+        use axum::http::StatusCode;
+
+        let Some(env) = hls_test_env_custom(false, 2, None, false, None, None).await else {
+            return;
+        };
+        let token = env.token.clone();
+        let (status, body) = env.start(&token, Some("video-only")).await;
+        assert_eq!(status, StatusCode::OK, "video-only session starts");
+        let session_id = body["session_id"].as_str().expect("session id").to_string();
+        env.wait_for_master(&token, &session_id).await;
+
+        let master = format!("/api/v1/hls/{session_id}/master.m3u8");
+        let res = env.get(&token, &master).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = http_body_util::BodyExt::collect(res.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        let master_text = String::from_utf8_lossy(&body);
+        assert!(
+            !master_text.contains("mp4a") && !master_text.contains("AUDIO"),
+            "video-only master must not advertise audio: {master_text}"
+        );
+        let variant = master_text
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.starts_with('#'))
+            .expect("master references a variant playlist");
+        let playlist_url = format!("/api/v1/hls/{session_id}/{variant}");
+        let res = env.get(&token, &playlist_url).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let playlist = http_body_util::BodyExt::collect(res.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        let playlist_text = String::from_utf8_lossy(&playlist);
+        let segment = playlist_text
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.starts_with('#'))
+            .expect("variant playlist references a segment");
+        let segment_uri = variant
+            .rsplit_once('/')
+            .map(|(dir, _)| format!("/api/v1/hls/{session_id}/{dir}/{segment}"))
+            .unwrap_or_else(|| format!("/api/v1/hls/{session_id}/{segment}"));
+        let res = env.get(&token, &segment_uri).await;
+        assert_eq!(
+            res.status(),
+            StatusCode::OK,
+            "video-only segment must serve"
+        );
+    }
+
+    #[tokio::test]
+    async fn completed_output_is_reused_by_a_second_viewer_within_grace() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::util::ServiceExt;
+
+        let Some(env) = hls_test_env_custom(
+            false,
+            2,
+            Some((
+                tokio::time::Duration::from_secs(2),
+                tokio::time::Duration::from_secs(1),
+            )),
+            true,
+            None,
+            Some(180),
+        )
+        .await
+        else {
+            return;
+        };
+        let token = env.token.clone();
+        let (status, body) = env.start(&token, Some("tab-a")).await;
+        assert_eq!(status, StatusCode::OK);
+        let session_id = body["session_id"].as_str().expect("session id").to_string();
+        env.wait_for_master(&token, &session_id).await;
+
+        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(20);
+        loop {
+            if env.state.hls_service.session_completed(&session_id).await == Some(true) {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "short input never completed its transcode"
+            );
+            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+        }
+
+        // Viewer A closes while the completed output is inside teardown grace.
+        let res = env
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/hls/{session_id}?client_session_id=tab-a"))
+                    .header("cookie", env.cookie())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            std::fs::read_dir(&env.cache_dir).unwrap().count(),
+            1,
+            "completed output stays through teardown grace"
+        );
+
+        let bob = mariner_core::test_support::seed_user(&env.db.handle, "bob-reuse", false).await;
+        mariner_core::models::user_library::grant(
+            &env.db.handle,
+            bob.id.clone(),
+            env.library_id.clone(),
+        )
+        .await
+        .expect("grant bob");
+        let bob_token = mariner_core::test_support::seed_session(&env.db.handle, &bob.id)
+            .await
+            .token;
+
+        let (status_b, body_b) = env.start(&bob_token, Some("tab-b")).await;
+        assert_eq!(status_b, StatusCode::OK);
+        assert_eq!(
+            body_b["session_id"].as_str(),
+            Some(session_id.as_str()),
+            "second viewer attaches to the retained completed output"
+        );
+        assert_eq!(
+            std::fs::read_dir(&env.cache_dir).unwrap().count(),
+            1,
+            "no second ffmpeg session was spawned"
+        );
+    }
+
+    #[tokio::test]
+    async fn stalled_producer_is_reaped_while_a_reader_keeps_polling() {
+        use axum::http::StatusCode;
+
+        let Some(env) = hls_test_env_custom(
+            false,
+            60,
+            Some((
+                tokio::time::Duration::from_secs(3),
+                tokio::time::Duration::from_secs(1),
+            )),
+            true,
+            Some((0, 0, 0, 0, 1)),
+            None,
+        )
+        .await
+        else {
+            return;
+        };
+        let token = env.token.clone();
+        let (status, body) = env.start(&token, Some("tab-stall")).await;
+        assert_eq!(status, StatusCode::OK);
+        let session_id = body["session_id"].as_str().expect("session id").to_string();
+        env.wait_for_master(&token, &session_id).await;
+        let pid = env
+            .state
+            .hls_service
+            .session_snapshots()
+            .await
+            .into_iter()
+            .find(|snapshot| snapshot.session_id == session_id)
+            .and_then(|snapshot| snapshot.transcode_pid)
+            .expect("live transcode pid");
+        let stopped = std::process::Command::new("kill")
+            .args(["-STOP", &pid.to_string()])
+            .status()
+            .expect("kill -STOP");
+        assert!(stopped.success(), "pause the test producer");
+
+        let master = format!("/api/v1/hls/{session_id}/master.m3u8");
+        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(15);
+        loop {
+            // Keep polling like the player's manifest keepalive; the stall watchdog
+            // must reap the producer independently of this HTTP activity.
+            let res = env.get(&token, &master).await;
+            let alive = env
+                .state
+                .hls_service
+                .session_snapshots()
+                .await
+                .iter()
+                .any(|snapshot| snapshot.session_id == session_id);
+            if res.status() == StatusCode::NOT_FOUND && !alive {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "stalled producer was not reaped while the reader kept polling"
+            );
+            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+        }
+        env.wait_for_cache_empty().await;
     }
 }

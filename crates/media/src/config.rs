@@ -148,6 +148,30 @@ pub struct HlsConfig {
     /// cannot encode the codec falls back to the H.264 ladder.
     #[serde(default = "default_hls_output_video_codec")]
     pub output_video_codec: String,
+
+    /// Maximum encoded media lead ahead of the furthest-behind active reader, in
+    /// seconds. `0` disables lookahead pacing. Nonzero values must be at least 60.
+    #[serde(default = "default_hls_zero_u64")]
+    pub lookahead_limit_seconds: u64,
+
+    /// Per-session directory byte budget. `0` disables per-session eviction.
+    #[serde(default = "default_hls_zero_u64")]
+    pub max_session_bytes: u64,
+
+    /// Global HLS cache-root byte budget. `0` disables global eviction.
+    #[serde(default = "default_hls_zero_u64")]
+    pub max_cache_bytes: u64,
+
+    /// Minimum history retained behind the furthest-behind active reader, in
+    /// seconds. `0` adds no protection beyond already-consumed segments; nonzero
+    /// values must be at least 60.
+    #[serde(default = "default_hls_zero_u64")]
+    pub seek_back_grace_seconds: u64,
+
+    /// How long a live producer may make no output-file or CPU progress before
+    /// the stall watchdog reaps it. Default: `300`.
+    #[serde(default = "default_hls_producer_stall_timeout")]
+    pub producer_stall_timeout_seconds: u64,
 }
 
 impl Default for HlsConfig {
@@ -162,6 +186,11 @@ impl Default for HlsConfig {
             full_gpu_ladder: default_hls_full_gpu_ladder(),
             audio_passthrough_codecs: default_hls_audio_passthrough_codecs(),
             output_video_codec: default_hls_output_video_codec(),
+            lookahead_limit_seconds: default_hls_zero_u64(),
+            max_session_bytes: default_hls_zero_u64(),
+            max_cache_bytes: default_hls_zero_u64(),
+            seek_back_grace_seconds: default_hls_zero_u64(),
+            producer_stall_timeout_seconds: default_hls_producer_stall_timeout(),
         }
     }
 }
@@ -180,6 +209,14 @@ const fn default_hls_pause_grace() -> u64 {
 
 const fn default_hls_teardown_grace() -> u64 {
     180
+}
+
+const fn default_hls_zero_u64() -> u64 {
+    0
+}
+
+const fn default_hls_producer_stall_timeout() -> u64 {
+    300
 }
 
 const fn default_hls_full_gpu_ladder() -> bool {

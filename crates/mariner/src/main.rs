@@ -1698,6 +1698,13 @@ fn wire_hls_service(config: &Config, encoder: LadderEncoder, av1_hw_decode: bool
         config.hls.pause_grace_seconds,
         config.hls.teardown_grace_seconds,
     )
+    .with_supervisor_limits(
+        config.hls.lookahead_limit_seconds,
+        config.hls.max_session_bytes,
+        config.hls.max_cache_bytes,
+        config.hls.seek_back_grace_seconds,
+        config.hls.producer_stall_timeout_seconds,
+    )
     .with_encoder(encoder)
     .with_gpu_ladder(config.hls.full_gpu_ladder)
     .with_audio_passthrough(config.hls.audio_passthrough_codecs.clone())

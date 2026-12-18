@@ -66,7 +66,8 @@ pub use genre::{GenreService, GenreWithCount};
 pub use hls::HlsTestSessionSeed;
 pub use hls::{
     HlsService, HlsServiceError, HlsSessionInfo, HlsSessionOptions, HlsSessionOwner,
-    HlsSessionScope, HlsSessionSnapshot, HlsSourceIdentity, PlaybackRequest, StartedHlsSession,
+    HlsSessionScope, HlsSessionSnapshot, HlsSourceIdentity, PlaybackRequest, SegmentReaderPermit,
+    StartedHlsSession, guest_reader_key,
 };
 pub use home::{HomeFeed, HomeRow, HomeService};
 pub use image::{CachedImage, ImageResolution, ImageService, ImageServiceError};

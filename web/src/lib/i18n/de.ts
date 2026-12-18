@@ -1838,6 +1838,16 @@ export const deStrings: LocaleBundle = {
       hlsMaxSessionsPerUser: "Max. HLS-Sitzungen pro Benutzer",
       hlsMaxSessionsPerUserHint:
         "HLS-Sitzungen, die ein Benutzer gleichzeitig halten darf. Gilt nach einem Neustart.",
+      hlsLookaheadLimit: "HLS-Vorausschau-Limit (Sekunden)",
+      hlsLookaheadLimitHint: "Pausiert den Encoder, wenn er so weit vor dem langsamsten aktiven Zuschauer liegt. 0 deaktiviert die Taktung; sonst mindestens 60. Gilt nach einem Neustart.",
+      hlsMaxSessionBytes: "HLS-Sitzungsbudget (Bytes)",
+      hlsMaxSessionBytesHint: "Maximale Bytes eines Sitzungsordners, bevor verbrauchte Segmente entfernt werden. 0 deaktiviert dieses Budget. Gilt nach einem Neustart.",
+      hlsMaxCacheBytes: "HLS-Cache-Budget (Bytes)",
+      hlsMaxCacheBytesHint: "Maximale Bytes des HLS-Cache-Wurzelverzeichnisses, bevor alte abgeschlossene und verbrauchte Segmente entfernt werden. 0 deaktiviert das globale Budget. Gilt nach einem Neustart.",
+      hlsSeekBackGrace: "HLS-Zurückspul-Karenz (Sekunden)",
+      hlsSeekBackGraceHint: "Mindestverlauf, der hinter dem langsamsten aktiven Zuschauer vor dem Entfernen geschützt bleibt. 0 deaktiviert die zusätzliche Grenze; sonst mindestens 60. Gilt nach einem Neustart.",
+      hlsProducerStallTimeout: "HLS-Produzenten-Stillstand (Sekunden)",
+      hlsProducerStallTimeoutHint: "Beendet einen laufenden Encoder, der weder Datei- noch CPU-Fortschritt über diese Dauer macht. 30–3600 Sekunden. Gilt nach einem Neustart.",
       remuxMaxConcurrent: "Max. gleichzeitige Remuxes",
       remuxMaxConcurrentHint:
         "Hintergrundkonvertierungen von mkv→fMP4, die gleichzeitig laufen dürfen. Gilt nach einem Neustart.",

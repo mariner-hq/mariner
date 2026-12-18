@@ -75,6 +75,9 @@ to HTTP by a thin `/stream` handler. `MediaServePlan` = `Direct` |
   per-codec startup probe, fail-closed to H.264. Full-GPU VAAPI ladders
   (MAR-125) gated by `hls.full_gpu_ladder`, retrying down to the CPU chain
   then software.
+- **Lifecycle supervisor (MAR-268/269/275, 2026-12-18):** completed outputs
+  stay attachable by share key; video-only ladders, two-signal stall reaping,
+  optional pacing/disk budgets and bounded re-mint are governed by `[hls]` limits.
 
 Spend CPU only when the browser can't play the source. The anchor-keyed cache
 makes every rewatch/resume an instant cache hit; the lifecycle work turns a

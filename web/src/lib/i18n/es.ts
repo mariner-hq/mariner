@@ -1814,6 +1814,16 @@ export const esStrings: LocaleBundle = {
       hlsMaxSessionsPerUser: "Sesiones HLS máximas por usuario",
       hlsMaxSessionsPerUserHint:
         "Sesiones HLS que un usuario puede mantener a la vez. Se aplica tras reiniciar.",
+      hlsLookaheadLimit: "Límite de anticipación HLS (segundos)",
+      hlsLookaheadLimitHint: "Pausa el codificador cuando se adelanta tanto al espectador activo más lento. 0 desactiva el ritmo; si no, al menos 60. Se aplica tras reiniciar.",
+      hlsMaxSessionBytes: "Presupuesto de disco HLS por sesión (bytes)",
+      hlsMaxSessionBytesHint: "Bytes máximos de un directorio de sesión antes de desalojar segmentos consumidos. 0 desactiva este presupuesto. Se aplica tras reiniciar.",
+      hlsMaxCacheBytes: "Presupuesto de disco de la caché HLS (bytes)",
+      hlsMaxCacheBytesHint: "Bytes máximos de la raíz de caché HLS antes de desalojar salidas antiguas completadas y segmentos consumidos. 0 desactiva el presupuesto global. Se aplica tras reiniciar.",
+      hlsSeekBackGrace: "Margen de retroceso HLS (segundos)",
+      hlsSeekBackGraceHint: "Historial reciente mínimo protegido contra el desalojo tras el espectador activo más lento. 0 desactiva el suelo extra; si no, al menos 60. Se aplica tras reiniciar.",
+      hlsProducerStallTimeout: "Tiempo límite de bloqueo del productor HLS (segundos)",
+      hlsProducerStallTimeoutHint: "Corta un codificador activo que no avanza ni en archivos de salida ni en CPU durante este tiempo. 30–3600 segundos. Se aplica tras reiniciar.",
       remuxMaxConcurrent: "Remux simultáneos máximos",
       remuxMaxConcurrentHint:
         "Conversiones mkv→fMP4 en segundo plano que pueden ejecutarse a la vez. Se aplica tras reiniciar.",

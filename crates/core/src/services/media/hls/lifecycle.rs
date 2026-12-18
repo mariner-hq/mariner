@@ -83,6 +83,7 @@ impl LadderKey {
 pub(crate) enum AudioKey {
     Reencode(&'static str),
     Passthrough,
+    NoAudio,
 }
 
 impl From<HlsAudioMode> for AudioKey {
@@ -90,6 +91,7 @@ impl From<HlsAudioMode> for AudioKey {
         match mode {
             HlsAudioMode::Reencode(encoder) => AudioKey::Reencode(encoder),
             HlsAudioMode::Passthrough => AudioKey::Passthrough,
+            HlsAudioMode::NoAudio => AudioKey::NoAudio,
         }
     }
 }
@@ -395,6 +397,10 @@ mod tests {
         let mut changed_codec = base.clone();
         changed_codec.output_codec = CodecKey::Hevc;
         assert_ne!(base, changed_codec);
+
+        let mut changed_audio_shape = base.clone();
+        changed_audio_shape.audio = AudioKey::NoAudio;
+        assert_ne!(base, changed_audio_shape);
     }
 
     #[test]

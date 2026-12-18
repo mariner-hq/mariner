@@ -403,6 +403,13 @@ impl Config {
                 serde_json::json!(self.hls.audio_passthrough_codecs)
             }
             "hls.output_video_codec" => serde_json::json!(self.hls.output_video_codec),
+            "hls.lookahead_limit_seconds" => serde_json::json!(self.hls.lookahead_limit_seconds),
+            "hls.max_session_bytes" => serde_json::json!(self.hls.max_session_bytes),
+            "hls.max_cache_bytes" => serde_json::json!(self.hls.max_cache_bytes),
+            "hls.seek_back_grace_seconds" => serde_json::json!(self.hls.seek_back_grace_seconds),
+            "hls.producer_stall_timeout_seconds" => {
+                serde_json::json!(self.hls.producer_stall_timeout_seconds)
+            }
             "hls.max_concurrent_sessions" => serde_json::json!(self.hls.max_concurrent_sessions),
             "hls.max_sessions_per_user" => serde_json::json!(self.hls.max_sessions_per_user),
             "remux.max_concurrent" => serde_json::json!(self.remux.max_concurrent),
@@ -973,13 +980,13 @@ impl Config {
                 value: val,
                 detail: "expected a non-negative integer (seconds)".into(),
             })?;
-            // Matches the 30–3600 range `validate_setting` enforces (see the
-            // pause-grace arm above).
-            if !(30..=3600).contains(&grace) {
+            // Matches `validate_setting`: 0 (immediate completed reuse removal) or
+            // the 30–3600 range (see the pause-grace arm above).
+            if grace != 0 && !(30..=3600).contains(&grace) {
                 return Err(ConfigError::InvalidEnvVar {
                     key: "MARINER_HLS__TEARDOWN_GRACE_SECONDS".into(),
                     value: grace.to_string(),
-                    detail: "expected an integer between 30 and 3600".into(),
+                    detail: "expected 0 or an integer between 30 and 3600".into(),
                 });
             }
             self.hls.teardown_grace_seconds = grace;
@@ -1015,6 +1022,72 @@ impl Config {
                 });
             }
             self.hls.output_video_codec = val;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            if n != 0 && n < 60 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "expected 0 (disabled) or at least 60 seconds".into(),
+                });
+            }
+            self.hls.lookahead_limit_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__MAX_SESSION_BYTES") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__MAX_SESSION_BYTES".into(),
+                value: val,
+                detail: "expected a non-negative integer (bytes)".into(),
+            })?;
+            self.hls.max_session_bytes = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__MAX_CACHE_BYTES") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__MAX_CACHE_BYTES".into(),
+                value: val,
+                detail: "expected a non-negative integer (bytes)".into(),
+            })?;
+            self.hls.max_cache_bytes = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__SEEK_BACK_GRACE_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__SEEK_BACK_GRACE_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            if n != 0 && n < 60 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__SEEK_BACK_GRACE_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "expected 0 (disabled) or at least 60 seconds".into(),
+                });
+            }
+            self.hls.seek_back_grace_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS".into(),
+                value: val,
+                detail: "expected an integer between 30 and 3600".into(),
+            })?;
+            if !(30..=3600).contains(&n) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "expected an integer between 30 and 3600".into(),
+                });
+            }
+            self.hls.producer_stall_timeout_seconds = n;
         }
 
         if let Ok(val) = std::env::var("MARINER_HLS__MAX_CONCURRENT_SESSIONS") {

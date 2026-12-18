@@ -415,6 +415,41 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Streaming,
     },
     SettingDef {
+        key: "hls.lookahead_limit_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS"),
+        hot: false, // HLS session tasks copy supervisor limits at boot
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "hls.max_session_bytes",
+        kind: SettingKind::Bytes,
+        env_var: Some("MARINER_HLS__MAX_SESSION_BYTES"),
+        hot: false, // HLS session tasks copy supervisor limits at boot
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "hls.max_cache_bytes",
+        kind: SettingKind::Bytes,
+        env_var: Some("MARINER_HLS__MAX_CACHE_BYTES"),
+        hot: false, // global eviction policy is fixed when the service is built
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "hls.seek_back_grace_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_HLS__SEEK_BACK_GRACE_SECONDS"),
+        hot: false, // HLS session tasks copy supervisor limits at boot
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "hls.producer_stall_timeout_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS"),
+        hot: false, // HLS session tasks copy supervisor limits at boot
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
         key: "hls.max_concurrent_sessions",
         kind: SettingKind::U32,
         env_var: Some("MARINER_HLS__MAX_CONCURRENT_SESSIONS"),
@@ -643,7 +678,12 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 "trickplay.filter_threads" => (0, 64),
                 "hls.segment_ttl_seconds" => (60, u64::MAX),
                 "hls.pause_grace_seconds" => (1, 300),
-                "hls.teardown_grace_seconds" => (30, 3600),
+                "hls.teardown_grace_seconds" => (0, 3600),
+                "hls.lookahead_limit_seconds" => (0, u64::MAX),
+                "hls.max_session_bytes" => (0, u64::MAX),
+                "hls.max_cache_bytes" => (0, u64::MAX),
+                "hls.seek_back_grace_seconds" => (0, u64::MAX),
+                "hls.producer_stall_timeout_seconds" => (30, 3600),
                 "hls.max_concurrent_sessions" => (1, 64),
                 "hls.max_sessions_per_user" => (1, 64),
                 "remux.max_concurrent" => (1, 64),
@@ -662,6 +702,17 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
             // 0 = cleanup disabled; any nonzero value must be at least a minute.
             if def.key == "downloads.ttl_seconds" && n != 0 && n < 60 {
                 return Err(err("must be 0 (never) or at least 60 seconds"));
+            }
+            if matches!(
+                def.key,
+                "hls.lookahead_limit_seconds" | "hls.seek_back_grace_seconds"
+            ) && n != 0
+                && n < 60
+            {
+                return Err(err("must be 0 (disabled) or at least 60 seconds"));
+            }
+            if def.key == "hls.teardown_grace_seconds" && n != 0 && n < 30 {
+                return Err(err("must be 0 (immediate) or between 30 and 3600"));
             }
             Ok(())
         }

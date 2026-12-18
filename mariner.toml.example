@@ -293,11 +293,40 @@ segment_ttl_seconds = 3600
 pause_grace_seconds = 20
 
 # How long a session (live or completed) may go without any request before
-# its transcode is killed and the session dir removed. Completed sessions
-# are reaped after this grace instead of lingering until the TTL cleanup.
+# its transcode is killed and the session dir removed. For a completed session
+# this is also the post-last-reader reuse window; 0 removes completed reuse
+# immediately (and disables live idle reaping). Valid: 0 or 30–3600.
 # Default: 180
 # Environment variable: MARINER_HLS__TEARDOWN_GRACE_SECONDS
 teardown_grace_seconds = 180
+
+# Maximum encoded media lead ahead of the furthest-behind active reader, in
+# seconds. 0 disables lookahead pacing; nonzero values must be at least 60.
+# Default: 0
+# Environment variable: MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS
+lookahead_limit_seconds = 0
+
+# Per-session directory byte budget. 0 disables per-session eviction.
+# Default: 0
+# Environment variable: MARINER_HLS__MAX_SESSION_BYTES
+max_session_bytes = 0
+
+# Global HLS cache-root byte budget. 0 disables global eviction.
+# Default: 0
+# Environment variable: MARINER_HLS__MAX_CACHE_BYTES
+max_cache_bytes = 0
+
+# Minimum history retained behind the furthest-behind active reader, in
+# seconds. 0 adds no extra protection; nonzero values must be at least 60.
+# Default: 0
+# Environment variable: MARINER_HLS__SEEK_BACK_GRACE_SECONDS
+seek_back_grace_seconds = 0
+
+# How long a live producer may make no output-file or CPU progress before the
+# stall watchdog reaps it. Valid range: 30–3600.
+# Default: 300
+# Environment variable: MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS
+producer_stall_timeout_seconds = 300
 
 # Whether the HLS ladder keeps frames on the GPU end-to-end (VAAPI only):
 # decode and scale both stay on the GPU (scale_vaapi), avoiding the download →

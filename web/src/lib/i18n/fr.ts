@@ -1835,6 +1835,16 @@ export const frStrings: LocaleBundle = {
       hlsMaxSessionsPerUser: "Sessions HLS maximum par utilisateur",
       hlsMaxSessionsPerUserHint:
         "Sessions HLS qu'un utilisateur peut détenir en même temps. Prend effet après un redémarrage.",
+      hlsLookaheadLimit: "Limite d'avance HLS (secondes)",
+      hlsLookaheadLimitHint: "Met l'encodeur en pause lorsqu'il dépasse d'autant le spectateur actif le plus lent. 0 désactive le rythme ; sinon au moins 60. Prend effet après un redémarrage.",
+      hlsMaxSessionBytes: "Budget disque HLS par session (octets)",
+      hlsMaxSessionBytesHint: "Nombre maximal d'octets dans un répertoire de session avant d'évincer les segments consommés. 0 désactive ce budget. Prend effet après un redémarrage.",
+      hlsMaxCacheBytes: "Budget disque du cache HLS (octets)",
+      hlsMaxCacheBytesHint: "Nombre maximal d'octets dans la racine du cache HLS avant d'évincer les anciennes sorties et segments consommés. 0 désactive ce budget global. Prend effet après un redémarrage.",
+      hlsSeekBackGrace: "Grâce de retour arrière HLS (secondes)",
+      hlsSeekBackGraceHint: "Historique récent minimal protégé contre l'éviction derrière le spectateur le plus lent. 0 désactive ce plancher ; sinon au moins 60. Prend effet après un redémarrage.",
+      hlsProducerStallTimeout: "Délai de blocage du producteur HLS (secondes)",
+      hlsProducerStallTimeoutHint: "Arrête un encodeur actif qui ne progresse ni sur les fichiers de sortie ni sur le CPU pendant ce délai. 30 à 3600 secondes. Prend effet après un redémarrage.",
       remuxMaxConcurrent: "Remux simultanés maximum",
       remuxMaxConcurrentHint:
         "Conversions mkv→fMP4 en arrière-plan pouvant s'exécuter en même temps. Prend effet après un redémarrage.",

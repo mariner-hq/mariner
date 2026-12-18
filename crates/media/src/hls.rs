@@ -222,24 +222,29 @@ fn encoder_preset_args(video_encoder: &str) -> &'static [&'static str] {
     }
 }
 
-/// How the ladder handles audio: AAC re-encode (wide compatibility) or a bitstream
-/// copy of the source's primary audio, preserving ac3/eac3. Verified on ffmpeg 8/9;
-/// the master playlist's CODECS reflects the real codec.
+/// How the ladder handles audio: AAC re-encode (wide compatibility), a bitstream
+/// copy of the source's primary audio, or no audio output at all for video-only
+/// sources. Verified on ffmpeg 8/9; the master playlist's CODECS reflects the real
+/// codec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HlsAudioMode {
     /// Re-encode every variant with the given encoder at 128k.
     Reencode(&'static str),
     Passthrough,
+    /// A probed source with no audio stream: emit video-only variants and no
+    /// audio references in the stream map or command.
+    NoAudio,
 }
 
-/// Passthrough when the source codec is whitelisted (ac3/eac3), else AAC —
-/// unprobed sources and codecs the TS muxer cannot carry stay AAC.
+/// Passthrough when the source codec is whitelisted (ac3/eac3), no audio when the
+/// probe found none, else AAC — codecs the TS muxer cannot carry stay AAC.
 pub fn audio_mode_for(
     source_audio_codec: Option<&str>,
     passthrough_codecs: &[impl AsRef<str>],
     default_encoder: &'static str,
 ) -> HlsAudioMode {
     match source_audio_codec {
+        None => HlsAudioMode::NoAudio,
         Some(codec)
             if passthrough_codecs
                 .iter()
@@ -247,7 +252,7 @@ pub fn audio_mode_for(
         {
             HlsAudioMode::Passthrough
         }
-        _ => HlsAudioMode::Reencode(default_encoder),
+        Some(_) => HlsAudioMode::Reencode(default_encoder),
     }
 }
 
@@ -554,31 +559,36 @@ fn build_hls_command(
             // Force closed GOPs so segments are independently decodable.
             cmd.arg(format!("-flags:v:{i}")).arg("+cgop");
         }
-        cmd.arg("-map").arg("0:a:0");
-        // Passthrough copies the source bitstream per variant; the re-encode path keeps
-        // its encoder and 128k bitrate (meaningless for copy, so omitted).
-        match audio {
-            HlsAudioMode::Reencode(encoder) => {
-                cmd.arg(format!("-c:a:{i}")).arg(encoder);
-                cmd.arg(format!("-b:a:{i}")).arg("128k");
-                // ADTS cannot represent >7 channels (Atmos 5.1.2/7.1.4), so re-encode
-                // >6 as 5.1. The `a:` prefix is load-bearing: a bare index resolves to
-                // the tier's video stream and is silently dropped, so the cap must
-                // target the i-th AUDIO output.
-                if audio_channels.is_some_and(|ch| ch > 6) {
-                    cmd.arg(format!("-ac:a:{i}")).arg("6");
+        if !matches!(audio, HlsAudioMode::NoAudio) {
+            // Defensive optional map; the real stream map below still omits audio
+            // for probed video-only sources so ffmpeg never receives an `a:i`.
+            cmd.arg("-map").arg("0:a:0?");
+            // Passthrough copies the source bitstream per variant; the re-encode path
+            // keeps its encoder and 128k bitrate (meaningless for copy, so omitted).
+            match audio {
+                HlsAudioMode::Reencode(encoder) => {
+                    cmd.arg(format!("-c:a:{i}")).arg(encoder);
+                    cmd.arg(format!("-b:a:{i}")).arg("128k");
+                    // ADTS cannot represent >7 channels (Atmos 5.1.2/7.1.4), so re-encode
+                    // >6 as 5.1. The `a:` prefix is load-bearing: a bare index resolves to
+                    // the tier's video stream and is silently dropped, so the cap must
+                    // target the i-th AUDIO output.
+                    if audio_channels.is_some_and(|ch| ch > 6) {
+                        cmd.arg(format!("-ac:a:{i}")).arg("6");
+                    }
+                    // ac3/eac3 decode to 5.1(side), which AAC can only express via a PCE
+                    // (channel_configuration=0) that hls.js cannot parse, so it fails the
+                    // first segment. Normalising to standard 5.1 (BL/BR) is a pure channel
+                    // reorder, and `-ac 6` above handles 7/8ch.
+                    if audio_channels.is_some_and(|ch| ch == 6) {
+                        cmd.arg(format!("-filter:a:{i}"))
+                            .arg("aformat=channel_layouts=5.1");
+                    }
                 }
-                // ac3/eac3 decode to 5.1(side), which AAC can only express via a PCE
-                // (channel_configuration=0) that hls.js cannot parse, so it fails the
-                // first segment. Normalising to standard 5.1 (BL/BR) is a pure channel
-                // reorder, and `-ac 6` above handles 7/8ch.
-                if audio_channels.is_some_and(|ch| ch == 6) {
-                    cmd.arg(format!("-filter:a:{i}"))
-                        .arg("aformat=channel_layouts=5.1");
+                HlsAudioMode::Passthrough => {
+                    cmd.arg(format!("-c:a:{i}")).arg("copy");
                 }
-            }
-            HlsAudioMode::Passthrough => {
-                cmd.arg(format!("-c:a:{i}")).arg("copy");
+                HlsAudioMode::NoAudio => {}
             }
         }
     }
@@ -600,7 +610,10 @@ fn build_hls_command(
     // 1080p/720p/480p. The code creates tier dirs by that name and the master
     // playlist references it, so a numeric `%v` would make quality switches 404.
     let var_stream_parts: Vec<String> = (0..tiers.len())
-        .map(|i| format!("v:{i},a:{i},name:{}", tiers[i].name))
+        .map(|i| match audio {
+            HlsAudioMode::NoAudio => format!("v:{i},name:{}", tiers[i].name),
+            _ => format!("v:{i},a:{i},name:{}", tiers[i].name),
+        })
         .collect();
     cmd.arg("-var_stream_map").arg(var_stream_parts.join(" "));
 
@@ -1872,8 +1885,8 @@ mod tests {
         );
         assert_eq!(
             audio_mode_for(None, &whitelist, "aac"),
-            HlsAudioMode::Reencode("aac"),
-            "an unprobed source keeps the safe AAC re-encode"
+            HlsAudioMode::NoAudio,
+            "a probed source without audio uses video-only variants"
         );
         assert_eq!(
             audio_mode_for(Some("ac3"), &Vec::<String>::new(), "aac"),
@@ -2000,6 +2013,45 @@ mod tests {
         // The playlist path pattern uses %v, which now resolves to the name.
         let pl_idx = args.len() - 1;
         assert!(args[pl_idx].ends_with("/%v/playlist.m3u8"));
+    }
+
+    #[test]
+    fn build_hls_command_emits_video_only_streams_without_audio_args() {
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/video-only.mkv"),
+            Path::new("/cache/sess"),
+            &RENDITION_LADDER[0..2],
+            &crate::hardware::LadderEncoder::software(),
+            HlsAudioMode::NoAudio,
+            0.0,
+            None,
+            "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with("-map 0:a") || a == "0:a:0?" || a == "0:a:0"),
+            "video-only sources must not map an audio stream: {args:?}"
+        );
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with("-c:a:") || a.starts_with("-b:a:")),
+            "video-only sources must not emit audio codec arguments: {args:?}"
+        );
+        let vmap_idx = args
+            .iter()
+            .position(|a| a == "-var_stream_map")
+            .expect("-var_stream_map present");
+        assert_eq!(
+            args[vmap_idx + 1],
+            "v:0,name:1080p v:1,name:720p",
+            "variants must not reference an absent audio stream"
+        );
     }
 
     #[test]

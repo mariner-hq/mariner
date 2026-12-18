@@ -343,6 +343,7 @@ impl From<HlsServiceError> for ApiError {
             HlsServiceError::ShuttingDown => {
                 ApiError::ServiceUnavailable("the server is shutting down".into())
             }
+            HlsServiceError::StorageBudgetExhausted => ApiError::InsufficientStorage(e.to_string()),
             // Unknown session or one owned by another user — 404 either way, so the
             // endpoint never confirms a session exists.
             HlsServiceError::SessionNotFound(id) => {
