@@ -12,8 +12,8 @@ use mariner_core::event_subscribers::{
 };
 use mariner_core::events::EventBus;
 use mariner_core::services::{
-    ActivityFeedService, DownloadService, EnrichmentService, HlsService, OidcService, RemuxService,
-    ServiceError, TrickplayService, WebhookService,
+    ActivityFeedService, DownloadService, EnrichmentService, HlsService, HlsSupervisorLimits,
+    OidcService, RemuxService, ServiceError, TrickplayService, WebhookService,
 };
 use mariner_core::{LadderEncoder, Mechanism};
 use std::net::SocketAddr;
@@ -1704,13 +1704,13 @@ fn wire_hls_service(config: &Config, encoder: LadderEncoder, av1_hw_decode: bool
         config.hls.pause_grace_seconds,
         config.hls.teardown_grace_seconds,
     )
-    .with_supervisor_limits(
-        config.hls.lookahead_limit_seconds,
-        config.hls.max_session_bytes,
-        config.hls.max_cache_bytes,
-        config.hls.seek_back_grace_seconds,
-        config.streaming.producer_stall_timeout_seconds,
-    )
+    .with_supervisor_limits(HlsSupervisorLimits {
+        lookahead_limit_seconds: config.hls.lookahead_limit_seconds,
+        max_session_bytes: config.hls.max_session_bytes,
+        max_cache_bytes: config.hls.max_cache_bytes,
+        seek_back_grace_seconds: config.hls.seek_back_grace_seconds,
+        producer_stall_timeout_seconds: config.streaming.producer_stall_timeout_seconds,
+    })
     .with_streaming_timeouts(
         Duration::from_secs(config.streaming.acquire_timeout_seconds),
         Duration::from_secs(config.streaming.startup_timeout_seconds),

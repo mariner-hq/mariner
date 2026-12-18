@@ -218,23 +218,38 @@ pub enum HlsAudioMode {
     NoAudio,
 }
 
-/// Passthrough when the source codec is whitelisted (ac3/eac3), no audio when the
-/// probe found none, else AAC — codecs the TS muxer cannot carry stay AAC.
+/// What the probe told us about the source audio stream. Keeping the
+/// "no probe reading" case distinct from "probed and found no audio" prevents an
+/// unprobed audio-bearing file from silently losing its audio track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HlsAudioProbe<'a> {
+    /// No probe row is available; assume audio may exist and re-encode safely.
+    Unknown,
+    /// The probe completed and found no audio stream.
+    NoAudio,
+    /// The probe found an audio stream with this codec.
+    Codec(&'a str),
+}
+
+/// Passthrough when the source codec is whitelisted (ac3/eac3), no audio when a
+/// completed probe found none, else AAC — codecs the TS muxer cannot carry stay
+/// AAC. An unknown probe reading falls back to AAC re-encoding.
 pub fn audio_mode_for(
-    source_audio_codec: Option<&str>,
+    source: HlsAudioProbe<'_>,
     passthrough_codecs: &[impl AsRef<str>],
     default_encoder: &'static str,
 ) -> HlsAudioMode {
-    match source_audio_codec {
-        None => HlsAudioMode::NoAudio,
-        Some(codec)
+    match source {
+        HlsAudioProbe::Unknown => HlsAudioMode::Reencode(default_encoder),
+        HlsAudioProbe::NoAudio => HlsAudioMode::NoAudio,
+        HlsAudioProbe::Codec(codec)
             if passthrough_codecs
                 .iter()
                 .any(|c| c.as_ref().eq_ignore_ascii_case(codec)) =>
         {
             HlsAudioMode::Passthrough
         }
-        Some(_) => HlsAudioMode::Reencode(default_encoder),
+        HlsAudioProbe::Codec(_) => HlsAudioMode::Reencode(default_encoder),
     }
 }
 
@@ -1820,37 +1835,42 @@ mod tests {
         let whitelist = vec!["ac3".to_owned(), "eac3".to_owned()];
 
         assert_eq!(
-            audio_mode_for(Some("ac3"), &whitelist, "aac"),
+            audio_mode_for(HlsAudioProbe::Codec("ac3"), &whitelist, "aac"),
             HlsAudioMode::Passthrough,
             "ac3 is whitelisted"
         );
         assert_eq!(
-            audio_mode_for(Some("EAC3"), &whitelist, "aac"),
+            audio_mode_for(HlsAudioProbe::Codec("EAC3"), &whitelist, "aac"),
             HlsAudioMode::Passthrough,
             "the whitelist match is case-insensitive"
         );
         assert_eq!(
-            audio_mode_for(Some("dts"), &whitelist, "aac"),
+            audio_mode_for(HlsAudioProbe::Codec("dts"), &whitelist, "aac"),
             HlsAudioMode::Reencode("aac"),
             "dts stays AAC (no browser MSE support)"
         );
         assert_eq!(
-            audio_mode_for(Some("truehd"), &whitelist, "aac"),
+            audio_mode_for(HlsAudioProbe::Codec("truehd"), &whitelist, "aac"),
             HlsAudioMode::Reencode("aac"),
             "truehd stays AAC (can't mux to TS)"
         );
         assert_eq!(
-            audio_mode_for(Some("aac"), &whitelist, "aac"),
+            audio_mode_for(HlsAudioProbe::Codec("aac"), &whitelist, "aac"),
             HlsAudioMode::Reencode("aac"),
             "an already-AAC source needs no passthrough"
         );
         assert_eq!(
-            audio_mode_for(None, &whitelist, "aac"),
+            audio_mode_for(HlsAudioProbe::NoAudio, &whitelist, "aac"),
             HlsAudioMode::NoAudio,
             "a probed source without audio uses video-only variants"
         );
         assert_eq!(
-            audio_mode_for(Some("ac3"), &Vec::<String>::new(), "aac"),
+            audio_mode_for(HlsAudioProbe::Unknown, &whitelist, "aac"),
+            HlsAudioMode::Reencode("aac"),
+            "an unprobed source falls back to AAC instead of dropping audio"
+        );
+        assert_eq!(
+            audio_mode_for(HlsAudioProbe::Codec("ac3"), &Vec::<String>::new(), "aac"),
             HlsAudioMode::Reencode("aac"),
             "an empty whitelist disables passthrough"
         );
@@ -2525,7 +2545,9 @@ mod tests {
         );
 
         // The captured stderr is what makes a broken hardware encoder debuggable.
-        let stderr = handle.stderr_tail_settled(Duration::from_secs(2)).await;
+        let stderr = handle
+            .stderr_tail_settled(crate::process::STDERR_SETTLE_TIMEOUT)
+            .await;
         assert!(
             stderr.to_lowercase().contains("no-such-encoder"),
             "stderr tail should name the failing encoder, got: {stderr}"

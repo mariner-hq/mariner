@@ -5,7 +5,9 @@
 use crate::shutdown::ShutdownCoordinator;
 use mariner_db::models::technical_info::MediaTechnicalInfo;
 use mariner_media::hardware::Mechanism;
-use mariner_media::process::{DEFAULT_STOP_POLICY, StallTracker, StderrHandle, child_cpu_ticks};
+use mariner_media::process::{
+    DEFAULT_STOP_POLICY, STDERR_SETTLE_TIMEOUT, StallTracker, StderrHandle, child_cpu_ticks,
+};
 use mariner_media::transcode::{
     REMUXABLE_SOURCE_CONTAINERS, REMUXABLE_VIDEO_CODECS, audio_encoder_for, build_extra_flags,
     container_args, remuxable_pair, video_encoder_for,
@@ -172,7 +174,8 @@ impl TranscodeLease {
             )));
         };
         let mut buf = vec![0u8; 64 * 1024];
-        let first = match tokio::time::timeout(self.startup_timeout, stdout.read(&mut buf)).await {
+        let startup_deadline = tokio::time::Instant::now() + self.startup_timeout;
+        let first = match tokio::time::timeout_at(startup_deadline, stdout.read(&mut buf)).await {
             Ok(Ok(0)) => None,
             Ok(Ok(n)) => {
                 self.progress.fetch_add(n as u64, Ordering::Relaxed);
@@ -180,9 +183,22 @@ impl TranscodeLease {
             }
             Ok(Err(e)) => {
                 self.watchdog.cancel.cancel();
-                let _ = self.session.control().stop(DEFAULT_STOP_POLICY).await;
-                let err =
-                    TranscodeError::SpawnError(format!("failed to read transcode stdout: {e}"));
+                let stopped = self.session.control().stop(DEFAULT_STOP_POLICY).await;
+                if let Some(outcome) = stopped
+                    && !outcome.is_reaped()
+                {
+                    tracing::warn!(
+                        outcome = ?outcome,
+                        "direct transcode child could not be reaped after stdout read failure"
+                    );
+                }
+                let stderr = self.stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
+                let detail = stderr.trim();
+                let err = TranscodeError::SpawnError(if detail.is_empty() {
+                    format!("failed to read transcode stdout: {e}")
+                } else {
+                    format!("failed to read transcode stdout: {e}; stderr: {detail}")
+                });
                 tracing::warn!(error = %err, "direct transcode stdout read failed");
                 return Err(TranscodeServiceError::Runner(err));
             }
@@ -197,7 +213,7 @@ impl TranscodeLease {
                         "stalled direct transcode child could not be reaped"
                     );
                 }
-                let stderr = self.stderr.tail_settled(Duration::from_secs(2)).await;
+                let stderr = self.stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
                 let err = TranscodeError::Stalled {
                     stderr: stderr.trim().to_owned(),
                 };
@@ -215,7 +231,33 @@ impl TranscodeLease {
             if let Some(err) = take_cause(&self.cause) {
                 return Err(TranscodeServiceError::Runner(err));
             }
-            let status = self.session.wait_exit().await;
+            // stdout closed early; the child still gets the shared startup
+            // deadline to exit so a stuck child cannot pin the permit.
+            let status =
+                match tokio::time::timeout_at(startup_deadline, self.session.wait_exit()).await {
+                    Ok(status) => status,
+                    Err(_) => {
+                        let stopped = self.session.control().stop(DEFAULT_STOP_POLICY).await;
+                        if let Some(outcome) = stopped
+                            && !outcome.is_reaped()
+                        {
+                            tracing::warn!(
+                                outcome = ?outcome,
+                                "direct transcode child could not be reaped after early stdout EOF"
+                            );
+                        }
+                        let stderr = self.stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
+                        let err = TranscodeError::Stalled {
+                            stderr: stderr.trim().to_owned(),
+                        };
+                        tracing::warn!(
+                            timeout_s = self.startup_timeout.as_secs(),
+                            stderr = %stderr,
+                            "direct transcode closed stdout without exiting; stopped"
+                        );
+                        return Err(TranscodeServiceError::Runner(err));
+                    }
+                };
             if let Some(err) = take_cause(&self.cause) {
                 return Err(TranscodeServiceError::Runner(err));
             }
@@ -226,7 +268,7 @@ impl TranscodeLease {
                     return Err(TranscodeServiceError::Runner(err));
                 }
                 Some(Ok(status)) if !status.success() => {
-                    let stderr = self.stderr.tail_settled(Duration::from_secs(2)).await;
+                    let stderr = self.stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
                     let err = TranscodeError::TranscodeFailed {
                         status: status.to_string(),
                         stderr: stderr.trim().to_owned(),
@@ -297,11 +339,21 @@ impl TranscodeLease {
                     .await;
                 return;
             }
-            let status = control.wait_exit().await;
+            let status = tokio::select! {
+                _ = tx.closed() => return,
+                status = control.wait_exit() => status,
+            };
+            if let Some(err) = take_cause(&cause) {
+                tracing::warn!(error = %err, "direct transcode stalled; closing stream");
+                let _ = tx
+                    .send(Err(std::io::Error::other("transcode stalled")))
+                    .await;
+                return;
+            }
             match status {
                 Some(Ok(s)) if s.success() => {}
                 Some(Ok(s)) => {
-                    let stderr = stderr.tail_settled(Duration::from_secs(2)).await;
+                    let stderr = stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
                     let err = TranscodeError::TranscodeFailed {
                         status: s.to_string(),
                         stderr: stderr.trim().to_owned(),
@@ -726,9 +778,7 @@ impl TranscodeService {
                                     "stalled direct transcode child could not be reaped"
                                 );
                             }
-                            let stderr = stderr
-                                .tail_settled(Duration::from_secs(2))
-                                .await;
+                            let stderr = stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
                             tracing::warn!(
                                 timeout_s = timeout.as_secs(),
                                 stderr = %stderr,
@@ -1685,6 +1735,103 @@ mod tests {
             }
             assert!(gone, "stalled startup child must be reaped");
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn startup_eof_without_exit_is_bounded_and_reaped() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = write_fake_executable(
+            dir.path(),
+            "eof-hang",
+            "echo 'eof-hang' >&2; exec 1>&-; exec sleep 300",
+        );
+        let runner = mariner_media::transcode::FfmpegRunner::with_executable(
+            script.to_string_lossy().to_string(),
+        );
+        let service = TranscodeService::new(Arc::new(runner)).with_streaming_limits(
+            1,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(150),
+            std::time::Duration::from_secs(300),
+        );
+        let lease = service
+            .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
+            .await
+            .expect("spawn");
+        let pid = lease.pid().expect("pid");
+        let started = std::time::Instant::now();
+        let err = tokio::time::timeout(std::time::Duration::from_secs(3), lease.start_stream())
+            .await
+            .expect("startup EOF wait must be bounded")
+            .expect_err("a child that closed stdout without exiting must be stopped");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "startup EOF path must respect the startup deadline"
+        );
+        match err {
+            TranscodeServiceError::Runner(TranscodeError::Stalled { stderr }) => {
+                assert!(
+                    stderr.contains("eof-hang"),
+                    "bounded stderr must survive the early EOF stop, got: {stderr:?}"
+                );
+            }
+            other => panic!("expected Stalled, got {other:?}"),
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut gone = false;
+            for _ in 0..100 {
+                if !Path::new(&format!("/proc/{pid}")).exists() {
+                    gone = true;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            assert!(gone, "early-EOF child must be reaped");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_stream_after_stdout_eof_releases_the_permit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = write_fake_executable(
+            dir.path(),
+            "first-then-eof-hang",
+            "printf 'first'; exec 1>&-; exec sleep 300",
+        );
+        let runner = mariner_media::transcode::FfmpegRunner::with_executable(
+            script.to_string_lossy().to_string(),
+        );
+        let service = TranscodeService::new(Arc::new(runner)).with_streaming_limits(
+            1,
+            std::time::Duration::from_millis(500),
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(300),
+        );
+        let lease = service
+            .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
+            .await
+            .expect("spawn");
+        let mut stream = lease.start_stream().await.expect("first chunk ready");
+        use futures_util::StreamExt as _;
+        let first = stream
+            .next()
+            .await
+            .expect("first chunk item")
+            .expect("first chunk ok");
+        assert_eq!(first, b"first");
+
+        drop(stream);
+        let second = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            service.start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None),
+        )
+        .await
+        .expect("dropping the stream must release the permit")
+        .expect("second transcode slot");
+        drop(second);
     }
 
     #[cfg(unix)]

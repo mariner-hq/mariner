@@ -139,7 +139,9 @@ pub async fn stop_child(child: &mut Child, policy: StopPolicy) -> ChildStop {
 /// Maximum retained tail of a child's stderr diagnostics.
 pub const STDERR_TAIL_CAP: usize = 8 * 1024;
 
-#[derive(Default)]
+/// How long to wait for the stderr drain task to reach EOF after a child exits.
+pub const STDERR_SETTLE_TIMEOUT: Duration = Duration::from_secs(2);
+
 struct StderrCapture {
     tail: String,
     done: bool,
@@ -156,7 +158,13 @@ pub struct StderrHandle {
 impl Default for StderrHandle {
     fn default() -> Self {
         Self {
-            capture: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            // A handle with no drain task is already settled; otherwise
+            // `tail_settled` would spin until its deadline on pipe-less fallback
+            // paths.
+            capture: Arc::new(tokio::sync::Mutex::new(StderrCapture {
+                tail: String::new(),
+                done: true,
+            })),
         }
     }
 }
@@ -174,7 +182,12 @@ impl StderrHandle {
     where
         R: tokio::io::AsyncRead + Unpin + Send + 'static,
     {
-        let handle = Self::default();
+        let handle = Self {
+            capture: Arc::new(tokio::sync::Mutex::new(StderrCapture {
+                tail: String::new(),
+                done: false,
+            })),
+        };
         let capture = handle.capture.clone();
         tokio::spawn(async move {
             let mut buf = [0u8; 4096];
@@ -192,6 +205,9 @@ impl StderrHandle {
                         }
                     }
                 }
+            }
+            if bytes.len() > STDERR_TAIL_CAP {
+                bytes.drain(..bytes.len() - STDERR_TAIL_CAP);
             }
             let mut capture = capture.lock().await;
             capture.tail = String::from_utf8_lossy(&bytes).into_owned();
@@ -445,9 +461,33 @@ mod tests {
         let mut data = vec![b'a'; STDERR_TAIL_CAP * 2];
         data.extend_from_slice(b"last-line");
         let handle = StderrHandle::spawn(std::io::Cursor::new(data));
-        let tail = handle.tail_settled(Duration::from_secs(2)).await;
+        let tail = handle.tail_settled(STDERR_SETTLE_TIMEOUT).await;
         assert_eq!(tail.len(), STDERR_TAIL_CAP);
         assert!(tail.ends_with("last-line"));
+    }
+
+    #[tokio::test]
+    async fn stderr_handle_trims_between_cap_and_twice_cap_at_eof() {
+        let mut data = vec![b'a'; STDERR_TAIL_CAP + 100];
+        data.extend_from_slice(b"last-line");
+        let handle = StderrHandle::spawn(std::io::Cursor::new(data));
+        let tail = handle.tail_settled(STDERR_SETTLE_TIMEOUT).await;
+        assert_eq!(tail.len(), STDERR_TAIL_CAP);
+        assert!(tail.ends_with("last-line"));
+    }
+
+    #[tokio::test]
+    async fn default_stderr_handle_is_already_settled() {
+        let handle = StderrHandle::default();
+        let started = Instant::now();
+        let tail = tokio::time::timeout(
+            Duration::from_millis(100),
+            handle.tail_settled(Duration::from_secs(5)),
+        )
+        .await
+        .expect("a pipe-less handle must not spin until its deadline");
+        assert!(tail.is_empty());
+        assert!(started.elapsed() < Duration::from_millis(100));
     }
 
     #[tokio::test]

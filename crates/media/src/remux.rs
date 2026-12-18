@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
-use crate::process::{StallTracker, StderrHandle};
+use crate::process::{STDERR_SETTLE_TIMEOUT, StallTracker, StderrHandle};
 use crate::transcode::{TRANSCODER, anchored_input};
 
 /// Errors from a single remux subprocess run.
@@ -212,9 +212,7 @@ impl RemuxRunner for FfmpegRemuxRunner {
                     let stopped =
                         crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY)
                             .await;
-                    let _ = stderr
-                        .tail_settled(Duration::from_secs(2))
-                        .await;
+                    let _ = stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
                     if !stopped.is_reaped() {
                         tracing::warn!(
                             outcome = ?stopped,
@@ -233,9 +231,7 @@ impl RemuxRunner for FfmpegRemuxRunner {
                         let stopped =
                             crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY)
                                 .await;
-                        let stderr = stderr
-                            .tail_settled(Duration::from_secs(2))
-                            .await;
+                        let stderr = stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
                         if !stopped.is_reaped() {
                             tracing::warn!(
                                 outcome = ?stopped,
@@ -255,7 +251,7 @@ impl RemuxRunner for FfmpegRemuxRunner {
             }
         };
 
-        let stderr = stderr.tail_settled(Duration::from_secs(2)).await;
+        let stderr = stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
 
         if !status.success() {
             return Err(RemuxRunError::RemuxFailed {

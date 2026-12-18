@@ -776,7 +776,7 @@ mod tests {
         input_seconds: u64,
         lifecycle_guards: Option<(tokio::time::Duration, tokio::time::Duration)>,
         with_audio: bool,
-        supervisor_limits: Option<(u64, u64, u64, u64, u64)>,
+        supervisor_limits: Option<mariner_core::services::HlsSupervisorLimits>,
         teardown_grace_seconds: Option<u64>,
     ) -> Option<HlsTestEnv> {
         use mariner_core::LibraryType;
@@ -877,8 +877,7 @@ mod tests {
             hls_service = hls_service.with_lifecycle_guards(last_reader_grace, source_check);
         }
         if let Some(limits) = supervisor_limits {
-            hls_service = hls_service
-                .with_supervisor_limits(limits.0, limits.1, limits.2, limits.3, limits.4);
+            hls_service = hls_service.with_supervisor_limits(limits);
         }
         if let Some(grace) = teardown_grace_seconds {
             let pause = 20;
@@ -1905,7 +1904,10 @@ mod tests {
                 tokio::time::Duration::from_secs(1),
             )),
             true,
-            Some((0, 0, 0, 0, 1)),
+            Some(mariner_core::services::HlsSupervisorLimits {
+                producer_stall_timeout_seconds: 1,
+                ..Default::default()
+            }),
             None,
         )
         .await

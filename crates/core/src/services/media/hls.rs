@@ -18,7 +18,7 @@ use mariner_media::hardware::LadderEncoder;
 use mariner_media::hls::session_has_playable_content;
 use mariner_media::hls::{self, HlsError, RenditionTier};
 use mariner_media::probe;
-use mariner_media::process::StallTracker;
+use mariner_media::process::{STDERR_SETTLE_TIMEOUT, StallTracker};
 use mariner_media::transcode::{audio_encoder_for, video_encoder_for};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -498,6 +498,31 @@ fn map_subtitle_burn_error(e: crate::services::SubtitleServiceError) -> HlsServi
     }
 }
 
+/// Optional HLS lifecycle supervisor limits from `[hls]` and `[streaming]`.
+/// Named fields keep the two byte budgets from being transposed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HlsSupervisorLimits {
+    pub lookahead_limit_seconds: u64,
+    pub max_session_bytes: u64,
+    pub max_cache_bytes: u64,
+    pub seek_back_grace_seconds: u64,
+    pub producer_stall_timeout_seconds: u64,
+}
+
+/// Map the optional probe row to its audio meaning: a missing row is unknown,
+/// while a row with no audio codec is a completed probe that found no audio.
+fn audio_probe_for(
+    tech_info: Option<&technical_info::MediaTechnicalInfo>,
+) -> hls::HlsAudioProbe<'_> {
+    match tech_info {
+        None => hls::HlsAudioProbe::Unknown,
+        Some(info) => match info.audio_codec.as_deref() {
+            Some(codec) => hls::HlsAudioProbe::Codec(codec),
+            None => hls::HlsAudioProbe::NoAudio,
+        },
+    }
+}
+
 /// Per-session start options (a parameter object instead of a growing argument list).
 #[derive(Debug, Clone, Default)]
 pub struct HlsSessionOptions {
@@ -691,24 +716,19 @@ impl HlsService {
         self
     }
 
-    /// Configure the optional lifecycle supervisor knobs from `[hls]`. Zero
-    /// values keep their feature disabled (lookahead, byte budgets, extra
-    /// seek-back floor); the stall timeout always has a positive value.
-    pub fn with_supervisor_limits(
-        mut self,
-        lookahead_limit_seconds: u64,
-        max_session_bytes: u64,
-        max_cache_bytes: u64,
-        seek_back_grace_seconds: u64,
-        producer_stall_timeout_seconds: u64,
-    ) -> Self {
-        self.lookahead_limit =
-            (lookahead_limit_seconds > 0).then(|| Duration::from_secs(lookahead_limit_seconds));
-        self.max_session_bytes = max_session_bytes;
-        self.max_cache_bytes = max_cache_bytes;
-        self.seek_back_grace = Duration::from_secs(seek_back_grace_seconds);
-        if producer_stall_timeout_seconds > 0 {
-            self.producer_stall_timeout = Duration::from_secs(producer_stall_timeout_seconds);
+    /// Configure the optional lifecycle supervisor knobs from `[hls]` and
+    /// `[streaming]`. Zero values keep their feature disabled (lookahead, byte
+    /// budgets, extra seek-back floor); the stall timeout always has a positive
+    /// value.
+    pub fn with_supervisor_limits(mut self, limits: HlsSupervisorLimits) -> Self {
+        self.lookahead_limit = (limits.lookahead_limit_seconds > 0)
+            .then(|| Duration::from_secs(limits.lookahead_limit_seconds));
+        self.max_session_bytes = limits.max_session_bytes;
+        self.max_cache_bytes = limits.max_cache_bytes;
+        self.seek_back_grace = Duration::from_secs(limits.seek_back_grace_seconds);
+        if limits.producer_stall_timeout_seconds > 0 {
+            self.producer_stall_timeout =
+                Duration::from_secs(limits.producer_stall_timeout_seconds);
         }
         self
     }
@@ -947,7 +967,7 @@ impl HlsService {
         let audio_enc = audio_encoder_for("aac")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("aac".into()))?;
         let audio_mode = hls::audio_mode_for(
-            tech_info.as_ref().and_then(|t| t.audio_codec.as_deref()),
+            audio_probe_for(tech_info.as_ref()),
             &self.audio_passthrough_codecs,
             audio_enc,
         );
@@ -1106,9 +1126,7 @@ impl HlsService {
                     }
                     break;
                 }
-                let stderr = handle
-                    .stderr_tail_settled(std::time::Duration::from_secs(2))
-                    .await;
+                let stderr = handle.stderr_tail_settled(STDERR_SETTLE_TIMEOUT).await;
                 tracing::warn!(
                     session_id = %session_id,
                     exit_code = ?exit_code,
@@ -1359,7 +1377,7 @@ impl HlsService {
                             }
                             Ok(status) => {
                                 let stderr = handle
-                                    .stderr_tail_settled(std::time::Duration::from_secs(2))
+                                    .stderr_tail_settled(STDERR_SETTLE_TIMEOUT)
                                     .await;
                                 tracing::warn!(
                                     session_id = %bg_session_id,
@@ -3011,6 +3029,43 @@ async fn maybe_resume_for_lookahead(
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn audio_probe_distinguishes_unknown_from_probed_no_audio() {
+        assert_eq!(audio_probe_for(None), hls::HlsAudioProbe::Unknown);
+
+        let info = crate::MediaTechnicalInfo {
+            id: crate::MediaTechnicalInfoId::new(),
+            media_item_id: crate::ItemId::new(),
+            container: Some("matroska,webm".into()),
+            video_codec: Some("h264".into()),
+            video_profile: None,
+            video_pix_fmt: None,
+            color_transfer: None,
+            color_primaries: None,
+            audio_codec: None,
+            audio_channels: None,
+            audio_sample_rate: None,
+            resolution_width: Some(1920),
+            resolution_height: Some(1080),
+            video_frame_rate: None,
+            duration_seconds: Some(60.0),
+            created_at: 0,
+            updated_at: 0,
+        };
+        assert_eq!(
+            audio_probe_for(Some(&info)),
+            hls::HlsAudioProbe::NoAudio,
+            "a stored probe with no audio codec means the source has no audio stream"
+        );
+
+        let mut with_audio = info;
+        with_audio.audio_codec = Some("ac3".into());
+        assert_eq!(
+            audio_probe_for(Some(&with_audio)),
+            hls::HlsAudioProbe::Codec("ac3")
+        );
+    }
 
     #[test]
     fn clamp_session_start_bounds_near_end_anchors_by_the_real_video_end() {
@@ -4668,7 +4723,12 @@ mod tests {
     async fn session_budget_evicts_only_consumed_segments_before_graced_cutoff() {
         let (_tmp, cache) = test_cache_dir();
         let service =
-            HlsService::new(cache, 3600, 1, 1).with_supervisor_limits(0, 1_000, 0, 60, 300);
+            HlsService::new(cache, 3600, 1, 1).with_supervisor_limits(HlsSupervisorLimits {
+                max_session_bytes: 1_000,
+                seek_back_grace_seconds: 60,
+                producer_stall_timeout_seconds: 300,
+                ..HlsSupervisorLimits::default()
+            });
         let session_id = uuid::Uuid::new_v4().to_string();
         let dir = service.cache_dir().join(&session_id);
         for tier in ["1080p", "720p"] {
@@ -4722,7 +4782,12 @@ mod tests {
     #[tokio::test]
     async fn global_budget_evicts_least_recently_used_completed_directory() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600, 1, 1).with_supervisor_limits(0, 0, 150, 0, 300);
+        let service =
+            HlsService::new(cache, 3600, 1, 1).with_supervisor_limits(HlsSupervisorLimits {
+                max_cache_bytes: 150,
+                producer_stall_timeout_seconds: 300,
+                ..HlsSupervisorLimits::default()
+            });
         let old_id = uuid::Uuid::new_v4().to_string();
         let new_id = uuid::Uuid::new_v4().to_string();
         for (id, old) in [(&old_id, true), (&new_id, false)] {

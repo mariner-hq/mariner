@@ -6,11 +6,12 @@
 //! off executor threads, and the executable path is injectable for tests.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use async_trait::async_trait;
 use thiserror::Error;
 
-use crate::process::StderrHandle;
+use crate::process::{STDERR_SETTLE_TIMEOUT, StderrHandle};
 
 pub const TRANSCODER: &str = "ffmpeg";
 
@@ -152,11 +153,19 @@ impl TranscodeRunner for FfmpegRunner {
 /// Shared ownership of one direct-transcode child.
 ///
 /// The response stream owns the [`TranscodeSession`], but the shutdown
-/// coordinator must also be able to stop the same child. Whoever holds the mutex
-/// may take the child exactly once — the session's `Drop`, a stream cancel, or
-/// the shutdown watcher; the losers observe `None`.
+/// coordinator, stall watchdog, and startup path may also need to stop or wait on
+/// the same child. The async child slot keeps the child owned by the control
+/// while a waiter observes it; `stop` cancels an in-flight `wait_exit` so the
+/// stopper can take, signal, and reap the child without waiting on a leaked
+/// handle.
 pub struct TranscodeControl {
-    child: std::sync::Mutex<Option<tokio::process::Child>>,
+    child: tokio::sync::Mutex<Option<tokio::process::Child>>,
+    stdout: std::sync::Mutex<Option<tokio::process::ChildStdout>>,
+    /// Wakes `wait_exit` when a stopper is about to take the child, so it
+    /// releases the slot instead of awaiting a child it no longer owns.
+    stop_signal: tokio_util::sync::CancellationToken,
+    /// OS pid while the child is alive; zero after it is taken/reaped.
+    pid: AtomicU32,
     /// The bounded stderr tail, drained from spawn so a chatty child can never
     /// fill its pipe and failure diagnostics survive.
     stderr: StderrHandle,
@@ -167,13 +176,18 @@ pub struct TranscodeControl {
 
 impl TranscodeControl {
     fn new(mut child: tokio::process::Child) -> Self {
+        let pid = child.id().unwrap_or(0);
+        let stdout = child.stdout.take();
         let stderr = child
             .stderr
             .take()
             .map(StderrHandle::spawn)
             .unwrap_or_default();
         Self {
-            child: std::sync::Mutex::new(Some(child)),
+            child: tokio::sync::Mutex::new(Some(child)),
+            stdout: std::sync::Mutex::new(stdout),
+            stop_signal: tokio_util::sync::CancellationToken::new(),
+            pid: AtomicU32::new(pid),
             stderr,
             released: tokio::sync::Notify::new(),
         }
@@ -184,44 +198,68 @@ impl TranscodeControl {
         self.stderr.clone()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<tokio::process::Child>> {
-        self.child
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    fn clear_pid(&self) {
+        self.pid.store(0, Ordering::Relaxed);
     }
 
     /// The transcode child's OS pid, while it is still runnable.
     pub fn pid(&self) -> Option<u32> {
-        self.lock().as_ref().and_then(tokio::process::Child::id)
+        let pid = self.pid.load(Ordering::Relaxed);
+        (pid != 0).then_some(pid)
     }
 
     /// Take stdout without consuming the session.
     pub fn take_stdout(&self) -> Result<tokio::process::ChildStdout, TranscodeError> {
         // stdout is piped at spawn time, so this only fails if it was already
         // taken — a caller bug, surfaced as an error rather than a panic.
-        self.lock()
-            .as_mut()
-            .and_then(|child| child.stdout.take())
+        self.stdout
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
             .ok_or_else(|| {
                 TranscodeError::SpawnError("stdout already taken from transcode session".into())
             })
     }
 
-    /// Stop the child on the shutdown path: `SIGTERM`, bounded grace, `SIGKILL`,
-    /// bounded reap. `None` when the session already released it.
+    /// Stop the child on the shutdown/stall path: cancel any in-flight
+    /// `wait_exit`, then SIGTERM, bounded grace, SIGKILL, bounded reap. `None`
+    /// when another stopper or the natural-exit path already took the child.
     pub async fn stop(
         &self,
         policy: crate::process::StopPolicy,
     ) -> Option<crate::process::ChildStop> {
-        let mut child = self.lock().take()?;
+        self.stop_signal.cancel();
+        let mut child = self.take_child().await?;
         Some(crate::process::stop_child(&mut child, policy).await)
     }
 
-    /// Wait for the child's natural exit and reap it, taking the child only if
-    /// no stopper already took it. `None` means someone else stopped/reaped it.
+    async fn take_child(&self) -> Option<tokio::process::Child> {
+        let mut guard = self.child.lock().await;
+        let child = guard.take();
+        if child.is_some() {
+            self.clear_pid();
+        }
+        child
+    }
+
+    /// Wait for the child's natural exit and reap it. A concurrent `stop`
+    /// cancels this wait and takes the child, yielding `None`; the child is
+    /// never detached from the shared slot while it is still running.
     pub async fn wait_exit(&self) -> Option<std::io::Result<std::process::ExitStatus>> {
-        let mut child = self.lock().take()?;
-        Some(child.wait().await)
+        let mut guard = self.child.lock().await;
+        let outcome = {
+            let child = guard.as_mut()?;
+            tokio::select! {
+                biased;
+                _ = self.stop_signal.cancelled() => None,
+                status = child.wait() => Some(status),
+            }
+        };
+        if outcome.is_some() {
+            guard.take();
+            self.clear_pid();
+        }
+        outcome
     }
 
     fn release(&self) {
@@ -303,13 +341,34 @@ impl TranscodeSession {
 
 impl Drop for TranscodeSession {
     fn drop(&mut self) {
-        if let Some(mut child) = self.control.lock().take() {
-            // A naturally-finished child is a zombie until someone waits on it, so
-            // reap it here rather than leaving it to tokio's orphan reaper. A
-            // still-running child gets the immediate kill — the client disconnected
-            // and there is no output to flush.
-            let _ = child.try_wait();
-            let _ = child.start_kill();
+        self.control.stop_signal.cancel();
+        match self.control.child.try_lock() {
+            Ok(mut guard) => {
+                if let Some(mut child) = guard.take() {
+                    self.control.clear_pid();
+                    // A naturally-finished child is a zombie until someone waits on it,
+                    // so reap it here rather than leaving it to tokio's orphan reaper.
+                    // A still-running child gets the immediate kill — the client
+                    // disconnected and there is no output to flush.
+                    let _ = child.try_wait();
+                    let _ = child.start_kill();
+                }
+            }
+            Err(_) => {
+                // A wait_exit was holding the slot while awaiting the child; its
+                // cancellation above wakes it, then the follow-up task takes the
+                // child and kills it. If there is no runtime left, kill_on_drop on
+                // the child is the final backstop.
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    let control = self.control.clone();
+                    handle.spawn(async move {
+                        if let Some(mut child) = control.take_child().await {
+                            let _ = child.try_wait();
+                            let _ = child.start_kill();
+                        }
+                    });
+                }
+            }
         }
         self.control.release();
     }
@@ -771,9 +830,7 @@ where
         _ = cancel.cancelled() => {
             let stopped =
                 crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY).await;
-            let _ = stderr
-                .tail_settled(std::time::Duration::from_secs(2))
-                .await;
+            let _ = stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
             let _ = tokio::fs::remove_file(output).await;
             if !stopped.is_reaped() {
                 tracing::warn!(
@@ -791,9 +848,7 @@ where
         _ = cancel.cancelled() => {
             let stopped =
                 crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY).await;
-            let _ = stderr
-                .tail_settled(std::time::Duration::from_secs(2))
-                .await;
+            let _ = stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
             let _ = tokio::fs::remove_file(output).await;
             if !stopped.is_reaped() {
                 tracing::warn!(
@@ -804,7 +859,7 @@ where
             return Err(TranscodeError::Cancelled);
         }
     };
-    let stderr = stderr.tail_settled(std::time::Duration::from_secs(2)).await;
+    let stderr = stderr.tail_settled(STDERR_SETTLE_TIMEOUT).await;
 
     if !status.success() {
         let stderr_text = stderr.as_str();
@@ -1477,6 +1532,36 @@ mod tests {
         assert!(
             matches!(stopped, crate::process::ChildStop::Killed(_)),
             "a SIGTERM-ignoring child is killed: {stopped:?}"
+        );
+        // SAFETY: signal 0 probes a pid we spawned; no signal is delivered.
+        let rc = unsafe { libc::kill(pid as i32, 0) };
+        assert_ne!(rc, 0, "the child must be reaped, not left as a zombie");
+    }
+
+    #[tokio::test]
+    async fn stop_interrupts_wait_exit_and_reaps_the_child() {
+        let session = TranscodeSession::from_child(spawn_fake_transcoder());
+        let pid = session.pid().expect("child pid");
+        let control = session.control();
+        let waiter = tokio::spawn(async move { control.wait_exit().await });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        let stopped = session
+            .control()
+            .stop(crate::process::DEFAULT_STOP_POLICY)
+            .await
+            .expect("stop owns the child while wait_exit is pending");
+        assert!(
+            matches!(stopped, crate::process::ChildStop::Killed(_)),
+            "a SIGTERM-ignoring child is killed: {stopped:?}"
+        );
+        let waited = tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+            .await
+            .expect("wait_exit must wake when stop takes the child")
+            .expect("wait_exit task");
+        assert!(
+            waited.is_none(),
+            "stop owns the reaped child, so the waiter observes None"
         );
         // SAFETY: signal 0 probes a pid we spawned; no signal is delivered.
         let rc = unsafe { libc::kill(pid as i32, 0) };
