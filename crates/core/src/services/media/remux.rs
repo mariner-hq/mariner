@@ -44,6 +44,10 @@ pub enum RemuxError {
     /// The process is shutting down and must not start another remux.
     #[error("the server is shutting down")]
     ShuttingDown,
+
+    /// No remux slot became free before the acquire deadline.
+    #[error("all remux slots are busy; try again shortly")]
+    Busy,
 }
 
 // ---------------------------------------------------------------------------
@@ -52,6 +56,8 @@ pub enum RemuxError {
 
 /// Mirrors the `remux.ttl_seconds` config default.
 const DEFAULT_REMUX_TTL_SECONDS: u64 = 604_800;
+
+const DEFAULT_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// `<cache file>.mp4.done` — its existence flips the serving mode from growing
 /// (chunked stream) to finalized (Range-able); the player polls HEAD for it.
@@ -70,6 +76,8 @@ pub struct RemuxService {
     runner: Arc<dyn RemuxRunner>,
     semaphore: Arc<Semaphore>,
     ttl: Duration,
+    /// Config `streaming.acquire_timeout_seconds`.
+    acquire_timeout: Duration,
     /// Targets currently being remuxed; a concurrent request for one of them
     /// shares this entry (and its cancel token) instead of starting a second
     /// ffmpeg.
@@ -251,7 +259,8 @@ impl futures_util::Stream for GrowingRemuxStream {
 
 impl RemuxService {
     /// `max_concurrent` bounds parallel subprocesses, `ttl_seconds` bounds
-    /// cached-file age (0 falls back to the config default).
+    /// cached-file age (0 falls back to the config default). Uses the default
+    /// shared streaming acquire/stall limits.
     pub fn new(cache_dir: PathBuf, max_concurrent: usize, ttl_seconds: u64) -> Self {
         Self::with_runner(
             Arc::new(FfmpegRemuxRunner::new()),
@@ -259,6 +268,20 @@ impl RemuxService {
             max_concurrent,
             ttl_seconds,
         )
+    }
+
+    /// Build the production ffmpeg runner with the configured shared streaming
+    /// lifecycle limits.
+    pub fn with_streaming_limits(
+        cache_dir: PathBuf,
+        max_concurrent: usize,
+        ttl_seconds: u64,
+        acquire_timeout: Duration,
+        stall_timeout: Duration,
+    ) -> Self {
+        let runner = FfmpegRemuxRunner::new().with_stall_timeout(stall_timeout);
+        Self::with_runner(Arc::new(runner), cache_dir, max_concurrent, ttl_seconds)
+            .with_acquire_timeout(acquire_timeout)
     }
 
     /// With an injected runner (tests use a stub).
@@ -277,9 +300,16 @@ impl RemuxService {
             } else {
                 ttl_seconds
             }),
+            acquire_timeout: DEFAULT_ACQUIRE_TIMEOUT,
             in_flight: Arc::new(Mutex::new(HashMap::new())),
             shutdown: None,
         }
+    }
+
+    /// Override the shared slot-acquire deadline (used by config wiring/tests).
+    pub fn with_acquire_timeout(mut self, timeout: Duration) -> Self {
+        self.acquire_timeout = timeout;
+        self
     }
 
     /// In-flight remuxes are cancelled and their run tasks awaited at shutdown.
@@ -471,12 +501,11 @@ impl RemuxService {
             let _ = tokio::fs::remove_file(Self::failed_marker_for(&target)).await;
         }
 
-        let permit = self
-            .semaphore
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| RemuxError::Io("remux semaphore closed".into()))?;
+        let permit =
+            tokio::time::timeout(self.acquire_timeout, self.semaphore.clone().acquire_owned())
+                .await
+                .map_err(|_| RemuxError::Busy)?
+                .map_err(|_| RemuxError::Io("remux semaphore closed".into()))?;
 
         // Claim the run atomically: two requests that both passed the earlier
         // checks must not both run — the loser shares the winner's entry. The
@@ -1320,5 +1349,126 @@ mod tests {
             "shutdown must refuse the remux"
         );
         assert_eq!(runner.call_count(), 0, "no run may be spawned");
+    }
+    #[cfg(unix)]
+    fn write_fake_executable(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write script");
+        let mut perms = std::fs::metadata(&path)
+            .expect("script metadata")
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms).expect("chmod script");
+        path
+    }
+
+    #[tokio::test]
+    async fn semaphore_exhaustion_is_bounded_and_returns_busy() {
+        let cache = tempfile::tempdir().expect("cache tempdir");
+        let source_dir = tempfile::tempdir().expect("source tempdir");
+        let source = source_dir.path().join("movie.mkv");
+        tokio::fs::write(&source, b"source-bytes")
+            .await
+            .expect("write source");
+        let (started_tx, mut started_rx) = tokio::sync::mpsc::channel(8);
+        let release = Arc::new(Notify::new());
+        let runner = Arc::new(GatedRemuxRunner {
+            started: started_tx,
+            release: release.clone(),
+        });
+        let service = RemuxService::with_runner(runner, cache.path().to_path_buf(), 1, 3600)
+            .with_acquire_timeout(Duration::from_millis(100));
+        let id = item_id();
+        let first = service
+            .ensure_remuxed(&id, &source, 12, 1, 0.0)
+            .await
+            .expect("first ensure");
+        let RemuxTarget::Growing { handle } = first else {
+            panic!("first request must grow");
+        };
+        started_rx.recv().await.expect("first job started");
+
+        let started = std::time::Instant::now();
+        let err = service
+            .ensure_remuxed(&id, &source, 12, 1, 500.0)
+            .await
+            .expect_err("exhausted pool must fail bounded");
+        assert!(matches!(err, RemuxError::Busy), "got {err:?}");
+        assert!(started.elapsed() >= Duration::from_millis(80));
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        release.notify_waiters();
+        settle(&handle).await;
+        assert!(handle.succeeded());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn hung_remux_child_is_stalled_reaped_and_tombstoned() {
+        let cache = tempfile::tempdir().expect("cache tempdir");
+        let source_dir = tempfile::tempdir().expect("source tempdir");
+        let source = source_dir.path().join("movie.mkv");
+        tokio::fs::write(&source, b"source-bytes")
+            .await
+            .expect("write source");
+        let script = write_fake_executable(
+            source_dir.path(),
+            "hang-remux",
+            "echo 'remux-boom' >&2\nexec sleep 300",
+        );
+        let runner = Arc::new(
+            FfmpegRemuxRunner::with_executable(script.to_string_lossy().to_string())
+                .with_stall_timeout(Duration::from_millis(250)),
+        );
+        let service = RemuxService::with_runner(runner, cache.path().to_path_buf(), 1, 3600);
+        let id = item_id();
+        let target = service.remux_path(&id, 12, 1, 0.0);
+        let first = service
+            .ensure_remuxed(&id, &source, 12, 1, 0.0)
+            .await
+            .expect("ensure");
+        let RemuxTarget::Growing { handle } = first else {
+            panic!("first request must grow");
+        };
+        settle(&handle).await;
+        assert!(!handle.succeeded(), "hung child must not mark success");
+        assert!(
+            service.is_failed(&target).await,
+            "stalled remux must leave a retryable tombstone"
+        );
+        assert!(
+            !file_exists(&target).await,
+            "stalled remux must remove its partial"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stalled_remux_runner_surfaces_bounded_stderr() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = dir.path().join("movie.mkv");
+        let output = dir.path().join("out.mp4");
+        tokio::fs::write(&source, b"source-bytes")
+            .await
+            .expect("write source");
+        let script = write_fake_executable(
+            dir.path(),
+            "hang-remux-stderr",
+            "echo 'remux-boom' >&2\nexec sleep 300",
+        );
+        let runner = FfmpegRemuxRunner::with_executable(script.to_string_lossy().to_string())
+            .with_stall_timeout(Duration::from_millis(200));
+        let err = runner
+            .remux(&source, &output, 0.0, CancellationToken::new())
+            .await
+            .expect_err("hung child must be stalled");
+        match err {
+            RemuxRunError::Stalled { stderr } => assert!(
+                stderr.contains("remux-boom"),
+                "stalled error must carry bounded stderr, got: {stderr:?}"
+            ),
+            other => panic!("expected Stalled, got {other:?}"),
+        }
     }
 }

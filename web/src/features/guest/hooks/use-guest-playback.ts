@@ -78,7 +78,7 @@ export function useGuestPlayback({
   const levelsRef = useRef<Level[]>([]);
   const manualLevelRef = useRef<string | null>(null);
   const recoveriesRef = useRef(0);
-  const remintAttemptsRef = useRef(0);
+  const consecutiveRemintAttemptsRef = useRef(0);
   const autoPlayRef = useRef(true);
   const sessionStartRef = useRef(0);
   const modeRef = useRef<PlaybackMode>(null);
@@ -251,7 +251,8 @@ export function useGuestPlayback({
         });
 
         hlsInstance.on(Hls.Events.FRAG_BUFFERED, () => {
-          remintAttemptsRef.current = 0;
+          // Progress resets the consecutive-404 budget.
+          consecutiveRemintAttemptsRef.current = 0;
         });
         hlsInstance.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return;
@@ -265,9 +266,9 @@ export function useGuestPlayback({
           if (
             isEvictedFragmentError(data) &&
             typeof fragStart === "number" &&
-            remintAttemptsRef.current < MAX_FRAGMENT_REMINT_ATTEMPTS
+            consecutiveRemintAttemptsRef.current < MAX_FRAGMENT_REMINT_ATTEMPTS
           ) {
-            remintAttemptsRef.current += 1;
+            consecutiveRemintAttemptsRef.current += 1;
             const target = hlsRemintTarget(sessionStartRef.current, fragStart);
             autoPlayRef.current = !video.paused;
             dispatch({ type: "position", position: target });

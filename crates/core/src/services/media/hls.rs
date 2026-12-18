@@ -18,6 +18,7 @@ use mariner_media::hardware::LadderEncoder;
 use mariner_media::hls::session_has_playable_content;
 use mariner_media::hls::{self, HlsError, RenditionTier};
 use mariner_media::probe;
+use mariner_media::process::{STDERR_SETTLE_TIMEOUT, StallTracker};
 use mariner_media::transcode::{audio_encoder_for, video_encoder_for};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -282,7 +283,7 @@ const DEFAULT_MAX_CONCURRENT_HLS: usize = 1;
 /// hardware stage is caught. Returns as soon as the master lands (ffmpeg writes it
 /// after the first segment), so a healthy session costs ~one segment; a silent one
 /// waits the full window, then the client polls the manifest.
-const STARTUP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const DEFAULT_STARTUP_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Idle timeout before the transcode is killed and the session dir removed. The player
 /// sends a 30s keepalive while open, so this only fires for abandoned players; without
@@ -357,8 +358,9 @@ const BUDGET_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_sec
 /// mistaken for a wedged producer.
 const DEFAULT_PRODUCER_STALL_TIMEOUT_SECONDS: u64 = 300;
 
-/// Bounded wait for the single transcode slot before failing with `Busy`.
-const SESSION_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+/// Default bounded wait for a streaming slot before failing with `Busy`;
+/// config `streaming.acquire_timeout_seconds` overrides it at wiring time.
+const DEFAULT_SESSION_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Grant re-check window: the only DB touch on the serving path runs at most once per
 /// window, not once per segment/playlist request.
@@ -496,6 +498,31 @@ fn map_subtitle_burn_error(e: crate::services::SubtitleServiceError) -> HlsServi
     }
 }
 
+/// Optional HLS lifecycle supervisor limits from `[hls]` and `[streaming]`.
+/// Named fields keep the two byte budgets from being transposed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HlsSupervisorLimits {
+    pub lookahead_limit_seconds: u64,
+    pub max_session_bytes: u64,
+    pub max_cache_bytes: u64,
+    pub seek_back_grace_seconds: u64,
+    pub producer_stall_timeout_seconds: u64,
+}
+
+/// Map the optional probe row to its audio meaning: a missing row is unknown,
+/// while a row with no audio codec is a completed probe that found no audio.
+fn audio_probe_for(
+    tech_info: Option<&technical_info::MediaTechnicalInfo>,
+) -> hls::HlsAudioProbe<'_> {
+    match tech_info {
+        None => hls::HlsAudioProbe::Unknown,
+        Some(info) => match info.audio_codec.as_deref() {
+            Some(codec) => hls::HlsAudioProbe::Codec(codec),
+            None => hls::HlsAudioProbe::NoAudio,
+        },
+    }
+}
+
 /// Per-session start options (a parameter object instead of a growing argument list).
 #[derive(Debug, Clone, Default)]
 pub struct HlsSessionOptions {
@@ -557,8 +584,12 @@ pub struct HlsService {
     max_cache_bytes: u64,
     /// Config `hls.seek_back_grace_seconds`; `0` = no extra retention floor.
     seek_back_grace: Duration,
-    /// Config `hls.producer_stall_timeout_seconds`.
+    /// Config `streaming.producer_stall_timeout_seconds`.
     producer_stall_timeout: Duration,
+    /// Config `streaming.acquire_timeout_seconds` (initial slot acquisition).
+    session_slot_wait: Duration,
+    /// Config `streaming.startup_timeout_seconds`.
+    startup_wait: Duration,
     last_reader_grace: Duration,
     source_check_interval: Duration,
     segment_stall_timeout: Duration,
@@ -633,6 +664,8 @@ impl HlsService {
             max_cache_bytes: 0,
             seek_back_grace: Duration::ZERO,
             producer_stall_timeout: Duration::from_secs(DEFAULT_PRODUCER_STALL_TIMEOUT_SECONDS),
+            session_slot_wait: DEFAULT_SESSION_SLOT_WAIT,
+            startup_wait: DEFAULT_STARTUP_WAIT,
             last_reader_grace: Duration::from_secs(DEFAULT_LAST_READER_GRACE_SECONDS),
             source_check_interval: SOURCE_CHECK_INTERVAL,
             segment_stall_timeout: DEFAULT_SEGMENT_STALL_TIMEOUT,
@@ -683,24 +716,34 @@ impl HlsService {
         self
     }
 
-    /// Configure the optional lifecycle supervisor knobs from `[hls]`. Zero
-    /// values keep their feature disabled (lookahead, byte budgets, extra
-    /// seek-back floor); the stall timeout always has a positive value.
-    pub fn with_supervisor_limits(
+    /// Configure the optional lifecycle supervisor knobs from `[hls]` and
+    /// `[streaming]`. Zero values keep their feature disabled (lookahead, byte
+    /// budgets, extra seek-back floor); the stall timeout always has a positive
+    /// value.
+    pub fn with_supervisor_limits(mut self, limits: HlsSupervisorLimits) -> Self {
+        self.lookahead_limit = (limits.lookahead_limit_seconds > 0)
+            .then(|| Duration::from_secs(limits.lookahead_limit_seconds));
+        self.max_session_bytes = limits.max_session_bytes;
+        self.max_cache_bytes = limits.max_cache_bytes;
+        self.seek_back_grace = Duration::from_secs(limits.seek_back_grace_seconds);
+        if limits.producer_stall_timeout_seconds > 0 {
+            self.producer_stall_timeout =
+                Duration::from_secs(limits.producer_stall_timeout_seconds);
+        }
+        self
+    }
+
+    /// Configure the shared `[streaming]` lifecycle deadlines.
+    pub fn with_streaming_timeouts(
         mut self,
-        lookahead_limit_seconds: u64,
-        max_session_bytes: u64,
-        max_cache_bytes: u64,
-        seek_back_grace_seconds: u64,
-        producer_stall_timeout_seconds: u64,
+        acquire_timeout: Duration,
+        startup_timeout: Duration,
     ) -> Self {
-        self.lookahead_limit =
-            (lookahead_limit_seconds > 0).then(|| Duration::from_secs(lookahead_limit_seconds));
-        self.max_session_bytes = max_session_bytes;
-        self.max_cache_bytes = max_cache_bytes;
-        self.seek_back_grace = Duration::from_secs(seek_back_grace_seconds);
-        if producer_stall_timeout_seconds > 0 {
-            self.producer_stall_timeout = Duration::from_secs(producer_stall_timeout_seconds);
+        if !acquire_timeout.is_zero() {
+            self.session_slot_wait = acquire_timeout;
+        }
+        if !startup_timeout.is_zero() {
+            self.startup_wait = startup_timeout;
         }
         self
     }
@@ -803,7 +846,7 @@ impl HlsService {
         permit_key: &str,
     ) -> Result<OwnedSemaphorePermit, HlsServiceError> {
         let semaphore = self.per_user_semaphore(permit_key);
-        tokio::time::timeout(SESSION_SLOT_WAIT, semaphore.acquire_owned())
+        tokio::time::timeout(self.session_slot_wait, semaphore.acquire_owned())
             .await
             .map_err(|_| HlsServiceError::Busy)?
             .map_err(|_| HlsError::SpawnError("HLS per-user semaphore closed".into()).into())
@@ -924,7 +967,7 @@ impl HlsService {
         let audio_enc = audio_encoder_for("aac")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("aac".into()))?;
         let audio_mode = hls::audio_mode_for(
-            tech_info.as_ref().and_then(|t| t.audio_codec.as_deref()),
+            audio_probe_for(tech_info.as_ref()),
             &self.audio_passthrough_codecs,
             audio_enc,
         );
@@ -1003,20 +1046,22 @@ impl HlsService {
             .unwrap_or_else(|| owner.owner_key());
         let user_permit = self.acquire_per_user(&permit_key).await?;
 
-        let permit =
-            match tokio::time::timeout(SESSION_SLOT_WAIT, self.semaphore.clone().acquire_owned())
-                .await
-            {
-                Ok(Ok(permit)) => permit,
-                Ok(Err(_)) => {
-                    drop(user_permit);
-                    return Err(HlsError::SpawnError("HLS semaphore closed".into()).into());
-                }
-                Err(_) => {
-                    drop(user_permit);
-                    return Err(HlsServiceError::Busy);
-                }
-            };
+        let permit = match tokio::time::timeout(
+            self.session_slot_wait,
+            self.semaphore.clone().acquire_owned(),
+        )
+        .await
+        {
+            Ok(Ok(permit)) => permit,
+            Ok(Err(_)) => {
+                drop(user_permit);
+                return Err(HlsError::SpawnError("HLS semaphore closed".into()).into());
+            }
+            Err(_) => {
+                drop(user_permit);
+                return Err(HlsServiceError::Busy);
+            }
+        };
 
         let mut session_dir = hls::create_session_dir(&self.cache_dir).await?;
         let mut session_id = session_dir
@@ -1050,10 +1095,13 @@ impl HlsService {
             // One bounded wait covers both signals: an exit means a startup failure (or a
             // finished tail), a written master means real output. The master returns the
             // wait immediately, so a healthy start is fast.
-            let mut startup =
-                hls::wait_for_startup(&mut handle, &session_dir.join("master.m3u8"), STARTUP_WAIT)
-                    .await
-                    .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?;
+            let mut startup = hls::wait_for_startup(
+                &mut handle,
+                &session_dir.join("master.m3u8"),
+                self.startup_wait,
+            )
+            .await
+            .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?;
 
             for next in hls::session_fallbacks(&active_encoder, codec, sw_video_enc) {
                 if startup != hls::StartupState::Exited {
@@ -1078,9 +1126,7 @@ impl HlsService {
                     }
                     break;
                 }
-                let stderr = handle
-                    .stderr_tail_settled(std::time::Duration::from_secs(2))
-                    .await;
+                let stderr = handle.stderr_tail_settled(STDERR_SETTLE_TIMEOUT).await;
                 tracing::warn!(
                     session_id = %session_id,
                     exit_code = ?exit_code,
@@ -1121,7 +1167,7 @@ impl HlsService {
                 startup = hls::wait_for_startup(
                     &mut handle,
                     &session_dir.join("master.m3u8"),
-                    STARTUP_WAIT,
+                    self.startup_wait,
                 )
                 .await
                 .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?;
@@ -1273,7 +1319,7 @@ impl HlsService {
         let budget_enforcement_enabled = self.max_session_bytes > 0 || self.max_cache_bytes > 0;
         let producer_stall_timeout = self.producer_stall_timeout;
         let stall_check_interval =
-            (producer_stall_timeout / 10).clamp(Duration::from_secs(1), Duration::from_secs(5));
+            StallTracker::<supervisor::OutputSignature>::poll_interval(producer_stall_timeout);
         // The root shutdown token: the task selects on it, stops the producer with a
         // bounded SIGTERM→SIGKILL, and the binary awaits it.
         let shutdown = self.shutdown.clone();
@@ -1308,12 +1354,8 @@ impl HlsService {
             budget_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             // Two-signal stall tracking: both output-file and child CPU progress must
             // stay flat for the full timeout before the producer is reaped.
-            let mut last_output_sig = supervisor::output_signature(&bg_session_dir).await;
-            let mut last_cpu_ticks = match transcode_pid {
-                Some(pid) => supervisor::child_cpu_ticks(pid).await,
-                None => None,
-            };
-            let mut stall_since = std::time::Instant::now();
+            let mut stall_tracker =
+                StallTracker::<supervisor::OutputSignature>::new(producer_stall_timeout);
             // The task outlives the transcode so a COMPLETED session's dir is reaped after
             // `teardown_grace` instead of waiting for the TTL cleanup; the loop exits only
             // via a watchdog abort.
@@ -1335,7 +1377,7 @@ impl HlsService {
                             }
                             Ok(status) => {
                                 let stderr = handle
-                                    .stderr_tail_settled(std::time::Duration::from_secs(2))
+                                    .stderr_tail_settled(STDERR_SETTLE_TIMEOUT)
                                     .await;
                                 tracing::warn!(
                                     session_id = %bg_session_id,
@@ -1495,38 +1537,26 @@ impl HlsService {
                             })
                         };
                         let Some((completed, paused, pid)) = state else {
-                            stall_since = std::time::Instant::now();
+                            stall_tracker.reset();
                             continue;
                         };
                         if completed || paused || pid.is_none() {
-                            stall_since = std::time::Instant::now();
+                            stall_tracker.reset();
                             continue;
                         }
                         let Some(pid) = pid else {
-                            stall_since = std::time::Instant::now();
+                            stall_tracker.reset();
                             continue;
                         };
-                        let Some(cpu) = supervisor::child_cpu_ticks(pid).await else {
+                        let cpu = mariner_media::process::child_cpu_ticks(pid).await;
+                        if cpu.is_none() {
                             // No reliable CPU reading on this platform/process: fail safe
                             // and do not auto-teardown on output-only evidence.
-                            last_cpu_ticks = None;
-                            stall_since = std::time::Instant::now();
+                            stall_tracker.reset();
                             continue;
-                        };
+                        }
                         let signature = supervisor::output_signature(&bg_session_dir).await;
-                        if last_cpu_ticks.is_none() {
-                            last_cpu_ticks = Some(cpu);
-                            last_output_sig = signature;
-                            stall_since = std::time::Instant::now();
-                            continue;
-                        }
-                        if signature != last_output_sig || Some(cpu) != last_cpu_ticks {
-                            last_output_sig = signature;
-                            last_cpu_ticks = Some(cpu);
-                            stall_since = std::time::Instant::now();
-                            continue;
-                        }
-                        if stall_since.elapsed() >= producer_stall_timeout {
+                        if stall_tracker.observe(std::time::Instant::now(), signature, cpu) {
                             break Abort::Stalled;
                         }
                         continue;
@@ -2999,6 +3029,43 @@ async fn maybe_resume_for_lookahead(
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn audio_probe_distinguishes_unknown_from_probed_no_audio() {
+        assert_eq!(audio_probe_for(None), hls::HlsAudioProbe::Unknown);
+
+        let info = crate::MediaTechnicalInfo {
+            id: crate::MediaTechnicalInfoId::new(),
+            media_item_id: crate::ItemId::new(),
+            container: Some("matroska,webm".into()),
+            video_codec: Some("h264".into()),
+            video_profile: None,
+            video_pix_fmt: None,
+            color_transfer: None,
+            color_primaries: None,
+            audio_codec: None,
+            audio_channels: None,
+            audio_sample_rate: None,
+            resolution_width: Some(1920),
+            resolution_height: Some(1080),
+            video_frame_rate: None,
+            duration_seconds: Some(60.0),
+            created_at: 0,
+            updated_at: 0,
+        };
+        assert_eq!(
+            audio_probe_for(Some(&info)),
+            hls::HlsAudioProbe::NoAudio,
+            "a stored probe with no audio codec means the source has no audio stream"
+        );
+
+        let mut with_audio = info;
+        with_audio.audio_codec = Some("ac3".into());
+        assert_eq!(
+            audio_probe_for(Some(&with_audio)),
+            hls::HlsAudioProbe::Codec("ac3")
+        );
+    }
 
     #[test]
     fn clamp_session_start_bounds_near_end_anchors_by_the_real_video_end() {
@@ -4656,7 +4723,12 @@ mod tests {
     async fn session_budget_evicts_only_consumed_segments_before_graced_cutoff() {
         let (_tmp, cache) = test_cache_dir();
         let service =
-            HlsService::new(cache, 3600, 1, 1).with_supervisor_limits(0, 1_000, 0, 60, 300);
+            HlsService::new(cache, 3600, 1, 1).with_supervisor_limits(HlsSupervisorLimits {
+                max_session_bytes: 1_000,
+                seek_back_grace_seconds: 60,
+                producer_stall_timeout_seconds: 300,
+                ..HlsSupervisorLimits::default()
+            });
         let session_id = uuid::Uuid::new_v4().to_string();
         let dir = service.cache_dir().join(&session_id);
         for tier in ["1080p", "720p"] {
@@ -4710,7 +4782,12 @@ mod tests {
     #[tokio::test]
     async fn global_budget_evicts_least_recently_used_completed_directory() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600, 1, 1).with_supervisor_limits(0, 0, 150, 0, 300);
+        let service =
+            HlsService::new(cache, 3600, 1, 1).with_supervisor_limits(HlsSupervisorLimits {
+                max_cache_bytes: 150,
+                producer_stall_timeout_seconds: 300,
+                ..HlsSupervisorLimits::default()
+            });
         let old_id = uuid::Uuid::new_v4().to_string();
         let new_id = uuid::Uuid::new_v4().to_string();
         for (id, old) in [(&old_id, true), (&new_id, false)] {

@@ -66,8 +66,8 @@ pub use genre::{GenreService, GenreWithCount};
 pub use hls::HlsTestSessionSeed;
 pub use hls::{
     HlsService, HlsServiceError, HlsSessionInfo, HlsSessionOptions, HlsSessionOwner,
-    HlsSessionScope, HlsSessionSnapshot, HlsSourceIdentity, PlaybackRequest, SegmentReaderPermit,
-    StartedHlsSession, guest_reader_key,
+    HlsSessionScope, HlsSessionSnapshot, HlsSourceIdentity, HlsSupervisorLimits, PlaybackRequest,
+    SegmentReaderPermit, StartedHlsSession, guest_reader_key,
 };
 pub use home::{HomeFeed, HomeRow, HomeService};
 pub use image::{CachedImage, ImageResolution, ImageService, ImageServiceError};
@@ -153,7 +153,7 @@ pub use system::{
     SystemCounts, SystemService,
 };
 pub use technical_info::TechnicalInfoService;
-pub use transcode::{TranscodeProfile, TranscodeService};
+pub use transcode::{TranscodeByteStream, TranscodeLease, TranscodeProfile, TranscodeService};
 pub use trickplay::{
     JOB_KIND as TRICKPLAY_JOB_KIND, TrickplayGenerateReport, TrickplayPoolStatus, TrickplayService,
     TrickplayServiceError,

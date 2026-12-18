@@ -65,12 +65,15 @@ const MARINER_ENV_VARS: &[&str] = &[
     "MARINER_HLS__MAX_SESSION_BYTES",
     "MARINER_HLS__MAX_CACHE_BYTES",
     "MARINER_HLS__SEEK_BACK_GRACE_SECONDS",
-    "MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS",
     "MARINER_HLS__MAX_CONCURRENT_SESSIONS",
     "MARINER_HLS__MAX_SESSIONS_PER_USER",
     "MARINER_REMUX__CACHE_DIR",
     "MARINER_REMUX__MAX_CONCURRENT",
     "MARINER_REMUX__TTL_SECONDS",
+    "MARINER_STREAMING__ACQUIRE_TIMEOUT_SECONDS",
+    "MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS",
+    "MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS",
+    "MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT",
     "MARINER_TRICKPLAY__CACHE_DIR",
     "MARINER_TRICKPLAY__INTERVAL_SECONDS",
     "MARINER_TRICKPLAY__THUMB_WIDTH",
@@ -310,7 +313,6 @@ fn test_defaults() {
         assert_eq!(config.hls.max_session_bytes, 0);
         assert_eq!(config.hls.max_cache_bytes, 0);
         assert_eq!(config.hls.seek_back_grace_seconds, 0);
-        assert_eq!(config.hls.producer_stall_timeout_seconds, 300);
         assert_eq!(
             config.remux.cache_dir,
             PathBuf::from("./data/remux"),
@@ -324,6 +326,10 @@ fn test_defaults() {
             config.remux.ttl_seconds, 604_800,
             "default remux.ttl_seconds should be 604800 (7 days)"
         );
+        assert_eq!(config.streaming.acquire_timeout_seconds, 15);
+        assert_eq!(config.streaming.startup_timeout_seconds, 10);
+        assert_eq!(config.streaming.producer_stall_timeout_seconds, 300);
+        assert_eq!(config.streaming.direct_transcode_max_concurrent, 2);
 
         assert!(
             config.hardware.encoding.enabled,
@@ -861,14 +867,56 @@ fn test_hls_env_vars() {
         let err = Config::load(None).expect_err("sub-60 seek-back grace is invalid");
         assert!(format!("{err}").contains("MARINER_HLS__SEEK_BACK_GRACE_SECONDS"));
     });
-    with_env_var("MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS", "300", || {
+    with_env_var("MARINER_STREAMING__ACQUIRE_TIMEOUT_SECONDS", "5", || {
         let config = Config::load(None).expect("load should succeed");
-        assert_eq!(config.hls.producer_stall_timeout_seconds, 300);
+        assert_eq!(config.streaming.acquire_timeout_seconds, 5);
     });
-    with_env_var("MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS", "10", || {
-        let err = Config::load(None).expect_err("sub-30 stall timeout is invalid");
-        assert!(format!("{err}").contains("MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS"));
+    with_env_var("MARINER_STREAMING__ACQUIRE_TIMEOUT_SECONDS", "0", || {
+        let err = Config::load(None).expect_err("zero acquire timeout is invalid");
+        assert!(format!("{err}").contains("MARINER_STREAMING__ACQUIRE_TIMEOUT_SECONDS"));
     });
+    with_env_var("MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS", "20", || {
+        let config = Config::load(None).expect("load should succeed");
+        assert_eq!(config.streaming.startup_timeout_seconds, 20);
+    });
+    with_env_var("MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS", "61", || {
+        let err = Config::load(None).expect_err("over-60 startup timeout is invalid");
+        assert!(format!("{err}").contains("MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS"));
+    });
+    with_env_var(
+        "MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS",
+        "600",
+        || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(config.streaming.producer_stall_timeout_seconds, 600);
+        },
+    );
+    with_env_var(
+        "MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS",
+        "10",
+        || {
+            let err = Config::load(None).expect_err("sub-30 stall timeout is invalid");
+            assert!(format!("{err}").contains("MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS"));
+        },
+    );
+    with_env_var(
+        "MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT",
+        "4",
+        || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(config.streaming.direct_transcode_max_concurrent, 4);
+        },
+    );
+    with_env_var(
+        "MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT",
+        "0",
+        || {
+            let err = Config::load(None).expect_err("zero concurrent transcodes is invalid");
+            assert!(
+                format!("{err}").contains("MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT")
+            );
+        },
+    );
 }
 
 #[test]
@@ -1220,12 +1268,17 @@ lookahead_limit_seconds = 90
 max_session_bytes = 500000000
 max_cache_bytes = 2000000000
 seek_back_grace_seconds = 120
-producer_stall_timeout_seconds = 420
 
 [remux]
 cache_dir = "./data/remux"
 max_concurrent = 3
 ttl_seconds = 1209600
+
+[streaming]
+acquire_timeout_seconds = 25
+startup_timeout_seconds = 20
+producer_stall_timeout_seconds = 420
+direct_transcode_max_concurrent = 4
 
 [trickplay]
 cache_dir = "./data/trickplay"
@@ -1539,7 +1592,6 @@ field_enrichers = [{ name = "wikipedia" }]
         assert_eq!(config.hls.max_session_bytes, 500_000_000);
         assert_eq!(config.hls.max_cache_bytes, 2_000_000_000);
         assert_eq!(config.hls.seek_back_grace_seconds, 120);
-        assert_eq!(config.hls.producer_stall_timeout_seconds, 420);
 
         assert_eq!(
             config.remux.cache_dir,
@@ -1554,6 +1606,10 @@ field_enrichers = [{ name = "wikipedia" }]
             config.remux.ttl_seconds, 1_209_600,
             "remux.ttl_seconds should come from the [remux] section"
         );
+        assert_eq!(config.streaming.acquire_timeout_seconds, 25);
+        assert_eq!(config.streaming.startup_timeout_seconds, 20);
+        assert_eq!(config.streaming.producer_stall_timeout_seconds, 420);
+        assert_eq!(config.streaming.direct_transcode_max_concurrent, 4);
 
         assert_eq!(
             config.trickplay.cache_dir,
@@ -1975,6 +2031,10 @@ fn every_editable_setting_round_trips_get_and_set() {
             ("hls.segment_ttl_seconds", serde_json::json!(7200)),
             ("hls.pause_grace_seconds", serde_json::json!(40)),
             ("hls.teardown_grace_seconds", serde_json::json!(240)),
+            ("hls.lookahead_limit_seconds", serde_json::json!(120)),
+            ("hls.max_session_bytes", serde_json::json!(1_048_576u64)),
+            ("hls.max_cache_bytes", serde_json::json!(2_097_152u64)),
+            ("hls.seek_back_grace_seconds", serde_json::json!(90)),
             ("hls.full_gpu_ladder", serde_json::json!(false)),
             ("hls.max_concurrent_sessions", serde_json::json!(3)),
             ("hls.max_sessions_per_user", serde_json::json!(2)),
@@ -1985,6 +2045,16 @@ fn every_editable_setting_round_trips_get_and_set() {
             ("hls.output_video_codec", serde_json::json!("hevc")),
             ("remux.max_concurrent", serde_json::json!(4)),
             ("remux.ttl_seconds", serde_json::json!(86400)),
+            ("streaming.acquire_timeout_seconds", serde_json::json!(20)),
+            ("streaming.startup_timeout_seconds", serde_json::json!(15)),
+            (
+                "streaming.producer_stall_timeout_seconds",
+                serde_json::json!(600),
+            ),
+            (
+                "streaming.direct_transcode_max_concurrent",
+                serde_json::json!(3),
+            ),
             ("oidc.auto_provision", serde_json::json!(false)),
             ("enrichment.metadata_language", serde_json::json!("de-DE")),
             ("enrichment.probe_enabled", serde_json::json!(false)),
@@ -2062,6 +2132,8 @@ fn registry_validates_ranges_and_types() {
         ("hls.segment_ttl_seconds", serde_json::json!(10)),
         ("hls.pause_grace_seconds", serde_json::json!(0)),
         ("hls.teardown_grace_seconds", serde_json::json!(10)),
+        ("hls.lookahead_limit_seconds", serde_json::json!(30)),
+        ("hls.seek_back_grace_seconds", serde_json::json!(30)),
         ("hls.max_concurrent_sessions", serde_json::json!(0)),
         ("hls.max_sessions_per_user", serde_json::json!(0)),
         ("hls.audio_passthrough_codecs", serde_json::json!("ac3")),
@@ -2073,6 +2145,16 @@ fn registry_validates_ranges_and_types() {
         ("hls.output_video_codec", serde_json::json!("")),
         ("remux.max_concurrent", serde_json::json!(0)),
         ("remux.ttl_seconds", serde_json::json!(30)),
+        ("streaming.acquire_timeout_seconds", serde_json::json!(0)),
+        ("streaming.startup_timeout_seconds", serde_json::json!(61)),
+        (
+            "streaming.producer_stall_timeout_seconds",
+            serde_json::json!(10),
+        ),
+        (
+            "streaming.direct_transcode_max_concurrent",
+            serde_json::json!(0),
+        ),
         ("enrichment.max_concurrent", serde_json::json!(0)),
         ("enrichment.per_item_timeout_seconds", serde_json::json!(2)),
         ("enrichment.probe_max_concurrent", serde_json::json!(0)),

@@ -60,30 +60,6 @@ async fn collect_signature(dir: &Path, signature: &mut OutputSignature) {
     }
 }
 
-/// Child CPU time (utime + stime in clock ticks) from Linux `/proc`. `None`
-/// means the platform or process cannot supply a reliable reading; the stall
-/// watchdog then fails safe instead of using output-only evidence.
-pub(crate) async fn child_cpu_ticks(pid: u32) -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    {
-        let stat = tokio::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .await
-            .ok()?;
-        let (_, after_comm) = stat.rsplit_once(')')?;
-        let fields: Vec<&str> = after_comm.split_whitespace().collect();
-        // after_comm starts at field 3 (state); utime is field 14 (index 11),
-        // stime is field 15 (index 12).
-        let utime = fields.get(11)?.parse::<u64>().ok()?;
-        let stime = fields.get(12)?.parse::<u64>().ok()?;
-        Some(utime.saturating_add(stime))
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = pid;
-        None
-    }
-}
-
 /// Total regular-file bytes under `dir` (without following symlinks).
 pub(crate) async fn dir_bytes(dir: &Path) -> u64 {
     let mut total = 0_u64;
@@ -391,17 +367,5 @@ mod tests {
         assert!(dir.join("720p").join("segment_000.ts").exists());
         assert!(!dir.join("720p").join("segment_001.ts").exists());
         assert!(removed > 0);
-    }
-
-    #[tokio::test]
-    async fn child_cpu_ticks_reads_self_on_linux() {
-        #[cfg(target_os = "linux")]
-        {
-            let ticks = child_cpu_ticks(std::process::id()).await;
-            assert!(
-                ticks.is_some(),
-                "Linux /proc must expose the process CPU ticks"
-            );
-        }
     }
 }

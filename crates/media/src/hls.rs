@@ -4,11 +4,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 use tracing;
+
+use crate::process::StderrHandle;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenditionTier {
@@ -85,21 +86,11 @@ pub fn resolve_tiers(source_width: u32, source_height: u32) -> Vec<RenditionTier
 pub struct HlsTranscodeHandle {
     child: tokio::process::Child,
     session_dir: PathBuf,
-    /// Retained stderr tail, written by the drain task spawned in `start_hls_transcode`.
-    stderr: Arc<tokio::sync::Mutex<StderrCapture>>,
+    /// Retained stderr tail, drained continuously by the shared media helper.
+    stderr: StderrHandle,
     /// True once `wait`/`try_wait` reaped the child, so `drop` must not `start_kill`
     /// it and log a spurious warning.
     reaped: bool,
-}
-
-/// Bounded stderr retention: enough to show the failure, small enough for a long transcode.
-const STDERR_TAIL_CAP: usize = 8 * 1024;
-
-/// `done` flips at pipe EOF, so callers can wait for the final failure text.
-#[derive(Default)]
-struct StderrCapture {
-    tail: String,
-    done: bool,
 }
 
 impl std::fmt::Debug for HlsTranscodeHandle {
@@ -151,23 +142,14 @@ impl HlsTranscodeHandle {
     }
 
     pub async fn stderr_tail(&self) -> String {
-        self.stderr.lock().await.tail.clone()
+        self.stderr.tail().await
     }
 
     /// The stderr tail once the drain reaches EOF, bounded by `timeout` — a
     /// just-exited process flushes immediately, but the task may not have been
     /// scheduled yet.
     pub async fn stderr_tail_settled(&self, timeout: Duration) -> String {
-        let deadline = tokio::time::Instant::now() + timeout;
-        loop {
-            {
-                let capture = self.stderr.lock().await;
-                if capture.done || tokio::time::Instant::now() >= deadline {
-                    return capture.tail.clone();
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+        self.stderr.tail_settled(timeout).await
     }
 }
 
@@ -236,23 +218,38 @@ pub enum HlsAudioMode {
     NoAudio,
 }
 
-/// Passthrough when the source codec is whitelisted (ac3/eac3), no audio when the
-/// probe found none, else AAC — codecs the TS muxer cannot carry stay AAC.
+/// What the probe told us about the source audio stream. Keeping the
+/// "no probe reading" case distinct from "probed and found no audio" prevents an
+/// unprobed audio-bearing file from silently losing its audio track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HlsAudioProbe<'a> {
+    /// No probe row is available; assume audio may exist and re-encode safely.
+    Unknown,
+    /// The probe completed and found no audio stream.
+    NoAudio,
+    /// The probe found an audio stream with this codec.
+    Codec(&'a str),
+}
+
+/// Passthrough when the source codec is whitelisted (ac3/eac3), no audio when a
+/// completed probe found none, else AAC — codecs the TS muxer cannot carry stay
+/// AAC. An unknown probe reading falls back to AAC re-encoding.
 pub fn audio_mode_for(
-    source_audio_codec: Option<&str>,
+    source: HlsAudioProbe<'_>,
     passthrough_codecs: &[impl AsRef<str>],
     default_encoder: &'static str,
 ) -> HlsAudioMode {
-    match source_audio_codec {
-        None => HlsAudioMode::NoAudio,
-        Some(codec)
+    match source {
+        HlsAudioProbe::Unknown => HlsAudioMode::Reencode(default_encoder),
+        HlsAudioProbe::NoAudio => HlsAudioMode::NoAudio,
+        HlsAudioProbe::Codec(codec)
             if passthrough_codecs
                 .iter()
                 .any(|c| c.as_ref().eq_ignore_ascii_case(codec)) =>
         {
             HlsAudioMode::Passthrough
         }
-        Some(_) => HlsAudioMode::Reencode(default_encoder),
+        HlsAudioProbe::Codec(_) => HlsAudioMode::Reencode(default_encoder),
     }
 }
 
@@ -385,36 +382,15 @@ pub async fn start_hls_transcode(
         _ => HlsError::SpawnError(e.to_string()),
     })?;
 
-    // Drain stderr into a bounded tail. The pipe must be read continuously
-    // (a full pipe would block ffmpeg mid-transcode) and the tail gives the
-    // failure diagnostics a real error message to log instead of silence.
-    let stderr = Arc::new(tokio::sync::Mutex::new(StderrCapture::default()));
-    if let Some(stderr_pipe) = child.stderr.take() {
-        let capture = stderr.clone();
-        tokio::spawn(async move {
-            use tokio::io::AsyncReadExt;
-            let mut reader = stderr_pipe;
-            let mut buf = [0u8; 4096];
-            let mut bytes: Vec<u8> = Vec::new();
-            loop {
-                match reader.read(&mut buf).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        bytes.extend_from_slice(&buf[..n]);
-                        // Trim the tail amortized once per cap of growth instead of
-                        // memmoving on every 4 KiB read; `-loglevel error` writes almost
-                        // nothing anyway.
-                        if bytes.len() > STDERR_TAIL_CAP * 2 {
-                            bytes.drain(..bytes.len() - STDERR_TAIL_CAP);
-                        }
-                    }
-                }
-            }
-            let mut capture = capture.lock().await;
-            capture.tail = String::from_utf8_lossy(&bytes).into_owned();
-            capture.done = true;
-        });
-    }
+    // Drain stderr into the shared bounded tail. The pipe must be read
+    // continuously (a full pipe would block ffmpeg mid-transcode) and the tail
+    // gives the failure diagnostics a real error message to log instead of
+    // silence.
+    let stderr = child
+        .stderr
+        .take()
+        .map(StderrHandle::spawn)
+        .unwrap_or_default();
 
     Ok(HlsTranscodeHandle {
         child,
@@ -1859,37 +1835,42 @@ mod tests {
         let whitelist = vec!["ac3".to_owned(), "eac3".to_owned()];
 
         assert_eq!(
-            audio_mode_for(Some("ac3"), &whitelist, "aac"),
+            audio_mode_for(HlsAudioProbe::Codec("ac3"), &whitelist, "aac"),
             HlsAudioMode::Passthrough,
             "ac3 is whitelisted"
         );
         assert_eq!(
-            audio_mode_for(Some("EAC3"), &whitelist, "aac"),
+            audio_mode_for(HlsAudioProbe::Codec("EAC3"), &whitelist, "aac"),
             HlsAudioMode::Passthrough,
             "the whitelist match is case-insensitive"
         );
         assert_eq!(
-            audio_mode_for(Some("dts"), &whitelist, "aac"),
+            audio_mode_for(HlsAudioProbe::Codec("dts"), &whitelist, "aac"),
             HlsAudioMode::Reencode("aac"),
             "dts stays AAC (no browser MSE support)"
         );
         assert_eq!(
-            audio_mode_for(Some("truehd"), &whitelist, "aac"),
+            audio_mode_for(HlsAudioProbe::Codec("truehd"), &whitelist, "aac"),
             HlsAudioMode::Reencode("aac"),
             "truehd stays AAC (can't mux to TS)"
         );
         assert_eq!(
-            audio_mode_for(Some("aac"), &whitelist, "aac"),
+            audio_mode_for(HlsAudioProbe::Codec("aac"), &whitelist, "aac"),
             HlsAudioMode::Reencode("aac"),
             "an already-AAC source needs no passthrough"
         );
         assert_eq!(
-            audio_mode_for(None, &whitelist, "aac"),
+            audio_mode_for(HlsAudioProbe::NoAudio, &whitelist, "aac"),
             HlsAudioMode::NoAudio,
             "a probed source without audio uses video-only variants"
         );
         assert_eq!(
-            audio_mode_for(Some("ac3"), &Vec::<String>::new(), "aac"),
+            audio_mode_for(HlsAudioProbe::Unknown, &whitelist, "aac"),
+            HlsAudioMode::Reencode("aac"),
+            "an unprobed source falls back to AAC instead of dropping audio"
+        );
+        assert_eq!(
+            audio_mode_for(HlsAudioProbe::Codec("ac3"), &Vec::<String>::new(), "aac"),
             HlsAudioMode::Reencode("aac"),
             "an empty whitelist disables passthrough"
         );
@@ -2564,7 +2545,9 @@ mod tests {
         );
 
         // The captured stderr is what makes a broken hardware encoder debuggable.
-        let stderr = handle.stderr_tail_settled(Duration::from_secs(2)).await;
+        let stderr = handle
+            .stderr_tail_settled(crate::process::STDERR_SETTLE_TIMEOUT)
+            .await;
         assert!(
             stderr.to_lowercase().contains("no-such-encoder"),
             "stderr tail should name the failing encoder, got: {stderr}"
@@ -2588,7 +2571,7 @@ mod tests {
         let mut handle = HlsTranscodeHandle {
             child,
             session_dir: tmp.path().to_path_buf(),
-            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            stderr: StderrHandle::default(),
             reaped: false,
         };
         // Give the shell time to install its SIGTERM trap before the stop.
@@ -2623,7 +2606,7 @@ mod tests {
         let mut handle = HlsTranscodeHandle {
             child,
             session_dir: tmp.path().to_path_buf(),
-            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            stderr: StderrHandle::default(),
             reaped: false,
         };
 
@@ -2660,7 +2643,7 @@ mod tests {
         let mut handle = HlsTranscodeHandle {
             child,
             session_dir: tmp.path().to_path_buf(),
-            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            stderr: StderrHandle::default(),
             reaped: false,
         };
 
@@ -2718,7 +2701,7 @@ mod tests {
         let mut handle = HlsTranscodeHandle {
             child,
             session_dir: std::path::PathBuf::from("/tmp"),
-            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            stderr: StderrHandle::default(),
             reaped: false,
         };
 

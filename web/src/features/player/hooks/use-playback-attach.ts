@@ -75,7 +75,7 @@ export function usePlaybackAttach({
   remuxFinalizeTick,
   remuxFinalizedRef,
 }: PlaybackAttachParams) {
-  const remintAttemptsRef = useRef(0);
+  const consecutiveRemintAttemptsRef = useRef(0);
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !activeItemId || mode === null || startSeconds === null) return;
@@ -172,7 +172,8 @@ export function usePlaybackAttach({
           }
         });
         hlsInstance.on(Hls.Events.FRAG_BUFFERED, () => {
-          remintAttemptsRef.current = 0;
+          // Progress resets the consecutive-404 budget.
+          consecutiveRemintAttemptsRef.current = 0;
         });
         // The selector reflects the USER's choice (Auto until they pick one);
         // LEVEL_SWITCHED stays unwired so ABR's transient picks don't fight the
@@ -183,9 +184,9 @@ export function usePlaybackAttach({
           if (
             isEvictedFragmentError(data) &&
             typeof fragStart === "number" &&
-            remintAttemptsRef.current < MAX_FRAGMENT_REMINT_ATTEMPTS
+            consecutiveRemintAttemptsRef.current < MAX_FRAGMENT_REMINT_ATTEMPTS
           ) {
-            remintAttemptsRef.current += 1;
+            consecutiveRemintAttemptsRef.current += 1;
             const target = hlsRemintTarget(windowStartSeconds, fragStart);
             autoPlayRef.current = !video.paused;
             dispatch({ type: "position", position: target });

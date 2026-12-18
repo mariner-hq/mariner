@@ -65,6 +65,10 @@ const MARKERS_CARD_KEYS = [
   "markers.max_concurrent",
 ];
 const STREAMING_CARD_KEYS = [
+  "streaming.acquire_timeout_seconds",
+  "streaming.startup_timeout_seconds",
+  "streaming.producer_stall_timeout_seconds",
+  "streaming.direct_transcode_max_concurrent",
   "hls.segment_ttl_seconds",
   "hls.max_concurrent_sessions",
   "hls.max_sessions_per_user",
@@ -74,7 +78,6 @@ const STREAMING_CARD_KEYS = [
   "hls.max_session_bytes",
   "hls.max_cache_bytes",
   "hls.seek_back_grace_seconds",
-  "hls.producer_stall_timeout_seconds",
   "hls.full_gpu_ladder",
   "hls.audio_passthrough_codecs",
   "hls.output_video_codec",
