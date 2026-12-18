@@ -721,9 +721,20 @@ impl ScannerService {
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_marked_missing = marked_missing_not_relinked;
 
-        mariner_db::models::media_item::relink_items_batch(wa, &relink_updates)
+        let relinked = mariner_db::models::media_item::relink_items_batch(wa, &relink_updates)
             .await
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+        if relinked != relink_updates.len() as u64 {
+            let skipped = relink_updates.len() as u64 - relinked;
+            report.issues.push(ScanIssue {
+                path: String::new(),
+                message: format!(
+                    "relink updated {relinked} of {} rows; {skipped} skipped by the missing-row guard",
+                    relink_updates.len()
+                ),
+            });
+            report.files_relinked = relinked as usize;
+        }
 
         mariner_db::models::media_item::update_size_mtime_batch(wa, &to_update)
             .await
@@ -1796,6 +1807,23 @@ mod tests {
             .expect("items");
         assert_eq!(items.len(), 1);
         let old_id = items[0].id.clone();
+
+        // Avoid CI filesystems reusing the freed inode for the replacement file:
+        // this test is about the freed-slot replacement policy, not inode identity.
+        db.handle
+            .update(
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::MediaItems,
+                vec!["device_id", "inode"],
+                vec![
+                    mariner_db::write_actor::SqlValue::integer(i64::MIN),
+                    mariner_db::write_actor::SqlValue::integer(i64::MIN),
+                ],
+                vec!["id"],
+                vec![mariner_db::write_actor::SqlValue::text(old_id.as_str())],
+            )
+            .await
+            .expect("neutralize old inode");
 
         fs::remove_file(&old_path).expect("remove old");
         let new_path = season.join("Show.S01E01.1080p.mkv");

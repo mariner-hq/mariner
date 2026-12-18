@@ -103,11 +103,26 @@ pub struct ProbeFailure {
     pub reason: String,
 }
 
+/// Account for one finished or cancelled job and finalize once none remain.
+async fn finish_probe_job(
+    counters: &Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
+    lid: &LibraryId,
+    write_actor: &WriteActorHandle,
+) {
+    let c = probe_counters_for(counters, lid);
+    let _ = c
+        .pending_jobs
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+            Some(v.saturating_sub(1))
+        });
+    probe_maybe_finalize(counters, lid, write_actor).await;
+}
+
 /// Completion write for a probe run — the probe analog of enrichment's
 /// `maybe_finalize`. Called after every task and from the panic handler so a run
 /// never sticks at 'running'. Single-winner via `compare_exchange` on
 /// `run_active`, and the `probe_status='running'` guard keeps the write
-/// idempotent; `total_processed >= enqueued_total` is the only gate.
+/// idempotent; `pending_jobs == 0` is the gate.
 async fn probe_maybe_finalize(
     counters: &Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
     lid: &LibraryId,
@@ -424,9 +439,6 @@ impl ProbeService {
 
     /// Execute one queued `probe` job for one item.
     pub async fn run_job(&self, ctx: JobContext) -> Result<JobOutcome, JobError> {
-        if ctx.is_cancelled() {
-            return Ok(JobOutcome::default());
-        }
         let subject = ctx
             .subject
             .as_deref()
@@ -448,6 +460,12 @@ impl ProbeService {
                 summary: Some("skipped — superseded by a newer scan".to_owned()),
             });
         }
+        if ctx.is_cancelled() {
+            finish_probe_job(&self.counters, &lid, &self.write_actor).await;
+            return Ok(JobOutcome {
+                summary: Some("probe cancelled".to_owned()),
+            });
+        }
 
         let cancel = ctx.cancel.cancellation_token();
         let outcome = probe_one(
@@ -467,6 +485,7 @@ impl ProbeService {
         .await;
         // A cancelled probe is not a failure: a later pass retries the item.
         if matches!(&outcome, ProbeOutcome::Cancelled) {
+            finish_probe_job(&self.counters, &lid, &self.write_actor).await;
             return Ok(JobOutcome {
                 summary: Some("probe cancelled".to_owned()),
             });
@@ -508,12 +527,7 @@ impl ProbeService {
             })
             .await;
         }
-        let _ = c
-            .pending_jobs
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-                Some(v.saturating_sub(1))
-            });
-        probe_maybe_finalize(&self.counters, &lid, &self.write_actor).await;
+        finish_probe_job(&self.counters, &lid, &self.write_actor).await;
 
         match outcome {
             ProbeOutcome::Probed => Ok(JobOutcome {
@@ -1739,6 +1753,97 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         };
         assert_eq!(recovered.interruptions, 1);
+    }
+
+    /// A scan-run probe cancelled while already claimed must still decrement
+    /// `pending_jobs` and finalize the run as `cancelled`.
+    #[tokio::test]
+    async fn cancel_run_during_claimed_probe_finalizes_cancelled() {
+        struct BlockingProbeRunner;
+        #[async_trait::async_trait]
+        impl ProbeRunner for BlockingProbeRunner {
+            async fn probe(&self, _path: &Path) -> Result<ProbedTechnicalInfo, ProbeError> {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Ok(ProbedTechnicalInfo::default())
+            }
+
+            async fn probe_managed(
+                &self,
+                path: &Path,
+                cancel: &tokio_util::sync::CancellationToken,
+                _timeout: Duration,
+            ) -> Result<ProbedTechnicalInfo, ProbeError> {
+                tokio::select! {
+                    _ = cancel.cancelled() => Err(ProbeError::Cancelled),
+                    result = self.probe(path) => result,
+                }
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(BlockingProbeRunner));
+        let (svc, queue) = with_queue(&db, svc).await;
+
+        svc.note_run_started(&lib_id);
+        handle
+            .update(
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
+                vec!["probe_status", "probe_total"],
+                vec![
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(1),
+                ],
+                vec!["id"],
+                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+        assert_eq!(
+            svc.enqueue_scan_probes(vec![ProbeInput {
+                library_id: lib_id.clone(),
+                item_id: item.id.clone(),
+                path: item.path.clone(),
+                mtime: item.mtime,
+                size: item.size,
+            }])
+            .await,
+            1
+        );
+        let id = wait_job_status(&queue, JOB_KIND, crate::JobStatus::Running).await;
+
+        svc.cancel_run(&lib_id).await;
+        queue
+            .cancel(&id, None, true)
+            .await
+            .expect("cancel running job");
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let stored = library::find_by_id(&pool, lib_id.clone())
+                .await
+                .expect("find library");
+            if stored.probe_status == PipelineStatus::Cancelled {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "probe_status never reached cancelled"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let stored = library::find_by_id(&pool, lib_id.clone())
+            .await
+            .expect("find");
+        assert_eq!(stored.probe_done, 0);
+        assert_eq!(stored.probe_total, 1);
+        assert!(!svc.active(&lib_id));
     }
 
     /// Cancelling a tracked scan probe run cancels queued scan jobs, lets the

@@ -1524,6 +1524,8 @@ export const enStrings = {
       gapSpecials: (n: number) => `${n} special gap${n === 1 ? "" : "s"}`,
       gapLocalPaths: "Local files",
       gapProviderSlots: "Provider episode slots",
+      gapShowsTruncated: (shown: number, total: number) => `Showing first ${shown} of ${total} shows.`,
+      gapListTruncated: "List truncated: more entries exist.",
       gapRematch: "Rematch",
       gapRematching: "Rematching…",
       gapRematchFailed: "Couldn't start show rematch",

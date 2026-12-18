@@ -146,6 +146,8 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
         itemsAdded: num(scan?.files_inserted),
       };
     }
+    // A cancel landing during the phase-2 DB apply can emit scan.cancelled
+    // followed by scan.completed for the committed walk; both are terminal.
     case "scan.cancelled":
       return {
         ...state,

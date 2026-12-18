@@ -256,6 +256,7 @@ export function MediaHealthPage() {
           <EpisodeGapsSection
             shows={health.data.episode_gaps.shows}
             count={health.data.episode_gaps.count}
+            truncated={health.data.episode_gaps.truncated}
             busyShowId={rematchShowId}
             error={rematchError}
             notice={rematchNotice}

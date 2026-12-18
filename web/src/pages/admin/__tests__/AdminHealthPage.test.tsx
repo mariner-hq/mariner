@@ -395,6 +395,7 @@ describe("AdminHealthPage", () => {
     expect(await screen.findByText("Gap Show")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.gapLocal(2))).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.gapProvider(1))).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.healthReal.gapListTruncated)).toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole("button", { name: `${strings.admin.healthReal.gapRematch}: Gap Show` }),

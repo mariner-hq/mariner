@@ -88,6 +88,19 @@ describe("scanReducer", () => {
     expect(isBackgroundProcessing(cancelled)).toBe(false);
   });
 
+  it("handles scan.cancelled followed by scan.completed for a committed scan", () => {
+    const cancelled = scanReducer(INITIAL_SCAN_STATE, { event: "scan.cancelled" });
+    const completed = scanReducer(cancelled, {
+      event: "scan.completed",
+      duration_secs: 4,
+      scan: { issues: [], files_inserted: 7 },
+    });
+    expect(completed.phase).toBe("complete");
+    expect(completed.durationSecs).toBe(4);
+    expect(completed.itemsAdded).toBe(7);
+    expect(isBackgroundProcessing(completed)).toBe(false);
+  });
+
   it("keeps the current state for unrelated events", () => {
     const state = scanReducer(INITIAL_SCAN_STATE, { event: "stream.started" });
     expect(state).toEqual(INITIAL_SCAN_STATE);

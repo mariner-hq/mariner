@@ -10,6 +10,7 @@ type GapShow = components["schemas"]["EpisodeGapShowResponse"];
 export function EpisodeGapsSection({
   shows,
   count,
+  truncated,
   busyShowId,
   error,
   notice,
@@ -17,6 +18,7 @@ export function EpisodeGapsSection({
 }: {
   shows: readonly GapShow[];
   count: number;
+  truncated: boolean;
   busyShowId?: string;
   error: string | null;
   notice: string | null;
@@ -32,6 +34,11 @@ export function EpisodeGapsSection({
         <Badge variant="outline">{strings.admin.healthReal.episodeGapsExperimental}</Badge>
       </div>
       <p className="text-sm text-on-surface-variant">{strings.admin.healthReal.episodeGapsBody}</p>
+      {truncated && (
+        <p className="text-xs text-on-surface-variant">
+          {strings.admin.healthReal.gapShowsTruncated(shows.length, count)}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-sm text-error">
           {error}
@@ -114,6 +121,9 @@ export function EpisodeGapsSection({
                             {path}
                           </li>
                         ))}
+                        {show.local_paths_truncated && (
+                          <li className="italic">{strings.admin.healthReal.gapListTruncated}</li>
+                        )}
                       </ul>
                     </div>
                     <div>
@@ -124,6 +134,9 @@ export function EpisodeGapsSection({
                         {show.provider_slots.map((slot) => (
                           <li key={slot}>{slot}</li>
                         ))}
+                        {show.provider_slots_truncated && (
+                          <li className="italic">{strings.admin.healthReal.gapListTruncated}</li>
+                        )}
                       </ul>
                     </div>
                   </div>
