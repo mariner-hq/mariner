@@ -722,7 +722,29 @@ mod tests {
     use mariner_db::models::{Library, LibraryType};
     use std::fs;
     use std::sync::Mutex;
+    use std::sync::atomic::AtomicUsize;
     use tempfile::TempDir;
+
+    struct GatedMountProbe {
+        started: Arc<tokio::sync::Semaphore>,
+        gate: Arc<tokio::sync::Semaphore>,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl crate::services::mount_health::MountProbe for GatedMountProbe {
+        async fn probe(
+            &self,
+            _library_id: &LibraryId,
+        ) -> Result<(), crate::services::mount_health::MountProbeError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.started.add_permits(1);
+            let _permit = self.gate.acquire().await.map_err(|_| {
+                crate::services::mount_health::MountProbeError::Failed("gate closed".to_owned())
+            })?;
+            Ok(())
+        }
+    }
 
     /// Test subscriber that records the names of every event it sees.
     #[derive(Clone)]
@@ -887,30 +909,7 @@ mod tests {
     /// trigger races it; only the claimant may probe and spawn a pipeline.
     #[tokio::test]
     async fn concurrent_start_is_rejected_while_the_claim_is_held() {
-        use crate::services::mount_health::{
-            MountHealth, MountHealthConfig, MountProbe, MountProbeError,
-        };
-        use std::sync::atomic::AtomicUsize;
-
-        struct GatedProbe {
-            started: Arc<tokio::sync::Semaphore>,
-            gate: Arc<tokio::sync::Semaphore>,
-            calls: Arc<AtomicUsize>,
-        }
-
-        #[async_trait]
-        impl MountProbe for GatedProbe {
-            async fn probe(&self, _library_id: &LibraryId) -> Result<(), MountProbeError> {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                self.started.add_permits(1);
-                let _permit = self
-                    .gate
-                    .acquire()
-                    .await
-                    .map_err(|_| MountProbeError::Failed("gate closed".to_owned()))?;
-                Ok(())
-            }
-        }
+        use crate::services::mount_health::{MountHealth, MountHealthConfig};
 
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
@@ -922,7 +921,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let health = MountHealth::with_probe(
             MountHealthConfig::default(),
-            Arc::new(GatedProbe {
+            Arc::new(GatedMountProbe {
                 started: started.clone(),
                 gate: gate.clone(),
                 calls: calls.clone(),
@@ -972,6 +971,61 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         drop(media_dir);
+    }
+
+    #[tokio::test]
+    async fn dropped_start_future_mid_probe_releases_the_start_claim() {
+        use crate::services::mount_health::{MountHealth, MountHealthConfig};
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let (lib, _media_dir) = library_with_file(&pool, handle.clone()).await;
+
+        let started = Arc::new(tokio::sync::Semaphore::new(0));
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let health = MountHealth::with_probe(
+            MountHealthConfig::default(),
+            Arc::new(GatedMountProbe {
+                started: started.clone(),
+                gate: gate.clone(),
+                calls: calls.clone(),
+            }),
+        );
+        let orchestrator = orchestrator(&pool, handle, EventBus::new())
+            .await
+            .with_mount_health(health);
+
+        let start_task = {
+            let orchestrator = orchestrator.clone();
+            let library_id = lib.id.clone();
+            tokio::spawn(async move { orchestrator.start(library_id).await })
+        };
+
+        let permit = tokio::time::timeout(std::time::Duration::from_secs(1), started.acquire())
+            .await
+            .expect("start should reach the mount probe")
+            .expect("probe gate should stay open for waiters");
+        drop(permit);
+        assert!(
+            orchestrator.is_scanning(&lib.id),
+            "the claim is held while the probe is pending"
+        );
+
+        start_task.abort();
+        let err = start_task
+            .await
+            .expect_err("aborting the start task must cancel its future");
+        assert!(err.is_cancelled());
+        assert!(
+            !orchestrator.is_scanning(&lib.id),
+            "dropping the start future must release the claim"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Let the spawned probe task finish after the outer future is gone.
+        gate.add_permits(1);
     }
 
     #[tokio::test]

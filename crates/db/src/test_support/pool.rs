@@ -3,6 +3,9 @@ use super::*;
 /// An in-memory database with all migrations applied, for tests that don't use
 /// the WriteActor yet; switch to [`test_db`] once the service is migrated.
 pub async fn test_pool() -> SqlitePool {
+    // A `:memory:` database is per-connection: extra connections would each
+    // open a separate empty schema, and nested queries would wait for a second
+    // connection until the acquire timeout.
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(crate::db::sqlite_memory_options())

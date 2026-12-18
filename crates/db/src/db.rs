@@ -48,7 +48,6 @@ pub(crate) fn sqlite_connect_options(path: &Path, create_if_missing: bool) -> Sq
         .create_if_missing(create_if_missing)
         .pragma("journal_mode", "WAL")
         .pragma("synchronous", "NORMAL")
-        .pragma("busy_timeout", "5000")
         .pragma("foreign_keys", "ON")
         .busy_timeout(Duration::from_secs(5))
 }
@@ -59,12 +58,15 @@ pub(crate) fn sqlite_memory_options() -> SqliteConnectOptions {
     SqliteConnectOptions::new()
         .filename(":memory:")
         .in_memory(true)
-        .pragma("busy_timeout", "5000")
         .pragma("foreign_keys", "ON")
         .busy_timeout(Duration::from_secs(5))
 }
 
 /// Fail startup when a connection does not report foreign-key enforcement.
+///
+/// This samples one pooled connection as a boot smoke check; the shared
+/// connect options set the pragma for every connection, and tests verify
+/// multiple pool connections and the writer.
 async fn assert_foreign_keys_enabled(pool: &SqlitePool) -> Result<(), DbError> {
     let enabled: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
         .fetch_one(pool)
@@ -235,6 +237,9 @@ async fn run_migrations(pool: &SqlitePool) -> Result<(), DbError> {
 /// Run migrations against an ephemeral in-memory database for testing.
 #[cfg(any(test, feature = "test-utils"))]
 pub async fn init_test_pool() -> Result<SqlitePool, DbError> {
+    // A `:memory:` database is per-connection: extra connections would each
+    // open a separate empty schema, and nested queries would wait for a second
+    // connection until the acquire timeout.
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(sqlite_memory_options())

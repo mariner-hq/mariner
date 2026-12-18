@@ -9,8 +9,10 @@
 # snapshot (`scripts/schema/applied.schema` and
 # `scripts/schema/events-applied.schema`). The sqlx-offline gate proves
 # migrations apply; this gate proves they are append-only and still produce the
-# expected cumulative schemas.
+# expected cumulative schemas. The guard failure paths are exercised in
+# throwaway sandboxes by scripts/test-migration-guards.sh.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 bash scripts/check-migrations-append-only.sh
 bash scripts/check-migration-schema.sh
+bash scripts/test-migration-guards.sh

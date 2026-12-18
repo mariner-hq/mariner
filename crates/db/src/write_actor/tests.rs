@@ -530,12 +530,7 @@ async fn write_genres_dedups_cross_provider_spellings() {
 }
 
 async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
-    let conn = SqliteConnectOptions::new()
-        .filename(":memory:")
-        .create_if_missing(true)
-        .pragma("journal_mode", "WAL")
-        .pragma("synchronous", "NORMAL")
-        .pragma("foreign_keys", "ON")
+    let conn = crate::db::sqlite_memory_options()
         .connect()
         .await
         .expect("in-memory actor connection");
