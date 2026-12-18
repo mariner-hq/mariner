@@ -233,12 +233,27 @@ impl ScanOrchestratorService {
         claim.disarm();
         let this = self.clone();
         let cleanup_id = library_id.clone();
+        let cancel_check = cancel.clone();
         tokio::spawn(async move {
             // catch_unwind: a panic in run_pipeline must still clean up the registry entry,
             // or the library stays "scanning" until the next restart.
             let outcome = std::panic::AssertUnwindSafe(this.run_pipeline(library_id, cancel))
                 .catch_unwind()
                 .await;
+            // A cancel that raced the pipeline's final pool check must still stop
+            // work the pipeline just enqueued.
+            if cancel_check.load(Ordering::Relaxed) {
+                if let Some(pool) = &this.enrichment_pool
+                    && pool.active(&cleanup_id)
+                {
+                    pool.cancel_run(&cleanup_id);
+                }
+                if let Some(probe) = &this.probe
+                    && probe.active(&cleanup_id)
+                {
+                    probe.cancel_run(&cleanup_id).await;
+                }
+            }
             this.registry.remove(&cleanup_id);
             match outcome {
                 Ok(Ok(())) => {}
@@ -297,15 +312,11 @@ impl ScanOrchestratorService {
         if probe_active && let Some(probe) = &self.probe {
             probe.cancel_run(library_id).await;
         }
-        // A running pipeline publishes its own ScanCancelled when it observes the
-        // flag; pool-only cancellation has no pipeline left to do so.
-        if !pipeline_cancelled {
-            self.events
-                .publish(&ScanCancelled {
-                    library_id: library_id.clone(),
-                })
-                .await;
-        }
+        self.events
+            .publish(&ScanCancelled {
+                library_id: library_id.clone(),
+            })
+            .await;
         Ok(())
     }
 
@@ -510,11 +521,6 @@ impl ScanOrchestratorService {
             Ok(report) => report,
             Err(ScanError::Cancelled) => {
                 self.write_scan_status(&library_id, "idle").await;
-                self.events
-                    .publish(&ScanCancelled {
-                        library_id: library_id.clone(),
-                    })
-                    .await;
                 return Ok(());
             }
             Err(e) => {
@@ -523,20 +529,12 @@ impl ScanOrchestratorService {
             }
         };
 
-        if cancel.load(Ordering::Relaxed) {
-            self.write_scan_status(&library_id, "idle").await;
-            self.events
-                .publish(&ScanCancelled {
-                    library_id: library_id.clone(),
-                })
-                .await;
-            return Ok(());
-        }
-
         // Post-walk: each pool is stamped 'running' with its enqueue-snapshot counters
         // BEFORE tasks are enqueued (both writes go through the serial WriteActor, so the
         // stamp lands first); a 0-work pool leaves the previous run's summary untouched.
         // Trickplay is deliberately not enqueued here: the scan never feeds sprite generation.
+        // The scan result already committed; a cancel arriving now skips/cancels pools
+        // but never discards this completed record.
         if !cancel.load(Ordering::Relaxed) {
             // Enrichment: after a completed run only items/shows new or changed this scan
             // are enqueued, so permanent failures are not replayed; a never-completed
@@ -597,7 +595,10 @@ impl ScanOrchestratorService {
 
                 let item_count = item_tasks.len();
                 let show_count = show_tasks.len();
-                if item_count + show_count > 0 && pool.has_workers() {
+                if item_count + show_count > 0
+                    && pool.has_workers()
+                    && !cancel.load(Ordering::Relaxed)
+                {
                     pool.note_run_started(&library_id);
                     // Write BEFORE enqueue: both go through the serial WriteActor, so the
                     // 'running' stamp lands before any worker completion write. `enrichment_total`
@@ -611,8 +612,14 @@ impl ScanOrchestratorService {
                         0,
                     )
                     .await;
+                    if cancel.load(Ordering::Relaxed) {
+                        pool.cancel_run(&library_id);
+                    }
                     let _ = pool.enqueue(item_tasks).await;
                     let _ = pool.enqueue(show_tasks).await;
+                    if cancel.load(Ordering::Relaxed) {
+                        pool.cancel_run(&library_id);
+                    }
                     tracing::info!(
                         %library_id,
                         items = item_count,
@@ -649,6 +656,9 @@ impl ScanOrchestratorService {
                         })
                         .collect();
                     probe.enqueue_scan_probes(tasks).await;
+                    if cancel.load(Ordering::Relaxed) {
+                        probe.cancel_run(&library_id).await;
+                    }
 
                     tracing::info!(
                         %library_id,
@@ -662,16 +672,7 @@ impl ScanOrchestratorService {
             }
         }
 
-        if cancel.load(Ordering::Relaxed) {
-            self.write_scan_status(&library_id, "idle").await;
-            self.events
-                .publish(&ScanCancelled {
-                    library_id: library_id.clone(),
-                })
-                .await;
-            return Ok(());
-        }
-
+        // The scan itself committed; cancel only stops/cancels the scan-fed pools.
         let finished = crate::util::now_secs()?;
         self.write_scan_completed(&library_id, finished).await;
 

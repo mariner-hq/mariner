@@ -125,7 +125,7 @@ impl WriteActor {
                     SET library_id = ?1, path = ?2, size = ?3, mtime = ?4, \
                         device_id = ?5, inode = ?6, season_id = ?7, episode_number = ?8, \
                         missing_since = NULL, updated_at = ?9 \
-                  WHERE id = ?10",
+                  WHERE id = ?10 AND missing_since IS NOT NULL",
             )
             .bind(&update.library_id)
             .bind(&update.path)

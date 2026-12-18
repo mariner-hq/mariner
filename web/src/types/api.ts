@@ -4526,6 +4526,7 @@ export interface components {
         EpisodeGapShowResponse: {
             id: string;
             local_paths: string[];
+            local_paths_truncated: boolean;
             /**
              * Format: int64
              * @description Present local episodes (regular seasons) without real metadata.
@@ -4537,6 +4538,7 @@ export interface components {
              */
             provider_only: number;
             provider_slots: string[];
+            provider_slots_truncated: boolean;
             /**
              * Format: int64
              * @description Gaps in specials (season 0), shown separately from the regular headline.
@@ -4549,6 +4551,8 @@ export interface components {
             /** Format: int64 */
             count: number;
             shows: components["schemas"]["EpisodeGapShowResponse"][];
+            /** @description True when `count` exceeds the returned `shows` list. */
+            truncated: boolean;
         };
         /**
          * @description Standard JSON error body returned by all API endpoints.
@@ -5923,6 +5927,8 @@ export interface components {
             /** Format: int64 */
             count: number;
             items: components["schemas"]["ScanCollisionResponse"][];
+            /** @description True when `count` exceeds the returned `items` list. */
+            truncated: boolean;
         };
         /** @description A per-library scan schedule. */
         ScanScheduleResponse: {

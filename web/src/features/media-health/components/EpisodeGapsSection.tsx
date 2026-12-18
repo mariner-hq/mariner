@@ -12,12 +12,14 @@ export function EpisodeGapsSection({
   count,
   busyShowId,
   error,
+  notice,
   onRematch,
 }: {
   shows: readonly GapShow[];
   count: number;
   busyShowId?: string;
   error: string | null;
+  notice: string | null;
   onRematch: (showId: string) => void;
 }) {
   return (
@@ -33,6 +35,11 @@ export function EpisodeGapsSection({
       {error && (
         <p role="alert" className="text-sm text-error">
           {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-sm text-accent-sea-glass">
+          {notice}
         </p>
       )}
       {shows.length === 0 ? (
@@ -71,17 +78,24 @@ export function EpisodeGapsSection({
                   variant="ghost"
                   size="sm"
                   className="shrink-0 gap-1"
-                  disabled={busyShowId === show.id}
-                  onClick={() => onRematch(show.id)}
+                  aria-label={`${strings.admin.healthReal.gapRematch}: ${show.title}`}
+                  aria-busy={busyShowId === show.id}
+                  aria-disabled={busyShowId === show.id}
+                  onClick={() => {
+                    if (busyShowId !== show.id) onRematch(show.id);
+                  }}
                 >
                   <RefreshCw
-                    className={`h-3.5 w-3.5 ${busyShowId === show.id ? "animate-spin" : ""}`}
+                    className={`h-3.5 w-3.5 ${busyShowId === show.id ? "animate-spin motion-reduce:animate-none" : ""}`}
                     aria-hidden="true"
                   />
                   {busyShowId === show.id
                     ? strings.admin.healthReal.gapRematching
                     : strings.admin.healthReal.gapRematch}
                 </Button>
+                <span role="status" className="sr-only">
+                  {busyShowId === show.id ? strings.admin.healthReal.gapRematching : ""}
+                </span>
               </div>
 
               {(show.local_paths.length > 0 || show.provider_slots.length > 0) && (

@@ -60,6 +60,7 @@ export function MediaHealthPage() {
   const rematch = useRematchShow();
   const [actionError, setActionError] = useState<string | null>(null);
   const [rematchError, setRematchError] = useState<string | null>(null);
+  const [rematchNotice, setRematchNotice] = useState<string | null>(null);
   const [rematchShowId, setRematchShowId] = useState<string | undefined>(undefined);
 
   const rows = pending.data?.rows ?? [];
@@ -257,10 +258,13 @@ export function MediaHealthPage() {
             count={health.data.episode_gaps.count}
             busyShowId={rematchShowId}
             error={rematchError}
+            notice={rematchNotice}
             onRematch={(showId) => {
               setRematchError(null);
+              setRematchNotice(null);
               setRematchShowId(showId);
               rematch.mutate(showId, {
+                onSuccess: () => setRematchNotice(strings.admin.healthReal.gapRematchStarted),
                 onError: () => setRematchError(strings.admin.healthReal.gapRematchFailed),
                 onSettled: () => setRematchShowId(undefined),
               });

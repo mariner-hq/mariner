@@ -835,6 +835,8 @@ pub struct ScanCollisionResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ScanCollisionsResponse {
     pub count: i64,
+    /// True when `count` exceeds the returned `items` list.
+    pub truncated: bool,
     pub items: Vec<ScanCollisionResponse>,
 }
 
@@ -842,6 +844,7 @@ impl ScanCollisionsResponse {
     pub fn from_rows(count: i64, rows: &[mariner_core::ScanCollisionView]) -> Self {
         ScanCollisionsResponse {
             count,
+            truncated: count > rows.len() as i64,
             items: rows
                 .iter()
                 .map(|r| ScanCollisionResponse {
@@ -871,12 +874,16 @@ pub struct EpisodeGapShowResponse {
     pub special_gaps: i64,
     pub local_paths: Vec<String>,
     pub provider_slots: Vec<String>,
+    pub local_paths_truncated: bool,
+    pub provider_slots_truncated: bool,
 }
 
 /// The health report's experimental episode-GAPS section.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct EpisodeGapsResponse {
     pub count: i64,
+    /// True when `count` exceeds the returned `shows` list.
+    pub truncated: bool,
     pub shows: Vec<EpisodeGapShowResponse>,
 }
 
@@ -884,6 +891,7 @@ impl EpisodeGapsResponse {
     pub fn from_rows(count: i64, rows: &[mariner_core::services::ShowEpisodeGaps]) -> Self {
         EpisodeGapsResponse {
             count,
+            truncated: count > rows.len() as i64,
             shows: rows
                 .iter()
                 .map(|r| EpisodeGapShowResponse {
@@ -894,6 +902,8 @@ impl EpisodeGapsResponse {
                     special_gaps: r.special_gaps,
                     local_paths: r.local_paths.clone(),
                     provider_slots: r.provider_slots.clone(),
+                    local_paths_truncated: r.local_paths_truncated,
+                    provider_slots_truncated: r.provider_slots_truncated,
                 })
                 .collect(),
         }
@@ -943,8 +953,7 @@ impl HealthReportResponse {
                 .all(|group| group.items.count == 0 && group.shows.count == 0)
             && buckets.missing_metadata.items.count == 0
             && buckets.missing_metadata.shows.count == 0
-            && buckets.collisions.count == 0
-            && buckets.episode_gaps.count == 0;
+            && buckets.collisions.count == 0;
         HealthReportResponse {
             checked_at,
             summary: if all_clear { "ok" } else { "attention" }.to_owned(),
@@ -1500,5 +1509,59 @@ impl MetadataRefreshStatusResponse {
                 })
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_buckets() -> HealthReportBuckets {
+        HealthReportBuckets {
+            missing: HealthGroupResponse::new(0, vec![]),
+            needs_review: BucketSplitResponse::new(
+                MetadataHealthGroupResponse::new(0, vec![]),
+                MetadataHealthGroupResponse::new(0, vec![]),
+            ),
+            fallback: BucketSplitResponse::new(
+                MetadataHealthGroupResponse::new(0, vec![]),
+                MetadataHealthGroupResponse::new(0, vec![]),
+            ),
+            unmatched: BucketSplitResponse::new(
+                MetadataHealthGroupResponse::new(0, vec![]),
+                MetadataHealthGroupResponse::new(0, vec![]),
+            ),
+            missing_metadata: MissingMetadataResponse::new(
+                MetadataHealthGroupResponse::new(0, vec![]),
+                MetadataHealthGroupResponse::new(0, vec![]),
+            ),
+            collisions: ScanCollisionsResponse {
+                count: 0,
+                truncated: false,
+                items: vec![],
+            },
+            episode_gaps: EpisodeGapsResponse {
+                count: 0,
+                truncated: false,
+                shows: vec![],
+            },
+            libraries: vec![],
+        }
+    }
+
+    #[test]
+    fn health_summary_ignores_provider_only_gaps_but_flags_collisions() {
+        let mut buckets = empty_buckets();
+        buckets.episode_gaps.count = 3;
+        let report = HealthReportResponse::new(1, buckets);
+        assert_eq!(
+            report.summary, "ok",
+            "provider-only episode gaps are informational, not local health failures"
+        );
+
+        let mut buckets = empty_buckets();
+        buckets.collisions.count = 1;
+        let report = HealthReportResponse::new(1, buckets);
+        assert_eq!(report.summary, "attention");
     }
 }

@@ -1526,7 +1526,6 @@ export const enStrings = {
       gapProviderSlots: "Provider episode slots",
       gapRematch: "Rematch",
       gapRematching: "Rematching…",
-      gapOpenShow: "Open show",
       gapRematchFailed: "Couldn't start show rematch",
       gapRematchStarted: "Rematch queued. Refresh after it finishes.",
       provider: "Provider",

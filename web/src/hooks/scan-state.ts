@@ -14,6 +14,8 @@ export interface ScanProgressState {
   probeDone?: number;
   probeTotal?: number;
   probeFailed?: number;
+  /** Terminal marker for the probe pool (set on final progress or cancellation). */
+  probeRunComplete?: boolean;
   /** Enrichment counters — arrive after scan.completed. */
   enrichDone?: number;
   enrichTotal?: number;
@@ -106,6 +108,7 @@ export function isBackgroundProcessing(state: {
   enrichRunComplete?: boolean;
   probeDone?: number;
   probeTotal?: number;
+  probeRunComplete?: boolean;
   phase?: unknown;
 }): boolean {
   const enrichActive =
@@ -119,7 +122,7 @@ export function isBackgroundProcessing(state: {
   const probeActive =
     (state.probeTotal ?? 0) > 0 &&
     (state.probeDone ?? 0) < (state.probeTotal ?? 0) &&
-    state.enrichRunComplete !== true;
+    state.probeRunComplete !== true;
   return enrichActive || showFirstActive || probeActive;
 }
 
@@ -147,17 +150,23 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
       return {
         ...state,
         phase: "complete",
-        probeDone: state.probeTotal,
         enrichRunComplete: true,
+        probeRunComplete: true,
       };
-    case "probe.batch_progress":
+    case "probe.batch_progress": {
+      const done = num(payload.done);
+      const total = num(payload.total);
       return {
         ...state,
         probeStartedAt: state.probeStartedAt ?? Date.now(),
-        probeDone: num(payload.done),
-        probeTotal: num(payload.total),
+        probeDone: done,
+        probeTotal: total,
         probeFailed: num(payload.failed),
+        probeRunComplete:
+          state.probeRunComplete === true ||
+          (done !== undefined && total !== undefined && done >= total),
       };
+    }
     case "enrichment.progress":
       return {
         ...state,

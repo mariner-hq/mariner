@@ -1740,4 +1740,134 @@ mod tests {
         };
         assert_eq!(recovered.interruptions, 1);
     }
+
+    /// Cancelling a tracked scan probe run cancels queued scan jobs, lets the
+    /// in-flight probe finish, and finalizes the library as `cancelled`.
+    #[tokio::test]
+    async fn cancel_run_cancels_queued_scan_jobs_and_finalizes_cancelled() {
+        struct GatedProbeRunner {
+            started: Arc<tokio::sync::Semaphore>,
+            gate: Arc<tokio::sync::Semaphore>,
+        }
+        #[async_trait::async_trait]
+        impl ProbeRunner for GatedProbeRunner {
+            async fn probe(&self, _path: &Path) -> Result<ProbedTechnicalInfo, ProbeError> {
+                self.started.add_permits(1);
+                let _permit = self.gate.acquire().await;
+                Ok(ProbedTechnicalInfo::default())
+            }
+        }
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, item_a) = setup_item(&handle, &dir, "a.mkv").await;
+        let item_b = media_item::insert(
+            &handle,
+            &models::NewMediaItem::builder()
+                .library_id(lib_id.clone())
+                .path(dir.path().join("b.mkv").to_string_lossy().to_string())
+                .size(7)
+                .mtime(1)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(item_a.created_at)
+                .updated_at(item_a.updated_at)
+                .build()
+                .expect("item"),
+        )
+        .await
+        .expect("insert second item");
+
+        let started = Arc::new(tokio::sync::Semaphore::new(0));
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(GatedProbeRunner {
+                started: started.clone(),
+                gate: gate.clone(),
+            }));
+        let (svc, queue) = with_queue(&db, svc).await;
+
+        svc.note_run_started(&lib_id);
+        handle
+            .update(
+                mariner_db::write_actor::WritePriority::Low,
+                mariner_db::write_actor::TableName::Libraries,
+                vec!["probe_status", "probe_total"],
+                vec![
+                    mariner_db::write_actor::SqlValue::text("running"),
+                    mariner_db::write_actor::SqlValue::integer(2),
+                ],
+                vec!["id"],
+                vec![mariner_db::write_actor::SqlValue::text(lib_id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+        let accepted = svc
+            .enqueue_scan_probes(vec![
+                ProbeInput {
+                    library_id: lib_id.clone(),
+                    item_id: item_a.id.clone(),
+                    path: item_a.path.clone(),
+                    mtime: item_a.mtime,
+                    size: item_a.size,
+                },
+                ProbeInput {
+                    library_id: lib_id.clone(),
+                    item_id: item_b.id.clone(),
+                    path: item_b.path.clone(),
+                    mtime: item_b.mtime,
+                    size: item_b.size,
+                },
+            ])
+            .await;
+        assert_eq!(accepted, 2);
+
+        tokio::time::timeout(Duration::from_secs(5), started.acquire())
+            .await
+            .expect("first probe should start")
+            .expect("semaphore open")
+            .forget();
+
+        svc.cancel_run(&lib_id).await;
+        gate.add_permits(1);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let stored = library::find_by_id(&pool, lib_id.clone())
+                .await
+                .expect("find library");
+            if stored.probe_status == PipelineStatus::Cancelled {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "probe_status never reached cancelled"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let stored = library::find_by_id(&pool, lib_id.clone())
+            .await
+            .expect("find");
+        assert_eq!(stored.probe_done, 1, "in-flight probe finished");
+        assert_eq!(stored.probe_total, 2, "queued probe was skipped");
+        assert!(!svc.active(&lib_id));
+
+        let (rows, _) = queue
+            .list(mariner_db::models::job::JobFilter {
+                kind: Some(JOB_KIND.to_owned()),
+                ..mariner_db::models::job::JobFilter::default()
+            })
+            .await
+            .expect("list jobs");
+        assert!(
+            rows.iter()
+                .any(|row| row.status == crate::JobStatus::Cancelled),
+            "queued scan probe job should be terminal cancelled"
+        );
+    }
 }

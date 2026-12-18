@@ -13,11 +13,33 @@ pub async fn find_relink_candidates_by_inode(
                 mi.season_id, mi.episode_number, mi.device_id, mi.inode \
          FROM media_items mi \
          JOIN libraries l ON l.id = mi.library_id \
-         WHERE l.type = ?1 AND mi.device_id = ?2 AND mi.inode = ?3",
+         WHERE l.type = ?1 AND mi.device_id = ?2 AND mi.inode = ?3 \
+           AND mi.missing_since IS NOT NULL",
     )
     .bind(library_type)
     .bind(device_id)
     .bind(inode)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// All missing rows in other same-type libraries, loaded once per scan so a
+/// first scan with no missing rows does not issue one query per new file.
+pub async fn find_missing_relink_candidates_for_type(
+    pool: &SqlitePool,
+    library_type: &str,
+    exclude_library_id: &LibraryId,
+) -> Result<Vec<RelinkCandidate>, ModelError> {
+    sqlx::query_as::<_, RelinkCandidate>(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, mi.missing_since, \
+                mi.season_id, mi.episode_number, mi.device_id, mi.inode \
+         FROM media_items mi \
+         JOIN libraries l ON l.id = mi.library_id \
+         WHERE l.type = ?1 AND mi.library_id != ?2 AND mi.missing_since IS NOT NULL",
+    )
+    .bind(library_type)
+    .bind(exclude_library_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -37,31 +59,6 @@ pub async fn find_present_item_by_slot(
     .bind(season_id)
     .bind(episode_number)
     .fetch_optional(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
-
-/// Older missing rows in other same-type libraries matching the weak
-/// `(size, mtime)` identity. The scanner verifies uniqueness and old-path
-/// absence before relinking.
-pub async fn find_missing_relink_candidates_by_size_mtime(
-    pool: &SqlitePool,
-    library_type: &str,
-    size: i64,
-    mtime: i64,
-) -> Result<Vec<RelinkCandidate>, ModelError> {
-    sqlx::query_as::<_, RelinkCandidate>(
-        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, mi.missing_since, \
-                mi.season_id, mi.episode_number, mi.device_id, mi.inode \
-         FROM media_items mi \
-         JOIN libraries l ON l.id = mi.library_id \
-         WHERE l.type = ?1 AND mi.missing_since IS NOT NULL \
-           AND mi.size = ?2 AND mi.mtime = ?3",
-    )
-    .bind(library_type)
-    .bind(size)
-    .bind(mtime)
-    .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

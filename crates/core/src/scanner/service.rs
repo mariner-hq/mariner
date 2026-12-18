@@ -296,7 +296,6 @@ impl ScannerService {
 
         let extensions = walker::matching_extensions(library.r#type);
         let preloaded = preload_scan_data(&self.pool, library.id.clone()).await?;
-        let preloaded_ids: HashSet<ItemId> = preloaded.values().map(|p| p.id.clone()).collect();
         let estimated_capacity = preloaded.len().max(512);
 
         let mut report = ScanReport {
@@ -504,6 +503,20 @@ impl ScannerService {
             })
             .collect();
 
+        let cross_missing: Vec<RelinkCandidate> = if new_files
+            .iter()
+            .any(|sf| sf.device_id.is_some() && sf.inode.is_some())
+        {
+            mariner_db::models::media_item::find_missing_relink_candidates_for_type(
+                &self.pool,
+                library_type,
+                &library.id,
+            )
+            .await
+            .map_err(|e| ScanError::DatabaseError(e.to_string()))?
+        } else {
+            Vec::new()
+        };
         let mut used_relink_ids: HashSet<ItemId> = HashSet::new();
         let mut relink_updates: Vec<RelinkMediaItem> = Vec::new();
         let mut to_insert: Vec<NewMediaItem> = Vec::with_capacity(new_files.len());
@@ -514,31 +527,31 @@ impl ScannerService {
             let mut ambiguous = false;
 
             if let (Some(dev), Some(ino)) = (sf.device_id, sf.inode) {
-                let mut cands: Vec<RelinkCandidate> = current_missing
-                    .iter()
-                    .filter(|c| {
-                        !used_relink_ids.contains(&c.id)
-                            && c.device_id == Some(dev)
-                            && c.inode == Some(ino)
-                    })
-                    .cloned()
-                    .collect();
-                let cross = mariner_db::models::media_item::find_relink_candidates_by_inode(
-                    &self.pool,
-                    library_type,
-                    dev,
-                    ino,
-                )
-                .await
-                .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-                for c in cross {
-                    if preloaded_ids.contains(&c.id) || used_relink_ids.contains(&c.id) {
+                let mut cands: Vec<RelinkCandidate> = Vec::new();
+                for c in current_missing.iter().chain(cross_missing.iter()) {
+                    if used_relink_ids.contains(&c.id)
+                        || c.device_id != Some(dev)
+                        || c.inode != Some(ino)
+                    {
                         continue;
                     }
-                    let old_exists = tokio::fs::try_exists(&c.path).await.unwrap_or(false);
-                    if !old_exists {
-                        cands.push(c);
+                    if c.library_id != library.id {
+                        match tokio::fs::try_exists(&c.path).await {
+                            Ok(false) => {}
+                            Ok(true) => continue,
+                            Err(error) => {
+                                report.issues.push(ScanIssue {
+                                    path: c.path.clone(),
+                                    message: format!(
+                                        "cannot verify relink candidate {}/{}: {error}",
+                                        sf.db_path, c.path
+                                    ),
+                                });
+                                continue;
+                            }
+                        }
                     }
+                    cands.push(c.clone());
                 }
                 if cands.len() == 1 {
                     candidate = cands.pop();
@@ -689,22 +702,24 @@ impl ScannerService {
         }
 
         // Mark newly missing rows first so their freed present slots can be
-        // claimed by relinks, episode-binding updates, or replacements.
+        // claimed by relinks, episode-binding updates, or replacements. Relinked
+        // newly-missing rows are marked too so the relink UPDATE can require
+        // `missing_since IS NOT NULL`, then relink clears it again.
         let mut missing_ids: Vec<ItemId> = preloaded
             .values()
-            .filter(|p| {
-                !seen.contains(&p.path)
-                    && p.missing_since.is_none()
-                    && !used_relink_ids.contains(&p.id)
-            })
+            .filter(|p| !seen.contains(&p.path) && p.missing_since.is_none())
             .map(|p| p.id.clone())
             .collect();
         missing_ids.sort_by_key(|id| id.to_string());
+        let marked_missing_not_relinked = missing_ids
+            .iter()
+            .filter(|id| !used_relink_ids.contains(*id))
+            .count();
 
         mariner_db::models::media_item::mark_missing_batch(wa, &missing_ids, now)
             .await
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-        report.files_marked_missing = missing_ids.len();
+        report.files_marked_missing = marked_missing_not_relinked;
 
         mariner_db::models::media_item::relink_items_batch(wa, &relink_updates)
             .await

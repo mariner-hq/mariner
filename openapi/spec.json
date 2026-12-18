@@ -14082,7 +14082,9 @@
           "provider_only",
           "special_gaps",
           "local_paths",
-          "provider_slots"
+          "provider_slots",
+          "local_paths_truncated",
+          "provider_slots_truncated"
         ],
         "properties": {
           "id": {
@@ -14093,6 +14095,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "local_paths_truncated": {
+            "type": "boolean"
           },
           "local_unmatched": {
             "type": "integer",
@@ -14110,6 +14115,9 @@
               "type": "string"
             }
           },
+          "provider_slots_truncated": {
+            "type": "boolean"
+          },
           "special_gaps": {
             "type": "integer",
             "format": "int64",
@@ -14125,6 +14133,7 @@
         "description": "The health report's experimental episode-GAPS section.",
         "required": [
           "count",
+          "truncated",
           "shows"
         ],
         "properties": {
@@ -14137,6 +14146,10 @@
             "items": {
               "$ref": "#/components/schemas/EpisodeGapShowResponse"
             }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when `count` exceeds the returned `shows` list."
           }
         }
       },
@@ -17370,6 +17383,7 @@
         "description": "The health report's episode-COLLISION section.",
         "required": [
           "count",
+          "truncated",
           "items"
         ],
         "properties": {
@@ -17382,6 +17396,10 @@
             "items": {
               "$ref": "#/components/schemas/ScanCollisionResponse"
             }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when `count` exceeds the returned `items` list."
           }
         }
       },

@@ -46,8 +46,8 @@ const REPORT: HealthReportResponse = {
   fallback: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   unmatched: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
   missing_metadata: { items: { count: 0, items: [] }, shows: { count: 0, items: [] } },
-  collisions: { count: 0, items: [] },
-  episode_gaps: { count: 0, shows: [] },
+  collisions: { count: 0, truncated: false, items: [] },
+  episode_gaps: { count: 0, truncated: false, shows: [] },
   libraries: [
     {
       library_id: "lib-1",
@@ -355,6 +355,7 @@ describe("AdminHealthPage", () => {
         ...REPORT,
         collisions: {
           count: 1,
+          truncated: false,
           items: [
             {
               library_id: "lib-2",
@@ -369,6 +370,7 @@ describe("AdminHealthPage", () => {
         },
         episode_gaps: {
           count: 1,
+          truncated: false,
           shows: [
             {
               id: "show-1",
@@ -378,6 +380,8 @@ describe("AdminHealthPage", () => {
               special_gaps: 0,
               local_paths: ["/tv/Gap Show/S01E01.mkv"],
               provider_slots: ["1x3"],
+              local_paths_truncated: true,
+              provider_slots_truncated: false,
             },
           ],
         },
@@ -392,7 +396,10 @@ describe("AdminHealthPage", () => {
     expect(screen.getByText(strings.admin.healthReal.gapLocal(2))).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.gapProvider(1))).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: strings.admin.healthReal.gapRematch }));
+    fireEvent.click(
+      screen.getByRole("button", { name: `${strings.admin.healthReal.gapRematch}: Gap Show` }),
+    );
     await waitFor(() => expect(showEnrichMock).toHaveBeenCalledWith("show-1"));
+    expect(await screen.findByText(strings.admin.healthReal.gapRematchStarted)).toBeInTheDocument();
   });
 });
