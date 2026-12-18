@@ -1604,6 +1604,9 @@ export const deStrings: LocaleBundle = {
       gapLocal: (n: number) => `${n} lokale Episode${n === 1 ? "" : "n"} ohne Metadaten`,
       gapProvider: (n: number) => `${n} Anbieter-Episode${n === 1 ? "" : "n"} fehlen lokal`,
       gapSpecials: (n: number) => `${n} Special-Lücke${n === 1 ? "" : "n"}`,
+      gapColumnLocal: "Lokal ohne Metadaten",
+      gapColumnProvider: "Nur Anbieter",
+      gapColumnSpecials: "Specials",
       gapLocalPaths: "Lokale Dateien",
       gapProviderSlots: "Anbieter-Episodenplätze",
       gapShowsTruncated: (shown: number, total: number) => `${shown} von ${total} Serien werden angezeigt.`,
@@ -1645,6 +1648,8 @@ export const deStrings: LocaleBundle = {
       table: {
         item: "Eintrag",
         path: "Pfad",
+        show: "Serie",
+        slot: "Platz",
         library: "Mediathek",
         type: "Typ",
         reason: "Grund",

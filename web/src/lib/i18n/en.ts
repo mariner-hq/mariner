@@ -1523,6 +1523,9 @@ export const enStrings = {
       gapLocal: (n: number) => `${n} local episode${n === 1 ? "" : "s"} without metadata`,
       gapProvider: (n: number) => `${n} provider episode${n === 1 ? "" : "s"} missing locally`,
       gapSpecials: (n: number) => `${n} special gap${n === 1 ? "" : "s"}`,
+      gapColumnLocal: "Local unmatched",
+      gapColumnProvider: "Provider only",
+      gapColumnSpecials: "Specials",
       gapLocalPaths: "Local files",
       gapProviderSlots: "Provider episode slots",
       gapShowsTruncated: (shown: number, total: number) => `Showing first ${shown} of ${total} shows.`,
@@ -1561,6 +1564,8 @@ export const enStrings = {
       table: {
         item: "Item",
         path: "Path",
+        show: "Show",
+        slot: "Slot",
         library: "Library",
         type: "Type",
         reason: "Reason",

@@ -1645,6 +1645,9 @@ export const arStrings: LocaleBundle = {
       gapLocal: (n: number) => `${n} حلقة محلية بدون بيانات وصفية`,
       gapProvider: (n: number) => `${n} حلقة من المزوّد مفقودة محليًا`,
       gapSpecials: (n: number) => `${n} فجوة حلقات خاصة`,
+      gapColumnLocal: "محلي غير مطابق",
+      gapColumnProvider: "من المزوّد فقط",
+      gapColumnSpecials: "الحلقات الخاصة",
       gapLocalPaths: "الملفات المحلية",
       gapProviderSlots: "حلقات المزوّد",
       gapShowsTruncated: (shown: number, total: number) => `عرض أول ${shown} من ${total} مسلسلًا.`,
@@ -1691,6 +1694,8 @@ export const arStrings: LocaleBundle = {
       table: {
         item: "العنصر",
         path: "المسار",
+        show: "المسلسل",
+        slot: "الموضع",
         library: "المكتبة",
         type: "النوع",
         reason: "السبب",

@@ -1585,6 +1585,9 @@ export const esStrings: LocaleBundle = {
       gapLocal: (n: number) => `${n} episodio${n === 1 ? "" : "s"} local${n === 1 ? "" : "es"} sin metadatos`,
       gapProvider: (n: number) => `${n} episodio${n === 1 ? "" : "s"} del proveedor faltan en local`,
       gapSpecials: (n: number) => `${n} hueco${n === 1 ? "" : "s"} de especiales`,
+      gapColumnLocal: "Locales sin metadatos",
+      gapColumnProvider: "Solo proveedor",
+      gapColumnSpecials: "Especiales",
       gapLocalPaths: "Archivos locales",
       gapProviderSlots: "Episodios del proveedor",
       gapShowsTruncated: (shown: number, total: number) => `Mostrando las primeras ${shown} de ${total} series.`,
@@ -1625,6 +1628,8 @@ export const esStrings: LocaleBundle = {
       table: {
         item: "Elemento",
         path: "Ruta",
+        show: "Serie",
+        slot: "Posición",
         library: "Biblioteca",
         type: "Tipo",
         reason: "Motivo",

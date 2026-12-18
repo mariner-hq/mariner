@@ -1495,6 +1495,9 @@ export const ptStrings: LocaleBundle = {
       gapLocal: (n: number) => `${n} episódio${n === 1 ? "" : "s"} local${n === 1 ? "" : "is"} sem metadados`,
       gapProvider: (n: number) => `${n} episódio${n === 1 ? "" : "s"} do provedor ausente${n === 1 ? "" : "s"} localmente`,
       gapSpecials: (n: number) => `${n} lacuna${n === 1 ? "" : "s"} de especiais`,
+      gapColumnLocal: "Locais sem metadados",
+      gapColumnProvider: "Apenas provedor",
+      gapColumnSpecials: "Especiais",
       gapLocalPaths: "Arquivos locais",
       gapProviderSlots: "Episódios do provedor",
       gapShowsTruncated: (shown: number, total: number) => `Mostrando as primeiras ${shown} de ${total} séries.`,
@@ -1531,6 +1534,8 @@ export const ptStrings: LocaleBundle = {
       table: {
         item: "Item",
         path: "Caminho",
+        show: "Série",
+        slot: "Posição",
         library: "Biblioteca",
         type: "Tipo",
         reason: "Motivo",

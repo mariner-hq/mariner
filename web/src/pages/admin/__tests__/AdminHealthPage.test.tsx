@@ -390,8 +390,10 @@ describe("AdminHealthPage", () => {
     renderAdminHealth();
 
     expect(await screen.findByRole("heading", { name: strings.admin.healthReal.collisions })).toBeInTheDocument();
-    expect(screen.getByText("/tv/Show/S01E01.1080p.mkv")).toBeInTheDocument();
-    expect(screen.getByText("/tv/Show/S01E01.mkv")).toBeInTheDocument();
+    expect(screen.getByText("S01E01.1080p.mkv")).toBeInTheDocument();
+    expect(screen.getByText("S01E01.mkv")).toBeInTheDocument();
+    expect(screen.getByTitle("/tv/Show/S01E01.1080p.mkv")).toBeInTheDocument();
+    expect(screen.getByTitle("/tv/Show/S01E01.mkv")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.collisionsTruncated(1, 51))).toBeInTheDocument();
     expect(await screen.findByText("Gap Show")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.gapLocal(2))).toBeInTheDocument();

@@ -1,6 +1,14 @@
 import { Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/Table";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -33,37 +41,58 @@ export function MissingFilesSection({
           {error}
         </p>
       )}
-      {items.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-outline-variant px-4 py-3 text-sm text-on-surface-variant">
-          {strings.admin.healthReal.empty}
-        </p>
-      ) : (
-        <ul className="space-y-2">
-          {items.map((item) => (
-            <li
-              key={item.id}
-              className="flex items-center justify-between gap-3 rounded-xl border border-outline-variant/30 bg-surface-container p-4"
-            >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-on-surface">
-                  {item.title ?? <bdi dir="ltr">{item.path}</bdi>}
-                </p>
-                <p dir="ltr" className="truncate text-xs text-on-surface-variant">{item.path}</p>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="shrink-0 gap-1.5"
-                disabled={busy}
-                onClick={() => onRemove(item.id)}
-              >
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-                {strings.admin.healthReal.remove}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>{strings.admin.healthReal.table.item}</TableHead>
+            <TableHead>{strings.admin.healthReal.table.path}</TableHead>
+            <TableHead className="text-end">{strings.admin.healthReal.table.actions}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {items.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={3} className="text-center text-on-surface-variant">
+                {strings.admin.healthReal.empty}
+              </TableCell>
+            </TableRow>
+          ) : (
+            items.map((item) => (
+              <TableRow key={item.id}>
+                <TableCell>
+                  <span
+                    className="block max-w-[22rem] truncate font-medium text-on-surface"
+                    title={item.title ?? item.path}
+                  >
+                    {item.title ?? <bdi dir="ltr">{item.path}</bdi>}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <span
+                    dir="ltr"
+                    className="block max-w-[30rem] truncate text-xs text-on-surface-variant"
+                    title={item.path}
+                  >
+                    {item.path}
+                  </span>
+                </TableCell>
+                <TableCell className="text-end">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5"
+                    disabled={busy}
+                    onClick={() => onRemove(item.id)}
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    {strings.admin.healthReal.remove}
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))
+          )}
+        </TableBody>
+      </Table>
     </section>
   );
 }
