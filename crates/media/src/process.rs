@@ -9,8 +9,10 @@
 //! a child is still `SIGKILL`ed and cannot outlive its mount.
 
 use std::process::ExitStatus;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use tokio::io::AsyncReadExt;
 use tokio::process::Child;
 use tokio::time::timeout;
 
@@ -131,6 +133,174 @@ pub async fn stop_child(child: &mut Child, policy: StopPolicy) -> ChildStop {
             "child did not exit within {} ms of SIGKILL (stuck in D state?)",
             policy.kill_grace.as_millis()
         )),
+    }
+}
+
+/// Maximum retained tail of a child's stderr diagnostics.
+pub const STDERR_TAIL_CAP: usize = 8 * 1024;
+
+#[derive(Default)]
+struct StderrCapture {
+    tail: String,
+    done: bool,
+}
+
+/// The bounded tail of one child's stderr, drained continuously so a chatty
+/// child can never block on a full pipe and long-running processes do not grow
+/// memory without bound.
+#[derive(Clone)]
+pub struct StderrHandle {
+    capture: Arc<tokio::sync::Mutex<StderrCapture>>,
+}
+
+impl Default for StderrHandle {
+    fn default() -> Self {
+        Self {
+            capture: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+        }
+    }
+}
+
+impl std::fmt::Debug for StderrHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StderrHandle").finish_non_exhaustive()
+    }
+}
+
+impl StderrHandle {
+    /// Drain `reader` on a background task, retaining only the last
+    /// [`STDERR_TAIL_CAP`] bytes once the pipe closes.
+    pub fn spawn<R>(mut reader: R) -> Self
+    where
+        R: tokio::io::AsyncRead + Unpin + Send + 'static,
+    {
+        let handle = Self::default();
+        let capture = handle.capture.clone();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 4096];
+            let mut bytes: Vec<u8> = Vec::new();
+            loop {
+                match reader.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        bytes.extend_from_slice(&buf[..n]);
+                        // Trim the tail amortized once per cap of growth instead of
+                        // memmoving on every read. `-loglevel error` writes almost
+                        // nothing anyway.
+                        if bytes.len() > STDERR_TAIL_CAP * 2 {
+                            bytes.drain(..bytes.len() - STDERR_TAIL_CAP);
+                        }
+                    }
+                }
+            }
+            let mut capture = capture.lock().await;
+            capture.tail = String::from_utf8_lossy(&bytes).into_owned();
+            capture.done = true;
+        });
+        handle
+    }
+
+    /// The tail captured so far. Empty when the process has written nothing.
+    pub async fn tail(&self) -> String {
+        self.capture.lock().await.tail.clone()
+    }
+
+    /// The stderr tail once the drain reaches EOF, bounded by `timeout` — a
+    /// just-exited process flushes immediately, but the task may not have been
+    /// scheduled yet.
+    pub async fn tail_settled(&self, timeout: Duration) -> String {
+        let deadline = Instant::now() + timeout;
+        loop {
+            {
+                let capture = self.capture.lock().await;
+                if capture.done || Instant::now() >= deadline {
+                    return capture.tail.clone();
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+}
+
+/// Child CPU time (`utime + stime` in clock ticks) from Linux `/proc`. `None`
+/// means the platform or process cannot supply a reliable reading; the stall
+/// watchdog then fails safe instead of using output-only evidence.
+pub async fn child_cpu_ticks(pid: u32) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let stat = tokio::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .await
+            .ok()?;
+        let (_, after_comm) = stat.rsplit_once(')')?;
+        let fields: Vec<&str> = after_comm.split_whitespace().collect();
+        // after_comm starts at field 3 (state); utime is field 14 (index 11),
+        // stime is field 15 (index 12).
+        let utime = fields.get(11)?.parse::<u64>().ok()?;
+        let stime = fields.get(12)?.parse::<u64>().ok()?;
+        Some(utime.saturating_add(stime))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Two-signal stall tracking shared by every long-lived media producer.
+///
+/// A producer is considered stalled only when both its output progress and its
+/// child CPU ticks stay flat for the full timeout. If CPU ticks are unavailable
+/// the tracker fails safe (`None` resets tracking) rather than reaping on
+/// output-only evidence.
+pub struct StallTracker<O> {
+    timeout: Duration,
+    last_output: Option<O>,
+    last_cpu_ticks: Option<u64>,
+    flat_since: Option<Instant>,
+}
+
+impl<O: PartialEq> StallTracker<O> {
+    pub fn new(timeout: Duration) -> Self {
+        Self {
+            timeout,
+            last_output: None,
+            last_cpu_ticks: None,
+            flat_since: None,
+        }
+    }
+
+    /// A poll cadence that notices a stall promptly without busy-waking: a
+    /// tenth of the timeout, clamped to 100 ms–5 seconds.
+    pub fn poll_interval(timeout: Duration) -> Duration {
+        (timeout / 10).clamp(Duration::from_millis(100), Duration::from_secs(5))
+    }
+
+    /// Clear tracking (for a paused/completed/unavailable baseline).
+    pub fn reset(&mut self) {
+        self.last_output = None;
+        self.last_cpu_ticks = None;
+        self.flat_since = None;
+    }
+
+    /// Record one observation. Returns `true` once both signals have been flat
+    /// for the configured timeout.
+    pub fn observe(&mut self, now: Instant, output: O, cpu_ticks: Option<u64>) -> bool {
+        let Some(cpu) = cpu_ticks else {
+            self.reset();
+            return false;
+        };
+        match (&self.last_output, self.last_cpu_ticks) {
+            (Some(last_output), Some(last_cpu)) if *last_output == output && last_cpu == cpu => {
+                self.flat_since
+                    .is_some_and(|since| now.duration_since(since) >= self.timeout)
+            }
+            _ => {
+                self.last_output = Some(output);
+                self.last_cpu_ticks = Some(cpu);
+                self.flat_since = Some(now);
+                false
+            }
+        }
     }
 }
 
@@ -269,5 +439,42 @@ mod tests {
         // Do not leave the child (or a zombie) behind for the test runner.
         let _ = child.start_kill();
         let _ = child.wait().await;
+    }
+    #[tokio::test]
+    async fn stderr_handle_keeps_a_bounded_tail() {
+        let mut data = vec![b'a'; STDERR_TAIL_CAP * 2];
+        data.extend_from_slice(b"last-line");
+        let handle = StderrHandle::spawn(std::io::Cursor::new(data));
+        let tail = handle.tail_settled(Duration::from_secs(2)).await;
+        assert_eq!(tail.len(), STDERR_TAIL_CAP);
+        assert!(tail.ends_with("last-line"));
+    }
+
+    #[tokio::test]
+    async fn child_cpu_ticks_reads_self_on_linux() {
+        #[cfg(target_os = "linux")]
+        {
+            let ticks = child_cpu_ticks(std::process::id()).await;
+            assert!(
+                ticks.is_some(),
+                "Linux /proc must expose the process CPU ticks"
+            );
+        }
+    }
+
+    #[test]
+    fn stall_tracker_requires_both_signals_flat_for_the_timeout() {
+        let timeout = Duration::from_secs(10);
+        let start = Instant::now();
+        let mut tracker = StallTracker::<u64>::new(timeout);
+        assert!(!tracker.observe(start, 1, Some(5)));
+        assert!(!tracker.observe(start + Duration::from_secs(5), 1, Some(5)));
+        // CPU progress resets the flat window.
+        assert!(!tracker.observe(start + Duration::from_secs(9), 1, Some(6)));
+        assert!(!tracker.observe(start + Duration::from_secs(9), 1, Some(6)));
+        assert!(tracker.observe(start + Duration::from_secs(19), 1, Some(6)));
+        // Missing CPU ticks fail safe.
+        assert!(!tracker.observe(start + Duration::from_secs(30), 1, None));
+        assert!(!tracker.observe(start + Duration::from_secs(40), 1, Some(6)));
     }
 }

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use thiserror::Error;
 
+use crate::process::StderrHandle;
+
 pub const TRANSCODER: &str = "ffmpeg";
 
 /// The ffmpeg input argument for `input`. ffmpeg has no end-of-options marker, so
@@ -134,10 +136,6 @@ impl TranscodeRunner for FfmpegRunner {
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
 
-        // NOTE: stderr is piped but never drained here, so ffmpeg's error text is
-        // lost if the child exits before we read it (and a very chatty child could
-        // block on a full pipe).
-
         let child = cmd.spawn().map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => {
                 TranscodeError::TranscoderNotFound(self.executable.clone())
@@ -159,17 +157,31 @@ impl TranscodeRunner for FfmpegRunner {
 /// the shutdown watcher; the losers observe `None`.
 pub struct TranscodeControl {
     child: std::sync::Mutex<Option<tokio::process::Child>>,
+    /// The bounded stderr tail, drained from spawn so a chatty child can never
+    /// fill its pipe and failure diagnostics survive.
+    stderr: StderrHandle,
     /// Fires when the session ends, so the shutdown watcher stops waiting after
     /// a normal playback instead of lingering for the whole process lifetime.
     released: tokio::sync::Notify,
 }
 
 impl TranscodeControl {
-    fn new(child: tokio::process::Child) -> Self {
+    fn new(mut child: tokio::process::Child) -> Self {
+        let stderr = child
+            .stderr
+            .take()
+            .map(StderrHandle::spawn)
+            .unwrap_or_default();
         Self {
             child: std::sync::Mutex::new(Some(child)),
+            stderr,
             released: tokio::sync::Notify::new(),
         }
+    }
+
+    /// The bounded stderr tail captured for this child.
+    pub fn stderr(&self) -> StderrHandle {
+        self.stderr.clone()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<tokio::process::Child>> {
@@ -203,6 +215,13 @@ impl TranscodeControl {
     ) -> Option<crate::process::ChildStop> {
         let mut child = self.lock().take()?;
         Some(crate::process::stop_child(&mut child, policy).await)
+    }
+
+    /// Wait for the child's natural exit and reap it, taking the child only if
+    /// no stopper already took it. `None` means someone else stopped/reaped it.
+    pub async fn wait_exit(&self) -> Option<std::io::Result<std::process::ExitStatus>> {
+        let mut child = self.lock().take()?;
+        Some(child.wait().await)
     }
 
     fn release(&self) {
@@ -264,6 +283,22 @@ impl TranscodeSession {
     pub fn take_stdout(&mut self) -> Result<tokio::process::ChildStdout, TranscodeError> {
         self.control.take_stdout()
     }
+
+    /// The bounded stderr tail captured for this child.
+    pub fn stderr(&self) -> StderrHandle {
+        self.control.stderr()
+    }
+
+    /// The stderr tail once the drain reaches EOF, bounded by `timeout`.
+    pub async fn stderr_tail_settled(&self, timeout: std::time::Duration) -> String {
+        self.control.stderr().tail_settled(timeout).await
+    }
+
+    /// Wait for the child's natural exit and reap it. `None` when a stopper
+    /// already took the child.
+    pub async fn wait_exit(&self) -> Option<std::io::Result<std::process::ExitStatus>> {
+        self.control.wait_exit().await
+    }
 }
 
 impl Drop for TranscodeSession {
@@ -307,6 +342,14 @@ pub enum TranscodeError {
     /// transcode failure.
     #[error("transcode cancelled")]
     Cancelled,
+
+    /// No output and no child CPU progress for the stall timeout (or no first
+    /// output before the startup deadline): the child was stopped and reaped.
+    #[error("transcode stalled: {stderr}")]
+    Stalled {
+        /// Captured bounded stderr tail, for server-side diagnostics.
+        stderr: String,
+    },
 }
 
 // --- Stub runner (test-only) ---------------------------------------------------
@@ -694,14 +737,11 @@ where
     let Some(stdout) = child.stdout.take() else {
         return Err(TranscodeError::SpawnError("no progress pipe".to_owned()));
     };
-    let stderr = child.stderr.take();
-    let stderr_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        if let Some(mut stderr) = stderr {
-            let _ = tokio::io::AsyncReadExt::read_to_end(&mut stderr, &mut buf).await;
-        }
-        buf
-    });
+    let stderr = child
+        .stderr
+        .take()
+        .map(StderrHandle::spawn)
+        .unwrap_or_default();
 
     let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(stdout));
     let mut out_time_us = 0_i64;
@@ -731,7 +771,9 @@ where
         _ = cancel.cancelled() => {
             let stopped =
                 crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY).await;
-            let _ = stderr_task.await;
+            let _ = stderr
+                .tail_settled(std::time::Duration::from_secs(2))
+                .await;
             let _ = tokio::fs::remove_file(output).await;
             if !stopped.is_reaped() {
                 tracing::warn!(
@@ -749,7 +791,9 @@ where
         _ = cancel.cancelled() => {
             let stopped =
                 crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY).await;
-            let _ = stderr_task.await;
+            let _ = stderr
+                .tail_settled(std::time::Duration::from_secs(2))
+                .await;
             let _ = tokio::fs::remove_file(output).await;
             if !stopped.is_reaped() {
                 tracing::warn!(
@@ -760,10 +804,10 @@ where
             return Err(TranscodeError::Cancelled);
         }
     };
-    let stderr = stderr_task.await.unwrap_or_default();
+    let stderr = stderr.tail_settled(std::time::Duration::from_secs(2)).await;
 
     if !status.success() {
-        let stderr_text = String::from_utf8_lossy(&stderr);
+        let stderr_text = stderr.as_str();
         let _ = tokio::fs::remove_file(output).await;
         let lines: Vec<&str> = stderr_text
             .lines()
@@ -805,6 +849,13 @@ mod tests {
             "failed to spawn transcoder: io error"
         );
         assert_eq!(TranscodeError::Cancelled.to_string(), "transcode cancelled");
+        assert_eq!(
+            TranscodeError::Stalled {
+                stderr: "hung".into()
+            }
+            .to_string(),
+            "transcode stalled: hung"
+        );
     }
 
     #[test]

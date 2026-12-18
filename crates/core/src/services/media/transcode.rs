@@ -5,16 +5,22 @@
 use crate::shutdown::ShutdownCoordinator;
 use mariner_db::models::technical_info::MediaTechnicalInfo;
 use mariner_media::hardware::Mechanism;
-use mariner_media::process::DEFAULT_STOP_POLICY;
+use mariner_media::process::{DEFAULT_STOP_POLICY, StallTracker, StderrHandle, child_cpu_ticks};
 use mariner_media::transcode::{
     REMUXABLE_SOURCE_CONTAINERS, REMUXABLE_VIDEO_CODECS, audio_encoder_for, build_extra_flags,
     container_args, remuxable_pair, video_encoder_for,
 };
-use mariner_media::transcode::{TranscodeError, TranscodeRunner, TranscodeSession};
+use mariner_media::transcode::{
+    TranscodeControl, TranscodeError, TranscodeRunner, TranscodeSession,
+};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use thiserror::Error;
-use tokio::sync::Semaphore;
+use tokio::io::AsyncReadExt;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_util::sync::CancellationToken;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -40,16 +46,23 @@ pub enum TranscodeServiceError {
     /// The client requested a codec or container we don't know how to encode.
     #[error("unsupported transcode target: {0}")]
     UnsupportedTarget(String),
+
+    /// No transcode slot became free before the acquire deadline.
+    #[error("all transcode slots are busy; try again shortly")]
+    Busy,
 }
 
 // ---------------------------------------------------------------------------
 // Encoder / container mappings
 // ---------------------------------------------------------------------------
 
-/// Cap on concurrent transcode sessions: process-per-request with no limit
-/// exhausts RAM under load (two 4K software transcodes can saturate a modest
-/// server), so requests beyond the limit wait for a slot.
+/// Default cap on concurrent direct-transcode sessions. The config
+/// `streaming.direct_transcode_max_concurrent` overrides it at wiring time.
 const MAX_CONCURRENT_TRANSCODES: usize = 2;
+
+const DEFAULT_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_STALL_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Transcoding capability: decision logic, ffmpeg flag construction, and the
 /// try-hardware-then-software fallback chain. The hardware runner is `None`
@@ -62,10 +75,258 @@ pub struct TranscodeService {
     /// flags at transcode time. `None` when software-only.
     hardware: Option<(Mechanism, u32)>,
     semaphore: Arc<Semaphore>,
+    /// Config `streaming.acquire_timeout_seconds`.
+    acquire_timeout: Duration,
+    /// Config `streaming.startup_timeout_seconds`.
+    startup_timeout: Duration,
+    /// Config `streaming.producer_stall_timeout_seconds`.
+    stall_timeout: Duration,
     /// When wired, every spawned direct transcode gets a watcher that stops
     /// its child (`SIGTERM` → bounded `SIGKILL`) once shutdown begins, even if
     /// the response stream is never polled.
     shutdown: Option<ShutdownCoordinator>,
+}
+
+/// Cancels and aborts the stall watchdog when its lease/stream owner drops.
+struct WatchdogGuard {
+    cancel: CancellationToken,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for WatchdogGuard {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        self.handle.abort();
+    }
+}
+
+/// The body stream produced by a direct transcode after its first chunk is ready.
+#[derive(Debug)]
+pub struct TranscodeByteStream {
+    rx: tokio::sync::mpsc::Receiver<Result<Vec<u8>, std::io::Error>>,
+}
+
+impl futures_util::Stream for TranscodeByteStream {
+    type Item = Result<Vec<u8>, std::io::Error>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        self.rx.poll_recv(cx)
+    }
+}
+
+/// Owns one direct HTTP transcode for its whole lifetime: the child session,
+/// the semaphore permit, the bounded stderr tail, and the armed stall watchdog.
+///
+/// Dropping the lease cancels the watchdog, stops the child (`TranscodeSession`
+/// drop), and only then releases the slot. Callers must keep the lease alive
+/// while reading stdout; [`start_stream`](Self::start_stream) transfers that
+/// ownership into the response stream.
+pub struct TranscodeLease {
+    /// Declared first so the watchdog is disarmed before the child is torn down.
+    watchdog: WatchdogGuard,
+    session: TranscodeSession,
+    permit: OwnedSemaphorePermit,
+    stdout: Option<tokio::process::ChildStdout>,
+    progress: Arc<AtomicU64>,
+    cause: Arc<std::sync::Mutex<Option<TranscodeError>>>,
+    stderr: StderrHandle,
+    startup_timeout: Duration,
+}
+
+impl std::fmt::Debug for TranscodeLease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TranscodeLease")
+            .field("pid", &self.session.pid())
+            .finish()
+    }
+}
+
+fn take_cause(cause: &std::sync::Mutex<Option<TranscodeError>>) -> Option<TranscodeError> {
+    cause
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take()
+}
+
+impl TranscodeLease {
+    /// The child pid while it is running.
+    pub fn pid(&self) -> Option<u32> {
+        self.session.pid()
+    }
+
+    /// The bounded stderr tail captured for this child.
+    pub fn stderr(&self) -> StderrHandle {
+        self.stderr.clone()
+    }
+
+    /// Wait for the first stdout chunk (bounded by the shared startup deadline)
+    /// and hand the lease to a byte stream. A timeout or early non-zero exit is
+    /// returned before any HTTP headers are committed.
+    pub async fn start_stream(mut self) -> Result<TranscodeByteStream, TranscodeServiceError> {
+        let Some(mut stdout) = self.stdout.take() else {
+            return Err(TranscodeServiceError::Runner(TranscodeError::SpawnError(
+                "stdout already taken from transcode lease".into(),
+            )));
+        };
+        let mut buf = vec![0u8; 64 * 1024];
+        let first = match tokio::time::timeout(self.startup_timeout, stdout.read(&mut buf)).await {
+            Ok(Ok(0)) => None,
+            Ok(Ok(n)) => {
+                self.progress.fetch_add(n as u64, Ordering::Relaxed);
+                Some(buf[..n].to_vec())
+            }
+            Ok(Err(e)) => {
+                self.watchdog.cancel.cancel();
+                let _ = self.session.control().stop(DEFAULT_STOP_POLICY).await;
+                let err =
+                    TranscodeError::SpawnError(format!("failed to read transcode stdout: {e}"));
+                tracing::warn!(error = %err, "direct transcode stdout read failed");
+                return Err(TranscodeServiceError::Runner(err));
+            }
+            Err(_) => {
+                self.watchdog.cancel.cancel();
+                let stopped = self.session.control().stop(DEFAULT_STOP_POLICY).await;
+                if let Some(outcome) = stopped
+                    && !outcome.is_reaped()
+                {
+                    tracing::warn!(
+                        outcome = ?outcome,
+                        "stalled direct transcode child could not be reaped"
+                    );
+                }
+                let stderr = self.stderr.tail_settled(Duration::from_secs(2)).await;
+                let err = TranscodeError::Stalled {
+                    stderr: stderr.trim().to_owned(),
+                };
+                tracing::warn!(
+                    timeout_s = self.startup_timeout.as_secs(),
+                    stderr = %stderr,
+                    "direct transcode startup stalled (no first output); stopped"
+                );
+                return Err(TranscodeServiceError::Runner(err));
+            }
+        };
+
+        if first.is_none() {
+            self.watchdog.cancel.cancel();
+            if let Some(err) = take_cause(&self.cause) {
+                return Err(TranscodeServiceError::Runner(err));
+            }
+            let status = self.session.wait_exit().await;
+            if let Some(err) = take_cause(&self.cause) {
+                return Err(TranscodeServiceError::Runner(err));
+            }
+            match status {
+                Some(Err(e)) => {
+                    let err = TranscodeError::SpawnError(format!("transcode wait failed: {e}"));
+                    tracing::warn!(error = %err, "direct transcode child wait failed");
+                    return Err(TranscodeServiceError::Runner(err));
+                }
+                Some(Ok(status)) if !status.success() => {
+                    let stderr = self.stderr.tail_settled(Duration::from_secs(2)).await;
+                    let err = TranscodeError::TranscodeFailed {
+                        status: status.to_string(),
+                        stderr: stderr.trim().to_owned(),
+                    };
+                    tracing::warn!(error = %err, "direct transcode exited before producing output");
+                    return Err(TranscodeServiceError::Runner(err));
+                }
+                Some(Ok(_)) => {
+                    // Clean zero-byte output: empty body, lease drops immediately.
+                    let (tx, rx) = tokio::sync::mpsc::channel(1);
+                    drop(tx);
+                    return Ok(TranscodeByteStream { rx });
+                }
+                None => {
+                    tracing::warn!("direct transcode child was stopped before producing output");
+                    return Err(TranscodeServiceError::Runner(TranscodeError::Cancelled));
+                }
+            }
+        }
+
+        // Transfer ownership into the pump task; dropping the receiver closes the
+        // channel, which exits the pump, drops the lease, kills the child, and
+        // releases the permit.
+        let TranscodeLease {
+            watchdog,
+            session,
+            permit,
+            stdout: _,
+            progress,
+            cause,
+            stderr,
+            startup_timeout: _,
+        } = self;
+        let control = session.control();
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(8);
+        tokio::spawn(async move {
+            let _lease_parts = (watchdog, session, permit);
+            if let Some(chunk) = first
+                && tx.send(Ok(chunk)).await.is_err()
+            {
+                return;
+            }
+            loop {
+                tokio::select! {
+                    _ = tx.closed() => return,
+                    read = stdout.read(&mut buf) => {
+                        match read {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                progress.fetch_add(n as u64, Ordering::Relaxed);
+                                if tx.send(Ok(buf[..n].to_vec())).await.is_err() {
+                                    return;
+                                }
+                            }
+                            Err(e) => {
+                                tracing::warn!(error = %e, "direct transcode stdout read failed");
+                                let _ = tx.send(Err(std::io::Error::other("transcode stream failed"))).await;
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(err) = take_cause(&cause) {
+                tracing::warn!(error = %err, "direct transcode stalled; closing stream");
+                let _ = tx
+                    .send(Err(std::io::Error::other("transcode stalled")))
+                    .await;
+                return;
+            }
+            let status = control.wait_exit().await;
+            match status {
+                Some(Ok(s)) if s.success() => {}
+                Some(Ok(s)) => {
+                    let stderr = stderr.tail_settled(Duration::from_secs(2)).await;
+                    let err = TranscodeError::TranscodeFailed {
+                        status: s.to_string(),
+                        stderr: stderr.trim().to_owned(),
+                    };
+                    tracing::warn!(error = %err, "direct transcode exited with error");
+                    let _ = tx
+                        .send(Err(std::io::Error::other("transcode failed")))
+                        .await;
+                }
+                Some(Err(e)) => {
+                    tracing::warn!(error = %e, "direct transcode child wait failed");
+                    let _ = tx
+                        .send(Err(std::io::Error::other("transcode failed")))
+                        .await;
+                }
+                None => {
+                    tracing::warn!("direct transcode child was stopped before exit");
+                    let _ = tx
+                        .send(Err(std::io::Error::other("transcode stopped")))
+                        .await;
+                }
+            }
+        });
+        Ok(TranscodeByteStream { rx })
+    }
 }
 
 /// Map a requested codec to the software encoder this artifact ships. VP8/VP9
@@ -92,6 +353,9 @@ impl TranscodeService {
             hardware_runner: None,
             hardware: None,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSCODES)),
+            acquire_timeout: DEFAULT_ACQUIRE_TIMEOUT,
+            startup_timeout: DEFAULT_STARTUP_TIMEOUT,
+            stall_timeout: DEFAULT_STALL_TIMEOUT,
             shutdown: None,
         }
     }
@@ -101,6 +365,21 @@ impl TranscodeService {
     /// still polled.
     pub fn with_shutdown(mut self, coordinator: ShutdownCoordinator) -> Self {
         self.shutdown = Some(coordinator);
+        self
+    }
+
+    /// Apply the shared `[streaming]` lifecycle limits (all restart-required).
+    pub fn with_streaming_limits(
+        mut self,
+        max_concurrent: usize,
+        acquire_timeout: Duration,
+        startup_timeout: Duration,
+        stall_timeout: Duration,
+    ) -> Self {
+        self.semaphore = Arc::new(Semaphore::new(max_concurrent.max(1)));
+        self.acquire_timeout = acquire_timeout;
+        self.startup_timeout = startup_timeout;
+        self.stall_timeout = stall_timeout;
         self
     }
 
@@ -142,6 +421,9 @@ impl TranscodeService {
             hardware_runner: Some(hardware),
             hardware: Some((mechanism, device)),
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSCODES)),
+            acquire_timeout: DEFAULT_ACQUIRE_TIMEOUT,
+            startup_timeout: DEFAULT_STARTUP_TIMEOUT,
+            stall_timeout: DEFAULT_STALL_TIMEOUT,
             shutdown: None,
         }
     }
@@ -272,8 +554,9 @@ impl TranscodeService {
         }
     }
 
-    /// Resolve encoders and container flags, gate concurrency on the
-    /// semaphore, then try hardware (if codec-compatible) before software.
+    /// Resolve encoders and container flags, acquire a slot within the shared
+    /// acquire deadline, then try hardware (if codec-compatible) before
+    /// software. Returns a lease that owns the permit/child/watchdog lifetime.
     /// `start_seconds` > 0 fast-seeks so an anchored session resumes at the
     /// playhead; `audio_channels` caps the AAC re-encode at 6ch.
     pub async fn start_transcode(
@@ -282,7 +565,7 @@ impl TranscodeService {
         profile: &TranscodeProfile,
         start_seconds: f64,
         audio_channels: Option<i64>,
-    ) -> Result<TranscodeSession, TranscodeServiceError> {
+    ) -> Result<TranscodeLease, TranscodeServiceError> {
         // Refuse new work once the root shutdown has begun: the child would be
         // killed by the same shutdown before it streamed a byte.
         if self
@@ -292,29 +575,33 @@ impl TranscodeService {
         {
             return Err(TranscodeServiceError::Runner(TranscodeError::Cancelled));
         }
-        let _permit = self.semaphore.acquire().await.map_err(|_| {
-            TranscodeServiceError::Runner(TranscodeError::SpawnError(
-                "transcode semaphore closed".into(),
-            ))
-        })?;
 
+        // Validate the requested target before touching the slot pool so an
+        // unsupported profile can never consume or wait on a permit.
         let (container_fmt, base_flags) = container_args(&profile.container).ok_or_else(|| {
             TranscodeServiceError::UnsupportedTarget(format!("container '{}'", profile.container))
         })?;
-
         let sw_video_enc = match &profile.video_codec {
             Some(vc) => direct_video_encoder(vc)?,
             None => "",
         };
-
         let audio_enc = match &profile.audio_codec {
             Some(ac) => audio_encoder_for(ac).ok_or_else(|| {
                 TranscodeServiceError::UnsupportedTarget(format!("audio codec '{}'", ac))
             })?,
             None => "",
         };
-
         let extra_flags = build_extra_flags(base_flags, sw_video_enc, audio_enc, audio_channels);
+
+        let permit =
+            tokio::time::timeout(self.acquire_timeout, self.semaphore.clone().acquire_owned())
+                .await
+                .map_err(|_| TranscodeServiceError::Busy)?
+                .map_err(|_| {
+                    TranscodeServiceError::Runner(TranscodeError::SpawnError(
+                        "transcode semaphore closed".into(),
+                    ))
+                })?;
 
         // Try hardware if available and codec-compatible. `hardware` is always
         // set whenever `hardware_runner` is (they're built together), so
@@ -343,10 +630,7 @@ impl TranscodeService {
                 )
                 .await
             {
-                Ok(session) => {
-                    self.watch_transcode(&session);
-                    return Ok(session);
-                }
+                Ok(session) => return self.make_lease(session, permit),
                 Err(e) => {
                     tracing::warn!(
                         mechanism = mechanism.label(),
@@ -371,8 +655,98 @@ impl TranscodeService {
             )
             .await
             .map_err(TranscodeServiceError::from)?;
+        self.make_lease(session, permit)
+    }
+
+    fn make_lease(
+        &self,
+        mut session: TranscodeSession,
+        permit: OwnedSemaphorePermit,
+    ) -> Result<TranscodeLease, TranscodeServiceError> {
+        let stdout = session.take_stdout().map_err(TranscodeServiceError::from)?;
+        let progress = Arc::new(AtomicU64::new(0));
+        let cause = Arc::new(std::sync::Mutex::new(None));
+        let watchdog = self.spawn_stall_watchdog(&session, progress.clone(), cause.clone());
         self.watch_transcode(&session);
-        Ok(session)
+        let stderr = session.stderr();
+        Ok(TranscodeLease {
+            watchdog,
+            session,
+            permit,
+            stdout: Some(stdout),
+            progress,
+            cause,
+            stderr,
+            startup_timeout: self.startup_timeout,
+        })
+    }
+
+    fn spawn_stall_watchdog(
+        &self,
+        session: &TranscodeSession,
+        progress: Arc<AtomicU64>,
+        cause: Arc<std::sync::Mutex<Option<TranscodeError>>>,
+    ) -> WatchdogGuard {
+        let timeout = self.stall_timeout;
+        let cancel = CancellationToken::new();
+        let token = cancel.clone();
+        let control: Arc<TranscodeControl> = session.control();
+        let stderr = session.stderr();
+        let pid = session.pid();
+        let handle = tokio::spawn(async move {
+            let Some(pid) = pid else {
+                return;
+            };
+            let mut tracker = StallTracker::<u64>::new(timeout);
+            let mut tick = tokio::time::interval(StallTracker::<u64>::poll_interval(timeout));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = token.cancelled() => return,
+                    _ = tick.tick() => {
+                        let bytes = progress.load(Ordering::Relaxed);
+                        let cpu = child_cpu_ticks(pid).await;
+                        if tracker.observe(Instant::now(), bytes, cpu) {
+                            // Record the stall before stopping so the stream pump sees
+                            // the cause the moment stdout reaches EOF; settle the full
+                            // stderr tail afterwards.
+                            let early_stderr = stderr.tail().await;
+                            *cause
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                                Some(TranscodeError::Stalled {
+                                    stderr: early_stderr.trim().to_owned(),
+                                });
+                            let stopped = control.stop(DEFAULT_STOP_POLICY).await;
+                            if let Some(outcome) = stopped
+                                && !outcome.is_reaped()
+                            {
+                                tracing::warn!(
+                                    outcome = ?outcome,
+                                    "stalled direct transcode child could not be reaped"
+                                );
+                            }
+                            let stderr = stderr
+                                .tail_settled(Duration::from_secs(2))
+                                .await;
+                            tracing::warn!(
+                                timeout_s = timeout.as_secs(),
+                                stderr = %stderr,
+                                "direct transcode stalled (no output or CPU progress); stopped"
+                            );
+                            *cause
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                                Some(TranscodeError::Stalled {
+                                    stderr: stderr.trim().to_owned(),
+                                });
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        WatchdogGuard { cancel, handle }
     }
 }
 
@@ -1180,5 +1554,186 @@ mod tests {
             Err(TranscodeServiceError::Runner(TranscodeError::Cancelled))
         ));
         assert_eq!(runner.call_count(), 0, "no child may be spawned");
+    }
+    #[cfg(unix)]
+    fn write_fake_executable(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write script");
+        let mut perms = std::fs::metadata(&path)
+            .expect("script metadata")
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms).expect("chmod script");
+        path
+    }
+
+    fn default_profile() -> TranscodeProfile {
+        TranscodeProfile {
+            container: "mp4".into(),
+            video_codec: Some("h264".into()),
+            audio_codec: Some("aac".into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn lease_holds_permit_until_dropped_and_caps_with_bounded_busy() {
+        let sw = Arc::new(RecordingRunner::new_success());
+        let service = TranscodeService::new(sw.clone()).with_streaming_limits(
+            1,
+            std::time::Duration::from_millis(100),
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(300),
+        );
+        let first = service
+            .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
+            .await
+            .expect("first lease");
+        assert_eq!(sw.call_count(), 1);
+
+        let started = std::time::Instant::now();
+        let err = service
+            .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
+            .await
+            .expect_err("cap must reject while lease is held");
+        assert!(matches!(err, TranscodeServiceError::Busy));
+        assert!(started.elapsed() >= std::time::Duration::from_millis(80));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(sw.call_count(), 1, "a busy request must not spawn a child");
+
+        drop(first);
+        let second = service
+            .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
+            .await
+            .expect("permit released with lease drop");
+        assert_eq!(sw.call_count(), 2);
+        drop(second);
+    }
+
+    #[tokio::test]
+    async fn unsupported_target_is_rejected_before_waiting_for_a_slot() {
+        let sw = Arc::new(RecordingRunner::new_success());
+        let service = TranscodeService::new(sw.clone()).with_streaming_limits(
+            1,
+            std::time::Duration::from_millis(1),
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(300),
+        );
+        let held = service
+            .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
+            .await
+            .expect("first lease");
+        let bad = TranscodeProfile {
+            container: "avi".into(),
+            video_codec: Some("h264".into()),
+            audio_codec: Some("aac".into()),
+        };
+        let err = service
+            .start_transcode(Path::new("/dev/null"), &bad, 0.0, None)
+            .await
+            .expect_err("unsupported container");
+        assert!(matches!(err, TranscodeServiceError::UnsupportedTarget(_)));
+        assert_eq!(sw.call_count(), 1);
+        drop(held);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn startup_stall_returns_stalled_with_stderr_before_headers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = write_fake_executable(
+            dir.path(),
+            "hang-startup",
+            "echo 'startup-boom' >&2\nexec sleep 300",
+        );
+        let runner = mariner_media::transcode::FfmpegRunner::with_executable(
+            script.to_string_lossy().to_string(),
+        );
+        let service = TranscodeService::new(Arc::new(runner)).with_streaming_limits(
+            1,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(150),
+            std::time::Duration::from_secs(300),
+        );
+        let lease = service
+            .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
+            .await
+            .expect("spawn");
+        let pid = lease.pid().expect("pid");
+        let err = lease
+            .start_stream()
+            .await
+            .expect_err("startup must time out");
+        match err {
+            TranscodeServiceError::Runner(TranscodeError::Stalled { stderr }) => {
+                assert!(
+                    stderr.contains("startup-boom"),
+                    "stalled startup must surface bounded stderr, got: {stderr:?}"
+                );
+            }
+            other => panic!("expected Stalled, got {other:?}"),
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut gone = false;
+            for _ in 0..100 {
+                if !Path::new(&format!("/proc/{pid}")).exists() {
+                    gone = true;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            assert!(gone, "stalled startup child must be reaped");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stall_watchdog_reaps_a_hung_child_and_errors_the_stream() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = write_fake_executable(
+            dir.path(),
+            "hang-midstream",
+            "printf 'first'; echo 'mid-boom' >&2; exec sleep 300",
+        );
+        let runner = mariner_media::transcode::FfmpegRunner::with_executable(
+            script.to_string_lossy().to_string(),
+        );
+        let service = TranscodeService::new(Arc::new(runner)).with_streaming_limits(
+            1,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(250),
+        );
+        let lease = service
+            .start_transcode(Path::new("/dev/null"), &default_profile(), 0.0, None)
+            .await
+            .expect("spawn");
+        let pid = lease.pid().expect("pid");
+        let mut stream = lease.start_stream().await.expect("first chunk ready");
+        use futures_util::StreamExt as _;
+        let first = stream
+            .next()
+            .await
+            .expect("first chunk item")
+            .expect("first chunk ok");
+        assert_eq!(first, b"first");
+        let failure = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next())
+            .await
+            .expect("watchdog must fire")
+            .expect("stream must yield an error item");
+        assert!(failure.is_err(), "stalled stream must end with an error");
+        #[cfg(target_os = "linux")]
+        {
+            let mut gone = false;
+            for _ in 0..100 {
+                if !Path::new(&format!("/proc/{pid}")).exists() {
+                    gone = true;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            assert!(gone, "stalled child must be reaped");
+        }
     }
 }

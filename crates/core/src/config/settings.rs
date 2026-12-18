@@ -443,13 +443,6 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Streaming,
     },
     SettingDef {
-        key: "hls.producer_stall_timeout_seconds",
-        kind: SettingKind::U64,
-        env_var: Some("MARINER_HLS__PRODUCER_STALL_TIMEOUT_SECONDS"),
-        hot: false, // HLS session tasks copy supervisor limits at boot
-        section: SettingSection::Streaming,
-    },
-    SettingDef {
         key: "hls.max_concurrent_sessions",
         kind: SettingKind::U32,
         env_var: Some("MARINER_HLS__MAX_CONCURRENT_SESSIONS"),
@@ -475,6 +468,34 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         kind: SettingKind::U64,
         env_var: Some("MARINER_REMUX__TTL_SECONDS"),
         hot: false, // remux cleanup cadence is fixed at boot
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "streaming.acquire_timeout_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_STREAMING__ACQUIRE_TIMEOUT_SECONDS"),
+        hot: false, // streaming services copy it when they are constructed
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "streaming.startup_timeout_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_STREAMING__STARTUP_TIMEOUT_SECONDS"),
+        hot: false, // streaming services copy it when they are constructed
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "streaming.producer_stall_timeout_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_STREAMING__PRODUCER_STALL_TIMEOUT_SECONDS"),
+        hot: false, // streaming services copy it when they are constructed
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "streaming.direct_transcode_max_concurrent",
+        kind: SettingKind::Usize,
+        env_var: Some("MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT"),
+        hot: false, // the direct-transcode semaphore is sized at boot
         section: SettingSection::Streaming,
     },
     SettingDef {
@@ -683,11 +704,14 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 "hls.max_session_bytes" => (0, u64::MAX),
                 "hls.max_cache_bytes" => (0, u64::MAX),
                 "hls.seek_back_grace_seconds" => (0, u64::MAX),
-                "hls.producer_stall_timeout_seconds" => (30, 3600),
                 "hls.max_concurrent_sessions" => (1, 64),
                 "hls.max_sessions_per_user" => (1, 64),
                 "remux.max_concurrent" => (1, 64),
                 "remux.ttl_seconds" => (60, u64::MAX),
+                "streaming.acquire_timeout_seconds" => (1, 60),
+                "streaming.startup_timeout_seconds" => (1, 60),
+                "streaming.producer_stall_timeout_seconds" => (30, 3600),
+                "streaming.direct_transcode_max_concurrent" => (1, 64),
                 "enrichment.max_concurrent" => (1, 64),
                 "enrichment.per_item_timeout_seconds" => (5, 3600),
                 "enrichment.probe_max_concurrent" => (1, 64),

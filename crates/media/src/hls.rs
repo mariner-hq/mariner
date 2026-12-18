@@ -4,11 +4,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 use tracing;
+
+use crate::process::StderrHandle;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenditionTier {
@@ -85,21 +86,11 @@ pub fn resolve_tiers(source_width: u32, source_height: u32) -> Vec<RenditionTier
 pub struct HlsTranscodeHandle {
     child: tokio::process::Child,
     session_dir: PathBuf,
-    /// Retained stderr tail, written by the drain task spawned in `start_hls_transcode`.
-    stderr: Arc<tokio::sync::Mutex<StderrCapture>>,
+    /// Retained stderr tail, drained continuously by the shared media helper.
+    stderr: StderrHandle,
     /// True once `wait`/`try_wait` reaped the child, so `drop` must not `start_kill`
     /// it and log a spurious warning.
     reaped: bool,
-}
-
-/// Bounded stderr retention: enough to show the failure, small enough for a long transcode.
-const STDERR_TAIL_CAP: usize = 8 * 1024;
-
-/// `done` flips at pipe EOF, so callers can wait for the final failure text.
-#[derive(Default)]
-struct StderrCapture {
-    tail: String,
-    done: bool,
 }
 
 impl std::fmt::Debug for HlsTranscodeHandle {
@@ -151,23 +142,14 @@ impl HlsTranscodeHandle {
     }
 
     pub async fn stderr_tail(&self) -> String {
-        self.stderr.lock().await.tail.clone()
+        self.stderr.tail().await
     }
 
     /// The stderr tail once the drain reaches EOF, bounded by `timeout` — a
     /// just-exited process flushes immediately, but the task may not have been
     /// scheduled yet.
     pub async fn stderr_tail_settled(&self, timeout: Duration) -> String {
-        let deadline = tokio::time::Instant::now() + timeout;
-        loop {
-            {
-                let capture = self.stderr.lock().await;
-                if capture.done || tokio::time::Instant::now() >= deadline {
-                    return capture.tail.clone();
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+        self.stderr.tail_settled(timeout).await
     }
 }
 
@@ -385,36 +367,15 @@ pub async fn start_hls_transcode(
         _ => HlsError::SpawnError(e.to_string()),
     })?;
 
-    // Drain stderr into a bounded tail. The pipe must be read continuously
-    // (a full pipe would block ffmpeg mid-transcode) and the tail gives the
-    // failure diagnostics a real error message to log instead of silence.
-    let stderr = Arc::new(tokio::sync::Mutex::new(StderrCapture::default()));
-    if let Some(stderr_pipe) = child.stderr.take() {
-        let capture = stderr.clone();
-        tokio::spawn(async move {
-            use tokio::io::AsyncReadExt;
-            let mut reader = stderr_pipe;
-            let mut buf = [0u8; 4096];
-            let mut bytes: Vec<u8> = Vec::new();
-            loop {
-                match reader.read(&mut buf).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        bytes.extend_from_slice(&buf[..n]);
-                        // Trim the tail amortized once per cap of growth instead of
-                        // memmoving on every 4 KiB read; `-loglevel error` writes almost
-                        // nothing anyway.
-                        if bytes.len() > STDERR_TAIL_CAP * 2 {
-                            bytes.drain(..bytes.len() - STDERR_TAIL_CAP);
-                        }
-                    }
-                }
-            }
-            let mut capture = capture.lock().await;
-            capture.tail = String::from_utf8_lossy(&bytes).into_owned();
-            capture.done = true;
-        });
-    }
+    // Drain stderr into the shared bounded tail. The pipe must be read
+    // continuously (a full pipe would block ffmpeg mid-transcode) and the tail
+    // gives the failure diagnostics a real error message to log instead of
+    // silence.
+    let stderr = child
+        .stderr
+        .take()
+        .map(StderrHandle::spawn)
+        .unwrap_or_default();
 
     Ok(HlsTranscodeHandle {
         child,
@@ -2588,7 +2549,7 @@ mod tests {
         let mut handle = HlsTranscodeHandle {
             child,
             session_dir: tmp.path().to_path_buf(),
-            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            stderr: StderrHandle::default(),
             reaped: false,
         };
         // Give the shell time to install its SIGTERM trap before the stop.
@@ -2623,7 +2584,7 @@ mod tests {
         let mut handle = HlsTranscodeHandle {
             child,
             session_dir: tmp.path().to_path_buf(),
-            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            stderr: StderrHandle::default(),
             reaped: false,
         };
 
@@ -2660,7 +2621,7 @@ mod tests {
         let mut handle = HlsTranscodeHandle {
             child,
             session_dir: tmp.path().to_path_buf(),
-            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            stderr: StderrHandle::default(),
             reaped: false,
         };
 
@@ -2718,7 +2679,7 @@ mod tests {
         let mut handle = HlsTranscodeHandle {
             child,
             session_dir: std::path::PathBuf::from("/tmp"),
-            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            stderr: StderrHandle::default(),
             reaped: false,
         };
 

@@ -589,6 +589,12 @@ async fn run() {
     // longer being polled during the drain.
     state.transcode_service = state
         .transcode_service
+        .with_streaming_limits(
+            config.streaming.direct_transcode_max_concurrent,
+            Duration::from_secs(config.streaming.acquire_timeout_seconds),
+            Duration::from_secs(config.streaming.startup_timeout_seconds),
+            Duration::from_secs(config.streaming.producer_stall_timeout_seconds),
+        )
         .with_shutdown(media_shutdown.clone());
     // Per-library mount circuit breaker: fail fast on a hung/dead mount. Shared
     // by browse (503 when offline) and the scanner (probe before a walk).
@@ -1703,7 +1709,11 @@ fn wire_hls_service(config: &Config, encoder: LadderEncoder, av1_hw_decode: bool
         config.hls.max_session_bytes,
         config.hls.max_cache_bytes,
         config.hls.seek_back_grace_seconds,
-        config.hls.producer_stall_timeout_seconds,
+        config.streaming.producer_stall_timeout_seconds,
+    )
+    .with_streaming_timeouts(
+        Duration::from_secs(config.streaming.acquire_timeout_seconds),
+        Duration::from_secs(config.streaming.startup_timeout_seconds),
     )
     .with_encoder(encoder)
     .with_gpu_ladder(config.hls.full_gpu_ladder)
@@ -1726,10 +1736,12 @@ fn wire_hls_service(config: &Config, encoder: LadderEncoder, av1_hw_decode: bool
 /// Remux (Direct Stream) service with the configured cache dir, concurrency and
 /// TTL, replacing the stock AppState default.
 fn wire_remux_service(config: &Config) -> RemuxService {
-    let service = RemuxService::new(
+    let service = RemuxService::with_streaming_limits(
         config.remux.cache_dir.clone(),
         config.remux.max_concurrent,
         config.remux.ttl_seconds,
+        Duration::from_secs(config.streaming.acquire_timeout_seconds),
+        Duration::from_secs(config.streaming.producer_stall_timeout_seconds),
     );
 
     tracing::info!(

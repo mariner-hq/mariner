@@ -93,8 +93,8 @@ pub mod system;
 pub mod util;
 
 pub use mariner_media::config::{
-    HardwareAccelSelection, HardwareConfig, HlsConfig, RemuxConfig, SubtitlesConfig,
-    TrickplayConfig,
+    HardwareAccelSelection, HardwareConfig, HlsConfig, RemuxConfig, StreamingConfig,
+    SubtitlesConfig, TrickplayConfig,
 };
 pub use mariner_media::hardware::{
     AUTO_DETECT_CANDIDATES, AccelPlan, LadderEncoder, Mechanism, OutputCodec, accel_plan,

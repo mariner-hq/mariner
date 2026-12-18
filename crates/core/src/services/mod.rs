@@ -153,7 +153,7 @@ pub use system::{
     SystemCounts, SystemService,
 };
 pub use technical_info::TechnicalInfoService;
-pub use transcode::{TranscodeProfile, TranscodeService};
+pub use transcode::{TranscodeByteStream, TranscodeLease, TranscodeProfile, TranscodeService};
 pub use trickplay::{
     JOB_KIND as TRICKPLAY_JOB_KIND, TrickplayGenerateReport, TrickplayPoolStatus, TrickplayService,
     TrickplayServiceError,

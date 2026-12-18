@@ -4,11 +4,13 @@
 //! concurrency, and cancellation.
 
 use std::path::Path;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
+use crate::process::{StallTracker, StderrHandle};
 use crate::transcode::{TRANSCODER, anchored_input};
 
 /// Errors from a single remux subprocess run.
@@ -36,6 +38,14 @@ pub enum RemuxRunError {
     /// failure; the partial output is removed either way.
     #[error("remux cancelled")]
     Cancelled,
+
+    /// No output and no child CPU progress for the stall timeout: the child
+    /// was stopped and reaped.
+    #[error("remux stalled (no output or CPU progress): {stderr}")]
+    Stalled {
+        /// Captured bounded stderr tail, for server-side diagnostics.
+        stderr: String,
+    },
 }
 
 // --- Runner abstraction ---
@@ -60,15 +70,23 @@ pub trait RemuxRunner: Send + Sync {
 }
 
 /// Default [`RemuxRunner`]: resolves ffmpeg from `PATH`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct FfmpegRemuxRunner {
     executable: String,
+    stall_timeout: Duration,
+}
+
+impl Default for FfmpegRemuxRunner {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl FfmpegRemuxRunner {
     pub fn new() -> Self {
         Self {
             executable: TRANSCODER.to_owned(),
+            stall_timeout: Duration::from_secs(300),
         }
     }
 
@@ -76,7 +94,37 @@ impl FfmpegRemuxRunner {
     pub fn with_executable(executable: impl Into<String>) -> Self {
         Self {
             executable: executable.into(),
+            stall_timeout: Duration::from_secs(300),
         }
+    }
+
+    /// How long the runner tolerates flat output-file and CPU progress before
+    /// stopping the child as stalled.
+    pub fn with_stall_timeout(mut self, timeout: Duration) -> Self {
+        self.stall_timeout = timeout;
+        self
+    }
+}
+
+/// Cheap progress signature of the output file the remuxer writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct FileProgress {
+    len: u64,
+    mtime_ns: u128,
+}
+
+async fn file_progress(path: &Path) -> FileProgress {
+    match tokio::fs::metadata(path).await {
+        Ok(meta) => FileProgress {
+            len: meta.len(),
+            mtime_ns: meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0),
+        },
+        Err(_) => FileProgress::default(),
     }
 }
 
@@ -136,48 +184,83 @@ impl RemuxRunner for FfmpegRemuxRunner {
             _ => RemuxRunError::SpawnError(e.to_string()),
         })?;
 
-        // Drain stderr concurrently (capped): `wait_with_output` would do this
-        // implicitly, but the run races cancellation, so the child must not
-        // deadlock on a full stderr pipe while we wait.
+        // Drain stderr continuously through the shared bounded tail so a chatty
+        // child cannot block and the failure diagnostics survive cancellation.
         let stderr = child
             .stderr
             .take()
-            .ok_or_else(|| RemuxRunError::SpawnError("failed to take remux stderr".into()))?;
-        let stderr_task = tokio::spawn(async move {
-            let mut buf = Vec::with_capacity(4096);
-            let mut capped = tokio::io::AsyncReadExt::take(stderr, 64 * 1024);
-            tokio::io::AsyncReadExt::read_to_end(&mut capped, &mut buf)
-                .await
-                .unwrap_or_default();
-            buf
-        });
+            .map(StderrHandle::spawn)
+            .unwrap_or_default();
 
-        let status = tokio::select! {
-            res = child.wait() => res.map_err(|e| RemuxRunError::SpawnError(e.to_string()))?,
-            _ = cancel.cancelled() => {
-                // Shutdown / re-anchor: SIGTERM first so ffmpeg closes the partial
-                // MP4, then a bounded SIGKILL and reap. The stderr drain is still
-                // awaited so the runner never leaves a task behind.
-                let stopped =
-                    crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY)
-                        .await;
-                let _ = stderr_task.await;
-                if !stopped.is_reaped() {
-                    tracing::warn!(
-                        outcome = ?stopped,
-                        "remux child could not be reaped during cancellation"
-                    );
+        // Two-signal stall watchdog: both output-file progress and child CPU
+        // ticks must stay flat for the full timeout before the child is reaped.
+        let pid = child.id();
+        let mut tracker = StallTracker::<FileProgress>::new(self.stall_timeout);
+        let mut stall_tick = tokio::time::interval(StallTracker::<FileProgress>::poll_interval(
+            self.stall_timeout,
+        ));
+        stall_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+        let status = loop {
+            tokio::select! {
+                res = child.wait() => {
+                    break res.map_err(|e| RemuxRunError::SpawnError(e.to_string()))?;
                 }
-                return Err(RemuxRunError::Cancelled);
+                _ = cancel.cancelled() => {
+                    // Shutdown / re-anchor: SIGTERM first so ffmpeg closes the partial
+                    // MP4, then a bounded SIGKILL and reap.
+                    let stopped =
+                        crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY)
+                            .await;
+                    let _ = stderr
+                        .tail_settled(Duration::from_secs(2))
+                        .await;
+                    if !stopped.is_reaped() {
+                        tracing::warn!(
+                            outcome = ?stopped,
+                            "remux child could not be reaped during cancellation"
+                        );
+                    }
+                    return Err(RemuxRunError::Cancelled);
+                }
+                _ = stall_tick.tick() => {
+                    let Some(pid) = pid else {
+                        continue;
+                    };
+                    let cpu = crate::process::child_cpu_ticks(pid).await;
+                    let progress = file_progress(output).await;
+                    if tracker.observe(Instant::now(), progress, cpu) {
+                        let stopped =
+                            crate::process::stop_child(&mut child, crate::process::DEFAULT_STOP_POLICY)
+                                .await;
+                        let stderr = stderr
+                            .tail_settled(Duration::from_secs(2))
+                            .await;
+                        if !stopped.is_reaped() {
+                            tracing::warn!(
+                                outcome = ?stopped,
+                                "stalled remux child could not be reaped"
+                            );
+                        }
+                        tracing::warn!(
+                            timeout_s = self.stall_timeout.as_secs(),
+                            stderr = %stderr,
+                            "remux producer stalled (no output or CPU progress); stopped"
+                        );
+                        return Err(RemuxRunError::Stalled {
+                            stderr: stderr.trim().to_owned(),
+                        });
+                    }
+                }
             }
         };
 
-        let stderr = stderr_task.await.unwrap_or_default();
+        let stderr = stderr.tail_settled(Duration::from_secs(2)).await;
 
         if !status.success() {
             return Err(RemuxRunError::RemuxFailed {
                 status: status.to_string(),
-                stderr: String::from_utf8_lossy(&stderr).trim().to_owned(),
+                stderr: stderr.trim().to_owned(),
             });
         }
         Ok(())

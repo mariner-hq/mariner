@@ -5,7 +5,7 @@
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
-use crate::services::remux::{GrowingRemux, RemuxService, RemuxTarget};
+use crate::services::remux::{GrowingRemux, RemuxError, RemuxService, RemuxTarget};
 use crate::services::transcode::{TranscodeProfile, TranscodeService};
 use crate::{ItemId, UserId};
 use mariner_db::models::error::ModelError;
@@ -112,6 +112,11 @@ pub enum StreamError {
 
     #[error("database error: {0}")]
     DatabaseError(String),
+
+    /// A required media slot (currently the remux pool) stayed busy past its
+    /// bounded acquire deadline; retryable by the client.
+    #[error("{0}")]
+    Busy(String),
 }
 
 impl From<ModelError> for StreamError {
@@ -206,19 +211,19 @@ impl StreamService {
     /// The fallbacks are deliberate non-errors: no probe data → direct play
     /// (the safe default), a remux that fails at runtime → transcode so the
     /// request still produces playable bytes. `probe` (HEAD) never builds.
-    pub async fn serving_plan(req: ServingRequest<'_>) -> MediaServePlan {
+    pub async fn serving_plan(req: ServingRequest<'_>) -> Result<MediaServePlan, StreamError> {
         let Some(profile) = req.profile else {
-            return MediaServePlan::Direct;
+            return Ok(MediaServePlan::Direct);
         };
 
         if TranscodeService::can_direct_play(req.tech_info, profile) {
-            return MediaServePlan::Direct;
+            return Ok(MediaServePlan::Direct);
         }
 
         if !TranscodeService::can_remux(req.tech_info, profile) {
-            return MediaServePlan::Transcode {
+            return Ok(MediaServePlan::Transcode {
                 profile: profile.clone(),
-            };
+            });
         }
 
         // The cache key encodes source identity and the anchor, so a resume at
@@ -239,9 +244,9 @@ impl StreamService {
                 target = %target.display(),
                 "remux previously failed; falling back to transcode"
             );
-            return MediaServePlan::Transcode {
+            return Ok(MediaServePlan::Transcode {
                 profile: profile.clone(),
-            };
+            });
         }
 
         // Guests may consume the remux cache but never build it, or a share
@@ -251,25 +256,25 @@ impl StreamService {
         // waits on a job that won't start.
         if !req.may_build {
             if req.remux.is_complete(&target).await {
-                return MediaServePlan::RemuxComplete { path: target };
+                return Ok(MediaServePlan::RemuxComplete { path: target });
             }
             if let Some(handle) = req.remux.in_flight_handle(&target).await {
-                return MediaServePlan::RemuxGrowing {
+                return Ok(MediaServePlan::RemuxGrowing {
                     handle: Some(handle),
-                };
+                });
             }
-            return MediaServePlan::Transcode {
+            return Ok(MediaServePlan::Transcode {
                 profile: profile.clone(),
-            };
+            });
         }
 
         if req.probe {
             // Report the current state without building anything.
-            return if req.remux.is_complete(&target).await {
+            return Ok(if req.remux.is_complete(&target).await {
                 MediaServePlan::RemuxComplete { path: target }
             } else {
                 MediaServePlan::RemuxGrowing { handle: None }
-            };
+            });
         }
 
         match req
@@ -283,19 +288,22 @@ impl StreamService {
             )
             .await
         {
-            Ok(RemuxTarget::Complete { path }) => MediaServePlan::RemuxComplete { path },
-            Ok(RemuxTarget::Growing { handle }) => MediaServePlan::RemuxGrowing {
+            Ok(RemuxTarget::Complete { path }) => Ok(MediaServePlan::RemuxComplete { path }),
+            Ok(RemuxTarget::Growing { handle }) => Ok(MediaServePlan::RemuxGrowing {
                 handle: Some(handle),
-            },
+            }),
+            Err(RemuxError::Busy) => Err(StreamError::Busy(
+                "all remux slots are busy; try again shortly".into(),
+            )),
             Err(e) => {
                 tracing::warn!(
                     item_id = %req.item_id,
                     error = %e,
                     "remux failed; falling back to transcode"
                 );
-                MediaServePlan::Transcode {
+                Ok(MediaServePlan::Transcode {
                     profile: profile.clone(),
-                }
+                })
             }
         }
     }
@@ -1244,7 +1252,8 @@ mod tests {
             None,
             false,
         ))
-        .await;
+        .await
+        .expect("serving plan");
         assert!(matches!(plan, MediaServePlan::Direct));
     }
 
@@ -1260,7 +1269,8 @@ mod tests {
             Some(&tech),
             false,
         ))
-        .await;
+        .await
+        .expect("serving plan");
         assert!(matches!(plan, MediaServePlan::Direct));
     }
 
@@ -1276,7 +1286,8 @@ mod tests {
             None,
             false,
         ))
-        .await;
+        .await
+        .expect("serving plan");
         assert!(matches!(plan, MediaServePlan::Direct));
     }
 
@@ -1293,7 +1304,8 @@ mod tests {
             Some(&tech),
             false,
         ))
-        .await;
+        .await
+        .expect("serving plan");
         assert!(
             matches!(plan, MediaServePlan::Transcode { ref profile } if profile == &mp4_profile()),
             "non-remuxable source must transcode"
@@ -1322,7 +1334,8 @@ mod tests {
             Some(&tech),
             false,
         ))
-        .await;
+        .await
+        .expect("serving plan");
 
         // First play resolves to growing: the job runs as a background task.
         let MediaServePlan::RemuxGrowing {
@@ -1347,7 +1360,8 @@ mod tests {
             Some(&tech),
             false,
         ))
-        .await;
+        .await
+        .expect("serving plan");
         assert!(matches!(plan, MediaServePlan::RemuxComplete { .. }));
         assert_eq!(runner.call_count(), 1, "the cached file must not re-run");
     }
@@ -1370,7 +1384,8 @@ mod tests {
             Some(&tech),
             true,
         ))
-        .await;
+        .await
+        .expect("serving plan");
         assert!(matches!(
             plan,
             MediaServePlan::RemuxGrowing { handle: None }
@@ -1396,7 +1411,8 @@ mod tests {
             Some(&tech),
             true,
         ))
-        .await;
+        .await
+        .expect("serving plan");
         assert!(matches!(plan, MediaServePlan::RemuxComplete { .. }));
         assert_eq!(runner.call_count(), 0, "a probe must never spawn a remux");
     }
@@ -1422,7 +1438,8 @@ mod tests {
             Some(&tech),
             false,
         ))
-        .await;
+        .await
+        .expect("serving plan");
         assert!(
             matches!(plan, MediaServePlan::Transcode { .. }),
             "guests must not build: {plan:?}"
@@ -1439,7 +1456,8 @@ mod tests {
             Some(&tech),
             true,
         ))
-        .await;
+        .await
+        .expect("serving plan");
         assert!(
             matches!(plan, MediaServePlan::Transcode { .. }),
             "guest probe must report the fallback: {plan:?}"
@@ -1463,7 +1481,8 @@ mod tests {
             Some(&tech),
             false,
         ))
-        .await;
+        .await
+        .expect("serving plan");
         assert!(
             matches!(plan, MediaServePlan::RemuxComplete { .. }),
             "guests still get completed cache entries: {plan:?}"
@@ -1495,7 +1514,8 @@ mod tests {
             Some(&tech),
             false,
         ))
-        .await;
+        .await
+        .expect("serving plan");
         let MediaServePlan::RemuxGrowing {
             handle: Some(handle),
         } = first
@@ -1519,10 +1539,85 @@ mod tests {
             Some(&tech),
             false,
         ))
-        .await;
+        .await
+        .expect("serving plan");
         assert!(
             matches!(second, MediaServePlan::Transcode { ref profile } if profile == &mp4_profile()),
             "a failed remux must degrade to a transcode, not retry forever: {second:?}"
         );
+    }
+    #[tokio::test]
+    async fn serving_plan_remux_busy_is_propagated_not_fallback() {
+        use std::sync::Arc;
+        use tokio::sync::Notify;
+
+        #[derive(Clone)]
+        struct BlockingRemuxRunner {
+            release: Arc<Notify>,
+        }
+        #[async_trait::async_trait]
+        impl crate::services::remux::RemuxRunner for BlockingRemuxRunner {
+            async fn remux(
+                &self,
+                _input: &Path,
+                _output: &Path,
+                _start_seconds: f64,
+                cancel: tokio_util::sync::CancellationToken,
+            ) -> Result<(), crate::services::remux::RemuxRunError> {
+                tokio::select! {
+                    _ = self.release.notified() => Ok(()),
+                    _ = cancel.cancelled() => Err(crate::services::remux::RemuxRunError::Cancelled),
+                }
+            }
+        }
+        let release = Arc::new(Notify::new());
+        let cache = tempfile::tempdir().expect("cache tempdir");
+        let remux = RemuxService::with_runner(
+            Arc::new(BlockingRemuxRunner {
+                release: release.clone(),
+            }),
+            cache.path().to_path_buf(),
+            1,
+            3600,
+        )
+        .with_acquire_timeout(std::time::Duration::from_millis(80));
+        let source_dir = tempfile::tempdir().expect("source tempdir");
+        let source_path = source_dir.path().join("movie.mkv");
+        tokio::fs::write(&source_path, b"source-bytes")
+            .await
+            .expect("write source");
+        let tech = probe("matroska,webm", "h264", "aac");
+        let meta = metadata(source_path.to_str().expect("path"));
+        let item_id = ItemId::new();
+
+        let first = StreamService::serving_plan(req(
+            &remux,
+            &item_id,
+            &meta,
+            Some(&mp4_profile()),
+            Some(&tech),
+            false,
+        ))
+        .await
+        .expect("first plan");
+        assert!(matches!(first, MediaServePlan::RemuxGrowing { .. }));
+
+        let second = StreamService::serving_plan(ServingRequest {
+            start_seconds: 500.0,
+            ..req(
+                &remux,
+                &item_id,
+                &meta,
+                Some(&mp4_profile()),
+                Some(&tech),
+                false,
+            )
+        })
+        .await;
+        assert!(
+            matches!(second, Err(StreamError::Busy(_))),
+            "exhausted remux pool must propagate retryable Busy, got: {second:?}"
+        );
+        release.notify_waiters();
     }
 }
