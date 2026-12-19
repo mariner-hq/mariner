@@ -1,6 +1,7 @@
 use super::model::{NewWebhookConfig, WebhookConfig};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::{UserId, WebhookConfigId};
 use sqlx::Sqlite;
 use tokio::sync::oneshot;
 
@@ -50,11 +51,15 @@ pub async fn find_by_id(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
     id: crate::WebhookConfigId,
 ) -> Result<WebhookConfig, ModelError> {
-    sqlx::query_as::<_, WebhookConfig>(
-        "SELECT id, url, event_types, created_by, created_at, enabled
+    sqlx::query_as!(
+        WebhookConfig,
+        "SELECT id AS \"id!: WebhookConfigId\", url AS \"url!: String\", \
+                event_types AS \"event_types!: String\", \
+                created_by AS \"created_by!: UserId\", \
+                created_at AS \"created_at!: i64\", enabled AS \"enabled!: bool\" \
          FROM webhook_configs WHERE id = ?1",
+        &id
     )
-    .bind(&id)
     .fetch_optional(executor)
     .await
     .map_err(ModelError::from)?
@@ -64,9 +69,13 @@ pub async fn find_by_id(
 pub async fn find_all(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
 ) -> Result<Vec<WebhookConfig>, ModelError> {
-    sqlx::query_as::<_, WebhookConfig>(
-        "SELECT id, url, event_types, created_by, created_at, enabled
-         FROM webhook_configs ORDER BY created_at DESC, id DESC",
+    sqlx::query_as!(
+        WebhookConfig,
+        "SELECT id AS \"id!: WebhookConfigId\", url AS \"url!: String\", \
+                event_types AS \"event_types!: String\", \
+                created_by AS \"created_by!: UserId\", \
+                created_at AS \"created_at!: i64\", enabled AS \"enabled!: bool\" \
+         FROM webhook_configs ORDER BY created_at DESC, id DESC"
     )
     .fetch_all(executor)
     .await
@@ -79,9 +88,13 @@ pub async fn find_enabled_for_event(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
     event_name: &str,
 ) -> Result<Vec<WebhookConfig>, ModelError> {
-    let enabled = sqlx::query_as::<_, WebhookConfig>(
-        "SELECT id, url, event_types, created_by, created_at, enabled
-         FROM webhook_configs WHERE enabled = 1",
+    let enabled = sqlx::query_as!(
+        WebhookConfig,
+        "SELECT id AS \"id!: WebhookConfigId\", url AS \"url!: String\", \
+                event_types AS \"event_types!: String\", \
+                created_by AS \"created_by!: UserId\", \
+                created_at AS \"created_at!: i64\", enabled AS \"enabled!: bool\" \
+         FROM webhook_configs WHERE enabled = 1"
     )
     .fetch_all(executor)
     .await
@@ -118,10 +131,10 @@ pub async fn delete_by_id(
 pub async fn has_enabled(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
 ) -> Result<bool, ModelError> {
-    let row: (bool,) =
-        sqlx::query_as("SELECT EXISTS(SELECT 1 FROM webhook_configs WHERE enabled = 1)")
-            .fetch_one(executor)
-            .await
-            .map_err(ModelError::from)?;
-    Ok(row.0)
+    sqlx::query_scalar!(
+        "SELECT EXISTS(SELECT 1 FROM webhook_configs WHERE enabled = 1) AS \"exists!: bool\""
+    )
+    .fetch_one(executor)
+    .await
+    .map_err(ModelError::from)
 }

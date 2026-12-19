@@ -33,11 +33,15 @@ to_scope() {
 
 detect_scopes() {
   local base="$1"
-  HAS_RUST=0 HAS_WEB=0 HAS_WEB_LITE=0 HAS_BRIDGE=0
+  HAS_RUST=0 HAS_WEB=0 HAS_WEB_LITE=0 HAS_BRIDGE=0 HAS_MIGRATIONS=0
   local changed
   changed="$(changed_paths "$base")"
   CHANGED="$changed"
   for f in $changed; do
+    case "$f" in
+      migrations/*|crates/db/*|scripts/verify/migration-upgrade.sh|scripts/build-upgrade-fixtures.py)
+        HAS_MIGRATIONS=1 ;;
+    esac
     case "$(to_scope "$f")" in
       rust) HAS_RUST=1 ;;
       web) HAS_WEB=1 ;;

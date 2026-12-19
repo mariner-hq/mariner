@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: UserFavoriteId\", user_id AS \"user_id!: UserId\", media_item_id AS \"media_item_id!: ItemId\", created_at AS \"created_at!: i64\" FROM user_favorites WHERE user_id = ?1 AND media_item_id = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: UserFavoriteId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_favorites",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "user_id!: UserId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_favorites",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "name": "media_item_id!: ItemId",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "user_favorites",
+            "name": "media_item_id"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "user_favorites",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6aa4f60303f4b76a2caaa6c987a5c2f6bdfa11df8b033c13a5b08404d07d7d83"
+}

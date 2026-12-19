@@ -1,0 +1,206 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: SubtitleId\", media_item_id AS \"media_item_id!: ItemId\", language AS \"language?: String\", title AS \"title?: String\", format AS \"format!: String\", source AS \"source!: SubtitleSource\", forced AS \"forced!: bool\", is_default AS \"is_default!: bool\", hearing_impaired AS \"hearing_impaired!: bool\", track_index AS \"track_index?: i64\", file_path AS \"file_path?: String\", converted_path AS \"converted_path?: String\", provider AS \"provider?: String\", provider_file_id AS \"provider_file_id?: String\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM subtitles WHERE id = ?1 AND media_item_id = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: SubtitleId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "media_item_id!: ItemId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "media_item_id"
+          }
+        }
+      },
+      {
+        "name": "language?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "name": "title?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "format!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "format"
+          }
+        }
+      },
+      {
+        "name": "source!: SubtitleSource",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "name": "forced!: bool",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "forced"
+          }
+        }
+      },
+      {
+        "name": "is_default!: bool",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "is_default"
+          }
+        }
+      },
+      {
+        "name": "hearing_impaired!: bool",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "hearing_impaired"
+          }
+        }
+      },
+      {
+        "name": "track_index?: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "track_index"
+          }
+        }
+      },
+      {
+        "name": "file_path?: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "file_path"
+          }
+        }
+      },
+      {
+        "name": "converted_path?: String",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "converted_path"
+          }
+        }
+      },
+      {
+        "name": "provider?: String",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "provider_file_id?: String",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "provider_file_id"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "69b74b1dc27a249760a62ea65adbc8f3c8d7c1ff182b93dd6aa45cefd126849b"
+}

@@ -7,30 +7,35 @@ use sqlx::SqlitePool;
 /// Whether any present episode of the season carries a `needs_review` flag —
 /// drives the best-effort-match badge on the season-detail page.
 pub async fn needs_review(pool: &SqlitePool, season_id: SeasonId) -> Result<bool, ModelError> {
-    let row: (i64,) = sqlx::query_as(
+    let row = sqlx::query_scalar!(
         "SELECT EXISTS (\
            SELECT 1 FROM media_items mi \
            JOIN media_metadata mm ON mm.media_item_id = mi.id \
            WHERE mi.season_id = ?1 AND mi.missing_since IS NULL AND mm.needs_review = 1\
-         )",
+         ) AS \"exists!: i64\"",
+        season_id
     )
-    .bind(season_id)
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(row.0 != 0)
+    Ok(row != 0)
 }
 
 pub async fn find_by_id(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     id: SeasonId,
 ) -> Result<TvSeason, ModelError> {
-    sqlx::query_as::<_, TvSeason>(
-        "SELECT id, show_id, season_number, provider_id, \
-             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
-             FROM tv_seasons WHERE id = ?1",
+    sqlx::query_as!(
+        TvSeason,
+        "SELECT id AS \"id!: SeasonId\", show_id AS \"show_id!: ShowId\", \
+                season_number AS \"season_number!: i64\", provider_id AS \"provider_id?: String\", \
+                poster_url AS \"poster_url?: String\", backdrop_url AS \"backdrop_url?: String\", \
+                overview AS \"overview?: String\", name AS \"name?: String\", \
+                year AS \"year?: i64\", air_date AS \"air_date?: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+         FROM tv_seasons WHERE id = ?1",
+        &id
     )
-    .bind(&id)
     .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -70,12 +75,17 @@ pub async fn find_by_show_id(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     show_id: ShowId,
 ) -> Result<Vec<TvSeason>, ModelError> {
-    sqlx::query_as::<_, TvSeason>(
-        "SELECT id, show_id, season_number, provider_id, \
-             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
-             FROM tv_seasons WHERE show_id = ?1 ORDER BY season_number",
+    sqlx::query_as!(
+        TvSeason,
+        "SELECT id AS \"id!: SeasonId\", show_id AS \"show_id!: ShowId\", \
+                season_number AS \"season_number!: i64\", provider_id AS \"provider_id?: String\", \
+                poster_url AS \"poster_url?: String\", backdrop_url AS \"backdrop_url?: String\", \
+                overview AS \"overview?: String\", name AS \"name?: String\", \
+                year AS \"year?: i64\", air_date AS \"air_date?: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+         FROM tv_seasons WHERE show_id = ?1 ORDER BY season_number",
+        show_id
     )
-    .bind(show_id)
     .fetch_all(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -124,13 +134,18 @@ pub async fn find_by_show_id_and_season_number(
     show_id: ShowId,
     season_number: i64,
 ) -> Result<Option<TvSeason>, ModelError> {
-    sqlx::query_as::<_, TvSeason>(
-        "SELECT id, show_id, season_number, provider_id, \
-             poster_url, backdrop_url, overview, name, year, air_date, created_at, updated_at \
-             FROM tv_seasons WHERE show_id = ?1 AND season_number = ?2",
+    sqlx::query_as!(
+        TvSeason,
+        "SELECT id AS \"id!: SeasonId\", show_id AS \"show_id!: ShowId\", \
+                season_number AS \"season_number!: i64\", provider_id AS \"provider_id?: String\", \
+                poster_url AS \"poster_url?: String\", backdrop_url AS \"backdrop_url?: String\", \
+                overview AS \"overview?: String\", name AS \"name?: String\", \
+                year AS \"year?: i64\", air_date AS \"air_date?: i64\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+         FROM tv_seasons WHERE show_id = ?1 AND season_number = ?2",
+        show_id,
+        season_number
     )
-    .bind(show_id)
-    .bind(season_number)
     .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

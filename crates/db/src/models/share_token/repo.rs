@@ -81,12 +81,15 @@ pub async fn find_by_token(
     token: &str,
 ) -> Result<Option<ShareToken>, ModelError> {
     let token_hash = TokenHash::from_raw(token);
-    sqlx::query_as::<_, ShareTokenRow>(
-        "SELECT id, scope_type, library_id, item_id, created_by, created_at, \
-                expires_at, revoked_at \
+    sqlx::query_as!(
+        ShareTokenRow,
+        "SELECT id AS \"id!: ShareTokenId\", scope_type AS \"scope_type!: ShareScope\", \
+                library_id AS \"library_id?: LibraryId\", item_id AS \"item_id?: ItemId\", \
+                created_by AS \"created_by!: UserId\", created_at AS \"created_at!: i64\", \
+                expires_at AS \"expires_at?: i64\", revoked_at AS \"revoked_at?: i64\" \
          FROM share_tokens WHERE token = ?1",
+        token_hash.as_str()
     )
-    .bind(token_hash.as_str())
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -98,12 +101,15 @@ pub async fn find_by_id(
     pool: &SqlitePool,
     id: &ShareTokenId,
 ) -> Result<Option<ShareToken>, ModelError> {
-    sqlx::query_as::<_, ShareTokenRow>(
-        "SELECT id, scope_type, library_id, item_id, created_by, created_at, \
-                expires_at, revoked_at \
+    sqlx::query_as!(
+        ShareTokenRow,
+        "SELECT id AS \"id!: ShareTokenId\", scope_type AS \"scope_type!: ShareScope\", \
+                library_id AS \"library_id?: LibraryId\", item_id AS \"item_id?: ItemId\", \
+                created_by AS \"created_by!: UserId\", created_at AS \"created_at!: i64\", \
+                expires_at AS \"expires_at?: i64\", revoked_at AS \"revoked_at?: i64\" \
          FROM share_tokens WHERE id = ?1",
+        id.to_string()
     )
-    .bind(id.to_string())
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -116,12 +122,15 @@ pub async fn list_by_creator(
     pool: &SqlitePool,
     created_by: UserId,
 ) -> Result<Vec<ShareToken>, ModelError> {
-    sqlx::query_as::<_, ShareTokenRow>(
-        "SELECT id, scope_type, library_id, item_id, created_by, created_at, \
-                expires_at, revoked_at \
+    sqlx::query_as!(
+        ShareTokenRow,
+        "SELECT id AS \"id!: ShareTokenId\", scope_type AS \"scope_type!: ShareScope\", \
+                library_id AS \"library_id?: LibraryId\", item_id AS \"item_id?: ItemId\", \
+                created_by AS \"created_by!: UserId\", created_at AS \"created_at!: i64\", \
+                expires_at AS \"expires_at?: i64\", revoked_at AS \"revoked_at?: i64\" \
          FROM share_tokens WHERE created_by = ?1 ORDER BY created_at DESC",
+        created_by
     )
-    .bind(created_by)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)
@@ -194,7 +203,7 @@ pub async fn delete(
     }
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug)]
 struct ShareTokenRow {
     id: ShareTokenId,
     scope_type: ShareScope,

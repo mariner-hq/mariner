@@ -93,11 +93,15 @@ fn push_genre_id_list(builder: &mut QueryBuilder<Sqlite>, genre_ids: &[GenreId])
 }
 
 pub async fn find_by_id(pool: &SqlitePool, id: GenreId) -> Result<Genre, ModelError> {
-    sqlx::query_as::<_, Genre>(
-        "SELECT id, name, created_at, updated_at \
+    sqlx::query_as!(
+        Genre,
+        "SELECT id AS \"id!: GenreId\", \
+                name AS \"name!: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
              FROM genres WHERE id = ?1",
+        &id
     )
-    .bind(&id)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -105,21 +109,32 @@ pub async fn find_by_id(pool: &SqlitePool, id: GenreId) -> Result<Genre, ModelEr
 }
 
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Genre>, ModelError> {
-    sqlx::query_as::<_, Genre>("SELECT id, name, created_at, updated_at FROM genres ORDER BY name")
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    sqlx::query_as!(
+        Genre,
+        "SELECT id AS \"id!: GenreId\", \
+                name AS \"name!: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM genres ORDER BY name"
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Find a genre by its exact (case-sensitive) name.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Genre>, ModelError> {
-    sqlx::query_as::<_, Genre>(
-        "SELECT id, name, created_at, updated_at \
+    sqlx::query_as!(
+        Genre,
+        "SELECT id AS \"id!: GenreId\", \
+                name AS \"name!: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
              FROM genres WHERE name = ?1",
+        name
     )
-    .bind(name)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -156,14 +171,18 @@ pub async fn find_genres_for_item(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Vec<Genre>, ModelError> {
-    sqlx::query_as::<_, Genre>(
-        "SELECT g.id, g.name, g.created_at, g.updated_at \
+    sqlx::query_as!(
+        Genre,
+        "SELECT g.id AS \"id!: GenreId\", \
+                g.name AS \"name!: String\", \
+                g.created_at AS \"created_at!: i64\", \
+                g.updated_at AS \"updated_at!: i64\" \
              FROM genres g \
              JOIN media_item_genres mig ON mig.genre_id = g.id \
              WHERE mig.media_item_id = ?1 \
              ORDER BY g.name",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -175,15 +194,19 @@ pub async fn find_genres_for_show(
     pool: &SqlitePool,
     show_id: ShowId,
 ) -> Result<Vec<Genre>, ModelError> {
-    sqlx::query_as::<_, Genre>(
-        "SELECT DISTINCT g.id, g.name, g.created_at, g.updated_at \
+    sqlx::query_as!(
+        Genre,
+        "SELECT DISTINCT g.id AS \"id!: GenreId\", \
+                g.name AS \"name!: String\", \
+                g.created_at AS \"created_at!: i64\", \
+                g.updated_at AS \"updated_at!: i64\" \
              FROM genres g \
              JOIN media_item_genres mig ON mig.genre_id = g.id \
              JOIN media_items mi ON mi.id = mig.media_item_id \
              WHERE mi.season_id IN (SELECT id FROM tv_seasons WHERE show_id = ?1) \
              ORDER BY g.name",
+        show_id
     )
-    .bind(show_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -195,15 +218,19 @@ pub async fn find_genres_for_season(
     pool: &SqlitePool,
     season_id: SeasonId,
 ) -> Result<Vec<Genre>, ModelError> {
-    sqlx::query_as::<_, Genre>(
-        "SELECT DISTINCT g.id, g.name, g.created_at, g.updated_at \
+    sqlx::query_as!(
+        Genre,
+        "SELECT DISTINCT g.id AS \"id!: GenreId\", \
+                g.name AS \"name!: String\", \
+                g.created_at AS \"created_at!: i64\", \
+                g.updated_at AS \"updated_at!: i64\" \
              FROM genres g \
              JOIN media_item_genres mig ON mig.genre_id = g.id \
              JOIN media_items mi ON mi.id = mig.media_item_id \
              WHERE mi.season_id = ?1 \
              ORDER BY g.name",
+        season_id
     )
-    .bind(season_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -272,19 +299,19 @@ pub async fn find_item_ids_by_genre(
     pool: &SqlitePool,
     params: &FindItemsByGenreParams,
 ) -> Result<Vec<ItemId>, ModelError> {
-    let rows: Vec<(ItemId,)> = sqlx::query_as(
-        "SELECT media_item_id FROM media_item_genres \
+    let rows = sqlx::query_scalar!(
+        "SELECT media_item_id AS \"media_item_id!: ItemId\" FROM media_item_genres \
              WHERE genre_id = ?1 ORDER BY media_item_id \
              LIMIT ?2 OFFSET ?3",
+        &params.genre_id,
+        params.limit,
+        params.offset
     )
-    .bind(&params.genre_id)
-    .bind(params.limit)
-    .bind(params.offset)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    Ok(rows.into_iter().map(|r| r.0).collect())
+    Ok(rows)
 }
 
 /// Raw count of `media_item_genres` rows for a genre, episodes included, with

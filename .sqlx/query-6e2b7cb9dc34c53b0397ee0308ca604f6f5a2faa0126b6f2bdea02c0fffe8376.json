@@ -1,0 +1,266 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT jobs.id AS \"id!: JobId\", jobs.kind AS \"kind!: String\", jobs.subject AS \"subject?: String\", m.title AS \"subject_title?: String\", jobs.status AS \"status!: JobStatus\", jobs.priority AS \"priority!: i64\", jobs.attempts AS \"attempts!: i64\", jobs.max_attempts AS \"max_attempts!: i64\", jobs.interruptions AS \"interruptions!: i64\", jobs.max_interruptions AS \"max_interruptions!: i64\", jobs.owner_user_id AS \"owner_user_id?: UserId\", u.username AS \"owner_username?: String\", jobs.progress_done AS \"progress_done?: i64\", jobs.progress_total AS \"progress_total?: i64\", jobs.progress_unit AS \"progress_unit?: ProgressUnit\", jobs.progress_rate AS \"progress_rate?: f64\", jobs.waiting_reason AS \"waiting_reason?: WaitingReason\", jobs.error AS \"error?: String\", jobs.created_at AS \"created_at!: i64\", jobs.started_at AS \"started_at?: i64\", jobs.finished_at AS \"finished_at?: i64\" FROM jobs LEFT JOIN users u ON u.id = jobs.owner_user_id LEFT JOIN media_metadata m ON m.media_item_id = jobs.subject WHERE jobs.id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: JobId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "kind!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "subject?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "subject"
+          }
+        }
+      },
+      {
+        "name": "subject_title?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "status!: JobStatus",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "priority!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "priority"
+          }
+        }
+      },
+      {
+        "name": "attempts!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "name": "max_attempts!: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "max_attempts"
+          }
+        }
+      },
+      {
+        "name": "interruptions!: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "interruptions"
+          }
+        }
+      },
+      {
+        "name": "max_interruptions!: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "max_interruptions"
+          }
+        }
+      },
+      {
+        "name": "owner_user_id?: UserId",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "owner_user_id"
+          }
+        }
+      },
+      {
+        "name": "owner_username?: String",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "name": "progress_done?: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "progress_done"
+          }
+        }
+      },
+      {
+        "name": "progress_total?: i64",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "progress_total"
+          }
+        }
+      },
+      {
+        "name": "progress_unit?: ProgressUnit",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "progress_unit"
+          }
+        }
+      },
+      {
+        "name": "progress_rate?: f64",
+        "ordinal": 15,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "progress_rate"
+          }
+        }
+      },
+      {
+        "name": "waiting_reason?: WaitingReason",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "waiting_reason"
+          }
+        }
+      },
+      {
+        "name": "error?: String",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 18,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "started_at?: i64",
+        "ordinal": 19,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "name": "finished_at?: i64",
+        "ordinal": 20,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "finished_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "6e2b7cb9dc34c53b0397ee0308ca604f6f5a2faa0126b6f2bdea02c0fffe8376"
+}

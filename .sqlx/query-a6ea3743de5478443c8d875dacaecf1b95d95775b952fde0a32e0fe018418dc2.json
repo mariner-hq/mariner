@@ -1,0 +1,158 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: MediaMarkerId\", media_item_id AS \"media_item_id!: ItemId\", kind AS \"kind!: MarkerKind\", start_seconds AS \"start_seconds!: f64\", end_seconds AS \"end_seconds?: f64\", title AS \"title?: String\", source AS \"source!: MarkerSource\", confidence AS \"confidence?: f64\", derived_from_chapter_id AS \"derived_from_chapter_id?: MediaMarkerId\", detection_method AS \"detection_method?: DetectionMethod\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM media_markers WHERE media_item_id = ?1 ORDER BY CASE kind WHEN 'intro' THEN 0 WHEN 'credits' THEN 1 ELSE 2 END, CASE source WHEN 'manual' THEN 0 WHEN 'detection' THEN 1 ELSE 2 END, start_seconds",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: MediaMarkerId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_markers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "media_item_id!: ItemId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_markers",
+            "name": "media_item_id"
+          }
+        }
+      },
+      {
+        "name": "kind!: MarkerKind",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_markers",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "start_seconds!: f64",
+        "ordinal": 3,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "media_markers",
+            "name": "start_seconds"
+          }
+        }
+      },
+      {
+        "name": "end_seconds?: f64",
+        "ordinal": 4,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "media_markers",
+            "name": "end_seconds"
+          }
+        }
+      },
+      {
+        "name": "title?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_markers",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "source!: MarkerSource",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_markers",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "name": "confidence?: f64",
+        "ordinal": 7,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "media_markers",
+            "name": "confidence"
+          }
+        }
+      },
+      {
+        "name": "derived_from_chapter_id?: MediaMarkerId",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_markers",
+            "name": "derived_from_chapter_id"
+          }
+        }
+      },
+      {
+        "name": "detection_method?: DetectionMethod",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_markers",
+            "name": "detection_method"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_markers",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_markers",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "a6ea3743de5478443c8d875dacaecf1b95d95775b952fde0a32e0fe018418dc2"
+}

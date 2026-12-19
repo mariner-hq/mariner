@@ -1,0 +1,47 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT library_id AS \"library_id!: LibraryId\",\nSUM(CASE WHEN missing_since IS NULL THEN 1 ELSE 0 END) AS \"present_count!: i64\",\nCOALESCE(SUM(CASE WHEN missing_since IS NULL THEN size ELSE 0 END), 0) AS \"present_bytes!: i64\",\nSUM(CASE WHEN missing_since IS NOT NULL THEN 1 ELSE 0 END) AS \"missing_count!: i64\"\nFROM media_items GROUP BY library_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "library_id!: LibraryId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "library_id"
+          }
+        }
+      },
+      {
+        "name": "present_count!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "present_bytes!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "missing_count!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4cf933b889df3ca4f8a6b915ea0c9faf7ef47b97733c70f4669e5f8100530f45"
+}

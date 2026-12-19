@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: ItemId\", path AS \"path!: String\" FROM media_items WHERE season_id = ?1 AND episode_number = ?2 AND missing_since IS NULL LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ItemId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "65f350c6e928d1240ea489e3a34099b9800e7ab06e5eb5052d9d80803b29b954"
+}

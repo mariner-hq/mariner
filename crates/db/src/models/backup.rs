@@ -20,9 +20,14 @@ pub struct Backup {
 
 /// Every backup, newest first.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Backup>, ModelError> {
-    sqlx::query_as::<_, Backup>(
-        "SELECT id, file_path, size_bytes, created_by, created_at FROM backups \
-         ORDER BY created_at DESC",
+    sqlx::query_as!(
+        Backup,
+        "SELECT id AS \"id!: BackupId\", \
+                file_path AS \"file_path!: String\", \
+                size_bytes AS \"size_bytes!: i64\", \
+                created_by AS \"created_by?: String\", \
+                created_at AS \"created_at!: i64\" \
+         FROM backups ORDER BY created_at DESC",
     )
     .fetch_all(pool)
     .await
@@ -31,10 +36,16 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Backup>, ModelError> {
 
 /// A single backup by id.
 pub async fn find_by_id(pool: &SqlitePool, id: BackupId) -> Result<Backup, ModelError> {
-    sqlx::query_as::<_, Backup>(
-        "SELECT id, file_path, size_bytes, created_by, created_at FROM backups WHERE id = ?1",
+    sqlx::query_as!(
+        Backup,
+        "SELECT id AS \"id!: BackupId\", \
+                file_path AS \"file_path!: String\", \
+                size_bytes AS \"size_bytes!: i64\", \
+                created_by AS \"created_by?: String\", \
+                created_at AS \"created_at!: i64\" \
+         FROM backups WHERE id = ?1",
+        &id
     )
-    .bind(&id)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)?

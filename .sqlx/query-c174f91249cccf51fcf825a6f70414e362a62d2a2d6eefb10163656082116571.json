@@ -1,0 +1,134 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: TrailerId\", provider AS \"provider!: String\", provider_key AS \"provider_key!: String\", name AS \"name?: String\", url AS \"url?: String\", site AS \"site?: String\", kind AS \"kind?: String\", is_official AS \"is_official?: i64\", language AS \"language?: String\", published_at AS \"published_at?: i64\" FROM media_item_trailers WHERE media_item_id = ?1 ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: TrailerId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_trailers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "provider!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_trailers",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "provider_key!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_trailers",
+            "name": "provider_key"
+          }
+        }
+      },
+      {
+        "name": "name?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_trailers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "url?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_trailers",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "site?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_trailers",
+            "name": "site"
+          }
+        }
+      },
+      {
+        "name": "kind?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_trailers",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "is_official?: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_item_trailers",
+            "name": "is_official"
+          }
+        }
+      },
+      {
+        "name": "language?: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_trailers",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "name": "published_at?: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_item_trailers",
+            "name": "published_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "c174f91249cccf51fcf825a6f70414e362a62d2a2d6eefb10163656082116571"
+}

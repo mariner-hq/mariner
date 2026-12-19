@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT s.media_item_id AS \"media_item_id!: ItemId\", m.path AS \"path!: String\" FROM subtitles s JOIN media_items m ON m.id = s.media_item_id WHERE s.source = 'embedded' AND s.converted_path IS NULL AND s.track_index IS NOT NULL AND s.format IN ('srt', 'ass', 'vtt') AND m.missing_since IS NULL LIMIT ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "media_item_id!: ItemId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subtitles",
+            "name": "media_item_id"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "4bde7b41c7721f64ae2c56c38642c7aae84d08a93abfa12a91f63eb7a880d656"
+}

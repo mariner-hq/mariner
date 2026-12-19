@@ -167,7 +167,14 @@ that history is consolidated into eighteen per-entity migrations
 (`migrations/20260725000001_libraries.sql` … `20260725000018_search.sql`, one
 entity each); quoted filenames are provenance, not files to open. See
 `migrations/README.md` for the entity map and order, the dev-DB reset and the
-schema-drift check.
+schema-drift check. Releases 0.1.0–0.2.1 recorded that baseline with an older
+schema-snapshot comment line; the migration runner reconciles that exact
+comment-only checksum difference on boot so those installations upgrade forward
+instead of failing with `VersionMismatch`. Checked-in synthetic fixtures from
+every released tag are exercised by the scoped upgrade gate. Backup
+restore (`apply_pending_restore`) stages the backup to a sibling temp file and
+atomically renames it over the live database; a failed staged restore leaves
+the existing DB intact and the marker retryable.
 
 ```mermaid
 erDiagram
@@ -2016,14 +2023,13 @@ cargo sqlx prepare --workspace --database-url sqlite:///tmp/mariner-sqlx-prepare
   -- --all-targets
 ```
 
-The conversion is incremental: the first slice covers the library
-`find_by_id`/`find_all`/`count` queries plus `media_item::find_by_id` and
-`user::find_by_id`; other static queries keep running as raw `query*` calls and
-move over as they are touched. **Dynamic SQL stays raw and audited permanently**,
- the browse compiler (`browse_query/`), filter/sort builders, `IN (..)`
-expansion, and the write-actor templates compose SQL at runtime, which macros
-cannot express. Those are the only sanctioned runtime-SQL sites; do not add new
-ones for queries whose shape is known at compile time.
+All static production repository SQL under `crates/db/src/models/` is
+macro-checked; the ADR-003 guard bans raw runtime `sqlx::query*` calls in
+non-test model files. **Dynamic SQL stays raw and audited permanently**: the
+browse compiler (`browse_query/`), filter/sort builders, `IN (..)` expansion,
+and the write-actor templates compose SQL at runtime through `QueryBuilder`,
+which macros cannot express. Those are the only sanctioned runtime-SQL sites;
+do not add new ones for queries whose shape is known at compile time.
 
 ** additions:** New repository functions for the enrichment pipeline:
 - `tv_show::find_by_title_and_library(pool, title, library_id)` -- upsert-or-insert pattern

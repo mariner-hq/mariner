@@ -15,6 +15,8 @@ configuration, remote access, features, API reference, and roadmap.
 | [Chaos and failure injection](chaos.md) | The `mariner-chaos` scenario matrix and how to run it |
 | [Security threat model](security/threat-model.md) | Assets, trust boundaries, adversaries, controls, review triggers |
 | [Packaging and releases](packaging.md) | Docker, single binary, SBOM, signing, supply-chain gates, multi-arch, ffmpeg |
+| [Device matrix](qa/device-matrix.md) | Server/transcode and client/device playback acceptance matrix, check definitions, sample set |
+| [Production validation](qa/production-validation.md) | Pre-upgrade safety, verification checklist, and production-library coverage record |
 
 ## API contract
 

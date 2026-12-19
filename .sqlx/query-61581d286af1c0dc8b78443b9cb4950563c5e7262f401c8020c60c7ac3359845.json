@@ -1,0 +1,182 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: ImageId\", kind AS \"kind!: String\", provider AS \"provider!: String\", url AS \"url!: String\", width AS \"width?: i64\", height AS \"height?: i64\", language AS \"language?: String\", score AS \"score?: f64\", sort AS \"sort?: i64\", content_type AS \"content_type?: String\", cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM tv_show_images WHERE show_id = ?1 AND kind = ?2 ORDER BY score IS NULL, score DESC, width IS NULL, width DESC, sort, created_at LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ImageId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "kind!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "provider!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "url!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "width?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "width"
+          }
+        }
+      },
+      {
+        "name": "height?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "height"
+          }
+        }
+      },
+      {
+        "name": "language?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "language"
+          }
+        }
+      },
+      {
+        "name": "score?: f64",
+        "ordinal": 7,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "score"
+          }
+        }
+      },
+      {
+        "name": "sort?: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "sort"
+          }
+        }
+      },
+      {
+        "name": "content_type?: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "content_type"
+          }
+        }
+      },
+      {
+        "name": "cached_at?: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "cached_at"
+          }
+        }
+      },
+      {
+        "name": "cached_size?: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "cached_size"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_show_images",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "61581d286af1c0dc8b78443b9cb4950563c5e7262f401c8020c60c7ac3359845"
+}

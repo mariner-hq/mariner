@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(SUM(d.estimated_bytes), 0) AS \"total!: i64\" FROM downloads d LEFT JOIN jobs j ON j.id = d.job_id WHERE d.user_id = ?1 AND d.ready_at IS NULL AND d.expires_at > ?2 AND (j.id IS NULL OR j.status IN ('queued', 'running'))",
+  "describe": {
+    "columns": [
+      {
+        "name": "total!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bb500e32c223732893ae835ba9076a8e001b2292c92de378d2f3461681d42dbd"
+}

@@ -18,19 +18,29 @@ pub struct AppSetting {
 
 /// Every persisted override.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<AppSetting>, ModelError> {
-    sqlx::query_as::<_, AppSettingRow>("SELECT key, value, updated_at FROM app_settings")
-        .fetch_all(pool)
-        .await
-        .map_err(ModelError::from)
-        .map(|rows| rows.into_iter().map(Into::into).collect())
+    sqlx::query_as!(
+        AppSettingRow,
+        "SELECT key AS \"key!: String\", \
+                value AS \"value!: String\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM app_settings"
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(ModelError::from)
+    .map(|rows| rows.into_iter().map(Into::into).collect())
 }
 
 /// A single override, if present.
 pub async fn find_by_key(pool: &SqlitePool, key: &str) -> Result<Option<AppSetting>, ModelError> {
-    sqlx::query_as::<_, AppSettingRow>(
-        "SELECT key, value, updated_at FROM app_settings WHERE key = ?1",
+    sqlx::query_as!(
+        AppSettingRow,
+        "SELECT key AS \"key!: String\", \
+                value AS \"value!: String\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM app_settings WHERE key = ?1",
+        key
     )
-    .bind(key)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)

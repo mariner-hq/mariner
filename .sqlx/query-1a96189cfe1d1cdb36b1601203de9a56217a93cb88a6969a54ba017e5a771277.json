@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: ShareTokenId\", scope_type AS \"scope_type!: ShareScope\", library_id AS \"library_id?: LibraryId\", item_id AS \"item_id?: ItemId\", created_by AS \"created_by!: UserId\", created_at AS \"created_at!: i64\", expires_at AS \"expires_at?: i64\", revoked_at AS \"revoked_at?: i64\" FROM share_tokens WHERE created_by = ?1 ORDER BY created_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ShareTokenId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "share_tokens",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "scope_type!: ShareScope",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "share_tokens",
+            "name": "scope_type"
+          }
+        }
+      },
+      {
+        "name": "library_id?: LibraryId",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "share_tokens",
+            "name": "library_id"
+          }
+        }
+      },
+      {
+        "name": "item_id?: ItemId",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "share_tokens",
+            "name": "item_id"
+          }
+        }
+      },
+      {
+        "name": "created_by!: UserId",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "share_tokens",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "share_tokens",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "expires_at?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "share_tokens",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "name": "revoked_at?: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "share_tokens",
+            "name": "revoked_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "1a96189cfe1d1cdb36b1601203de9a56217a93cb88a6969a54ba017e5a771277"
+}

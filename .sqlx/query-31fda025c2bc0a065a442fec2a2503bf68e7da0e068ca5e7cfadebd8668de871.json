@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT season_id AS \"season_id?: SeasonId\" FROM media_items WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "season_id?: SeasonId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "season_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "31fda025c2bc0a065a442fec2a2503bf68e7da0e068ca5e7cfadebd8668de871"
+}

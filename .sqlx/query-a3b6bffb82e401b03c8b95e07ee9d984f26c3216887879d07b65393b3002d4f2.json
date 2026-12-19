@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mi.id AS \"id!: ItemId\" FROM media_items mi JOIN media_technical_info ti ON ti.media_item_id = mi.id WHERE 'size:' || mi.size || ':' || ti.duration_seconds = ?1 AND mi.missing_since IS NULL AND NOT EXISTS (SELECT 1 FROM media_metadata emm WHERE emm.media_item_id = mi.id AND emm.provider IS NOT NULL AND emm.provider <> 'fallback' AND emm.provider_id IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM duplicate_resolutions dr WHERE dr.group_key = ?1) LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ItemId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "a3b6bffb82e401b03c8b95e07ee9d984f26c3216887879d07b65393b3002d4f2"
+}

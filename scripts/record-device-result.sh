@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
-# Append one validated real-device result to the T10 streaming matrix.
+# Append one validated result to the Mariner playback acceptance matrix.
 #
-#   scripts/record-device-result.sh --device chrome-desktop \
+#   scripts/record-device-result.sh --matrix client \
+#     --device chrome-desktop \
 #     --app "Chrome 142.0.7444.175 (macOS 15.1)" \
-#     --server-commit f815f2fb --cell hls --result pass \
+#     --server-version 0.4.0 --server-commit f815f2fb \
+#     --server-hardware "NAS Intel iGPU" \
+#     --cell hls --result pass \
 #     --evidence "https://example.invalid/run/123" \
-#     --start pass --seek pass --pause pass --desync pass \
+#     --start pass --seek pass --pause pass \
 #     --error-state pass --no-orphan pass \
 #     --notes "cold start 3.8 s; two 10 s and two 60 s seeks"
+#
+#   scripts/record-device-result.sh --matrix server \
+#     --device amd-vaapi --app "ffmpeg 9.0.1 (Linux 6.x)" \
+#     --server-version 0.4.0 --server-commit f815f2fb \
+#     --server-hardware "Local AMD iGPU" \
+#     --cell hdr-pq --result pass --evidence "logs/run-123" \
+#     --session pass --output-shape pass --feature pass \
+#     --no-orphan pass --cleanup pass
 #
 # Modes:
 #   record   append one result (default)
@@ -15,44 +26,53 @@
 #   list     render recorded results as a Markdown table
 #
 # The results file is JSONL, append-only. The matrix prose lives in
-# docs/plans/qa/device-matrix.md; this helper never touches it.
+# docs/qa/device-matrix.md; this helper never touches it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RESULTS="$ROOT/docs/plans/qa/device-matrix/results.jsonl"
+RESULTS="$ROOT/docs/qa/device-matrix/results.jsonl"
 
 usage() {
   cat <<'EOF'
 Usage: scripts/record-device-result.sh [record|check|list] [options]
 
-record options (all required unless noted):
-  --device <id>            chrome-desktop | edge-desktop | firefox-desktop |
-                           safari-desktop | android-chrome |
-                           android-tv-chromecast | android-tv-shield |
-                           samsung-tizen | lg-webos | apple-tv-swiftfin |
-                           apple-tv-infuse | android-findroid
-  --app <name + version>   client/app and OS/hardware version
-  --server-commit <sha>    Mariner commit (7-40 hex) or "n/a" for blocked/not-run
-  --cell <id>              direct | remux | hls | hevc | av1 |
-                           subtitles-text | burn-in | audio-track-selection
-  --result <enum>          pass | fail | blocked | not-run
-  --evidence <url|path>    required for pass/fail (recording, HAR, logs, issue)
-  --notes <text>           required for fail/blocked/not-run
-  --blocked-on <reason>    required for blocked (e.g. "burn-in")
-  --start <pass|fail|na>   cold start < 5 s
-  --seek <pass|fail|na>    +/-10 s and +/-60 s seeks
-  --pause <pass|fail|na>   pause >= 30 s then resume
-  --desync <pass|fail|na>  30 min continuous, no A/V drift
-  --error-state <...>      failure shows an error, never a spinner/black frame
-  --no-orphan <...>        no ffmpeg child after close/error
-  --file <path>            alternate JSONL file (default: the checked-in one)
-  --force                  allow appending an identical record
+record options:
+  --matrix <client|server>      matrix table (default: client)
+  --device <id>                 client device or server hardware target id
+                                (alias: --target)
+  --app <name + version>        client/app or server/ffmpeg stack version
+  --server-version <value>      Mariner server version (e.g. 0.4.0; "n/a" if not run)
+  --server-commit <sha>         Mariner commit (7-40 hex) or "n/a" for not run/blocked
+  --server-hardware <text>      server hardware (e.g. "NAS Intel iGPU", "RTX 5090")
+  --cell <id>                   client: direct | remux | hls | hevc-10bit |
+                                hdr-pq | subtitles-srt | subtitles-pgs |
+                                audio-ac3 | audio-eac3 | audio-dts
+                                server adds markers-trickplay | concurrent-sessions
+  --result <enum>               pass | fail | blocked | untested
+  --evidence <url|path>         required for pass/fail (recording, HAR, logs, issue)
+  --notes <text>                required for fail/blocked/untested
+  --blocked-on <reason>         required for blocked (e.g. "burn-in")
+  --start <pass|fail|na>        client: cold start < 5 s
+  --seek <pass|fail|na>         client: +/-10 s and +/-60 s seeks
+  --pause <pass|fail|na>        client: pause >= 30 s then resume
+  --error-state <pass|fail|na>  client: failure shows an error, never a spinner
+  --no-orphan <pass|fail|na>    no ffmpeg child after close/error
+  --desync <pass|fail|na>       optional representative soak: 30 min, no A/V drift
+  --session <pass|fail|na>      server: transcode/stream session starts and plays
+  --output-shape <pass|fail|na> server: output codec/stream shape matches the cell
+  --feature <pass|fail|na>      server: HDR/subtitle/audio/marker/concurrency behavior
+  --cleanup <pass|fail|na>      server: session/process cleanup leaves no residue
+  --file <path>                 alternate JSONL file (default: the checked-in one)
+  --force                       allow appending an identical record
 
-A "pass" requires all six checks to be present and "pass". A "fail" requires
-at least one check to be "fail". Blocked/not-run records carry no checks.
+A client "pass" requires start, seek, pause, error-state and no-orphan all
+"pass". A server "pass" requires session, output-shape, feature, no-orphan and
+cleanup all "pass". `--desync` is optional per-cell; when supplied on a pass it
+must be "pass". A "fail" requires at least one check to be "fail".
+Blocked/untested records carry no checks.
 
 check/list options:
-  --file <path>            validate/render a specific JSONL file
+  --file <path>                 validate/render a specific JSONL file
 EOF
 }
 
@@ -65,9 +85,12 @@ case "${1:-}" in
   *) echo "ERROR: unknown mode '$1'" >&2; usage >&2; exit 2 ;;
 esac
 
+MATRIX="client"
 DEVICE=""
 APP=""
-COMMIT=""
+SERVER_VERSION=""
+SERVER_COMMIT=""
+SERVER_HARDWARE=""
 CELL=""
 RESULT=""
 EVIDENCE=""
@@ -79,13 +102,20 @@ CHECK_PAUSE=""
 CHECK_DESYNC=""
 CHECK_ERROR=""
 CHECK_ORPHAN=""
+CHECK_SESSION=""
+CHECK_OUTPUT_SHAPE=""
+CHECK_FEATURE=""
+CHECK_CLEANUP=""
 FORCE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --device) [ $# -ge 2 ] || { echo "ERROR: --device needs a value" >&2; exit 2; }; DEVICE="$2"; shift 2 ;;
+    --matrix) [ $# -ge 2 ] || { echo "ERROR: --matrix needs a value" >&2; exit 2; }; MATRIX="$2"; shift 2 ;;
+    --device | --target) [ $# -ge 2 ] || { echo "ERROR: --device needs a value" >&2; exit 2; }; DEVICE="$2"; shift 2 ;;
     --app) [ $# -ge 2 ] || { echo "ERROR: --app needs a value" >&2; exit 2; }; APP="$2"; shift 2 ;;
-    --server-commit) [ $# -ge 2 ] || { echo "ERROR: --server-commit needs a value" >&2; exit 2; }; COMMIT="$2"; shift 2 ;;
+    --server-version) [ $# -ge 2 ] || { echo "ERROR: --server-version needs a value" >&2; exit 2; }; SERVER_VERSION="$2"; shift 2 ;;
+    --server-commit) [ $# -ge 2 ] || { echo "ERROR: --server-commit needs a value" >&2; exit 2; }; SERVER_COMMIT="$2"; shift 2 ;;
+    --server-hardware) [ $# -ge 2 ] || { echo "ERROR: --server-hardware needs a value" >&2; exit 2; }; SERVER_HARDWARE="$2"; shift 2 ;;
     --cell) [ $# -ge 2 ] || { echo "ERROR: --cell needs a value" >&2; exit 2; }; CELL="$2"; shift 2 ;;
     --result) [ $# -ge 2 ] || { echo "ERROR: --result needs a value" >&2; exit 2; }; RESULT="$2"; shift 2 ;;
     --evidence) [ $# -ge 2 ] || { echo "ERROR: --evidence needs a value" >&2; exit 2; }; EVIDENCE="$2"; shift 2 ;;
@@ -97,6 +127,10 @@ while [ $# -gt 0 ]; do
     --desync) [ $# -ge 2 ] || { echo "ERROR: --desync needs a value" >&2; exit 2; }; CHECK_DESYNC="$2"; shift 2 ;;
     --error-state) [ $# -ge 2 ] || { echo "ERROR: --error-state needs a value" >&2; exit 2; }; CHECK_ERROR="$2"; shift 2 ;;
     --no-orphan) [ $# -ge 2 ] || { echo "ERROR: --no-orphan needs a value" >&2; exit 2; }; CHECK_ORPHAN="$2"; shift 2 ;;
+    --session) [ $# -ge 2 ] || { echo "ERROR: --session needs a value" >&2; exit 2; }; CHECK_SESSION="$2"; shift 2 ;;
+    --output-shape) [ $# -ge 2 ] || { echo "ERROR: --output-shape needs a value" >&2; exit 2; }; CHECK_OUTPUT_SHAPE="$2"; shift 2 ;;
+    --feature) [ $# -ge 2 ] || { echo "ERROR: --feature needs a value" >&2; exit 2; }; CHECK_FEATURE="$2"; shift 2 ;;
+    --cleanup) [ $# -ge 2 ] || { echo "ERROR: --cleanup needs a value" >&2; exit 2; }; CHECK_CLEANUP="$2"; shift 2 ;;
     --file) [ $# -ge 2 ] || { echo "ERROR: --file needs a value" >&2; exit 2; }; RESULTS="$2"; shift 2 ;;
     --force) FORCE=1; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -106,9 +140,12 @@ done
 
 export REC_MODE="$MODE"
 export REC_RESULTS="$RESULTS"
+export REC_MATRIX="$MATRIX"
 export REC_DEVICE="$DEVICE"
 export REC_APP="$APP"
-export REC_COMMIT="$COMMIT"
+export REC_SERVER_VERSION="$SERVER_VERSION"
+export REC_SERVER_COMMIT="$SERVER_COMMIT"
+export REC_SERVER_HARDWARE="$SERVER_HARDWARE"
 export REC_CELL="$CELL"
 export REC_RESULT="$RESULT"
 export REC_EVIDENCE="$EVIDENCE"
@@ -120,6 +157,10 @@ export REC_CHECK_PAUSE="$CHECK_PAUSE"
 export REC_CHECK_DESYNC="$CHECK_DESYNC"
 export REC_CHECK_ERROR="$CHECK_ERROR"
 export REC_CHECK_ORPHAN="$CHECK_ORPHAN"
+export REC_CHECK_SESSION="$CHECK_SESSION"
+export REC_CHECK_OUTPUT_SHAPE="$CHECK_OUTPUT_SHAPE"
+export REC_CHECK_FEATURE="$CHECK_FEATURE"
+export REC_CHECK_CLEANUP="$CHECK_CLEANUP"
 export REC_FORCE="$FORCE"
 
 python3 - <<'PY'
@@ -138,37 +179,71 @@ DEVICES = {
     "firefox-desktop": "Firefox (desktop)",
     "safari-desktop": "Safari (desktop)",
     "android-chrome": "Chrome (Android)",
+    "android-tv-chromecast": "Android TV (Chromecast)",
+    "android-tv-shield": "Android TV (NVIDIA Shield)",
     "samsung-tizen": "Samsung Tizen",
     "lg-webos": "LG webOS",
+    "apple-tv-swiftfin": "Apple TV (Swiftfin)",
+    "apple-tv-infuse": "Apple TV (Infuse)",
+    "android-findroid": "Android (Findroid)",
+    "ios-safari": "Safari (iOS)",
 }
 
-CELLS = {
+HARDWARE = {
+    "software": "Software (CPU)",
+    "amd-vaapi": "AMD VAAPI",
+    "intel-vaapi-qsv": "Intel VAAPI/QSV",
+    "nvidia-nvenc-nvdec": "NVIDIA NVENC/NVDEC",
+    "macos-videotoolbox": "macOS VideoToolbox",
+}
+
+CLIENT_CELLS = {
     "direct": "direct play",
     "remux": "remux",
     "hls": "HLS transcode",
-    "hevc": "HEVC",
-    "av1": "AV1",
-    "subtitles-text": "text subtitles",
-    "burn-in": "subtitle burn-in",
-    "audio-track-selection": "audio-track selection",
+    "hevc-10bit": "10-bit HEVC",
+    "hdr-pq": "HDR PQ",
+    "subtitles-srt": "SRT subtitles",
+    "subtitles-pgs": "PGS subtitle burn-in",
+    "audio-ac3": "AC3 audio",
+    "audio-eac3": "EAC3 audio",
+    "audio-dts": "DTS audio",
 }
 
-CHECKS = {
+SERVER_CELLS = {
+    **CLIENT_CELLS,
+    "markers-trickplay": "markers + trickplay",
+    "concurrent-sessions": "concurrent sessions",
+}
+
+CLIENT_CHECKS = {
     "start_under_5s": ("REC_CHECK_START", "start"),
     "seek_10s_60s": ("REC_CHECK_SEEK", "seek"),
     "pause_resume": ("REC_CHECK_PAUSE", "pause"),
-    "no_desync_30min": ("REC_CHECK_DESYNC", "desync"),
     "error_state_honest": ("REC_CHECK_ERROR", "error-state"),
     "no_orphan_ffmpeg": ("REC_CHECK_ORPHAN", "no-orphan"),
 }
+SERVER_CHECKS = {
+    "session_ok": ("REC_CHECK_SESSION", "session"),
+    "output_shape_ok": ("REC_CHECK_OUTPUT_SHAPE", "output-shape"),
+    "feature_behavior_ok": ("REC_CHECK_FEATURE", "feature"),
+    "no_orphan_ffmpeg": ("REC_CHECK_ORPHAN", "no-orphan"),
+    "cleanup_ok": ("REC_CHECK_CLEANUP", "cleanup"),
+}
+OPTIONAL_CHECKS = {
+    "no_desync_30min": ("REC_CHECK_DESYNC", "desync"),
+}
 
-RESULTS_ENUM = ("pass", "fail", "blocked", "not-run")
+RESULTS_ENUM = ("pass", "fail", "blocked", "untested")
 CHECK_ENUM = ("pass", "fail", "na")
 TOP_KEYS = {
     "schema_version",
-    "device",
+    "matrix",
+    "target",
     "app_version",
+    "server_version",
     "server_commit",
+    "server_hardware",
     "cell",
     "result",
     "checks",
@@ -186,31 +261,72 @@ def fail(msg: str) -> None:
     sys.exit(2)
 
 
+def allowed_targets(matrix: str) -> dict[str, str]:
+    return HARDWARE if matrix == "server" else DEVICES
+
+
+def allowed_cells(matrix: str) -> dict[str, str]:
+    return SERVER_CELLS if matrix == "server" else CLIENT_CELLS
+
+
+def required_checks(matrix: str) -> dict[str, tuple[str, str]]:
+    return SERVER_CHECKS if matrix == "server" else CLIENT_CHECKS
+
+
+def all_checks(matrix: str) -> dict[str, tuple[str, str]]:
+    checks = dict(required_checks(matrix))
+    checks.update(OPTIONAL_CHECKS)
+    return checks
+
+
 def validate(record: dict) -> list[str]:
     errors: list[str] = []
     unknown = set(record) - TOP_KEYS
     if unknown:
         errors.append(f"unknown field(s): {', '.join(sorted(unknown))}")
-    if record.get("schema_version") != 1:
-        errors.append("schema_version must be 1")
+    if record.get("schema_version") != 2:
+        errors.append("schema_version must be 2")
 
-    for field in ("device", "app_version", "server_commit", "cell", "result"):
+    matrix = record.get("matrix")
+    if matrix not in ("client", "server"):
+        errors.append("matrix must be client or server")
+        matrix = "client"
+
+    for field in (
+        "target",
+        "app_version",
+        "server_version",
+        "server_commit",
+        "server_hardware",
+        "cell",
+        "result",
+    ):
         value = record.get(field)
         if not isinstance(value, str) or not value.strip():
             errors.append(f"{field} must be a non-empty string")
 
-    device = record.get("device")
-    if isinstance(device, str) and device not in DEVICES:
-        errors.append(f"unknown device '{device}' (see --help)")
+    target = record.get("target")
+    if isinstance(target, str) and target not in allowed_targets(matrix):
+        errors.append(
+            f"unknown {matrix} target '{target}' (see docs/qa/device-matrix.md)"
+        )
     cell = record.get("cell")
-    if isinstance(cell, str) and cell not in CELLS:
-        errors.append(f"unknown cell '{cell}' (see --help)")
+    if isinstance(cell, str) and cell not in allowed_cells(matrix):
+        errors.append(f"unknown {matrix} cell '{cell}' (see --help)")
 
     result = record.get("result")
     if isinstance(result, str) and result not in RESULTS_ENUM:
         errors.append(f"result must be one of: {', '.join(RESULTS_ENUM)}")
 
-    for field in ("app_version", "server_commit", "evidence", "notes", "blocked_on"):
+    for field in (
+        "app_version",
+        "server_version",
+        "server_commit",
+        "server_hardware",
+        "evidence",
+        "notes",
+        "blocked_on",
+    ):
         value = record.get(field)
         if isinstance(value, str) and ("\n" in value or "\r" in value):
             errors.append(f"{field} must be a single line")
@@ -221,30 +337,54 @@ def validate(record: dict) -> list[str]:
             if not HEX.fullmatch(commit):
                 errors.append("server_commit must be 7-40 hex characters for pass/fail")
         elif commit != "n/a" and not HEX.fullmatch(commit):
-            errors.append('server_commit must be a commit hash or "n/a" for blocked/not-run')
+            errors.append(
+                'server_commit must be a commit hash or "n/a" for blocked/untested'
+            )
+    version = record.get("server_version")
+    if (
+        result in ("pass", "fail")
+        and isinstance(version, str)
+        and version.strip().lower() in ("n/a", "unknown", "")
+    ):
+        errors.append("server_version must name the tested server version for pass/fail")
+    hardware = record.get("server_hardware")
+    if (
+        result in ("pass", "fail")
+        and isinstance(hardware, str)
+        and hardware.strip().lower() in ("n/a", "unknown", "")
+    ):
+        errors.append("server_hardware must name the tested hardware for pass/fail")
 
     checks = record.get("checks")
     if checks is not None and not isinstance(checks, dict):
         errors.append("checks must be an object")
         checks = None
+    allowed = all_checks(matrix)
     if isinstance(checks, dict):
         for key, value in checks.items():
-            if key not in CHECKS:
+            if key not in allowed:
                 errors.append(f"unknown check '{key}'")
             elif value not in CHECK_ENUM:
                 errors.append(f"check '{key}' must be pass, fail or na")
 
     if result == "pass":
+        required = required_checks(matrix)
         if checks is None:
-            errors.append("a pass requires all six checks")
+            errors.append(
+                f"a pass requires all checks: {', '.join(sorted(required))}"
+            )
         else:
-            missing = [key for key in CHECKS if key not in checks]
+            missing = [key for key in required if key not in checks]
             if missing:
-                errors.append(f"a pass is missing check(s): {', '.join(missing)}")
-            not_pass = sorted(key for key, value in checks.items() if value != "pass")
+                errors.append(
+                    f"a pass is missing check(s): {', '.join(sorted(missing))}"
+                )
+            not_pass = sorted(
+                key for key, value in checks.items() if value != "pass"
+            )
             if not_pass:
                 errors.append(
-                    "a pass requires every check to be 'pass'; "
+                    "a pass requires every present check to be 'pass'; "
                     f"these are not: {', '.join(not_pass)}"
                 )
         if not record.get("evidence"):
@@ -265,11 +405,11 @@ def validate(record: dict) -> list[str]:
             errors.append("a blocked cell requires --notes")
         if checks:
             errors.append("blocked records carry no checks")
-    elif result == "not-run":
+    elif result == "untested":
         if not record.get("notes"):
-            errors.append("a not-run record requires --notes (what is missing)")
+            errors.append("an untested row requires --notes (what is missing)")
         if checks:
-            errors.append("not-run records carry no checks")
+            errors.append("untested records carry no checks")
 
     if record.get("blocked_on") and result != "blocked":
         errors.append("blocked_on is only valid for blocked results")
@@ -318,7 +458,7 @@ def main() -> int:
             print("\n".join(errors), file=sys.stderr)
             print(f"FAIL - {len(errors)} problem(s)", file=sys.stderr)
             return 1
-        print(f"OK - {len(records)} device result(s) valid in {path}")
+        print(f"OK - {len(records)} matrix result(s) valid in {path}")
         return 0
 
     if mode == "list":
@@ -328,23 +468,29 @@ def main() -> int:
             return 1
         if not records:
             print(
-                "No device results recorded yet - every matrix cell is "
-                "not-run or blocked (see docs/plans/qa/device-matrix.md)."
+                "No matrix results recorded yet - every cell is UNTESTED "
+                "(see docs/qa/device-matrix.md)."
             )
             return 0
-        print("| Device | Cell | Result | App / OS | Server commit | Checks | Evidence | Notes |")
-        print("|---|---|---|---|---|---|---|---|")
+        print(
+            "| Matrix | Target | Cell | Result | Server version | Server commit | "
+            "Server hardware | App / OS | Checks | Evidence | Notes |"
+        )
+        print("|---|---|---|---|---|---|---|---|---|---|---|")
         for record in records:
             checks = record.get("checks") or {}
             checks_text = ", ".join(f"{key}={value}" for key, value in checks.items())
             print(
-                "| {device} | {cell} | {result} | {app} | {commit} | {checks} | "
-                "{evidence} | {notes} |".format(
-                    device=markdown_cell(record.get("device")),
+                "| {matrix} | {target} | {cell} | {result} | {version} | {commit} | "
+                "{hardware} | {app} | {checks} | {evidence} | {notes} |".format(
+                    matrix=markdown_cell(record.get("matrix")),
+                    target=markdown_cell(record.get("target")),
                     cell=markdown_cell(record.get("cell")),
                     result=markdown_cell(record.get("result")),
-                    app=markdown_cell(record.get("app_version")),
+                    version=markdown_cell(record.get("server_version")),
                     commit=markdown_cell(record.get("server_commit")),
+                    hardware=markdown_cell(record.get("server_hardware")),
+                    app=markdown_cell(record.get("app_version")),
                     checks=markdown_cell(checks_text or "-"),
                     evidence=markdown_cell(record.get("evidence") or "-"),
                     notes=markdown_cell(record.get("notes") or "-"),
@@ -352,16 +498,20 @@ def main() -> int:
             )
         return 0
 
+    matrix = os.environ["REC_MATRIX"].strip()
     record: dict = {
-        "schema_version": 1,
-        "device": os.environ["REC_DEVICE"].strip(),
+        "schema_version": 2,
+        "matrix": matrix,
+        "target": os.environ["REC_DEVICE"].strip(),
         "app_version": os.environ["REC_APP"].strip(),
-        "server_commit": os.environ["REC_COMMIT"].strip(),
+        "server_version": os.environ["REC_SERVER_VERSION"].strip(),
+        "server_commit": os.environ["REC_SERVER_COMMIT"].strip(),
+        "server_hardware": os.environ["REC_SERVER_HARDWARE"].strip(),
         "cell": os.environ["REC_CELL"].strip(),
         "result": os.environ["REC_RESULT"].strip(),
     }
     checks = {}
-    for key, (env_name, _flag) in CHECKS.items():
+    for key, (env_name, _flag) in all_checks(matrix).items():
         value = os.environ[env_name].strip()
         if value:
             checks[key] = value
@@ -405,8 +555,8 @@ def main() -> int:
     print(f"Appended to {path}:")
     print(json.dumps(record, ensure_ascii=False, indent=2))
     print(
-        "\nNext: update this device/cell in docs/plans/qa/device-matrix.md "
-        f"to '{record['result'].upper()}' if this is the latest row for it."
+        "\nNext: update the latest result for this target/cell in "
+        "docs/qa/device-matrix.md."
     )
     return 0
 

@@ -1,0 +1,170 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mi.id AS \"id!: ItemId\", mi.library_id AS \"library_id!: LibraryId\", mi.path AS \"path!: String\", mi.size AS \"size!: i64\", mi.mtime AS \"mtime!: i64\", mi.season_id AS \"season_id?: SeasonId\", mi.episode_number AS \"episode_number?: i64\", mi.album_id AS \"album_id?: AlbumId\", mi.track_number AS \"track_number?: i64\", mi.created_at AS \"created_at!: i64\", mi.updated_at AS \"updated_at!: i64\", l.name AS \"library_name!: String\", l.type AS \"library_type!: String\" FROM media_items mi JOIN libraries l ON l.id = mi.library_id WHERE mi.id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ItemId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "library_id!: LibraryId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "library_id"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "size!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "name": "mtime!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "mtime"
+          }
+        }
+      },
+      {
+        "name": "season_id?: SeasonId",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "name": "episode_number?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "episode_number"
+          }
+        }
+      },
+      {
+        "name": "album_id?: AlbumId",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "name": "track_number?: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "track_number"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "library_name!: String",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "library_type!: String",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1fcd46256fe5331b6fcfa3d482eca98c3e1d416c5934f265341a342bba38907c"
+}

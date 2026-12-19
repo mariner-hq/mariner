@@ -1,0 +1,64 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mi.id AS \"id!: ItemId\", mm.title AS \"title?: String\", mi.path AS \"path!: String\", CASE WHEN mi.album_id IS NOT NULL THEN 1 ELSE 0 END AS \"is_track!: bool\", CASE WHEN mm.needs_review = 1 THEN 'needs_review' WHEN mm.provider = 'fallback' THEN 'fallback' ELSE 'missing' END AS \"reason?: String\" FROM media_items mi JOIN libraries l ON l.id = mi.library_id LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE l.type = 'movie' AND mi.missing_since IS NULL AND (mm.id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1 OR mm.poster_url IS NULL) ORDER BY mi.updated_at DESC LIMIT ?1 OFFSET ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ItemId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "title?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "is_track!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "reason?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "72fda883b8fe600d39fb0019f213bcacce9ecafca759358a18c8d268754740f6"
+}

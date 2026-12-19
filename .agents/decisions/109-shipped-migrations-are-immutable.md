@@ -62,3 +62,7 @@ enforced_by:
   0.1.0 baseline, and newer migrations are listed by timestamp order.
 - A pre-baseline development database remains the one intentional mismatch:
   recreate it rather than editing a migration.
+- The 0.1.0–0.2.1 releases recorded the baseline with the old
+  `scripts/schema/0.1.0.schema` comment; the migration runner reconciles that
+  exact comment-only checksum difference before migrating, so those released
+  databases still upgrade forward without editing shipped files.

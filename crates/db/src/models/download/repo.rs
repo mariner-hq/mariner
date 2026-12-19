@@ -6,7 +6,7 @@
 use super::model::{Download, DownloadWithUser, NewDownload};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
-use crate::{DownloadId, ItemId, JobId, UserId};
+use crate::{DeviceId, DownloadId, ItemId, JobId, JobStatus, SubtitleId, UserId, WaitingReason};
 use sqlx::{Sqlite, SqlitePool};
 
 const DOWNLOAD_COLUMNS: &str = "id, user_id, media_item_id, job_id, device_id, device_label, \
@@ -195,12 +195,13 @@ pub async fn count_in_flight_for_user(
     pool: &SqlitePool,
     user_id: &UserId,
 ) -> Result<i64, ModelError> {
-    sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM downloads d JOIN jobs j ON j.id = d.job_id \
+    sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" \
+         FROM downloads d JOIN jobs j ON j.id = d.job_id \
          WHERE d.user_id = ?1 AND d.ready_at IS NULL \
          AND j.status IN ('queued', 'running')",
+        user_id.as_str()
     )
-    .bind(user_id.as_str())
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -257,13 +258,14 @@ pub async fn set_job_id(
 /// can never produce an artifact, so its estimate is released immediately
 /// instead of squatting in the budget until `expires_at`.
 pub async fn reserved_bytes(pool: &SqlitePool, now: i64) -> Result<i64, ModelError> {
-    sqlx::query_scalar::<_, i64>(
-        "SELECT COALESCE(SUM(d.estimated_bytes), 0) FROM downloads d \
+    sqlx::query_scalar!(
+        "SELECT COALESCE(SUM(d.estimated_bytes), 0) AS \"total!: i64\" \
+         FROM downloads d \
          LEFT JOIN jobs j ON j.id = d.job_id \
          WHERE d.ready_at IS NULL AND d.expires_at > ?1 \
            AND (j.id IS NULL OR j.status IN ('queued', 'running'))",
+        now
     )
-    .bind(now)
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -274,12 +276,13 @@ pub async fn ready_bytes_for_user(
     user_id: &UserId,
     now: i64,
 ) -> Result<i64, ModelError> {
-    sqlx::query_scalar::<_, i64>(
-        "SELECT COALESCE(SUM(COALESCE(file_size, estimated_bytes)), 0) FROM downloads \
+    sqlx::query_scalar!(
+        "SELECT COALESCE(SUM(COALESCE(file_size, estimated_bytes)), 0) AS \"total!: i64\" \
+         FROM downloads \
          WHERE user_id = ?1 AND ready_at IS NOT NULL AND expires_at > ?2",
+        user_id.to_string(),
+        now
     )
-    .bind(user_id.to_string())
-    .bind(now)
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -287,9 +290,10 @@ pub async fn ready_bytes_for_user(
 
 /// Bytes held by every ready artifact (the global cache budget).
 pub async fn total_ready_bytes(pool: &SqlitePool) -> Result<i64, ModelError> {
-    sqlx::query_scalar::<_, i64>(
-        "SELECT COALESCE(SUM(COALESCE(file_size, estimated_bytes)), 0) FROM downloads \
-         WHERE ready_at IS NOT NULL",
+    sqlx::query_scalar!(
+        "SELECT COALESCE(SUM(COALESCE(file_size, estimated_bytes)), 0) AS \"total!: i64\" \
+         FROM downloads \
+         WHERE ready_at IS NOT NULL"
     )
     .fetch_one(pool)
     .await
@@ -301,14 +305,15 @@ pub async fn reserved_bytes_for_user(
     user_id: &UserId,
     now: i64,
 ) -> Result<i64, ModelError> {
-    sqlx::query_scalar::<_, i64>(
-        "SELECT COALESCE(SUM(d.estimated_bytes), 0) FROM downloads d \
+    sqlx::query_scalar!(
+        "SELECT COALESCE(SUM(d.estimated_bytes), 0) AS \"total!: i64\" \
+         FROM downloads d \
          LEFT JOIN jobs j ON j.id = d.job_id \
          WHERE d.user_id = ?1 AND d.ready_at IS NULL AND d.expires_at > ?2 \
            AND (j.id IS NULL OR j.status IN ('queued', 'running'))",
+        user_id.to_string(),
+        now
     )
-    .bind(user_id.to_string())
-    .bind(now)
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -345,10 +350,13 @@ pub async fn find_ready_oldest(pool: &SqlitePool) -> Result<Vec<Download>, Model
 
 /// Every artifact path currently referenced by a row (orphan-file sweep).
 pub async fn all_file_paths(pool: &SqlitePool) -> Result<Vec<String>, ModelError> {
-    sqlx::query_scalar::<_, String>("SELECT file_path FROM downloads WHERE file_path IS NOT NULL")
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    sqlx::query_scalar!(
+        "SELECT file_path AS \"file_path!: String\" \
+         FROM downloads WHERE file_path IS NOT NULL"
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Every row past its retention deadline (the cleanup pass).
@@ -434,16 +442,36 @@ pub async fn find_by_user_id(
 
 /// Every download with its owner's name — the admin view (expired included).
 pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DownloadWithUser>, ModelError> {
-    sqlx::query_as::<_, DownloadWithUser>(
-        "SELECT d.id, d.user_id, d.media_item_id, d.job_id, d.device_id, d.device_label, \
-                d.requested_session_id, d.tier_name, d.width, d.height, \
-                d.video_bitrate_kbps, d.container, d.video_codec, d.audio_codec, \
-                d.subtitle_track_id, d.hdr, d.delivered_mode, d.rendition_hash, d.file_path, \
-                d.file_size, d.estimated_bytes, d.created_at, d.ready_at, d.expires_at, \
-                u.username, j.status AS job_status, j.waiting_reason AS job_waiting_reason \
+    sqlx::query_as!(
+        DownloadWithUser,
+        "SELECT d.id AS \"id!: DownloadId\", d.user_id AS \"user_id!: UserId\", \
+                d.media_item_id AS \"media_item_id!: ItemId\", \
+                d.job_id AS \"job_id?: JobId\", \
+                d.device_id AS \"device_id?: DeviceId\", \
+                d.device_label AS \"device_label?: String\", \
+                d.requested_session_id AS \"requested_session_id?: String\", \
+                d.tier_name AS \"tier_name!: String\", \
+                d.width AS \"width!: i64\", d.height AS \"height!: i64\", \
+                d.video_bitrate_kbps AS \"video_bitrate_kbps!: i64\", \
+                d.container AS \"container!: String\", \
+                d.video_codec AS \"video_codec!: String\", \
+                d.audio_codec AS \"audio_codec!: String\", \
+                d.subtitle_track_id AS \"subtitle_track_id?: SubtitleId\", \
+                d.hdr AS \"hdr!: bool\", \
+                d.delivered_mode AS \"delivered_mode!: String\", \
+                d.rendition_hash AS \"rendition_hash!: String\", \
+                d.file_path AS \"file_path?: String\", \
+                d.file_size AS \"file_size?: i64\", \
+                d.estimated_bytes AS \"estimated_bytes!: i64\", \
+                d.created_at AS \"created_at!: i64\", \
+                d.ready_at AS \"ready_at?: i64\", \
+                d.expires_at AS \"expires_at!: i64\", \
+                u.username AS \"username!: String\", \
+                j.status AS \"job_status?: JobStatus\", \
+                j.waiting_reason AS \"job_waiting_reason?: WaitingReason\" \
          FROM downloads d JOIN users u ON u.id = d.user_id \
          LEFT JOIN jobs j ON j.id = d.job_id \
-         ORDER BY d.created_at DESC",
+         ORDER BY d.created_at DESC"
     )
     .fetch_all(pool)
     .await
@@ -452,9 +480,11 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DownloadWithUser>, ModelE
 
 /// Count retained downloads across all users (admin overview).
 pub async fn count_active(pool: &SqlitePool, now: i64) -> Result<i64, ModelError> {
-    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM downloads WHERE expires_at > ?1")
-        .bind(now)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" FROM downloads WHERE expires_at > ?1",
+        now
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

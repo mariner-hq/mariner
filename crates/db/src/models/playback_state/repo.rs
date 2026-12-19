@@ -80,13 +80,21 @@ pub async fn find_by_user_and_item(
     user_id: UserId,
     media_item_id: ItemId,
 ) -> Result<Option<PlaybackState>, ModelError> {
-    sqlx::query_as::<_, PlaybackState>(
-        "SELECT id, user_id, media_item_id, position_seconds, duration_seconds, \
-                    completed, play_count, created_at, updated_at \
+    sqlx::query_as!(
+        PlaybackState,
+        "SELECT id AS \"id!: PlaybackStateId\", \
+                user_id AS \"user_id!: UserId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                position_seconds AS \"position_seconds!: f64\", \
+                duration_seconds AS \"duration_seconds!: f64\", \
+                completed AS \"completed!: bool\", \
+                play_count AS \"play_count!: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM playback_state WHERE user_id = ?1 AND media_item_id = ?2",
+        user_id,
+        media_item_id
     )
-    .bind(user_id)
-    .bind(media_item_id)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -211,13 +219,22 @@ pub async fn stats_for_user(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> Result<UserWatchStats, ModelError> {
-    let totals: (i64, i64, i64) = sqlx::query_as(
-        "SELECT CAST(COALESCE(SUM(duration_seconds * play_count), 0) AS INTEGER), \
-                COUNT(*), CAST(COALESCE(SUM(play_count), 0) AS INTEGER) \
+    struct StatsTotals {
+        total_watched_seconds: i64,
+        total_completed_items: i64,
+        total_plays: i64,
+    }
+
+    let totals = sqlx::query_as!(
+        StatsTotals,
+        "SELECT CAST(COALESCE(SUM(duration_seconds * play_count), 0) AS INTEGER) \
+                    AS \"total_watched_seconds!: i64\", \
+                COUNT(*) AS \"total_completed_items!: i64\", \
+                CAST(COALESCE(SUM(play_count), 0) AS INTEGER) AS \"total_plays!: i64\" \
          FROM playback_state \
          WHERE user_id = ?1 AND completed = 1",
+        user_id.clone()
     )
-    .bind(user_id.clone())
     .fetch_one(pool)
     .await
     .map_err(ModelError::from)?;
@@ -228,15 +245,22 @@ pub async fn stats_for_user(
     // 183-day cutoff would drop up to ~24h of the earliest month near month
     // boundaries, so the filter and the zero-padded buckets could disagree.
     let cutoff = month_start_secs(month_keys[0].as_str());
-    let rows: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT strftime('%Y-%m', datetime(updated_at, 'unixepoch')) AS month, \
-                CAST(SUM(duration_seconds * play_count) AS INTEGER) \
+    struct MonthlyWatchRow {
+        month: String,
+        watched_seconds: i64,
+    }
+    // The typed aliases below become literal output column names, so GROUP BY
+    // and ORDER BY use the column position instead of the `month` alias.
+    let rows = sqlx::query_as!(
+        MonthlyWatchRow,
+        "SELECT strftime('%Y-%m', datetime(updated_at, 'unixepoch')) AS \"month!: String\", \
+                CAST(SUM(duration_seconds * play_count) AS INTEGER) AS \"watched_seconds!: i64\" \
          FROM playback_state \
          WHERE user_id = ?1 AND completed = 1 AND updated_at >= ?2 \
-         GROUP BY month ORDER BY month",
+         GROUP BY 1 ORDER BY 1",
+        user_id.clone(),
+        cutoff
     )
-    .bind(user_id.clone())
-    .bind(cutoff)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)?;
@@ -246,8 +270,8 @@ pub async fn stats_for_user(
     for month in month_keys {
         let watched = rows
             .iter()
-            .find(|(m, _)| *m == month)
-            .map(|(_, s)| *s)
+            .find(|row| row.month == month)
+            .map(|row| row.watched_seconds)
             .unwrap_or(0);
         monthly.push(MonthlyWatchStat {
             month,
@@ -256,9 +280,9 @@ pub async fn stats_for_user(
     }
 
     Ok(UserWatchStats {
-        total_watched_seconds: totals.0,
-        total_completed_items: totals.1,
-        total_plays: totals.2,
+        total_watched_seconds: totals.total_watched_seconds,
+        total_completed_items: totals.total_completed_items,
+        total_plays: totals.total_plays,
         monthly,
     })
 }
@@ -272,46 +296,54 @@ pub async fn admin_stats_for_user(
 ) -> Result<AdminUserWatchStats, ModelError> {
     let totals = stats_for_user(pool, user_id.clone()).await?;
 
-    let in_progress_items: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM playback_state WHERE user_id = ?1 AND completed = 0",
+    let in_progress_items = sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" \
+         FROM playback_state WHERE user_id = ?1 AND completed = 0",
+        user_id.clone()
     )
-    .bind(user_id.clone())
     .fetch_one(pool)
     .await
     .map_err(ModelError::from)?;
 
-    let library_breakdown: Vec<LibraryWatchStat> = sqlx::query_as(
-        "SELECT mi.library_id AS library_id, l.name AS library_name, \
+    // The typed alias cannot be referenced by name in ORDER BY, so sort by the
+    // same aggregate expression the query returns.
+    let library_breakdown = sqlx::query_as!(
+        LibraryWatchStat,
+        "SELECT mi.library_id AS \"library_id!: LibraryId\", \
+                l.name AS \"library_name!: String\", \
                 CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) \
-                    AS watched_seconds, \
-                COUNT(*) AS completed_items, \
-                CAST(COALESCE(SUM(ps.play_count), 0) AS INTEGER) AS plays \
+                    AS \"watched_seconds!: i64\", \
+                COUNT(*) AS \"completed_items!: i64\", \
+                CAST(COALESCE(SUM(ps.play_count), 0) AS INTEGER) AS \"plays!: i64\" \
          FROM playback_state ps \
          JOIN media_items mi ON mi.id = ps.media_item_id \
          JOIN libraries l ON l.id = mi.library_id \
          WHERE ps.user_id = ?1 AND ps.completed = 1 \
          GROUP BY mi.library_id, l.name \
-         ORDER BY watched_seconds DESC",
+         ORDER BY CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) DESC",
+        user_id.clone()
     )
-    .bind(user_id.clone())
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)?;
 
-    let top_titles: Vec<TopWatchedTitle> = sqlx::query_as(
-        "SELECT ps.media_item_id AS media_item_id, mm.title AS title, \
-                mm.poster_url AS poster_url, \
+    // Same reason as `library_breakdown`: sort by the returned expression.
+    let top_titles = sqlx::query_as!(
+        TopWatchedTitle,
+        "SELECT ps.media_item_id AS \"media_item_id!: ItemId\", \
+                mm.title AS \"title!: String\", \
+                mm.poster_url AS \"poster_url?: String\", \
                 CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) \
-                    AS watched_seconds, \
-                CAST(COALESCE(SUM(ps.play_count), 0) AS INTEGER) AS plays \
+                    AS \"watched_seconds!: i64\", \
+                CAST(COALESCE(SUM(ps.play_count), 0) AS INTEGER) AS \"plays!: i64\" \
          FROM playback_state ps \
          JOIN media_metadata mm ON mm.media_item_id = ps.media_item_id \
          WHERE ps.user_id = ?1 AND ps.completed = 1 \
          GROUP BY ps.media_item_id, mm.title, mm.poster_url \
-         ORDER BY watched_seconds DESC \
+         ORDER BY CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) DESC \
          LIMIT 6",
+        user_id.clone()
     )
-    .bind(user_id.clone())
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)?;

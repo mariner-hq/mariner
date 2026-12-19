@@ -1,0 +1,182 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: ScheduledTaskId\", kind AS \"kind!: String\", subject AS \"subject?: String\", config AS \"config!: String\", schedule AS \"schedule!: String\", enabled AS \"enabled!: bool\", next_run_at AS \"next_run_at?: i64\", last_run_at AS \"last_run_at?: i64\", last_status AS \"last_status?: String\", last_error AS \"last_error?: String\", last_duration_ms AS \"last_duration_ms?: i64\", consecutive_failures AS \"consecutive_failures!: i64\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM scheduled_tasks WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ScheduledTaskId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "kind!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "subject?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "subject"
+          }
+        }
+      },
+      {
+        "name": "config!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "config"
+          }
+        }
+      },
+      {
+        "name": "schedule!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "schedule"
+          }
+        }
+      },
+      {
+        "name": "enabled!: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "enabled"
+          }
+        }
+      },
+      {
+        "name": "next_run_at?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "next_run_at"
+          }
+        }
+      },
+      {
+        "name": "last_run_at?: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "last_run_at"
+          }
+        }
+      },
+      {
+        "name": "last_status?: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "last_status"
+          }
+        }
+      },
+      {
+        "name": "last_error?: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "last_error"
+          }
+        }
+      },
+      {
+        "name": "last_duration_ms?: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "last_duration_ms"
+          }
+        }
+      },
+      {
+        "name": "consecutive_failures!: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "consecutive_failures"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "cd35d4c929aa79437651a796232cb0be8967a047d3756f1df10b8ee88f3e3b3d"
+}

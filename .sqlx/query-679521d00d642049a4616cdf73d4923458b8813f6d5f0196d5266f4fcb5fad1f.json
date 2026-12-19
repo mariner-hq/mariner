@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO activity_feed (id, event_name, event_data, created_at, user_id) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id AS \"id!: ActivityFeedId\", event_name AS \"event_name!: String\", event_data AS \"event_data!: String\", created_at AS \"created_at!: i64\", user_id AS \"user_id?: String\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ActivityFeedId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "activity_feed",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "event_name!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "activity_feed",
+            "name": "event_name"
+          }
+        }
+      },
+      {
+        "name": "event_data!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "activity_feed",
+            "name": "event_data"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "activity_feed",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "user_id?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "activity_feed",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "679521d00d642049a4616cdf73d4923458b8813f6d5f0196d5266f4fcb5fad1f"
+}

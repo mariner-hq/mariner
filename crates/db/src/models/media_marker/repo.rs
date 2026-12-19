@@ -1,7 +1,7 @@
-use super::model::{MarkerKind, MarkerSource, MediaMarker, NewMarker};
-use crate::ItemId;
+use super::model::{DetectionMethod, MarkerKind, MarkerSource, MediaMarker, NewMarker};
 use crate::models::error::ModelError;
 use crate::write_actor::WriteActorHandle;
+use crate::{ItemId, MediaMarkerId};
 use sqlx::SqlitePool;
 
 /// Find all markers for an item in the player's precedence order: manual >
@@ -10,16 +10,27 @@ pub async fn find_by_item(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Vec<MediaMarker>, ModelError> {
-    sqlx::query_as::<_, MediaMarker>(
-        "SELECT id, media_item_id, kind, start_seconds, end_seconds, title, source, \
-                confidence, derived_from_chapter_id, detection_method, created_at, updated_at \
-             FROM media_markers \
-             WHERE media_item_id = ?1 \
-             ORDER BY CASE kind WHEN 'intro' THEN 0 WHEN 'credits' THEN 1 ELSE 2 END, \
-                      CASE source WHEN 'manual' THEN 0 WHEN 'detection' THEN 1 ELSE 2 END, \
-                      start_seconds",
+    sqlx::query_as!(
+        MediaMarker,
+        "SELECT id AS \"id!: MediaMarkerId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                kind AS \"kind!: MarkerKind\", \
+                start_seconds AS \"start_seconds!: f64\", \
+                end_seconds AS \"end_seconds?: f64\", \
+                title AS \"title?: String\", \
+                source AS \"source!: MarkerSource\", \
+                confidence AS \"confidence?: f64\", \
+                derived_from_chapter_id AS \"derived_from_chapter_id?: MediaMarkerId\", \
+                detection_method AS \"detection_method?: DetectionMethod\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM media_markers \
+         WHERE media_item_id = ?1 \
+         ORDER BY CASE kind WHEN 'intro' THEN 0 WHEN 'credits' THEN 1 ELSE 2 END, \
+                  CASE source WHEN 'manual' THEN 0 WHEN 'detection' THEN 1 ELSE 2 END, \
+                  start_seconds",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)

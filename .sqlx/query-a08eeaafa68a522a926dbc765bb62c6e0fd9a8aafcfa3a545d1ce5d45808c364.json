@@ -1,0 +1,302 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: MediaTechnicalInfoId\", media_item_id AS \"media_item_id!: ItemId\", container AS \"container?: String\", video_codec AS \"video_codec?: String\", video_profile AS \"video_profile?: String\", video_pix_fmt AS \"video_pix_fmt?: String\", color_transfer AS \"color_transfer?: String\", color_primaries AS \"color_primaries?: String\", color_space AS \"color_space?: String\", color_range AS \"color_range?: String\", mastering_display AS \"mastering_display?: String\", max_content_light_level AS \"max_content_light_level?: i64\", max_frame_average_light_level AS \"max_frame_average_light_level?: i64\", dolby_vision_profile AS \"dolby_vision_profile?: i64\", dolby_vision_level AS \"dolby_vision_level?: i64\", audio_codec AS \"audio_codec?: String\", audio_channels AS \"audio_channels?: i64\", audio_sample_rate AS \"audio_sample_rate?: i64\", resolution_width AS \"resolution_width?: i64\", resolution_height AS \"resolution_height?: i64\", video_frame_rate AS \"video_frame_rate?: f64\", duration_seconds AS \"duration_seconds?: f64\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM media_technical_info WHERE media_item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: MediaTechnicalInfoId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "media_item_id!: ItemId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "media_item_id"
+          }
+        }
+      },
+      {
+        "name": "container?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "container"
+          }
+        }
+      },
+      {
+        "name": "video_codec?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "video_codec"
+          }
+        }
+      },
+      {
+        "name": "video_profile?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "video_profile"
+          }
+        }
+      },
+      {
+        "name": "video_pix_fmt?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "video_pix_fmt"
+          }
+        }
+      },
+      {
+        "name": "color_transfer?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "color_transfer"
+          }
+        }
+      },
+      {
+        "name": "color_primaries?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "color_primaries"
+          }
+        }
+      },
+      {
+        "name": "color_space?: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "color_space"
+          }
+        }
+      },
+      {
+        "name": "color_range?: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "color_range"
+          }
+        }
+      },
+      {
+        "name": "mastering_display?: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "mastering_display"
+          }
+        }
+      },
+      {
+        "name": "max_content_light_level?: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "max_content_light_level"
+          }
+        }
+      },
+      {
+        "name": "max_frame_average_light_level?: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "max_frame_average_light_level"
+          }
+        }
+      },
+      {
+        "name": "dolby_vision_profile?: i64",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "dolby_vision_profile"
+          }
+        }
+      },
+      {
+        "name": "dolby_vision_level?: i64",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "dolby_vision_level"
+          }
+        }
+      },
+      {
+        "name": "audio_codec?: String",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "audio_codec"
+          }
+        }
+      },
+      {
+        "name": "audio_channels?: i64",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "audio_channels"
+          }
+        }
+      },
+      {
+        "name": "audio_sample_rate?: i64",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "audio_sample_rate"
+          }
+        }
+      },
+      {
+        "name": "resolution_width?: i64",
+        "ordinal": 18,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "resolution_width"
+          }
+        }
+      },
+      {
+        "name": "resolution_height?: i64",
+        "ordinal": 19,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "resolution_height"
+          }
+        }
+      },
+      {
+        "name": "video_frame_rate?: f64",
+        "ordinal": 20,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "video_frame_rate"
+          }
+        }
+      },
+      {
+        "name": "duration_seconds?: f64",
+        "ordinal": 21,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "duration_seconds"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 22,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 23,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_technical_info",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "a08eeaafa68a522a926dbc765bb62c6e0fd9a8aafcfa3a545d1ce5d45808c364"
+}

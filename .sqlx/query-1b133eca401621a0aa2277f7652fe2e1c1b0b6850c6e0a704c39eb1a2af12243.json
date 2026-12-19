@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: ItemId\", path AS \"path!: String\", size AS \"size!: i64\", mtime AS \"mtime!: i64\", missing_since AS \"missing_since?: i64\", season_id AS \"season_id?: SeasonId\", episode_number AS \"episode_number?: i64\", device_id AS \"device_id?: i64\", inode AS \"inode?: i64\" FROM media_items WHERE library_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ItemId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "size!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "name": "mtime!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "mtime"
+          }
+        }
+      },
+      {
+        "name": "missing_since?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "missing_since"
+          }
+        }
+      },
+      {
+        "name": "season_id?: SeasonId",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "name": "episode_number?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "episode_number"
+          }
+        }
+      },
+      {
+        "name": "device_id?: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "device_id"
+          }
+        }
+      },
+      {
+        "name": "inode?: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "inode"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "1b133eca401621a0aa2277f7652fe2e1c1b0b6850c6e0a704c39eb1a2af12243"
+}

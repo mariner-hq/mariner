@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) AS \"count!: i64\" FROM media_metadata mm JOIN media_items mi ON mi.id = mm.media_item_id WHERE mm.provider = 'fallback' AND mi.season_id IS NULL AND mm.needs_review = 0",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "74fa2908f24d470dc8dac497cfe2a5d1b06f4f43aa2aea7a3328e432906c8667"
+}

@@ -14,12 +14,16 @@ async fn find_by_user_and_item(
     user_id: UserId,
     media_item_id: ItemId,
 ) -> Result<Option<UserFavorite>, ModelError> {
-    sqlx::query_as::<_, UserFavorite>(
-        "SELECT id, user_id, media_item_id, created_at \
+    sqlx::query_as!(
+        UserFavorite,
+        "SELECT id AS \"id!: UserFavoriteId\", \
+                user_id AS \"user_id!: UserId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                created_at AS \"created_at!: i64\" \
          FROM user_favorites WHERE user_id = ?1 AND media_item_id = ?2",
+        user_id,
+        media_item_id
     )
-    .bind(user_id)
-    .bind(media_item_id)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -113,12 +117,16 @@ pub async fn list_for_user(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> Result<Vec<UserFavorite>, ModelError> {
-    sqlx::query_as::<_, UserFavorite>(
-        "SELECT id, user_id, media_item_id, created_at \
+    sqlx::query_as!(
+        UserFavorite,
+        "SELECT id AS \"id!: UserFavoriteId\", \
+                user_id AS \"user_id!: UserId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                created_at AS \"created_at!: i64\" \
          FROM user_favorites WHERE user_id = ?1 \
          ORDER BY created_at DESC, id DESC",
+        user_id
     )
-    .bind(user_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)

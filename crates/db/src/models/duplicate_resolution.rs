@@ -42,11 +42,16 @@ pub async fn find_by_group_key(
     pool: &SqlitePool,
     group_key: &str,
 ) -> Result<Option<DuplicateResolution>, ModelError> {
-    sqlx::query_as::<_, DuplicateResolution>(
-        "SELECT id, group_key, action, resolved_by, resolved_at \
+    sqlx::query_as!(
+        DuplicateResolution,
+        "SELECT id AS \"id!: DuplicateResolutionId\", \
+                group_key AS \"group_key!: String\", \
+                action AS \"action!: String\", \
+                resolved_by AS \"resolved_by?: String\", \
+                resolved_at AS \"resolved_at!: i64\" \
          FROM duplicate_resolutions WHERE group_key = ?1",
+        group_key
     )
-    .bind(group_key)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -58,11 +63,16 @@ pub async fn find_all_limited(
     pool: &SqlitePool,
     limit: i64,
 ) -> Result<Vec<DuplicateResolution>, ModelError> {
-    sqlx::query_as::<_, DuplicateResolution>(
-        "SELECT id, group_key, action, resolved_by, resolved_at \
+    sqlx::query_as!(
+        DuplicateResolution,
+        "SELECT id AS \"id!: DuplicateResolutionId\", \
+                group_key AS \"group_key!: String\", \
+                action AS \"action!: String\", \
+                resolved_by AS \"resolved_by?: String\", \
+                resolved_at AS \"resolved_at!: i64\" \
          FROM duplicate_resolutions ORDER BY resolved_at DESC, id DESC LIMIT ?1",
+        limit
     )
-    .bind(limit)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)
