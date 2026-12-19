@@ -10,6 +10,7 @@
 #
 # Flags:
 #   --all                 run every gate regardless of the diff
+#                         (migration-upgrade stays path-scoped to migrations/DB)
 #   --scope=rust|web|all  force a scope, skipping detection
 #   --base=<ref>          diff against <ref> instead of HEAD
 #   --only=a,b            run only the named gates

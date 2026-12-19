@@ -440,6 +440,25 @@ fn stage_sidecars_aside(db_path: &Path) -> std::io::Result<Vec<(PathBuf, PathBuf
     Ok(moved)
 }
 
+/// Recover sidecars moved aside by an interrupted restore. Called only while a
+/// pending marker exists, so a crash after staging cannot leave the existing DB
+/// without its WAL/SHM if the backup later fails validation.
+fn recover_staged_sidecars(db_path: &Path) {
+    for suffix in ["-wal", "-shm"] {
+        let live_sidecar = snapshot_sidecar(db_path, suffix);
+        let aside_sidecar = snapshot_sidecar(db_path, &format!("{suffix}.restore-old"));
+        if live_sidecar.exists() || !aside_sidecar.exists() {
+            continue;
+        }
+        if let Err(e) = std::fs::rename(&aside_sidecar, &live_sidecar) {
+            tracing::error!(
+                "failed to recover staged SQLite sidecar {}: {e}",
+                live_sidecar.display()
+            );
+        }
+    }
+}
+
 fn restore_staged_sidecars(staged: Vec<(PathBuf, PathBuf)>) {
     for (live, aside) in staged.into_iter().rev() {
         if let Err(e) = std::fs::rename(&aside, &live) {
@@ -482,6 +501,7 @@ fn apply_pending_restore_with(
 ) -> Option<String> {
     let marker = backups_dir.join("restore.pending");
     let contents = std::fs::read_to_string(&marker).ok()?; // no marker — nothing to do
+    recover_staged_sidecars(db_path);
     // Path then optional backup id; a path-only marker still restores, without
     // the event.
     let mut lines = contents.lines();
@@ -524,7 +544,10 @@ fn apply_pending_restore_with(
     let temp_path = restore_temp_path(db_path);
     let staged = (|| -> std::io::Result<Vec<(PathBuf, PathBuf)>> {
         copy_to_temp(&backup_path, &temp_path)?;
-        std::fs::File::open(&temp_path)?.sync_all()?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&temp_path)?
+            .sync_all()?;
         stage_sidecars_aside(db_path)
     })();
     let staged_sidecars = match staged {
@@ -1212,6 +1235,33 @@ mod tests {
             "failed rename leaves the original live DB intact"
         );
         pool.close().await;
+    }
+
+    #[test]
+    fn crash_left_staged_sidecars_are_recovered_before_invalid_backup_boot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("live.db");
+        let backups_dir = dir.path().join("backups");
+        std::fs::create_dir_all(&backups_dir).expect("backups dir");
+        std::fs::write(&db_path, b"old-db").expect("old db");
+        let wal = snapshot_sidecar(&db_path, "-wal");
+        let shm = snapshot_sidecar(&db_path, "-shm");
+        let aside_wal = snapshot_sidecar(&db_path, "-wal.restore-old");
+        let aside_shm = snapshot_sidecar(&db_path, "-shm.restore-old");
+        std::fs::write(&aside_wal, b"old-wal").expect("aside wal");
+        std::fs::write(&aside_shm, b"old-shm").expect("aside shm");
+        let missing_backup = backups_dir.join("missing.db");
+        std::fs::write(
+            backups_dir.join("restore.pending"),
+            format!("{}\n", missing_backup.display()),
+        )
+        .expect("marker");
+
+        assert!(apply_pending_restore(&db_path, &backups_dir).is_none());
+        assert_eq!(std::fs::read(&wal).expect("recovered wal"), b"old-wal");
+        assert_eq!(std::fs::read(&shm).expect("recovered shm"), b"old-shm");
+        assert!(!aside_wal.exists(), "recovered aside WAL is moved");
+        assert!(!aside_shm.exists(), "recovered aside SHM is moved");
     }
 
     #[test]
