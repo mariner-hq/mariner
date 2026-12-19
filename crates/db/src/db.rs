@@ -675,6 +675,43 @@ mod tests {
         pool.close().await;
     }
 
+    /// The legacy reconciliation only updates the exact known comment-only
+    /// checksum; any other mismatch still fails startup with VersionMismatch.
+    #[tokio::test]
+    async fn non_legacy_checksum_mismatch_still_fails_with_version_mismatch() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db_path = dir.path().join("tampered.db");
+        let pool = init_pool(&db_path).await.expect("initial migrations");
+        pool.close().await;
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(&db_path))
+            .await
+            .expect("reopen database");
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = ?1 WHERE version = ?2")
+            .bind(vec![0u8; 48])
+            .bind(20_260_725_000_001_i64)
+            .execute(&pool)
+            .await
+            .expect("corrupt one applied checksum");
+        pool.close().await;
+
+        let err = init_pool(&db_path)
+            .await
+            .expect_err("a non-legacy mismatch must still fail startup");
+        let DbError::MigrationError(source) = err else {
+            panic!("expected MigrationError, got {err:?}");
+        };
+        let migrate_err = source
+            .downcast_ref::<sqlx::migrate::MigrateError>()
+            .expect("source should be a MigrateError");
+        assert!(
+            matches!(migrate_err, sqlx::migrate::MigrateError::VersionMismatch(_)),
+            "expected VersionMismatch, got {migrate_err:?}"
+        );
+    }
+
     #[tokio::test]
     async fn init_pool_creates_parent_directory() {
         let dir = tempfile::tempdir().expect("temp dir");
