@@ -2,24 +2,29 @@
 //! directly.
 
 use super::model::{ActivityFeedEntry, NewActivityFeedEntry};
-use crate::UserId;
 use crate::models::error::ModelError;
+use crate::{ActivityFeedId, UserId};
 use sqlx::Sqlite;
 
 pub async fn insert(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
     entry: &NewActivityFeedEntry,
 ) -> Result<ActivityFeedEntry, ModelError> {
-    sqlx::query_as::<_, ActivityFeedEntry>(
-        "INSERT INTO activity_feed (id, event_name, event_data, created_at, user_id)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         RETURNING id, event_name, event_data, created_at, user_id",
+    sqlx::query_as!(
+        ActivityFeedEntry,
+        "INSERT INTO activity_feed (id, event_name, event_data, created_at, user_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5) \
+         RETURNING id AS \"id!: ActivityFeedId\", \
+                   event_name AS \"event_name!: String\", \
+                   event_data AS \"event_data!: String\", \
+                   created_at AS \"created_at!: i64\", \
+                   user_id AS \"user_id?: String\"",
+        &entry.id,
+        &entry.event_name,
+        &entry.event_data,
+        entry.created_at,
+        &entry.user_id
     )
-    .bind(&entry.id)
-    .bind(&entry.event_name)
-    .bind(&entry.event_data)
-    .bind(entry.created_at)
-    .bind(&entry.user_id)
     .fetch_one(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -58,13 +63,15 @@ pub async fn count(
     user_id: Option<&UserId>,
 ) -> Result<i64, ModelError> {
     let row = if let Some(user_id) = user_id {
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM activity_feed WHERE user_id = ?1")
-            .bind(user_id.to_string())
-            .fetch_one(executor)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+        sqlx::query_scalar!(
+            "SELECT COUNT(*) AS \"count!: i64\" FROM activity_feed WHERE user_id = ?1",
+            user_id.to_string()
+        )
+        .fetch_one(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?
     } else {
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM activity_feed")
+        sqlx::query_scalar!("SELECT COUNT(*) AS \"count!: i64\" FROM activity_feed")
             .fetch_one(executor)
             .await
             .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -77,8 +84,7 @@ pub async fn delete_older_than(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
     cutoff: i64,
 ) -> Result<i64, ModelError> {
-    let result = sqlx::query("DELETE FROM activity_feed WHERE created_at < ?1")
-        .bind(cutoff)
+    let result = sqlx::query!("DELETE FROM activity_feed WHERE created_at < ?1", cutoff)
         .execute(executor)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -90,15 +96,15 @@ pub async fn delete_beyond_newest(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
     keep: i64,
 ) -> Result<i64, ModelError> {
-    let result = sqlx::query(
+    let result = sqlx::query!(
         "DELETE FROM activity_feed
          WHERE id NOT IN (
              SELECT id FROM activity_feed
              ORDER BY created_at DESC, id DESC
              LIMIT ?1
          )",
+        keep
     )
-    .bind(keep)
     .execute(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;

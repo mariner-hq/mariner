@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(SUM(COALESCE(file_size, estimated_bytes)), 0) AS \"total!: i64\" FROM downloads WHERE user_id = ?1 AND ready_at IS NOT NULL AND expires_at > ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "total!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "071cc7a72b7e427211823113a342b785d522bb17040cedcc503cb3653309c420"
+}

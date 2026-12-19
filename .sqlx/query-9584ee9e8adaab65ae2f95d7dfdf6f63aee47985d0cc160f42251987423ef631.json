@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: DuplicateResolutionId\", group_key AS \"group_key!: String\", action AS \"action!: String\", resolved_by AS \"resolved_by?: String\", resolved_at AS \"resolved_at!: i64\" FROM duplicate_resolutions ORDER BY resolved_at DESC, id DESC LIMIT ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: DuplicateResolutionId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "duplicate_resolutions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "group_key!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "duplicate_resolutions",
+            "name": "group_key"
+          }
+        }
+      },
+      {
+        "name": "action!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "duplicate_resolutions",
+            "name": "action"
+          }
+        }
+      },
+      {
+        "name": "resolved_by?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "duplicate_resolutions",
+            "name": "resolved_by"
+          }
+        }
+      },
+      {
+        "name": "resolved_at!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "duplicate_resolutions",
+            "name": "resolved_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "9584ee9e8adaab65ae2f95d7dfdf6f63aee47985d0cc160f42251987423ef631"
+}

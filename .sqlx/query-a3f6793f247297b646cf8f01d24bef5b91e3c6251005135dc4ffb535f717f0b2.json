@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT entity_id AS \"entity_id!: String\" FROM provider_ids WHERE entity_type = ?1 AND provider = ?2 AND provider_key = ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "entity_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "provider_ids",
+            "name": "entity_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a3f6793f247297b646cf8f01d24bef5b91e3c6251005135dc4ffb535f717f0b2"
+}

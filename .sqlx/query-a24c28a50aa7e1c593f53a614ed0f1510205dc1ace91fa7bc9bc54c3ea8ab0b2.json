@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) AS \"count!: i64\" FROM tv_shows s WHERE s.poster_url IS NULL OR EXISTS (SELECT 1 FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = s.id AND mi.missing_since IS NULL AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1))",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a24c28a50aa7e1c593f53a614ed0f1510205dc1ace91fa7bc9bc54c3ea8ab0b2"
+}

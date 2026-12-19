@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: JobRunId\", job_id AS \"job_id!: JobId\", attempt AS \"attempt!: i64\", started_at AS \"started_at!: i64\", finished_at AS \"finished_at?: i64\", status AS \"status!: String\", error AS \"error?: String\", summary AS \"summary?: String\" FROM job_runs WHERE job_id = ?1 ORDER BY started_at DESC, attempt DESC, id DESC LIMIT ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: JobRunId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "job_id!: JobId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_runs",
+            "name": "job_id"
+          }
+        }
+      },
+      {
+        "name": "attempt!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "job_runs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "name": "started_at!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "job_runs",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "name": "finished_at?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "job_runs",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "name": "status!: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_runs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "error?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_runs",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "name": "summary?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_runs",
+            "name": "summary"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "5737601eded7cfc20c22935f7d39d7440bf7e3449ef3e861906f4d4021c14ddd"
+}

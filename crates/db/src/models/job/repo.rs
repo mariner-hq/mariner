@@ -9,7 +9,7 @@ use super::model::{
 };
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
-use crate::{JobId, JobStatus};
+use crate::{JobId, JobRunId, JobStatus, ProgressUnit, UserId, WaitingReason};
 use sqlx::{Sqlite, SqlitePool};
 
 /// The full column list, spelled once; `sqlx::FromRow` maps by name.
@@ -544,16 +544,29 @@ pub async fn find_by_ids(pool: &SqlitePool, ids: &[JobId]) -> Result<Vec<Job>, M
 
 /// One count per status across all retained jobs (admin queue summary).
 pub async fn count_by_status(pool: &SqlitePool) -> Result<Vec<(String, i64)>, ModelError> {
-    sqlx::query_as::<_, (String, i64)>("SELECT status, COUNT(*) FROM jobs GROUP BY status")
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    struct StatusCount {
+        status: String,
+        count: i64,
+    }
+    let rows = sqlx::query_as!(
+        StatusCount,
+        "SELECT status AS \"status!: String\", COUNT(*) AS \"count!: i64\" \
+         FROM jobs GROUP BY status"
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.status, row.count))
+        .collect())
 }
 
 /// Queued jobs parked behind a deliberate gate.
 pub async fn count_waiting(pool: &SqlitePool) -> Result<i64, ModelError> {
-    sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM jobs WHERE status = 'queued' AND waiting_reason IS NOT NULL",
+    sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" \
+         FROM jobs WHERE status = 'queued' AND waiting_reason IS NOT NULL"
     )
     .fetch_one(pool)
     .await
@@ -562,7 +575,7 @@ pub async fn count_waiting(pool: &SqlitePool) -> Result<i64, ModelError> {
 
 /// Distinct kinds present in the retained history (the queue's kind filter).
 pub async fn distinct_kinds(pool: &SqlitePool) -> Result<Vec<String>, ModelError> {
-    sqlx::query_scalar::<_, String>("SELECT DISTINCT kind FROM jobs ORDER BY kind")
+    sqlx::query_scalar!("SELECT DISTINCT kind AS \"kind!: String\" FROM jobs ORDER BY kind")
         .fetch_all(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -588,16 +601,16 @@ pub async fn find_queued_scan_probe_jobs(
     library_id: &str,
     generation: u64,
 ) -> Result<Vec<JobId>, ModelError> {
-    sqlx::query_scalar::<_, JobId>(
-        "SELECT id FROM jobs \
+    sqlx::query_scalar!(
+        "SELECT id AS \"id!: JobId\" FROM jobs \
           WHERE kind = 'probe' AND status = 'queued' \
             AND json_extract(config, '$.origin') = ?1 \
             AND json_extract(config, '$.library_id') = ?2 \
             AND CAST(json_extract(config, '$.generation') AS INTEGER) = ?3",
+        origin,
+        library_id,
+        generation as i64
     )
-    .bind(origin)
-    .bind(library_id)
-    .bind(generation as i64)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -606,9 +619,10 @@ pub async fn find_queued_scan_probe_jobs(
 /// Queue depth + earliest availability — initialises the dispatcher signal and
 /// lets it sleep with zero DB traffic when the queue is empty.
 pub async fn queued_stats(pool: &SqlitePool) -> Result<QueuedStats, ModelError> {
-    sqlx::query_as::<_, QueuedStats>(
-        "SELECT COUNT(*) AS queued, MIN(available_at) AS min_available_at \
-         FROM jobs WHERE status = 'queued'",
+    sqlx::query_as!(
+        QueuedStats,
+        "SELECT COUNT(*) AS \"queued!: i64\", MIN(available_at) AS \"min_available_at?: i64\" \
+         FROM jobs WHERE status = 'queued'"
     )
     .fetch_one(pool)
     .await
@@ -649,12 +663,12 @@ pub async fn queued_ids_for_kind(
     kind: &str,
     limit: i64,
 ) -> Result<Vec<JobId>, ModelError> {
-    sqlx::query_scalar::<_, String>(
-        "SELECT id FROM jobs WHERE kind = ?1 AND status = 'queued' \
+    sqlx::query_scalar!(
+        "SELECT id AS \"id!: String\" FROM jobs WHERE kind = ?1 AND status = 'queued' \
          ORDER BY priority DESC, created_at ASC LIMIT ?2",
+        kind,
+        limit.clamp(1, 500)
     )
-    .bind(kind)
-    .bind(limit.clamp(1, 500))
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -716,11 +730,13 @@ pub async fn requeue_for_retry(
 
 /// Whether a job row exists (a cheap 404 probe).
 pub async fn exists(pool: &SqlitePool, id: &JobId) -> Result<bool, ModelError> {
-    let found = sqlx::query_scalar::<_, i64>("SELECT 1 FROM jobs WHERE id = ?1")
-        .bind(id.as_str())
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let found = sqlx::query_scalar!(
+        "SELECT 1 AS \"found!: i64\" FROM jobs WHERE id = ?1",
+        id.as_str()
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(found.is_some())
 }
 
@@ -728,18 +744,33 @@ pub async fn find_by_id_with_owner(
     pool: &SqlitePool,
     id: &JobId,
 ) -> Result<Option<JobListRow>, ModelError> {
-    sqlx::query_as::<_, JobListRow>(
-        "SELECT jobs.id, jobs.kind, jobs.subject, m.title AS subject_title, jobs.status, \
-                jobs.priority, jobs.attempts, jobs.max_attempts, jobs.interruptions, \
-                jobs.max_interruptions, jobs.owner_user_id, u.username AS owner_username, \
-                jobs.progress_done, jobs.progress_total, jobs.progress_unit, jobs.progress_rate, \
-                jobs.waiting_reason, jobs.error, jobs.created_at, jobs.started_at, \
-                jobs.finished_at \
+    sqlx::query_as!(
+        JobListRow,
+        "SELECT jobs.id AS \"id!: JobId\", jobs.kind AS \"kind!: String\", \
+                jobs.subject AS \"subject?: String\", \
+                m.title AS \"subject_title?: String\", \
+                jobs.status AS \"status!: JobStatus\", \
+                jobs.priority AS \"priority!: i64\", \
+                jobs.attempts AS \"attempts!: i64\", \
+                jobs.max_attempts AS \"max_attempts!: i64\", \
+                jobs.interruptions AS \"interruptions!: i64\", \
+                jobs.max_interruptions AS \"max_interruptions!: i64\", \
+                jobs.owner_user_id AS \"owner_user_id?: UserId\", \
+                u.username AS \"owner_username?: String\", \
+                jobs.progress_done AS \"progress_done?: i64\", \
+                jobs.progress_total AS \"progress_total?: i64\", \
+                jobs.progress_unit AS \"progress_unit?: ProgressUnit\", \
+                jobs.progress_rate AS \"progress_rate?: f64\", \
+                jobs.waiting_reason AS \"waiting_reason?: WaitingReason\", \
+                jobs.error AS \"error?: String\", \
+                jobs.created_at AS \"created_at!: i64\", \
+                jobs.started_at AS \"started_at?: i64\", \
+                jobs.finished_at AS \"finished_at?: i64\" \
          FROM jobs LEFT JOIN users u ON u.id = jobs.owner_user_id \
          LEFT JOIN media_metadata m ON m.media_item_id = jobs.subject \
          WHERE jobs.id = ?1",
+        id.as_str()
     )
-    .bind(id.as_str())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -747,11 +778,13 @@ pub async fn find_by_id_with_owner(
 
 /// Number of recorded attempts for a job (the next run index).
 pub async fn count_runs(pool: &SqlitePool, job_id: &JobId) -> Result<i64, ModelError> {
-    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM job_runs WHERE job_id = ?1")
-        .bind(job_id.as_str())
-        .fetch_one(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" FROM job_runs WHERE job_id = ?1",
+        job_id.as_str()
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Delete terminal jobs finished before `before` (bounded per pass).
@@ -879,13 +912,17 @@ pub async fn recent_runs(
     job_id: &JobId,
     limit: i64,
 ) -> Result<Vec<JobRun>, ModelError> {
-    sqlx::query_as::<_, JobRun>(
-        "SELECT id, job_id, attempt, started_at, finished_at, status, error, summary \
+    sqlx::query_as!(
+        JobRun,
+        "SELECT id AS \"id!: JobRunId\", job_id AS \"job_id!: JobId\", \
+                attempt AS \"attempt!: i64\", started_at AS \"started_at!: i64\", \
+                finished_at AS \"finished_at?: i64\", status AS \"status!: String\", \
+                error AS \"error?: String\", summary AS \"summary?: String\" \
          FROM job_runs WHERE job_id = ?1 \
          ORDER BY started_at DESC, attempt DESC, id DESC LIMIT ?2",
+        job_id.as_str(),
+        limit.clamp(1, MAX_RUNS_LIMIT)
     )
-    .bind(job_id.as_str())
-    .bind(limit.clamp(1, MAX_RUNS_LIMIT))
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

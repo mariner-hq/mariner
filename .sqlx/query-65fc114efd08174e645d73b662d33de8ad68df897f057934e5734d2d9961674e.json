@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: SmartPlaylistId\", owner_user_id AS \"owner_user_id!: UserId\", name AS \"name!: String\", rules AS \"rules!: Json<Option<FilterNode>>\", sorts AS \"sorts?: SortKeys\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM smart_playlists WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: SmartPlaylistId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "smart_playlists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "owner_user_id!: UserId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "smart_playlists",
+            "name": "owner_user_id"
+          }
+        }
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "smart_playlists",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "rules!: Json<Option<FilterNode>>",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "smart_playlists",
+            "name": "rules"
+          }
+        }
+      },
+      {
+        "name": "sorts?: SortKeys",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "smart_playlists",
+            "name": "sorts"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "smart_playlists",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "smart_playlists",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "65fc114efd08174e645d73b662d33de8ad68df897f057934e5734d2d9961674e"
+}

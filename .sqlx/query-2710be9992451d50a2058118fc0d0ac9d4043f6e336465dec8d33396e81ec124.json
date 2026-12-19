@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT profile_id AS \"profile_id!: ProfileId\", key AS \"key!: String\", value AS \"value!: String\", updated_at AS \"updated_at!: i64\" FROM profile_preferences WHERE profile_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "profile_id!: ProfileId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profile_preferences",
+            "name": "profile_id"
+          }
+        }
+      },
+      {
+        "name": "key!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profile_preferences",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "value!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profile_preferences",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "profile_preferences",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2710be9992451d50a2058118fc0d0ac9d4043f6e336465dec8d33396e81ec124"
+}

@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT g.id AS \"id!: GenreId\", g.name AS \"name!: String\", g.created_at AS \"created_at!: i64\", g.updated_at AS \"updated_at!: i64\" FROM genres g JOIN media_item_genres mig ON mig.genre_id = g.id JOIN media_items mi ON mi.id = mig.media_item_id WHERE mi.season_id = ?1 ORDER BY g.name",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: GenreId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "genres",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "genres",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "genres",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "genres",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6893034c92e7b0fe108d78a931b41f5a64269497e4dba02ee3d26550546cf502"
+}

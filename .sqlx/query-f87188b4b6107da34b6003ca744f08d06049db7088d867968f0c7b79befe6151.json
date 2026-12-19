@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mic.id AS \"id!: crate::MediaItemCastId\", mic.media_item_id AS \"media_item_id!: ItemId\", mic.person_id AS \"person_id!: PersonId\", p.name AS \"name!: String\", p.headshot_url AS \"headshot_url?: String\", mic.character_name AS \"character_name?: String\", mic.billing_order AS \"billing_order?: i64\", mic.created_at AS \"created_at!: i64\" FROM media_item_cast mic JOIN people p ON p.id = mic.person_id WHERE mic.media_item_id = ?1 ORDER BY mic.billing_order IS NULL, mic.billing_order ASC, mic.id ASC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: crate::MediaItemCastId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_cast",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "media_item_id!: ItemId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_cast",
+            "name": "media_item_id"
+          }
+        }
+      },
+      {
+        "name": "person_id!: PersonId",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_cast",
+            "name": "person_id"
+          }
+        }
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "headshot_url?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people",
+            "name": "headshot_url"
+          }
+        }
+      },
+      {
+        "name": "character_name?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_cast",
+            "name": "character_name"
+          }
+        }
+      },
+      {
+        "name": "billing_order?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_item_cast",
+            "name": "billing_order"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_item_cast",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "f87188b4b6107da34b6003ca744f08d06049db7088d867968f0c7b79befe6151"
+}

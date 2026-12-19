@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT media_item_id AS \"media_item_id!: ItemId\" FROM media_item_genres WHERE genre_id = ?1 ORDER BY media_item_id LIMIT ?2 OFFSET ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "media_item_id!: ItemId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_genres",
+            "name": "media_item_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6cc172c4da387cb19bbd8ad0f2a72f3ffa50b1be81b3eaa08ea43efb09b75a48"
+}

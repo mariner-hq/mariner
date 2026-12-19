@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mm.content_rating AS \"item_rating?: String\", ts_show.content_rating AS \"show_rating?: String\" FROM media_items mi LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id LEFT JOIN tv_seasons ts ON ts.id = mi.season_id LEFT JOIN tv_shows ts_show ON ts_show.id = ts.show_id WHERE mi.id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "item_rating?: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "content_rating"
+          }
+        }
+      },
+      {
+        "name": "show_rating?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_shows",
+            "name": "content_rating"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "7988a0553a4623bddcfd9c26987da5948af2e88662d8ae72a1e9a6b50eaac9e2"
+}

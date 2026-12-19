@@ -56,11 +56,14 @@ pub async fn find_by_id(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     id: ArtistId,
 ) -> Result<Artist, ModelError> {
-    sqlx::query_as::<_, Artist>(
-        "SELECT id, name, provider_id, provider, created_at, updated_at \
-             FROM artists WHERE id = ?1",
+    sqlx::query_as!(
+        Artist,
+        "SELECT id AS \"id!: ArtistId\", name AS \"name!: String\", \
+                provider_id AS \"provider_id?: String\", provider AS \"provider?: String\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+         FROM artists WHERE id = ?1",
+        &id
     )
-    .bind(&id)
     .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -95,11 +98,14 @@ pub async fn find_by_id_visible(
 // Used by the mariner crate's tests and this crate's tests via the test-utils feature.
 #[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Artist>, ModelError> {
-    sqlx::query_as::<_, Artist>(
-        "SELECT id, name, provider_id, provider, created_at, updated_at \
-             FROM artists WHERE name = ?1",
+    sqlx::query_as!(
+        Artist,
+        "SELECT id AS \"id!: ArtistId\", name AS \"name!: String\", \
+                provider_id AS \"provider_id?: String\", provider AS \"provider?: String\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+         FROM artists WHERE name = ?1",
+        name
     )
-    .bind(name)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -112,11 +118,14 @@ pub async fn find_by_normalized_name(
     name: &str,
 ) -> Result<Option<Artist>, ModelError> {
     let key = mariner_types::normalize_name(name);
-    sqlx::query_as::<_, Artist>(
-        "SELECT id, name, provider_id, provider, created_at, updated_at \
-             FROM artists WHERE name = ?1",
+    sqlx::query_as!(
+        Artist,
+        "SELECT id AS \"id!: ArtistId\", name AS \"name!: String\", \
+                provider_id AS \"provider_id?: String\", provider AS \"provider?: String\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+         FROM artists WHERE name = ?1",
+        key
     )
-    .bind(key)
     .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

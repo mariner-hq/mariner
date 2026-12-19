@@ -9,11 +9,14 @@ use sqlx::SqlitePool;
 // write path and the API surface.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_id(pool: &SqlitePool, id: CompanyId) -> Result<Company, ModelError> {
-    sqlx::query_as::<_, Company>(
-        "SELECT id, name, provider_id, slug, created_at, updated_at \
-             FROM companies WHERE id = ?1",
+    sqlx::query_as!(
+        Company,
+        "SELECT id AS \"id!: CompanyId\", name AS \"name!: String\", \
+                provider_id AS \"provider_id?: String\", slug AS \"slug?: String\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+         FROM companies WHERE id = ?1",
+        &id
     )
-    .bind(&id)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -23,8 +26,12 @@ pub async fn find_by_id(pool: &SqlitePool, id: CompanyId) -> Result<Company, Mod
 /// List all companies ordered by name.
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Company>, ModelError> {
-    sqlx::query_as::<_, Company>(
-        "SELECT id, name, provider_id, slug, created_at, updated_at FROM companies ORDER BY name",
+    sqlx::query_as!(
+        Company,
+        "SELECT id AS \"id!: CompanyId\", name AS \"name!: String\", \
+                provider_id AS \"provider_id?: String\", slug AS \"slug?: String\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
+         FROM companies ORDER BY name"
     )
     .fetch_all(pool)
     .await
@@ -38,14 +45,17 @@ pub async fn find_companies_for_item(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Vec<Company>, ModelError> {
-    sqlx::query_as::<_, Company>(
-        "SELECT c.id, c.name, c.provider_id, c.slug, c.created_at, c.updated_at \
-             FROM companies c \
-             JOIN media_item_companies mic ON mic.company_id = c.id \
-             WHERE mic.media_item_id = ?1 \
-             ORDER BY c.name",
+    sqlx::query_as!(
+        Company,
+        "SELECT c.id AS \"id!: CompanyId\", c.name AS \"name!: String\", \
+                c.provider_id AS \"provider_id?: String\", c.slug AS \"slug?: String\", \
+                c.created_at AS \"created_at!: i64\", c.updated_at AS \"updated_at!: i64\" \
+         FROM companies c \
+         JOIN media_item_companies mic ON mic.company_id = c.id \
+         WHERE mic.media_item_id = ?1 \
+         ORDER BY c.name",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -58,15 +68,18 @@ pub async fn find_companies_for_show(
     pool: &SqlitePool,
     show_id: ShowId,
 ) -> Result<Vec<Company>, ModelError> {
-    sqlx::query_as::<_, Company>(
-        "SELECT DISTINCT c.id, c.name, c.provider_id, c.slug, c.created_at, c.updated_at \
-             FROM companies c \
-             JOIN media_item_companies mic ON mic.company_id = c.id \
-             JOIN media_items mi ON mi.id = mic.media_item_id \
-             WHERE mi.season_id IN (SELECT id FROM tv_seasons WHERE show_id = ?1) \
-             ORDER BY c.name",
+    sqlx::query_as!(
+        Company,
+        "SELECT DISTINCT c.id AS \"id!: CompanyId\", c.name AS \"name!: String\", \
+                c.provider_id AS \"provider_id?: String\", c.slug AS \"slug?: String\", \
+                c.created_at AS \"created_at!: i64\", c.updated_at AS \"updated_at!: i64\" \
+         FROM companies c \
+         JOIN media_item_companies mic ON mic.company_id = c.id \
+         JOIN media_items mi ON mi.id = mic.media_item_id \
+         WHERE mi.season_id IN (SELECT id FROM tv_seasons WHERE show_id = ?1) \
+         ORDER BY c.name",
+        show_id
     )
-    .bind(show_id)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

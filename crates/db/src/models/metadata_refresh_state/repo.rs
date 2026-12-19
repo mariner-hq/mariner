@@ -11,15 +11,24 @@ pub async fn find_by_entity(
     entity_type: RefreshEntityType,
     entity_id: &str,
 ) -> Result<Option<MetadataRefreshState>, ModelError> {
-    sqlx::query_as::<_, MetadataRefreshState>(
-        "SELECT entity_type, entity_id, provider, provider_key, \
-                last_success_at, last_attempt_at, attempt_count, last_error, next_attempt_at, \
-                created_at, updated_at \
+    sqlx::query_as!(
+        MetadataRefreshState,
+        "SELECT entity_type AS \"entity_type!: RefreshEntityType\", \
+                entity_id AS \"entity_id!: String\", \
+                provider AS \"provider!: String\", \
+                provider_key AS \"provider_key!: String\", \
+                last_success_at AS \"last_success_at?: i64\", \
+                last_attempt_at AS \"last_attempt_at?: i64\", \
+                attempt_count AS \"attempt_count!: i64\", \
+                last_error AS \"last_error?: String\", \
+                next_attempt_at AS \"next_attempt_at?: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM metadata_refresh_state \
          WHERE entity_type = ?1 AND entity_id = ?2",
+        entity_type,
+        entity_id
     )
-    .bind(entity_type)
-    .bind(entity_id)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -139,14 +148,23 @@ pub async fn list_recent(
     pool: &SqlitePool,
     limit: i64,
 ) -> Result<Vec<MetadataRefreshState>, ModelError> {
-    sqlx::query_as::<_, MetadataRefreshState>(
-        "SELECT entity_type, entity_id, provider, provider_key, \
-                last_success_at, last_attempt_at, attempt_count, last_error, next_attempt_at, \
-                created_at, updated_at \
+    sqlx::query_as!(
+        MetadataRefreshState,
+        "SELECT entity_type AS \"entity_type!: RefreshEntityType\", \
+                entity_id AS \"entity_id!: String\", \
+                provider AS \"provider!: String\", \
+                provider_key AS \"provider_key!: String\", \
+                last_success_at AS \"last_success_at?: i64\", \
+                last_attempt_at AS \"last_attempt_at?: i64\", \
+                attempt_count AS \"attempt_count!: i64\", \
+                last_error AS \"last_error?: String\", \
+                next_attempt_at AS \"next_attempt_at?: i64\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM metadata_refresh_state \
          ORDER BY updated_at DESC, entity_id DESC LIMIT ?1",
+        limit
     )
-    .bind(limit)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -154,12 +172,13 @@ pub async fn list_recent(
 
 /// Aggregate tracked/failed/oldest/newest refresh counts grouped by provider.
 pub async fn provider_stats(pool: &SqlitePool) -> Result<Vec<RefreshProviderStats>, ModelError> {
-    sqlx::query_as::<_, RefreshProviderStats>(
-        "SELECT provider, \
-                COUNT(*) AS tracked, \
-                COALESCE(SUM(CASE WHEN attempt_count > 0 THEN 1 ELSE 0 END), 0) AS failed, \
-                MIN(last_success_at) AS oldest_refreshed_at, \
-                MAX(last_success_at) AS newest_refreshed_at \
+    sqlx::query_as!(
+        RefreshProviderStats,
+        "SELECT provider AS \"provider!: String\", \
+                COUNT(*) AS \"tracked!: i64\", \
+                COALESCE(SUM(CASE WHEN attempt_count > 0 THEN 1 ELSE 0 END), 0) AS \"failed!: i64\", \
+                MIN(last_success_at) AS \"oldest_refreshed_at?: i64\", \
+                MAX(last_success_at) AS \"newest_refreshed_at?: i64\" \
          FROM metadata_refresh_state \
          GROUP BY provider \
          ORDER BY provider",

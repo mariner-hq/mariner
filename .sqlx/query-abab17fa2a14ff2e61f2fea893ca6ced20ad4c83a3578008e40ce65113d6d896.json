@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT active_theme_id AS \"active_theme_id!: String\" FROM theme_state WHERE id = 'active'",
+  "describe": {
+    "columns": [
+      {
+        "name": "active_theme_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "theme_state",
+            "name": "active_theme_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "abab17fa2a14ff2e61f2fea893ca6ced20ad4c83a3578008e40ce65113d6d896"
+}

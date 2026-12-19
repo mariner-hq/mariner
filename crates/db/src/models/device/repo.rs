@@ -74,12 +74,19 @@ pub async fn insert(write_actor: &WriteActorHandle, new: &NewDevice) -> Result<D
 }
 
 pub async fn find_by_id(pool: &SqlitePool, id: &DeviceId) -> Result<Option<Device>, ModelError> {
-    sqlx::query_as::<_, Device>(
-        "SELECT id, user_id, kind, label, name, platform, browser, model, \
-                first_seen_at, last_seen_at, merged_into_id, created_at, updated_at \
+    sqlx::query_as!(
+        Device,
+        "SELECT id AS \"id!: DeviceId\", user_id AS \"user_id!: UserId\", \
+                kind AS \"kind!: String\", label AS \"label?: String\", \
+                name AS \"name?: String\", platform AS \"platform?: String\", \
+                browser AS \"browser?: String\", model AS \"model?: String\", \
+                first_seen_at AS \"first_seen_at!: i64\", \
+                last_seen_at AS \"last_seen_at!: i64\", \
+                merged_into_id AS \"merged_into_id?: DeviceId\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM devices WHERE id = ?1",
+        id.to_string()
     )
-    .bind(id.to_string())
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -93,13 +100,20 @@ pub async fn find_by_token_for_user(
     token: &str,
 ) -> Result<Option<Device>, ModelError> {
     let token_hash = TokenHash::from_raw(token);
-    sqlx::query_as::<_, Device>(
-        "SELECT id, user_id, kind, label, name, platform, browser, model, \
-                first_seen_at, last_seen_at, merged_into_id, created_at, updated_at \
+    sqlx::query_as!(
+        Device,
+        "SELECT id AS \"id!: DeviceId\", user_id AS \"user_id!: UserId\", \
+                kind AS \"kind!: String\", label AS \"label?: String\", \
+                name AS \"name?: String\", platform AS \"platform?: String\", \
+                browser AS \"browser?: String\", model AS \"model?: String\", \
+                first_seen_at AS \"first_seen_at!: i64\", \
+                last_seen_at AS \"last_seen_at!: i64\", \
+                merged_into_id AS \"merged_into_id?: DeviceId\", \
+                created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" \
          FROM devices WHERE user_id = ?1 AND token = ?2",
+        user_id.to_string(),
+        token_hash.as_str()
     )
-    .bind(user_id.to_string())
-    .bind(token_hash.as_str())
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -109,36 +123,48 @@ pub async fn list_for_user(
     pool: &SqlitePool,
     user_id: &UserId,
 ) -> Result<Vec<DeviceWithCounts>, ModelError> {
-    sqlx::query_as::<_, DeviceWithCounts>(
-        "SELECT d.id, d.user_id, d.kind, d.label, d.name, d.platform, d.browser, d.model, \
-                d.first_seen_at, d.last_seen_at, \
-                COUNT(s.id) AS session_count, \
+    sqlx::query_as!(
+        DeviceWithCounts,
+        "SELECT d.id AS \"id!: DeviceId\", d.user_id AS \"user_id!: UserId\", \
+                d.kind AS \"kind!: String\", d.label AS \"label?: String\", \
+                d.name AS \"name?: String\", d.platform AS \"platform?: String\", \
+                d.browser AS \"browser?: String\", d.model AS \"model?: String\", \
+                d.first_seen_at AS \"first_seen_at!: i64\", \
+                d.last_seen_at AS \"last_seen_at!: i64\", \
+                COUNT(s.id) AS \"session_count!: i64\", \
                 COALESCE(SUM(CASE WHEN s.expires_at > unixepoch() THEN 1 ELSE 0 END), 0) \
-                    AS active_session_count \
+                    AS \"active_session_count!: i64\" \
          FROM devices d \
          LEFT JOIN sessions s ON s.device_id = d.id \
          WHERE d.user_id = ?1 AND d.merged_into_id IS NULL \
          GROUP BY d.id \
          ORDER BY d.last_seen_at DESC",
+        user_id.to_string()
     )
-    .bind(user_id.to_string())
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)
 }
 
 pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DeviceWithUser>, ModelError> {
-    sqlx::query_as::<_, DeviceWithUser>(
-        "SELECT d.id, d.user_id, u.username, u.display_name, d.kind, d.label, d.name, \
-                d.platform, d.browser, d.model, d.first_seen_at, d.last_seen_at, \
-                COUNT(s.id) AS session_count, \
+    sqlx::query_as!(
+        DeviceWithUser,
+        "SELECT d.id AS \"id!: DeviceId\", d.user_id AS \"user_id!: UserId\", \
+                u.username AS \"username!: String\", \
+                u.display_name AS \"display_name?: String\", \
+                d.kind AS \"kind!: String\", d.label AS \"label?: String\", \
+                d.name AS \"name?: String\", d.platform AS \"platform?: String\", \
+                d.browser AS \"browser?: String\", d.model AS \"model?: String\", \
+                d.first_seen_at AS \"first_seen_at!: i64\", \
+                d.last_seen_at AS \"last_seen_at!: i64\", \
+                COUNT(s.id) AS \"session_count!: i64\", \
                 COALESCE(SUM(CASE WHEN s.expires_at > unixepoch() THEN 1 ELSE 0 END), 0) \
-                    AS active_session_count \
+                    AS \"active_session_count!: i64\" \
          FROM devices d JOIN users u ON u.id = d.user_id \
          LEFT JOIN sessions s ON s.device_id = d.id \
          WHERE d.merged_into_id IS NULL \
          GROUP BY d.id \
-         ORDER BY d.last_seen_at DESC",
+         ORDER BY d.last_seen_at DESC"
     )
     .fetch_all(pool)
     .await

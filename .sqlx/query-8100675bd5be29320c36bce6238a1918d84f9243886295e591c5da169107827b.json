@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: ImageId\", person_id AS \"subject_id!: String\", kind AS \"kind!: String\", provider AS \"provider!: String\", cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\" FROM people_images WHERE cached_at IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ImageId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people_images",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "subject_id!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people_images",
+            "name": "person_id"
+          }
+        }
+      },
+      {
+        "name": "kind!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people_images",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "provider!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "people_images",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "cached_at?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "people_images",
+            "name": "cached_at"
+          }
+        }
+      },
+      {
+        "name": "cached_size?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "people_images",
+            "name": "cached_size"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "8100675bd5be29320c36bce6238a1918d84f9243886295e591c5da169107827b"
+}

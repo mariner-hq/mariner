@@ -71,11 +71,16 @@ representative static slice (`library::find_by_id/find_all/count`,
 by design: remaining static queries keep working as raw calls and move over
 as they are touched, while dynamic SQL stays raw permanently.
 
+**Amendment (2026-12-19):** all static SQL under `crates/db/src/models/` is
+now compile-time checked. The guard bans raw runtime `sqlx::query*` in
+non-test model files with no allowlist; `QueryBuilder` remains the sanctioned
+dynamic path named above.
+
 ## Enforcement
 
 - `scripts/adr/guards/adr-003.sh` — bans ORMs, requires migrations, requires
-  a non-empty `.sqlx/` cache and `SQLX_OFFLINE=true`, and keeps the converted
-  modules on query macros.
+  a non-empty `.sqlx/` cache and `SQLX_OFFLINE=true`, and bans raw runtime
+  `sqlx::query*` calls in non-test production model files.
 - `scripts/verify/sqlx-offline.sh` — fails when `.sqlx/` is stale against a
   database built from `migrations/` (CI job `sqlx-offline`).
 - `scripts/verify/migration-schema.sh` — applies `migrations/*.sql` and

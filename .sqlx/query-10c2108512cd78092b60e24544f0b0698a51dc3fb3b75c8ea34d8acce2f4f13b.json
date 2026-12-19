@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE((SELECT (s.poster_url IS NULL) FROM tv_shows s WHERE s.id = ?1), 0) AS \"poster_missing!: i64\", (SELECT COUNT(*) FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = ?1 AND mi.missing_since IS NULL AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)) AS \"incomplete!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "poster_missing!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "incomplete!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "10c2108512cd78092b60e24544f0b0698a51dc3fb3b75c8ea34d8acce2f4f13b"
+}

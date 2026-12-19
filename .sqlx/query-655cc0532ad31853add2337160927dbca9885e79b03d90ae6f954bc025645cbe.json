@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT normalized_title AS \"normalized_title!: String\" FROM alternate_titles WHERE entity_type = ?1 AND entity_id = ?2 AND title <> ''",
+  "describe": {
+    "columns": [
+      {
+        "name": "normalized_title!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "alternate_titles",
+            "name": "normalized_title"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "655cc0532ad31853add2337160927dbca9885e79b03d90ae6f954bc025645cbe"
+}

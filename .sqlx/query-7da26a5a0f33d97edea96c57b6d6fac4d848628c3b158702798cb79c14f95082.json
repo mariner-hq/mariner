@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: ImageId\", media_item_id AS \"subject_id!: String\", kind AS \"kind!: String\", provider AS \"provider!: String\", cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\" FROM media_item_images WHERE cached_at IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ImageId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_images",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "subject_id!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_images",
+            "name": "media_item_id"
+          }
+        }
+      },
+      {
+        "name": "kind!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_images",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "provider!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item_images",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "cached_at?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_item_images",
+            "name": "cached_at"
+          }
+        }
+      },
+      {
+        "name": "cached_size?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_item_images",
+            "name": "cached_size"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "7da26a5a0f33d97edea96c57b6d6fac4d848628c3b158702798cb79c14f95082"
+}

@@ -1,0 +1,314 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: MediaMetadataId\", media_item_id AS \"media_item_id!: ItemId\", title AS \"title!: String\", year AS \"year?: i64\", runtime AS \"runtime?: i64\", overview AS \"overview?: String\", poster_url AS \"poster_url?: String\", backdrop_url AS \"backdrop_url?: String\", provider_id AS \"provider_id?: String\", provider AS \"provider?: String\", release_date AS \"release_date?: String\", vote_average AS \"vote_average?: f64\", vote_count AS \"vote_count?: i64\", content_rating AS \"content_rating?: String\", needs_review AS \"needs_review!: bool\", tagline AS \"tagline?: String\", status AS \"status?: String\", original_language AS \"original_language?: String\", original_country AS \"original_country?: String\", budget AS \"budget?: i64\", revenue AS \"revenue?: i64\", mariner_score AS \"mariner_score?: f64\", mariner_popularity AS \"mariner_popularity?: f64\", created_at AS \"created_at!: i64\", updated_at AS \"updated_at!: i64\" FROM media_metadata WHERE media_item_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: MediaMetadataId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "media_item_id!: ItemId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "media_item_id"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "year?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "year"
+          }
+        }
+      },
+      {
+        "name": "runtime?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "runtime"
+          }
+        }
+      },
+      {
+        "name": "overview?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "overview"
+          }
+        }
+      },
+      {
+        "name": "poster_url?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "poster_url"
+          }
+        }
+      },
+      {
+        "name": "backdrop_url?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "backdrop_url"
+          }
+        }
+      },
+      {
+        "name": "provider_id?: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "provider_id"
+          }
+        }
+      },
+      {
+        "name": "provider?: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "release_date?: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "release_date"
+          }
+        }
+      },
+      {
+        "name": "vote_average?: f64",
+        "ordinal": 11,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "vote_average"
+          }
+        }
+      },
+      {
+        "name": "vote_count?: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "vote_count"
+          }
+        }
+      },
+      {
+        "name": "content_rating?: String",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "content_rating"
+          }
+        }
+      },
+      {
+        "name": "needs_review!: bool",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "needs_review"
+          }
+        }
+      },
+      {
+        "name": "tagline?: String",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "tagline"
+          }
+        }
+      },
+      {
+        "name": "status?: String",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "original_language?: String",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "original_language"
+          }
+        }
+      },
+      {
+        "name": "original_country?: String",
+        "ordinal": 18,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "original_country"
+          }
+        }
+      },
+      {
+        "name": "budget?: i64",
+        "ordinal": 19,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "budget"
+          }
+        }
+      },
+      {
+        "name": "revenue?: i64",
+        "ordinal": 20,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "revenue"
+          }
+        }
+      },
+      {
+        "name": "mariner_score?: f64",
+        "ordinal": 21,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "mariner_score"
+          }
+        }
+      },
+      {
+        "name": "mariner_popularity?: f64",
+        "ordinal": 22,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "mariner_popularity"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 23,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: i64",
+        "ordinal": 24,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "media_metadata",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "4635a64095eeb9f25169d6b5725ad487152c33a5c9c951c6fc8f57b7fa206f65"
+}

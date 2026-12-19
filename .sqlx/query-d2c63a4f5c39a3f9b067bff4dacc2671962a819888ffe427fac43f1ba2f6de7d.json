@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM activity_feed WHERE created_at < ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "d2c63a4f5c39a3f9b067bff4dacc2671962a819888ffe427fac43f1ba2f6de7d"
+}

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) AS \"count!: i64\" FROM tv_shows s WHERE EXISTS (SELECT 1 FROM tv_seasons tvs JOIN media_items mi ON mi.season_id = tvs.id JOIN media_metadata mm ON mm.media_item_id = mi.id WHERE tvs.show_id = s.id AND mm.needs_review = 1)",
+  "describe": {
+    "columns": [
+      {
+        "name": "count!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1d03abb2a3f6f0336e429452f2c7cb44c72c58a423a3268f586ee14ad6314d28"
+}

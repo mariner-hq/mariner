@@ -1,0 +1,59 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mi.library_id AS \"library_id!: LibraryId\", l.name AS \"library_name!: String\", CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) AS \"watched_seconds!: i64\", COUNT(*) AS \"completed_items!: i64\", CAST(COALESCE(SUM(ps.play_count), 0) AS INTEGER) AS \"plays!: i64\" FROM playback_state ps JOIN media_items mi ON mi.id = ps.media_item_id JOIN libraries l ON l.id = mi.library_id WHERE ps.user_id = ?1 AND ps.completed = 1 GROUP BY mi.library_id, l.name ORDER BY CAST(COALESCE(SUM(ps.duration_seconds * ps.play_count), 0) AS INTEGER) DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "library_id!: LibraryId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "library_id"
+          }
+        }
+      },
+      {
+        "name": "library_name!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "libraries",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "watched_seconds!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "completed_items!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "plays!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7da1bad70ecefdcfabc78791bb8195d33ca9f7787826d5f7dc42124abf471d81"
+}

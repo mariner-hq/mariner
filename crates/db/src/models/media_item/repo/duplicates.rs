@@ -234,19 +234,19 @@ pub async fn find_group_member_ids(
         let (provider, provider_id) = rest
             .split_once(':')
             .ok_or(ModelError::InvalidModel("invalid identity group key"))?;
-        return sqlx::query_scalar::<_, ItemId>(
-            "SELECT mi.id FROM media_metadata mm \
+        return sqlx::query_scalar!(
+            "SELECT mi.id AS \"id!: ItemId\" FROM media_metadata mm \
              JOIN media_items mi ON mi.id = mm.media_item_id \
              WHERE mm.provider = ?1 AND mm.provider_id = ?2 \
                AND mm.provider IS NOT NULL AND mm.provider <> 'fallback' \
                AND mm.provider_id IS NOT NULL AND mi.missing_since IS NULL \
                AND NOT EXISTS (SELECT 1 FROM duplicate_resolutions dr WHERE dr.group_key = ?3) \
              LIMIT ?4",
+            provider,
+            provider_id,
+            group_key,
+            limit
         )
-        .bind(provider)
-        .bind(provider_id)
-        .bind(group_key)
-        .bind(limit)
         .fetch_all(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()));
@@ -255,8 +255,8 @@ pub async fn find_group_member_ids(
         // Compare the reconstructed key string, not a parsed f64: SQLite renders
         // REAL to text with limited precision, so a round-tripped float would
         // miss members.
-        return sqlx::query_scalar::<_, ItemId>(
-            "SELECT mi.id FROM media_items mi \
+        return sqlx::query_scalar!(
+            "SELECT mi.id AS \"id!: ItemId\" FROM media_items mi \
              JOIN media_technical_info ti ON ti.media_item_id = mi.id \
              WHERE 'size:' || mi.size || ':' || ti.duration_seconds = ?1 \
                AND mi.missing_since IS NULL \
@@ -266,9 +266,9 @@ pub async fn find_group_member_ids(
                                  AND emm.provider_id IS NOT NULL) \
                AND NOT EXISTS (SELECT 1 FROM duplicate_resolutions dr WHERE dr.group_key = ?1) \
              LIMIT ?2",
+            group_key,
+            limit
         )
-        .bind(group_key)
-        .bind(limit)
         .fetch_all(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()));

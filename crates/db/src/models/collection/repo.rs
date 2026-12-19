@@ -43,10 +43,16 @@ pub async fn insert(
 }
 
 pub async fn find_by_id(pool: &SqlitePool, id: CollectionId) -> Result<Collection, ModelError> {
-    sqlx::query_as::<_, Collection>(
-        "SELECT id, name, owner_user_id, created_at, updated_at FROM collections WHERE id = ?1",
+    sqlx::query_as!(
+        Collection,
+        "SELECT id AS \"id!: CollectionId\", \
+                name AS \"name!: String\", \
+                owner_user_id AS \"owner_user_id!: UserId\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM collections WHERE id = ?1",
+        &id
     )
-    .bind(id.clone())
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)?
@@ -57,11 +63,16 @@ pub async fn find_by_owner_id(
     pool: &SqlitePool,
     owner_user_id: UserId,
 ) -> Result<Vec<Collection>, ModelError> {
-    sqlx::query_as::<_, Collection>(
-        "SELECT id, name, owner_user_id, created_at, updated_at \
+    sqlx::query_as!(
+        Collection,
+        "SELECT id AS \"id!: CollectionId\", \
+                name AS \"name!: String\", \
+                owner_user_id AS \"owner_user_id!: UserId\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM collections WHERE owner_user_id = ?1 ORDER BY name",
+        owner_user_id
     )
-    .bind(owner_user_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)
@@ -124,12 +135,14 @@ pub async fn count_by_owner_id(
     pool: &SqlitePool,
     owner_user_id: UserId,
 ) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM collections WHERE owner_user_id = ?1")
-        .bind(owner_user_id)
-        .fetch_one(pool)
-        .await
-        .map_err(ModelError::from)?;
-    Ok(row.0)
+    let count = sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" FROM collections WHERE owner_user_id = ?1",
+        owner_user_id
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(ModelError::from)?;
+    Ok(count)
 }
 
 /// Add a member; exactly one of `media_item_id` / `show_id` must be set (the
@@ -255,11 +268,16 @@ pub async fn find_items_by_collection_id(
     pool: &SqlitePool,
     collection_id: CollectionId,
 ) -> Result<Vec<CollectionItem>, ModelError> {
-    sqlx::query_as::<_, CollectionItem>(
-        "SELECT id, collection_id, media_item_id, show_id, created_at \
+    sqlx::query_as!(
+        CollectionItem,
+        "SELECT id AS \"id!: CollectionItemId\", \
+                collection_id AS \"collection_id!: CollectionId\", \
+                media_item_id AS \"media_item_id?: ItemId\", \
+                show_id AS \"show_id?: ShowId\", \
+                created_at AS \"created_at!: i64\" \
          FROM collection_items WHERE collection_id = ?1 ORDER BY created_at, id",
+        collection_id
     )
-    .bind(collection_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)
@@ -273,16 +291,16 @@ pub async fn is_item_in_collection(
     media_item_id: ItemId,
 ) -> Result<bool, ModelError> {
     // EXISTS stops at the first row — COUNT(*) scans the whole match set.
-    let row: (bool,) = sqlx::query_as(
+    let exists = sqlx::query_scalar!(
         "SELECT EXISTS(SELECT 1 FROM collection_items \
-          WHERE collection_id = ?1 AND media_item_id = ?2)",
+          WHERE collection_id = ?1 AND media_item_id = ?2) AS \"exists!: bool\"",
+        collection_id,
+        media_item_id
     )
-    .bind(collection_id)
-    .bind(media_item_id)
     .fetch_one(pool)
     .await
     .map_err(ModelError::from)?;
-    Ok(row.0)
+    Ok(exists)
 }
 
 pub async fn is_show_in_collection(
@@ -290,16 +308,16 @@ pub async fn is_show_in_collection(
     collection_id: CollectionId,
     show_id: ShowId,
 ) -> Result<bool, ModelError> {
-    let row: (bool,) = sqlx::query_as(
+    let exists = sqlx::query_scalar!(
         "SELECT EXISTS(SELECT 1 FROM collection_items \
-          WHERE collection_id = ?1 AND show_id = ?2)",
+          WHERE collection_id = ?1 AND show_id = ?2) AS \"exists!: bool\"",
+        collection_id,
+        show_id
     )
-    .bind(collection_id)
-    .bind(show_id)
     .fetch_one(pool)
     .await
     .map_err(ModelError::from)?;
-    Ok(row.0)
+    Ok(exists)
 }
 
 /// Whether the membership target (exactly one id set) is already in the
@@ -328,14 +346,15 @@ pub async fn find_collection_ids_containing(
     media_item_id: Option<&ItemId>,
     show_id: Option<&ShowId>,
 ) -> Result<HashSet<CollectionId>, ModelError> {
-    let rows: Vec<(CollectionId,)> = sqlx::query_as(
-        "SELECT collection_id FROM collection_items \
+    let rows = sqlx::query_scalar!(
+        "SELECT collection_id AS \"collection_id!: CollectionId\" \
+         FROM collection_items \
          WHERE media_item_id = ?1 OR show_id = ?2",
+        media_item_id,
+        show_id
     )
-    .bind(media_item_id)
-    .bind(show_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)?;
-    Ok(rows.into_iter().map(|(id,)| id).collect())
+    Ok(rows.into_iter().collect())
 }

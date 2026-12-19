@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mi.season_id AS \"season_id!: SeasonId\" FROM media_items mi JOIN media_technical_info ti ON ti.media_item_id = mi.id WHERE mi.library_id = ?1 AND mi.season_id IS NOT NULL AND mi.missing_since IS NULL AND ti.duration_seconds IS NOT NULL GROUP BY mi.season_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "season_id!: SeasonId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_items",
+            "name": "season_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "dd8e667cf8bf7e2fcea5e3abb129e00854c91770840339c44d90b3cc5e615e97"
+}

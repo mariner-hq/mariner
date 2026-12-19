@@ -58,12 +58,18 @@ pub async fn insert(
 /// expired alike.
 pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<Session>, ModelError> {
     let token_hash = TokenHash::from_raw(token);
-    sqlx::query_as::<_, SessionRow>(
-        "SELECT id, user_id, device_id, last_seen_at, created_at, expires_at, \
-                pin_override_expires_at \
+    sqlx::query_as!(
+        SessionRow,
+        "SELECT id AS \"id!: SessionId\", \
+                user_id AS \"user_id!: UserId\", \
+                device_id AS \"device_id?: DeviceId\", \
+                last_seen_at AS \"last_seen_at!: i64\", \
+                created_at AS \"created_at!: i64\", \
+                expires_at AS \"expires_at!: i64\", \
+                pin_override_expires_at AS \"pin_override_expires_at?: i64\" \
          FROM sessions WHERE token = ?1 AND expires_at > unixepoch()",
+        token_hash.as_str()
     )
-    .bind(token_hash.as_str())
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -75,14 +81,23 @@ pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<Sess
 /// Expired rows are included so the admin list can badge them; callers compare
 /// the opaque session id for `is_current`.
 pub async fn list_all(pool: &SqlitePool) -> Result<Vec<SessionWithUser>, ModelError> {
-    sqlx::query_as::<_, SessionWithUser>(
-        "SELECT s.id, s.user_id, u.username, u.display_name, \
-                s.device_id, d.label AS device_label, d.name AS device_name, \
-                d.platform AS device_platform, d.browser AS device_browser, \
-                s.last_seen_at, s.created_at, s.expires_at \
+    sqlx::query_as!(
+        SessionWithUser,
+        "SELECT s.id AS \"id!: SessionId\", \
+                s.user_id AS \"user_id!: UserId\", \
+                u.username AS \"username!: String\", \
+                u.display_name AS \"display_name?: String\", \
+                s.device_id AS \"device_id?: DeviceId\", \
+                d.label AS \"device_label?: String\", \
+                d.name AS \"device_name?: String\", \
+                d.platform AS \"device_platform?: String\", \
+                d.browser AS \"device_browser?: String\", \
+                s.last_seen_at AS \"last_seen_at!: i64\", \
+                s.created_at AS \"created_at!: i64\", \
+                s.expires_at AS \"expires_at!: i64\" \
          FROM sessions s JOIN users u ON u.id = s.user_id \
          LEFT JOIN devices d ON d.id = s.device_id \
-         ORDER BY s.created_at DESC",
+         ORDER BY s.created_at DESC"
     )
     .fetch_all(pool)
     .await
@@ -95,17 +110,26 @@ pub async fn list_for_user(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> Result<Vec<SessionWithUser>, ModelError> {
-    sqlx::query_as::<_, SessionWithUser>(
-        "SELECT s.id, s.user_id, u.username, u.display_name, \
-                s.device_id, d.label AS device_label, d.name AS device_name, \
-                d.platform AS device_platform, d.browser AS device_browser, \
-                s.last_seen_at, s.created_at, s.expires_at \
+    sqlx::query_as!(
+        SessionWithUser,
+        "SELECT s.id AS \"id!: SessionId\", \
+                s.user_id AS \"user_id!: UserId\", \
+                u.username AS \"username!: String\", \
+                u.display_name AS \"display_name?: String\", \
+                s.device_id AS \"device_id?: DeviceId\", \
+                d.label AS \"device_label?: String\", \
+                d.name AS \"device_name?: String\", \
+                d.platform AS \"device_platform?: String\", \
+                d.browser AS \"device_browser?: String\", \
+                s.last_seen_at AS \"last_seen_at!: i64\", \
+                s.created_at AS \"created_at!: i64\", \
+                s.expires_at AS \"expires_at!: i64\" \
          FROM sessions s JOIN users u ON u.id = s.user_id \
          LEFT JOIN devices d ON d.id = s.device_id \
          WHERE s.user_id = ?1 \
          ORDER BY s.created_at DESC",
+        user_id
     )
-    .bind(user_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)
@@ -113,12 +137,18 @@ pub async fn list_for_user(
 
 /// The session with this opaque id — the admin revoke path.
 pub async fn find_by_id(pool: &SqlitePool, id: SessionId) -> Result<Option<Session>, ModelError> {
-    sqlx::query_as::<_, SessionRow>(
-        "SELECT id, user_id, device_id, last_seen_at, created_at, expires_at, \
-                pin_override_expires_at \
+    sqlx::query_as!(
+        SessionRow,
+        "SELECT id AS \"id!: SessionId\", \
+                user_id AS \"user_id!: UserId\", \
+                device_id AS \"device_id?: DeviceId\", \
+                last_seen_at AS \"last_seen_at!: i64\", \
+                created_at AS \"created_at!: i64\", \
+                expires_at AS \"expires_at!: i64\", \
+                pin_override_expires_at AS \"pin_override_expires_at?: i64\" \
          FROM sessions WHERE id = ?1",
+        id
     )
-    .bind(id)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -157,23 +187,33 @@ pub async fn find_valid_with_user(
     token: &str,
 ) -> Result<Option<ValidatedSessionRow>, ModelError> {
     let token_hash = TokenHash::from_raw(token);
-    sqlx::query_as::<_, ValidatedSessionRow>(
-        "SELECT u.id, s.id AS session_id, u.username, u.display_name, u.is_admin, \
-                u.created_at, u.updated_at, \
-                p.id AS profile_id, p.display_name AS profile_display_name, \
-                p.kind AS profile_kind, p.avatar_key AS profile_avatar_key, \
-                p.theme_id AS profile_theme_id, \
-                p.max_content_rating, \
-                p.created_at AS profile_created_at, p.updated_at AS profile_updated_at, \
+    sqlx::query_as!(
+        ValidatedSessionRow,
+        "SELECT u.id AS \"id!: UserId\", \
+                s.id AS \"session_id!: SessionId\", \
+                u.username AS \"username!: String\", \
+                u.display_name AS \"display_name?: String\", \
+                u.is_admin AS \"is_admin!: bool\", \
+                u.created_at AS \"created_at!: i64\", \
+                u.updated_at AS \"updated_at!: i64\", \
+                p.id AS \"profile_id!: ProfileId\", \
+                p.display_name AS \"profile_display_name!: String\", \
+                p.kind AS \"profile_kind!: String\", \
+                p.avatar_key AS \"profile_avatar_key?: String\", \
+                p.theme_id AS \"profile_theme_id?: String\", \
+                p.max_content_rating AS \"max_content_rating?: String\", \
+                p.created_at AS \"profile_created_at!: i64\", \
+                p.updated_at AS \"profile_updated_at!: i64\", \
                 CASE WHEN s.pin_override_expires_at IS NOT NULL \
                       AND s.pin_override_expires_at > unixepoch() \
-                     THEN 1 ELSE 0 END AS pin_override_active, \
-                s.device_id, s.last_seen_at \
+                     THEN 1 ELSE 0 END AS \"pin_override_active!: bool\", \
+                s.device_id AS \"device_id?: DeviceId\", \
+                s.last_seen_at AS \"last_seen_at!: i64\" \
          FROM sessions s JOIN users u ON s.user_id = u.id \
          JOIN profiles p ON p.user_id = u.id \
          WHERE s.token = ?1 AND s.expires_at > unixepoch()",
+        token_hash.as_str()
     )
-    .bind(token_hash.as_str())
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)
@@ -198,12 +238,13 @@ pub async fn delete_by_id(write_actor: &WriteActorHandle, id: SessionId) -> Resu
 }
 
 pub async fn count_active(pool: &SqlitePool) -> Result<i64, ModelError> {
-    let row: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM sessions WHERE expires_at > unixepoch()")
-            .fetch_one(pool)
-            .await
-            .map_err(ModelError::from)?;
-    Ok(row.0)
+    let count = sqlx::query_scalar!(
+        "SELECT COUNT(*) AS \"count!: i64\" FROM sessions WHERE expires_at > unixepoch()"
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(ModelError::from)?;
+    Ok(count)
 }
 
 /// Set `pin_override_expires_at` to the session's own `expires_at`, so the

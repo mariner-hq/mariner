@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: ImageId\", season_id AS \"subject_id!: String\", kind AS \"kind!: String\", provider AS \"provider!: String\", cached_at AS \"cached_at?: i64\", cached_size AS \"cached_size?: i64\" FROM tv_season_images WHERE cached_at IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: ImageId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_season_images",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "subject_id!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_season_images",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "name": "kind!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_season_images",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "provider!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tv_season_images",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "name": "cached_at?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_season_images",
+            "name": "cached_at"
+          }
+        }
+      },
+      {
+        "name": "cached_size?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tv_season_images",
+            "name": "cached_size"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "1bd42c98f4ef09f4688dec39a49647ff3748ae16bc589ae230d3d9839ee5a6b6"
+}

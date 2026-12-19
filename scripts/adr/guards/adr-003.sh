@@ -6,7 +6,8 @@ require_file migrations
 require_file migrations/events
 
 hits="$(grep -rnE '^(diesel|sea-orm)[[:space:]]*=' Cargo.toml crates/*/Cargo.toml || true)"
-[ -z "$hits" ] || fail "ORMs are banned:$'\n'$hits"
+[ -z "$hits" ] || fail "ORMs are banned:
+$hits"
 
 # Static queries are compile-time checked through the checked-in `.sqlx`
 # metadata; if that metadata is absent the macros cannot build, so the slice
@@ -20,14 +21,18 @@ queries="$(find .sqlx -maxdepth 1 -name 'query-*.json' | wc -l | tr -d ' ')"
 grep -q 'SQLX_OFFLINE' .cargo/config.toml 2>/dev/null \
   || fail ".cargo/config.toml must set SQLX_OFFLINE=true (ADR-003)"
 
-# The macro-checked slice must stay macro-checked: the static find/list/count
-# queries in these modules may not regress to runtime `query_as`/`query`.
-for file in \
-  crates/db/src/models/library/repo.rs \
-  crates/db/src/models/media_item/repo/crud.rs \
-  crates/db/src/models/user/repo.rs; do
-  rust_grep 'sqlx::query(_as|_scalar)?!\(' "$file" | grep -q . \
-    || fail "$file no longer uses a compile-time checked sqlx query macro"
-done
+# Production model SQL is uniformly macro-checked (ADR-003). Runtime
+# `sqlx::query*` calls are banned in non-test model files; dynamic SQL there
+# goes through `QueryBuilder`, which the macro compiler cannot express.
+# `rust_grep` strips everything from the first `#[cfg(test)]` line onward and
+# skips `tests.rs` and `tests/` directories, so test-only SQL is excluded.
+# The pattern bans both fully-qualified and directly-imported runtime
+# constructors, including `_with`, `_unchecked`, and `_file` variants, while
+# leaving `sqlx::query*!` macros (which have `!` before `(`) allowed.
+runtime_queries="$(rust_grep 'sqlx::query(_as|_scalar)?(_with|_unchecked|_file)?(_result)?(\(|::<)|(^|[^A-Za-z0-9_])(query|query_as|query_scalar)(_with|_unchecked|_file)?(_result)?(\(|::<)' crates/db/src/models)"
+if [ -n "$runtime_queries" ]; then
+  fail "raw runtime sqlx::query* calls in production models; use sqlx::query*! macros or QueryBuilder:
+$runtime_queries"
+fi
 
 ok "SQLite via sqlx, migrations present, no ORM, ${queries} macro-checked queries cached"

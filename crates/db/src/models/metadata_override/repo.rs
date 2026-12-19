@@ -187,13 +187,19 @@ pub async fn find_by_media_item_id_and_field(
     media_item_id: ItemId,
     field_name: &str,
 ) -> Result<MetadataOverride, ModelError> {
-    sqlx::query_as::<_, MetadataOverride>(
-        "SELECT id, media_item_id, field_name, override_value, created_at, updated_at \
-             FROM metadata_overrides \
-             WHERE media_item_id = ?1 AND field_name = ?2",
+    sqlx::query_as!(
+        MetadataOverride,
+        "SELECT id AS \"id!: MetadataOverrideId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                field_name AS \"field_name!: String\", \
+                override_value AS \"override_value!: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM metadata_overrides \
+         WHERE media_item_id = ?1 AND field_name = ?2",
+        media_item_id.clone(),
+        field_name
     )
-    .bind(media_item_id.clone())
-    .bind(field_name)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)?
@@ -206,11 +212,17 @@ pub async fn find_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<Vec<MetadataOverride>, ModelError> {
-    sqlx::query_as::<_, MetadataOverride>(
-        "SELECT id, media_item_id, field_name, override_value, created_at, updated_at \
-             FROM metadata_overrides WHERE media_item_id = ?1",
+    sqlx::query_as!(
+        MetadataOverride,
+        "SELECT id AS \"id!: MetadataOverrideId\", \
+                media_item_id AS \"media_item_id!: ItemId\", \
+                field_name AS \"field_name!: String\", \
+                override_value AS \"override_value!: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM metadata_overrides WHERE media_item_id = ?1",
+        media_item_id
     )
-    .bind(media_item_id)
     .fetch_all(pool)
     .await
     .map_err(ModelError::from)

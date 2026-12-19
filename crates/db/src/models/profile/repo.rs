@@ -65,12 +65,20 @@ pub async fn insert(
 }
 
 pub async fn find_by_id(pool: &SqlitePool, id: ProfileId) -> Result<Profile, ModelError> {
-    sqlx::query_as::<_, ProfileRow>(
-        "SELECT id, user_id, display_name, kind, avatar_key, theme_id, max_content_rating, \
-                created_at, updated_at \
+    sqlx::query_as!(
+        ProfileRow,
+        "SELECT id AS \"id!: ProfileId\", \
+                user_id AS \"user_id!: UserId\", \
+                display_name AS \"display_name!: String\", \
+                kind AS \"kind!: String\", \
+                avatar_key AS \"avatar_key?: String\", \
+                theme_id AS \"theme_id?: String\", \
+                max_content_rating AS \"max_content_rating?: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM profiles WHERE id = ?1",
+        id.clone()
     )
-    .bind(id.clone())
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)?
@@ -79,10 +87,18 @@ pub async fn find_by_id(pool: &SqlitePool, id: ProfileId) -> Result<Profile, Mod
 }
 
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Profile>, ModelError> {
-    sqlx::query_as::<_, ProfileRow>(
-        "SELECT id, user_id, display_name, kind, avatar_key, theme_id, max_content_rating, \
-                created_at, updated_at \
-         FROM profiles",
+    sqlx::query_as!(
+        ProfileRow,
+        "SELECT id AS \"id!: ProfileId\", \
+                user_id AS \"user_id!: UserId\", \
+                display_name AS \"display_name!: String\", \
+                kind AS \"kind!: String\", \
+                avatar_key AS \"avatar_key?: String\", \
+                theme_id AS \"theme_id?: String\", \
+                max_content_rating AS \"max_content_rating?: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
+         FROM profiles"
     )
     .fetch_all(pool)
     .await
@@ -91,12 +107,20 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Profile>, ModelError> {
 }
 
 pub async fn find_by_user_id(pool: &SqlitePool, user_id: UserId) -> Result<Profile, ModelError> {
-    sqlx::query_as::<_, ProfileRow>(
-        "SELECT id, user_id, display_name, kind, avatar_key, theme_id, max_content_rating, \
-                created_at, updated_at \
+    sqlx::query_as!(
+        ProfileRow,
+        "SELECT id AS \"id!: ProfileId\", \
+                user_id AS \"user_id!: UserId\", \
+                display_name AS \"display_name!: String\", \
+                kind AS \"kind!: String\", \
+                avatar_key AS \"avatar_key?: String\", \
+                theme_id AS \"theme_id?: String\", \
+                max_content_rating AS \"max_content_rating?: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM profiles WHERE user_id = ?1",
+        user_id.clone()
     )
-    .bind(user_id.clone())
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)?
@@ -111,13 +135,21 @@ pub async fn find_by_id_for_user(
     id: ProfileId,
     user_id: UserId,
 ) -> Result<Profile, ModelError> {
-    sqlx::query_as::<_, ProfileRow>(
-        "SELECT id, user_id, display_name, kind, avatar_key, theme_id, max_content_rating, \
-                created_at, updated_at \
+    sqlx::query_as!(
+        ProfileRow,
+        "SELECT id AS \"id!: ProfileId\", \
+                user_id AS \"user_id!: UserId\", \
+                display_name AS \"display_name!: String\", \
+                kind AS \"kind!: String\", \
+                avatar_key AS \"avatar_key?: String\", \
+                theme_id AS \"theme_id?: String\", \
+                max_content_rating AS \"max_content_rating?: String\", \
+                created_at AS \"created_at!: i64\", \
+                updated_at AS \"updated_at!: i64\" \
          FROM profiles WHERE id = ?1 AND user_id = ?2",
+        id.clone(),
+        user_id
     )
-    .bind(id.clone())
-    .bind(user_id)
     .fetch_optional(pool)
     .await
     .map_err(ModelError::from)?
@@ -260,7 +292,7 @@ pub async fn update_admin(
     find_by_id(pool, id).await
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug)]
 struct ProfileRow {
     id: ProfileId,
     user_id: UserId,
