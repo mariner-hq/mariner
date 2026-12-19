@@ -47,4 +47,17 @@ grep -q 'linux/arm64' "$PUBLISH" || fail "publish must build linux/arm64"
 grep -q 'ubuntu-24.04-arm' "$PUBLISH" || fail "publish must build arm64 on a native arm64 runner"
 grep -q 'TARGETARCH' Dockerfile || fail "Dockerfile must keep the TARGETARCH-aware runtime stage"
 
-ok "SBOM, CVE gate, keyless signing, secret/SAST scans wired; multi-arch amd64 + native arm64"
+# 6. Tag releases build all six single-binary targets on native runners and
+#    verify + sign the aggregated checksums/tarballs (docs/packaging.md
+#    §"Single binary" and §"Signatures").
+grep -q 'name: binaries' "$PUBLISH" || fail "publish must build single-binary artifacts"
+for target in \
+  x86_64-unknown-linux-gnu x86_64-unknown-linux-musl \
+  aarch64-unknown-linux-gnu aarch64-unknown-linux-musl \
+  x86_64-apple-darwin aarch64-apple-darwin; do
+  grep -q "$target" "$PUBLISH" || fail "publish must build $target"
+done
+grep -q 'expected 6 binary tarballs' "$PUBLISH" || fail "release must require all six binary tarballs"
+grep -q 'cosign sign-blob --yes --bundle "$file.bundle" "$file"' "$PUBLISH" || fail "binary tarballs and checksums must be signed"
+
+ok "SBOM, CVE gate, keyless signing, secret/SAST scans, six-target binaries wired; multi-arch amd64 + native arm64"

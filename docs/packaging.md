@@ -14,7 +14,7 @@ are built, verified, and released.
 |---|---|---|
 | Application image | This repository's `publish.yml` | `ghcr.io/mariner-hq/mariner-app` |
 | ffmpeg and ffprobe image | [`mariner-ffmpeg`](https://github.com/mariner-hq/mariner-ffmpeg) | `ghcr.io/mariner-hq/mariner-ffmpeg` |
-| Single-binary tarballs | `scripts/release.sh` | GitHub release assets |
+| Single-binary tarballs | `publish.yml` running `scripts/release.sh` on native runners | GitHub release assets |
 
 The application repository builds and publishes artifacts. Deployment belongs
 to a separate consumer repository that pins an image tag or digest, supplies
@@ -48,19 +48,34 @@ The published image is a multi-arch manifest list (`linux/amd64` and
 `scripts/release.sh` produces tarballs named
 `mariner-v<VERSION>-<LABEL>.tar.gz`, where `<LABEL>` is the Rust target with
 the vendor component dropped (`x86_64-unknown-linux-gnu` packages as
-`mariner-v<VERSION>-x86_64-linux-gnu.tar.gz`). Each tarball contains the
-binary, `web/dist/`, `openapi/spec.json`, a README, both license files, and
-the `NOTICE` with the third-party provider attribution.
+`mariner-v<VERSION>-x86_64-linux-gnu.tar.gz`). Standard Rust target triples
+keep their `unknown` vendor component internally; artifact labels drop it, so
+published filenames never carry `unknown`. Each tarball contains the binary,
+`web/dist/`, `openapi/spec.json`, a README, both license files, and the
+`NOTICE` with the third-party provider attribution.
+
+On `vX.Y.Z` tags (and manual `workflow_dispatch` runs), `publish.yml` builds
+every target on a native GitHub-hosted runner through `scripts/release.sh`:
+`ubuntu-latest` builds `x86_64-unknown-linux-gnu` and
+`x86_64-unknown-linux-musl`, `ubuntu-24.04-arm` builds
+`aarch64-unknown-linux-gnu` and `aarch64-unknown-linux-musl`,
+`macos-15-intel` builds `x86_64-apple-darwin`, and `macos-15` builds
+`aarch64-apple-darwin`. The tag release job aggregates all six tarballs,
+generates and verifies checksums, signs the artifacts with cosign, and
+uploads them to the GitHub release. `scripts/release.sh` remains a local
+fallback for development and runner-independent builds when the matching
+toolchains are installed.
 
 Targets:
 
 | Target | Type |
 |---|---|
-| `x86_64-unknown-linux-musl` | Static, primary |
-| `aarch64-unknown-linux-musl` | Static |
-| `x86_64-unknown-linux-gnu` | Dynamic, host |
-| `x86_64-apple-darwin` | macOS |
-| `aarch64-apple-darwin` | Apple Silicon |
+| `x86_64-unknown-linux-musl` | Static, x86_64 |
+| `aarch64-unknown-linux-musl` | Static, aarch64 |
+| `x86_64-unknown-linux-gnu` | Dynamic, glibc x86_64 |
+| `aarch64-unknown-linux-gnu` | Dynamic, glibc aarch64 |
+| `x86_64-apple-darwin` | macOS Intel |
+| `aarch64-apple-darwin` | macOS Apple Silicon |
 
 The musl builds are static on the Rust side, including SQLite. They still need
 ffmpeg and ffprobe on `PATH`.
@@ -123,8 +138,9 @@ cosign verify-attestation --type cyclonedx "ghcr.io/mariner-hq/mariner-app@${DIG
 If keyless signing cannot run, the publish fails. A green publish always
 implies a signed digest and a release job that produced its signature bundles.
 
-Single-binary tarballs are checksummed but not signed. The release workflow
-can adopt the same cosign steps later.
+Single-binary tarballs carry per-artifact `.sha256` files and an aggregate
+`SHA256SUMS.txt`; the tag release job verifies the checksums and signs each
+tarball and `SHA256SUMS.txt` with keyless cosign blob signatures.
 
 ## Supply-chain gates
 
@@ -171,7 +187,7 @@ clearly instead of surfacing as a qemu loader error.
 
 ## Cutting a release
 
-The order matters and is manual:
+The order matters and the source preparation is manual:
 
 1. Move the `## [Unreleased]` entries in `CHANGELOG.md` under a new
    `## [X.Y.Z]` heading. The heading must match exactly; the publish workflow
@@ -182,20 +198,23 @@ The order matters and is manual:
    `bash scripts/verify/migration-upgrade.sh`. Commit the fixture/manifest
    changes with the release prep. (A release with an unchanged migration set
    maps to the existing fixture without adding a duplicate file.)
-3. Run `bash scripts/release.sh --version X.Y.Z`. The script reads the version
-   from `crates/mariner/Cargo.toml`, builds each target, packages the tarball,
-   smoke-tests the host build, and writes `dist/SHA256SUMS.txt` and
-   `dist/RELEASE_NOTES.md`. The host smoke tests include
-   `scripts/backup-restore-drill.sh` (automated binary-level backup create →
-   restore verification); `--skip-smoke` is the only way to skip it.
-4. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag runs the
-   publish workflow, which creates or updates the GitHub release and attaches
-   the SBOM and signature assets.
-5. Upload the tarballs and `SHA256SUMS.txt` from `dist/` to the release.
+3. Tag and push: `git tag -a vX.Y.Z -m "Mariner X.Y.Z" && git push origin vX.Y.Z`.
+   The tag runs the publish workflow: the image, SBOM, checks, and signatures
+   are produced as before, and the four-runner `binaries` matrix builds all
+   six single-binary tarballs on native runners. Each host target runs the
+   release smoke tests, including `scripts/backup-restore-drill.sh`; the
+   release job then aggregates the tarballs, verifies and signs their
+   checksums, creates or updates the GitHub release from the changelog
+   section, and uploads the SBOM, tarballs, checksums, and signature bundles.
+4. Verify the GitHub release contains all six tarballs, `SHA256SUMS.txt`, the
+   per-artifact `.sha256` files, the signatures, and the SBOM assets. No
+   local tarball build or manual upload is required.
 
-Tarballs are not built in CI, so the release stays incomplete until step 5.
-If `CHANGELOG.md` has no section for the tag, the workflow falls back to
-GitHub's generated notes instead of failing.
+If runners or a local fallback build are needed,
+`bash scripts/release.sh --version X.Y.Z` still builds locally when the
+matching toolchains are installed; upload its tarballs and checksums
+manually. If `CHANGELOG.md` has no section for the tag, the workflow falls
+back to GitHub's generated notes instead of failing.
 
 ## The ffmpeg decision
 
