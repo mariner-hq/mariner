@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "fixtures": [
+    {
+      "file": "v0.1.0.db",
+      "tags": [
+        "v0.1.0",
+        "v0.1.1",
+        "v0.2.0",
+        "v0.2.1"
+      ],
+      "migration_count": 18,
+      "migrations_sha256": "13dccb1549f26c0971ed11cda8dcf719133eff9bbb9fac4c94eae61dbef964d9",
+      "seed_version": 1,
+      "source": "git tag v0.1.0",
+      "note": "Synthetic data only; never derived from a production database."
+    },
+    {
+      "file": "v0.3.0.db",
+      "tags": [
+        "v0.3.0"
+      ],
+      "migration_count": 20,
+      "migrations_sha256": "d3c71d7e93660af0cc5a5a7c762a87b2d36d8ff383baa0d5b3f7ec81e7069dc0",
+      "seed_version": 1,
+      "source": "git tag v0.3.0",
+      "note": "Synthetic data only; never derived from a production database."
+    }
+  ]
+}

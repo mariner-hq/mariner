@@ -24,6 +24,8 @@ it replaces a test, and none of it changes production code.
 | Criterion micro-benchmarks | `.github/workflows/benchmarks.yml`, `crates/mariner-bench/benches/` | **no** | Mondays 03:43 UTC | **no** (report-only) |
 | Fuzz targets + chaos scenarios | `.github/workflows/fuzz-chaos.yml`; local: `cargo +nightly-2026-11-28 fuzz run <target>`, `bash scripts/chaos.sh` | **no** | Nightly 03:17 UTC | **no** (non-gating) |
 | OpenAPI breaking-change diff | `scripts/verify/openapi-breaking.sh` (CI job `openapi-breaking`) | PRs only |, | **yes** unless PR has `api-breaking-change` label |
+| Cross-version upgrade fixtures | `scripts/verify/migration-upgrade.sh` (CI job `migration-upgrade`, scoped to migrations/DB changes) | yes, when migrations/`crates/db/` change |, | **yes for those PRs** |
+| Backup create → restore drill | `scripts/backup-restore-drill.sh --binary <mariner>` (also run by `scripts/release.sh` host smoke tests) | pre-tag release checklist |, | **yes before tagging** |
 
 The Rust test gate is **build once, shard, merge**: `rust-coverage-build`
 produces one instrumented nextest archive, six `rust-test-shard` jobs execute
@@ -43,6 +45,52 @@ PR would turn an unrelated change red when an upstream advisory lands. On PRs
 they run only when their inputs change (`Dockerfile`/Cargo manifests, or the
 web manifest/lockfile); the scheduled run is the release signal, and a failure
 opens or updates one issue.
+
+## Cross-version upgrade and backup/restore verification
+
+**Upgrade fixtures.** Every released version is represented by a tiny,
+synthetic SQLite fixture checked in under
+`crates/db/tests/fixtures/upgrade/` with a manifest mapping released tags to
+fixture files (releases with identical migration sets share one file).
+`scripts/verify/migration-upgrade.sh` validates the manifest against the git
+tags and runs the ignored `upgrade_fixtures` integration test
+(`cargo test -p mariner-db --test upgrade_fixtures -- --ignored`), which opens
+a copy of each fixture with the current embedded migrator and asserts:
+
+- all current migrations apply and `_sqlx_migrations` reaches the current count;
+- representative key rows survive unchanged (users, profiles, libraries, items,
+  metadata, playback state, favorites, subtitles, markers, trickplay, settings);
+- `PRAGMA quick_check`, `PRAGMA integrity_check`, and `PRAGMA foreign_key_check`
+  are clean;
+- the resulting schema matches a fresh current database.
+
+The gate runs in CI only when migrations or `crates/db/` change, so it blocks
+only those PRs. Before tagging a release, record the new migration set with
+`python3 scripts/build-upgrade-fixtures.py --record-release vX.Y.Z` (or
+`--record-tag` for an existing tag) and commit the fixture/manifest update;
+`--check` verifies every git release tag is covered.
+
+**Legacy checksum reconciliation.** The 0.1.0–0.2.1 releases shipped the 18-file
+baseline with a comment pointing at the old `scripts/schema/0.1.0.schema` path
+(only that comment differs from the current baseline files). SQLx checksums the
+full SQL text, so the migration runner reconciles that exact comment-only
+difference at boot before running migrations; any other checksum mismatch
+still fails with `VersionMismatch`.
+
+**Backup create → restore drill.** `scripts/backup-restore-drill.sh --binary
+<path>` is the binary-level pre-tag check. It runs hermetically with a temp
+config, synthetic data, and stub `ffmpeg`/`ffprobe`: registers an admin, seeds
+a library, creates a backup through `POST /api/v1/backups`, mutates the live
+DB, requests a restore, restarts the real binary (applying the pending restore
+atomically), and verifies the restored DB opens, integrity/FK checks pass, the
+migration ledger and schema object counts match the checked-in snapshot, core
+table counts match the backup, and the post-backup mutation was rolled back.
+`scripts/release.sh` calls it as part of the host smoke tests before artifacts
+are produced; `--skip-smoke` is the only way to skip it. Restore staging uses a
+temp sibling plus atomic rename, so a failed/interrupted restore leaves the
+live DB intact and the marker retryable (covered by unit tests in
+`crates/core/src/services/ops/backup.rs`; failed/interrupted migrations are
+covered in `crates/db/src/db.rs`).
 
 ## Nextest
 

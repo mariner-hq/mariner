@@ -10,6 +10,7 @@
 #
 # Flags:
 #   --all                 run every gate regardless of the diff
+#                         (migration-upgrade stays path-scoped to migrations/DB)
 #   --scope=rust|web|all  force a scope, skipping detection
 #   --base=<ref>          diff against <ref> instead of HEAD
 #   --only=a,b            run only the named gates
@@ -18,7 +19,7 @@
 #   --list                print the gates that would run, then exit
 #
 # Gate names: rust-check, rust-fmt, rust-clippy, rust-test, rust-nextest,
-#             sqlx-offline, migration-schema, guards, crate-graph,
+#             sqlx-offline, migration-schema, migration-upgrade, guards, crate-graph,
 #             web-typecheck, web-lint, web-audit, web-test, web-build, openapi-drift,
 #             openapi-breaking, otel-feature-matrix
 set -euo pipefail
@@ -56,7 +57,7 @@ fi
 # Gate scripts run without arguments; expose the scoped base to openapi-breaking.
 export OPENAPI_BASE_REF="$BASE"
 
-ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test rust-nextest sqlx-offline migration-schema crate-graph \
+ALL_GATES=(guards rust-check rust-fmt rust-clippy rust-test rust-nextest sqlx-offline migration-schema migration-upgrade crate-graph \
            deny audit openapi-drift openapi-breaking rust-coverage otel-feature-matrix \
            web-typecheck web-lint web-audit web-test web-build web-coverage)
 
@@ -102,7 +103,7 @@ fi
 detect_scopes "$BASE"
 
 if [ "$SCOPE" = "rust" ]; then HAS_RUST=1; HAS_WEB=0; HAS_WEB_LITE=0; HAS_BRIDGE=0; fi
-if [ "$SCOPE" = "web" ]; then HAS_RUST=0; HAS_WEB=1; HAS_WEB_LITE=0; HAS_BRIDGE=0; fi
+if [ "$SCOPE" = "web" ]; then HAS_RUST=0; HAS_WEB=1; HAS_WEB_LITE=0; HAS_BRIDGE=0; HAS_MIGRATIONS=0; fi
 FULL=0
 if [ "$SCOPE" = "all" ] || [ "$ALL" = "1" ]; then
   HAS_RUST=1; HAS_WEB=1; HAS_WEB_LITE=0; HAS_BRIDGE=1; FULL=1
@@ -124,6 +125,7 @@ else
     add_gate rust-clippy
     add_gate sqlx-offline
     add_gate migration-schema
+    [ "$HAS_MIGRATIONS" = "1" ] && add_gate migration-upgrade
     add_gate deny
     add_gate audit
     [ "$FULL" = "0" ] && add_gate "$(test_gate)"
@@ -131,6 +133,7 @@ else
   fi
   if [ "$FULL" = "1" ]; then add_gate rust-coverage; fi
   if [ "$FULL" = "1" ] && [ "$HAS_RUST" = "1" ]; then add_gate otel-feature-matrix; fi
+  if [ "$HAS_MIGRATIONS" = "1" ] && [ "$HAS_RUST" = "0" ]; then add_gate migration-upgrade; fi
   if [ "$HAS_BRIDGE" = "1" ]; then
     add_gate openapi-drift
     add_gate openapi-breaking

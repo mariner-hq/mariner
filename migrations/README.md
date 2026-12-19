@@ -53,8 +53,16 @@ timestamped filename in version order:
 |------|---------|
 | `20261208000001_media_probe_state.sql` | per-item probe verdicts |
 | `20261215000001_metadata_refresh_state.sql` | scheduled metadata refresh state |
+| `20261217000001_show_title_identity.sql` | durable Unicode-aware TV show title key |
+| `20261217000002_library_language_and_localized_metadata.sql` | per-library language, localized metadata, alternate titles |
+| `20261217000003_person_translations.sql` | display-only localized people names |
 | `20261218000001_scanner_identity_collisions_and_episode_gaps.sql` | relink identity, present-only episode uniqueness, collision records, provider episode gaps |
 | `20261219000001_hash_opaque_tokens.sql` | invalidate legacy plaintext tokens; add share-token management id |
+
+Note: the 0.1.0–0.2.1 releases shipped the 18-file baseline with the old
+`scripts/schema/0.1.0.schema` comment line; the migration runner reconciles that
+exact comment-only checksum difference at boot so those databases upgrade
+forward (see `crates/db/src/db.rs` and `docs/testing.md`).
 
 The events sidecar has its own migration set under `migrations/events/`:
 

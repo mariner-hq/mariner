@@ -175,16 +175,24 @@ The order matters and is manual:
 1. Move the `## [Unreleased]` entries in `CHANGELOG.md` under a new
    `## [X.Y.Z]` heading. The heading must match exactly; the publish workflow
    extracts that section as the GitHub release body.
-2. Run `bash scripts/release.sh --version X.Y.Z`. The script reads the version
+2. Record the release's cross-version upgrade fixture before tagging:
+   `python3 scripts/build-upgrade-fixtures.py --record-release vX.Y.Z`, then
+   `python3 scripts/build-upgrade-fixtures.py --check` and
+   `bash scripts/verify/migration-upgrade.sh`. Commit the fixture/manifest
+   changes with the release prep. (A release with an unchanged migration set
+   maps to the existing fixture without adding a duplicate file.)
+3. Run `bash scripts/release.sh --version X.Y.Z`. The script reads the version
    from `crates/mariner/Cargo.toml`, builds each target, packages the tarball,
    smoke-tests the host build, and writes `dist/SHA256SUMS.txt` and
-   `dist/RELEASE_NOTES.md`.
-3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag runs the
+   `dist/RELEASE_NOTES.md`. The host smoke tests include
+   `scripts/backup-restore-drill.sh` (automated binary-level backup create →
+   restore verification); `--skip-smoke` is the only way to skip it.
+4. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag runs the
    publish workflow, which creates or updates the GitHub release and attaches
    the SBOM and signature assets.
-4. Upload the tarballs and `SHA256SUMS.txt` from `dist/` to the release.
+5. Upload the tarballs and `SHA256SUMS.txt` from `dist/` to the release.
 
-Tarballs are not built in CI, so the release stays incomplete until step 4.
+Tarballs are not built in CI, so the release stays incomplete until step 5.
 If `CHANGELOG.md` has no section for the tag, the workflow falls back to
 GitHub's generated notes instead of failing.
 

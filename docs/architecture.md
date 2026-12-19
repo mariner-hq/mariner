@@ -167,7 +167,14 @@ that history is consolidated into eighteen per-entity migrations
 (`migrations/20260725000001_libraries.sql` … `20260725000018_search.sql`, one
 entity each); quoted filenames are provenance, not files to open. See
 `migrations/README.md` for the entity map and order, the dev-DB reset and the
-schema-drift check.
+schema-drift check. Releases 0.1.0–0.2.1 recorded that baseline with an older
+schema-snapshot comment line; the migration runner reconciles that exact
+comment-only checksum difference on boot so those installations upgrade forward
+instead of failing with `VersionMismatch`. Checked-in synthetic fixtures from
+every released tag are exercised by the scoped upgrade gate. Backup
+restore (`apply_pending_restore`) stages the backup to a sibling temp file and
+atomically renames it over the live database; a failed staged restore leaves
+the existing DB intact and the marker retryable.
 
 ```mermaid
 erDiagram
