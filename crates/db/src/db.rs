@@ -1,5 +1,6 @@
 //! Database lifecycle: pool creation, migration application.
 
+use sha2::Digest;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::path::Path;
@@ -209,8 +210,56 @@ pub async fn init_event_pool_with(path: &Path, config: &PoolConfig) -> Result<Sq
     Ok(pool)
 }
 
+/// The 0.1.0-0.2.1 releases shipped the consolidated 18-migration baseline
+/// with a comment pointing at the old schema snapshot path. The migration SQL
+/// is semantically identical, but SQLx checksums the full file text, so those
+/// databases would fail with `VersionMismatch`. Reconcile only that exact
+/// comment-only difference; any other mismatch still fails startup below.
+const LEGACY_BASELINE_SCHEMA_COMMENT: &str = "-- scripts/schema/0.1.0.schema.";
+const CURRENT_BASELINE_SCHEMA_COMMENT: &str = "-- scripts/schema/applied.schema.";
+
+async fn reconcile_legacy_baseline_checksums(pool: &SqlitePool) -> Result<(), DbError> {
+    if !table_exists(pool, "_sqlx_migrations").await? {
+        return Ok(());
+    }
+    let applied: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations")
+            .fetch_all(pool)
+            .await?;
+    for (version, checksum) in applied {
+        let Some(migration) = MIGRATOR.iter().find(|m| m.version == version) else {
+            continue;
+        };
+        if checksum.as_slice() == migration.checksum.as_ref() {
+            continue;
+        }
+        let sql = migration.sql.as_str();
+        if !sql.contains(CURRENT_BASELINE_SCHEMA_COMMENT) {
+            continue;
+        }
+        let legacy_sql = sql.replace(
+            CURRENT_BASELINE_SCHEMA_COMMENT,
+            LEGACY_BASELINE_SCHEMA_COMMENT,
+        );
+        let legacy_checksum = sha2::Sha384::digest(legacy_sql.as_bytes());
+        if checksum.as_slice() == legacy_checksum.as_slice() {
+            sqlx::query("UPDATE _sqlx_migrations SET checksum = ?1 WHERE version = ?2")
+                .bind(migration.checksum.as_ref())
+                .bind(version)
+                .execute(pool)
+                .await?;
+            warn!(
+                version,
+                "reconciled legacy 0.1.x baseline migration checksum (comment-only difference)"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Apply all pending migrations from the embedded migrator.
 async fn run_migrations(pool: &SqlitePool) -> Result<(), DbError> {
+    reconcile_legacy_baseline_checksums(pool).await?;
     match MIGRATOR.run(pool).await {
         Ok(()) => Ok(()),
         Err(e) => {
@@ -539,6 +588,91 @@ mod tests {
             matches!(migrate_err, sqlx::migrate::MigrateError::VersionMismatch(_)),
             "expected VersionMismatch, got {migrate_err:?}"
         );
+    }
+
+    /// A migration that fails partway leaves the database at its previous
+    /// schema with existing rows intact (sqlx rolls the transaction back) and
+    /// the next boot with the shipped migrations still succeeds.
+    #[tokio::test]
+    async fn interrupted_migration_rolls_back_and_leaves_database_bootable() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db_path = dir.path().join("interrupted.db");
+        let pool = init_pool(&db_path).await.expect("initial migrations");
+        pool.close().await;
+        let (actor, handle) = crate::write_actor::WriteActor::new(&db_path)
+            .await
+            .expect("spawn write actor on pre-upgrade database");
+        let actor_task = actor.spawn();
+        let seeded =
+            crate::test_support::seed_library(&handle, "Survivor", crate::LibraryType::Movie, "")
+                .await;
+        let library_id = seeded.id.to_string();
+        handle.shutdown();
+        let _ = actor_task.await;
+
+        let broken_dir = dir.path().join("interrupted-migrations");
+        std::fs::create_dir_all(&broken_dir).expect("create broken migrations dir");
+        for entry in std::fs::read_dir(shipped_migrations_dir()).expect("read shipped migrations") {
+            let path = entry.expect("migration entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("sql") {
+                let name = path.file_name().expect("migration filename");
+                std::fs::copy(&path, broken_dir.join(name)).expect("copy shipped migration");
+            }
+        }
+        std::fs::write(
+            broken_dir.join("29990101000001_interrupted_upgrade.sql"),
+            concat!(
+                "CREATE TABLE interrupted_probe (id TEXT PRIMARY KEY);\n",
+                "INSERT",
+                " INTO interrupted_probe (id) VALUES ('partial');\n",
+                "INSERT",
+                " INTO table_that_does_not_exist (id) VALUES ('boom');\n",
+            ),
+        )
+        .expect("write failing migration");
+
+        let broken_migrator = sqlx::migrate::Migrator::new(broken_dir.as_path())
+            .await
+            .expect("load broken migration set");
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(&db_path))
+            .await
+            .expect("reopen database");
+        let err = broken_migrator
+            .run(&pool)
+            .await
+            .expect_err("broken migration must fail");
+        assert!(
+            !matches!(err, sqlx::migrate::MigrateError::VersionMismatch(_)),
+            "expected a migration failure, got VersionMismatch"
+        );
+
+        let survivor: String = sqlx::query_scalar("SELECT name FROM libraries WHERE id = ?1")
+            .bind(&library_id)
+            .fetch_one(&pool)
+            .await
+            .expect("previous data survives a failed migration");
+        assert_eq!(survivor, "Survivor");
+        let probe_tables: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'interrupted_probe'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("inspect schema after failed migration");
+        assert_eq!(probe_tables, 0, "partial migration statements roll back");
+        pool.close().await;
+
+        let pool = init_pool(&db_path)
+            .await
+            .expect("database boots with shipped migrations after interruption");
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM libraries WHERE id = ?1")
+            .bind(&library_id)
+            .fetch_one(&pool)
+            .await
+            .expect("row still present after retry");
+        assert_eq!(count, 1);
+        pool.close().await;
     }
 
     #[tokio::test]

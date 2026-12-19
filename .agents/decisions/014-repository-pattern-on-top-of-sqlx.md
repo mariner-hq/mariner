@@ -60,6 +60,12 @@ list builders, and the write-actor templates -- stays on runtime
 rusqlite against a standalone backup snapshot file; it never writes the live
 database. The guard explicitly exempts that file for this snapshot-only path.
 
+**Amendment (2026-12-19):** the migration runner in `crates/db/src/db.rs` may
+update `_sqlx_migrations` checksum bookkeeping while reconciling the exact
+comment-only baseline checksum difference from 0.1.0–0.2.1 installs. That table
+is owned by SQLx before application repositories open, is not application data,
+and is explicitly exempted by the guard.
+
 ## Enforcement
 
 - `scripts/adr/guards/adr-014.sh` — enforces this decision.

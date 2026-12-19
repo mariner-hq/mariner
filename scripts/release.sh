@@ -310,6 +310,15 @@ smoke_scan() {
     echo "  OK    release-profile scan inserted $inserted fixture file(s)"
 }
 
+smoke_backup_restore() {
+    local bin="$1"
+    bash "$REPO_ROOT/scripts/backup-restore-drill.sh" --binary "$bin" || {
+        echo "  FAIL  backup create -> restore verification failed"
+        return 1
+    }
+    echo "  OK    backup create -> restore verification"
+}
+
 smoke_host() {
     local bin="$REPO_ROOT/target/$HOST_TARGET/release/mariner"
     if [ ! -x "$bin" ]; then
@@ -322,6 +331,7 @@ smoke_host() {
     echo "── Smoke tests (host: $HOST_TARGET)"
     local failed=0
     smoke_serve "$bin" "$work" || failed=1
+    smoke_backup_restore "$bin" || failed=1
     smoke_missing_ffmpeg "$bin" "$work" || failed=1
     smoke_scan "$work" || failed=1
     return "$failed"
