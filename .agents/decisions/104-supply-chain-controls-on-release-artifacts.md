@@ -29,7 +29,10 @@ enforced_by:
    signed digest; a signing step must fail loudly, never be skipped.
 4. **Everything released is verifiable.** Released files carry a SHA-256
    checksums file, that file itself is signed, and images are referenced by
-   digest. Consumers verify against the workflow identity, not a shared key.
+   digest. The tag release job verifies and signs the aggregate
+   `SHA256SUMS.txt` and every single-binary tarball with keyless cosign blob
+   signatures. Consumers verify against the workflow identity, not a shared
+   key.
 5. **Scanners gate by policy, not by deletion.** gitleaks (full history) and
    semgrep run in CI. Allowlists (`.gitleaks.toml`, `.trivyignore.yaml`)
    require a reason and are reviewed like code; a real credential is

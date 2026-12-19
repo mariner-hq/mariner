@@ -35,10 +35,11 @@ supplies the external binaries** (ffmpeg/ffprobe):
 3. **musl static linking where the target supports it** -- the Rust side
    (SQLite included) is a true zero-dependency static binary on
    `*-linux-musl` targets; that never covers ffmpeg (decision 1).
-4. **Every release is produced only by `scripts/release.sh`** -- versioned
-   artifacts (`mariner-v<V>-<T>.tar.gz`), licenses in every tarball,
-   SHA-256 checksums (`SHA256SUMS.txt` + per-artifact `.sha256`), release
-   notes from git history, and host smoke tests that actually run the
+4. **Every release is produced only by `scripts/release.sh`** -- invoked
+   directly locally or per target by the `publish.yml` native-runner binary
+   matrix; versioned artifacts (`mariner-v<V>-<T>.tar.gz`), licenses in every
+   tarball, SHA-256 checksums (`SHA256SUMS.txt` + per-artifact `.sha256`),
+   release notes from git history, and host smoke tests that actually run the
    binary (serve `/api/v1/health` + scan). Artifacts are gitignored
    (`dist/`) and excluded from the Docker build context (`.dockerignore`).
 5. **Artifact signing**: SHA-256 checksums are the baseline. Published images

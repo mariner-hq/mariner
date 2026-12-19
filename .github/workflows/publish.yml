@@ -20,6 +20,14 @@
 # The image lives in the mariner-hq org, so the org's GITHUB_TOKEN scope
 # covers pushing ghcr.io/mariner-hq/mariner-app.
 #
+# Single-binary artifacts:
+#   On `vX.Y.Z` tags (and manual workflow_dispatch), `binaries` builds all six
+#   release targets on native runners: ubuntu-latest (x86_64 gnu + musl),
+#   ubuntu-24.04-arm (aarch64 gnu + musl), macos-15-intel (x86_64 Darwin), and
+#   macos-15 (aarch64 Darwin). Each runner invokes `scripts/release.sh` for its
+#   target list, and the tag release job aggregates, verifies, signs, and
+#   uploads the tarballs and checksums to the GitHub release.
+#
 # Release integrity (ADR-104, docs/packaging.md §"Release integrity"):
 #   - `sbom` generates CycloneDX SBOMs with cargo-cyclonedx via
 #     `scripts/sbom.sh`; they are workflow artifacts on every run and GitHub
@@ -356,12 +364,109 @@ jobs:
             --predicate "dist/sbom/mariner-${VERSION}.cdx.json" \
             "${IMAGE}@${DIGEST}"
 
+  binaries:
+    name: Binary — ${{ matrix.label }}
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            label: linux-x64
+            targets: "x86_64-unknown-linux-gnu x86_64-unknown-linux-musl"
+            musl: true
+            musl_target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            label: linux-arm64
+            targets: "aarch64-unknown-linux-gnu aarch64-unknown-linux-musl"
+            musl: true
+            musl_target: aarch64-unknown-linux-musl
+          - runner: macos-15-intel
+            label: macos-x64
+            targets: "x86_64-apple-darwin"
+            musl: false
+            musl_target: ""
+          - runner: macos-15
+            label: macos-arm64
+            targets: "aarch64-apple-darwin"
+            musl: false
+            musl_target: ""
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install musl toolchain
+        if: matrix.musl
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Configure musl linker
+        if: matrix.musl
+        run: |
+          set -euo pipefail
+          triple="${{ matrix.musl_target }}"
+          lower="$(printf '%s' "$triple" | tr '-' '_')"
+          upper="$(printf '%s' "$triple" | tr '[:lower:]-' '[:upper:]_')"
+          {
+            echo "CC_${lower}=musl-gcc"
+            echo "CARGO_TARGET_${upper}_LINKER=musl-gcc"
+          } >> "$GITHUB_ENV"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: binaries-${{ matrix.label }}
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.7.0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            version="${GITHUB_REF#refs/tags/v}"
+          else
+            version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/mariner/Cargo.toml | head -1)"
+          fi
+          [ -n "$version" ] || { echo "could not resolve version" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build and package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGETS: ${{ matrix.targets }}
+        run: bash scripts/release.sh --version "$VERSION" --targets "$TARGETS" --skip-notes
+
+      - name: Upload binary artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: binaries-${{ matrix.label }}
+          path: |
+            dist/mariner-v${{ steps.version.outputs.version }}-*.tar.gz
+            dist/mariner-v${{ steps.version.outputs.version }}-*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 90
+
   release:
     name: Release assets — checksums, signatures, upload
     # Release assets only exist for a version tag; main builds keep the
     # workflow artifacts (90 days) instead of creating a release.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-and-push, image-scan, sbom, sign-image]
+    needs: [build-and-push, image-scan, sbom, sign-image, binaries]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create/append the GitHub release
@@ -378,6 +483,13 @@ jobs:
           name: sbom
           path: dist/sbom
 
+      - name: Download binary artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: binaries-*
+          path: dist/binaries
+          merge-multiple: true
+
       - name: Verify SBOM checksums
         working-directory: dist/sbom
         run: sha256sum -c SHA256SUMS.txt
@@ -393,6 +505,29 @@ jobs:
           cosign sign-blob --yes \
             --bundle "mariner-${VERSION}-workspace.tar.gz.bundle" \
             "mariner-${VERSION}-workspace.tar.gz"
+
+      - name: Verify and sign binary artifacts (keyless blob signatures)
+        working-directory: dist/binaries
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${VERSION#v}"
+          rm -f SHA256SUMS.txt ./*.tar.gz.sha256
+          files=(mariner-v"${VERSION}"-*.tar.gz)
+          if [ "${#files[@]}" -ne 6 ] || [ ! -e "${files[0]}" ]; then
+            echo "expected 6 binary tarballs for v${VERSION}, found ${#files[@]}" >&2
+            exit 1
+          fi
+          printf '%s\n' "${files[@]}" | sort
+          for file in "${files[@]}"; do
+            sha256sum "$file" > "$file.sha256"
+          done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          for file in "${files[@]}" SHA256SUMS.txt; do
+            cosign sign-blob --yes --bundle "$file.bundle" "$file"
+          done
 
       - name: Publish release notes + assets
         env:
@@ -420,7 +555,4 @@ jobs:
             gh release create "$TAG" --title "Mariner ${TAG}" --generate-notes
           fi
 
-          # SBOMs, checksums, and their signatures. Release tarballs are still
-          # produced by `scripts/release.sh` (ADR-029) and uploaded by the
-          # maintainer; this step never touches them.
-          gh release upload "$TAG" dist/sbom/* --clobber
+          gh release upload "$TAG" dist/sbom/* dist/binaries/* --clobber
