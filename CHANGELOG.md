@@ -13,21 +13,52 @@ the section is still expected to exist before the tag is cut (see the
 
 ## [Unreleased]
 
+## [0.4.0]: 2026-12-19
+
+Release: Hearth redesign, multilingual UI, HDR tone mapping, supervised HLS and media lifecycles, metadata language and title identity, and hardened authentication, database, and release tooling.
+
+### Added
+
+- Hearth UI redesign with palette themes and Port Light onboarding (PR #55).
+- Multilingual web UI with English, French, German, Arabic, Spanish, and Portuguese catalogs, RTL support for Arabic, device language detection via `Accept-Language`, a per-profile interface language override, and a server-wide default language (MAR-185).
+- HDR tone mapping: HDR sources tone-map to BT.709 SDR by default on HLS, direct transcode, and prepared downloads; explicit `hdr=true` requests hardware HEVC/AV1 HDR output for streaming and capable HDR downloads, with delivered-range metadata and a player quality indicator (MAR-218).
+- Bitmap subtitle burn-in for PGS/DVD tracks across HLS, guest, party, and prepared downloads, using CPU frame overlay plus hardware encoding, with subtitle track grouping in the player (MAR-263).
+- Bearer-token authentication for native clients and API consumers, with optional authentication on boot metadata and bearer precedence over session cookies (MAR-265).
+- Per-library content and metadata language, localized metadata fields, alternate-title search, and transliteration for non-Latin libraries (MAR-264, MAR-221, MAR-222).
+- HLS lifecycle supervisor: two-signal producer stall watchdog, video-only HLS variants, completed-output reuse, lookahead pacing, per-session and global disk budgets, and web player recovery for evicted segments (MAR-268, MAR-269, MAR-275).
+- Shared `[streaming]` lifecycle configuration (`acquire_timeout_seconds`, `startup_timeout_seconds`, `producer_stall_timeout_seconds`, `direct_transcode_max_concurrent`, `tonemap_enabled`), plus `hls.hdr_output_video_codec` and HLS budget settings, exposed in admin settings (MAR-262, MAR-218, MAR-275).
+- Scanner identity and health improvements: collision reporting for duplicate episode numbers, relink of moved or renamed files preserving metadata and playback state, episode metadata gap reporting, and scan cancellation (MAR-271, MAR-272, MAR-274, MAR-286).
+- Cross-version upgrade fixtures, a migration-upgrade gate, a backup/restore drill in release smoke tests, a device playback acceptance matrix, and a production validation runbook (MAR-310, MAR-280, MAR-288).
+- OpenAPI breaking-change gate comparing the spec against the base ref (MAR-289).
+- Scheduled fuzz and chaos workflows in CI (MAR-276).
+
 ### Changed
 
-- Container image and `mariner-ffmpeg` artifact are published as multi-arch
-  manifest lists (`linux/amd64` + `linux/arm64`) built on native runners, so
-  Apple Silicon and ARM64 hosts build and run natively. Intel QSV packages
-  stay amd64-only; arm64 carries VAAPI, V4L2-M2M, NVENC/NVDEC, and the
-  software codecs.
+- Web UI strings now come from per-locale catalogs with typed interpolation and document `lang`/`dir` updates (MAR-185).
+- HLS and direct transcodes validate targets before acquiring slots, bound startup and stall timeouts, share a bounded 8 KiB stderr tail, and reap completed or failed children (MAR-260, MAR-262, MAR-279).
+- Remux acquire exhaustion returns a retryable `503` instead of falling back to transcode (MAR-262).
+- Marker episode responses use `show_title` instead of `show_name` (MAR-259).
+- Session tokens are hashed at rest; write actor supervision fails readiness when it stops; HTTP drains before the write actor stops on shutdown (MAR-281, MAR-283, MAR-284).
+- Session cookies derive `Secure` from the served scheme or `public_url` (MAR-282).
+- Library scan start is atomic against concurrent triggers (MAR-270); SQLite foreign-key enforcement is asserted on every connection (MAR-277); the events sidecar uses a versioned migration ledger (MAR-285).
+- Static runtime SQL in core models is converted to compile-time checked `sqlx` queries with refreshed offline metadata (MAR-278).
+- Container images publish multi-arch `linux/amd64` and `linux/arm64` manifest lists; macOS single-binary builds compile again; the container runtime dependency layer explicitly upgrades `passwd`.
+- Shipped migrations are immutable through an append-only checksum manifest and schema snapshot (MAR-267).
+- Vitest and `@vitest/mocker` are updated to 4.1.12 for the two mocker advisories (MAR-375).
 
 ### Fixed
 
-- Single-binary builds compile on macOS: `drop_file_page_cache` uses the
-  Linux-only `posix_fadvise` under `cfg(target_os = "linux")` and is a no-op
-  elsewhere.
-- Container runtime dependency layer explicitly upgrades `passwd` so Debian's
-  fixed shadow-utils/login.defs CVE ships in the image.
+- The markers-status endpoint no longer returns 500 on show/episode marker lookups (MAR-259).
+- Duplicate TV shows no longer multiply on rescan for non-ASCII titles after shared normalization and unique show identity (MAR-261).
+- Missing files are excluded from continue-watching and up-next rails (MAR-273).
+- The publish workflow scans per-architecture manifest digests.
+- HLS variants for unprobed sources fall back to AAC re-encoding instead of silently dropping audio.
+- The `rsa` advisory remains tracked as MAR-376 because the current `openidconnect` release still pins `rsa` 0.9 and no patched upstream release is available.
+
+### Notes
+
+- New migrations: `show_title_identity`, `library_language_and_localized_metadata`, `person_translations`, `scanner_identity_collisions_and_episode_gaps`, `hash_opaque_tokens`, `media_color_metadata`, and `download_hdr`; the events sidecar adds `activity_feed`. Existing databases upgrade forward without data loss, with upgrade fixtures covering 0.1.x/0.2.x and 0.3.0.
+- Binary artifact names use the Rust target without the vendor component, for example `mariner-v0.4.0-x86_64-linux-gnu.tar.gz`.
 
 ## [0.3.0]: 2026-12-15
 

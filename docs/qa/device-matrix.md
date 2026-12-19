@@ -110,7 +110,7 @@ Record one result per run with the checked-in helper:
 ```bash
 scripts/record-device-result.sh --matrix client --device chrome-desktop \
   --app "Chrome 142 (macOS 15.1)" \
-  --server-version 0.3.0 --server-commit <sha> \
+  --server-version 0.4.0 --server-commit <sha> \
   --server-hardware "NAS Intel iGPU" \
   --cell hls --result pass --evidence "logs/run-id" \
   --start pass --seek pass --pause pass --error-state pass --no-orphan pass
