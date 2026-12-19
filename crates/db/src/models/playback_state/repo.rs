@@ -249,6 +249,8 @@ pub async fn stats_for_user(
         month: String,
         watched_seconds: i64,
     }
+    // The typed aliases below become literal output column names, so GROUP BY
+    // and ORDER BY use the column position instead of the `month` alias.
     let rows = sqlx::query_as!(
         MonthlyWatchRow,
         "SELECT strftime('%Y-%m', datetime(updated_at, 'unixepoch')) AS \"month!: String\", \
@@ -303,6 +305,8 @@ pub async fn admin_stats_for_user(
     .await
     .map_err(ModelError::from)?;
 
+    // The typed alias cannot be referenced by name in ORDER BY, so sort by the
+    // same aggregate expression the query returns.
     let library_breakdown = sqlx::query_as!(
         LibraryWatchStat,
         "SELECT mi.library_id AS \"library_id!: LibraryId\", \
@@ -323,6 +327,7 @@ pub async fn admin_stats_for_user(
     .await
     .map_err(ModelError::from)?;
 
+    // Same reason as `library_breakdown`: sort by the returned expression.
     let top_titles = sqlx::query_as!(
         TopWatchedTitle,
         "SELECT ps.media_item_id AS \"media_item_id!: ItemId\", \

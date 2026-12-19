@@ -3,9 +3,10 @@ use crate::ShowId;
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
-/// A health-check row for a show. The bucket-specific raw columns are selected by
-/// whichever bucket query produced the row (the others stay default) and folded
-/// into the human-readable `reason` the API/web render.
+/// A health-check row for a show. The dynamic `unmatched_shows` path maps raw
+/// columns through `FromRow` (unselected fields stay default); the macro bucket
+/// queries build the row explicitly and fold their bucket counts into the
+/// human-readable `reason` the API/web render.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct ShowHealthItem {
     pub id: ShowId,
@@ -33,6 +34,26 @@ pub struct ShowHealthItem {
 }
 
 impl ShowHealthItem {
+    fn new(
+        id: ShowId,
+        title: String,
+        incomplete_episodes: i64,
+        missing_poster: bool,
+        flagged_episodes: i64,
+        fallback_episodes: i64,
+    ) -> Self {
+        Self {
+            id,
+            title,
+            reason: String::new(),
+            incomplete_episodes,
+            missing_poster,
+            flagged_episodes,
+            fallback_episodes,
+            unassigned_extras: 0,
+        }
+    }
+
     /// Fold the missing-metadata bucket's raw columns into `reason`.
     fn fold_missing_reason(&mut self) {
         let mut parts: Vec<String> = Vec::new();
@@ -146,16 +167,14 @@ pub async fn find_missing_metadata(
     Ok(rows
         .into_iter()
         .map(|row| {
-            let mut item = ShowHealthItem {
-                id: row.id,
-                title: row.title,
-                reason: String::new(),
-                incomplete_episodes: row.incomplete_episodes,
-                missing_poster: row.missing_poster,
-                flagged_episodes: 0,
-                fallback_episodes: 0,
-                unassigned_extras: 0,
-            };
+            let mut item = ShowHealthItem::new(
+                row.id,
+                row.title,
+                row.incomplete_episodes,
+                row.missing_poster,
+                0,
+                0,
+            );
             item.fold_missing_reason();
             item
         })
@@ -214,16 +233,8 @@ pub async fn find_needs_review_shows(
     Ok(rows
         .into_iter()
         .map(|row| {
-            let mut item = ShowHealthItem {
-                id: row.id,
-                title: row.title,
-                reason: String::new(),
-                incomplete_episodes: 0,
-                missing_poster: false,
-                flagged_episodes: row.flagged_episodes,
-                fallback_episodes: 0,
-                unassigned_extras: 0,
-            };
+            let mut item =
+                ShowHealthItem::new(row.id, row.title, 0, false, row.flagged_episodes, 0);
             item.fold_flagged_reason("flagged for review");
             item
         })
@@ -277,16 +288,8 @@ pub async fn find_fallback_shows(
     Ok(rows
         .into_iter()
         .map(|row| {
-            let mut item = ShowHealthItem {
-                id: row.id,
-                title: row.title,
-                reason: String::new(),
-                incomplete_episodes: 0,
-                missing_poster: false,
-                flagged_episodes: row.flagged_episodes,
-                fallback_episodes: 0,
-                unassigned_extras: 0,
-            };
+            let mut item =
+                ShowHealthItem::new(row.id, row.title, 0, false, row.flagged_episodes, 0);
             item.fold_flagged_reason("on filename fallback");
             item
         })
@@ -366,16 +369,14 @@ pub async fn find_needs_review_shows_paginated(
     Ok(rows
         .into_iter()
         .map(|row| {
-            let mut item = ShowHealthItem {
-                id: row.id,
-                title: row.title,
-                reason: String::new(),
-                incomplete_episodes: row.incomplete_episodes,
-                missing_poster: row.missing_poster,
-                flagged_episodes: row.flagged_episodes,
-                fallback_episodes: row.fallback_episodes,
-                unassigned_extras: 0,
-            };
+            let mut item = ShowHealthItem::new(
+                row.id,
+                row.title,
+                row.incomplete_episodes,
+                row.missing_poster,
+                row.flagged_episodes,
+                row.fallback_episodes,
+            );
             item.fold_unified_reason();
             item
         })
