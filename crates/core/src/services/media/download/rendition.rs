@@ -3,9 +3,11 @@
 use super::{DownloadService, DownloadServiceError};
 use crate::SubtitleId;
 use crate::UserId;
+use crate::services::media::source_color::from_tech_info;
 use mariner_db::models::download as download_repo;
 use mariner_db::models::media_item::MediaItem;
 use mariner_db::models::technical_info;
+use mariner_media::color::ColorPlan;
 use mariner_media::hls::{RENDITION_LADDER, RenditionTier, resolve_tiers};
 
 /// A codec/container pair this build can actually encode.
@@ -68,6 +70,8 @@ pub struct DownloadRendition {
     pub video_codec: &'static str,
     pub audio_codec: &'static str,
     pub subtitle_track_id: Option<SubtitleId>,
+    pub hdr: bool,
+    pub delivered_mode: String,
 }
 
 impl DownloadRendition {
@@ -89,6 +93,8 @@ impl DownloadRendition {
             self.video_codec,
             self.audio_codec,
             subtitle,
+            if self.hdr { "hdr" } else { "sdr" },
+            self.delivered_mode.as_str(),
         ] {
             for byte in part.as_bytes() {
                 hash ^= u64::from(*byte);
@@ -157,6 +163,20 @@ impl DownloadService {
         })
     }
 
+    /// Whether one output codec can actually produce a 10-bit copy on this
+    /// server: a hardware encoder whose 10-bit probe passed, or an installed
+    /// software HEVC/AV1 encoder.
+    pub(super) async fn codec_can_encode_10bit(&self, codec: &str) -> bool {
+        if !matches!(codec, "hevc" | "av1") {
+            return false;
+        }
+        let hardware_ten_bit = self
+            .encoders
+            .get(codec)
+            .is_some_and(|encoder| encoder.ten_bit_capable());
+        hardware_ten_bit || mariner_media::transcode::encoder_available(codec).await
+    }
+
     /// Validate the requested tier and codec against the item's ladder and the
     /// build's encoders.
     pub(super) async fn build_rendition(
@@ -192,12 +212,32 @@ impl DownloadService {
             .find(|codec| codec.video_codec == requested)
             .ok_or_else(|| DownloadServiceError::InvalidCodec(requested.to_owned()))?;
 
+        let tech = technical_info::find_optional_by_media_item_id(&self.pool, item.id.clone())
+            .await
+            .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?;
+        let source_color = from_tech_info(tech.as_ref());
+        let ten_bit_possible = request.hdr
+            && self.tonemap_enabled
+            && self.codec_can_encode_10bit(codec.video_codec).await;
+        let color_plan = ColorPlan::for_source(
+            self.tonemap_enabled,
+            request.hdr,
+            ten_bit_possible,
+            &source_color,
+        );
+        if color_plan.tone_maps() && !self.tonemap_filters_available {
+            return Err(DownloadServiceError::TonemapUnavailable(
+                "ffmpeg is missing the zscale/tonemap filters".to_owned(),
+            ));
+        }
         Ok(DownloadRendition {
             tier,
             container: codec.container,
             video_codec: codec.video_codec,
             audio_codec: audio_codec_for(codec.container),
             subtitle_track_id: request.subtitle_track_id.clone(),
+            hdr: request.hdr,
+            delivered_mode: color_plan.delivered_mode().to_owned(),
         })
     }
 
@@ -316,6 +356,8 @@ mod tests {
             video_codec: codec,
             audio_codec: "aac",
             subtitle_track_id: None,
+            hdr: false,
+            delivered_mode: "sdr".to_owned(),
         }
     }
 

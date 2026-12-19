@@ -11,8 +11,8 @@ use sqlx::{Sqlite, SqlitePool};
 
 const DOWNLOAD_COLUMNS: &str = "id, user_id, media_item_id, job_id, device_id, device_label, \
      requested_session_id, tier_name, width, height, video_bitrate_kbps, container, video_codec, \
-     audio_codec, subtitle_track_id, rendition_hash, file_path, file_size, estimated_bytes, \
-     created_at, ready_at, expires_at";
+     audio_codec, subtitle_track_id, hdr, delivered_mode, rendition_hash, file_path, file_size, \
+     estimated_bytes, created_at, ready_at, expires_at";
 
 fn text(value: impl ToString) -> SqlValue {
     SqlValue::text(value.to_string())
@@ -47,6 +47,8 @@ pub async fn insert(
                 "video_codec",
                 "audio_codec",
                 "subtitle_track_id",
+                "hdr",
+                "delivered_mode",
                 "rendition_hash",
                 "estimated_bytes",
                 "created_at",
@@ -72,6 +74,8 @@ pub async fn insert(
                         .as_ref()
                         .map(crate::SubtitleId::as_str),
                 ),
+                SqlValue::integer(i64::from(new.hdr)),
+                text(&new.delivered_mode),
                 text(&new.rendition_hash),
                 SqlValue::integer(new.estimated_bytes),
                 SqlValue::integer(new.created_at),
@@ -97,6 +101,8 @@ pub async fn insert(
         video_codec: new.video_codec.clone(),
         audio_codec: new.audio_codec.clone(),
         subtitle_track_id: new.subtitle_track_id.clone(),
+        hdr: new.hdr,
+        delivered_mode: new.delivered_mode.clone(),
         rendition_hash: new.rendition_hash.clone(),
         file_path: None,
         file_size: None,
@@ -451,6 +457,8 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<DownloadWithUser>, ModelE
                 d.video_codec AS \"video_codec!: String\", \
                 d.audio_codec AS \"audio_codec!: String\", \
                 d.subtitle_track_id AS \"subtitle_track_id?: SubtitleId\", \
+                d.hdr AS \"hdr!: bool\", \
+                d.delivered_mode AS \"delivered_mode!: String\", \
                 d.rendition_hash AS \"rendition_hash!: String\", \
                 d.file_path AS \"file_path?: String\", \
                 d.file_size AS \"file_size?: i64\", \

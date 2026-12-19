@@ -451,6 +451,13 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Streaming,
     },
     SettingDef {
+        key: "hls.hdr_output_video_codec",
+        kind: SettingKind::String,
+        env_var: Some("MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC"),
+        hot: false, // HDR encoder probes are resolved at boot
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
         key: "hls.lookahead_limit_seconds",
         kind: SettingKind::U64,
         env_var: Some("MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS"),
@@ -532,6 +539,13 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Usize,
         env_var: Some("MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT"),
         hot: false, // the direct-transcode semaphore is sized at boot
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "streaming.tonemap_enabled",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_STREAMING__TONEMAP_ENABLED"),
+        hot: false, // streaming services copy it at construction
         section: SettingSection::Streaming,
     },
     SettingDef {
@@ -639,6 +653,11 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 && mariner_media::hardware::OutputCodec::parse(s).is_none()
             {
                 return Err(err("must be one of: h264, hevc, av1"));
+            }
+            if def.key == "hls.hdr_output_video_codec"
+                && mariner_media::hardware::HdrOutputCodec::parse(s).is_none()
+            {
+                return Err(err("must be one of: off, auto, hevc, av1"));
             }
             if def.key == "server.default_language" && !super::is_language_code(s) {
                 return Err(err(

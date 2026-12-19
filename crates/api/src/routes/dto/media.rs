@@ -43,6 +43,13 @@ pub struct TechnicalSummaryResponse {
     pub video_pix_fmt: Option<String>,
     pub color_transfer: Option<String>,
     pub color_primaries: Option<String>,
+    pub color_space: Option<String>,
+    pub color_range: Option<String>,
+    pub mastering_display: Option<String>,
+    pub max_content_light_level: Option<i64>,
+    pub max_frame_average_light_level: Option<i64>,
+    pub dolby_vision_profile: Option<i64>,
+    pub dolby_vision_level: Option<i64>,
     pub audio_codec: Option<String>,
     pub audio_channels: Option<i64>,
     pub audio_sample_rate: Option<i64>,
@@ -63,6 +70,14 @@ pub struct TechnicalInfoResponse {
     pub summary: Option<TechnicalSummaryResponse>,
     /// `pending`, `ok`, or `failed` (terminal for this file).
     pub probe_state: ProbeStateResponse,
+    /// Whether the primary video stream is HDR (PQ/HLG or Dolby Vision).
+    pub source_hdr: bool,
+    /// Whether the primary video stream is higher than 8-bit depth.
+    pub high_bit_depth: bool,
+    /// Whether the server has a passing HDR/10-bit output path.
+    pub hdr_output_available: bool,
+    /// Best available HDR output codec (`hevc`/`av1`), when available.
+    pub hdr_output_codec: Option<String>,
     /// The raw probe error, admin-only because ffprobe stderr carries paths.
     pub probe_error: Option<String>,
     /// Consecutive failures for the current file version.
@@ -93,6 +108,13 @@ impl From<mariner_core::services::ProbeStatus> for ProbeStateResponse {
 }
 
 impl TechnicalInfoResponse {
+    /// Attach server-wide HDR output capability (from boot probes).
+    pub fn with_hdr_output(mut self, available: bool, codec: Option<String>) -> Self {
+        self.hdr_output_available = available;
+        self.hdr_output_codec = codec;
+        self
+    }
+
     /// `include_error` gates the raw probe error (admins only); state and
     /// attempts are safe for every viewer.
     pub fn from_detail(detail: &TechnicalInfoDetail, include_error: bool) -> Self {
@@ -102,6 +124,16 @@ impl TechnicalInfoResponse {
                 .as_ref()
                 .map(TechnicalSummaryResponse::from_summary),
             probe_state: ProbeStateResponse::from(detail.probe.status),
+            source_hdr: detail
+                .summary
+                .as_ref()
+                .is_some_and(|summary| summary.is_hdr()),
+            high_bit_depth: detail
+                .summary
+                .as_ref()
+                .is_some_and(|summary| summary.is_high_bit_depth()),
+            hdr_output_available: false,
+            hdr_output_codec: None,
             probe_error: detail.probe.error.clone().filter(|_| include_error),
             probe_attempts: detail.probe.attempts,
             audio_tracks: detail
@@ -128,6 +160,13 @@ impl TechnicalSummaryResponse {
             video_pix_fmt: summary.video_pix_fmt.clone(),
             color_transfer: summary.color_transfer.clone(),
             color_primaries: summary.color_primaries.clone(),
+            color_space: summary.color_space.clone(),
+            color_range: summary.color_range.clone(),
+            mastering_display: summary.mastering_display.clone(),
+            max_content_light_level: summary.max_content_light_level,
+            max_frame_average_light_level: summary.max_frame_average_light_level,
+            dolby_vision_profile: summary.dolby_vision_profile,
+            dolby_vision_level: summary.dolby_vision_level,
             audio_codec: summary.audio_codec.clone(),
             audio_channels: summary.audio_channels,
             audio_sample_rate: summary.audio_sample_rate,
@@ -622,6 +661,10 @@ pub struct DownloadResponse {
     pub video_codec: String,
     pub audio_codec: String,
     pub subtitle_track_id: Option<String>,
+    /// Whether HDR/10-bit output was requested.
+    pub hdr: bool,
+    /// Dynamic range actually delivered (`sdr`, `sdr_tone_mapped`, `hdr10`, `hlg`, `sdr10`).
+    pub delivered_mode: String,
     pub file_size: Option<i64>,
     /// Admission estimate (also the reservation while unfinished).
     pub estimated_bytes: i64,
@@ -669,6 +712,8 @@ impl DownloadResponse {
             video_codec: download.video_codec.clone(),
             audio_codec: download.audio_codec.clone(),
             subtitle_track_id: download.subtitle_track_id.as_ref().map(ToString::to_string),
+            hdr: download.hdr,
+            delivered_mode: download.delivered_mode.clone(),
             file_size: download.file_size,
             estimated_bytes: download.estimated_bytes,
             created_at: download.created_at,
@@ -719,6 +764,8 @@ pub struct DownloadOptionsResponse {
     pub original: Option<DownloadOriginalResponse>,
     #[schema(required)]
     pub codecs: Vec<DownloadCodecResponse>,
+    /// Whether the server can encode an HDR/10-bit prepared copy.
+    pub hdr_available: bool,
 }
 
 impl DownloadOptionsResponse {
@@ -751,6 +798,7 @@ impl DownloadOptionsResponse {
                     hardware: codec.hardware,
                 })
                 .collect(),
+            hdr_available: options.hdr_available,
         }
     }
 }
@@ -779,6 +827,8 @@ pub(crate) struct HlsSessionResponse {
     /// Where in the source this session's transcode started (resume / far
     /// seek); 0 = from the beginning.
     start_seconds: f64,
+    /// Dynamic range actually delivered (`sdr`, `sdr_tone_mapped`, `hdr10`, `hlg`, `sdr10`).
+    delivered_mode: String,
 }
 
 impl HlsSessionResponse {
@@ -798,6 +848,7 @@ impl HlsSessionResponse {
             active_tiers: info.tiers.iter().map(|t| t.name.to_string()).collect(),
             duration_seconds,
             start_seconds,
+            delivered_mode: info.delivered_mode.clone(),
         }
     }
 }
@@ -813,6 +864,7 @@ mod tests {
             session_dir: PathBuf::from("/tmp/hls/session"),
             master_playlist_path: PathBuf::from("/tmp/hls/session/master.m3u8"),
             tiers: Vec::new(),
+            delivered_mode: "sdr".to_owned(),
         }
     }
 

@@ -419,6 +419,9 @@ impl Config {
                 serde_json::json!(self.hls.audio_passthrough_codecs)
             }
             "hls.output_video_codec" => serde_json::json!(self.hls.output_video_codec),
+            "hls.hdr_output_video_codec" => {
+                serde_json::json!(self.hls.hdr_output_video_codec)
+            }
             "hls.lookahead_limit_seconds" => serde_json::json!(self.hls.lookahead_limit_seconds),
             "hls.max_session_bytes" => serde_json::json!(self.hls.max_session_bytes),
             "hls.max_cache_bytes" => serde_json::json!(self.hls.max_cache_bytes),
@@ -439,6 +442,7 @@ impl Config {
             "streaming.direct_transcode_max_concurrent" => {
                 serde_json::json!(self.streaming.direct_transcode_max_concurrent)
             }
+            "streaming.tonemap_enabled" => serde_json::json!(self.streaming.tonemap_enabled),
             "oidc.auto_provision" => serde_json::json!(self.oidc.auto_provision),
             "providers.tvmaze.enabled" => {
                 serde_json::json!(self.providers.provider_enabled("tvmaze"))
@@ -678,6 +682,14 @@ impl Config {
                     self.hls.output_video_codec = s.to_owned();
                 }
             }
+            "hls.hdr_output_video_codec" => {
+                if let Some(codec) = value
+                    .as_str()
+                    .and_then(mariner_media::hardware::HdrOutputCodec::parse)
+                {
+                    self.hls.hdr_output_video_codec = codec.as_str().to_owned();
+                }
+            }
             "hls.lookahead_limit_seconds" => {
                 self.hls.lookahead_limit_seconds = value.as_u64().unwrap_or(0);
             }
@@ -714,6 +726,9 @@ impl Config {
             "streaming.direct_transcode_max_concurrent" => {
                 self.streaming.direct_transcode_max_concurrent =
                     value.as_u64().unwrap_or(2) as usize;
+            }
+            "streaming.tonemap_enabled" => {
+                self.streaming.tonemap_enabled = value.as_bool().unwrap_or(true);
             }
             "oidc.auto_provision" => {
                 self.oidc.auto_provision = value.as_bool().unwrap_or(true);
@@ -1106,6 +1121,19 @@ impl Config {
             self.hls.output_video_codec = val;
         }
 
+        if let Ok(val) = std::env::var("MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC") {
+            match mariner_media::hardware::HdrOutputCodec::parse(&val) {
+                Some(codec) => self.hls.hdr_output_video_codec = codec.as_str().to_owned(),
+                None => {
+                    return Err(ConfigError::InvalidEnvVar {
+                        key: "MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC".into(),
+                        value: val,
+                        detail: "expected one of: off, auto, hevc, av1".into(),
+                    });
+                }
+            }
+        }
+
         if let Ok(val) = std::env::var("MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS") {
             let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_HLS__LOOKAHEAD_LIMIT_SECONDS".into(),
@@ -1295,6 +1323,11 @@ impl Config {
                 });
             }
             self.streaming.direct_transcode_max_concurrent = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_STREAMING__TONEMAP_ENABLED") {
+            self.streaming.tonemap_enabled =
+                parse_env_bool("MARINER_STREAMING__TONEMAP_ENABLED", &val)?;
         }
 
         if let Ok(val) = std::env::var("MARINER_TRICKPLAY__CACHE_DIR") {

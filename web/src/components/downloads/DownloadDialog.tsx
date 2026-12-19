@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { CheckCircle2, Download, FileVideo } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -36,7 +36,9 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
   const [tier, setTier] = useState<string | null>(null);
   const [codec, setCodec] = useState<string | null>(null);
   const [subtitleTrackId, setSubtitleTrackId] = useState<string | null>(null);
+  const [hdr, setHdr] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const hdrHintId = useId();
 
   // A detached <video> is enough for the canPlayType recommendation probe.
   const probe = useMemo(
@@ -81,6 +83,11 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
   const hardwareCodec = availableCodecs.find(
     (supported) => supported.video_codec === effectiveCodec,
   )?.hardware;
+  const hdrKind: "hdr" | "tenbit" = technical.data?.source_hdr ? "hdr" : "tenbit";
+  const hdrEligible =
+    options.data?.hdr_available === true &&
+    Boolean(technical.data?.source_hdr || technical.data?.high_bit_depth) &&
+    (effectiveCodec === "hevc" || effectiveCodec === "av1");
 
   const subtitleOptions = [
     { value: "", label: strings.downloads.subtitlesNone },
@@ -111,7 +118,7 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
 
   const startCopy = () => {
     request.mutate(
-      { tier: effectiveTier, videoCodec: effectiveCodec, subtitleTrackId },
+      { tier: effectiveTier, videoCodec: effectiveCodec, subtitleTrackId, hdr: hdr && hdrEligible },
       { onSuccess: closeOnSuccess },
     );
   };
@@ -243,6 +250,28 @@ export function DownloadDialog({ item, onClose, onStarted }: DownloadDialogProps
             >
               {strings.downloads.moreOptions}
             </button>
+
+            {hdrEligible && (
+              <label className="flex items-center justify-between gap-3 rounded-lg border border-outline-variant/40 bg-surface-container p-3 text-sm">
+                <span>
+                  <span className="block font-medium text-on-surface">
+                    {hdrKind === "hdr" ? strings.player.hdr : strings.player.tenBit}
+                  </span>
+                  <span id={hdrHintId} className="block text-label-sm text-on-surface-variant">
+                    {strings.downloads.hdrHint}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={hdr}
+                  onChange={(event) => setHdr(event.target.checked)}
+                  disabled={request.isPending}
+                  aria-label={hdrKind === "hdr" ? strings.player.hdr : strings.player.tenBit}
+                  aria-describedby={hdrHintId}
+                  className="h-4 w-4 accent-accent-sea-glass"
+                />
+              </label>
+            )}
 
             {hardwareCodec === true && (
               <p className="text-label-sm text-accent-sea-glass">{strings.downloads.hardwareNote}</p>

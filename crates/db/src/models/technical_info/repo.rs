@@ -56,6 +56,13 @@ pub async fn find_optional_by_media_item_id(
                 video_pix_fmt AS \"video_pix_fmt?: String\", \
                 color_transfer AS \"color_transfer?: String\", \
                 color_primaries AS \"color_primaries?: String\", \
+                color_space AS \"color_space?: String\", \
+                color_range AS \"color_range?: String\", \
+                mastering_display AS \"mastering_display?: String\", \
+                max_content_light_level AS \"max_content_light_level?: i64\", \
+                max_frame_average_light_level AS \"max_frame_average_light_level?: i64\", \
+                dolby_vision_profile AS \"dolby_vision_profile?: i64\", \
+                dolby_vision_level AS \"dolby_vision_level?: i64\", \
                 audio_codec AS \"audio_codec?: String\", \
                 audio_channels AS \"audio_channels?: i64\", \
                 audio_sample_rate AS \"audio_sample_rate?: i64\", \
@@ -92,6 +99,9 @@ pub async fn find_for_items_batch(
         let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
             "SELECT id, media_item_id, container, video_codec, video_profile, \
                     video_pix_fmt, color_transfer, color_primaries, \
+                    color_space, color_range, mastering_display, \
+                    max_content_light_level, max_frame_average_light_level, \
+                    dolby_vision_profile, dolby_vision_level, \
                     audio_codec, audio_channels, audio_sample_rate, \
                     resolution_width, resolution_height, video_frame_rate, duration_seconds, \
                     created_at, updated_at \

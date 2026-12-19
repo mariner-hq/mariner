@@ -4,7 +4,7 @@ use crate::MarkerKind;
 
 /// Version of the probe rules, stored with every verdict. Bump it when the
 /// rules change so a failed item gets a fresh attempt budget.
-pub const PROBE_VERSION: i64 = 1;
+pub const PROBE_VERSION: i64 = 2;
 
 /// Classify a chapter title as intro or credits by explicit phrase match only —
 /// never substring semantics and never position-based inference. `None` (a plain
@@ -86,6 +86,21 @@ pub struct ProbedTechnicalInfo {
     /// ("smpte2084"/"arib-std-b67" mean HDR).
     pub color_transfer: Option<String>,
     pub color_primaries: Option<String>,
+    /// Color matrix, e.g. "bt2020nc" / "bt709". Missing on some files.
+    pub color_space: Option<String>,
+    /// Color range, e.g. "tv" / "pc".
+    pub color_range: Option<String>,
+    /// Mastering-display metadata from ffprobe side data, as a JSON object
+    /// string (the exact ffprobe fields); `None` when absent.
+    pub mastering_display: Option<String>,
+    /// HDR10 content-light-level max (nits) from ffprobe side data.
+    pub max_content_light_level: Option<i64>,
+    /// HDR10 content-light-level average (nits) from ffprobe side data.
+    pub max_frame_average_light_level: Option<i64>,
+    /// Dolby Vision profile from ffprobe side data (`DOVI configuration record`).
+    pub dolby_vision_profile: Option<i64>,
+    /// Dolby Vision level from ffprobe side data.
+    pub dolby_vision_level: Option<i64>,
     /// Codec of the primary (first) audio stream, e.g. "aac".
     pub audio_codec: Option<String>,
     /// Channel count of the primary audio stream, e.g. 6 for 5.1.
@@ -118,6 +133,13 @@ impl Default for ProbedTechnicalInfo {
             video_pix_fmt: None,
             color_transfer: None,
             color_primaries: None,
+            color_space: None,
+            color_range: None,
+            mastering_display: None,
+            max_content_light_level: None,
+            max_frame_average_light_level: None,
+            dolby_vision_profile: None,
+            dolby_vision_level: None,
             audio_codec: None,
             audio_channels: None,
             audio_sample_rate: None,
@@ -171,4 +193,44 @@ pub struct ProbedChapter {
     /// Absolute end time in seconds (from `end_time`), when ffprobe reported one.
     pub end_seconds: Option<f64>,
     pub title: Option<String>,
+}
+
+/// True when the pixel format carries more than 8 bits per component (10/12-bit
+/// planar, P010/P016, etc.). Used for HDR/high-bit-depth output decisions.
+pub fn is_high_bit_depth_pix_fmt(pix_fmt: Option<&str>) -> bool {
+    let Some(fmt) = pix_fmt else { return false };
+    let fmt = fmt.to_ascii_lowercase();
+    fmt.contains("10le")
+        || fmt.contains("10be")
+        || fmt.contains("12le")
+        || fmt.contains("12be")
+        || fmt.contains("16le")
+        || fmt.contains("16be")
+        || fmt.starts_with("p01")
+        || fmt.starts_with("p21")
+}
+
+/// True for the two HDR transfer characteristics ffprobe reports: PQ
+/// (`smpte2084`) and HLG (`arib-std-b67`, sometimes `arib_std_b67`).
+pub fn is_hdr_transfer(transfer: Option<&str>) -> bool {
+    matches!(
+        transfer.map(|s| s.to_ascii_lowercase()).as_deref(),
+        Some("smpte2084" | "arib-std-b67" | "arib_std_b67")
+    )
+}
+
+/// True when the transfer is PQ (HDR10 / Dolby Vision base layer).
+pub fn is_pq_transfer(transfer: Option<&str>) -> bool {
+    matches!(
+        transfer.map(|s| s.to_ascii_lowercase()).as_deref(),
+        Some("smpte2084")
+    )
+}
+
+/// True when the transfer is HLG.
+pub fn is_hlg_transfer(transfer: Option<&str>) -> bool {
+    matches!(
+        transfer.map(|s| s.to_ascii_lowercase()).as_deref(),
+        Some("arib-std-b67" | "arib_std_b67")
+    )
 }

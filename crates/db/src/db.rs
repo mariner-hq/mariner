@@ -388,7 +388,15 @@ mod tests {
                 })
                 .collect();
         entries.sort_by_key(|(version, _)| *version);
-        let (latest_version, _) = entries.pop().expect("at least one shipped migration");
+        let latest_version = entries
+            .last()
+            .map(|(version, _)| *version)
+            .expect("at least one shipped migration");
+        // Seed the pre-upgrade database at the schema before the token-hashing
+        // migration (and before any later migrations); the full migrator then
+        // upgrades it through every newer migration.
+        let baseline_version: i64 = 20_261_219_000_001;
+        entries.retain(|(version, _)| *version < baseline_version);
         for (_, path) in &entries {
             let name = path.file_name().expect("migration filename");
             std::fs::copy(path, destination.join(name)).expect("copy previous migration");

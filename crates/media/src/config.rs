@@ -149,6 +149,12 @@ pub struct HlsConfig {
     #[serde(default = "default_hls_output_video_codec")]
     pub output_video_codec: String,
 
+    /// Output codec for explicit HDR/10-bit HLS requests: `off` disables the
+    /// capability, `auto` (default) tries hardware HEVC 10-bit then hardware AV1
+    /// 10-bit, and `hevc`/`av1` pin the codec. Streaming stays hardware-only.
+    #[serde(default = "default_hls_hdr_output_video_codec")]
+    pub hdr_output_video_codec: String,
+
     /// Maximum encoded media lead ahead of the furthest-behind active reader, in
     /// seconds. `0` disables lookahead pacing. Nonzero values must be at least 60.
     #[serde(default = "default_hls_zero_u64")]
@@ -181,6 +187,7 @@ impl Default for HlsConfig {
             full_gpu_ladder: default_hls_full_gpu_ladder(),
             audio_passthrough_codecs: default_hls_audio_passthrough_codecs(),
             output_video_codec: default_hls_output_video_codec(),
+            hdr_output_video_codec: default_hls_hdr_output_video_codec(),
             lookahead_limit_seconds: default_hls_zero_u64(),
             max_session_bytes: default_hls_zero_u64(),
             max_cache_bytes: default_hls_zero_u64(),
@@ -222,6 +229,10 @@ pub fn default_hls_audio_passthrough_codecs() -> Vec<String> {
 
 fn default_hls_output_video_codec() -> String {
     "h264".to_owned()
+}
+
+fn default_hls_hdr_output_video_codec() -> String {
+    "auto".to_owned()
 }
 
 const fn default_hls_max_concurrent_sessions() -> usize {
@@ -305,6 +316,13 @@ pub struct StreamingConfig {
     /// Maximum concurrent direct HTTP transcode sessions. Default: `2`.
     #[serde(default = "default_direct_transcode_max_concurrent")]
     pub direct_transcode_max_concurrent: usize,
+
+    /// Enables HDR processing for encoded outputs: automatic HDR→SDR
+    /// tone-mapping plus explicit HDR/10-bit output capability when true
+    /// (default). When false, outputs keep the pre-HDR 8-bit behaviour and HDR
+    /// output affordances are disabled.
+    #[serde(default = "default_streaming_tonemap_enabled")]
+    pub tonemap_enabled: bool,
 }
 
 impl Default for StreamingConfig {
@@ -314,6 +332,7 @@ impl Default for StreamingConfig {
             startup_timeout_seconds: default_streaming_startup_timeout(),
             producer_stall_timeout_seconds: default_streaming_stall_timeout(),
             direct_transcode_max_concurrent: default_direct_transcode_max_concurrent(),
+            tonemap_enabled: default_streaming_tonemap_enabled(),
         }
     }
 }
@@ -332,6 +351,10 @@ const fn default_streaming_stall_timeout() -> u64 {
 
 const fn default_direct_transcode_max_concurrent() -> usize {
     2
+}
+
+const fn default_streaming_tonemap_enabled() -> bool {
+    true
 }
 
 /// Hardware-acceleration selection for one direction (encoding or decoding).

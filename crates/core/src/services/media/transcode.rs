@@ -2,9 +2,11 @@
 //! plus ffmpeg orchestration via an injectable [`TranscodeRunner`], so tests
 //! need no real ffmpeg on `PATH`.
 
+use crate::services::media::source_color::from_tech_info;
 use crate::shutdown::ShutdownCoordinator;
 use mariner_db::models::technical_info::MediaTechnicalInfo;
-use mariner_media::hardware::Mechanism;
+use mariner_media::color::ColorPlan;
+use mariner_media::hardware::{Mechanism, OutputCodec};
 use mariner_media::process::{
     DEFAULT_STOP_POLICY, STDERR_SETTLE_TIMEOUT, StallTracker, StderrHandle, child_cpu_ticks,
 };
@@ -23,6 +25,8 @@ use thiserror::Error;
 use tokio::io::AsyncReadExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
+
+mod color;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -52,6 +56,10 @@ pub enum TranscodeServiceError {
     /// No transcode slot became free before the acquire deadline.
     #[error("all transcode slots are busy; try again shortly")]
     Busy,
+
+    /// The source needs HDR→SDR tone mapping but this ffmpeg lacks the filters.
+    #[error("tone mapping is unavailable: {0}")]
+    TonemapUnavailable(String),
 }
 
 // ---------------------------------------------------------------------------
@@ -87,6 +95,13 @@ pub struct TranscodeService {
     /// its child (`SIGTERM` → bounded `SIGKILL`) once shutdown begins, even if
     /// the response stream is never polled.
     shutdown: Option<ShutdownCoordinator>,
+    /// Config `streaming.tonemap_enabled`.
+    tonemap_enabled: bool,
+    /// Whether the CPU zscale/tonemap filters probed available at startup.
+    tonemap_filters_available: bool,
+    /// Hardware codecs whose 10-bit encode passed the startup probe
+    /// (hardware-only for streaming HDR).
+    hdr_codecs: Vec<OutputCodec>,
 }
 
 /// Cancels and aborts the stall watchdog when its lease/stream owner drops.
@@ -136,6 +151,7 @@ pub struct TranscodeLease {
     cause: Arc<std::sync::Mutex<Option<TranscodeError>>>,
     stderr: StderrHandle,
     startup_timeout: Duration,
+    delivered_mode: &'static str,
 }
 
 impl std::fmt::Debug for TranscodeLease {
@@ -154,6 +170,12 @@ fn take_cause(cause: &std::sync::Mutex<Option<TranscodeError>>) -> Option<Transc
 }
 
 impl TranscodeLease {
+    /// The dynamic range this lease is actually delivering (`sdr`,
+    /// `sdr_tone_mapped`, `hdr10`, `hlg`, `sdr10`).
+    pub fn delivered_mode(&self) -> &'static str {
+        self.delivered_mode
+    }
+
     /// The child pid while it is running.
     pub fn pid(&self) -> Option<u32> {
         self.session.pid()
@@ -301,6 +323,7 @@ impl TranscodeLease {
             cause,
             stderr,
             startup_timeout: _,
+            delivered_mode: _,
         } = self;
         let control = session.control();
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(8);
@@ -409,7 +432,31 @@ impl TranscodeService {
             startup_timeout: DEFAULT_STARTUP_TIMEOUT,
             stall_timeout: DEFAULT_STALL_TIMEOUT,
             shutdown: None,
+            tonemap_enabled: true,
+            tonemap_filters_available: true,
+            hdr_codecs: Vec::new(),
         }
+    }
+
+    /// Configure tone-mapping and hardware 10-bit capability from startup probes.
+    pub fn with_tonemap(
+        mut self,
+        enabled: bool,
+        filters_available: bool,
+        hdr_codecs: Vec<OutputCodec>,
+    ) -> Self {
+        self.tonemap_enabled = enabled;
+        self.tonemap_filters_available = filters_available;
+        self.hdr_codecs = hdr_codecs;
+        self
+    }
+
+    /// Best hardware HDR output codec available for direct transcode, if any.
+    pub fn hdr_output_codec(&self) -> Option<&'static str> {
+        if !self.tonemap_enabled {
+            return None;
+        }
+        self.hdr_codecs.first().map(|codec| codec.label())
     }
 
     /// Attach the root shutdown coordinator: a transcode's child is stopped by
@@ -477,6 +524,9 @@ impl TranscodeService {
             startup_timeout: DEFAULT_STARTUP_TIMEOUT,
             stall_timeout: DEFAULT_STALL_TIMEOUT,
             shutdown: None,
+            tonemap_enabled: true,
+            tonemap_filters_available: true,
+            hdr_codecs: Vec::new(),
         }
     }
 
@@ -618,6 +668,21 @@ impl TranscodeService {
         start_seconds: f64,
         audio_channels: Option<i64>,
     ) -> Result<TranscodeLease, TranscodeServiceError> {
+        self.start_transcode_with_color(input, profile, start_seconds, audio_channels, None, false)
+            .await
+    }
+
+    /// Start a direct transcode with the source probe metadata and an optional
+    /// explicit HDR/10-bit request.
+    pub async fn start_transcode_with_color(
+        &self,
+        input: &Path,
+        profile: &TranscodeProfile,
+        start_seconds: f64,
+        audio_channels: Option<i64>,
+        tech_info: Option<&MediaTechnicalInfo>,
+        hdr_requested: bool,
+    ) -> Result<TranscodeLease, TranscodeServiceError> {
         // Refuse new work once the root shutdown has begun: the child would be
         // killed by the same shutdown before it streamed a byte.
         if self
@@ -644,6 +709,35 @@ impl TranscodeService {
             None => "",
         };
         let extra_flags = build_extra_flags(base_flags, sw_video_enc, audio_enc, audio_channels);
+        let video_codec = profile.video_codec.as_deref().unwrap_or("");
+        let source_color = from_tech_info(tech_info);
+        let ten_bit_possible = hdr_requested
+            && matches!(
+                video_codec.to_ascii_lowercase().as_str(),
+                "hevc" | "h265" | "av1"
+            )
+            && self.hardware.is_some()
+            && self.hdr_codecs.iter().any(|codec| {
+                codec
+                    .label()
+                    .eq_ignore_ascii_case(if video_codec.eq_ignore_ascii_case("h265") {
+                        "hevc"
+                    } else {
+                        video_codec
+                    })
+            });
+        let color_plan = ColorPlan::for_source(
+            self.tonemap_enabled,
+            hdr_requested,
+            ten_bit_possible,
+            &source_color,
+        );
+        if color_plan.tone_maps() && !self.tonemap_filters_available {
+            return Err(TranscodeServiceError::TonemapUnavailable(
+                "ffmpeg is missing the zscale/tonemap filters".to_owned(),
+            ));
+        }
+        let delivered_mode = color_plan.delivered_mode();
 
         let permit =
             tokio::time::timeout(self.acquire_timeout, self.semaphore.clone().acquire_owned())
@@ -661,13 +755,14 @@ impl TranscodeService {
         if let (Some(hw), Some((mechanism, device))) =
             (self.hardware_runner.as_ref(), self.hardware)
             && let Some((hw_video, hw_input_flags, hw_flags)) =
-                hardware_encoder_for(sw_video_enc, mechanism, device)
+                color::hardware_encoder_for_color(sw_video_enc, mechanism, device, &color_plan)
         {
             // Device flags are runtime strings (e.g. the resolved
             // `-vaapi_device` path) that outlive the call, so build owned
             // values and borrow them into the runner.
             let input_refs: Vec<&str> = hw_input_flags.iter().map(|s| s.as_str()).collect();
             let mut flags: Vec<String> = extra_flags.iter().map(|s| s.to_string()).collect();
+            color::push_color_tags(&mut flags, &color_plan);
             flags.extend(hw_flags);
             let flag_refs: Vec<&str> = flags.iter().map(|s| s.as_str()).collect();
             match hw
@@ -682,7 +777,9 @@ impl TranscodeService {
                 )
                 .await
             {
-                Ok(session) => return self.make_lease(session, permit),
+                Ok(session) => {
+                    return self.make_lease(session, permit, delivered_mode);
+                }
                 Err(e) => {
                     tracing::warn!(
                         mechanism = mechanism.label(),
@@ -694,6 +791,13 @@ impl TranscodeService {
         }
 
         // Software path (also the fallback). No pre-input device flags.
+        let mut sw_flags: Vec<String> = extra_flags.iter().map(|s| s.to_string()).collect();
+        if let Some(filter) = color::software_color_filter(&color_plan) {
+            sw_flags.push("-vf".into());
+            sw_flags.push(filter);
+        }
+        color::push_color_tags(&mut sw_flags, &color_plan);
+        let sw_flag_refs: Vec<&str> = sw_flags.iter().map(String::as_str).collect();
         let session = self
             .software_runner
             .run(
@@ -702,18 +806,19 @@ impl TranscodeService {
                 sw_video_enc,
                 audio_enc,
                 container_fmt,
-                &extra_flags,
+                &sw_flag_refs,
                 start_seconds,
             )
             .await
             .map_err(TranscodeServiceError::from)?;
-        self.make_lease(session, permit)
+        self.make_lease(session, permit, delivered_mode)
     }
 
     fn make_lease(
         &self,
         mut session: TranscodeSession,
         permit: OwnedSemaphorePermit,
+        delivered_mode: &'static str,
     ) -> Result<TranscodeLease, TranscodeServiceError> {
         let stdout = session.take_stdout().map_err(TranscodeServiceError::from)?;
         let progress = Arc::new(AtomicU64::new(0));
@@ -730,6 +835,7 @@ impl TranscodeService {
             cause,
             stderr,
             startup_timeout: self.startup_timeout,
+            delivered_mode,
         })
     }
 
@@ -896,6 +1002,13 @@ mod tests {
             video_pix_fmt: None,
             color_transfer: None,
             color_primaries: None,
+            color_space: None,
+            color_range: None,
+            mastering_display: None,
+            max_content_light_level: None,
+            max_frame_average_light_level: None,
+            dolby_vision_profile: None,
+            dolby_vision_level: None,
             audio_codec: Some(audio.to_owned()),
             audio_channels: None,
             audio_sample_rate: None,
@@ -1378,6 +1491,8 @@ mod tests {
     #[derive(Clone)]
     struct RecordingRunner {
         calls: Arc<std::sync::atomic::AtomicUsize>,
+        last_flags: Arc<std::sync::Mutex<Vec<String>>>,
+        last_encoder: Arc<std::sync::Mutex<String>>,
         result: Result<(), TranscodeError>,
     }
 
@@ -1385,6 +1500,8 @@ mod tests {
         fn new_success() -> Self {
             Self {
                 calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                last_flags: Arc::new(std::sync::Mutex::new(Vec::new())),
+                last_encoder: Arc::new(std::sync::Mutex::new(String::new())),
                 result: Ok(()),
             }
         }
@@ -1392,12 +1509,22 @@ mod tests {
         fn new_failure() -> Self {
             Self {
                 calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                last_flags: Arc::new(std::sync::Mutex::new(Vec::new())),
+                last_encoder: Arc::new(std::sync::Mutex::new(String::new())),
                 result: Err(TranscodeError::SpawnError("simulated failure".into())),
             }
         }
 
         fn call_count(&self) -> usize {
             self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        fn flags(&self) -> Vec<String> {
+            self.last_flags.lock().expect("flags lock").clone()
+        }
+
+        fn encoder(&self) -> String {
+            self.last_encoder.lock().expect("encoder lock").clone()
         }
     }
 
@@ -1413,6 +1540,9 @@ mod tests {
             _extra_flags: &[&str],
             _start_seconds: f64,
         ) -> Result<TranscodeSession, TranscodeError> {
+            *self.last_flags.lock().expect("flags lock") =
+                _extra_flags.iter().map(|s| (*s).to_owned()).collect();
+            *self.last_encoder.lock().expect("encoder lock") = _video_encoder.to_owned();
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             match &self.result {
                 Ok(()) => {
@@ -1882,5 +2012,118 @@ mod tests {
             }
             assert!(gone, "stalled child must be reaped");
         }
+    }
+
+    fn hdr_tech() -> MediaTechnicalInfo {
+        MediaTechnicalInfo {
+            id: crate::MediaTechnicalInfoId::new(),
+            media_item_id: crate::ItemId::new(),
+            container: Some("matroska".into()),
+            video_codec: Some("hevc".into()),
+            video_profile: Some("Main 10".into()),
+            video_pix_fmt: Some("yuv420p10le".into()),
+            color_transfer: Some("smpte2084".into()),
+            color_primaries: Some("bt2020".into()),
+            color_space: Some("bt2020nc".into()),
+            color_range: Some("tv".into()),
+            mastering_display: None,
+            max_content_light_level: None,
+            max_frame_average_light_level: None,
+            dolby_vision_profile: None,
+            dolby_vision_level: None,
+            audio_codec: Some("aac".into()),
+            audio_channels: Some(2),
+            audio_sample_rate: Some(48000),
+            resolution_width: Some(3840),
+            resolution_height: Some(2160),
+            video_frame_rate: Some(24.0),
+            duration_seconds: Some(120.0),
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    #[tokio::test]
+    async fn hdr_request_routes_to_hardware_10bit_with_color_tags() {
+        let sw = Arc::new(RecordingRunner::new_success());
+        let hw = Arc::new(RecordingRunner::new_success());
+        let service = TranscodeService::with_hardware(sw.clone(), hw.clone(), Mechanism::Vaapi, 0)
+            .with_tonemap(true, true, vec![OutputCodec::Hevc]);
+        let profile = TranscodeProfile {
+            container: "mp4".into(),
+            video_codec: Some("hevc".into()),
+            audio_codec: Some("aac".into()),
+        };
+        let lease = service
+            .start_transcode_with_color(
+                Path::new("/dev/null"),
+                &profile,
+                0.0,
+                Some(2),
+                Some(&hdr_tech()),
+                true,
+            )
+            .await
+            .expect("transcode");
+        assert_eq!(lease.delivered_mode(), "hdr10");
+        assert_eq!(hw.encoder(), "hevc_vaapi");
+        let flags = hw.flags();
+        assert!(flags.windows(2).any(|p| p == ["-color_trc", "smpte2084"]));
+        assert!(
+            flags
+                .windows(2)
+                .any(|p| p == ["-vf", "format=p010le,hwupload"])
+        );
+    }
+
+    #[tokio::test]
+    async fn hdr_source_defaults_to_tone_mapped_sdr_on_software_path() {
+        let sw = Arc::new(RecordingRunner::new_success());
+        let service = TranscodeService::new(sw.clone()).with_tonemap(true, true, vec![]);
+        let profile = TranscodeProfile {
+            container: "mp4".into(),
+            video_codec: Some("h264".into()),
+            audio_codec: Some("aac".into()),
+        };
+        let lease = service
+            .start_transcode_with_color(
+                Path::new("/dev/null"),
+                &profile,
+                0.0,
+                Some(2),
+                Some(&hdr_tech()),
+                false,
+            )
+            .await
+            .expect("transcode");
+        assert_eq!(lease.delivered_mode(), "sdr_tone_mapped");
+        let flags = sw.flags();
+        assert!(flags.windows(2).any(|p| p == ["-color_trc", "bt709"]));
+        let vf = flags.windows(2).find(|p| p[0] == "-vf").expect("-vf");
+        assert!(vf[1].contains("zscale=t=linear:npl=100"));
+        assert!(vf[1].contains("tonemap=tonemap=hable"));
+    }
+
+    #[tokio::test]
+    async fn missing_tonemap_filters_fail_hdr_tone_map_explicitly() {
+        let sw = Arc::new(RecordingRunner::new_success());
+        let service = TranscodeService::new(sw).with_tonemap(true, false, vec![]);
+        let profile = TranscodeProfile {
+            container: "mp4".into(),
+            video_codec: Some("h264".into()),
+            audio_codec: Some("aac".into()),
+        };
+        let err = service
+            .start_transcode_with_color(
+                Path::new("/dev/null"),
+                &profile,
+                0.0,
+                None,
+                Some(&hdr_tech()),
+                false,
+            )
+            .await
+            .expect_err("missing filters must fail");
+        assert!(matches!(err, TranscodeServiceError::TonemapUnavailable(_)));
     }
 }

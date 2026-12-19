@@ -6,6 +6,7 @@
 //! `AppState`.
 
 #![cfg_attr(test, allow(clippy::panic))]
+pub mod color;
 pub mod config;
 pub mod hardware;
 pub mod hls;

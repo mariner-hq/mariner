@@ -51,6 +51,9 @@ pub struct TranscodeQuery {
     /// there so playback starts at the resume/far-seek target. Ignored for
     /// direct play and transcode.
     start_seconds: Option<f64>,
+    /// Explicit HDR/10-bit opt-in for direct `/stream` transcodes (default false).
+    #[serde(default)]
+    hdr: bool,
 }
 
 impl TranscodeQuery {
@@ -80,7 +83,8 @@ impl TranscodeQuery {
         ("container" = Option<String>, Query, description = "Target container (e.g. mp4)"),
         ("video_codec" = Option<String>, Query, description = "Target video codec (e.g. h264)"),
         ("audio_codec" = Option<String>, Query, description = "Target audio codec (e.g. aac)"),
-        ("start_seconds" = Option<f64>, Query, description = "Remux only: the playhead to anchor the remux at (resume/far-seek). Omitted or 0 = from the start.")
+        ("start_seconds" = Option<f64>, Query, description = "Remux only: the playhead to anchor the remux at (resume/far-seek). Omitted or 0 = from the start."),
+        ("hdr" = Option<bool>, Query, description = "Explicit HDR/10-bit opt-in for transcodes (default false = SDR tone-mapped).")
     ),
     responses(
         (status = 200, description = "Full file served (direct play or remux)"),
@@ -211,8 +215,9 @@ pub(crate) async fn serve_media(
         .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    // `Option<f64>` is Copy, so this survives the `into_profile` move below.
+    // `Option<f64>` and `bool` are Copy, so these survive the `into_profile` move below.
     let start_seconds = query.start_seconds;
+    let hdr_requested = query.hdr;
     let profile = query.into_profile();
 
     // Only profiled requests reach the remux path, so only they validate the
@@ -334,7 +339,15 @@ pub(crate) async fn serve_media(
                 .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))
         }
         MediaServePlan::Transcode { profile } => {
-            build_transcode_response(transcode, &meta, &profile, method, start_seconds).await
+            build_transcode_response(
+                transcode,
+                &meta,
+                &profile,
+                method,
+                start_seconds,
+                hdr_requested,
+            )
+            .await
         }
     }
 }
@@ -386,6 +399,7 @@ async fn build_transcode_response(
     profile: &TranscodeProfile,
     method: Method,
     start_seconds: f64,
+    hdr_requested: bool,
 ) -> Result<Response, ApiError> {
     let content_type = TranscodeService::content_type_for(profile);
     let filename = StdPath::new(&meta.file_path)
@@ -393,23 +407,26 @@ async fn build_transcode_response(
         .and_then(|n| n.to_str())
         .unwrap_or("stream");
 
-    let body = if method == Method::HEAD {
-        Body::empty()
+    let (body, delivered_mode) = if method == Method::HEAD {
+        (Body::empty(), None)
     } else {
         let input = StdPath::new(&meta.file_path);
         let lease = service
-            .start_transcode(
+            .start_transcode_with_color(
                 input,
                 profile,
                 start_seconds,
                 meta.tech_info.as_ref().and_then(|t| t.audio_channels),
+                meta.tech_info.as_ref(),
+                hdr_requested,
             )
             .await?;
+        let delivered_mode = lease.delivered_mode();
         let stream = lease.start_stream().await?;
-        Body::from_stream(stream)
+        (Body::from_stream(stream), Some(delivered_mode))
     };
 
-    let response = Response::builder()
+    let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type)
         .header(header::ACCEPT_RANGES, "none")
@@ -417,7 +434,11 @@ async fn build_transcode_response(
         .header(
             header::CONTENT_DISPOSITION,
             content_disposition("inline", filename),
-        )
+        );
+    if let Some(mode) = delivered_mode {
+        builder = builder.header("x-mariner-delivered-mode", mode);
+    }
+    let response = builder
         .body(body)
         .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))?;
 

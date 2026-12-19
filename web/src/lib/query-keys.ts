@@ -119,8 +119,20 @@ export const partyKeys = {
 export const playerKeys = {
   /** Stale immediately: sessions expire server-side, so reopening the player must always mint
    *  a fresh one, and a far seek re-mints at the new position (new key). */
-  hls: (itemId: string, startSeconds: number | null, subtitleTrackId: string | null = null) =>
-    ["player", itemId, "hls", startSeconds ?? "pending", subtitleTrackId ?? "none"] as const,
+  hls: (
+    itemId: string,
+    startSeconds: number | null,
+    subtitleTrackId: string | null = null,
+    hdr = false,
+  ) =>
+    [
+      "player",
+      itemId,
+      "hls",
+      startSeconds ?? "pending",
+      subtitleTrackId ?? "none",
+      hdr ? "hdr" : "sdr",
+    ] as const,
   subtitles: (itemId: string) => ["player", itemId, "subtitles"] as const,
   trickplay: (itemId: string) => ["player", itemId, "trickplay"] as const,
   markers: (itemId: string) => ["player", itemId, "markers"] as const,

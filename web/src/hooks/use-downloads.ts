@@ -128,17 +128,19 @@ export interface RequestDownloadInput {
   tier: string | null;
   videoCodec: string | null;
   subtitleTrackId: string | null;
+  hdr?: boolean;
 }
 
 export function useRequestDownload(itemId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ tier, videoCodec, subtitleTrackId }: RequestDownloadInput) =>
+    mutationFn: async ({ tier, videoCodec, subtitleTrackId, hdr }: RequestDownloadInput) =>
       assertOk(
         await client.downloads.items.download.post(itemId, {
           tier,
           video_codec: videoCodec,
           subtitle_track_id: subtitleTrackId,
+          ...(hdr ? { hdr: true } : {}),
         }),
       ),
     onSuccess: () => {

@@ -587,6 +587,8 @@ pub struct DownloadTranscodeSpec<'a> {
     /// `aac`; any other value falls back to AAC.
     pub audio_codec: &'a str,
     pub encoder: DownloadVideoEncoder<'a>,
+    /// HDR/color plan for this output.
+    pub color: &'a crate::color::ColorPlan,
 }
 
 /// A subtitle burn-in applied to one prepared copy.
@@ -668,9 +670,18 @@ fn download_ffmpeg_args(
         TranscodeError::SpawnError(format!("no container for {}", spec.container))
     })?;
 
+    let tone_map = spec
+        .color
+        .tone_map_filter()
+        .map(|filter| format!("{filter},"))
+        .unwrap_or_default();
     let base_filter = format!(
-        "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
-        spec.width, spec.height, spec.width, spec.height
+        "{tone_map}scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,format={}",
+        spec.width,
+        spec.height,
+        spec.width,
+        spec.height,
+        spec.color.output_pix_fmt()
     );
     let mut filter = base_filter.clone();
     let mut filter_complex: Option<String> = None;
@@ -751,6 +762,10 @@ fn download_ffmpeg_args(
     if spec.container.eq_ignore_ascii_case("mp4") && spec.video_codec.eq_ignore_ascii_case("hevc") {
         push(&mut args, "-tag:v");
         push(&mut args, "hvc1");
+    }
+    for (flag, value) in spec.color.color_tags() {
+        push(&mut args, flag);
+        push(&mut args, &value);
     }
     push(&mut args, "-f");
     push(&mut args, container_fmt);
@@ -1046,6 +1061,7 @@ mod tests {
             video_codec: "h264",
             audio_codec: "aac",
             encoder,
+            color: &crate::color::ColorPlan::LegacySdr,
         }
     }
 
@@ -1233,6 +1249,7 @@ mod tests {
                 filter_suffix: "",
                 hardware: false,
             },
+            color: &crate::color::ColorPlan::LegacySdr,
         };
         let burn_in = DownloadBurnIn::EmbeddedBitmap { stream_index: 2 };
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -1302,6 +1319,7 @@ mod tests {
                 filter_suffix: "",
                 hardware: false,
             },
+            color: &crate::color::ColorPlan::LegacySdr,
         };
         let burn_in = DownloadBurnIn::EmbeddedBitmap { stream_index: 2 };
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -1357,6 +1375,7 @@ mod tests {
                 filter_suffix: "",
                 hardware: false,
             },
+            color: &crate::color::ColorPlan::LegacySdr,
         };
         let burn_in = DownloadBurnIn::EmbeddedBitmap { stream_index: 2 };
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -1454,6 +1473,7 @@ mod tests {
                 filter_suffix: "",
                 hardware: false,
             },
+            color: &crate::color::ColorPlan::LegacySdr,
         };
         let mut ticks = 0_u32;
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -1587,5 +1607,82 @@ mod tests {
         // SAFETY: signal 0 probes a pid we spawned; no signal is delivered.
         let rc = unsafe { libc::kill(pid as i32, 0) };
         assert_ne!(rc, 0, "a finished session must be reaped on drop");
+    }
+
+    #[test]
+    fn download_args_tone_map_hdr_source_to_tagged_sdr() {
+        let color = crate::color::ColorPlan::for_source(
+            true,
+            false,
+            true,
+            &crate::color::SourceColor::new(
+                Some("smpte2084"),
+                Some("bt2020"),
+                Some("bt2020nc"),
+                Some("tv"),
+                Some("yuv420p10le"),
+                None,
+            ),
+        );
+        let mut spec = spec(DownloadVideoEncoder {
+            name: "libx264",
+            input_flags: &[],
+            flags: &[],
+            filter_suffix: "",
+            hardware: false,
+        });
+        spec.color = &color;
+        let args = download_ffmpeg_args(
+            &spec,
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/out.mp4"),
+            None,
+            2,
+        )
+        .expect("args");
+        let vf_idx = args.iter().position(|a| a == "-vf").expect("-vf");
+        assert!(args[vf_idx + 1].contains("zscale=t=linear:npl=100"));
+        assert!(args[vf_idx + 1].contains("tonemap=tonemap=hable"));
+        assert!(args.windows(2).any(|p| p == ["-color_primaries", "bt709"]));
+        assert!(args.windows(2).any(|p| p == ["-color_trc", "bt709"]));
+    }
+
+    #[test]
+    fn download_args_hdr_passthrough_keeps_10bit_and_tags() {
+        let color = crate::color::ColorPlan::for_source(
+            true,
+            true,
+            true,
+            &crate::color::SourceColor::new(
+                Some("smpte2084"),
+                Some("bt2020"),
+                Some("bt2020nc"),
+                Some("tv"),
+                Some("yuv420p10le"),
+                None,
+            ),
+        );
+        let mut spec = spec(DownloadVideoEncoder {
+            name: "libx265",
+            input_flags: &[],
+            flags: &[],
+            filter_suffix: "",
+            hardware: false,
+        });
+        spec.video_codec = "hevc";
+        spec.color = &color;
+        let args = download_ffmpeg_args(
+            &spec,
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/out.mp4"),
+            None,
+            2,
+        )
+        .expect("args");
+        let vf_idx = args.iter().position(|a| a == "-vf").expect("-vf");
+        assert!(args[vf_idx + 1].contains("format=yuv420p10le"));
+        assert!(!args[vf_idx + 1].contains("tonemap"));
+        assert!(args.windows(2).any(|p| p == ["-color_trc", "smpte2084"]));
+        assert!(args.windows(2).any(|p| p == ["-color_primaries", "bt2020"]));
     }
 }

@@ -385,6 +385,7 @@ pub(crate) async fn get_guest_technical_info(
         .technical_info_service
         .get_technical_info(item_id, None, None, false)
         .await?;
+    // Guest HDR toggling is deferred; guest sessions stay SDR.
     Ok(Json(TechnicalInfoResponse::from_detail(&detail, false)))
 }
 
@@ -479,6 +480,8 @@ pub(crate) async fn guest_hls_session(
                 party_id: None,
                 per_user_permit_key: None,
                 subtitle_track_id,
+                // Guest HDR toggling is deferred; guest shares stay SDR.
+                hdr: false,
             },
         )
         .await?;

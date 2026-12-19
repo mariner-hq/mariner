@@ -379,6 +379,16 @@ audio_passthrough_codecs = []
 # Environment variable: MARINER_HLS__OUTPUT_VIDEO_CODEC
 output_video_codec = "h264"
 
+# The HLS output codec for explicit HDR/10-bit client requests: "off" disables
+# HDR output, "auto" (default) tries hardware HEVC 10-bit then hardware AV1
+# 10-bit, or "hevc"/"av1" pins one codec. Streaming HDR is hardware-only; a
+# client request that cannot be served falls back to SDR tone-mapping. The SDR
+# default ladder stays governed by output_video_codec above. Requires a restart
+# to apply.
+# Default: "auto"
+# Environment variable: MARINER_HLS__HDR_OUTPUT_VIDEO_CODEC
+hdr_output_video_codec = "auto"
+
 # ── [remux] ───────────────────────────────────────────────────────────────────
 # mkv→fMP4 remux (Direct Stream), the `-c copy` cache between
 # direct play and transcode. Sources whose codecs the browser can play but
@@ -440,6 +450,14 @@ producer_stall_timeout_seconds = 300
 # Default: 2
 # Environment variable: MARINER_STREAMING__DIRECT_TRANSCODE_MAX_CONCURRENT
 direct_transcode_max_concurrent = 2
+
+# Automatically tone-map HDR sources down to SDR for encoded video outputs
+# (HLS, direct transcode, and prepared downloads) when true. When false,
+# outputs keep the pre-HDR 8-bit behavior and HDR output affordances are off.
+# Requires a restart to apply.
+# Default: true
+# Environment variable: MARINER_STREAMING__TONEMAP_ENABLED
+tonemap_enabled = true
 
 # ── [downloads] ───────────────────────────────────────────────────────────────
 # Offline download configuration.

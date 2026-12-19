@@ -24,6 +24,7 @@ import {
 } from "@/features/player/lib/player-utils";
 import { takePlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { qualityOptionsFromTiers } from "@/features/player/lib/quality-options";
+import { clientSupportsHdr } from "@/features/player/lib/hdr-capability";
 import { cn } from "@/lib/utils";
 import { useChromeState } from "@/features/player/hooks/use-chrome-state";
 import { skipActionRef } from "@/features/player/hooks/use-skip-marker";
@@ -82,6 +83,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [isMini, setIsMini] = useState(false);
   const [playback, setPlayback] = useState<PlaybackExplanation | null>(null);
   const mode = playback?.mode ?? null;
+  /** Explicit HDR/10-bit mode of the active HLS session (default false = SDR). */
+  const [hdrRequested, setHdrRequested] = useState(false);
+  /** True while the HDR/SDR re-mint is in flight (toggle disabled). */
+  const [hdrTransitioning, setHdrTransitioning] = useState(false);
 
   const {
     item,
@@ -136,7 +141,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     isError: hlsError,
     isFetching: hlsFetching,
     refetch: refetchHls,
-  } = useHlsSession(activeItemId, startSeconds, mode, partyId.length > 0, burnSubtitleId);
+  } = useHlsSession(
+    activeItemId,
+    startSeconds,
+    mode,
+    partyId.length > 0,
+    burnSubtitleId,
+    hdrRequested,
+  );
   // Party mode mints nothing — shadow the stale solo row (its cleanup effect
   // still ends any real solo session when the mint is dropped).
   //
@@ -332,6 +344,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     liveRef.current = { ...BASE_LIVE, itemId: activeItemId };
     setPlayback(null);
     setStartSeconds(null);
+    setHdrRequested(false);
+    setHdrTransitioning(false);
     setRemuxFinalized(false);
     setRemuxFinalizeTick(0);
     remuxFinalizedRef.current = false;
@@ -366,6 +380,72 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setStartSeconds,
   });
   const partyActive = party.active;
+  const hdrKind: "hdr" | "tenbit" = technicalInfo?.source_hdr ? "hdr" : "tenbit";
+  const hdrClientCapable = useMemo(() => {
+    const codec = technicalInfo?.hdr_output_codec;
+    return (
+      technicalInfo?.hdr_output_available === true &&
+      codec != null &&
+      clientSupportsHdr(codec)
+    );
+  }, [technicalInfo?.hdr_output_available, technicalInfo?.hdr_output_codec]);
+  const hdrToggleAvailable =
+    !partyActive &&
+    mode === "hls" &&
+    hdrClientCapable &&
+    Boolean(technicalInfo?.source_hdr || technicalInfo?.high_bit_depth);
+  const deliveredMode = partyActive ? undefined : hlsSession?.delivered_mode;
+  const hdrDelivered =
+    deliveredMode === "hdr10" || deliveredMode === "hlg" || deliveredMode === "sdr10";
+  const effectiveHdrEnabled = deliveredMode != null ? hdrDelivered : hdrRequested;
+  /** Contextual HDR/10-bit toggle: re-mint the HLS session at the current
+   *  position with the new mode. The toggle stays disabled until the new
+   *  session lands (a seamless pre-warm is deferred; the default one-session
+   *  server cap cannot host two producers at once). */
+  const setHdrEnabled = useCallback(
+    (enabled: boolean) => {
+      if (
+        !hdrToggleAvailable ||
+        hdrTransitioning ||
+        (enabled === hdrRequested && enabled === effectiveHdrEnabled)
+      )
+        return;
+      const video = videoRef.current;
+      const { startSeconds: start, totalDuration: total } = liveRef.current;
+      const current = (video?.currentTime ?? 0) + start;
+      const capped =
+        total > 0
+          ? Math.min(Math.max(0, current), Math.max(0, total - HLS_END_RUNWAY_S))
+          : Math.max(0, current);
+      autoPlayRef.current = playingRef.current;
+      endSessionRef.current();
+      setHdrTransitioning(true);
+      dispatch({ type: "position", position: capped });
+      pendingSeekRef.current = 0;
+      setHdrRequested(enabled);
+      setStartSeconds(capped);
+    },
+    [
+      hdrToggleAvailable,
+      hdrTransitioning,
+      hdrRequested,
+      effectiveHdrEnabled,
+      videoRef,
+      liveRef,
+      autoPlayRef,
+      playingRef,
+      endSessionRef,
+      dispatch,
+      pendingSeekRef,
+      setStartSeconds,
+    ],
+  );
+
+  useEffect(() => {
+    if (!hdrTransitioning) return;
+    if (hlsSession || hlsError) setHdrTransitioning(false);
+  }, [hdrTransitioning, hlsSession, hlsError]);
+
   /** Party controls are sent to the server; the sent intent is remembered so
    *  the room-state sync does not fight an in-flight subtitle change. */
   const partySendRef = useRef(party.send);
@@ -1088,6 +1168,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       qualityLevels,
       activeQuality,
       qualityControllable,
+      hdrToggleAvailable,
+      hdrEnabled: effectiveHdrEnabled,
+      hdrTransitioning,
+      hdrKind,
       videoRef,
       stageRef,
       state: {
@@ -1153,6 +1237,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setSubtitleOffset,
         setSubtitleStyle,
         setQuality,
+        setHdrEnabled,
         setSettingsOpen,
         setSettingsTab,
         setNextUpVisible,
@@ -1184,7 +1269,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       item, season, subtitleTracks, trickplay, nextUp, nextUpSeason, playbackState,
       nextUpDurationMinutes, markers,
       hlsError, shouldOfferResume, resumePosition, qualityLevels, activeQuality,
-      qualityControllable,
+      qualityControllable, hdrToggleAvailable, effectiveHdrEnabled,
+      hdrTransitioning, hdrKind, setHdrEnabled,
       playing, volume, muted, isFullscreen,
       buffering, preparingStream, offline, idle, videoError, settingsOpen,
       settingsTab, chatOpen, nextUpVisible, resumeOpen, autoplayNext, playerPrefs.nextUpWait, subtitle,

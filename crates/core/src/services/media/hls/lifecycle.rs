@@ -4,6 +4,7 @@
 //! [`SourceIdentity`] fails a session whose source changed.
 
 use crate::{ItemId, PartyId, SubtitleId};
+use mariner_media::color::ColorPlan;
 use mariner_media::hardware::OutputCodec;
 use mariner_media::hls::{HlsAudioMode, RenditionTier};
 use std::collections::HashMap;
@@ -124,8 +125,37 @@ fn quantize_start_seconds(start_seconds: f64) -> i64 {
     (start_seconds * 1_000.0).round() as i64
 }
 
+/// Color/HDR shape of a producer so SDR and HDR/tone-mapped sessions with the
+/// same codec never attach to each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ColorKey {
+    LegacySdr,
+    ToneMapPq,
+    ToneMapHlg,
+    TenBitHdrPq,
+    TenBitHdrHlg,
+    TenBitSdr,
+}
+
+impl From<&ColorPlan> for ColorKey {
+    fn from(plan: &ColorPlan) -> Self {
+        match plan {
+            ColorPlan::LegacySdr => ColorKey::LegacySdr,
+            ColorPlan::ToneMapToSdr { transfer, .. } => match transfer {
+                mariner_media::color::HdrTransfer::Pq => ColorKey::ToneMapPq,
+                mariner_media::color::HdrTransfer::Hlg => ColorKey::ToneMapHlg,
+            },
+            ColorPlan::TenBit { hdr, transfer, .. } => match (hdr, transfer) {
+                (true, Some(mariner_media::color::HdrTransfer::Hlg)) => ColorKey::TenBitHdrHlg,
+                (true, _) => ColorKey::TenBitHdrPq,
+                (false, _) => ColorKey::TenBitSdr,
+            },
+        }
+    }
+}
+
 /// Two `start` requests with equal keys attach to the same producer: same source
-/// revision, anchor, ladder, audio/codec shape, and sharing scope.
+/// revision, anchor, ladder, audio/codec/color shape, and sharing scope.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SessionShareKey {
     pub(crate) scope: ShareScope,
@@ -135,6 +165,7 @@ pub(crate) struct SessionShareKey {
     pub(crate) ladder: LadderKey,
     pub(crate) audio: AudioKey,
     pub(crate) output_codec: CodecKey,
+    pub(crate) color: ColorKey,
     /// The embedded bitmap subtitle track burned into the video, if any. A
     /// burned session must never attach to an unburned producer (or another
     /// track's producer).
@@ -151,6 +182,7 @@ impl SessionShareKey {
         tiers: &[RenditionTier],
         audio: HlsAudioMode,
         output_codec: OutputCodec,
+        color: &ColorPlan,
         subtitle_track: Option<SubtitleId>,
     ) -> Self {
         Self {
@@ -161,6 +193,7 @@ impl SessionShareKey {
             ladder: LadderKey::from_tiers(tiers),
             audio: AudioKey::from(audio),
             output_codec: CodecKey::from(output_codec),
+            color: ColorKey::from(color),
             subtitle_track,
         }
     }
@@ -365,6 +398,7 @@ mod tests {
             &[tier("720p", 1280, 720, 2_800)],
             HlsAudioMode::Reencode("aac"),
             OutputCodec::H264,
+            &mariner_media::color::ColorPlan::LegacySdr,
             None,
         )
     }
@@ -431,6 +465,7 @@ mod tests {
                 &tiers,
                 HlsAudioMode::Reencode("aac"),
                 OutputCodec::H264,
+                &mariner_media::color::ColorPlan::LegacySdr,
                 None,
             )
         };

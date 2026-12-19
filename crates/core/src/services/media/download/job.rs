@@ -7,12 +7,14 @@ use super::{DownloadService, DownloadStatus};
 use crate::ProgressUnit;
 use crate::UserId;
 use crate::events::DownloadProgress;
+use crate::services::media::source_color::from_tech_info;
 use crate::services::{JobContext, JobError, JobOutcome, JobProgressUpdate};
 use mariner_db::models::download as download_repo;
 use mariner_db::models::download::Download;
 use mariner_db::models::job as job_repo;
 use mariner_db::models::media_item;
 use mariner_db::models::technical_info;
+use mariner_media::color::ColorPlan;
 use mariner_media::transcode::{
     DownloadTranscodeSpec, DownloadVideoEncoder, TranscodeError, TranscodeProgress,
 };
@@ -119,14 +121,39 @@ impl DownloadService {
                 row.width, row.height, row.video_bitrate_kbps
             )));
         };
-        // The GPU encoder resolved at boot; a codec it lacks falls back to software.
+        // Resolve the source probe before the color plan/encoder suffix so a
+        // 10-bit HDR copy uploads P010 and an SDR copy tone-maps.
+        let tech =
+            technical_info::find_optional_by_media_item_id(&self.pool, row.media_item_id.clone())
+                .await
+                .map_err(|e| internal_error("load technical info", e))?;
+        let source_color = from_tech_info(tech.as_ref());
+        let ten_bit_possible =
+            row.hdr && self.tonemap_enabled && self.codec_can_encode_10bit(&row.video_codec).await;
+        let color_plan = ColorPlan::for_source(
+            self.tonemap_enabled,
+            row.hdr,
+            ten_bit_possible,
+            &source_color,
+        );
+        if color_plan.tone_maps() && !self.tonemap_filters_available {
+            return Err(JobError::new(
+                "tone mapping is unavailable: ffmpeg is missing the zscale/tonemap filters",
+            ));
+        }
+        // The GPU encoder resolved at boot; a codec it lacks (or one that only
+        // failed the 10-bit probe for an HDR copy) falls back to software.
         const NO_FLAGS: &[String] = &[];
-        let encoder = match self.encoders.get(&row.video_codec) {
+        let hardware_ok = self
+            .encoders
+            .get(&row.video_codec)
+            .filter(|resolved| !color_plan.is_ten_bit() || resolved.ten_bit_capable());
+        let encoder = match hardware_ok {
             Some(resolved) => DownloadVideoEncoder {
                 name: resolved.name,
                 input_flags: &resolved.input_flags,
                 flags: &resolved.flags,
-                filter_suffix: resolved.filter_suffix(),
+                filter_suffix: resolved.filter_suffix_for(color_plan.is_ten_bit()),
                 hardware: true,
             },
             None => DownloadVideoEncoder {
@@ -146,6 +173,7 @@ impl DownloadService {
             video_codec: &row.video_codec,
             audio_codec: &row.audio_codec,
             encoder,
+            color: &color_plan,
         };
 
         let burn_in = match &row.subtitle_track_id {

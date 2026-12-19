@@ -22,6 +22,20 @@ pub struct MediaTechnicalInfo {
     /// HDR transfer characteristic ("smpte2084"/"arib-std-b67" = HDR), when reported.
     pub color_transfer: Option<String>,
     pub color_primaries: Option<String>,
+    /// Color matrix, e.g. "bt2020nc" / "bt709".
+    pub color_space: Option<String>,
+    /// Color range, e.g. "tv" / "pc".
+    pub color_range: Option<String>,
+    /// Mastering-display side data as a JSON object string.
+    pub mastering_display: Option<String>,
+    /// HDR10 max content light level (nits).
+    pub max_content_light_level: Option<i64>,
+    /// HDR10 max frame-average light level (nits).
+    pub max_frame_average_light_level: Option<i64>,
+    /// Dolby Vision profile (`DOVI configuration record`), when reported.
+    pub dolby_vision_profile: Option<i64>,
+    /// Dolby Vision level, when reported.
+    pub dolby_vision_level: Option<i64>,
     /// Codec of the primary (first) audio stream, e.g. "aac".
     pub audio_codec: Option<String>,
     /// Channel count of the primary audio stream, e.g. 6 for 5.1.
@@ -36,6 +50,19 @@ pub struct MediaTechnicalInfo {
     pub duration_seconds: Option<f64>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+impl MediaTechnicalInfo {
+    /// Whether the probed source is HDR (PQ/HLG transfer or Dolby Vision metadata).
+    pub fn is_hdr(&self) -> bool {
+        mariner_types::is_hdr_transfer(self.color_transfer.as_deref())
+            || self.dolby_vision_profile.is_some()
+    }
+
+    /// Whether the probed source is higher than 8-bit (including HDR sources).
+    pub fn is_high_bit_depth(&self) -> bool {
+        mariner_types::is_high_bit_depth_pix_fmt(self.video_pix_fmt.as_deref()) || self.is_hdr()
+    }
 }
 
 /// One probed audio stream for a media item.

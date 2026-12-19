@@ -123,6 +123,10 @@ function makePlayerValue(overrides: Partial<PlayerContextValue> = {}): PlayerCon
     qualityLevels: [],
     activeQuality: "auto",
     qualityControllable: false,
+    hdrToggleAvailable: false,
+    hdrEnabled: false,
+    hdrTransitioning: false,
+    hdrKind: "hdr",
     videoRef: { current: null },
     stageRef: { current: null },
     state: {
@@ -175,6 +179,7 @@ function makePlayerValue(overrides: Partial<PlayerContextValue> = {}): PlayerCon
       setSubtitleOffset: vi.fn(),
       setSubtitleStyle: vi.fn(),
       setQuality: vi.fn(),
+    setHdrEnabled: vi.fn(),
       setSettingsOpen: vi.fn(),
       setSettingsTab: vi.fn(),
       setNextUpVisible: vi.fn(),

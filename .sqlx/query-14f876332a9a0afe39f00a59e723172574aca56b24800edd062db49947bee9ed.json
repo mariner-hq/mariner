@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT d.id AS \"id!: DownloadId\", d.user_id AS \"user_id!: UserId\", d.media_item_id AS \"media_item_id!: ItemId\", d.job_id AS \"job_id?: JobId\", d.device_id AS \"device_id?: DeviceId\", d.device_label AS \"device_label?: String\", d.requested_session_id AS \"requested_session_id?: String\", d.tier_name AS \"tier_name!: String\", d.width AS \"width!: i64\", d.height AS \"height!: i64\", d.video_bitrate_kbps AS \"video_bitrate_kbps!: i64\", d.container AS \"container!: String\", d.video_codec AS \"video_codec!: String\", d.audio_codec AS \"audio_codec!: String\", d.subtitle_track_id AS \"subtitle_track_id?: SubtitleId\", d.rendition_hash AS \"rendition_hash!: String\", d.file_path AS \"file_path?: String\", d.file_size AS \"file_size?: i64\", d.estimated_bytes AS \"estimated_bytes!: i64\", d.created_at AS \"created_at!: i64\", d.ready_at AS \"ready_at?: i64\", d.expires_at AS \"expires_at!: i64\", u.username AS \"username!: String\", j.status AS \"job_status?: JobStatus\", j.waiting_reason AS \"job_waiting_reason?: WaitingReason\" FROM downloads d JOIN users u ON u.id = d.user_id LEFT JOIN jobs j ON j.id = d.job_id ORDER BY d.created_at DESC",
+  "query": "SELECT d.id AS \"id!: DownloadId\", d.user_id AS \"user_id!: UserId\", d.media_item_id AS \"media_item_id!: ItemId\", d.job_id AS \"job_id?: JobId\", d.device_id AS \"device_id?: DeviceId\", d.device_label AS \"device_label?: String\", d.requested_session_id AS \"requested_session_id?: String\", d.tier_name AS \"tier_name!: String\", d.width AS \"width!: i64\", d.height AS \"height!: i64\", d.video_bitrate_kbps AS \"video_bitrate_kbps!: i64\", d.container AS \"container!: String\", d.video_codec AS \"video_codec!: String\", d.audio_codec AS \"audio_codec!: String\", d.subtitle_track_id AS \"subtitle_track_id?: SubtitleId\", d.hdr AS \"hdr!: bool\", d.delivered_mode AS \"delivered_mode!: String\", d.rendition_hash AS \"rendition_hash!: String\", d.file_path AS \"file_path?: String\", d.file_size AS \"file_size?: i64\", d.estimated_bytes AS \"estimated_bytes!: i64\", d.created_at AS \"created_at!: i64\", d.ready_at AS \"ready_at?: i64\", d.expires_at AS \"expires_at!: i64\", u.username AS \"username!: String\", j.status AS \"job_status?: JobStatus\", j.waiting_reason AS \"job_waiting_reason?: WaitingReason\" FROM downloads d JOIN users u ON u.id = d.user_id LEFT JOIN jobs j ON j.id = d.job_id ORDER BY d.created_at DESC",
   "describe": {
     "columns": [
       {
@@ -169,8 +169,30 @@
         }
       },
       {
-        "name": "rendition_hash!: String",
+        "name": "hdr!: bool",
         "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "downloads",
+            "name": "hdr"
+          }
+        }
+      },
+      {
+        "name": "delivered_mode!: String",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "downloads",
+            "name": "delivered_mode"
+          }
+        }
+      },
+      {
+        "name": "rendition_hash!: String",
+        "ordinal": 17,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -181,7 +203,7 @@
       },
       {
         "name": "file_path?: String",
-        "ordinal": 16,
+        "ordinal": 18,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -192,7 +214,7 @@
       },
       {
         "name": "file_size?: i64",
-        "ordinal": 17,
+        "ordinal": 19,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -203,7 +225,7 @@
       },
       {
         "name": "estimated_bytes!: i64",
-        "ordinal": 18,
+        "ordinal": 20,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -214,7 +236,7 @@
       },
       {
         "name": "created_at!: i64",
-        "ordinal": 19,
+        "ordinal": 21,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -225,7 +247,7 @@
       },
       {
         "name": "ready_at?: i64",
-        "ordinal": 20,
+        "ordinal": 22,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -236,7 +258,7 @@
       },
       {
         "name": "expires_at!: i64",
-        "ordinal": 21,
+        "ordinal": 23,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -247,7 +269,7 @@
       },
       {
         "name": "username!: String",
-        "ordinal": 22,
+        "ordinal": 24,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -258,7 +280,7 @@
       },
       {
         "name": "job_status?: JobStatus",
-        "ordinal": 23,
+        "ordinal": 25,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -269,7 +291,7 @@
       },
       {
         "name": "job_waiting_reason?: WaitingReason",
-        "ordinal": 24,
+        "ordinal": 26,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -299,6 +321,8 @@
       false,
       true,
       false,
+      false,
+      false,
       true,
       true,
       false,
@@ -310,5 +334,5 @@
       true
     ]
   },
-  "hash": "cbd7facc81c63df2193d4189ce2012f0eb0963a1acbf96214f00dd2e2cb3e34d"
+  "hash": "14f876332a9a0afe39f00a59e723172574aca56b24800edd062db49947bee9ed"
 }

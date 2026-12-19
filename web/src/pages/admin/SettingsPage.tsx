@@ -76,6 +76,7 @@ const STREAMING_CARD_KEYS = [
   "streaming.startup_timeout_seconds",
   "streaming.producer_stall_timeout_seconds",
   "streaming.direct_transcode_max_concurrent",
+  "streaming.tonemap_enabled",
   "hls.segment_ttl_seconds",
   "hls.max_concurrent_sessions",
   "hls.max_sessions_per_user",
@@ -88,6 +89,7 @@ const STREAMING_CARD_KEYS = [
   "hls.full_gpu_ladder",
   "hls.audio_passthrough_codecs",
   "hls.output_video_codec",
+  "hls.hdr_output_video_codec",
 ];
 const REMUX_CARD_KEYS = ["remux.max_concurrent", "remux.ttl_seconds"];
 const HARDWARE_CARD_KEYS = [

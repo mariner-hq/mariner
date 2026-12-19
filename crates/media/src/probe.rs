@@ -347,6 +347,13 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
     let mut video_pix_fmt = None;
     let mut color_transfer = None;
     let mut color_primaries = None;
+    let mut color_space = None;
+    let mut color_range = None;
+    let mut mastering_display = None;
+    let mut max_content_light_level = None;
+    let mut max_frame_average_light_level = None;
+    let mut dolby_vision_profile = None;
+    let mut dolby_vision_level = None;
     let mut audio_codec = None;
     let mut audio_channels = None;
     let mut audio_sample_rate = None;
@@ -370,6 +377,24 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
                     video_pix_fmt = stream.pix_fmt.clone();
                     color_transfer = stream.color_transfer.clone();
                     color_primaries = stream.color_primaries.clone();
+                    color_space = stream.color_space.clone();
+                    color_range = stream.color_range.clone();
+                    for side_data in &stream.side_data_list {
+                        let kind = side_data
+                            .side_data_type
+                            .as_deref()
+                            .unwrap_or_default()
+                            .to_ascii_lowercase();
+                        if kind.contains("mastering display") && mastering_display.is_none() {
+                            mastering_display = Some(side_data.mastering_json());
+                        } else if kind.contains("content light level") {
+                            max_content_light_level = side_data.int_field("max_content");
+                            max_frame_average_light_level = side_data.int_field("max_average");
+                        } else if kind.contains("dovi") && kind.contains("configuration") {
+                            dolby_vision_profile = side_data.int_field("dv_profile");
+                            dolby_vision_level = side_data.int_field("dv_level");
+                        }
+                    }
                     resolution_width = stream.width;
                     resolution_height = stream.height;
                     video_frame_rate = stream.avg_frame_rate.as_deref().and_then(parse_frame_rate);
@@ -438,6 +463,13 @@ pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError>
         video_pix_fmt,
         color_transfer,
         color_primaries,
+        color_space,
+        color_range,
+        mastering_display,
+        max_content_light_level,
+        max_frame_average_light_level,
+        dolby_vision_profile,
+        dolby_vision_level,
         audio_codec,
         audio_channels,
         audio_sample_rate,
@@ -491,6 +523,10 @@ struct FfprobeStream {
     pix_fmt: Option<String>,
     color_transfer: Option<String>,
     color_primaries: Option<String>,
+    color_space: Option<String>,
+    color_range: Option<String>,
+    #[serde(default)]
+    side_data_list: Vec<FfprobeSideData>,
     channels: Option<i64>,
     /// ffprobe emits frame rate as a rational string, e.g. "24000/1001".
     avg_frame_rate: Option<String>,
@@ -500,6 +536,30 @@ struct FfprobeStream {
     tags: FfprobeTags,
     #[serde(default)]
     disposition: FfprobeDisposition,
+}
+
+/// One ffprobe `side_data_list` entry. ffprobe emits heterogeneous objects
+/// (mastering display fractions, light levels, DOVI profile); keep the raw map
+/// and extract the typed fields by name.
+#[derive(Debug, Deserialize)]
+struct FfprobeSideData {
+    side_data_type: Option<String>,
+    #[serde(flatten)]
+    fields: serde_json::Map<String, serde_json::Value>,
+}
+
+impl FfprobeSideData {
+    fn int_field(&self, key: &str) -> Option<i64> {
+        match self.fields.get(key)? {
+            serde_json::Value::Number(n) => n.as_i64(),
+            serde_json::Value::String(s) => s.trim().parse::<i64>().ok(),
+            _ => None,
+        }
+    }
+
+    fn mastering_json(&self) -> String {
+        serde_json::Value::Object(self.fields.clone()).to_string()
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -554,7 +614,7 @@ mod tests {
     /// (eng aac stereo, fre ac3 5.1) + one eng subtitle track.
     const MOVIE_FIXTURE_JSON: &str = r#"{
       "streams": [
-        {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080, "profile": "High", "pix_fmt": "yuv420p", "color_transfer": "bt709", "color_primaries": "bt709"},
+        {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080, "profile": "High", "pix_fmt": "yuv420p", "color_transfer": "bt709", "color_primaries": "bt709", "color_space": "bt709", "color_range": "tv"},
         {"index": 1, "codec_name": "aac", "codec_type": "audio", "channels": 2, "sample_rate": "48000", "tags": {"language": "eng", "title": "English"}},
         {"index": 2, "codec_name": "ac3", "codec_type": "audio", "channels": 6, "sample_rate": "48000", "tags": {"language": "fre"}},
         {"index": 3, "codec_name": "subrip", "codec_type": "subtitle", "tags": {"language": "eng"}}
@@ -577,6 +637,8 @@ mod tests {
         assert_eq!(probed.video_pix_fmt.as_deref(), Some("yuv420p"));
         assert_eq!(probed.color_transfer.as_deref(), Some("bt709"));
         assert_eq!(probed.color_primaries.as_deref(), Some("bt709"));
+        assert_eq!(probed.color_space.as_deref(), Some("bt709"));
+        assert_eq!(probed.color_range.as_deref(), Some("tv"));
         assert_eq!(probed.audio_codec.as_deref(), Some("aac"));
         assert_eq!(probed.audio_channels, Some(2));
         assert_eq!(probed.audio_sample_rate, Some(48000));
@@ -599,6 +661,47 @@ mod tests {
         assert_eq!(probed.subtitle_tracks[0].track_index, 3);
         assert_eq!(probed.subtitle_tracks[0].codec.as_deref(), Some("subrip"));
         assert_eq!(probed.subtitle_tracks[0].language.as_deref(), Some("eng"));
+    }
+
+    #[test]
+    fn parse_ffprobe_json_hdr_side_data_and_color_fields() {
+        let json = r#"{
+          "streams": [
+            {"index": 0, "codec_name": "hevc", "codec_type": "video",
+             "width": 3840, "height": 2160, "profile": "Main 10", "pix_fmt": "yuv420p10le",
+             "color_transfer": "smpte2084", "color_primaries": "bt2020",
+             "color_space": "bt2020nc", "color_range": "tv",
+             "side_data_list": [
+               {"side_data_type": "Mastering display metadata",
+                "red_x": "34000/50000", "red_y": "16000/50000",
+                "green_x": "13250/50000", "green_y": "34500/50000",
+                "blue_x": "7500/50000", "blue_y": "3000/50000",
+                "white_point_x": "15635/50000", "white_point_y": "16450/50000",
+                "min_luminance": "50/10000", "max_luminance": "10000000/10000"},
+               {"side_data_type": "Content light level metadata",
+                "max_content": 1000, "max_average": 400},
+               {"side_data_type": "DOVI configuration record",
+                "dv_profile": 8, "dv_level": 6}
+             ]}
+          ],
+          "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "60.0"}
+        }"#;
+        let probed = parse_ffprobe_json(json).expect("parse HDR fixture");
+        assert_eq!(probed.video_pix_fmt.as_deref(), Some("yuv420p10le"));
+        assert_eq!(probed.color_space.as_deref(), Some("bt2020nc"));
+        assert_eq!(probed.color_range.as_deref(), Some("tv"));
+        assert_eq!(probed.max_content_light_level, Some(1000));
+        assert_eq!(probed.max_frame_average_light_level, Some(400));
+        assert_eq!(probed.dolby_vision_profile, Some(8));
+        assert_eq!(probed.dolby_vision_level, Some(6));
+        let mastering = probed.mastering_display.expect("mastering display JSON");
+        assert!(mastering.contains("34000/50000"));
+        assert!(mariner_types::is_hdr_transfer(
+            probed.color_transfer.as_deref()
+        ));
+        assert!(mariner_types::is_high_bit_depth_pix_fmt(
+            probed.video_pix_fmt.as_deref()
+        ));
     }
 
     #[test]
@@ -633,6 +736,11 @@ mod tests {
         assert_eq!(probed.video_pix_fmt, None);
         assert_eq!(probed.color_transfer, None);
         assert_eq!(probed.color_primaries, None);
+        assert_eq!(probed.color_space, None);
+        assert_eq!(probed.color_range, None);
+        assert_eq!(probed.mastering_display, None);
+        assert_eq!(probed.max_content_light_level, None);
+        assert_eq!(probed.dolby_vision_profile, None);
         assert_eq!(probed.audio_codec, None);
         assert_eq!(probed.audio_channels, None);
         assert_eq!(probed.audio_sample_rate, None);

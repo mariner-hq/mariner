@@ -53,6 +53,19 @@ impl DownloadEncoders {
                     "download hardware encoder unavailable; using software"
                 );
                 *slot = None;
+                continue;
+            }
+            if encoder.ten_bit_capable()
+                && let Err(reason) =
+                    mariner_media::hardware::probe_ladder_encoder_10bit(encoder, probe).await
+            {
+                tracing::warn!(
+                    codec,
+                    encoder = encoder.name,
+                    error = %reason,
+                    "download hardware encoder lacks 10-bit support; HDR copies use software"
+                );
+                *slot = Some(encoder.clone().with_10bit(false));
             }
         }
     }

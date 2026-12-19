@@ -4742,6 +4742,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "hdr",
+            "in": "query",
+            "description": "Explicit HDR/10-bit opt-in. Omitted/false = SDR tone-mapped default.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -5463,6 +5472,15 @@
             "schema": {
               "type": "number",
               "format": "double"
+            }
+          },
+          {
+            "name": "hdr",
+            "in": "query",
+            "description": "Explicit HDR/10-bit opt-in for transcodes (default false = SDR tone-mapped).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -13526,7 +13544,8 @@
         "description": "The download options for an item: original file, quality ladder and codecs.",
         "required": [
           "tiers",
-          "codecs"
+          "codecs",
+          "hdr_available"
         ],
         "properties": {
           "codecs": {
@@ -13534,6 +13553,10 @@
             "items": {
               "$ref": "#/components/schemas/DownloadCodecResponse"
             }
+          },
+          "hdr_available": {
+            "type": "boolean",
+            "description": "Whether the server can encode an HDR/10-bit prepared copy."
           },
           "original": {
             "oneOf": [
@@ -13641,6 +13664,10 @@
       "DownloadRequest": {
         "type": "object",
         "properties": {
+          "hdr": {
+            "type": "boolean",
+            "description": "Explicitly request HDR/10-bit output (default false = SDR tone-mapped)."
+          },
           "subtitle_track_id": {
             "type": [
               "string",
@@ -13677,6 +13704,8 @@
           "container",
           "video_codec",
           "audio_codec",
+          "hdr",
+          "delivered_mode",
           "estimated_bytes",
           "created_at"
         ],
@@ -13690,6 +13719,10 @@
           "created_at": {
             "type": "integer",
             "format": "int64"
+          },
+          "delivered_mode": {
+            "type": "string",
+            "description": "Dynamic range actually delivered (`sdr`, `sdr_tone_mapped`, `hdr10`, `hlg`, `sdr10`)."
           },
           "device_label": {
             "type": [
@@ -13724,6 +13757,10 @@
               "null"
             ],
             "format": "int64"
+          },
+          "hdr": {
+            "type": "boolean",
+            "description": "Whether HDR/10-bit output was requested."
           },
           "id": {
             "type": "string"
@@ -14475,7 +14512,8 @@
           "master_playlist_url",
           "active_tiers",
           "duration_seconds",
-          "start_seconds"
+          "start_seconds",
+          "delivered_mode"
         ],
         "properties": {
           "active_tiers": {
@@ -14483,6 +14521,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "delivered_mode": {
+            "type": "string",
+            "description": "Dynamic range actually delivered (`sdr`, `sdr_tone_mapped`, `hdr10`, `hlg`, `sdr10`)."
           },
           "duration_seconds": {
             "type": "number",
@@ -18864,6 +18906,9 @@
         "description": "An item's probed data and last probe verdict. `summary` is present only for\nan `ok` verdict; a pending or failed probe has no trustworthy summary.",
         "required": [
           "probe_state",
+          "source_hdr",
+          "high_bit_depth",
+          "hdr_output_available",
           "probe_attempts",
           "audio_tracks",
           "subtitle_tracks"
@@ -18874,6 +18919,21 @@
             "items": {
               "$ref": "#/components/schemas/AudioTrackResponse"
             }
+          },
+          "hdr_output_available": {
+            "type": "boolean",
+            "description": "Whether the server has a passing HDR/10-bit output path."
+          },
+          "hdr_output_codec": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Best available HDR output codec (`hevc`/`av1`), when available."
+          },
+          "high_bit_depth": {
+            "type": "boolean",
+            "description": "Whether the primary video stream is higher than 8-bit depth."
           },
           "probe_attempts": {
             "type": "integer",
@@ -18890,6 +18950,10 @@
           "probe_state": {
             "$ref": "#/components/schemas/ProbeStateResponse",
             "description": "`pending`, `ok`, or `failed` (terminal for this file)."
+          },
+          "source_hdr": {
+            "type": "boolean",
+            "description": "Whether the primary video stream is HDR (PQ/HLG or Dolby Vision)."
           },
           "subtitle_tracks": {
             "type": "array",
@@ -18944,6 +19008,18 @@
               "null"
             ]
           },
+          "color_range": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "color_space": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "color_transfer": {
             "type": [
               "string",
@@ -18960,12 +19036,46 @@
             "type": "integer",
             "format": "int64"
           },
+          "dolby_vision_level": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "dolby_vision_profile": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "duration_seconds": {
             "type": [
               "number",
               "null"
             ],
             "format": "double"
+          },
+          "mastering_display": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_content_light_level": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "max_frame_average_light_level": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "resolution_height": {
             "type": [

@@ -788,6 +788,11 @@ export const frStrings: LocaleBundle = {
     remuxPreparing:
       "La qualité complète sera prête dans environ une minute. Vous pourrez alors avancer dans la lecture.",
     qualityAutoManaged: "La qualité est ajustée automatiquement par votre navigateur.",
+    hdr: "HDR",
+    tenBit: "10 bits",
+    hdrHint: "Lire la version HDR si cet appareil la prend en charge.",
+    tenBitHint: "Lire la version 10 bits si cet appareil la prend en charge.",
+    hdrSwitching: "Préparation du nouveau flux…",
     subtitleSync: "Synchronisation des sous-titres",
     subtitleSyncHint: (offset: string) =>
       `Décalage des sous-titres de ${offset} (à utiliser s'ils dérivent)`,
@@ -1865,6 +1870,8 @@ export const frStrings: LocaleBundle = {
       hlsOutputCodec: "Codec vidéo de sortie HLS",
       hlsOutputCodecHint:
         "h264 (le défaut toujours disponible), hevc ou av1. HEVC/AV1 sont réservés au matériel et vérifiés par une sonde au démarrage pour chaque codec. Un mécanisme incapable d'encoder le codec choisi revient à l'échelle H.264. Prend effet après un redémarrage.",
+      hlsHdrOutputCodec: "Codec vidéo de sortie HDR",
+      hlsHdrOutputCodecHint: "Codec pour les requêtes HLS HDR/10 bits explicites : off, auto (HEVC matériel puis AV1), hevc ou av1. Streaming matériel uniquement ; repli sur le tonemapping SDR si indisponible. S'applique après un redémarrage.",
       hlsPauseGrace: "Délai de grâce de pause HLS (secondes)",
       hlsPauseGraceHint:
         "Délai pendant lequel un lecteur en pause peut cesser de demander de la vidéo avant que la conversion ne soit mise en pause en arrière-plan (les playlists ne comptent pas). Prend effet après un redémarrage.",
@@ -1893,6 +1900,8 @@ export const frStrings: LocaleBundle = {
       streamingStallTimeoutHint: "Arrête un producteur actif (HLS, remux ou transcodage direct) qui ne progresse ni en sortie ni en CPU pendant cette durée. 30 à 3600 secondes. S'applique après un redémarrage.",
       streamingDirectTranscodeMaxConcurrent: "Transcodages directs simultanés max",
       streamingDirectTranscodeMaxConcurrentHint: "Transcodages directs HTTP /stream pouvant s'exécuter en même temps. Le HLS et le remux conservent leurs propres limites. S'applique après un redémarrage.",
+      streamingTonemapEnabled: "Tonemapping HDR automatique",
+      streamingTonemapEnabledHint: "Convertit le HDR en SDR pour le HLS, le transcodage direct et les téléchargements préparés. Désactivé, le comportement 8 bits précédent est conservé. S'applique après un redémarrage.",
       remuxMaxConcurrent: "Remux simultanés maximum",
       remuxMaxConcurrentHint:
         "Conversions mkv→fMP4 en arrière-plan pouvant s'exécuter en même temps. Prend effet après un redémarrage.",
@@ -2152,6 +2161,7 @@ export const frStrings: LocaleBundle = {
     codecH264: "H.264 : lisible partout",
     codecOther: (label: string) => `${label} : plus léger, nécessite un lecteur compatible`,
     codecWarning: "Cet appareil ne pourra peut-être pas lire ce format.",
+    hdrHint: "Conserver le HDR / 10 bits dans la copie préparée.",
     hardwareNote: "Encodage GPU : plus rapide et moins gourmand en CPU.",
     tierOption: (name: string, width: number, height: number, kbps: number) =>
       `${name} · ${width}×${height} · ${kbps} kbps`,

@@ -5,6 +5,7 @@ use crate::PartyId;
 use crate::events::{EventBus, StreamStarted};
 use crate::parental::ContentRestriction;
 use crate::services::access;
+use crate::services::media::source_color::from_tech_info;
 use crate::services::parental::assert_item_viewable;
 use crate::services::party::PartyRegistry;
 use crate::services::{
@@ -14,6 +15,7 @@ use crate::services::{
 use crate::{ItemId, LibraryId, SubtitleId, UserId};
 use mariner_db::models::error::ModelError;
 use mariner_db::models::{media_item, technical_info};
+use mariner_media::color::ColorPlan;
 use mariner_media::hardware::LadderEncoder;
 use mariner_media::hls::session_has_playable_content;
 use mariner_media::hls::{self, HlsError, RenditionTier};
@@ -43,6 +45,8 @@ pub struct HlsSessionInfo {
     pub master_playlist_path: PathBuf,
     /// Active tiers, capped at source resolution (a single "source" passthrough tier below the floor).
     pub tiers: Vec<RenditionTier>,
+    /// Delivered dynamic range: `sdr`, `sdr_tone_mapped`, `hdr10`, `hlg`, or `sdr10`.
+    pub delivered_mode: String,
 }
 
 /// Who an HLS session belongs to, as reported by admin diagnostics. Never carries
@@ -218,6 +222,10 @@ pub enum HlsServiceError {
 
     #[error("unsupported encoder: {0}")]
     UnsupportedEncoder(String),
+
+    /// The requested HDR→SDR tone-map needs ffmpeg filters this build lacks.
+    #[error("tone mapping is unavailable: {0}")]
+    TonemapUnavailable(String),
 
     /// Item metadata resolution failed; maps to the same status codes as the streaming route.
     #[error(transparent)]
@@ -425,6 +433,8 @@ struct SessionEntry {
     share_key: Option<SessionShareKey>,
     /// Active tiers, replayed to a client attaching to an existing producer.
     tiers: Vec<RenditionTier>,
+    /// Delivered dynamic range of this producer (returned when another client attaches).
+    delivered_mode: String,
     readers: lifecycle::ReaderTable,
     user_id: String,
     /// Re-checked against the user's grants on every serve, so a revoked grant cuts the session off.
@@ -540,6 +550,8 @@ pub struct HlsSessionOptions {
     pub per_user_permit_key: Option<String>,
     /// Optional embedded bitmap subtitle track to burn into the transcoded video.
     pub subtitle_track_id: Option<SubtitleId>,
+    /// Explicit HDR/10-bit opt-in from the client (default SDR tone-mapped).
+    pub hdr: bool,
 }
 
 /// HLS adaptive-bitrate streaming: owns the cache dir, TTL policy, and encoder.
@@ -557,6 +569,12 @@ pub struct HlsService {
     per_user: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
     /// Resolved encoder for the ladder, including its device flags.
     encoder: LadderEncoder,
+    /// Resolved HDR/10-bit hardware encoder for explicit HDR requests, if any.
+    hdr_encoder: Option<LadderEncoder>,
+    /// Config `streaming.tonemap_enabled`.
+    tonemap_enabled: bool,
+    /// Whether the CPU zscale/tonemap filters probed available at startup.
+    tonemap_filters_available: bool,
     /// Config `hls.pause_grace_seconds`.
     pause_grace: Duration,
     /// Config `hls.teardown_grace_seconds`.
@@ -652,6 +670,9 @@ impl HlsService {
             max_per_user,
             per_user: Arc::new(Mutex::new(HashMap::new())),
             encoder: LadderEncoder::software(),
+            hdr_encoder: None,
+            tonemap_enabled: true,
+            tonemap_filters_available: true,
             pause_grace: Duration::from_secs(DEFAULT_PAUSE_GRACE_SECONDS),
             teardown_grace: Duration::from_secs(DEFAULT_TEARDOWN_GRACE_SECONDS),
             sessions: Arc::new(Mutex::new(HashMap::new())),
@@ -790,6 +811,37 @@ impl HlsService {
         self
     }
 
+    /// Select the HDR/10-bit hardware encoder for explicit HDR requests.
+    pub fn with_hdr_encoder(mut self, encoder: Option<LadderEncoder>) -> Self {
+        self.hdr_encoder = encoder;
+        self
+    }
+
+    /// Configure `streaming.tonemap_enabled` and whether the CPU zscale/tonemap
+    /// filters probed available at startup.
+    pub fn with_tonemap(mut self, enabled: bool, filters_available: bool) -> Self {
+        self.tonemap_enabled = enabled;
+        self.tonemap_filters_available = filters_available;
+        self
+    }
+
+    /// Whether this service can offer an explicit HDR/10-bit output.
+    pub fn hdr_output_available(&self) -> bool {
+        self.tonemap_enabled
+            && self
+                .hdr_encoder
+                .as_ref()
+                .is_some_and(LadderEncoder::ten_bit_capable)
+    }
+
+    /// Best available HDR output codec label, when any.
+    pub fn hdr_output_codec(&self) -> Option<&'static str> {
+        self.hdr_encoder
+            .as_ref()
+            .filter(|encoder| encoder.ten_bit_capable())
+            .map(|encoder| encoder.codec.label())
+    }
+
     /// Use the default H.264 NVENC encoder, for tests that want the hardware path.
     pub fn with_nvenc(mut self) -> Self {
         use crate::config::HardwareAccelSelection;
@@ -924,10 +976,31 @@ impl HlsService {
         // because a hardware encoder can die at startup.
         let sw_video_enc: &str = video_encoder_for("h264")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("h264".into()))?;
-        let mut encoder = self.encoder.clone();
+        let codec = tech_info.as_ref().and_then(|t| t.video_codec.as_deref());
+        let source_color = from_tech_info(tech_info.as_ref());
+        let hdr_encoder = self
+            .hdr_encoder
+            .as_ref()
+            .filter(|encoder| encoder.ten_bit_capable())
+            .cloned();
+        let mut color_plan = ColorPlan::for_source(
+            self.tonemap_enabled,
+            options.hdr,
+            hdr_encoder.is_some(),
+            &source_color,
+        );
+        if color_plan.tone_maps() && !self.tonemap_filters_available {
+            return Err(HlsServiceError::TonemapUnavailable(
+                "ffmpeg is missing the zscale/tonemap filters".to_owned(),
+            ));
+        }
+        let mut encoder = if color_plan.is_ten_bit() {
+            hdr_encoder.unwrap_or_else(|| self.encoder.clone())
+        } else {
+            self.encoder.clone()
+        };
         // Effective ladder shape for the source codec: GPU only for VAAPI-decodable codecs,
         // and AV1 only when the device can hw-decode it.
-        let codec = tech_info.as_ref().and_then(|t| t.video_codec.as_deref());
         encoder = hls::resolve_session_encoder(encoder, codec, self.av1_gpu_ladder);
 
         // Resolve an optional bitmap subtitle burn-in before the session key so
@@ -961,6 +1034,11 @@ impl HlsService {
         // (scale_vaapi on VAAPI surfaces) cannot host it. Keep the encoder
         // mechanism and its CPU-chain/upload path instead.
         encoder = encoder_for_burn_in(encoder, burn_in_stream);
+        // Tone mapping/HDR passthrough run on CPU frames (and upload to surface
+        // encoders), so the VAAPI full-GPU ladder never hosts them.
+        if color_plan != ColorPlan::LegacySdr {
+            encoder = encoder.without_gpu_ladder();
+        }
 
         // AAC by default; copy the source bitstream when its codec is in the whitelist
         // (empty by default — Chrome cannot play ac3/eac3 in TS MSE).
@@ -990,23 +1068,26 @@ impl HlsService {
         } else {
             ShareScope::Solo
         };
-        let share_key = SessionShareKey::new(
-            scope,
-            item_id.clone(),
-            source,
-            options.start_seconds,
-            &tiers,
-            audio_mode,
-            encoder.codec,
-            options.subtitle_track_id.clone(),
-        );
+        let make_share_key = |encoder_codec, color: &ColorPlan| {
+            SessionShareKey::new(
+                scope.clone(),
+                item_id.clone(),
+                source,
+                options.start_seconds,
+                &tiers,
+                audio_mode,
+                encoder_codec,
+                color,
+                options.subtitle_track_id.clone(),
+            )
+        };
+        let mut share_key = make_share_key(encoder.codec, &color_plan);
         let owner_key = owner.owner_key();
         let reader = reader_key(&owner_key, options.client_id.as_deref());
 
         // Serialise creation per share key: the first caller spawns, the second attaches.
-        let creation_lock = self.creation_lock(&share_key);
-        // Held across the spawn-or-attach path; it never coexists with a std registry guard.
-        let _creation_guard = creation_lock.lock().await;
+        // The guard is owned so the HDR→SDR fallback can re-key it to the final target.
+        let mut _creation_guard = self.creation_lock(&share_key).lock_owned().await;
 
         // A new session replaces the same client's previous producer (quick back/forward
         // navigation): detach this reader from its other share keys so the old producer's
@@ -1078,9 +1159,10 @@ impl HlsService {
         let mut anchor_backoffs_left = MAX_ANCHOR_BACKOFFS;
         let mut active_encoder = encoder.clone();
         let mut fell_back_to_software = false;
+        let mut hdr_fell_back_to_sdr = false;
         let mut handle = loop {
             // Fresh binding per iteration; the outer `handle` is declared by this loop.
-            let mut handle = hls::start_hls_transcode(
+            let mut handle = hls::start_hls_transcode_with_color(
                 file_path,
                 &session_dir,
                 &tiers,
@@ -1089,6 +1171,7 @@ impl HlsService {
                 effective_start,
                 audio_channels,
                 burn_in_stream,
+                &color_plan,
             )
             .await?;
 
@@ -1103,7 +1186,82 @@ impl HlsService {
             .await
             .map_err(|e| HlsServiceError::Hls(hls::HlsError::IoError(e.to_string())))?;
 
-            for next in hls::session_fallbacks(&active_encoder, codec, sw_video_enc) {
+            // An HDR hardware encoder that fails at startup falls back to the
+            // SDR path (tone-mapped for HDR sources) instead of failing playback.
+            if color_plan.is_ten_bit()
+                && !hdr_fell_back_to_sdr
+                && startup == hls::StartupState::Exited
+            {
+                let exit_code = handle.try_wait().ok().flatten();
+                let exit_success = exit_code.is_some_and(|s| s.success());
+                if hls::should_fallback_on_fast_exit(exit_success) {
+                    let stderr = handle.stderr_tail_settled(STDERR_SETTLE_TIMEOUT).await;
+                    tracing::warn!(
+                        session_id = %session_id,
+                        exit_code = ?exit_code,
+                        stderr = %stderr,
+                        "HDR ladder failed at startup; falling back to SDR"
+                    );
+                    drop(handle);
+                    if let Err(e) = tokio::fs::remove_dir_all(&session_dir).await {
+                        tracing::warn!(
+                            session_id = %session_id,
+                            error = %e,
+                            "failed to clean up failed HDR HLS session dir"
+                        );
+                    }
+                    session_dir = hls::create_session_dir(&self.cache_dir).await?;
+                    session_id = session_dir
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown")
+                        .to_string();
+                    color_plan =
+                        ColorPlan::for_source(self.tonemap_enabled, false, false, &source_color);
+                    if color_plan.tone_maps() && !self.tonemap_filters_available {
+                        return Err(HlsServiceError::TonemapUnavailable(
+                            "ffmpeg is missing the zscale/tonemap filters".to_owned(),
+                        ));
+                    }
+                    let mut sdr_encoder = hls::resolve_session_encoder(
+                        self.encoder.clone(),
+                        codec,
+                        self.av1_gpu_ladder,
+                    );
+                    if color_plan != ColorPlan::LegacySdr || burn_in_stream.is_some() {
+                        sdr_encoder = sdr_encoder.without_gpu_ladder();
+                    }
+                    active_encoder = sdr_encoder;
+                    fell_back_to_software = active_encoder.name == sw_video_enc;
+                    hdr_fell_back_to_sdr = true;
+                    // The delivered plan is now SDR: re-key under the final
+                    // codec/color shape so matching SDR callers attach instead
+                    // of spawning a second producer against the one-session cap.
+                    let final_key = make_share_key(active_encoder.codec, &color_plan);
+                    if final_key != share_key {
+                        let new_guard = self.creation_lock(&final_key).lock_owned().await;
+                        self.detach_client_from_previous_sessions(&reader, &final_key)
+                            .await;
+                        if let Some(info) = self
+                            .try_attach_session(&final_key, &reader, &owner_key)
+                            .await?
+                        {
+                            let _ = tokio::fs::remove_dir_all(&session_dir).await;
+                            return Ok((info, effective_start));
+                        }
+                        drop(_creation_guard);
+                        _creation_guard = new_guard;
+                        share_key = final_key;
+                    }
+                    continue;
+                }
+            }
+            let encoder_fallbacks = if color_plan.is_ten_bit() {
+                Vec::new()
+            } else {
+                hls::session_fallbacks(&active_encoder, codec, sw_video_enc)
+            };
+            for next in encoder_fallbacks {
                 if startup != hls::StartupState::Exited {
                     break; // the current stage is healthy (or still starting) — done
                 }
@@ -1148,7 +1306,7 @@ impl HlsService {
                     .and_then(|n| n.to_str())
                     .unwrap_or("unknown")
                     .to_string();
-                handle = hls::start_hls_transcode(
+                handle = hls::start_hls_transcode_with_color(
                     file_path,
                     &session_dir,
                     &tiers,
@@ -1157,6 +1315,7 @@ impl HlsService {
                     effective_start,
                     audio_channels,
                     burn_in_stream,
+                    &color_plan,
                 )
                 .await?;
                 active_encoder = next;
@@ -1210,9 +1369,21 @@ impl HlsService {
                     anchor_backoffs_left -= 1;
                     // A dead anchor is a position problem, not an encoder problem: retry
                     // from the configured mechanism again so a fallback cascade does not
-                    // strand the session on software.
-                    active_encoder = encoder.clone();
-                    fell_back_to_software = false;
+                    // strand the session on software. Keep the SDR fallback once taken.
+                    active_encoder = if hdr_fell_back_to_sdr {
+                        let mut sdr_encoder = hls::resolve_session_encoder(
+                            self.encoder.clone(),
+                            codec,
+                            self.av1_gpu_ladder,
+                        );
+                        if color_plan != ColorPlan::LegacySdr || burn_in_stream.is_some() {
+                            sdr_encoder = sdr_encoder.without_gpu_ladder();
+                        }
+                        sdr_encoder
+                    } else {
+                        encoder.clone()
+                    };
+                    fell_back_to_software = active_encoder.name == sw_video_enc;
                     continue;
                 }
                 // Exhausted: surface a start error rather than a dead session that would stall
@@ -1271,6 +1442,7 @@ impl HlsService {
                 producer_live: true,
                 share_key: Some(share_key),
                 tiers: tiers.clone(),
+                delivered_mode: color_plan.delivered_mode().to_owned(),
                 readers: lifecycle::ReaderTable::default(),
                 user_id: owner.owner_key(),
                 library_id: owner.library_id().clone(),
@@ -1690,6 +1862,7 @@ impl HlsService {
                 session_dir,
                 master_playlist_path,
                 tiers,
+                delivered_mode: color_plan.delivered_mode().to_owned(),
             },
             effective_start,
         ))
@@ -1760,6 +1933,7 @@ impl HlsService {
                     party_id: options.party_id,
                     per_user_permit_key: options.per_user_permit_key,
                     subtitle_track_id: options.subtitle_track_id,
+                    hdr: options.hdr,
                 },
             )
             .await?;
@@ -1839,6 +2013,7 @@ impl HlsService {
                     party_id: None,
                     per_user_permit_key: options.per_user_permit_key,
                     subtitle_track_id: options.subtitle_track_id,
+                    hdr: options.hdr,
                 },
             )
             .await?;
@@ -1901,6 +2076,7 @@ impl HlsService {
                 session_dir: self.cache_dir.join(session_id),
                 master_playlist_path: self.cache_dir.join(session_id).join("master.m3u8"),
                 tiers: entry.tiers.clone(),
+                delivered_mode: entry.delivered_mode.clone(),
             }));
         }
         Ok(None)
@@ -2135,10 +2311,12 @@ impl HlsService {
                     &[],
                     mariner_media::hls::HlsAudioMode::Reencode("aac"),
                     mariner_media::hardware::OutputCodec::H264,
+                    &ColorPlan::LegacySdr,
                     None,
                 )
             }),
             tiers: Vec::new(),
+            delivered_mode: "sdr".to_owned(),
             readers,
             user_id,
             library_id: seed.library_id,
@@ -3043,6 +3221,13 @@ mod tests {
             video_pix_fmt: None,
             color_transfer: None,
             color_primaries: None,
+            color_space: None,
+            color_range: None,
+            mastering_display: None,
+            max_content_light_level: None,
+            max_frame_average_light_level: None,
+            dolby_vision_profile: None,
+            dolby_vision_level: None,
             audio_codec: None,
             audio_channels: None,
             audio_sample_rate: None,
@@ -3431,6 +3616,7 @@ mod tests {
                 producer_live: false,
                 share_key: None,
                 tiers: Vec::new(),
+                delivered_mode: "sdr".to_owned(),
                 readers,
                 user_id: owner.to_string(),
                 library_id: library_id.clone(),
@@ -3470,6 +3656,7 @@ mod tests {
                 producer_live: false,
                 share_key: None,
                 tiers: Vec::new(),
+                delivered_mode: "sdr".to_owned(),
                 readers,
                 user_id: owner,
                 library_id: library_id.clone(),
@@ -3519,6 +3706,7 @@ mod tests {
                         session_dir: PathBuf::from("/tmp/party-tail-test"),
                         master_playlist_path: PathBuf::from("/tmp/party-tail-test/master.m3u8"),
                         tiers: vec![],
+                        delivered_mode: "sdr".to_owned(),
                     },
                     start_seconds: options.start_seconds,
                     duration_seconds: 7_200.0,
@@ -3934,6 +4122,7 @@ mod tests {
             &[],
             mariner_media::hls::HlsAudioMode::Reencode("aac"),
             mariner_media::hardware::OutputCodec::H264,
+            &ColorPlan::LegacySdr,
             None,
         )
     }
@@ -3962,6 +4151,7 @@ mod tests {
                 producer_live: true,
                 share_key: Some(key),
                 tiers: Vec::new(),
+                delivered_mode: "sdr".to_owned(),
                 readers,
                 user_id: owner.to_string(),
                 library_id: test_library_id(),

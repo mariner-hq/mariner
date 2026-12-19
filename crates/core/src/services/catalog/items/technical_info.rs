@@ -35,11 +35,36 @@ pub struct TechnicalInfoDetail {
 #[derive(Clone)]
 pub struct TechnicalInfoService {
     pool: SqlitePool,
+    /// Whether boot probes found an HDR/10-bit output path.
+    hdr_output_available: bool,
+    /// Best available HDR output codec label (`hevc`/`av1`), if any.
+    hdr_output_codec: Option<String>,
 }
 
 impl TechnicalInfoService {
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            hdr_output_available: false,
+            hdr_output_codec: None,
+        }
+    }
+
+    /// Attach the boot-resolved HDR output capability for technical-info reads.
+    pub fn with_hdr_output(mut self, available: bool, codec: Option<String>) -> Self {
+        self.hdr_output_available = available;
+        self.hdr_output_codec = codec;
+        self
+    }
+
+    /// Whether this server can produce an HDR/10-bit output.
+    pub fn hdr_output_available(&self) -> bool {
+        self.hdr_output_available
+    }
+
+    /// Best available HDR output codec label.
+    pub fn hdr_output_codec(&self) -> Option<&str> {
+        self.hdr_output_codec.as_deref()
     }
 
     /// Get the item's technical data and probe verdict. Missing or restricted

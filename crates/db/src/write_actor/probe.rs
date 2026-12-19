@@ -17,10 +17,14 @@ impl WriteActor {
             "INSERT INTO media_technical_info \
                  (id, media_item_id, container, video_codec, video_profile, \
                   video_pix_fmt, color_transfer, color_primaries, \
+                  color_space, color_range, mastering_display, \
+                  max_content_light_level, max_frame_average_light_level, \
+                  dolby_vision_profile, dolby_vision_level, \
                   audio_codec, audio_channels, audio_sample_rate, \
                   resolution_width, resolution_height, video_frame_rate, duration_seconds, \
                   created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                         ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24) \
                  ON CONFLICT(media_item_id) DO UPDATE SET \
                  container = excluded.container, \
                  video_codec = excluded.video_codec, \
@@ -28,6 +32,13 @@ impl WriteActor {
                  video_pix_fmt = excluded.video_pix_fmt, \
                  color_transfer = excluded.color_transfer, \
                  color_primaries = excluded.color_primaries, \
+                 color_space = excluded.color_space, \
+                 color_range = excluded.color_range, \
+                 mastering_display = excluded.mastering_display, \
+                 max_content_light_level = excluded.max_content_light_level, \
+                 max_frame_average_light_level = excluded.max_frame_average_light_level, \
+                 dolby_vision_profile = excluded.dolby_vision_profile, \
+                 dolby_vision_level = excluded.dolby_vision_level, \
                  audio_codec = excluded.audio_codec, \
                  audio_channels = excluded.audio_channels, \
                  audio_sample_rate = excluded.audio_sample_rate, \
@@ -45,6 +56,13 @@ impl WriteActor {
         .bind(&probed.video_pix_fmt)
         .bind(&probed.color_transfer)
         .bind(&probed.color_primaries)
+        .bind(&probed.color_space)
+        .bind(&probed.color_range)
+        .bind(&probed.mastering_display)
+        .bind(probed.max_content_light_level)
+        .bind(probed.max_frame_average_light_level)
+        .bind(probed.dolby_vision_profile)
+        .bind(probed.dolby_vision_level)
         .bind(&probed.audio_codec)
         .bind(probed.audio_channels)
         .bind(probed.audio_sample_rate)
