@@ -80,7 +80,12 @@ BASE="http://127.0.0.1:$PORT"
 SERVER_PID=""
 
 start_server() {
-  ( cd "$WORK" && PATH="$WORK/bin:$PATH" "$BINARY" "$CONFIG" ) >>"$WORK/serve.log" 2>&1 &
+  # exec the server so $! is the server PID on every shell (including macOS bash).
+  (
+    cd "$WORK" || exit 1
+    export PATH="$WORK/bin:$PATH"
+    exec "$BINARY" "$CONFIG"
+  ) >>"$WORK/serve.log" 2>&1 &
   SERVER_PID=$!
   local body=""
   for _ in $(seq 1 60); do
