@@ -41,7 +41,7 @@ pub async fn insert(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
 
     Ok(MediaItem {
         id,
@@ -81,7 +81,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, Mode
     )
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
 
@@ -101,7 +101,7 @@ pub async fn find_restriction_ratings(
     .bind(id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Restriction ratings for many items in one query, so a downloads page does
@@ -132,7 +132,7 @@ pub async fn find_restriction_ratings_bulk(
         .build_query_as::<(ItemId, Option<String>, Option<String>)>()
         .fetch_all(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(rows
         .into_iter()
         .map(|(id, item_rating, show_rating)| {
@@ -153,7 +153,7 @@ pub async fn find_library_id(pool: &SqlitePool, id: ItemId) -> Result<LibraryId,
         .bind(id.clone())
         .fetch_optional(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+        .map_err(ModelError::from)?
         .map(|(library_id,)| library_id)
         .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
@@ -164,7 +164,7 @@ pub async fn find_season_id(pool: &SqlitePool, id: ItemId) -> Result<Option<Seas
         .bind(id.clone())
         .fetch_optional(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+        .map_err(ModelError::from)?
         .map(|(season_id,)| season_id)
         .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
@@ -186,7 +186,7 @@ pub async fn find_by_path_and_library(
     .bind(library_id.clone())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .ok_or_else(|| ModelError::MediaItemNotFound(format!("{path} in library {library_id}")))
 }
 
@@ -217,7 +217,7 @@ pub async fn find_scan_preload_by_library_id(
     .bind(library_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
     .map(|rows| {
         rows.into_iter()
             .map(
@@ -265,7 +265,7 @@ pub async fn find_by_library_id(
     .bind(library_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Count media items in a library; `restriction` optionally excludes items whose
@@ -285,7 +285,7 @@ pub async fn count_by_library_id(
         .build_query_as()
         .fetch_one(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(row.0)
 }
 
@@ -312,7 +312,7 @@ pub async fn counts_by_library_ids(
         .build_query_as()
         .fetch_all(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
 
     Ok(rows.into_iter().collect())
 }
@@ -324,7 +324,7 @@ pub async fn count_present(pool: &SqlitePool) -> Result<i64, ModelError> {
         sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE missing_since IS NULL")
             .fetch_one(pool)
             .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+            .map_err(ModelError::from)?;
     Ok(row.0)
 }
 
@@ -334,7 +334,7 @@ pub async fn count_missing(pool: &SqlitePool) -> Result<i64, ModelError> {
         sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE missing_since IS NOT NULL")
             .fetch_one(pool)
             .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+            .map_err(ModelError::from)?;
     Ok(row.0)
 }
 
@@ -345,7 +345,7 @@ pub async fn sum_present_size(pool: &SqlitePool) -> Result<i64, ModelError> {
     )
     .fetch_one(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
     Ok(row.0)
 }
 
@@ -363,7 +363,7 @@ pub async fn size_by_library(
     )
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
     Ok(rows
         .into_iter()
         .map(|(id, present_count, present_bytes, missing_count)| {
@@ -389,7 +389,7 @@ pub async fn find_with_library_by_id(
     .bind(id.clone())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
 
@@ -422,7 +422,7 @@ pub async fn update_size_mtime(
             vec![SqlValue::text(params.id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
 
     if rows == 0 {
         return Err(ModelError::MediaItemNotFound(params.id.to_string()));
@@ -453,7 +453,7 @@ pub async fn mark_missing(
             vec![SqlValue::text(id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
 
     if rows == 0 {
         return Err(ModelError::MediaItemNotFound(id.to_string()));
@@ -489,7 +489,7 @@ pub async fn update(
             vec![SqlValue::text(params.id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
 
     if rows == 0 {
         return Err(ModelError::MediaItemNotFound(params.id.to_string()));
@@ -510,7 +510,7 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ItemId) -> Result<(), Mo
             vec![SqlValue::text(id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
 
     Ok(())
 }
@@ -542,7 +542,7 @@ pub async fn find_by_ids(pool: &SqlitePool, ids: &[ItemId]) -> Result<Vec<MediaI
                 .build_query_as::<MediaItem>()
                 .fetch_all(pool)
                 .await
-                .map_err(|e| ModelError::DatabaseError(e.to_string()))?,
+                .map_err(ModelError::from)?,
         );
     }
     Ok(out)
@@ -569,10 +569,10 @@ pub async fn insert_batch(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }
 
 /// Bulk-update size, mtime and captured file identity; all statements share one
@@ -592,10 +592,10 @@ pub async fn update_size_mtime_batch(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -614,10 +614,10 @@ pub async fn relink_items_batch(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }
 
 /// Replace the persisted present-file collision list for one library.
@@ -634,10 +634,10 @@ pub async fn replace_scan_collisions(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }
 
 /// Bulk-clear `missing_since` for many media items (files reappeared).
@@ -656,10 +656,10 @@ pub async fn clear_missing_batch(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -681,10 +681,10 @@ pub async fn mark_missing_batch(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 /// The two content ratings that decide whether an item may be served: its own

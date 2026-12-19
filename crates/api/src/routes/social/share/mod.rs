@@ -678,6 +678,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn malformed_share_token_id_is_422() {
+        let (state, admin_token, _, _, _, _db) = seed().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/v1/share-tokens/not-a-uuid")
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
     async fn guest_library_token_resolves_to_library() {
         let (state, admin_token, lib_a, _, _, _db) = seed().await;
         let token = create_library_token_via_api(&state, &admin_token, lib_a.clone()).await;

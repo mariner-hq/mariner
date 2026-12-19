@@ -36,6 +36,8 @@ mod parental_tests;
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::middleware::Next;
 use axum::response::Response;
 use futures::StreamExt;
 use std::time::Duration;
@@ -62,6 +64,12 @@ pub const LONG_RUNNING_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 /// bulk-enrichment admin surface gets [`LONG_RUNNING_REQUEST_TIMEOUT`], and the
 /// streaming surface stays outside any deadline.
 pub fn router() -> Router<crate::AppState> {
+    router_with_shutdown(CancellationToken::new())
+}
+
+/// Build the versioned API sub-router with an explicit shutdown token for the
+/// streaming-body cancellation middleware.
+pub fn router_with_shutdown(shutdown: CancellationToken) -> Router<crate::AppState> {
     Router::new()
         // `Router::layer` applies to the routes added *before* it, so each
         // group carries its own deadline and the streaming group is unbounded.
@@ -73,7 +81,12 @@ pub fn router() -> Router<crate::AppState> {
             axum::http::StatusCode::REQUEST_TIMEOUT,
             LONG_RUNNING_REQUEST_TIMEOUT,
         )))
-        .merge(streaming_router())
+        .merge(
+            streaming_router().layer(axum::middleware::from_fn_with_state(
+                shutdown,
+                cancel_streaming_bodies,
+            )),
+        )
 }
 
 /// Sub-routers whose handlers answer with a fully-buffered response — the
@@ -147,22 +160,32 @@ fn streaming_router() -> Router<crate::AppState> {
         .merge(backups::router())
 }
 
-/// Wrap a response body so shutdown cancellation ends the response promptly.
-/// Used on every streaming surface; finite JSON responses stay unwrapped.
-pub(crate) fn cancel_response_on_shutdown(
-    response: Response,
-    shutdown: CancellationToken,
+/// Middleware for the streaming router: every response body observes the shared
+/// shutdown token, so a future streaming route cannot forget to wire it.
+async fn cancel_streaming_bodies(
+    State(shutdown): State<CancellationToken>,
+    request: Request,
+    next: Next,
 ) -> Response {
+    let response = next.run(request).await;
+    cancel_response_on_shutdown(response, shutdown)
+}
+
+/// Wrap a response body so shutdown cancellation ends the response promptly.
+fn cancel_response_on_shutdown(response: Response, shutdown: CancellationToken) -> Response {
     let (parts, body) = response.into_parts();
     let stream = body.into_data_stream();
-    let guarded =
-        futures::stream::unfold((stream, shutdown), |(mut stream, shutdown)| async move {
+    let cancelled = Box::pin(shutdown.cancelled_owned());
+    let guarded = futures::stream::unfold(
+        (stream, cancelled),
+        |(mut stream, mut cancelled)| async move {
             tokio::select! {
                 biased;
-                _ = shutdown.cancelled() => None,
-                item = stream.next() => item.map(|item| (item, (stream, shutdown))),
+                _ = cancelled.as_mut() => None,
+                item = stream.next() => item.map(|item| (item, (stream, cancelled))),
             }
-        });
+        },
+    );
     Response::from_parts(parts, Body::from_stream(guarded))
 }
 

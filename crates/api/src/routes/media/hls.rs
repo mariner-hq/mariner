@@ -265,7 +265,6 @@ pub(crate) async fn end_hls_session(
     tag = "streaming"
 )]
 async fn serve_hls_file(
-    State(app): State<crate::AppState>,
     State(hls): State<HlsService>,
     State(stream): State<StreamService>,
     auth: AuthUser,
@@ -281,9 +280,7 @@ async fn serve_hls_file(
         return Err(hls_file_not_found());
     }
 
-    serve_hls_session_file(&hls, &session_id, &file_path, auth.id().as_str())
-        .await
-        .map(|response| crate::routes::cancel_response_on_shutdown(response, app.shutdown.clone()))
+    serve_hls_session_file(&hls, &session_id, &file_path, auth.id().as_str()).await
 }
 
 /// The 404 body for a missing/foreign/expired HLS file — identical for every

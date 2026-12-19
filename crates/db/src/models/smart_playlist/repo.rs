@@ -52,10 +52,10 @@ pub async fn insert(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     Ok(SmartPlaylist {
         id,
@@ -80,7 +80,7 @@ pub async fn find_by_id(
     .bind(&id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .ok_or_else(|| ModelError::SmartPlaylistNotFound(id.to_string()))
 }
 
@@ -98,7 +98,7 @@ pub async fn find_by_owner_id(
     .bind(owner_user_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Replace a playlist's name, rules, and sort keys in place (full replace —
@@ -129,11 +129,11 @@ pub async fn update(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let rows = rx
         .await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     if rows == 0 {
         return Err(ModelError::SmartPlaylistNotFound(id.to_string()));
@@ -154,11 +154,11 @@ pub async fn delete(write_actor: &WriteActorHandle, id: SmartPlaylistId) -> Resu
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let rows = rx
         .await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     if rows == 0 {
         return Err(ModelError::SmartPlaylistNotFound(id.to_string()));

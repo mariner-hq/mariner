@@ -38,7 +38,7 @@ pub async fn seed_library(
             values,
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(ModelError::from)
         .expect("seed_library: insert must succeed");
     Library {
         id,

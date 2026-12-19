@@ -35,6 +35,7 @@ use mariner_types::providers::{
 };
 use sqlx::ConnectOptions;
 use sqlx::SqliteConnection;
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -87,6 +88,18 @@ impl From<mariner_types::TypeError> for WriteError {
     }
 }
 
+impl From<WriteError> for ModelError {
+    fn from(err: WriteError) -> Self {
+        if matches!(&err, WriteError::NotRunning | WriteError::TimedOut) {
+            return ModelError::WriteUnavailable(err.to_string());
+        }
+        match err {
+            WriteError::Repository(inner) => inner,
+            other => ModelError::DatabaseError(other.to_string()),
+        }
+    }
+}
+
 impl WriteError {
     pub fn is_unique_violation(&self) -> bool {
         match self {
@@ -120,6 +133,14 @@ impl WriteHealth {
     pub fn initial() -> Self {
         Self {
             healthy: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    /// Fail-closed initial state for application state that has not wired a
+    /// writer yet.
+    pub fn unhealthy() -> Self {
+        Self {
+            healthy: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -923,6 +944,22 @@ pub struct WriteActor {
     conn: SqliteConnection,
 }
 
+enum BatchFailure {
+    Connection(WriteError),
+    TimedOut,
+}
+
+async fn bounded_sql<F, T>(timeout: Duration, future: F) -> Result<T, BatchFailure>
+where
+    F: Future<Output = Result<T, sqlx::Error>>,
+{
+    match tokio::time::timeout(timeout, future).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(error)) => Err(BatchFailure::Connection(WriteError::Connection(error))),
+        Err(_elapsed) => Err(BatchFailure::TimedOut),
+    }
+}
+
 async fn assert_foreign_keys(conn: &mut SqliteConnection) -> Result<(), WriteError> {
     let enabled: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
         .fetch_one(conn)
@@ -1028,19 +1065,15 @@ impl WriteActor {
     /// (its caller gets the error) and the rest of the batch commits; only a
     /// SAVEPOINT/COMMIT failure (connection loss) is treated as fatal.
     async fn execute_batch(&mut self, batch: Vec<WriteCommand>) -> bool {
-        enum BatchFailure {
-            Connection(WriteError),
-            TimedOut,
-        }
-
         let command_timeout = self.command_timeout;
         let result = {
             let batch_ref = &batch;
             std::panic::AssertUnwindSafe(async {
-                sqlx::query("BEGIN IMMEDIATE")
-                    .execute(&mut self.conn)
-                    .await
-                    .map_err(|e| BatchFailure::Connection(WriteError::Connection(e)))?;
+                bounded_sql(
+                    command_timeout,
+                    sqlx::query("BEGIN IMMEDIATE").execute(&mut self.conn),
+                )
+                .await?;
 
                 let mut outcomes: Vec<Result<CommandOutcome, WriteError>> =
                     Vec::with_capacity(batch_ref.len());
@@ -1048,11 +1081,13 @@ impl WriteActor {
                 for (i, cmd) in batch_ref.iter().enumerate() {
                     // Savepoint name built straight into the SQL — no intermediate
                     // String allocation per command.
-                    sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("SAVEPOINT sp_{i}"))
-                        .build()
-                        .execute(&mut self.conn)
-                        .await
-                        .map_err(|e| BatchFailure::Connection(WriteError::Connection(e)))?;
+                    bounded_sql(
+                        command_timeout,
+                        sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("SAVEPOINT sp_{i}"))
+                            .build()
+                            .execute(&mut self.conn),
+                    )
+                    .await?;
 
                     let command_future =
                         std::panic::AssertUnwindSafe(self.execute_one(cmd)).catch_unwind();
@@ -1068,36 +1103,47 @@ impl WriteActor {
 
                     match r {
                         Ok(Ok(outcome)) => {
-                            sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("RELEASE sp_{i}"))
-                                .build()
-                                .execute(&mut self.conn)
-                                .await
-                                .map_err(|e| BatchFailure::Connection(WriteError::Connection(e)))?;
+                            bounded_sql(
+                                command_timeout,
+                                sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("RELEASE sp_{i}"))
+                                    .build()
+                                    .execute(&mut self.conn),
+                            )
+                            .await?;
                             outcomes.push(Ok(outcome));
                         }
                         Ok(Err(e)) => {
-                            sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("ROLLBACK TO sp_{i}"))
+                            bounded_sql(
+                                command_timeout,
+                                sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+                                    "ROLLBACK TO sp_{i}"
+                                ))
                                 .build()
-                                .execute(&mut self.conn)
-                                .await
-                                .map_err(|e| BatchFailure::Connection(WriteError::Connection(e)))?;
+                                .execute(&mut self.conn),
+                            )
+                            .await?;
                             outcomes.push(Err(e));
                         }
                         Err(_panic) => {
-                            sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("ROLLBACK TO sp_{i}"))
+                            bounded_sql(
+                                command_timeout,
+                                sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+                                    "ROLLBACK TO sp_{i}"
+                                ))
                                 .build()
-                                .execute(&mut self.conn)
-                                .await
-                                .map_err(|e| BatchFailure::Connection(WriteError::Connection(e)))?;
+                                .execute(&mut self.conn),
+                            )
+                            .await?;
                             outcomes.push(Err(WriteError::ActorPanicked));
                         }
                     }
                 }
 
-                sqlx::query("COMMIT")
-                    .execute(&mut self.conn)
-                    .await
-                    .map_err(|e| BatchFailure::Connection(WriteError::Connection(e)))?;
+                bounded_sql(
+                    command_timeout,
+                    sqlx::query("COMMIT").execute(&mut self.conn),
+                )
+                .await?;
 
                 Ok::<_, BatchFailure>(outcomes)
             })
@@ -1131,7 +1177,11 @@ impl WriteActor {
             Ok(Err(BatchFailure::Connection(e))) => {
                 // BEGIN/SAVEPOINT/COMMIT failed: the connection is unrecoverable,
                 // so roll back and stop the actor.
-                let _ = sqlx::query("ROLLBACK").execute(&mut self.conn).await;
+                let _ = tokio::time::timeout(
+                    command_timeout,
+                    sqlx::query("ROLLBACK").execute(&mut self.conn),
+                )
+                .await;
                 let msg = e.to_string();
                 for cmd in batch {
                     Self::reply_err(
@@ -1143,12 +1193,23 @@ impl WriteActor {
                 false
             }
             Err(_panic) => {
-                // An outer panic loses the whole batch, but the actor keeps running.
-                let _ = sqlx::query("ROLLBACK").execute(&mut self.conn).await;
+                // An outer panic loses the whole batch; stop if the bounded
+                // rollback cannot restore a known connection state.
+                let rolled_back = matches!(
+                    tokio::time::timeout(
+                        command_timeout,
+                        sqlx::query("ROLLBACK").execute(&mut self.conn),
+                    )
+                    .await,
+                    Ok(Ok(_))
+                );
                 for cmd in batch {
                     Self::reply_panicked(cmd);
                 }
-                true
+                if !rolled_back {
+                    self.health.mark_unhealthy();
+                }
+                rolled_back
             }
         }
     }

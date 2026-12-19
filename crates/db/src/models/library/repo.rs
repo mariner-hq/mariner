@@ -16,7 +16,7 @@ fn map_write_error(e: crate::write_actor::WriteError, name: &str) -> ModelError 
     if e.is_unique_violation() {
         ModelError::DuplicateLibrary(name.to_owned())
     } else {
-        ModelError::DatabaseError(e.to_string())
+        ModelError::from(e)
     }
 }
 
@@ -54,7 +54,7 @@ pub async fn insert(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
 
     match rx.await {
         Ok(Ok(_)) => Ok(Library {
@@ -79,7 +79,9 @@ pub async fn insert(
             updated_at: new.updated_at,
         }),
         Ok(Err(e)) => Err(map_write_error(e, &new.name)),
-        Err(_) => Err(ModelError::DatabaseError("write actor stopped".to_string())),
+        Err(_) => Err(ModelError::WriteUnavailable(
+            "write actor stopped".to_string(),
+        )),
     }
 }
 
@@ -110,7 +112,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, Mod
     )
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .ok_or_else(|| ModelError::LibraryNotFound(id.to_string()))
 }
 
@@ -128,7 +130,7 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Library, Mode
     .bind(name)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .ok_or_else(|| ModelError::LibraryNotFound(name.to_owned()))
 }
 
@@ -145,7 +147,7 @@ pub async fn find_by_path(pool: &SqlitePool, path: &str) -> Result<Option<Librar
     .bind(path)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Library>, ModelError> {
@@ -174,7 +176,7 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Library>, ModelError> {
     )
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 #[derive(Debug, Clone)]
@@ -229,7 +231,7 @@ pub async fn update(
             vec![SqlValue::text(params.id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
 
     if rows == 0 {
         return Err(ModelError::LibraryNotFound(params.id.to_string()));
@@ -257,7 +259,7 @@ pub async fn set_scan_status(
             vec![SqlValue::text(id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -283,7 +285,7 @@ pub async fn record_scan_completed(
             vec![SqlValue::text(id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -303,10 +305,10 @@ pub async fn delete_cascade(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -315,6 +317,6 @@ pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row = sqlx::query!("SELECT COUNT(*) AS \"count!: i64\" FROM libraries")
         .fetch_one(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(row.count)
 }

@@ -231,23 +231,23 @@ impl Default for DatabaseConfig {
     }
 }
 
-const fn default_database_max_connections() -> u32 {
+pub(super) const fn default_database_max_connections() -> u32 {
     4
 }
 
-const fn default_events_max_connections() -> u32 {
+pub(super) const fn default_events_max_connections() -> u32 {
     2
 }
 
-const fn default_database_idle_timeout_seconds() -> u64 {
+pub(super) const fn default_database_idle_timeout_seconds() -> u64 {
     90
 }
 
-const fn default_database_acquire_timeout_seconds() -> u64 {
+pub(super) const fn default_database_acquire_timeout_seconds() -> u64 {
     5
 }
 
-const fn default_database_command_timeout_seconds() -> u64 {
+pub(super) const fn default_database_command_timeout_seconds() -> u64 {
     30
 }
 

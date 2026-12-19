@@ -49,7 +49,7 @@ pub async fn find_by_group_key(
     .bind(group_key)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// The newest `limit` resolutions, newest first — a bounded undo list so the
@@ -65,7 +65,7 @@ pub async fn find_all_limited(
     .bind(limit)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Insert or update the resolution for a group key (re-resolving overwrites).
@@ -90,10 +90,10 @@ pub async fn upsert(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -111,9 +111,9 @@ pub async fn delete_by_group_key(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }

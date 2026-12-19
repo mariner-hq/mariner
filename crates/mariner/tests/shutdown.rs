@@ -132,16 +132,24 @@ async fn graceful_shutdown_drains_in_flight_write_and_checkpoints_both_wals() {
         "writer must not stop before HTTP drains"
     );
 
-    mariner::lifecycle::graceful_teardown(
-        &queue,
-        &media,
-        Vec::new(),
-        &activity_feed,
-        &writer_handle,
+    // Teardown itself must cancel token-observing loops even if the caller
+    // reaches it through an early server error with an uncancelled token.
+    let teardown_token = CancellationToken::new();
+    let loop_token = teardown_token.clone();
+    let background_task = tokio::spawn(async move {
+        loop_token.cancelled().await;
+    });
+    mariner::lifecycle::graceful_teardown(mariner::lifecycle::TeardownResources {
+        shutdown: teardown_token,
+        queue,
+        media,
+        background_tasks: vec![background_task],
+        activity_feed,
+        writer: writer_handle.clone(),
         writer_task,
-        &main_pool,
-        &events_pool,
-    )
+        main_pool: main_pool.clone(),
+        events_pool: events_pool.clone(),
+    })
     .await;
 
     let stored: String =

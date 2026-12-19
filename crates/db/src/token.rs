@@ -17,13 +17,13 @@ pub struct TokenHash(String);
 impl TokenHash {
     /// Hash a raw token for storage or equality lookup.
     pub fn from_raw(raw: &str) -> Self {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         let digest = Sha256::digest(raw.as_bytes());
         let mut hex = String::with_capacity(7 + digest.len() * 2);
         hex.push_str("sha256:");
         for byte in digest {
-            use std::fmt::Write;
-            // Writing to a String is infallible.
-            let _ = write!(&mut hex, "{byte:02x}");
+            hex.push(HEX[(byte >> 4) as usize] as char);
+            hex.push(HEX[(byte & 0x0f) as usize] as char);
         }
         Self(hex)
     }

@@ -58,6 +58,7 @@ impl ActivityFeedSubscriber {
         let worker_shutdown = shutdown.clone();
 
         let handle = tokio::spawn(async move {
+            let mut cancelled = Box::pin(worker_shutdown.cancelled_owned());
             loop {
                 tokio::select! {
                     biased;
@@ -65,7 +66,7 @@ impl ActivityFeedSubscriber {
                         let Some(entry) = entry else { break };
                         record_entry(&service, &inflight_worker, entry).await;
                     }
-                    _ = worker_shutdown.cancelled() => {
+                    _ = cancelled.as_mut() => {
                         // Producers are already stopped when shutdown is called;
                         // drain anything queued before closing the worker.
                         while let Ok(entry) = rx.try_recv() {

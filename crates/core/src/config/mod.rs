@@ -493,19 +493,31 @@ impl Config {
                     .unwrap_or_else(sections::default_server_language);
             }
             "database.max_connections" => {
-                self.database.max_connections = value.as_u64().unwrap_or(4) as u32;
+                self.database.max_connections = value
+                    .as_u64()
+                    .unwrap_or(sections::default_database_max_connections() as u64)
+                    as u32;
             }
             "database.events_max_connections" => {
-                self.database.events_max_connections = value.as_u64().unwrap_or(2) as u32;
+                self.database.events_max_connections = value
+                    .as_u64()
+                    .unwrap_or(sections::default_events_max_connections() as u64)
+                    as u32;
             }
             "database.idle_timeout_seconds" => {
-                self.database.idle_timeout_seconds = value.as_u64().unwrap_or(90);
+                self.database.idle_timeout_seconds = value
+                    .as_u64()
+                    .unwrap_or(sections::default_database_idle_timeout_seconds());
             }
             "database.acquire_timeout_seconds" => {
-                self.database.acquire_timeout_seconds = value.as_u64().unwrap_or(5);
+                self.database.acquire_timeout_seconds = value
+                    .as_u64()
+                    .unwrap_or(sections::default_database_acquire_timeout_seconds());
             }
             "database.command_timeout_seconds" => {
-                self.database.command_timeout_seconds = value.as_u64().unwrap_or(30);
+                self.database.command_timeout_seconds = value
+                    .as_u64()
+                    .unwrap_or(sections::default_database_command_timeout_seconds());
             }
             "auth.session_expiry_hours" => {
                 self.auth.session_expiry_hours = value.as_u64().unwrap_or(1);

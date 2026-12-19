@@ -18,7 +18,7 @@ pub async fn find_by_media_item_id(
     .bind(media_item_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Verdict rows for a whole scan candidate set, keyed by item.
@@ -47,7 +47,7 @@ pub async fn find_for_items_batch(
             .build_query_as::<MediaProbeState>()
             .fetch_all(pool)
             .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+            .map_err(ModelError::from)?;
         for row in rows {
             by_item.insert(row.media_item_id.clone(), row);
         }
@@ -77,10 +77,10 @@ pub async fn record_probe_failure(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     find_by_media_item_id(pool, media_item_id)
         .await?

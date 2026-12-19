@@ -51,14 +51,14 @@ pub async fn insert_with_profile(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
         .map_err(|e| {
             if e.is_unique_violation() {
                 ModelError::DuplicateUser(new.username.clone())
             } else {
-                ModelError::DatabaseError(e.to_string())
+                ModelError::from(e)
             }
         })?;
 
@@ -98,7 +98,7 @@ pub async fn find_by_username(pool: &SqlitePool, username: &str) -> Result<User,
     .bind(username)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .ok_or_else(|| ModelError::UserNotFound(username.to_owned()))
 }
 
@@ -121,7 +121,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> Result<User, ModelErro
     )
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .ok_or_else(|| ModelError::UserNotFound(id.to_string()))
 }
 
@@ -149,7 +149,7 @@ pub async fn find_identities_by_ids(
         .build_query_as::<UserIdentity>()
         .fetch_all(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(ModelError::from)
 }
 
 /// The concrete column values for an atomic account+profile update.
@@ -187,10 +187,10 @@ pub async fn update_with_profile(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -213,11 +213,11 @@ pub async fn update_password(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let rows = rx
         .await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     if rows == 0 {
         return Err(ModelError::UserNotFound(id.to_string()));
     }
@@ -230,7 +230,7 @@ pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
         .fetch_one(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(row.0)
 }
 
@@ -240,7 +240,7 @@ pub async fn count_admins(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users WHERE is_admin = 1")
         .fetch_one(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(row.0)
 }
 
@@ -253,7 +253,7 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<User>, ModelError> {
     )
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Delete a user by id; idempotent — a missing user is still `Ok`.
@@ -267,10 +267,10 @@ pub async fn delete(write_actor: &WriteActorHandle, id: UserId) -> Result<(), Mo
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -289,7 +289,7 @@ pub async fn find_by_oidc(
     .bind(subject)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .ok_or_else(|| ModelError::UserNotFound(format!("oidc:{issuer}:{subject}")))
 }
 
@@ -311,10 +311,10 @@ pub async fn link_oidc(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -341,10 +341,10 @@ pub async fn record_pin_failure(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     Ok(new_count)
 }
@@ -373,10 +373,10 @@ pub async fn set_pin_locked(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -397,9 +397,9 @@ pub async fn clear_pin_failures(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }

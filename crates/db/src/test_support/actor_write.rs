@@ -56,7 +56,7 @@ pub async fn insert_media_metadata(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(MediaMetadata {
         id,
         media_item_id: new.media_item_id(),
@@ -134,7 +134,7 @@ pub async fn update_media_metadata(
             vec![SqlValue::text(fields.media_item_id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     media_metadata::find_by_media_item_id(pool, fields.media_item_id.clone()).await
 }
 
@@ -206,7 +206,7 @@ pub async fn upsert_media_metadata(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     // Read back the persisted row: ON CONFLICT (media_item_id) DO UPDATE keeps
     // the existing id and created_at, which the actor's rows-affected reply
     // cannot report.
@@ -252,7 +252,7 @@ pub async fn insert_tv_show(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(TvShow {
         id,
         library_id: new.library_id.clone(),
@@ -313,7 +313,7 @@ pub async fn insert_tv_season(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(TvSeason {
         id,
         show_id: new.show_id.clone(),
@@ -357,7 +357,7 @@ pub async fn insert_artist(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(Artist {
         id,
         name: new.name().to_owned(),
@@ -386,7 +386,7 @@ pub async fn insert_genre(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(Genre {
         id,
         name: new.name.clone(),
@@ -433,7 +433,7 @@ pub async fn insert_person(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(Person {
         id,
         name: new.name.clone(),
@@ -484,7 +484,7 @@ pub async fn insert_album(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(Album {
         id,
         artist_id: new.artist_id(),
@@ -514,7 +514,7 @@ pub async fn tag_genre(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(MediaItemGenre {
         id,
         media_item_id: new.media_item_id.clone(),
@@ -549,7 +549,7 @@ pub async fn untag_genre(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(ModelError::from)
         .map(|n| n > 0)
 }
 
@@ -587,7 +587,7 @@ pub async fn credit_as_cast(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(MediaItemCast {
         id,
         media_item_id: new.media_item_id.clone(),
@@ -627,7 +627,7 @@ pub async fn credit_as_crew(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(MediaItemCrew {
         id,
         media_item_id: new.media_item_id.clone(),
@@ -663,7 +663,7 @@ pub async fn uncredit_cast(
     .bind(params.character_name)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    .map_err(ModelError::from)?;
 
     let Some((id,)) = row else {
         return Ok(false);
@@ -677,7 +677,7 @@ pub async fn uncredit_cast(
             vec![SqlValue::text(id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(ModelError::from)
         .map(|n| n > 0)
 }
 
@@ -697,7 +697,7 @@ pub async fn uncredit_crew(
             ],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(ModelError::from)
         .map(|n| n > 0)
 }
 
@@ -722,7 +722,7 @@ pub async fn link_item_to_season(
             vec![SqlValue::text(params.id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     media_item::find_by_id(pool, params.id.clone()).await
 }
 
@@ -747,6 +747,6 @@ pub async fn link_item_to_album(
             vec![SqlValue::text(params.id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     media_item::find_by_id(pool, params.id.clone()).await
 }

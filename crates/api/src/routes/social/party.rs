@@ -464,60 +464,66 @@ impl PartyEventStream {
             user_id,
         })));
         let cleanup_stream = Arc::clone(&cleanup);
-        let stream = futures::stream::unfold(StreamState::Receiving(rx), move |state| {
-            let registry = registry.clone();
-            let party_id = stream_party_id.clone();
-            let user_id = stream_user_id.clone();
-            let cleanup = Arc::clone(&cleanup_stream);
-            let shutdown = shutdown.clone();
-            async move {
-                let StreamState::Receiving(mut rx) = state else {
-                    return None;
-                };
-                let received = tokio::select! {
-                    biased;
-                    _ = shutdown.cancelled() => {
-                        // Shutdown: await the seat cleanup here so the HTTP drain
-                        // completes only after the write-side cleanup is done.
-                        let pending = cleanup
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .take();
-                        if let Some(c) = pending {
-                            c.party
-                                .note_disconnect(&c.party_id, &c.user_id, &c.playback)
-                                .await;
-                        }
+        let cancelled = Box::pin(shutdown.cancelled_owned());
+        let stream = futures::stream::unfold(
+            (StreamState::Receiving(rx), cancelled),
+            move |(state, mut cancelled)| {
+                let registry = registry.clone();
+                let party_id = stream_party_id.clone();
+                let user_id = stream_user_id.clone();
+                let cleanup = Arc::clone(&cleanup_stream);
+                async move {
+                    let StreamState::Receiving(mut rx) = state else {
                         return None;
-                    }
-                    received = rx.recv() => received,
-                };
-                match received {
-                    Ok(envelope) => {
-                        // An eviction ends the stream at the next room event.
-                        // `party.ended` is the exception: it is broadcast as
-                        // the room is removed, so re-checking it would swallow
-                        // it and leave clients with the eviction overlay.
-                        if envelope.name != "party.ended"
-                            && !registry.contains_participant(&party_id, &user_id).await
-                        {
+                    };
+                    let received = tokio::select! {
+                        biased;
+                        _ = cancelled.as_mut() => {
+                            // Shutdown: await the seat cleanup here so the HTTP drain
+                            // completes only after the write-side cleanup is done.
+                            let pending = cleanup
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .take();
+                            if let Some(c) = pending {
+                                c.party
+                                    .note_disconnect(&c.party_id, &c.user_id, &c.playback)
+                                    .await;
+                            }
                             return None;
                         }
-                        let event = SseEvent::default()
-                            .data(envelope.payload)
-                            .event(envelope.name);
-                        Some((Ok::<_, Infallible>(event), StreamState::Receiving(rx)))
+                        received = rx.recv() => received,
+                    };
+                    match received {
+                        Ok(envelope) => {
+                            // An eviction ends the stream at the next room event.
+                            // `party.ended` is the exception: it is broadcast as
+                            // the room is removed, so re-checking it would swallow
+                            // it and leave clients with the eviction overlay.
+                            if envelope.name != "party.ended"
+                                && !registry.contains_participant(&party_id, &user_id).await
+                            {
+                                return None;
+                            }
+                            let event = SseEvent::default()
+                                .data(envelope.payload)
+                                .event(envelope.name);
+                            Some((
+                                Ok::<_, Infallible>(event),
+                                (StreamState::Receiving(rx), cancelled),
+                            ))
+                        }
+                        Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                            let event = SseEvent::default()
+                                .event("error")
+                                .data(format!("lagged behind by {skipped} events; reconnect"));
+                            Some((Ok::<_, Infallible>(event), (StreamState::Ended, cancelled)))
+                        }
+                        Err(broadcast::error::RecvError::Closed) => None,
                     }
-                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                        let event = SseEvent::default()
-                            .event("error")
-                            .data(format!("lagged behind by {skipped} events; reconnect"));
-                        Some((Ok::<_, Infallible>(event), StreamState::Ended))
-                    }
-                    Err(broadcast::error::RecvError::Closed) => None,
                 }
-            }
-        });
+            },
+        );
         Self {
             inner: Box::pin(stream),
             cleanup,

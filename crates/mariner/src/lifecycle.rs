@@ -26,31 +26,56 @@ pub async fn serve_until_signal<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    axum::serve(
+    let signal_shutdown = shutdown.clone();
+    let result = axum::serve(
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
         signal.await;
-        shutdown.cancel();
+        signal_shutdown.cancel();
     })
-    .await
+    .await;
+    // Early server errors must still cancel background loops and streaming
+    // bodies before the caller starts teardown.
+    shutdown.cancel();
+    result
+}
+
+/// Everything needed for post-drain teardown, grouped to keep the call site
+/// readable and the ownership obvious.
+pub struct TeardownResources {
+    pub shutdown: CancellationToken,
+    pub queue: QueueService,
+    pub media: ShutdownCoordinator,
+    pub background_tasks: Vec<JoinHandle<()>>,
+    pub activity_feed: ActivityFeedSubscriber,
+    pub writer: WriteActorHandle,
+    pub writer_task: JoinHandle<()>,
+    pub main_pool: SqlitePool,
+    pub events_pool: SqlitePool,
 }
 
 /// Post-drain teardown: stop queue/media, await background ticks, drain the
 /// activity-feed worker, fully drain the writer, then verify-checkpoint both
 /// databases. Called only after `serve_until_signal` returns.
-#[allow(clippy::too_many_arguments)]
-pub async fn graceful_teardown(
-    queue: &QueueService,
-    media: &ShutdownCoordinator,
-    background_tasks: Vec<JoinHandle<()>>,
-    activity_feed: &ActivityFeedSubscriber,
-    writer: &WriteActorHandle,
-    writer_task: JoinHandle<()>,
-    main_pool: &SqlitePool,
-    events_pool: &SqlitePool,
-) {
+pub async fn graceful_teardown(resources: TeardownResources) {
+    let TeardownResources {
+        shutdown,
+        queue,
+        media,
+        background_tasks,
+        activity_feed,
+        writer,
+        writer_task,
+        main_pool,
+        events_pool,
+    } = resources;
+
+    // Defensive: any server exit path cancels before we join token-observing
+    // background loops.
+    shutdown.cancel();
+
     queue.shutdown().await;
     let report = media
         .shutdown(mariner_core::shutdown::DEFAULT_SHUTDOWN_GRACE)
@@ -70,10 +95,10 @@ pub async fn graceful_teardown(
     if let Err(e) = writer_task.await {
         tracing::error!(error = %e, "write actor task ended with an error");
     }
-    if let Err(e) = mariner_core::boot::checkpoint_wal(main_pool).await {
+    if let Err(e) = mariner_core::boot::checkpoint_wal(&main_pool).await {
         tracing::warn!(error = %e, "shutdown main WAL checkpoint failed");
     }
-    if let Err(e) = mariner_core::boot::checkpoint_wal(events_pool).await {
+    if let Err(e) = mariner_core::boot::checkpoint_wal(&events_pool).await {
         tracing::warn!(error = %e, "shutdown events WAL checkpoint failed");
     }
 }

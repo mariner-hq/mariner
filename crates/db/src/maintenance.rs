@@ -10,7 +10,7 @@ pub async fn ping(pool: &SqlitePool) -> Result<(), ModelError> {
     sqlx::query("SELECT 1")
         .execute(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -20,7 +20,7 @@ pub async fn quick_check(pool: &SqlitePool) -> Result<(), ModelError> {
     let row: (String,) = sqlx::query_as("PRAGMA quick_check")
         .fetch_one(pool)
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     if row.0 != "ok" {
         return Err(ModelError::DatabaseError(format!(
             "sqlite quick_check failed: {}",
@@ -43,7 +43,7 @@ pub async fn checkpoint_wal(pool: &SqlitePool) -> Result<(), ModelError> {
             sqlx::query_as("PRAGMA wal_checkpoint(TRUNCATE)")
                 .fetch_one(pool)
                 .await
-                .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+                .map_err(ModelError::from)?;
         if busy == 0 && checkpointed >= log {
             return Ok(());
         }
@@ -63,10 +63,10 @@ pub async fn optimize(write_actor: &WriteActorHandle) -> Result<(), ModelError> 
     write_actor
         .send_low(WriteCommand::OptimizeDatabase { reply: tx })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 

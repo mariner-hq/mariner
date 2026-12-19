@@ -38,10 +38,10 @@ pub async fn insert(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     Ok(Session {
         id: new.id.clone(),
@@ -66,7 +66,7 @@ pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<Sess
     .bind(token_hash.as_str())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
     .map(|opt| opt.map(|r| r.into()))
 }
 
@@ -86,7 +86,7 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<SessionWithUser>, ModelEr
     )
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// One user's sessions, newest first; expired rows included so the owner's
@@ -108,7 +108,7 @@ pub async fn list_for_user(
     .bind(user_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// The session with this opaque id — the admin revoke path.
@@ -121,7 +121,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: SessionId) -> Result<Option<Sessi
     .bind(id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
     .map(|opt| opt.map(Into::into))
 }
 
@@ -176,7 +176,7 @@ pub async fn find_valid_with_user(
     .bind(token_hash.as_str())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// Delete a session by id. Idempotent.
@@ -190,10 +190,10 @@ pub async fn delete_by_id(write_actor: &WriteActorHandle, id: SessionId) -> Resu
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -202,7 +202,7 @@ pub async fn count_active(pool: &SqlitePool) -> Result<i64, ModelError> {
         sqlx::query_as("SELECT COUNT(*) FROM sessions WHERE expires_at > unixepoch()")
             .fetch_one(pool)
             .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+            .map_err(ModelError::from)?;
     Ok(row.0)
 }
 
@@ -222,11 +222,11 @@ pub async fn activate_pin_override(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     let rows = rx
         .await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     if rows == 0 {
         return Err(ModelError::InvalidCredentials);
@@ -253,10 +253,10 @@ pub async fn delete(write_actor: &WriteActorHandle, token: &str) -> Result<(), M
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -266,10 +266,10 @@ pub async fn delete_expired(write_actor: &WriteActorHandle) -> Result<u64, Model
     write_actor
         .send_low(WriteCommand::DeleteExpiredSessions { reply: tx })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }
 
 /// Revoke every session except the one bearing `keep_token`, so the caller's own
@@ -286,10 +286,10 @@ pub async fn delete_all_except(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }
 
 /// Revoke one user's sessions except the one bearing `keep_token`, so a
@@ -308,10 +308,10 @@ pub async fn delete_for_user_except(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }
 
 /// Delete all sessions for a user; returns rows removed.
@@ -328,10 +328,10 @@ pub async fn delete_by_user(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)
 }
 
 /// Link a session to its device — set once, right after insert.
@@ -350,7 +350,7 @@ pub async fn set_device(
             vec![SqlValue::text(id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -371,7 +371,7 @@ pub async fn touch(
             vec![SqlValue::text(id.to_string())],
         )
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     Ok(())
 }
 

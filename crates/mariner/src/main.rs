@@ -1250,6 +1250,8 @@ async fn run() {
             std::process::exit(1);
         }
     };
+    let emergency_exit_armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let armed_on_signal = emergency_exit_armed.clone();
     let signal_shutdown = request_shutdown.clone();
     let serve_result =
         mariner::lifecycle::serve_until_signal(listener, router, signal_shutdown, async move {
@@ -1257,26 +1259,33 @@ async fn run() {
             tracing::info!("shutdown signal received — stopping accepts and draining HTTP");
             // A second signal skips the graceful drain and exits now: an escape
             // hatch when Docker's stop grace is about to become SIGKILL.
-            tokio::spawn(async {
-                shutdown_signal().await;
-                tracing::warn!("second shutdown signal — exiting immediately");
-                std::process::exit(1);
-            });
+            if !armed_on_signal.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                spawn_emergency_exit();
+            }
         })
         .await;
 
+    // Any server exit path (signal or early listener error) must cancel the
+    // shared token and arm the immediate-exit escape before teardown joins
+    // token-observing background loops.
+    request_shutdown.cancel();
+    if !emergency_exit_armed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        spawn_emergency_exit();
+    }
+
     // HTTP is drained. Now stop write-producing background work, drain the
     // activity-feed worker, stop the writer completely, then checkpoint both WALs.
-    mariner::lifecycle::graceful_teardown(
-        &queue_for_shutdown,
-        &media_shutdown,
+    mariner::lifecycle::graceful_teardown(mariner::lifecycle::TeardownResources {
+        shutdown: request_shutdown,
+        queue: queue_for_shutdown,
+        media: media_shutdown,
         background_tasks,
-        &activity_feed_subscriber,
-        &write_actor_handle,
-        write_actor_task,
-        &pool_for_shutdown,
-        &events_pool_for_shutdown,
-    )
+        activity_feed: activity_feed_subscriber,
+        writer: write_actor_handle,
+        writer_task: write_actor_task,
+        main_pool: pool_for_shutdown,
+        events_pool: events_pool_for_shutdown,
+    })
     .await;
 
     // Flush queued telemetry spans before exit; dropping the provider shuts the
@@ -1287,6 +1296,16 @@ async fn run() {
         tracing::error!("server error: {e}");
         std::process::exit(1);
     }
+}
+
+/// Arm the post-startup immediate exit: the next shutdown signal skips all
+/// remaining drain/teardown waits. Runs until the process exits.
+fn spawn_emergency_exit() {
+    tokio::spawn(async {
+        shutdown_signal().await;
+        tracing::warn!("second shutdown signal — exiting immediately");
+        std::process::exit(1);
+    });
 }
 
 /// Resolve on the first shutdown signal (Ctrl-C or SIGTERM). Docker sends SIGTERM

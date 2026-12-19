@@ -53,10 +53,10 @@ pub async fn insert(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
 
     Ok(ShareToken {
         id: new.id.clone(),
@@ -89,7 +89,7 @@ pub async fn find_by_token(
     .bind(token_hash.as_str())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
     .map(|opt| opt.map(|r| r.into()))
 }
 
@@ -106,7 +106,7 @@ pub async fn find_by_id(
     .bind(id.to_string())
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
     .map(|opt| opt.map(|r| r.into()))
 }
 
@@ -124,7 +124,7 @@ pub async fn list_by_creator(
     .bind(created_by)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
     .map(|rows| rows.into_iter().map(|r| r.into()).collect())
 }
 
@@ -156,10 +156,10 @@ pub async fn revoke(
                     reply: tx,
                 })
                 .await
-                .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+                .map_err(ModelError::from)?;
             rx.await
-                .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-                .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+                .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+                .map_err(ModelError::from)?;
             Ok(())
         }
     }
@@ -185,10 +185,10 @@ pub async fn delete(
                     reply: tx,
                 })
                 .await
-                .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+                .map_err(ModelError::from)?;
             rx.await
-                .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-                .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+                .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+                .map_err(ModelError::from)?;
             Ok(())
         }
     }

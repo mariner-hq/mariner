@@ -125,7 +125,6 @@ async fn delete_backup(
     )
 )]
 async fn download_backup(
-    State(app): State<crate::AppState>,
     State(service): State<BackupService>,
     auth: AuthUser,
     AxumPath(id): AxumPath<String>,
@@ -138,9 +137,7 @@ async fn download_backup(
         .map_err(|_| BackupError::RestoreFailed("backup file missing on disk".into()))?
         .len() as i64;
     let filename = file_name_of(&path);
-    serve_file(&path, &filename, size, "application/octet-stream", &headers)
-        .await
-        .map(|response| crate::routes::cancel_response_on_shutdown(response, app.shutdown.clone()))
+    serve_file(&path, &filename, size, "application/octet-stream", &headers).await
 }
 
 /// Request a restore — full-DB rollback applied at next boot. Admin only.

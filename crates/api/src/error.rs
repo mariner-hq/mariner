@@ -674,10 +674,8 @@ impl IntoResponse for ApiError {
                 ModelError::RegistrationClosed => (StatusCode::FORBIDDEN, "forbidden"),
                 ModelError::InsufficientPermissions => (StatusCode::FORBIDDEN, "forbidden"),
                 // The single-writer actor is unavailable or timed out: retryable
-                // server state, not an internal invariant failure. Repositories
-                // stringify WriteError into DatabaseError, so recognize its stable
-                // "write actor ..." prefix here.
-                ModelError::DatabaseError(message) if message.starts_with("write actor") => {
+                // server state, not an internal invariant failure.
+                ModelError::WriteUnavailable(_) => {
                     (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
                 }
                 // Includes a saturated pool (`PoolTimedOut`), a transient 5xx clients
@@ -804,19 +802,19 @@ mod tests {
 
     #[test]
     fn write_actor_unavailable_is_service_unavailable() {
-        for message in [
-            "write actor is not running",
-            "write actor command timed out",
-            "write actor stopped",
+        for write_error in [
+            mariner_core::WriteError::NotRunning,
+            mariner_core::WriteError::TimedOut,
         ] {
-            let error = ApiError::Model(ModelError::DatabaseError(message.into()));
-            let response = error.into_response();
-            assert_eq!(
-                response.status(),
-                StatusCode::SERVICE_UNAVAILABLE,
-                "{message} must map to 503"
-            );
+            let model_error: ModelError = write_error.into();
+            let response = ApiError::Model(model_error).into_response();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         }
+        let stopped = ApiError::Model(ModelError::WriteUnavailable("write actor stopped".into()));
+        assert_eq!(
+            stopped.into_response().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
     }
 
     #[test]

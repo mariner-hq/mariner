@@ -931,7 +931,7 @@ impl AppState {
 
         Self {
             pool: pool.clone(),
-            write_health: mariner_core::WriteHealth::initial(),
+            write_health: mariner_core::WriteHealth::unhealthy(),
             shutdown: tokio_util::sync::CancellationToken::new(),
             // The binary's startup check is authoritative; tests start ready.
             external_tools: Ok(()),
@@ -1824,7 +1824,7 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
         )
         // Resource sub-routers register full `/api/v1/...` paths, so routes merge
         // rather than nest — nesting would double the prefix.
-        .merge(routes::router())
+        .merge(routes::router_with_shutdown(state.shutdown.clone()))
         // Unmatched API paths must return the JSON error shape, not the SPA fallback.
         .route("/api/*path", axum::routing::any(api_not_found))
         .fallback_service(spa_service(Path::new(SPA_STATIC_DIR)))

@@ -133,7 +133,7 @@ impl DuplicateService {
                 resolved_at,
             })
             .await
-            .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?;
+            .map_err(|e| ServiceError::Repository(ModelError::from(e)))?;
 
         if let Some(item_service) = &self.item_service {
             item_service.cleanup_caches(cache_paths);

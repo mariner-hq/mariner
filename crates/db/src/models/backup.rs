@@ -26,7 +26,7 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Backup>, ModelError> {
     )
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(ModelError::from)
 }
 
 /// A single backup by id.
@@ -37,7 +37,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: BackupId) -> Result<Backup, Model
     .bind(&id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .map_err(ModelError::from)?
     .ok_or_else(|| ModelError::BackupNotFound(id.to_string()))
 }
 
@@ -58,10 +58,10 @@ pub async fn insert(write_actor: &WriteActorHandle, backup: &Backup) -> Result<(
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
 
@@ -76,9 +76,9 @@ pub async fn delete(write_actor: &WriteActorHandle, id: BackupId) -> Result<(), 
             reply: tx,
         })
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(ModelError::from)?;
     rx.await
-        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|_| ModelError::WriteUnavailable("write actor stopped".to_string()))?
+        .map_err(ModelError::from)?;
     Ok(())
 }
