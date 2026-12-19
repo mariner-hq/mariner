@@ -230,7 +230,24 @@ EOF
     mkdir -p "$work/web/dist"
     cp -r web/dist/* "$work/web/dist/"
 
-    (cd "$work" && "$bin" "$cfg") >"$work/serve.log" 2>&1 &
+    # Startup only checks that ffmpeg/ffprobe resolve on PATH; these stubs let
+    # the serve smoke run on runners without a system ffmpeg. The missing-tool
+    # path is exercised separately with an empty PATH directory.
+    mkdir -p "$work/bin"
+    for tool in ffmpeg ffprobe; do
+        cat > "$work/bin/$tool" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+        chmod +x "$work/bin/$tool"
+    done
+
+    # exec the server so $! is the server PID on every shell (including macOS bash).
+    (
+        cd "$work" || exit 1
+        export PATH="$work/bin:$PATH"
+        exec "$bin" "$cfg"
+    ) >"$work/serve.log" 2>&1 &
     local pid=$!
     local body=""
     for ((i = 0; i < 40; i++)); do

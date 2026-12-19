@@ -2,9 +2,12 @@
 //! scans `/proc` and stops only what it can attribute: `ffmpeg` whose argv names a
 //! cache path this server minted. Everything else is left alone, its paths protected.
 
-use super::{ORPHAN_KILL_GRACE, ORPHAN_TERM_GRACE, OrphanProcessReport, StartupReport};
+use super::StartupReport;
+#[cfg(target_os = "linux")]
+use super::{ORPHAN_KILL_GRACE, ORPHAN_TERM_GRACE, OrphanProcessReport};
 use std::collections::HashSet;
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
 /// Stop ffmpeg processes a previous process left behind; returns the paths held by
